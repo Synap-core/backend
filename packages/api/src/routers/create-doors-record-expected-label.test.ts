@@ -58,10 +58,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     };
     return chain;
   };
+  // The repository opens its own (nested) transaction inside the door's.
+  const tx: Record<string, unknown> = {
+    insert: insertChain,
+    transaction: async (cb: (t: unknown) => unknown) => cb(tx),
+  };
   const db = {
     insert: insertChain,
-    transaction: async (cb: (t: unknown) => unknown) =>
-      cb({ insert: insertChain }),
+    transaction: async (cb: (t: unknown) => unknown) => cb(tx),
     query: new Proxy({} as Record<string, unknown>, {
       get: () => ({ findFirst: async () => undefined }),
     }),

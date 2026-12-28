@@ -32,6 +32,8 @@
  *     periods (or never, after that many runs): a warning;
  *   - the TimescaleDB extension behind what the postgres image ships
  *     (`extension:timescaledb`): a warning;
+ *   - the event log at 80% of 5 million rows or 3 GB (`events:size`): a
+ *     warning, to decide again how long events are kept;
  *   - each scheduled pg-boss queue (`job:queue:<name>`, from the run ledger
  *     0532) on the same evidence rule as a TimescaleDB job: a warning;
  *   - inbound webhook secrets still in plain text on a pod with no vault key
@@ -42,6 +44,9 @@ import type { BackupHealth } from "@synap/database";
 import type { ConsoleReading } from "./console-reading.js";
 import type { HostReadingsRead, HostResources } from "./host-readings.js";
 import {
+  EVENT_LOG_BYTES_LIMIT,
+  EVENT_LOG_ROWS_LIMIT,
+  EVENT_LOG_WARN_PCT,
   DISK_CRITICAL_DAYS_LEFT,
   DISK_CRITICAL_FREE_BYTES,
   DISK_DAYS_LEFT_HYSTERESIS,
@@ -497,6 +502,12 @@ export interface PodOwnReadings {
    * alert as it is).
    */
   webhookSecrets?: { vaultKey: boolean; plain: number } | null;
+  /**
+   * The event log's size: an estimated row count and its bytes (cheap reads,
+   * never a count over `events`). Absent = not read; null = the read failed
+   * (both keep the alert as it is).
+   */
+  eventLog?: { rows: number; bytes: number } | null;
 }
 
 /** One scheduled pg-boss queue that failed since its last success. */
@@ -586,6 +597,18 @@ export const TIMESCALE_JOB_METRIC_PREFIX = "job:timescaledb:";
 export const TIMESCALE_EXTENSION_METRIC = "extension:timescaledb";
 export const SCHEDULED_QUEUE_METRIC_PREFIX = "job:queue:";
 export const VAULT_KEY_METRIC = "vaultKey:webhookSecrets";
+export const EVENT_LOG_METRIC = "events:size";
+
+/**
+ * How full the event log is against the nearer of its two limits, in percent
+ * (rows of 5 million, bytes of 3 GB: whichever is higher). Pure.
+ */
+export function eventLogUsedPct(log: { rows: number; bytes: number }): number {
+  return Math.max(
+    (log.rows / EVENT_LOG_ROWS_LIMIT) * 100,
+    (log.bytes / EVENT_LOG_BYTES_LIMIT) * 100
+  );
+}
 
 export type ReadingKind =
   | "readings"
@@ -604,7 +627,8 @@ export type ReadingKind =
   | "console"
   | "scheduledJob"
   | "extension"
-  | "vaultKey";
+  | "vaultKey"
+  | "eventLog";
 
 export type ReadingUnit = "percent" | "bytes" | "ratio" | "ms" | "none";
 
@@ -1021,6 +1045,30 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     }
   }
 
+  const eventLog = pod.eventLog;
+  const eventLogPct = eventLog ? eventLogUsedPct(eventLog) : null;
+  if (eventLog !== undefined) {
+    // Warning only. Once raised it holds until HYSTERESIS_POINTS below the
+    // line; unreadable keeps the level; only an episode keeps state.
+    const prevLevel = metrics[EVENT_LOG_METRIC]?.level ?? "ok";
+    const level: AlertLevel | null =
+      eventLogPct === null
+        ? null
+        : eventLogPct >= EVENT_LOG_WARN_PCT ||
+            (prevLevel !== "ok" &&
+              eventLogPct >= EVENT_LOG_WARN_PCT - HYSTERESIS_POINTS)
+          ? "warning"
+          : "ok";
+    if (level === "warning" || metrics[EVENT_LOG_METRIC]) {
+      metrics[EVENT_LOG_METRIC] = judgedMetric(
+        metrics[EVENT_LOG_METRIC],
+        level,
+        eventLogPct === null ? null : Math.round(eventLogPct),
+        nowIso
+      );
+    }
+  }
+
   // ── The readings, each with its mark. ──
   const fresh = hostState === "fresh" ? res : null;
   const readings: ResourceReading[] = [];
@@ -1231,6 +1279,25 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         name: "timescaledb",
         installed: ext.installed,
         available: ext.available,
+      },
+    });
+  }
+
+  const eventLogState = metrics[EVENT_LOG_METRIC];
+  if (eventLogState && eventLogState.level !== "ok") {
+    readings.push({
+      key: EVENT_LOG_METRIC,
+      kind: "eventLog",
+      value: eventLog?.bytes ?? null,
+      unit: "bytes",
+      mark: eventLogState.level,
+      since: eventLogState.since,
+      alerting: true,
+      detail: {
+        rows: eventLog?.rows ?? null,
+        rowsLimit: EVENT_LOG_ROWS_LIMIT,
+        bytesLimit: EVENT_LOG_BYTES_LIMIT,
+        usedPct: eventLogPct === null ? null : Math.round(eventLogPct),
       },
     });
   }

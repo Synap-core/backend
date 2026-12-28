@@ -152,6 +152,13 @@ export const POD_CARE_COPY_EN = {
     "On the pod host, run `synap update --force`: it adds VAULT_SERVER_KEY to deploy/.env if there is none, then restarts the pod, which moves the secrets into the vault.",
   "podCare.vaultKey.step.manual":
     "If the pod had a key before, put that same key back in deploy/.env instead (a new one cannot read what the old one encrypted), then restart.",
+  "podCare.events.label": "Decide how long your pod keeps events",
+  "podCare.events.why":
+    "Your pod’s record of everything that happens now holds {rows} events and takes {size}. That is {pct}% of the size (5 million events or 3 GB, whichever comes first) from which it is worth deciding how long to keep them. Nothing is broken and nothing is lost.",
+  "podCare.events.step.decide":
+    "Decide how long events should be kept: all of them for good, or only the most recent months.",
+  "podCare.events.step.tell":
+    "Tell the person who runs your pod, so the keeping time can be set. This card closes by itself once the history is well under that size.",
   "podCare.extension.label": "Update the TimescaleDB extension",
   "podCare.extension.why":
     "The database runs TimescaleDB {installed}; its postgres image ships {available}. Background jobs (compression, retention) can fail until it is updated.",

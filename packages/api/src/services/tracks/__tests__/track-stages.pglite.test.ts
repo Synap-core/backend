@@ -936,19 +936,22 @@ describe("M4 params update", () => {
   });
 });
 
+/** The project as a goal write needs it. */
+const GOAL_PROJECT = { id: PROJECT, workspaceId: null };
+
 describe("M4 params write is a SQL merge, not a whole-bag overwrite", () => {
   it("a write from a STALE read keeps the answer another writer landed in between", async () => {
     const stale = (await getTrack(trackId, human))!;
     // Another writer answers `audience` after `stale` was read…
-    await applyTrackParams(stale, { audience: "agencies" }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { audience: "agencies" }, USER);
     // …then this writer, still holding `stale`, answers `budget` only.
-    await applyTrackParams(stale, { budget: "900" }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { budget: "900" }, USER);
     expect((await getTrack(trackId, human))!.params).toEqual({
       audience: "agencies",
       budget: 900,
     });
     // A null clears exactly that key.
-    await applyTrackParams(stale, { budget: null }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { budget: null }, USER);
     expect((await getTrack(trackId, human))!.params).toEqual({
       audience: "agencies",
     });
@@ -1371,6 +1374,7 @@ describe("0302 emergent stages", () => {
     const { applyTrackStageAdd } = await import("../tracks-service.js");
     await applyTrackStageAdd(
       stale,
+      GOAL_PROJECT,
       { name: "One", key: "one" },
       {
         userId: USER,
@@ -1380,6 +1384,7 @@ describe("0302 emergent stages", () => {
     await expect(
       applyTrackStageAdd(
         stale,
+        GOAL_PROJECT,
         { name: "Two", key: "two" },
         {
           userId: USER,

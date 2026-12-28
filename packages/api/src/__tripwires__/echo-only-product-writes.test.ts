@@ -51,8 +51,6 @@ const matcher: Matcher = {
 
 /** Why a write that echoes and owes nothing may stay (the reason is checked at the site). */
 const R = {
-  SIBLING:
-    "Fixed on branch chain/owe-goals-documents, which lands first: this entry leaves when main is merged.",
   SEED: "A seed or template body: the space or package install that writes it already owes its own fact.",
   MEMBER:
     "A space member: the catalog binds workspaceMember.* to the log (reach log), and the log row is written beside the write.",
@@ -77,10 +75,6 @@ const NAMED: Record<string, { count: number; why: string }> = {
   "apps/api/src/startup/backfill-workspace-identity.ts": {
     count: 1,
     why: `${R.SCRIPT} a startup backfill of the space subtype, run once.`,
-  },
-  "packages/api/src/routers/entities/create.ts": {
-    count: 1,
-    why: `${R.SIBLING} entities.batchCreate.`,
   },
   "packages/api/src/services/synap-ai-ceiling.ts": {
     count: 1,
@@ -158,10 +152,6 @@ const NAMED: Record<string, { count: number; why: string }> = {
     count: 1,
     why: `${R.DERIVED} a space's chosen look for a kind.`,
   },
-  "packages/api/src/services/proposals/materialize-approved-document.ts": {
-    count: 1,
-    why: `${R.SIBLING} the approved-document materializer.`,
-  },
   "packages/api/src/services/reactions/welcome-import-effect.ts": {
     count: 1,
     why: `${R.CHANNEL} the person's own chat channel.`,
@@ -204,7 +194,7 @@ const NAMED: Record<string, { count: number; why: string }> = {
   },
   "packages/database/src/utils/claim-document-revision.ts": {
     count: 1,
-    why: `${R.SIBLING} a document's new revision: the document doors own that fact (chain/owe-goals-documents for documents.ts and the materializer).`,
+    why: `${R.BACKING} the shared writer of a new document (createDocumentWithContent): its doors owe document.create around it (createDocumentOwingFact); a page behind a cell, an intake or a session is that thing's body.`,
   },
   "packages/database/src/utils/materialize-entity.ts": {
     count: 1,
