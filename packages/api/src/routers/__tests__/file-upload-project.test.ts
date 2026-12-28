@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   materialize: vi.fn(),
+  owe: vi.fn(async (..._args: unknown[]) => ({ id: "fact-1" })),
   setBody: vi.fn(),
   storeFromPresigned: vi.fn(),
 }));
@@ -66,6 +67,19 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("../../services/entities/entity-fact.js", () => ({
+  commitEntityWrite: async (
+    _db: unknown,
+    write: (tx: unknown, events: unknown) => Promise<unknown>
+  ) => ({ result: await write({}, {}), afterCommit: async () => undefined }),
+  entityFactReceipt: () => ({ id: "fact-1", at: new Date(0) }),
+  owedOfReceipt: (receipt: unknown) => receipt,
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: h.owe,
+  dispatchOwed: vi.fn(),
+}));
 // The access door pulls in the whole access layer, which this total schema
 // mock cannot serve. The write gate is not under test here (its own suite is
 // file-upload-membership): the caller may write.
@@ -161,6 +175,24 @@ describe("upload lanes × project", () => {
     expect(res.status).toBe(200);
     expect(h.materialize).toHaveBeenCalledTimes(1);
     expect(filedProject()).toBe(P);
+  });
+
+  it("each lane owes one `entity.create` for the file, none when it cannot be made", async () => {
+    await buffered();
+    await finalize();
+    expect(h.owe.mock.calls.map((c) => c[1])).toEqual([
+      expect.objectContaining({
+        subjectType: "entity",
+        action: "create",
+        subjectId: "ent-1",
+        delivery: "full",
+      }),
+      expect.objectContaining({ subjectId: "ent-1", action: "create" }),
+    ]);
+    h.owe.mockClear();
+    h.materialize.mockRejectedValue(new Error("refused"));
+    await buffered();
+    expect(h.owe).not.toHaveBeenCalled();
   });
 
   it("no project ⇒ filed nowhere (both lanes)", async () => {

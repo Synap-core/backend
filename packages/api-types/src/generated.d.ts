@@ -48898,7 +48898,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;

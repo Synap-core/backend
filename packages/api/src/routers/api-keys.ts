@@ -39,9 +39,9 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import {
   createKeyOwingFact,
-  generateApiKey,
-  mintPersonKey,
-} from "../services/person-key-mint.js";
+  owingKeyStore,
+} from "../services/owing-key-create.js";
+import { generateApiKey, mintPersonKey } from "../services/person-key-mint.js";
 import {
   ExpiresInDaysSchema,
   GrantInputSchema,
@@ -73,7 +73,7 @@ import {
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertAccountNotAbove } from "../utils/workspace-role.js";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
@@ -1226,12 +1226,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its `apiKey.create` fact commit together.
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1241,8 +1238,8 @@ export const apiKeysRouter = router({
           keyType: "system",
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1252,14 +1249,18 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
         subjectId: apiKey.id,
         userId: ctx.userId,
         data: { keyName: input.keyName, keyPrefix, keyType: "system" },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -1455,21 +1456,11 @@ export const apiKeysRouter = router({
         });
       }
 
-      // The key and its `apiKey.create` fact commit together: this door's
-      // create owes it, the registration then verifies the key.
-      const minted: { owed: OwedEvent | null } = { owed: null };
+      // The key and its `apiKey.create` fact commit together; the registration
+      // then verifies the key.
+      const keys = owingKeyStore(resolvedWorkspaceId);
       const registration = await createAndVerifyHubInboundKey(
-        {
-          create: async (data, actingUserId) => {
-            const made = await createKeyOwingFact({
-              data,
-              actingUserId,
-              workspaceId: resolvedWorkspaceId,
-            });
-            minted.owed = made.owed;
-            return made.apiKey;
-          },
-        },
+        keys.store,
         {
           keyName,
           // hubId marks this as a Hub Protocol key (traceable in audit logs).
@@ -1507,32 +1498,19 @@ export const apiKeysRouter = router({
             ...registrationTrace,
           },
         });
-        if (minted.owed) await dispatchOwed(minted.owed);
+        // The key exists, so its fact is true.
+        await keys.deliver(ctx.userId);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Key was issued but verification failed. Flow: ${flowId}`,
         });
       }
 
-      // The log row takes the owed id, so the delivery adopts it.
-      await auditLog({
-        subjectType: "apiKey",
-        action: "create",
-        phase: "completed",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
-        data: {
-          keyName,
-          integration: input.integration,
-          strategy: input.strategy,
-          ...registrationTrace,
-        },
-        ...(minted.owed
-          ? { id: minted.owed.id, timestamp: minted.owed.at }
-          : {}),
+      await keys.deliver(ctx.userId, {
+        integration: input.integration,
+        strategy: input.strategy,
+        ...registrationTrace,
       });
-      if (minted.owed) await dispatchOwed(minted.owed);
 
       const podUrl =
         process.env.PUBLIC_URL?.replace(/\/$/, "") || "http://localhost:4000";

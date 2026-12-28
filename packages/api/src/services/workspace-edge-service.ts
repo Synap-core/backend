@@ -32,20 +32,19 @@
 import { z } from "zod";
 import {
   db,
-  getDb,
   workspaces,
   links,
   eq,
   and,
   ne,
   drizzleSql,
-  eventRepository,
   WorkspaceRepository,
   type WorkspaceSourceRole,
   type WorkspaceDefaultSource,
   type WorkspaceSettings,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { writeSettingsOwing } from "./workspace-settings-fact.js";
 import {
   commitLinkWrite,
   insertLinks,
@@ -127,11 +126,20 @@ export async function mergeWorkspaceSourceEdges(
   if (input.sourceRoles) patch.sourceRoles = mergedRoles;
   if (input.defaultSources) patch.defaultSources = mergedSources;
 
-  const dbConn = await getDb();
-  // Shared singleton — a fresh EventRepository has no registered hooks, so its
-  // emitCompleted() append would silently never reach the realtime/sync hooks.
-  const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-  await workspaceRepo.mergeSettings(workspaceId, patch, userId);
+  // The write and its `workspace.update` fact commit together.
+  await writeSettingsOwing({
+    workspaceId,
+    userId,
+    changedKeys: Object.keys(patch),
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(tx as never, events).mergeSettings(
+        workspaceId,
+        patch,
+        userId
+      ),
+    }),
+  });
 
   // Close the loop: materialize each declared `defaultSources[domain]` as the
   // `provider --feeds--> consumer` link the PLACEMENT ladder's rung-4 reads
