@@ -69,6 +69,16 @@ export const HYSTERESIS_POINTS = 5;
 /** A free-space rule clears once this much more than its floor is free. */
 export const DISK_FREE_HYSTERESIS_BYTES = 1024 ** 3;
 
+/**
+ * The size of the event log at which the founder wants to decide again how
+ * long events are kept (decision of 14 Dec 2026, "Keep everything for now"):
+ * 5 million rows or 3 GB, whichever comes first. A warning at 80% of either
+ * (EVENT_LOG_WARN_PCT), cleared HYSTERESIS_POINTS below it; never critical.
+ */
+export const EVENT_LOG_ROWS_LIMIT = 5_000_000;
+export const EVENT_LOG_BYTES_LIMIT = 3 * 1024 ** 3;
+export const EVENT_LOG_WARN_PCT = 80;
+
 /** Consecutive samples over a threshold before the alert is raised (~5 min). */
 export const SAMPLES_TO_RAISE = 3;
 
