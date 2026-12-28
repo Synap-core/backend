@@ -107,8 +107,7 @@ vi.mock("../../services/entities/entity-fact.js", () => ({
   entityFactReceipt: () => ({ id: "fact-1", at: new Date(0) }),
   owedOfReceipt: (receipt: unknown) => receipt,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
+vi.mock("@synap/events", () => ({
   oweEvent: h.owe,
   dispatchOwed: vi.fn(),
 }));

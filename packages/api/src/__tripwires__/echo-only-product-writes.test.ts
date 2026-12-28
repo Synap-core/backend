@@ -42,7 +42,7 @@ const matcher: Matcher = {
   // The repositories themselves call their own methods.
   scannedPath: (p) =>
     isSourcePath(p) && !p.startsWith("packages/database/src/repositories/"),
-  countForms: (code) => {
+  countForms: (code): Record<string, number> => {
     const n = echoOnlyWrites(code, REPOS);
     return n > 0 ? { echoOnly: n } : {};
   },
@@ -81,6 +81,10 @@ const NAMED: Record<string, { count: number; why: string }> = {
   "packages/api/src/routers/entities/create.ts": {
     count: 1,
     why: `${R.SIBLING} entities.batchCreate.`,
+  },
+  "packages/api/src/services/synap-ai-ceiling.ts": {
+    count: 1,
+    why: `${R.SECRET} the pod's own Synap AI key, made on first use; racing first turns each make one and keep the oldest, so all but one are retired at once.`,
   },
   "packages/api/src/routers/hub-protocol/rest/packages.ts": {
     count: 1,

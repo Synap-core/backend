@@ -45,6 +45,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  dispatchOwed: async () => 0,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   workspaces,
@@ -52,6 +57,7 @@ import {
   apiKeys,
   intelligenceServices,
   syncGeneration,
+  eventOutbox,
 } from "@synap/database/schema";
 import { intelligenceRegistryRouter } from "./intelligence-registry.js";
 
@@ -117,6 +123,7 @@ beforeAll(async () => {
     apiKeys,
     intelligenceServices,
     syncGeneration,
+    eventOutbox,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.query(
