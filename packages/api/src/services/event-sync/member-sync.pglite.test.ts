@@ -118,7 +118,9 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
       async (key: { kind: string }, patch: Record<string, unknown>) => {
         h.state[key.kind] = {
           ...(h.state[key.kind] ?? {}),
-          ...actual.normalizeKindStatePatch(patch),
+          // A copy, as a database keeps one: what the pass changes after a
+          // save is not stored until the next save.
+          ...structuredClone(actual.normalizeKindStatePatch(patch)),
         };
       }
     ),
