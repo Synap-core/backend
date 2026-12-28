@@ -95,6 +95,12 @@ import {
   type SectionRunnerUp,
 } from "../import/import-deep.js";
 import {
+  createUnitsRun,
+  mergeUnitsEngineStats,
+  type ImportEngine,
+  type UnitsEngineStats,
+} from "../import/import-units.js";
+import {
   buildCorpusMap,
   folderNoteGate,
   orderItemsByCorpusMap,
@@ -366,6 +372,8 @@ async function settleAgainstMatchedRecords(
     runnersUp?: ReadonlyMap<string, SectionRunnerUp[]>;
     folds?: Omit<Parameters<typeof takePromotedFolds>[1], "changedBy">;
     fileOfRef?: ReadonlyMap<string, string>;
+    /** The units engine drew the records: none is a stand-in for its note. */
+    units?: boolean;
   },
   rereadNotes: ReadonlyMap<string, string>
 ): Promise<{
@@ -429,7 +437,10 @@ async function settleAgainstMatchedRecords(
     operations,
     pod,
     variantTitleKey,
-    made.runnersUp
+    made.runnersUp,
+    // Units engine: a record is linked to an older one or made, never
+    // folded as an older copy of its note (plan 4ad38d8f, rule 44).
+    !made.units
   );
   for (const ref of [...settled.linkedRefs, ...settled.folded.keys()]) {
     delete made.changedBy?.[ref];
@@ -600,6 +611,13 @@ export type ImportAnalyzeInput = {
    * reason is said in its stats and quality report, never silently.
    */
   aiUnavailable?: string;
+  /**
+   * How a deep import draws records out of prose (plan 4ad38d8f): `draw`,
+   * the default (the AI draws, the rules fold), or `units` (the note cut into
+   * units, each labelled by the IS label route). Recorded in the run's facts,
+   * so a rerun replays it; only read with `aiStructure: true`.
+   */
+  engine?: ImportEngine;
   /**
    * The CSV column→kind table plan (one cheap IS call per CSV, not per row).
    * Its own flag, ON unless explicitly `false`: without it a CSV of people
@@ -1301,6 +1319,7 @@ export class ImportOrchestrator {
             availableProjects,
             ...(availableRelationTypes ? { availableRelationTypes } : {}),
             runWorkspaceId: workspaceId,
+            ...(input.engine ? { engine: input.engine } : {}),
             resolveExisting: makeGraphResolver(searchService, {
               userId,
               workspaceId: wsId,
@@ -1531,6 +1550,7 @@ export class ImportOrchestrator {
         ...(sectionRunnersUp ? { runnersUp: sectionRunnersUp } : {}),
         ...(deepFolds ? { folds: deepFolds } : {}),
         fileOfRef: recordFileByRef,
+        ...(stats.units ? { units: true } : {}),
       },
       // Only the AI draws records: a run read without it kept none to compare.
       new Map(
@@ -2585,6 +2605,14 @@ export class ImportOrchestrator {
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
     const changedBy: ImportChangedBy = {};
+    // The units engine's counts and fallback, across chunks (plan 4ad38d8f).
+    let unitsStats: UnitsEngineStats | undefined;
+    let engineFallback: string | undefined;
+    let unitsStopped: string | undefined;
+    const notStructuredWhy: Record<string, string> = {};
+    // One pin of the model and one engine decision for the whole import,
+    // never one per chunk.
+    const unitsRun = createUnitsRun();
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
@@ -2614,6 +2642,8 @@ export class ImportOrchestrator {
           availableProjects,
           ...(availableRelationTypes ? { availableRelationTypes } : {}),
           runWorkspaceId: workspaceId,
+          ...(input.engine ? { engine: input.engine } : {}),
+          unitsRun,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
           validateEntity,
@@ -2716,6 +2746,10 @@ export class ImportOrchestrator {
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
+      unitsStats = mergeUnitsEngineStats(unitsStats, deep.stats.units);
+      engineFallback = engineFallback ?? deep.stats.engineFallback;
+      unitsStopped = unitsStopped ?? deep.stats.unitsStopped;
+      Object.assign(notStructuredWhy, deep.stats.notStructuredWhy);
       // The chunk's refs are namespaced below: its changes follow them.
       for (const [ref, changes] of Object.entries(deep.stats.changedBy ?? {}))
         changedBy[`c${c}_${ref}`] = changes;
@@ -2834,6 +2868,7 @@ export class ImportOrchestrator {
         runnersUp: sectionRunnersUp,
         folds: { extractedFolded, extractedDropped },
         fileOfRef: recordFileByRef,
+        ...(unitsStats ? { units: true } : {}),
       },
       new Map([...fileByRef].filter(([ref]) => !unanswered.has(ref)))
     );
@@ -2923,6 +2958,11 @@ export class ImportOrchestrator {
       inventedFieldsDropped,
       kindCorrected,
       changedBy,
+      ...(input.engine === "units" ? { importEngine: input.engine } : {}),
+      ...(engineFallback ? { engineFallback } : {}),
+      ...(unitsStopped ? { unitsStopped } : {}),
+      ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
+      ...(unitsStats ? { units: unitsStats } : {}),
       ...matched.stats,
       sourceDocCount,
       byType,

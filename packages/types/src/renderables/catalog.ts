@@ -256,17 +256,24 @@ export function exampleEmbedProps(
 
 // ─── Key namespaces ──────────────────────────────────────────────────────────
 
-const BUILTIN_KEYS: ReadonlySet<string> = new Set<string>([
-  ...WIDGET_TYPE_KEYS,
-  ...Object.keys(WIDGET_BY_KEY),
-]);
+// Built on first use, not at import: a module-level `new Set([...Object.keys(
+// WIDGET_BY_KEY)])` is a top-level call a bundler must keep, and it dragged the
+// whole widget catalog (about 100 KB) into any bundle that only lists view kinds.
+let builtinKeys: ReadonlySet<string> | undefined;
+function builtinRenderableKeys(): ReadonlySet<string> {
+  builtinKeys ??= new Set<string>([
+    ...WIDGET_TYPE_KEYS,
+    ...Object.keys(WIDGET_BY_KEY),
+  ]);
+  return builtinKeys;
+}
 
 /**
  * Built-in widget keys are RESERVED: no pack, workspace or AI definition may
  * claim one. Installed cells are always namespaced (`cell:` / `generated:`).
  */
 export function isBuiltinRenderableKey(key: string): boolean {
-  return BUILTIN_KEYS.has(key);
+  return builtinRenderableKeys().has(key);
 }
 
 /** An installed (pack) or AI-generated cell key — lives in `widget_definitions`. */

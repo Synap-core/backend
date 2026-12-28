@@ -131,6 +131,8 @@ async function analyzeWithOrchestrator(
         sessionId: p.sessionId ?? null,
         // The caller's opt-in, carried by the job (deterministic when absent).
         ...(p.aiStructure === true ? { aiStructure: true } : {}),
+        // ...and the engine it asked for (the default when absent).
+        ...(p.engine ? { engine: p.engine } : {}),
         // The source root's stable identity (wave 2); absent on older jobs.
         ...(p.sourceRootId ? { sourceRootId: p.sourceRootId } : {}),
       },

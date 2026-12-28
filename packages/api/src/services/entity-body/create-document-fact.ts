@@ -27,6 +27,7 @@ export async function createDocumentOwingFact<T>(
     userId: string;
     workspaceId?: string | null;
     agentUserId?: string | null;
+    sessionId?: string | null;
   },
   create: (tx: typeof db, events: EventRepository) => Promise<T>,
   documentIdOf: (made: T) => string | undefined
@@ -51,6 +52,7 @@ export async function createDocumentOwingFact<T>(
             userId: fact.userId,
             workspaceId: fact.workspaceId ?? null,
             agentUserId: fact.agentUserId ?? null,
+            sessionId: fact.sessionId ?? null,
             data: {},
             delivery: "full",
           })

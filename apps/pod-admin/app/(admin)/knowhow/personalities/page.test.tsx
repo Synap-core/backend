@@ -1,8 +1,9 @@
 /**
- * The personalities grid, RENDERED (react-dom/server) over fake reads: a dot
- * for the default, a ring for "can also be", each said in words in both
- * languages; only the reader's own agents carry a menu; "Never changes
- * access" once.
+ * Who wears each personality (decision c4e710b9), RENDERED
+ * (react-dom/server) over fake reads: one row per personality listing only
+ * the agents that wear it, a dot for the default and a ring for "can also
+ * be", said in words in both languages; namesakes told apart; only the
+ * reader's own agents carry a remove control; "Never changes access" once.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -25,15 +26,33 @@ vi.mock("../../../../lib/trpc", () => {
   });
   const read = (data: () => unknown) => ({ useQuery: () => ok(data()) });
   const write = { useMutation: () => ({ isPending: false, error: null }) };
-  const usedBy = () =>
+  const wearer = (agentUserId: string, name: string, isDefault: boolean) => ({
+    agentUserId,
+    name,
+    isDefault,
+  });
+  const usedBy = ({ slug }: { slug: string }) =>
     h.usageFails
       ? { ...ok(undefined), isError: true }
       : ok({
-          agents: [
-            { agentUserId: "claude", isDefault: true },
-            { agentUserId: "muse", isDefault: false },
-          ],
+          agents:
+            slug === "dev"
+              ? [
+                  wearer("muse", "Muse", false),
+                  wearer("claude", "Claude Code", true),
+                  wearer("codex-1", "Codex", false),
+                  wearer("codex-2", "Codex", false),
+                ]
+              : [],
         });
+  const personality = (id: string, slug: string, name: string) => ({
+    id,
+    slug,
+    name,
+    skills: [],
+    scope: "pod",
+    archived: false,
+  });
   return {
     trpc: {
       useUtils: () => ({}),
@@ -50,20 +69,27 @@ vi.mock("../../../../lib/trpc", () => {
         list: read(() => [
           { id: "muse", name: "Muse", createdByUserId: "lee" },
           { id: "claude", name: "Claude Code", createdByUserId: "me" },
+          { id: "idle", name: "Idle Agent", createdByUserId: "me" },
+          {
+            id: "codex-1",
+            name: "Codex",
+            createdByUserId: "me",
+            hostComputer: { id: "c1", name: "Studio" },
+          },
+          {
+            id: "codex-2",
+            name: "Codex",
+            createdByUserId: "me",
+            hostComputer: { id: "c2", name: "Laptop" },
+          },
         ]),
         roster: read(() => ({ agents: [] })),
       },
       personalities: {
         list: read(() => ({
           personalities: [
-            {
-              id: "p1",
-              slug: "dev",
-              name: "Dev",
-              skills: [],
-              scope: "pod",
-              archived: false,
-            },
+            personality("p1", "dev", "Dev"),
+            personality("p2", "cto", "CTO"),
           ],
         })),
         setAgentDefault: write,
@@ -87,47 +113,71 @@ function draw(locale: "en" | "fr", usageFails = false): string {
   );
 }
 
-/** One grid cell's markup, by what a screen reader hears. */
-const cell = (html: string, label: string) =>
-  new RegExp(`<td[^>]*aria-label="${label}"[^>]*>(.*?)</td>`).exec(html)?.[1] ??
-  null;
+/** One group of a row's wearers ("default" / "also"), up to the next. */
+const group = (html: string, wears: "default" | "also") => {
+  const at = html.indexOf(`data-wears="${wears}"`);
+  if (at < 0) return null;
+  const next = html.indexOf("data-wears=", at + 1);
+  return html.slice(at, next < 0 ? undefined : next);
+};
 
-describe("the personalities grid", () => {
+describe("who wears each personality", () => {
+  it("never draws an agent that wears nothing, nor an agent grid", () => {
+    const html = draw("en");
+    expect(html).not.toContain("Idle Agent");
+    expect(html).not.toContain('role="grid"');
+  });
+
   it.each([
-    ["en", "Dev, Claude Code: Default", "Dev, Muse: Can also be"],
-    ["fr", "Dev, Claude Code : Par défaut", "Dev, Muse : Peut aussi être"],
+    ["en", "Default", "Can also be"],
+    ["fr", "Par défaut", "Peut aussi être"],
   ] as const)(
-    "says the dot and the ring in words (%s)",
-    (locale, own, other) => {
+    "groups the default apart from 'can also be', each said (%s)",
+    (locale, dflt, also) => {
       const html = draw(locale);
-      expect(cell(html, own)).toContain('data-hold="default"');
-      expect(cell(html, own)).toContain("bg-foreground");
-      expect(cell(html, other)).toContain('data-hold="also"');
-      expect(cell(html, other)).toContain("ring-2");
+      const defaults = group(html, "default")!;
+      const others = group(html, "also")!;
+      expect(defaults).toContain(`aria-label="${dflt}"`);
+      expect(defaults).toContain('data-hold="default"');
+      expect(defaults).toContain("Claude Code");
+      expect(defaults).not.toContain("Muse");
+      expect(others).toContain(`aria-label="${also}"`);
+      expect(others).toContain('data-hold="also"');
+      expect(others).toContain("Muse");
+      expect(others).not.toContain("Claude Code");
     }
   );
 
-  it("offers a menu on the reader's own agent only, theirs first", () => {
+  it("tells two agents of one name apart by their computer", () => {
     const html = draw("en");
-    expect(cell(html, "Dev, Claude Code: Default")).toContain("<button");
-    expect(cell(html, "Dev, Muse: Can also be")).not.toContain("<button");
-    expect(html.indexOf("/agents/claude")).toBeLessThan(
-      html.indexOf("/agents/muse")
+    expect(html).toContain("Codex · Studio");
+    expect(html).toContain("Codex · Laptop");
+    expect(html).not.toContain("Claude Code ·");
+  });
+
+  it("offers remove and Add on the reader's own agents only, theirs first", () => {
+    const html = draw("en");
+    expect(html).toContain('aria-label="Remove Claude Code from Dev"');
+    expect(html).not.toContain("Remove Muse");
+    expect(html).toContain('aria-label="Add an agent to Dev"');
+    const also = group(html, "also")!;
+    expect(also.indexOf("/agents/codex-1")).toBeLessThan(
+      also.indexOf("/agents/muse")
     );
   });
 
-  it("says it never changes access once, and whose default it is on a card", () => {
+  it("says a personality nobody wears in one quiet line, and never changes access once", () => {
     const html = draw("en");
+    expect(html.match(/No agent yet/g)).toHaveLength(1);
     expect(html.match(/Never changes access/g)).toHaveLength(1);
-    expect(html).not.toContain("Never a change of access");
-    expect(html).toContain("Default for Claude Code");
-    expect(draw("fr")).toContain("Par défaut pour Claude Code");
+    expect(draw("fr")).toContain("Aucun agent pour l’instant");
   });
 
-  it("draws nothing for unread holders, and says so", () => {
+  it("draws nothing for unread wearers, never 'no agent', and says so", () => {
     const html = draw("en", true);
     expect(html).not.toContain("data-hold");
-    expect(html).not.toContain("Claude Code: None");
+    expect(html).not.toContain("No agent yet");
+    expect(html).not.toContain("Add an agent to");
     expect(html).toContain("Couldn’t read who uses it.");
   });
 });

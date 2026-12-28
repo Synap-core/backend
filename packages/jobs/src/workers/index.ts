@@ -20,6 +20,7 @@ import {
   seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
+import { deleteQueueWithJobs } from "./delete-queue-with-jobs.js";
 import {
   handleDocumentSnapshot,
   handleDocumentRestore,
@@ -777,7 +778,7 @@ export async function registerAllWorkers(): Promise<void> {
   for (const name of RETIRED_QUEUES) {
     try {
       await boss.unschedule(name);
-      await boss.deleteQueue(name);
+      await deleteQueueWithJobs(boss, name);
       logger.info({ queue: name }, "Retired orphaned pg-boss queue");
     } catch (err) {
       logger.warn(

@@ -32,6 +32,10 @@ const h = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>,
   sent: [] as Array<{ items: Array<{ id: string; patch: unknown }> }>,
   answer: undefined as unknown,
+  /** The accepted option the lifecycle declares; null = none human-only. */
+  humanAccept: true,
+  /** The next press throws (a network failure), once. */
+  throwNext: false,
   receipts: [] as Array<{ title: string; tone: string }>,
 }));
 
@@ -80,7 +84,11 @@ vi.mock("../../../../lib/trpc", () => {
               property: "decisionStatus",
               options: [
                 { key: "proposed", category: "open" },
-                { key: "accepted", category: "done", humanOnly: true },
+                {
+                  key: "accepted",
+                  category: "done",
+                  ...(h.humanAccept ? { humanOnly: true } : {}),
+                },
                 { key: "superseded", category: "lost" },
                 { key: "rejected", category: "lost", humanOnly: true },
               ],
@@ -94,6 +102,10 @@ vi.mock("../../../../lib/trpc", () => {
             isPending: false,
             mutateAsync: async (input: (typeof h.sent)[number]) => {
               h.sent.push(input);
+              if (h.throwNext) {
+                h.throwNext = false;
+                throw new Error("network down");
+              }
               return (
                 h.answer ?? {
                   applied: input.items.map((i) => i.id),
@@ -122,6 +134,8 @@ beforeEach(() => {
   h.sent.length = 0;
   h.receipts.length = 0;
   h.answer = undefined;
+  h.humanAccept = true;
+  h.throwNext = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -159,6 +173,12 @@ const press = (label: string) =>
     b!.click();
   });
 
+/** "Accept all N" now asks once: the press, then Confirm. */
+const acceptAll = async (label: string) => {
+  await press(label);
+  await press("Confirm");
+};
+
 describe("/review?decisions=: accept a set in one press", () => {
   it("sends only the decisions still proposed, bound to that status", async () => {
     open({
@@ -175,7 +195,7 @@ describe("/review?decisions=: accept a set in one press", () => {
     expect(host.textContent).toContain("Decision 1");
     expect(host.textContent).not.toContain("Decision 3");
     expect(host.textContent).toContain("3 of this set no longer wait for you");
-    await press("Accept all 2");
+    await acceptAll("Accept all 2");
     expect(h.sent).toEqual([
       {
         items: [1, 2].map((n) => ({
@@ -199,7 +219,7 @@ describe("/review?decisions=: accept a set in one press", () => {
     const all = Array.from({ length: 28 }, (_, i) => i + 1);
     open(Object.fromEntries(all.map((n) => [id(n), entity(n)])));
     expect(button("Show all 28")).toBeTruthy();
-    await press("Accept all 28");
+    await acceptAll("Accept all 28");
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.items.map((i) => i.id)).toEqual(all.map(id));
   });
@@ -211,7 +231,7 @@ describe("/review?decisions=: accept a set in one press", () => {
       skipped: [{ id: id(2), reason: "Its status changed" }],
     };
     open({ [id(1)]: entity(1), [id(2)]: entity(2) });
-    await press("Accept all 2");
+    await acceptAll("Accept all 2");
     expect(host.querySelector("[role=alert]")?.textContent).toContain(
       "Decision 2: Its status changed"
     );
@@ -231,5 +251,71 @@ describe("/review?decisions=: accept a set in one press", () => {
     );
     expect(host.textContent).not.toContain("Nothing in this set waits");
     expect(button("Accept")).toBeUndefined();
+  });
+});
+
+describe("/review?decisions=: the press asks, explains and receipts", () => {
+  it("Accept all swaps for one sentence with Confirm and Cancel; Cancel writes nothing", async () => {
+    open({ [id(1)]: entity(1), [id(2)]: entity(2) });
+    await press("Accept all 2");
+    expect(h.sent).toEqual([]);
+    expect(host.textContent).toContain(
+      "2 decisions will be marked accepted. You can’t undo this from this page."
+    );
+    // The press was swapped, not kept beside the question.
+    expect(button("Accept all 2")).toBeUndefined();
+    expect(
+      [...host.querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Confirm", "Cancel"]);
+    await press("Cancel");
+    expect(h.sent).toEqual([]);
+    expect(button("Accept all 2")).toBeTruthy();
+  });
+
+  it("with no human-only accept option it says why, instead of hiding the button", () => {
+    h.humanAccept = false;
+    open({ [id(1)]: entity(1) });
+    expect(button("Accept")).toBeUndefined();
+    expect(host.textContent).toContain(
+      "no accepted step reserved for a person"
+    );
+  });
+
+  it("after a full success: ONE receipt with a door back, not 'Nothing waits' beside 'no longer wait'", async () => {
+    open({ [id(1)]: entity(1), [id(2)]: entity(2) });
+    await acceptAll("Accept all 2");
+    // The pod's re-read answers "accepted": the rows no longer wait.
+    h.reads = {
+      [id(1)]: entity(1, { status: "accepted" }),
+      [id(2)]: entity(2, { status: "accepted" }),
+    };
+    act(() => root.render(<ReviewPage viewer={{} as never} />));
+    expect(host.textContent).toContain("2 decisions accepted.");
+    expect(host.querySelector("a[href='/review']")?.textContent).toBe(
+      "Back to Review"
+    );
+    expect(host.textContent).not.toContain("Nothing in this set waits");
+    expect(host.textContent).not.toContain("no longer wait");
+  });
+
+  it("a failure list stays through a retry that errors, until a result replaces it", async () => {
+    h.answer = {
+      applied: [id(1)],
+      denied: [],
+      skipped: [{ id: id(2), reason: "Its status changed" }],
+    };
+    open({ [id(1)]: entity(1), [id(2)]: entity(2) });
+    await acceptAll("Accept all 2");
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Decision 2"
+    );
+    h.throwNext = true;
+    await acceptAll("Accept");
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Decision 2"
+    );
+    h.answer = undefined;
+    await acceptAll("Accept");
+    expect(host.querySelector("[role=alert]")).toBeNull();
   });
 });

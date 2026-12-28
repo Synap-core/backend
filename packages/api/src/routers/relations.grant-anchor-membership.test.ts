@@ -22,6 +22,7 @@ const {
   mockAddMember,
   mockRepoCtor,
   mockCheckPermission,
+  mockOwe,
   fromTables,
 } = vi.hoisted(() => {
   const fromTables: unknown[] = [];
@@ -41,6 +42,7 @@ const {
         };
       },
     }),
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
     __queue: selectQueue,
   };
   return {
@@ -48,6 +50,7 @@ const {
     mockAddMember,
     mockRepoCtor,
     mockCheckPermission: vi.fn(),
+    mockOwe: vi.fn(),
     fromTables,
   };
 });
@@ -66,6 +69,11 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: mockOwe,
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../utils/permission-check.js", () => ({
   checkPermissionOrPropose: mockCheckPermission,
 }));
@@ -103,6 +111,7 @@ beforeEach(() => {
   fromTables.length = 0;
   mockCheckPermission.mockResolvedValue({ allowed: true });
   mockAddMember.mockResolvedValue({ id: "member-1" });
+  mockOwe.mockResolvedValue({ id: "fact-1", at: new Date(0) });
 });
 
 describe("grantAnchorMembership — anchor resolves from the PROJECTS id space", () => {
@@ -130,6 +139,15 @@ describe("grantAnchorMembership — anchor resolves from the PROJECTS id space",
       { projectId: PROJECT_ID, userId: GRANTEE, role: "viewer" },
       ADMIN
     );
+    // And it is announced, once.
+    expect(mockOwe.mock.calls.map((c) => c[1])).toEqual([
+      expect.objectContaining({
+        subjectType: "projectMember",
+        action: "create",
+        subjectId: "member-1",
+        delivery: "full",
+      }),
+    ]);
   });
 
   it("entity-id anchor (no projects row): typed rejection, no insert attempted", async () => {

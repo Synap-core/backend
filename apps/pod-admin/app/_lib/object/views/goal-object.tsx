@@ -80,7 +80,10 @@ import {
   type GoalWriteResult,
   type VerdictEnding,
 } from "@synap-core/types/goal";
-import type { TrackVerdict } from "@synap-core/types/units";
+import {
+  trackStatusCategory,
+  type TrackVerdict,
+} from "@synap-core/types/units";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
@@ -234,7 +237,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     [goal, viewerId]
   );
 
-  if (query.isLoading) return frame.loading("Loading goal…");
+  if (query.isLoading) return frame.loading(t("goal.loading"));
   const fail = loadFailure(query.error, "Goal");
   if (fail || !goal || !view) {
     return frame.failure({
@@ -275,7 +278,9 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   ) =>
     settle(
       decision === "accepted" ? "accept" : "send_back",
-      decision === "accepted" ? "Accepted." : "Sent back.",
+      decision === "accepted"
+        ? t("goal.done.accepted")
+        : t("goal.done.sentBack"),
       async () =>
         readGoalWrite(
           await acceptCriterion.mutateAsync({
@@ -290,7 +295,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const move = (m: Extract<GoalStatusMove, { kind: "move" }>) =>
     settle(
       m.verb === "pause" ? "pause" : m.verb === "resume" ? "resume" : "move",
-      `${m.label} — done.`,
+      t("goal.done.move", { label: m.label }),
       async () =>
         readGoalWrite(
           await setStatus.mutateAsync({
@@ -302,7 +307,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     );
 
   const reopenGoal = async () => {
-    const result = await settle("reopen", "A new version is open.", async () =>
+    const result = await settle("reopen", t("goal.done.reopened"), async () =>
       readGoalWrite(await reopen.mutateAsync({ id }))
     );
     if (result?.goalId && result.goalId !== id) {
@@ -342,6 +347,17 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       : "unread",
   });
   const closed = layout.state === "closed";
+  // ONE reading of "paused", shared by the header pill, the rail and the
+  // body, so the three never tell different stories.
+  const paused = trackStatusCategory(goal.status) === "paused";
+  const emptyMoving: "none" | "paused" | "waits" | "pausedWaits" =
+    ready && ready.work.asks.length > 0
+      ? paused
+        ? "pausedWaits"
+        : "waits"
+      : paused
+        ? "paused"
+        : "none";
   const { tabs, shown } = goalTabs({ home: home.state, closed, asked });
   const criterionLeads = layout.primary?.kind === "criterion";
 
@@ -569,6 +585,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             key={key}
             sessions={sessions}
             onOpen={openSession}
+            empty={emptyMoving}
             aside={startingKey !== null}
             nothingWaits={
               layout.state === "moving" &&
@@ -627,7 +644,15 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           kind: "track",
           title: goal.name,
           // On both tabs, so they stay in place when the reader switches.
-          summary: header.purpose || undefined,
+          summary: header.purpose ? (
+            <span
+              className="line-clamp-3 block break-words"
+              title={header.purpose}
+              data-testid="goal-purpose"
+            >
+              {header.purpose}
+            </span>
+          ) : undefined,
           status: goalStatusPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
           primaryAction: headerAction(),
@@ -670,7 +695,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               ...(projectName && projectId
                 ? [
                     {
-                      label: "Project",
+                      label: t("goal.fact.project"),
                       value: (
                         <Link
                           href={
@@ -696,12 +721,25 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
                 : []),
               ...(header.kind
-                ? [{ label: "Kind of work", value: header.kind.mark.label }]
+                ? [
+                    {
+                      label: t("goal.fact.kind"),
+                      value: header.kind.mark.label,
+                    },
+                  ]
                 : []),
             ],
         railLabel: t("goal.rail.aria"),
         rail: !onProgress ? undefined : (
           <>
+            {paused && (
+              <p
+                className="type-meta text-foreground/70"
+                data-testid="goal-paused-note"
+              >
+                {t("goal.rail.paused")}
+              </p>
+            )}
             {header.marks.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {header.marks.map((m) => (
@@ -770,8 +808,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           ? undefined
           : {
               ids: [
-                { label: "Goal id", value: goal.id },
-                { label: "Project id", value: goal.projectId },
+                { label: t("goal.id.goal"), value: goal.id },
+                { label: t("goal.id.project"), value: goal.projectId },
               ],
               raw: goal,
             },
@@ -804,7 +842,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 : declaration.to === "archived"
                   ? "drop"
                   : "close",
-              "Declared.",
+              t("goal.done.declared"),
               async () =>
                 readGoalWrite(
                   await setStatus.mutateAsync({

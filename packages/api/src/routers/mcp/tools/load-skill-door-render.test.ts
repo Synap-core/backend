@@ -34,7 +34,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("../../../services/capability-briefs/load-skill.js", () => ({
-  resolveSkillContent: async () => h.skillText,
+  resolveSkillContentWithVersion: async () => ({
+    content: h.skillText,
+    served: null,
+  }),
 }));
 vi.mock(
   "../../../services/agent-identity-service.js",

@@ -1,9 +1,11 @@
 /**
  * THE chip that names an object and opens its one home (a role, a
- * personality): its glyph, its name, and at most one remove control. With no
- * `href` it names the object without a door (no home the reader may open).
+ * personality, an agent): its glyph (or its own mark, an agent's face), its
+ * name, and at most one remove control. With no `href` it names the object
+ * without a door (no home the reader may open).
  */
 
+import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { X } from "lucide-react";
 import Link from "next/link";
@@ -14,6 +16,7 @@ const FOCUS =
 export function DoorChip({
   href,
   Icon,
+  leading,
   label,
   ariaLabel,
   onRemove,
@@ -21,7 +24,6 @@ export function DoorChip({
   className = "inline-flex",
 }: {
   href: string | null;
-  Icon: LucideIcon;
   label: string;
   /** What the door says to assistive tech, when more than its label. */
   ariaLabel?: string;
@@ -29,10 +31,21 @@ export function DoorChip({
   removeLabel?: string;
   /** Its display (a list row hides it on a phone). */
   className?: string;
-}) {
+} & (
+  | { Icon: LucideIcon; leading?: never }
+  | {
+      /** The object's own mark in the glyph's place (an agent's `AgentMark`). */
+      leading: ReactNode;
+      Icon?: never;
+    }
+)) {
   const face = (
     <>
-      <Icon aria-hidden className="h-3 w-3 text-foreground/50" />
+      {Icon ? (
+        <Icon aria-hidden className="h-3 w-3 text-foreground/50" />
+      ) : (
+        leading
+      )}
       {label}
     </>
   );

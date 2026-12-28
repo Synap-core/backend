@@ -434,6 +434,7 @@ function readingName(t: T, r: Reading): string {
     case "search":
     case "console":
     case "vaultKey":
+    case "eventLog":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -549,6 +550,16 @@ function readingDetail(
     }
     case "vaultKey":
       return t("detail.vaultKey");
+    case "eventLog": {
+      const rows = num(d.rows);
+      const pct = num(d.usedPct);
+      return rows !== null && pct !== null
+        ? t("detail.eventLog", {
+            rows: formatNumber(rows, { locale }),
+            pct: formatNumber(pct, { locale }),
+          })
+        : null;
+    }
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");

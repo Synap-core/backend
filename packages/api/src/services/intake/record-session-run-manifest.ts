@@ -55,6 +55,13 @@ export interface SessionRunManifest {
   model: string | null;
   provider?: string | null;
   promptVersion: string;
+  /**
+   * The engine an import asked for (`"units"`: segment first, the AI labels,
+   * plan 4ad38d8f); absent on a run of today's engine. A rerun replays it.
+   */
+  importEngine?: ImportEngineName;
+  /** Why that engine was not the one that read the notes (e.g. the IS has no label route). */
+  engineFallback?: string;
   idempotencyNamespace?: string;
   /** Set on a rerun session: which run it replays, and how (`rerunSession`). */
   rerun?: RunRerunLineage;
@@ -169,12 +176,23 @@ export type RunManifestPatch = Partial<
   Omit<SessionRunManifest, "version" | "updatedAt">
 >;
 
+/**
+ * How a deep import draws records out of a note: `draw` (today's: the AI
+ * draws, the import's rules fold) or `units` (segment first: the pod cuts the
+ * note into units, the AI labels each, plan 4ad38d8f).
+ */
+export type ImportEngineName = "draw" | "units";
+
 /** The IS `client.structure()` run facts (`r.meta`), as the client types them. */
 export interface StructureRunMeta {
   engine: "structure" | "degraded";
   model: string | null;
   provider: string | null;
   promptVersion: string;
+  /** Set by the import: the engine it was asked to read with (see `ImportEngineName`). */
+  importEngine?: ImportEngineName;
+  /** Set by the import: why that engine fell back to today's. */
+  engineFallback?: string;
   timings?: {
     waitMs: number;
     extractMs: number;
@@ -222,7 +240,13 @@ export function runFactsFromStructureMeta(
   } = {}
 ): Pick<
   SessionRunManifest,
-  "engine" | "model" | "provider" | "promptVersion" | "timings"
+  | "engine"
+  | "model"
+  | "provider"
+  | "promptVersion"
+  | "timings"
+  | "importEngine"
+  | "engineFallback"
 > {
   const timings = runTimingsFrom(meta, opts.podTimings);
   const withTimings = timings ? { timings } : {};
@@ -233,6 +257,8 @@ export function runFactsFromStructureMeta(
       provider: meta.provider,
       promptVersion: meta.promptVersion,
       ...withTimings,
+      ...(meta.importEngine ? { importEngine: meta.importEngine } : {}),
+      ...(meta.engineFallback ? { engineFallback: meta.engineFallback } : {}),
     };
   }
   // `degraded`: the outcome itself is degraded but the IS sent no `meta` (an IS
@@ -296,6 +322,13 @@ export function mergeStructureRunMeta(
     provider: same(a.provider, b.provider),
     promptVersion: same(a.promptVersion, b.promptVersion),
     // Timings of two calls do not fold into one run's timings: omitted.
+    // The import's engine is the run's, said once by any of its calls.
+    ...((a.importEngine ?? b.importEngine)
+      ? { importEngine: a.importEngine ?? b.importEngine }
+      : {}),
+    ...((a.engineFallback ?? b.engineFallback)
+      ? { engineFallback: a.engineFallback ?? b.engineFallback }
+      : {}),
   };
 }
 
@@ -333,6 +366,12 @@ export function readSessionRunManifest(
       : {}),
     promptVersion:
       typeof r.promptVersion === "string" ? r.promptVersion : UNKNOWN,
+    ...(r.importEngine === "draw" || r.importEngine === "units"
+      ? { importEngine: r.importEngine }
+      : {}),
+    ...(typeof r.engineFallback === "string"
+      ? { engineFallback: r.engineFallback.slice(0, 1000) }
+      : {}),
     ...(typeof r.idempotencyNamespace === "string"
       ? { idempotencyNamespace: r.idempotencyNamespace }
       : {}),
@@ -465,6 +504,8 @@ export function mergeRunManifest(
   const guidelineStatus = pick("guidelineStatus");
   const provider = pick("provider");
   const idempotencyNamespace = pick("idempotencyNamespace");
+  const importEngine = pick("importEngine");
+  const engineFallback = pick("engineFallback");
   const timings = pick("timings");
   const progress = pick("progress");
   const result = pick("result");
@@ -491,6 +532,8 @@ export function mergeRunManifest(
       pick("model") === undefined ? UNKNOWN : (pick("model") as string | null),
     ...(provider !== undefined ? { provider } : {}),
     promptVersion: (pick("promptVersion") as string | undefined) ?? UNKNOWN,
+    ...(importEngine ? { importEngine } : {}),
+    ...(engineFallback ? { engineFallback } : {}),
     ...(idempotencyNamespace ? { idempotencyNamespace } : {}),
     ...(rerun ? { rerun } : {}),
     ...(timings ? { timings } : {}),
