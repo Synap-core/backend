@@ -50,10 +50,11 @@ export interface MemberProgress {
   failed?: true;
   /**
    * It is not read and not counted: the person deleted its record in the pod
-   * (`deleted`), or a whole listing no longer shows it (`unlisted`). Its
-   * progress is kept: a parent that comes back never reuses a generation.
+   * (`deleted`), a rule now leaves it out (`skipped`), or a whole listing no
+   * longer shows it (`unlisted`). Its progress is kept: a parent that comes
+   * back goes on from its offset and never reuses a generation.
    */
-  left?: "deleted" | "unlisted";
+  left?: "deleted" | "skipped" | "unlisted";
 }
 
 export interface MemberState {

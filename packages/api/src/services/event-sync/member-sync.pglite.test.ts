@@ -56,6 +56,8 @@ const h = vi.hoisted(() => ({
   /** Writes the rule refuses (a relation create). */
   denyEdges: false,
   denyMarks: false,
+  /** The person's stored rules, by kind. */
+  intake: {} as Record<string, unknown>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -99,7 +101,10 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return { state: { ...h.state[key.kind] } };
+      return {
+        state: { ...h.state[key.kind] },
+        ...(h.intake[key.kind] ? { intake: h.intake[key.kind] } : {}),
+      };
     }),
     readToolKindStates: vi.fn(async () => new Map()),
     // The run state of each kind, from the stand-in store (a stand-in tool id is not a uuid).
@@ -382,6 +387,7 @@ beforeEach(async () => {
   h.summaries = [];
   h.denyEdges = false;
   h.denyMarks = false;
+  h.intake = {};
   h.findApproved.mockResolvedValue({ id: "approved-import" });
   h.proposalStatus.mockResolvedValue("approved");
   h.decision.mockImplementation(
@@ -1239,6 +1245,62 @@ describe("what a person deleted", () => {
     expect((await listing()).rows).toEqual(["Song B@1", "Song C@2"]);
   });
 
+  // Cut: a "changed since" listing is not the whole list, so only the rule
+  // itself can say why the parent is not read.
+  it.each([false, true])(
+    "a parent half read that a rule now leaves out is no longer read, counted or waited for (a cut listing: %s)",
+    async (more) => {
+      servePlaylists({ P1: "a", P2: "b" });
+      h.members = {
+        P1: { items: [song("A"), song("B"), song("C"), song("D"), song("E")] },
+        P2: { items: [song("F")] },
+      };
+      h.failMembers = (p) =>
+        p.id === "P1" && Number(p.offset) === PAGE
+          ? { message: "gone", errorClass: "target_missing" }
+          : null;
+      const half = await run();
+      expect(progressOf(half, "P1").read).toMatchObject({ offset: PAGE });
+      expect(membersSummary(half.parent.members as never)).toMatchObject({
+        parents: { done: 1, known: 2 },
+        filling: true,
+      });
+
+      h.failMembers = null;
+      h.intake[PARENT_KEY] = {
+        exclude: [
+          {
+            key: "not-p1",
+            label: "Not this one",
+            when: [{ path: "name", equals: "List P1" }],
+          },
+        ],
+      };
+      const mapping = parentMapping();
+      if (more) {
+        (mapping.read as Record<string, unknown>).steadyParams = {
+          since: "{since}",
+        };
+      }
+      h.calls = [];
+      const after = await run(CONN_A, { mapping });
+      expect(asked()).toEqual([]);
+      expect(progressOf(after, "P1").left).toBe("skipped");
+      expect(membersSummary(after.parent.members as never)).toMatchObject({
+        parents: { done: 1, known: 1 },
+        read: 1,
+        filling: false,
+        failed: 0,
+      });
+
+      // The rule is taken back: it goes on from where it stopped.
+      h.intake = {};
+      const back = await run();
+      expect(asked()).toEqual([`P1:${PAGE}`]);
+      expect(progressOf(back, "P1").left).toBeUndefined();
+    }
+  );
+
   it("a parent a whole listing no longer shows is not waited for", async () => {
     servePlaylists({ P1: "a", P2: "b" });
     h.members = { P1: { items: [song("A")] }, P2: { items: [song("B")] } };
@@ -1545,6 +1607,34 @@ describe("the ordered read says how far the source is", () => {
       total: 5,
       announced: 5,
       filling: false,
+    });
+  });
+
+  it("a half-read parent a rule now leaves out is no longer filling: only what is here is said", async () => {
+    serve("s1", [song("A"), song("B"), song("C"), song("D"), song("E")]);
+    h.failMembers = (p) =>
+      Number(p.offset) === PAGE
+        ? { message: "gone", errorClass: "target_missing" }
+        : null;
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({ filling: true, announced: 5 });
+    h.intake[PARENT_KEY] = {
+      exclude: [
+        {
+          key: "no-road",
+          label: "Not this one",
+          when: [{ path: "name", equals: "Road" }],
+        },
+      ],
+    };
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({
+      types: [LINK],
+      total: 3,
+      filling: false,
+      announced: null,
     });
   });
 

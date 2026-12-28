@@ -129,6 +129,28 @@ export function listedParents(
   return out;
 }
 
+/** The provider ids of a page's raw items that did not land: a rule (the person's or the mapping's) left them out. */
+export function skippedParents(
+  plan: MemberPlan,
+  rawItems: readonly unknown[],
+  landed: readonly ListedParent[]
+): string[] {
+  const ids = new Set(landed.map((l) => l.id));
+  return rawItems.flatMap((raw) => {
+    const id = readText(raw, plan.mapping.record.id);
+    return id && !ids.has(id) ? [id] : [];
+  });
+}
+
+/** What a run's listing said of the parents. */
+export interface ParentListing {
+  parents: readonly ListedParent[];
+  /** Listed by the service and left out by a rule: never read, never waited for. */
+  skipped: readonly string[];
+  /** The listing was the entire list: a parent absent from it left the service. */
+  whole: boolean;
+}
+
 function scalarText(value: unknown): string | undefined {
   if (typeof value === "string") return value.trim() || undefined;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -353,16 +375,15 @@ async function deletedAmong(entityIds: string[]): Promise<Set<string>> {
 }
 
 /**
- * Run the member pass for the parents this run listed and landed (`whole`:
- * the listing was the entire list, so a parent absent from it left the
- * service). Never throws for what concerns the members alone (it records it in
- * the state's `members`); `stop` carries a failure the whole connection
- * shares. A connection removed or paused meanwhile throws (`run.renew`).
+ * Run the member pass for the parents this run listed and landed. Never
+ * throws for what concerns the members alone (it records it in the state's
+ * `members`); `stop` carries a failure the whole connection shares. A
+ * connection removed or paused meanwhile throws (`run.renew`).
  */
 export async function runMemberPass(
   run: MemberRun,
   plan: MemberPlan,
-  listing: { parents: readonly ListedParent[]; whole: boolean },
+  listing: ParentListing,
   parentGate: SyncWriteGate,
   env: MemberEnv
 ): Promise<MemberPassResult> {
@@ -394,9 +415,15 @@ export async function runMemberPass(
     delete p.left;
     listed.push({ parent, p });
   }
+  for (const id of listing.skipped) {
+    const p = state.parents[id];
+    if (p && !shown.has(id)) state.parents[id] = { ...p, left: "skipped" };
+  }
   if (listing.whole) {
     for (const [id, p] of Object.entries(state.parents)) {
-      if (!shown.has(id)) state.parents[id] = { ...p, left: "unlisted" };
+      if (!shown.has(id) && !listing.skipped.includes(id)) {
+        state.parents[id] = { ...p, left: "unlisted" };
+      }
     }
   }
   state.error = null;

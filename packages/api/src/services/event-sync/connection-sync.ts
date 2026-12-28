@@ -90,6 +90,7 @@ import {
 import {
   listedParents,
   runMemberPass,
+  skippedParents,
   type ListedParent,
   type MemberEnv,
 } from "./member-sync.js";
@@ -1734,6 +1735,7 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents this run lands are collected for the member pass that follows.
   const memberPlan = memberPlanOf(run.ctx);
   const listed: ListedParent[] = [];
+  const skipped: string[] = [];
   // Writes the rule did not auto-approve, gathered across pages and filed as
   // ONE proposal for the run.
   const deferred = emptySyncGraph();
@@ -1773,7 +1775,9 @@ async function runAuto(run: KindRun): Promise<void> {
       gate
     );
     if (memberPlan) {
-      listed.push(...listedParents(memberPlan, items, landed.entityIds));
+      const parents = listedParents(memberPlan, items, landed.entityIds);
+      listed.push(...parents);
+      skipped.push(...skippedParents(memberPlan, items, parents));
     }
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
@@ -1841,6 +1845,7 @@ async function runAuto(run: KindRun): Promise<void> {
       memberPlan,
       {
         parents: listed,
+        skipped,
         // Read from its first page to its last, with no "changed since" filter.
         whole:
           !resuming &&
