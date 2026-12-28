@@ -3200,6 +3200,53 @@ describe("S6/A8 — synap_space_hint is forwarded to the consent screen as space
   });
 });
 
+// ─── synap_sign_in=cloud — the app's one-tap Synap Cloud sign-in hint ────────
+
+describe("synap_sign_in is forwarded to the consent screen as a hint, for pod apps only", () => {
+  const consentTarget = async (res: Response) => {
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get("location")!);
+  };
+
+  it("`cloud` is carried to the consent screen", async () => {
+    cacheApp();
+    const target = await consentTarget(
+      await authorizeApp({ synap_sign_in: "cloud" })
+    );
+    expect(target.searchParams.get("synap_sign_in")).toBe("cloud");
+  });
+
+  it("any other value is dropped, and no hint means none carried", async () => {
+    for (const other of ["Cloud", "password", "cloud ", "1", ""]) {
+      cacheApp();
+      const target = await consentTarget(
+        await authorizeApp({ synap_sign_in: other })
+      );
+      expect(target.searchParams.has("synap_sign_in")).toBe(false);
+    }
+    cacheApp();
+    const none = await consentTarget(await authorizeApp({}));
+    expect(none.searchParams.has("synap_sign_in")).toBe(false);
+  });
+
+  it("an MCP client's hint is dropped", async () => {
+    const { body: client } = await register();
+    const target = await consentTarget(
+      await oauthApp.request(
+        authorizeUrl({
+          response_type: "code",
+          client_id: client.client_id,
+          redirect_uri: CALLBACK,
+          code_challenge: CHALLENGE,
+          code_challenge_method: "S256",
+          synap_sign_in: "cloud",
+        })
+      )
+    );
+    expect(target.searchParams.has("synap_sign_in")).toBe(false);
+  });
+});
+
 // ─── Item 8 — the document's reason reaches the consent screen ───────────────
 
 describe("consent carries synap_requests[].reason as app.permissions[i].reason", () => {
