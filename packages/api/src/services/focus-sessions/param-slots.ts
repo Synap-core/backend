@@ -290,6 +290,27 @@ export function unfilledPlaceholders(
 }
 
 /**
+ * The goal text a run reads: the template, or an OVERRIDE the caller handed
+ * over. An override still holding one of the playbook's own `{param}` /
+ * `@{arg:param}` placeholders was "resolved" by another grammar and nothing
+ * rendered it, so it is rendered here with the run's values; an override with
+ * none is used as it is. ONE rule for the run funnel (`instantiateSession`)
+ * and the generate door (`generate-run`): `render` is the caller's own
+ * `resolveGoal(text, values, playbookId)`.
+ */
+export function resolveGoalOverride(
+  override: string | null | undefined,
+  template: string,
+  declared: readonly PlaybookParam[],
+  render: (text: string) => string
+): string {
+  if (override == null) return render(template);
+  return unfilledPlaceholders([override], declared).length > 0
+    ? render(override)
+    : override;
+}
+
+/**
  * The refusal for a start whose goal or title still holds `{input}`: which
  * input, and how to give it. Same voice as {@link missingParamsRefusal}.
  */
