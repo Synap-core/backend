@@ -270,7 +270,7 @@ async function addVersion(n: number, text: string): Promise<string> {
 
 const cpCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
 /** What the Control Plane answers; a test may change it. */
-let cpAnswer: () => Response;
+let cpAnswer: (signal?: AbortSignal) => Response | Promise<Response>;
 
 beforeAll(async () => {
   h.owner = A;
@@ -386,13 +386,15 @@ beforeEach(() => {
     new Response(JSON.stringify({ sent: true }), { status: 200 });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init?: { body?: string }) => {
-      cpCalls.push({
-        path: new URL(url).pathname,
-        body: JSON.parse(init?.body ?? "{}"),
-      });
-      return cpAnswer();
-    })
+    vi.fn(
+      async (url: string, init?: { body?: string; signal?: AbortSignal }) => {
+        cpCalls.push({
+          path: new URL(url).pathname,
+          body: JSON.parse(init?.body ?? "{}"),
+        });
+        return cpAnswer(init?.signal);
+      }
+    )
   );
 });
 
@@ -987,6 +989,45 @@ describe("the invite's email", () => {
       expect(cpCalls).toEqual([]);
     }
   );
+
+  it("a Control Plane that never answers does not hold the share: it is given up on, the link handed over", async () => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const asked: number[] = [];
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => {
+        asked.push(ms);
+        return real(20);
+      });
+    cpAnswer = (signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      });
+    try {
+      const { person } = await sharePage(fresh());
+      expect(person).toMatchObject({ emailSent: false, noMailer: false });
+      expect(person.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(asked).toEqual([10_000]);
+    } finally {
+      timeout.mockRestore();
+    }
+  }, 5_000);
+
+  it("a pod that cannot read the sharer's name still shares and hands over the link", async () => {
+    const db = h.db as { query: { users: { findFirst: unknown } } };
+    const read = vi
+      .spyOn(db.query.users as { findFirst: () => unknown }, "findFirst")
+      .mockRejectedValue(new Error("connection lost"));
+    try {
+      const { person } = await sharePage(fresh());
+      expect(read).toHaveBeenCalled();
+      expect(person).toMatchObject({ emailSent: false, noMailer: false });
+      expect(person.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(cpCalls).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  });
 });
 
 describe("who may share, and what", () => {

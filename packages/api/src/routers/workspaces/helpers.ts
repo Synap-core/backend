@@ -278,7 +278,7 @@ export async function sendCpInviteEmail(
       headers: { "Content-Type": "application/json", ...auth.headers },
       body: JSON.stringify({ ...body, ...podSubdomainClaim() }),
       // The inviter waits for this answer, and the invite's link comes with it.
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       const reason = `The Control Plane refused the invite email (${res.status}): ${await cpErrorText(res)}`;
@@ -344,10 +344,16 @@ export async function emailInvite(input: {
         "This pod is not connected to a Control Plane, so no invite email was sent.",
     };
   }
-  const inviter = await db.query.users.findFirst({
-    where: eq(users.id, input.inviterUserId),
-    columns: { name: true },
-  });
+  let inviter: { name: string | null } | undefined;
+  try {
+    inviter = await db.query.users.findFirst({
+      where: eq(users.id, input.inviterUserId),
+      columns: { name: true },
+    });
+  } catch (err) {
+    logger.warn({ err }, "Invite email not sent: the inviter was not read");
+    return { sent: false, reason: "The pod could not read who is inviting." };
+  }
   const body: Record<string, string> = {
     type: input.type,
     email: input.email,
