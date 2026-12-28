@@ -1873,9 +1873,10 @@ export async function connectOAuthApp(args: {
   /**
    * What the screen offered (permissions, pod-wide, pod place, templates),
    * recorded as what the person answered (`recordConsentedDocument`). Absent:
-   * `permissions` and `podWide`.
+   * `permissions` and `podWide`. Null: the person answered nothing (an admin
+   * approved the app for the pod), so any earlier record is forgotten.
    */
-  answered?: AccessAsked;
+  answered?: AccessAsked | null;
 }): Promise<{ appId: string; publicId: string; proposalId: string }> {
   assertOwnerCredential("connect an app", {
     agentUserId: args.ctx.agentUserId,
@@ -2013,12 +2014,15 @@ export async function connectOAuthApp(args: {
   // (`consentedDocumentHolds`). The consent screen was rendered from the
   // cached document this authorization just validated.
   await recordConsentedDocument(repo, app.id, args.oauthClientId, {
-    asked: args.answered ?? {
-      permissions: args.permissions,
-      podWide: args.podWide ?? [],
-      podPlace: [],
-      templates: [],
-    },
+    asked:
+      args.answered !== undefined
+        ? args.answered
+        : {
+            permissions: args.permissions,
+            podWide: args.podWide ?? [],
+            podPlace: [],
+            templates: [],
+          },
     ...(add ? { added: args.ask!.map((a) => a.permission) } : {}),
   });
   return { appId: app.id, publicId: app.publicId, proposalId: proposal.id };
@@ -2047,7 +2051,7 @@ async function recordConsentedDocument(
       podWide: readonly string[];
       podPlace?: readonly string[];
       templates?: readonly string[];
-    };
+    } | null;
     /** The permissions a short ask added. */
     added?: readonly string[];
   }
@@ -2065,7 +2069,10 @@ async function recordConsentedDocument(
     podPlace: string[];
     templates: string[];
   } | null;
-  if (consent.added) {
+  if (!consent.asked) {
+    asked = null;
+  } else if (consent.added) {
+    const offered = consent.asked;
     const before = consentedAskOf((await repo.get(appId))?.metadata);
     const added = new Set(consent.added);
     asked = before
@@ -2073,11 +2080,11 @@ async function recordConsentedDocument(
           permissions: uniq([...before.permissions, ...added]),
           podWide: uniq([
             ...before.podWide,
-            ...consent.asked.podWide.filter((p) => added.has(p)),
+            ...offered.podWide.filter((p) => added.has(p)),
           ]),
           podPlace: uniq([
             ...before.podPlace,
-            ...(consent.asked.podPlace ?? []).filter((p) => added.has(p)),
+            ...(offered.podPlace ?? []).filter((p) => added.has(p)),
           ]),
           templates: before.templates,
         }

@@ -163,6 +163,10 @@ vi.mock("@synap/database", async () => {
           ),
         }),
       }),
+      // The person's live connection of an app: nobody here holds one.
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }),
       query: {
         oauthClients: {
           findFirst: ({ where }: any) =>

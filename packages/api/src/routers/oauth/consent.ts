@@ -1040,14 +1040,12 @@ export async function podConsentDecision(
 ): Promise<PodConsentDecision> {
   const decided = await podApprovalDecision(req, member, params);
   // The person's own earlier consent is a second way to be silent, tried only
-  // where the pod's approval did not already decide for them: the screen is
-  // refused or asked for for any other reason (`prompt=consent`, a
-  // `synap_ask`, an old sign-in) and stays.
+  // where the pod's approval did not already decide for them. Any other reason
+  // for the screen stays, a lapsed approval first: the app changed since an
+  // admin looked, and they look again (decision 15a58e96).
   if (
     decided.decision === "consent" &&
-    (decided.reason === "not_approved" ||
-      decided.reason === "lapsed" ||
-      decided.reason === "nothing_to_give")
+    (decided.reason === "not_approved" || decided.reason === "nothing_to_give")
   ) {
     return (await rememberedConnection(req, member, params)) ?? decided;
   }
@@ -1884,15 +1882,8 @@ export async function decideOAuthAuthorization(
               permissions,
               podWide: [],
               approved: podApproved.pairs,
-              // Only what the approval offered the person was answered.
-              answered: {
-                ...accessAskedOf(req.client, []),
-                permissions: permissions.filter((p) =>
-                  podApproved.approval.template.permissions.includes(p)
-                ),
-                podWide: [],
-                podPlace: [],
-              },
+              // An admin answered, not this person: nothing to remember.
+              answered: null,
               ctx,
               presenceChecked: "oauth.podApproved",
             })

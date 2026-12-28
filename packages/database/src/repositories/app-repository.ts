@@ -988,7 +988,8 @@ export class AppRepository {
     if (consented.structuralSha256)
       extra.consentedStructuralSha256 = consented.structuralSha256;
     if (consented.clientName) extra.consentedClientName = consented.clientName;
-    if (consented.asked) extra.consentedAsk = consented.asked;
+    // Null is written: it forgets what an earlier consent recorded.
+    if (consented.asked !== undefined) extra.consentedAsk = consented.asked;
     const [row] = await this.db
       .update(apps)
       .set({

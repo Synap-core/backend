@@ -850,10 +850,10 @@ describe("an app that is not a Synap app is bound to the document the person con
         await q<{
           id: string;
           public_id: string;
-          oauth_client_id: string;
+          oauthClientId: string;
           metadata: Record<string, unknown>;
         }>(
-          `select id, public_id, oauth_client_id, metadata from apps where owner_user_id = $1 and oauth_client_id = $2 and revoked_at is null`,
+          `select id, public_id, oauth_client_id as "oauthClientId", metadata from apps where owner_user_id = $1 and oauth_client_id = $2 and revoked_at is null`,
           [OWNER, UNVERIFIED]
         )
       ).rows[0]!;
