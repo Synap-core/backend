@@ -113,7 +113,7 @@ import {
   connectAdvance,
   readCodeHostResult,
 } from "./connect-success-model";
-import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
+import { keyUseLine, type KeyUseLine } from "./key-use";
 import {
   afterConnectHref,
   connectStepView,
@@ -987,9 +987,17 @@ function Refusal({ title, detail }: { title: string; detail?: string }) {
  * saves it through `capabilities.credentials.add`, tied to the package.
  * The key is held in the field until that call, never in the address.
  */
-function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
+export function VaultStep({
+  flow,
+  offerKey,
+}: {
+  flow: FlowState;
+  offerKey: string;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
+  // Set once the key is saved: the step then ends on the success step.
+  const [saved, setSaved] = useState<SavedKey | null>(null);
   const read = trpc.connectors.intakeOffers.useQuery(
     {},
     { retry: false, staleTime: 30_000 }
@@ -1003,6 +1011,21 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
   );
   const name =
     view.state === "ready" ? view.offer.name : resolveServiceName(offerKey);
+  if (saved) {
+    return (
+      <ConnectSuccess
+        service={offerKey}
+        name={saved.name}
+        href={saved.href}
+        head={(title) => <StepHead step="done" title={title} />}
+        proof={{
+          name: saved.name,
+          capabilityId: saved.capabilityId,
+          keyUse: saved.line,
+        }}
+      />
+    );
+  }
   return (
     <>
       <StepHead step="vault" title={t("connect.title", { service: name })} />
@@ -1039,6 +1062,7 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
       {view.state === "ready" ? (
         <VaultKeyForm
           offer={view.offer}
+          onSaved={setSaved}
           onBack={() => router.push(backHref(flow))}
         />
       ) : (
@@ -1048,16 +1072,24 @@ function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
   );
 }
 
+/** A key that was saved: where the success step lands and what saving did. */
+interface SavedKey {
+  href: string;
+  name: string;
+  capabilityId: string;
+  line: KeyUseLine | null;
+}
+
 function VaultKeyForm({
   offer,
+  onSaved,
   onBack,
 }: {
   offer: VaultOffer;
+  onSaved: (saved: SavedKey) => void;
   onBack: () => void;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const tk = useT(KEY_USE_CATALOGS);
-  const router = useRouter();
   const utils = trpc.useUtils();
   const refusalWords = useRefusalWords();
   // The package's own word for its key and how to get one (the same card
@@ -1075,45 +1107,24 @@ function VaultKeyForm({
   );
   const [key, setKey] = useState("");
   const [tried, setTried] = useState(false);
-  // What saving the key did to the service's tools, said before moving on.
-  const [saved, setSaved] = useState<{ line: KeyUseLine; href: string } | null>(
-    null
-  );
   const add = trpc.capabilities.credentials.add.useMutation({
     onSuccess: (made) => {
       setKey("");
       void utils.connectors.intakeOffers.invalidate();
       void utils.connectors.sources.invalidate();
       void utils.capabilities.catalog.invalidate();
-      const href = doneHref({ kind: "source", sourceId: made.id });
-      const line = keyUseLine(made.keyUse);
-      if (line) setSaved({ line, href });
-      else router.push(href);
+      onSaved({
+        href: doneHref({ kind: "source", sourceId: made.id }),
+        name: offer.name,
+        capabilityId: offer.capabilityId,
+        line: keyUseLine(made.keyUse),
+      });
     },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
   const call = vaultKeyCall(offer, key);
   const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
   const label = param?.label ?? t("vault.key");
-  if (saved) {
-    return (
-      <>
-        <p role="status" className="type-caption text-foreground/80">
-          {tk(`keyUse.${saved.line}`, { service: offer.name })}
-        </p>
-        <div>
-          <Button
-            color="primary"
-            radius="md"
-            className="min-h-11"
-            onPress={() => router.push(saved.href)}
-          >
-            {tk("keyUse.continue")}
-          </Button>
-        </div>
-      </>
-    );
-  }
   return (
     <>
       {param?.obtain && (

@@ -347,6 +347,10 @@ export const ruleHandlers = {
         // A block straight from standingBlockFor always carries its version;
         // only withoutPersonalityWords drops it.
         version: standing.version!,
+        personUserId: userId,
+        rules: standing.rules,
+        // The caller's own: an unknown id returned above.
+        sessionId: args.sessionId as string | undefined,
       });
     }
     return ok({ standing });

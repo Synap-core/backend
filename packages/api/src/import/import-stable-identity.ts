@@ -959,7 +959,9 @@ export function matchedNoteIds(
  * go to the note, and the next record
  * of its section (`runnersUp`: its ref → their rows, best first) is made in its
  * place, settled the same way, unless it folds too or the run already holds a
- * record of its kind and name. Returns a new array.
+ * record of its kind and name. `foldStandIns: false` (the units engine, plan
+ * 4ad38d8f: each record is a unit of the note, never a stand-in for it)
+ * folds none: a record is linked to an older one or made. Returns a new array.
  */
 export function settleAgainstPod<
   T extends { operations: ReadonlyArray<CompositeProposalOperation> },
@@ -967,7 +969,8 @@ export function settleAgainstPod<
   operations: ReadonlyArray<CompositeProposalOperation>,
   { drawnBefore, edges }: MatchedRecordEdges,
   titleKey: (title: string) => string,
-  runnersUp: ReadonlyMap<string, ReadonlyArray<T>> = new Map()
+  runnersUp: ReadonlyMap<string, ReadonlyArray<T>> = new Map(),
+  foldStandIns = true
 ): {
   operations: CompositeProposalOperation[];
   /** Refs of the drawn records now linked to an older one. */
@@ -1046,7 +1049,8 @@ export function settleAgainstPod<
         const restates =
           (row?.title !== undefined && titleKey(row.title) === key) ||
           standIns.some((c) => c.title && titleKey(c.title) === key);
-        if (!row || standIns.length === 0 || !restates) continue;
+        if (!foldStandIns || !row || standIns.length === 0 || !restates)
+          continue;
         return { into: row.ref };
       }
       return { older };

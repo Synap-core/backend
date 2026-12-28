@@ -176,6 +176,7 @@ export const en = {
   "success.announce": "{service} is connected",
   "success.accounts": "{n} accounts connected",
   "success.accountFailed": "The account’s name couldn’t be read.",
+  "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
   "success.githubFailed": "Its repositories couldn’t be read.",
   "success.github.repos.one": "1 repository",
   "success.github.repos.many": "{n} repositories",
@@ -393,6 +394,8 @@ export const fr: Catalog<typeof en> = {
   "success.announce": "{service} est connecté",
   "success.accounts": "{n} comptes connectés",
   "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
+  "success.key.nothingToWait":
+    "Rien à attendre : il répond quand on le sollicite.",
   "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
   "success.github.repos.one": "1 dépôt",
   "success.github.repos.many": "{n} dépôts",

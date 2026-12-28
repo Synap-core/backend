@@ -6,10 +6,13 @@
  * evidence door, `evaluateSession`, the human `grade` door — comes through this
  * function, so the four rules below cannot fork between them:
  *
- *   1. HUMAN IS FINAL. Only the session owner, acting as a human (no agent key),
- *      may write a `human` row. Once one exists for a criterion, non-human rows
- *      for it are refused — the projection would ignore them anyway, and a row
- *      that can never count is noise that burns an attempt.
+ *   1. HUMAN IS FINAL over every machine. Only the session owner, acting as a
+ *      human (no agent key), may write a `human` row. They may grade AGAIN (a
+ *      wrong Fail is correctable, founder 28 Dec 2026): the new row is appended,
+ *      the earlier one stays as history, and the latest human row counts
+ *      (`latestEvaluationPerCriterion`). Once one exists for a criterion,
+ *      non-human rows for it are refused — the projection would ignore them
+ *      anyway, and a row that can never count is noise that burns an attempt.
  *   2. BOUNDED RETRIES. At most `MAX_NON_HUMAN_ATTEMPTS` non-human rows per
  *      criterion per session; the next is refused (`attempts_exhausted`). A
  *      judge `unmeasured` does not count there; it has its own bound,

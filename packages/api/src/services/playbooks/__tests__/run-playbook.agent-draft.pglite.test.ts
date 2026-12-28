@@ -142,6 +142,11 @@ vi.mock("../generate-run.js", async (importOriginal) => ({
     return { run: null, generated: null };
   },
 }));
+// Pass-through spy: the real fill runs, the calls are counted.
+vi.mock("../fill-run-params.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../fill-run-params.js")>();
+  return { ...actual, fillRunParams: vi.fn(actual.fillRunParams) };
+});
 vi.mock("../executors/registry.js", () => ({
   resolveExecutor: () => ({
     run: async (ctx: Record<string, unknown>) => {
@@ -185,6 +190,7 @@ import {
   governanceRules,
 } from "@synap/database";
 import { runPlaybook, startHeldRun } from "../run-playbook.js";
+import { fillRunParams } from "../fill-run-params.js";
 import { acceptFromTriage } from "../../focus-sessions/triage.js";
 
 const PERSON = "11111111-1111-4111-8111-111111111111";
@@ -481,6 +487,25 @@ describe("a run SAYS the inputs it started with that nobody gave", () => {
       goalOverride: "Find 25 accounts in France",
     });
   });
+  it("reads the run's params ONCE for its goal override and its room line (it was read twice, three times with the funnel's own)", async () => {
+    declare();
+    vi.mocked(fillRunParams).mockClear();
+    await runPlaybook({
+      playbookId: PLAYBOOK,
+      workspaceId: WS,
+      userId: PERSON,
+      agentIds: [AGENT],
+      goalTemplateOverride: "Find @{arg:count} accounts in @{arg:market}",
+    });
+    // Non-vacuity: both readers of the fill ran (the override was rendered
+    // with it; the room line named the defaults).
+    expect(h.instantiated.at(-1)).toMatchObject({
+      goalOverride: "Find 25 accounts in France",
+    });
+    expect(h.posted).toHaveLength(1);
+    expect(vi.mocked(fillRunParams)).toHaveBeenCalledTimes(1);
+  });
+
   describe("a goal override reads the value the run's SUBJECT answers, not the stale default", () => {
     const SUBJECT = "77777777-7777-4777-8777-777777777777";
     const declareFromSubject = () =>

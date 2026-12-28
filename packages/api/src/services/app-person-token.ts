@@ -472,23 +472,27 @@ export async function classifyAppPersonKey(args: {
   | { kind: "dead" }
   | { kind: "person"; grant: KeyGrant }
 > {
-  const [key] = await db
-    .select({
-      keyType: apiKeys.keyType,
-      userId: apiKeys.userId,
-      linkedUserId: apiKeys.linkedUserId,
-      instanceId: apiKeys.instanceId,
-    })
-    .from(apiKeys)
-    .where(eq(apiKeys.id, args.apiKeyId))
-    .limit(1);
+  // Both are read now on every request, by ids the caller already holds, so
+  // they run together. The app: a registered one (A1), or a Synap app's
+  // connection — re-judged now: an app gone, revoked, or a connection whose
+  // client is not a Synap app.
+  const [[key], app] = await Promise.all([
+    db
+      .select({
+        keyType: apiKeys.keyType,
+        userId: apiKeys.userId,
+        linkedUserId: apiKeys.linkedUserId,
+        instanceId: apiKeys.instanceId,
+      })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, args.apiKeyId))
+      .limit(1),
+    loadPersonTokenApp(args.publicId),
+  ]);
   if (key?.keyType !== APP_PERSON_KEY_TYPE) return { kind: "not_person" };
   if (key.userId !== args.holderUserId || key.linkedUserId !== null) {
     return { kind: "dead" };
   }
-  // A registered app (A1), or a Synap app's connection — re-judged now: an
-  // app gone, revoked, or a connection whose client is not a Synap app.
-  const app = await loadPersonTokenApp(args.publicId);
   if (
     !app ||
     key.instanceId !== personTokenInstanceId(app, args.holderUserId) ||

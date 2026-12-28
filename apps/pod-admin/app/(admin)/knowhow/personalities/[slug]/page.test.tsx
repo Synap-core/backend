@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * A personality's page: its skills and rules as rows with their delivery, its
- * agents marked as on the grid, and "Add" writing through
+ * agents marked as on the Personalities list, and "Add" writing through
  * `personalities.upsert`. Stubbed: the tRPC client, the page frame, the form's
  * dialog and HeroUI's select (drawn open, as buttons).
  */
