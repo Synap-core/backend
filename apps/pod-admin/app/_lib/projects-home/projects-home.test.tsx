@@ -342,7 +342,7 @@ describe("the projects Home, at rest", () => {
 
   it("a card says how many of its pillars are moving, read from the cards themselves", async () => {
     const html = await drawHome();
-    expect(html).toContain("2 of 3 pillars moving");
+    expect(html).toContain("2 of 3 spaces moving");
     // Project 1 came with no health: it says nothing about pillars.
     expect(html.match(/pillars? moving/g)).toHaveLength(1);
     expect(callsTo("projects.get")).toEqual([]);
