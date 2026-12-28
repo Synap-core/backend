@@ -279,7 +279,7 @@ describe("buildPlacementRecords", () => {
       expect.stringMatching(/ 5$/),
     ]);
     expect(JSON.stringify(built.records)).not.toMatch(/Launch/);
-    // Left to right from the anchor, DECK_GAP apart.
+    // Left to right from the anchor, `BOARD_SPACING.betweenGroups` apart.
     expect(boards[0].x).toBe(100);
     expect(boards[1].x).toBe(100 + 512 + 48);
     expect(boards[0].y).toBe(200);
