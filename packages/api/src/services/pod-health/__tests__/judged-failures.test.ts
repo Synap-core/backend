@@ -335,7 +335,7 @@ describe("the event log nearing the size to decide again", () => {
     });
     const [n] = noticeConditionsOf(ev, at(0)).filter((c) => c.metric === KEY);
     expect(n!.card!.label).toBe("Decide how long your pod keeps events");
-    expect(n!.card!.why).toMatch(/4,000,000 events and takes 1 GB/);
+    expect(n!.card!.why).toMatch(/4,000,000 events and takes 1\.0 GB/);
     expect(n!.card!.why).toMatch(/80% of the size/);
     expect(n!.card!.why).toMatch(/worth deciding how long to keep them/);
     expect(describeResourceAlert(KEY, "warning")).toBe(
