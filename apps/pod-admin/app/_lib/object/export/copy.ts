@@ -207,7 +207,7 @@ export const en = {
   "share.page.failed.ended":
     "Their access has ended, so nothing was sent. Invite them again.",
   "share.page.failed.unsure":
-    "The pod didn’t confirm this: it may have happened or not. Check the list below, then try again.",
+    "No confirmation came back: it may have happened or not. Check the list below, then try again.",
   "share.person.title": "Share with a person",
   "share.person.explain":
     "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
@@ -448,7 +448,7 @@ export const fr: Catalog<typeof en> = {
   "share.page.failed.ended":
     "Son accès est terminé : rien n’a été envoyé. Invitez à nouveau cette personne.",
   "share.page.failed.unsure":
-    "Le pod n’a pas confirmé : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
+    "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
   "share.person.title": "Partager avec une personne",
   "share.person.explain":
     "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",

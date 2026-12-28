@@ -568,7 +568,7 @@ describe("inviting one person", () => {
     const alert = () => host.querySelector("[role=alert]")?.textContent;
     h.refuse = "lost";
     await click("Invite");
-    expect(alert()).toContain("The pod didn’t confirm this");
+    expect(alert()).toContain("No confirmation came back");
     // The address is kept to try again.
     expect(host.querySelector("input")!.value).toBe("ana@x.io");
     h.refuse = "CONFLICT";
