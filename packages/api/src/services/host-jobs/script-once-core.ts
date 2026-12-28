@@ -160,7 +160,7 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
  */
 export function sanitizeScriptOnceFinish<
   T extends {
-    log?: { head?: string; tail?: string } & Record<string, unknown>;
+    log?: unknown;
     output?: Record<string, unknown>;
     steps?: HostJobEvidence["steps"];
     infraReason?: string;
