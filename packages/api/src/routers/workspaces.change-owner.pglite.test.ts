@@ -582,7 +582,6 @@ describe("the control plane hears the new owner, even after a failed try", () =>
     expect(h.queued[0]).toMatchObject({
       queue: "cp-invite-lifecycle-retry",
       data: {
-        cpUrl: "https://cp.test",
         body: {
           inviteToken: token,
           event: "accepted",
@@ -591,6 +590,25 @@ describe("the control plane hears the new owner, even after a failed try", () =>
       },
       options: { retryLimit: 8, retryBackoff: true },
     });
+  });
+
+  it("a permanent refusal (409) is not queued: it would fail again", async () => {
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      String(url).endsWith("/internal/invites/lifecycle")
+        ? new Response(JSON.stringify({ code: "not_ownership_invite" }), {
+            status: 409,
+          })
+        : new Response(JSON.stringify({ sent: true, ok: true }), {
+            status: 200,
+          })
+    );
+    const { token } = await as(OPERATOR).changeOwner({
+      email: "client@acme.test",
+    });
+    await as(CLIENT).acceptInvite({ token });
+    await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.queued).toEqual([]);
   });
 
   it("a notice the CP took is not queued again", async () => {

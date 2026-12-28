@@ -16,6 +16,7 @@ import {
 import type { InviteType } from "@synap/database/schema";
 import { getBoss } from "@synap/events";
 import {
+  isRetryableCpStatus,
   CP_INVITE_LIFECYCLE_RETRY_OPTIONS,
   CP_INVITE_LIFECYCLE_RETRY_QUEUE,
   type CpInviteLifecycleRetryJobData,
@@ -195,6 +196,17 @@ function podSubdomainClaim(): { podSubdomain?: string } {
  * A non-2xx answer THROWS, so the caller's `.catch` logs a refused sync
  * instead of reading it as a recorded one.
  */
+/** A CP answer that was not 2xx; `status` says whether a later try could pass. */
+class CpRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "CpRefusedError";
+  }
+}
+
 async function sendToCp(cpUrl: string, path: string, body: unknown) {
   const auth = await podCpAuthHeaders({
     purpose: "invites",
@@ -208,8 +220,9 @@ async function sendToCp(cpUrl: string, path: string, body: unknown) {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error(
-      `Control Plane ${path} answered ${res.status}: ${await cpErrorText(res)}`
+    throw new CpRefusedError(
+      `Control Plane ${path} answered ${res.status}: ${await cpErrorText(res)}`,
+      res.status
     );
   }
 }
@@ -415,10 +428,13 @@ export async function notifyCpInviteLifecycle(input: {
     async (err) => {
       logger.warn({ err }, "Failed to sync invite lifecycle to control plane");
       if (!input.retryIfFailed) return;
+      // A permanent refusal (404, 409...) would fail again: no retry.
+      if (err instanceof CpRefusedError && !isRetryableCpStatus(err.status))
+        return;
       try {
         await getBoss().send(
           CP_INVITE_LIFECYCLE_RETRY_QUEUE,
-          { cpUrl, body } satisfies CpInviteLifecycleRetryJobData,
+          { body } satisfies CpInviteLifecycleRetryJobData,
           CP_INVITE_LIFECYCLE_RETRY_OPTIONS
         );
       } catch (queueErr) {
