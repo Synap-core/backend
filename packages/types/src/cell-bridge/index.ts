@@ -518,6 +518,20 @@ export {
   type SessionOpenAsk,
   type SessionOpenAsksAnswer,
 } from "./session-open-asks.js";
+export {
+  DOCUMENT_THREADS_REPLIES_MAX,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThread,
+  type DocumentThreadAnchor,
+  type DocumentThreadAsk,
+  type DocumentThreadAuthor,
+  type DocumentThreadReply,
+  type DocumentThreadsAnswer,
+  type DocumentThreadsListingRow,
+  type DocumentThreadsMessageRow,
+  type DocumentThreadsThreadRow,
+} from "./document-threads.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,

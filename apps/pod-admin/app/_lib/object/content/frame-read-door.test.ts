@@ -249,6 +249,58 @@ describe("the host's project filter rides the door for a cell in a space only", 
   });
 });
 
+describe("the document a cell is drawn for rides its comments read only (frame contract 64)", () => {
+  const WS = "22222222-2222-4222-8222-222222222222";
+  const door = async (
+    surface: FrameSurface,
+    op: Parameters<typeof readThroughFrameDoor>[2],
+    lens: Parameters<typeof readThroughFrameDoor>[4]
+  ) => {
+    const seen: unknown[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: unknown) => {
+            seen.push(input);
+            return {};
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    await readThroughFrameDoor(client, surface, op, {}, lens);
+    return seen[0] as Record<string, unknown>;
+  };
+
+  it("a cell's comments.threads names the host's document beside its space", async () => {
+    const sent = await door(
+      { kind: "cell", typeKey: "cell:synap:document" },
+      "comments.threads",
+      { workspaceId: WS, documentId: DOC }
+    );
+    expect(sent).toMatchObject({ workspaceId: WS, documentId: DOC });
+  });
+
+  it("no other read carries it, a page never does, and none without one", async () => {
+    const other = await door(
+      { kind: "cell", typeKey: "cell:synap:document" },
+      "documents.get",
+      { workspaceId: WS, documentId: DOC }
+    );
+    expect(other).not.toHaveProperty("documentId");
+    const page = await door({ kind: "document", id: DOC }, "comments.threads", {
+      workspaceId: WS,
+      documentId: DOC,
+    });
+    expect(page).not.toHaveProperty("documentId");
+    const none = await door(
+      { kind: "cell", typeKey: "cell:synap:document" },
+      "comments.threads",
+      { workspaceId: WS }
+    );
+    expect(none).not.toHaveProperty("documentId");
+  });
+});
+
 describe("the command bar's pod-wide read (frame contract 39)", () => {
   const WS = "22222222-2222-4222-8222-222222222222";
   const PROJECT = "33333333-3333-4333-8333-333333333333";

@@ -177,6 +177,15 @@
  *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
  *      hash, never an answer.
  *
+ *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 64): a read
+ *      about the document a frame is drawn for takes that document from the
+ *      SURFACE, never from the frame's params
+ *      (`frameSurfaceDocumentId`): an html page is its own id; a cell or a
+ *      draft takes the host's `documentId` (pod admin's document page: its
+ *      route's document, the one whose room it relays to the frame), as the
+ *      host stamps a project filter. Any other surface has none, and the op
+ *      is refused. The read itself is the viewer's (the document's floor).
+ *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
  * and reads live with that person's access, logged `surface_kind = "draft"`
@@ -264,6 +273,7 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectOpenAsks,
+  frameSurfaceDocumentId,
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
@@ -1140,6 +1150,14 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
+     * The host's DOCUMENT (frame contract 64, 19): the document it draws a
+     * cell or a draft for (pod admin's document page: its route's id, whose
+     * room it relays), never the frame's word. Only a read about the
+     * surface's document uses it (`comments.threads`); a page is its own
+     * document, and every other surface ignores it.
+     */
+    documentId?: string | null;
+    /**
      * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
      * instead of the page's space, stamped by the command bar's host on
      * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
@@ -1191,6 +1209,12 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // The document the frame is drawn for (19): the surface's, never a param,
+  // and only for the read about it (no other read's log line carries it).
+  const surfaceDocumentId =
+    op === "comments.threads"
+      ? frameSurfaceDocumentId(input.surface, input.documentId)
+      : null;
   // Admitted through the command bar arm (16): a cell only (the REST door
   // decided it is the bar); every lens below is judged against the grant.
   const barArm = ctx.frameBarArm === true;
@@ -1543,6 +1567,7 @@ export async function frameRead(
       ...params,
       ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
       ...(podWide ? { "~podWide": true } : {}),
+      ...(surfaceDocumentId ? { "~documentId": surfaceDocumentId } : {}),
     }),
     allowed,
     declared,
@@ -1733,6 +1758,7 @@ export async function frameRead(
     projectFilter,
     {
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId
         ? await callerSpacesOf(principal)
         : {}),

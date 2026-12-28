@@ -168,6 +168,7 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
+ * 64 adds a document's comment threads (`comments.threads`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -661,5 +662,13 @@ describe("the frame contract at 63", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
     expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
     expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
+  });
+});
+
+describe("the frame contract at 64", () => {
+  it("is at least 64 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(64);
+    expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
+    expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });
 });

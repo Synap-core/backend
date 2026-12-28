@@ -517,5 +517,13 @@
  *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
  *      project filter, read only by Synap's own cells. A bundle that reads
  *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
+ *  64  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 64; a pod on 63
+ *      refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 63;
+export const CELL_BRIDGE_CONTRACT_VERSION = 64;

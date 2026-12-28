@@ -71,6 +71,14 @@ export const frameReadInput = z.object({
    */
   projectFilter: z.string().uuid().nullable().optional(),
   /**
+   * The host's DOCUMENT (frame contract 64): the document it draws a cell or
+   * a draft for (pod admin's document page: its own id, whose room it
+   * relays). A read about the frame's document (`comments.threads`) reads
+   * this one, never a document the frame names; a page is its own document
+   * and every other surface ignores it. A frame never sends it: its host does.
+   */
+  documentId: z.string().uuid().nullable().optional(),
+  /**
    * The host's POD-WIDE lens (frame contract 39): the command bar's host
    * stamps it on `find.things` or `search.records` to read the viewer's whole
    * floor instead of the page's space. Only `true` counts; any other surface
