@@ -543,3 +543,13 @@ describe("one walk for sections and units", () => {
     }
   });
 });
+
+describe("a long note", () => {
+  it("is cut in linear time", () => {
+    const body = `a b c d${". ".repeat(99_000)}`;
+    const started = performance.now();
+    const units = noteUnits(body, PATH);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expectSpans(body, units);
+  });
+});
