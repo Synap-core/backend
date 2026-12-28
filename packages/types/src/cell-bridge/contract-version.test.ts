@@ -168,7 +168,7 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
- * 64 adds the error codes `UNAUTHORIZED`, `TOO_MANY_REQUESTS`, `UNREACHABLE`.
+ * 65 adds the error codes `UNAUTHORIZED`, `TOO_MANY_REQUESTS`, `UNREACHABLE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -240,9 +240,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
-  // 64: the test's own shape code run with node on the Mac (the same script
+  // 65: the test's own shape code run with node on the Mac (the same script
   // reproduces the recorded 63 hash); the devbox run checks it.
-  64: "ab5b4a1763c801c7800f1b38fe6daa742782d4ec51a2698ddb000ebfbe3cc5ff",
+  65: "ab5b4a1763c801c7800f1b38fe6daa742782d4ec51a2698ddb000ebfbe3cc5ff",
 };
 
 describe("the frame contract's version", () => {

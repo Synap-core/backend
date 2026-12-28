@@ -13,7 +13,7 @@
  *    FRAME_READ_UNDECLARED and the card FAILS, loudly (rules out "a missing
  *    declaration hides as not yours");
  *  - signed out, too many at once and a pod that never answered are typed
- *    (contract 64) and the card FAILS saying which (rules out one sentence
+ *    (contract 65) and the card FAILS saying which (rules out one sentence
  *    for every failure, and rules out hiding them);
  *  - a failure the door did not type (a 500, a plain Error) carries NO code
  *    (rules out a guessed code);

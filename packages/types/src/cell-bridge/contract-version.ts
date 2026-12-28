@@ -517,10 +517,11 @@
  *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
  *      project filter, read only by Synap's own cells. A bundle that reads
  *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
- *  64  a failed read says why (`error-codes.ts`): `UNAUTHORIZED` (signed
+ *  65  a failed read says why (`error-codes.ts`): `UNAUTHORIZED` (signed
  *      out), `TOO_MANY_REQUESTS` (the host's cap, the door's rate limit) and
  *      `UNREACHABLE` (no pod answered) join `CELL_BRIDGE_ERROR_CODES`. A
  *      bundle needs nothing new: a host on 63 sends no code for these, and
- *      the card then says only that it could not be loaded.
+ *      the card then says only that it could not be loaded. (64 is the
+ *      document comments' (#3025), which lands first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 64;
+export const CELL_BRIDGE_CONTRACT_VERSION = 65;
