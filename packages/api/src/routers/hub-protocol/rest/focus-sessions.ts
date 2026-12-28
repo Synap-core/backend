@@ -39,6 +39,8 @@ import {
   upsertOutcomes,
 } from "../../../services/focus-sessions/outcome-declarations.js";
 import { z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { GITHUB_HOST } from "@synap-core/types/preferences/model";
 import {
   goalCriterionKeysSchema,
   sessionEvidenceSchema,
@@ -77,6 +79,7 @@ import {
   runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
 import {
+  GITHUB_TOKEN_USERNAME,
   GithubPassError,
   mintGithubPass,
 } from "../../../services/github/github-pass.js";
@@ -279,6 +282,7 @@ import {
   resolveActingContext,
   resolveRowActingContext,
   type HubHono,
+  type HubVariables,
   readJsonBody,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
@@ -1053,11 +1057,30 @@ const RelayAnswerBodySchema = RelaySessionAnswerInputSchema;
 /** `POST /focus-sessions/:id/run-claim` (0510): the run's process, as its X-Synap-Process. */
 const RunClaimBodySchema = z.object({ process: z.string().min(1).max(300) });
 
-/** `POST /focus-sessions/:id/github-pass` (design 2763e190 G2b): the run that asks. */
-const GithubPassBodySchema = z.object({
+/** The repositories a run narrows its pass to (`owner/name`). */
+const PassRepositoriesSchema = z
+  .array(z.string().min(3).max(201))
+  .min(1)
+  .max(20)
+  .optional();
+
+const passRun = {
   process: z.string().min(1).max(300),
   epoch: z.number().int().min(1),
-  repositories: z.array(z.string().min(3).max(201)).min(1).max(20).optional(),
+};
+
+/**
+ * `POST /focus-sessions/:id/code-pass` (Plan 3 D1): the run that asks. Strict:
+ * a misnamed `repos` must be refused, never read as "every granted one".
+ */
+const CodePassBodySchema = z
+  .object({ ...passRun, repos: PassRepositoriesSchema })
+  .strict();
+
+/** `POST /focus-sessions/:id/github-pass`: the same ask, before it named a code host. */
+const GithubPassBodySchema = z.object({
+  ...passRun,
+  repositories: PassRepositoriesSchema,
 });
 
 const SessionAnswersWaitQuerySchema = z.object({
@@ -1996,17 +2019,36 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     },
   });
 
+  // One pass, two doors: `code-pass` names its code host; `github-pass` is the
+  // same answer in the words of the workers installed before it (Plan 3 D1).
+  const passResponses = {
+    400: { description: "Bad request", schema: ErrorSchema },
+    403: { description: "Refused", schema: ErrorSchema },
+    409: { description: "Not the live claimed run", schema: ErrorSchema },
+    412: { description: "The pod is not enrolled", schema: ErrorSchema },
+    424: {
+      description:
+        "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+      schema: ErrorSchema,
+    },
+    429: { description: "Too many passes", schema: ErrorSchema },
+    500: { description: "Internal error", schema: ErrorSchema },
+    502: { description: "The Control Plane failed", schema: ErrorSchema },
+    503: { description: "No Control Plane", schema: ErrorSchema },
+  };
+
   registerOpenApi(app, {
     method: "post",
-    path: "/focus-sessions/:id/github-pass",
+    path: "/focus-sessions/:id/code-pass",
     tags: ["FocusSessions"],
-    summary: "Get a GitHub token for the live claimed run",
+    summary: "Get a code host token for the live claimed run",
     description:
-      "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed " +
-      "to the repositories its person allowed agents to push to " +
-      "(`repositories` narrows them further; default: all of them), with " +
-      "write access to push a branch and open its change for review (the " +
-      "answer's `permissions`), valid at most one hour. Answered " +
+      "Design 2763e190 G2b: a worker run asks for a token of its code host " +
+      "(`host`, GitHub today) narrowed to the repositories its person " +
+      "allowed agents to push to (`repos` narrows them further; default: " +
+      "all of them), with write access to push a branch and open its change " +
+      "for review, valid at most one hour. Git signs in over https to " +
+      "`host` with `username` and `secret`. Answered " +
       "only for the LIVE CLAIMED run: the process and `epoch` of its " +
       "run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run " +
       "(stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 " +
@@ -2015,8 +2057,37 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 " +
       "`GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it " +
       "answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The " +
-      "token is never stored or logged by the pod: keep it in memory and " +
+      "secret is never stored or logged by the pod: keep it in memory and " +
       "never print it.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: CodePassBodySchema,
+    },
+    responses: {
+      200: {
+        description: "The pass",
+        schema: z.object({
+          host: z.string(),
+          username: z.string(),
+          secret: z.string(),
+          expiresAt: z.string(),
+          repos: z.array(z.string()),
+        }),
+      },
+      ...passResponses,
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/github-pass",
+    tags: ["FocusSessions"],
+    summary: "Get a GitHub token for the live claimed run (older name)",
+    description:
+      "The older name of `POST /focus-sessions/{id}/code-pass`, kept for the " +
+      "workers already installed: the same pass, checks, refusals and limit, " +
+      "with GitHub's words in the ask (`repositories`) and the answer. Use " +
+      "`code-pass`.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: GithubPassBodySchema,
@@ -2031,19 +2102,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           permissions: z.record(z.string(), z.string()),
         }),
       },
-      400: { description: "Bad request", schema: ErrorSchema },
-      403: { description: "Refused", schema: ErrorSchema },
-      409: { description: "Not the live claimed run", schema: ErrorSchema },
-      412: { description: "The pod is not enrolled", schema: ErrorSchema },
-      424: {
-        description:
-          "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
-        schema: ErrorSchema,
-      },
-      429: { description: "Too many passes", schema: ErrorSchema },
-      500: { description: "Internal error", schema: ErrorSchema },
-      502: { description: "The Control Plane failed", schema: ErrorSchema },
-      503: { description: "No Control Plane", schema: ErrorSchema },
+      ...passResponses,
     },
   });
 
@@ -5972,106 +6031,135 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   /**
+   * POST /focus-sessions/:id/code-pass    `{process, epoch, repos?}`
    * POST /focus-sessions/:id/github-pass  `{process, epoch, repositories?}`
    *
-   * THE GitHub pass (design 2763e190 G2b, `services/github/github-pass.ts`):
-   * a token narrowed to the person's allowed repositories, for the live
-   * claimed run only. `Cache-Control: no-store`; the token is never logged.
+   * THE code pass (design 2763e190 G2b, `services/github/github-pass.ts`): a
+   * token narrowed to the person's allowed repositories, for the live claimed
+   * run only. `Cache-Control: no-store`; the token is never logged. The two
+   * doors differ by their words alone (`door`): the body's repositories key
+   * and the answer's shape.
    */
-  app.post("/focus-sessions/:id/github-pass", async (c) => {
-    c.header("Cache-Control", "no-store");
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = c.req.param("id");
-    if (!isUuid(id)) {
-      return c.json({ error: `Focus session ${id} is not a session id.` }, 400);
-    }
-    const apiKeyId = getRequestApiKeyId();
-    const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
-    if (!apiKeyId || !agentUserId) {
-      return c.json(
-        {
-          code: "SESSION_NOT_YOURS",
-          error: "A GitHub pass is for an agent's run, asked with its key.",
-        },
-        403
-      );
-    }
-    const body = GithubPassBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    const proc = body.success ? parseProcessIdentity(body.data.process) : null;
-    if (!body.success || !proc) {
-      return c.json(
-        {
-          error:
-            'Send {process: "<host>:<pid>:<launchedAtMs>", epoch: <the run-claim epoch>, repositories?: ["owner/name", ...]}.',
-        },
-        400
-      );
-    }
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      const [place] = await db
-        .select({
-          workspaceId: focusSessions.workspaceId,
-          projectId: focusSessions.projectId,
-          metadata: focusSessions.metadata,
-        })
-        .from(focusSessions)
-        .where(
-          and(eq(focusSessions.id, id), eq(focusSessions.userId, acting.userId))
-        )
-        .limit(1);
-      if (place) {
-        // The pass leads to writes on the session's work: the key's grant
-        // must allow a session update where it counts (the claim's check).
-        const write = {
-          subjectType: "focus_session",
-          action: "update",
-          projectId: place.projectId,
-          data: { id },
-        } as const;
-        const denial = await grantWriteDenial({
-          ...write,
-          workspaceId: await sessionGrantWorkspaceId(place, write),
-        });
-        if (denial) return c.json({ error: denial }, 403);
+  const passDoor =
+    (door: "code-pass" | "github-pass") =>
+    async (c: Context<{ Variables: HubVariables }>) => {
+      c.header("Cache-Control", "no-store");
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
       }
-      const pass = await mintGithubPass({
-        sessionId: id,
-        ownerId: acting.userId,
-        agentUserId,
-        apiKeyId,
-        processKey: proc.key,
-        epoch: body.data.epoch,
-        repositories: body.data.repositories,
-        workspaceId: place?.workspaceId ?? null,
-      });
-      return c.json(pass);
-    } catch (err) {
-      if (err instanceof GithubPassError) {
-        if (err.code === "RUN_SUPERSEDED" && err.fence) {
-          return c.json(runSupersededBody(err.fence), 409);
-        }
+      const id = c.req.param("id") ?? "";
+      if (!isUuid(id)) {
         return c.json(
-          {
-            code: err.code,
-            error: err.message,
-            ...(err.cpCode ? { cpCode: err.cpCode } : {}),
-          },
-          err.status
+          { error: `Focus session ${id} is not a session id.` },
+          400
         );
       }
-      logger.error({ id }, "focus-sessions.github-pass failed");
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err) as never
-      );
-    }
-  });
+      const apiKeyId = getRequestApiKeyId();
+      const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+      if (!apiKeyId || !agentUserId) {
+        return c.json(
+          {
+            code: "SESSION_NOT_YOURS",
+            error: "A code pass is for an agent's run, asked with its key.",
+          },
+          403
+        );
+      }
+      const raw: unknown = await c.req.json().catch(() => null);
+      const code = CodePassBodySchema.safeParse(raw);
+      const github = GithubPassBodySchema.safeParse(raw);
+      const ask =
+        door === "code-pass"
+          ? code.success && { ...code.data, asked: code.data.repos }
+          : github.success && {
+              ...github.data,
+              asked: github.data.repositories,
+            };
+      const proc = ask ? parseProcessIdentity(ask.process) : null;
+      if (!ask || !proc) {
+        return c.json(
+          {
+            error: `Send {process: "<host>:<pid>:<launchedAtMs>", epoch: <the run-claim epoch>, ${door === "code-pass" ? "repos" : "repositories"}?: ["owner/name", ...]}.`,
+          },
+          400
+        );
+      }
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+        const [place] = await db
+          .select({
+            workspaceId: focusSessions.workspaceId,
+            projectId: focusSessions.projectId,
+            metadata: focusSessions.metadata,
+          })
+          .from(focusSessions)
+          .where(
+            and(
+              eq(focusSessions.id, id),
+              eq(focusSessions.userId, acting.userId)
+            )
+          )
+          .limit(1);
+        if (place) {
+          // The pass leads to writes on the session's work: the key's grant
+          // must allow a session update where it counts (the claim's check).
+          const write = {
+            subjectType: "focus_session",
+            action: "update",
+            projectId: place.projectId,
+            data: { id },
+          } as const;
+          const denial = await grantWriteDenial({
+            ...write,
+            workspaceId: await sessionGrantWorkspaceId(place, write),
+          });
+          if (denial) return c.json({ error: denial }, 403);
+        }
+        const pass = await mintGithubPass({
+          sessionId: id,
+          ownerId: acting.userId,
+          agentUserId,
+          apiKeyId,
+          processKey: proc.key,
+          epoch: ask.epoch,
+          repositories: ask.asked,
+          workspaceId: place?.workspaceId ?? null,
+        });
+        return c.json(
+          door === "code-pass"
+            ? {
+                host: GITHUB_HOST,
+                username: GITHUB_TOKEN_USERNAME,
+                secret: pass.token,
+                expiresAt: pass.expiresAt,
+                repos: pass.repositories,
+              }
+            : pass
+        );
+      } catch (err) {
+        if (err instanceof GithubPassError) {
+          if (err.code === "RUN_SUPERSEDED" && err.fence) {
+            return c.json(runSupersededBody(err.fence), 409);
+          }
+          return c.json(
+            {
+              code: err.code,
+              error: err.message,
+              ...(err.cpCode ? { cpCode: err.cpCode } : {}),
+            },
+            err.status
+          );
+        }
+        logger.error({ id }, `focus-sessions.${door} failed`);
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err) as never
+        );
+      }
+    };
+  app.post("/focus-sessions/:id/code-pass", passDoor("code-pass"));
+  app.post("/focus-sessions/:id/github-pass", passDoor("github-pass"));
 
   app.post("/focus-sessions/:id/outputs", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
