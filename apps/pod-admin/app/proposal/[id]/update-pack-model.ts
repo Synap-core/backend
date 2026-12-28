@@ -118,6 +118,8 @@ export function deriveUpdatePackReview(proposal: {
       outcome: outcomes[it.ref] ?? null,
       // No per-item undo for a field change (`revertItem` is a cleanup's).
       canUndo: false,
+      // A field change is not a link.
+      link: null,
     };
   });
 
