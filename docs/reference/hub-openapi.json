@@ -61438,6 +61438,115 @@
         }
       }
     },
+    "/focus-sessions/{id}/outputs/attest": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Close an \"act\" ask: \"I did it\" (people only)",
+        "description": "The person says they did the thing an agent handed them (signed it, sent it): the slot is closed as done, the receipt is posted in the session room as the person, and the agent that handed it over is woken. Only for an `act` ask or an ask-less slot a person owes; an ask that wants an answer is refused (400 `ask_invalid:`: answer it through `/outputs/answer`). Refused (403) for an agent key. 409 when the slot has already moved on (done, retired, not the person's) or its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind the tap to the ask the person saw. Emits `focus_session.slot_attested.completed`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "askFingerprint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
+                },
+                "required": ["expectedLabel"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "expectedLabel": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "messageId": { "type": ["string", "null"] },
+                    "questionId": { "type": ["string", "null"] },
+                    "wokeAgentType": { "type": ["string", "null"] },
+                    "triggered": { "type": "boolean" }
+                  },
+                  "required": [
+                    "ok",
+                    "expectedLabel",
+                    "kind",
+                    "messageId",
+                    "questionId",
+                    "wokeAgentType",
+                    "triggered"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The slot already moved on, or its ask changed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/answers/relay": {
       "post": {
         "tags": ["FocusSessions"],

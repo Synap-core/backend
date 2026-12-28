@@ -15,6 +15,7 @@
  *   POST   /focus-sessions/:id/outputs — record an existing object as an output
  *   POST   /focus-sessions/:id/outputs/delegate — hand a declared slot to an agent
  *   POST   /focus-sessions/:id/outputs/answer — the person answers a slot (human keys only)
+ *   POST   /focus-sessions/:id/outputs/attest — the person closes an act ask (human keys only)
  *   GET    /focus-sessions/:id/answers — poll the owner's answers since a cursor
  *   POST   /focus-sessions/:sessionId/complete-run — close running playbook_run
  *
@@ -113,7 +114,10 @@ import {
   AskAnswerValueSchema,
   AskResolvesWhenSchema,
   AskSchema,
+  ASK_CHANGED_PREFIX,
+  ASK_INVALID_PREFIX,
   PROVIDE_SECRET_USES,
+  SLOT_MOVED_ON_PHRASES,
 } from "@synap-core/types/ask";
 import {
   completeFocusSession,
@@ -195,6 +199,7 @@ import {
   answerDoorInputIssue,
   answerGrantWrite,
   answerSessionSlot,
+  attestSessionSlot,
   correctRelayedAnswer,
   describeAnswerRefusal,
   describeRelayRefusal,
@@ -973,6 +978,71 @@ const AnswerOutputBodySchema = z
   });
 
 /**
+ * The person's "I did it" on an `act` ask: the label, bound to the ask they
+ * saw. The tRPC twin's input (`focusSessions.attestOutput`).
+ */
+const AttestOutputBodySchema = z.object({
+  expectedLabel: z.string().min(1).max(500),
+  askFingerprint: z.string().min(1).max(64).optional(),
+  askVersion: z.number().int().positive().optional(),
+});
+
+/**
+ * The attest door's refusals, named. The words are the tRPC twin's
+ * (`slotOwnershipResult`) and the answer door's (`describeAnswerRefusal`); a
+ * slot that has already moved on (done, retired, taken back by the agent, the
+ * ask changed) is a 409 here, a stale tap and not a bad request.
+ */
+function attestRefusal(
+  result: Exclude<
+    Awaited<ReturnType<typeof attestSessionSlot>>,
+    { status: "attested" }
+  >,
+  expectedLabel: string,
+  sessionId: string
+): { status: 400 | 404 | 409; error: string } {
+  switch (result.status) {
+    case "already_done":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.alreadyDone}`,
+      };
+    case "retired":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
+      };
+    case "not_owed_by_you":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.notOwedByYou} — an agent still owes it`,
+      };
+    case "answer_required":
+      return {
+        status: 400,
+        error: `${ASK_INVALID_PREFIX} "${expectedLabel}" asks for an answer — answer it rather than marking it done`,
+      };
+    case "ask_changed":
+      return {
+        status: 409,
+        error: `${ASK_CHANGED_PREFIX} the question on "${expectedLabel}" changed since you opened it — here is the current one`,
+      };
+    default: {
+      const refusal = describeAnswerRefusal(result, expectedLabel, sessionId);
+      return {
+        status:
+          refusal.code === "NOT_FOUND"
+            ? 404
+            : refusal.code === "CONFLICT"
+              ? 409
+              : 400,
+        error: refusal.message,
+      };
+    }
+  }
+}
+
+/**
  * An agent RELAYS the person's chat words to the question it asked — the
  * Hub twin of MCP `synap_relay_answer`; the ONE schema lives beside the
  * service (`relaySessionAnswer`).
@@ -1712,6 +1782,50 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       404: { description: "Not found", schema: ErrorSchema },
       409: {
         description: "The slot's ask changed (`ask_changed:`)",
+        schema: ErrorSchema,
+      },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/outputs/attest",
+    tags: ["FocusSessions"],
+    summary: 'Close an "act" ask: "I did it" (people only)',
+    description:
+      "The person says they did the thing an agent handed them (signed it, " +
+      "sent it): the slot is closed as done, the receipt is posted in the " +
+      "session room as the person, and the agent that handed it over is " +
+      "woken. Only for an `act` ask or an ask-less slot a person owes; an " +
+      "ask that wants an answer is refused (400 `ask_invalid:`: answer it " +
+      "through `/outputs/answer`). Refused (403) for an agent key. 409 when " +
+      "the slot has already moved on (done, retired, not the person's) or " +
+      "its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind " +
+      "the tap to the ask the person saw. Emits " +
+      "`focus_session.slot_attested.completed`.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: AttestOutputBodySchema,
+    },
+    responses: {
+      200: {
+        description: "Closed",
+        schema: z.object({
+          ok: z.boolean(),
+          expectedLabel: z.string(),
+          kind: z.string(),
+          messageId: z.string().nullable(),
+          questionId: z.string().nullable(),
+          wokeAgentType: z.string().nullable(),
+          triggered: z.boolean(),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      409: {
+        description: "The slot already moved on, or its ask changed",
         schema: ErrorSchema,
       },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -5449,6 +5563,76 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       });
     } catch (err) {
       logger.error({ err, id }, "focus-sessions.answerOutput failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  /**
+   * POST /focus-sessions/:id/outputs/attest
+   *
+   * The person closes an `act` ask ("I signed it", "I sent it") — the Hub twin
+   * of tRPC `focusSessions.attestOutput`, and the SAME service
+   * (`attestSessionSlot`), so the one rule for who may stamp a slot `done`
+   * lives in one place. The answer door refuses an `act` ask (it closes
+   * through attest), which left a person's app token with no way to close it.
+   *
+   * A PERSON'S door, as `/outputs/answer`: an AGENT key is refused (403), an
+   * agent attesting that a human did the thing is the self-graded homework the
+   * attestation exists to refuse. Grant rung: `answerGrantWrite`, the answer
+   * doors' (`session.update` on the session's own space and project).
+   */
+  app.post("/focus-sessions/:id/outputs/attest", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    if (c.get("agentUserId")) {
+      return c.json(
+        { error: "Only the person can attest — an agent key cannot." },
+        403
+      );
+    }
+    const id = c.req.param("id");
+    const denial = await grantWriteDenial(await answerGrantWrite(id));
+    if (denial) return c.json({ error: denial }, 403);
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} not found` }, 404);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = AttestOutputBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid request body", details: parsed.error.flatten() },
+        400
+      );
+    }
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const result = await attestSessionSlot({
+        sessionId: id,
+        userId: acting.userId,
+        expectedLabel: parsed.data.expectedLabel,
+        askFingerprint: parsed.data.askFingerprint,
+        askVersion: parsed.data.askVersion,
+      });
+      if (result.status !== "attested") {
+        const refusal = attestRefusal(result, parsed.data.expectedLabel, id);
+        return c.json({ error: refusal.error }, refusal.status);
+      }
+      return c.json({
+        ok: true as const,
+        expectedLabel: result.expectedLabel,
+        kind: result.kind,
+        messageId: result.messageId,
+        questionId: result.questionId,
+        wokeAgentType: result.wokeAgentType,
+        triggered: result.triggered,
+      });
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.attestOutput failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never
