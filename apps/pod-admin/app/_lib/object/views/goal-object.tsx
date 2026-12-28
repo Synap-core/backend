@@ -721,7 +721,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
                 : []),
               ...(header.kind
-                ? [{ label: t("goal.fact.kind"), value: header.kind.mark.label }]
+                ? [
+                    {
+                      label: t("goal.fact.kind"),
+                      value: header.kind.mark.label,
+                    },
+                  ]
                 : []),
             ],
         railLabel: t("goal.rail.aria"),
