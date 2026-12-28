@@ -1084,7 +1084,7 @@ oauthApp.post("/token", async (c) => {
         appId: claimed.appId,
       };
       // A new family, named before the mint so its key carries it: one more
-      // browser signed in. The person's other browsers keep theirs (0590).
+      // browser signed in. The person's other browsers keep theirs (0592).
       const familyId = randomUUID();
       const minted = await mintAppKey(connection, { familyId, isNew: true });
       const refreshToken = await startRefreshFamily(connection, {

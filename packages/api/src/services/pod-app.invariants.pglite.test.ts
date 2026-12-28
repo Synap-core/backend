@@ -963,7 +963,7 @@ describe("I6 — revocation is immediate", () => {
     expect(await apiKeyService.validateApiKey(token)).toBeNull();
   });
 
-  // Flipped on purpose in 0590 (was: the previous key stops). Signing in on a
+  // Flipped on purpose in 0592 (was: the previous key stops). Signing in on a
   // second browser cut the first one off; each browser now holds its own key.
   it("a sign-in on a second browser gets its own key: the first one still works", async () => {
     const first = await connect([{ permission: READ, workspaceId: BRAND }]);

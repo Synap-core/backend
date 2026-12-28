@@ -269,6 +269,57 @@ describe("units engine: a note of 45 units", () => {
   });
 });
 
+describe("units engine: a short link list", () => {
+  const LINKS = [
+    "Liens gardés pour plus tard.",
+    "",
+    "- https://example.org/slow-email : an essay on answering email twice a day; claims it halves interruptions.",
+    "- https://example.org/carnet-de-bord : un modèle de carnet de bord hebdomadaire, simple, à tester.",
+    "- https://example.com/sqlite-tips : ten small SQLite tips, the one about WAL mode is worth it.",
+    "- https://example.net/compost : guide du compost en appartement, à lire avant la réunion de copropriété de mardi.",
+    "- https://example.org/maps-old : old city maps scanned in high resolution, just nice to look at.",
+    "- https://example.com/typing : a typing speed test.",
+  ].join("\n");
+
+  it("labels each described line, and the report names the model", async () => {
+    const is = fakeIs(keepAsKnowledge, { model: "model-b" });
+    const res = await deepStructureImportItems(
+      [note("Links", LINKS)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const sent = is.labelCalls.flatMap((c) => c.units.map((u) => u.text));
+    const compost = LINKS.split("\n").find((l) => l.includes("compost"))!;
+    expect(sent).toContain(compost);
+    expect(creates(res.operations).map((o) => o.content)).toContain(compost);
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    });
+    expect(quality.counts.unitsModel).toBe("model-b");
+  });
+
+  it("the report's model is null when no batch was answered", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      failFrom: { call: 1, code: "is_error" },
+    });
+    const res = await deepStructureImportItems(
+      [note("Links", LINKS)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    });
+    expect(quality.counts.unitsModel).toBeNull();
+  });
+});
+
 describe("units engine: a unit left out", () => {
   it("is skipped with its reason, and units = made + merged + skipped", async () => {
     const is = fakeIs((u) =>

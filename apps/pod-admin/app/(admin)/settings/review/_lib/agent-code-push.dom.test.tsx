@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * "GitHub pushes by your AIs" (plan ee2121e6 C, founder's switch 1): the
- * person's grant `agent_github_push` had a person-only door
- * (`preferences.setAgentGithubPush`) and no screen. Each state rendered
+ * person's grant `agent_code_push` had a person-only door
+ * (`preferences.setAgentCodePush`) and no screen. Each state rendered
  * (react-dom/server), then the card in a real DOM (jsdom) with tRPC stubbed:
  * Allow and Change send the repositories typed (Change without a withdraw
  * first), more than the door takes is refused in the field, Withdraw sends
@@ -14,7 +14,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const h = vi.hoisted(() => ({
-  grant: null as null | { repositories: string[]; grantedAt: string },
+  grant: null as null | {
+    repos: { host: string; repo: string }[];
+    grantedAt: string;
+  },
   sent: [] as unknown[],
   connections: { connected: false, connections: [] as unknown[] },
 }));
@@ -23,7 +26,7 @@ vi.mock("../../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
       preferences: {
-        agentGithubPush: { invalidate: async () => undefined },
+        agentCodePush: { invalidate: async () => undefined },
         codeHostConnections: { invalidate: async () => undefined },
       },
     }),
@@ -36,7 +39,7 @@ vi.mock("../../../../../lib/trpc", () => ({
           refetch: () => undefined,
         }),
       },
-      agentGithubPush: {
+      agentCodePush: {
         useQuery: () => ({
           data: { grant: h.grant },
           isError: false,
@@ -44,7 +47,7 @@ vi.mock("../../../../../lib/trpc", () => ({
           refetch: () => undefined,
         }),
       },
-      setAgentGithubPush: {
+      setAgentCodePush: {
         useMutation: () => ({
           mutate: (input: unknown) => h.sent.push(input),
           isPending: false,
@@ -60,12 +63,12 @@ vi.mock("@heroui/react", async (importOriginal) => ({
 
 import { GITHUB_GRANT_MAX_REPOSITORIES } from "@synap-core/types/preferences/model";
 import {
-  AgentGithubPushCard,
-  AgentGithubPushView,
+  AgentCodePushCard,
+  AgentCodePushView,
   parseRepositories,
-  type AgentGithubPushState,
+  type AgentCodePushState,
   type CodeHostState,
-} from "./agent-github-push";
+} from "./agent-code-push";
 import type { CodeHostConnection } from "./code-host-model";
 
 (
@@ -105,7 +108,11 @@ afterEach(() => {
   h.connections = { connected: false, connections: [] };
 });
 
-const ready = (repositories: string[] | null): AgentGithubPushState => ({
+/** The door's words for these repositories: each on its code host. */
+const on = (...repos: string[]) =>
+  repos.map((repo) => ({ host: "github.com", repo }));
+
+const ready = (repositories: string[] | null): AgentCodePushState => ({
   kind: "ready",
   repositories,
   pending: false,
@@ -118,12 +125,10 @@ const notConnected: CodeHostState = {
   onRetry: () => {},
 };
 const render = (
-  state: AgentGithubPushState,
+  state: AgentCodePushState,
   codeHost: CodeHostState = notConnected
 ) =>
-  renderToStaticMarkup(
-    <AgentGithubPushView state={state} codeHost={codeHost} />
-  );
+  renderToStaticMarkup(<AgentCodePushView state={state} codeHost={codeHost} />);
 /** A button of the card, by its exact words. */
 const button = (words: string) =>
   [...document.querySelectorAll("button")].find(
@@ -131,7 +136,7 @@ const button = (words: string) =>
   );
 const field = () =>
   document.querySelector<HTMLInputElement>(
-    '[data-testid="agent-github-push"] form input'
+    '[data-testid="agent-code-push"] form input'
   );
 function type(text: string) {
   act(() => {
@@ -145,7 +150,7 @@ function type(text: string) {
 function submit() {
   act(() => {
     document
-      .querySelector('[data-testid="agent-github-push"] form')!
+      .querySelector('[data-testid="agent-code-push"] form')!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
 }
@@ -193,27 +198,27 @@ describe("GitHub pushes by your AIs: each state", () => {
 
 describe("GitHub pushes by your AIs: each verb reaches the person-only door", () => {
   it("Allow… opens the field, and Allow sends what was typed", () => {
-    mount(<AgentGithubPushCard />);
+    mount(<AgentCodePushCard />);
     expect(field()).toBeNull();
     act(() => button("Allow…")!.click());
     type("acme/api, acme/web");
     submit();
-    expect(h.sent).toEqual([{ repositories: ["acme/api", "acme/web"] }]);
+    expect(h.sent).toEqual([{ repos: on("acme/api", "acme/web") }]);
   });
 
   // Catches: changing the list only by withdraw + allow, which cuts live runs.
   it("Change repositories re-sends the whole list through the same door, never null first", () => {
-    h.grant = { repositories: ["acme/api"], grantedAt: "2026-12-19T00:00:00Z" };
-    mount(<AgentGithubPushCard />);
+    h.grant = { repos: on("acme/api"), grantedAt: "2026-12-19T00:00:00Z" };
+    mount(<AgentCodePushCard />);
     act(() => button("Change repositories")!.click());
     expect(field()!.value).toBe("acme/api");
     type("acme/api, acme/web");
     submit();
-    expect(h.sent).toEqual([{ repositories: ["acme/api", "acme/web"] }]);
+    expect(h.sent).toEqual([{ repos: on("acme/api", "acme/web") }]);
   });
 
   it("more repositories than the door takes: said in the field, nothing sent", () => {
-    mount(<AgentGithubPushCard />);
+    mount(<AgentCodePushCard />);
     act(() => button("Allow…")!.click());
     const many = Array.from(
       { length: GITHUB_GRANT_MAX_REPOSITORIES + 1 },
@@ -228,14 +233,14 @@ describe("GitHub pushes by your AIs: each verb reaches the person-only door", ()
     // At the limit, it goes.
     type(many.slice(1).join(", "));
     submit();
-    expect(h.sent).toEqual([{ repositories: many.slice(1) }]);
+    expect(h.sent).toEqual([{ repos: on(...many.slice(1)) }]);
   });
 
   it("Withdraw sends null", () => {
-    h.grant = { repositories: ["acme/api"], grantedAt: "2026-12-19T00:00:00Z" };
-    mount(<AgentGithubPushCard />);
+    h.grant = { repos: on("acme/api"), grantedAt: "2026-12-19T00:00:00Z" };
+    mount(<AgentCodePushCard />);
     act(() => button("Withdraw")!.click());
-    expect(h.sent).toEqual([{ repositories: null }]);
+    expect(h.sent).toEqual([{ repos: null }]);
   });
 });
 

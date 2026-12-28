@@ -29,9 +29,6 @@ const pageEn = {
   "ready.confirm.consequence":
     "Every way you confirm it’s you is removed now, and your other browsers are signed out (this one stays). Your signed-in apps are told.",
   "ready.confirm": "Finish",
-  "ready.signIn":
-    "Sign in again with your password or an email code, then finish within 10 minutes.",
-  "ready.signInAction": "Sign in again",
   "done.title": "Reset finished",
   "done.body":
     "Add a passkey now, then a second way in, so losing one never locks you out again.",
@@ -68,9 +65,6 @@ const pageFr: Catalog<typeof pageEn> = {
   "ready.confirm.consequence":
     "Tous vos moyens de confirmer que c’est vous sont retirés maintenant, et vos autres navigateurs sont déconnectés (celui-ci reste connecté). Vos apps connectées en sont informées.",
   "ready.confirm": "Terminer",
-  "ready.signIn":
-    "Reconnectez-vous avec votre mot de passe ou un code par e-mail, puis terminez dans les 10 minutes.",
-  "ready.signInAction": "Se reconnecter",
   "done.title": "Réinitialisation terminée",
   "done.body":
     "Ajoutez maintenant une clé d’accès, puis un deuxième moyen d’accès, pour qu’en perdre un ne vous bloque plus jamais.",

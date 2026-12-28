@@ -5882,11 +5882,11 @@
       }
     },
     {
-      "key": "GITHUB_PASS_MINTED",
-      "type": "github.pass_minted",
-      "label": "GitHub pass handed to a run",
+      "key": "CODE_PASS_MINTED",
+      "type": "code.pass_minted",
+      "label": "Code pass handed to a run",
       "domain": "Focus sessions",
-      "description": "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+      "description": "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).",
       "subject": { "type": "focus_session", "id": "the session" },
       "source": "pod",
       "class": "fact",
@@ -5897,8 +5897,9 @@
         "agentUserId",
         "epoch",
         "expiresAt",
+        "host",
         "process",
-        "repositories"
+        "repos"
       ],
       "payloadSchema": {
         "type": "object",
@@ -5910,7 +5911,8 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
-          "repositories": { "type": "array", "items": { "type": "string" } },
+          "host": { "type": "string" },
+          "repos": { "type": "array", "items": { "type": "string" } },
           "permissions": {
             "type": "object",
             "propertyNames": { "type": "string" },
@@ -5922,7 +5924,8 @@
           "agentUserId",
           "process",
           "epoch",
-          "repositories",
+          "host",
+          "repos",
           "permissions",
           "expiresAt"
         ],

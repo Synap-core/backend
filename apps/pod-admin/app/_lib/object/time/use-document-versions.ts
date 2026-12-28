@@ -3,7 +3,7 @@
 /**
  * The reads behind a document's versions (`versions-model.ts`): its releases
  * and every row, through the ONE list door (`documents.versions.list`). The
- * page's release mark and the time panel call this with the same inputs, so
+ * page's version line and the time panel call this with the same inputs, so
  * one cache answers both. No content is read here: a version's text is read
  * only when someone opens it (`documents.getAt`).
  */

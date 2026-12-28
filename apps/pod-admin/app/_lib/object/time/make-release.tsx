@@ -62,6 +62,7 @@ export function MakeRelease({
   onMade,
   onRead,
   size = "sm",
+  mark = false,
 }: {
   documentId: string;
   /** The saved row the release marks. */
@@ -76,6 +77,8 @@ export function MakeRelease({
   /** Read the release this version already is (offered on a conflict). */
   onRead?: (versionId: string) => void;
   size?: "sm" | "md";
+  /** The flag alone (the end of the version line): its words are its name. */
+  mark?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState("");
@@ -120,14 +123,22 @@ export function MakeRelease({
     <>
       <Button
         size={size}
-        variant="flat"
+        variant={mark ? "light" : "flat"}
         radius="full"
+        isIconOnly={mark}
         data-make-release={versionId}
         aria-label={t("release.make.aria", { n: nextNumber, name })}
-        startContent={<Flag aria-hidden className="h-3.5 w-3.5" />}
+        title={mark ? t("line.release") : undefined}
+        startContent={
+          mark ? undefined : <Flag aria-hidden className="h-3.5 w-3.5" />
+        }
         onPress={() => setOpen(true)}
       >
-        {t("release.make")}
+        {mark ? (
+          <Flag aria-hidden className="h-3.5 w-3.5" />
+        ) : (
+          t("release.make")
+        )}
       </Button>
       <ConfirmModal
         isOpen={open}

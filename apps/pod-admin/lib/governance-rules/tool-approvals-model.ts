@@ -414,6 +414,12 @@ export interface ToolsGrid {
   tools: GridTool[];
   /** `${principal.key}|${tool.key}` → its cell. */
   cells: Map<string, GridCell>;
+  /**
+   * The rows that name no tool (the pod's own actions: an agent's posture,
+   * a document edit, a connection's sync): not in the grid, which is
+   * agents × tools, so the view says how many there are and where they are.
+   */
+  offTools: number;
 }
 
 export const gridCellKey = (principal: string, tool: string) =>
@@ -427,7 +433,8 @@ function principalKeyOf(row: ToolRuleRow): string {
 }
 
 /**
- * Every capability row placed in its (who, tool) cell. Rows: every AI first,
+ * Every capability row placed in its (who, tool) cell; the rest only
+ * counted (`offTools`). Rows: every AI first,
  * then classes, then agents, each in the order its first row was seen (the
  * list is newest first). Columns: the tools those rows name, in the same
  * order. A cell holds every row of that who on that tool, at either level
@@ -440,8 +447,12 @@ export function toolsGrid(
   const principals = new Map<string, GridPrincipal>();
   const tools = new Map<string, GridTool>();
   const modes = new Map<string, { set: Set<ActionRunMode>; count: number }>();
+  let offTools = 0;
   for (const row of rows) {
-    if (row.targetKind !== "capability") continue;
+    if (row.targetKind !== "capability") {
+      offTools += 1;
+      continue;
+    }
     const pKey = principalKeyOf(row);
     if (!principals.has(pKey))
       principals.set(pKey, {
@@ -481,5 +492,6 @@ export function toolsGrid(
     ),
     tools: [...tools.values()],
     cells,
+    offTools,
   };
 }

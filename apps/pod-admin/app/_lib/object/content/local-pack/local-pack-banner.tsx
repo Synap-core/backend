@@ -94,9 +94,10 @@ export function LocalPackBanner() {
     state === "not-answering" ||
     state === "refused";
   return (
+    // Above a board's own tool bar, which sits at the bottom of the window.
     <div
       role={alert ? "alert" : "status"}
-      className="fixed bottom-3 left-1/2 z-50 flex w-max max-w-2xl -translate-x-1/2 flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
+      className="fixed bottom-24 left-1/2 z-50 flex w-max max-w-2xl -translate-x-1/2 flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
       data-local-pack-state={state}
     >
       <div className="flex items-center gap-3">

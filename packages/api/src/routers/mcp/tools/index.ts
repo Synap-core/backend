@@ -2079,6 +2079,12 @@ export function toolDefinitions() {
           .describe(
             'An html page\'s declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never "*"); in `params`, a value of "*" means any value of that param. Anything else is refused.'
           ),
+        whyNew: z
+          .string()
+          .optional()
+          .describe(
+            "Only after a refusal naming a document with this title: one line saying why this is ANOTHER document, not a new version of that one."
+          ),
         reasoning: z
           .string()
           .optional()

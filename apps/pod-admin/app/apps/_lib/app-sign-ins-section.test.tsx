@@ -1,5 +1,5 @@
 /**
- * The app page's "Signed in on N browsers" (backend 0590): the count, one row
+ * The app page's "Signed in on N browsers" (backend 0592): the count, one row
  * per browser with its Sign out, "Sign out everywhere" only for several, and a
  * failed read never drawn as "signed in nowhere". Rendered with the query
  * mocked (react-dom/server; vitest runs in node), in English and in French.
