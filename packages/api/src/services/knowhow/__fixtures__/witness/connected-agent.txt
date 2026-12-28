@@ -1,6 +1,6 @@
 {
   "status": "served",
-  "version": "587f8285e3fb42d3",
+  "version": "637fba71b73b76d8",
   "rules": [
     {
       "id": "r-dates",
@@ -18,11 +18,6 @@
       "strength": "guidance"
     },
     {
-      "id": "r-reaction",
-      "name": "A closed job frees the jobs that waited for it…",
-      "strength": "guidance"
-    },
-    {
       "id": "r-automation",
       "name": "When an invoice is 30 days late, tell me",
       "strength": "guidance"
@@ -30,6 +25,16 @@
     {
       "id": "r-commits",
       "name": "How a commit is written",
+      "strength": "guidance"
+    },
+    {
+      "id": "r-photos",
+      "name": "Photos of the site",
+      "strength": "guidance"
+    },
+    {
+      "id": "r-branches",
+      "name": "How a branch is named",
       "strength": "guidance"
     },
     {
@@ -68,10 +73,8 @@
   ],
   "leftOut": {
     "rules": {
-      "count": 3,
+      "count": 1,
       "names": [
-        "Photos of the site",
-        "How a branch is named",
         "The whole workshop handbook"
       ]
     }
@@ -86,10 +89,11 @@ Follow these on every turn unless the user says otherwise.
 - Never promise a delivery date.
 - **Tone with clients** — Write to clients with "vous", in short sentences.
 - File every quote under its client.
-- A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it. A closed job frees the jobs that waited for it.
 - When an invoice is 30 days late, tell me
 - Say the price with VAT.
 - Keep the receipts.
 - **Les « devis » d’Élodie 🧰…** — Écrire `$&` et ${prix} tels quels, <b>sans</b> balise.
 	Puis : 5 % — « d’accord » 👩‍🔧, "ok" \ fin. Une autre ligne, écrite en deux signes.
 - **How a commit is written** — A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked. A commit message says what changed and how it was checked.
+- **Photos of the site** — Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date. Every photo of a site is filed under its client, with its date.
+- **How a branch is named** — A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane. A branch is named after its lane.
