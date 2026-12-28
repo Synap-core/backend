@@ -347,7 +347,7 @@ describe("packageUpdateOpenPath — the links the CLI and agents print", () => {
   });
 });
 
-describe("opensOnMap — a member's space link draws its map (decision 2fc8b713)", () => {
+describe("opensOnMap — a member's space link draws its page (decision 0aff1d8a)", () => {
   it("a space's link tries the map", () => {
     expect(opensOnMap(parseOpenParams("workspace", WS))).toBe(true);
   });
