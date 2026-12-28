@@ -386,8 +386,8 @@ const DELETE_SITES: Record<string, string> = {
     "IS re-provision — revokeApiKeys runs first, then the replaced rows are removed.",
   "packages/database/src/repositories/api-key-repository.ts":
     "ApiKeyRepository.delete — no caller today; route a new caller through revokeApiKeys first.",
-  "packages/api/src/services/app-connect.ts":
-    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's keys that are already REVOKED (is_active = false) only, beyond the newest two; their grants cascade.",
+  "packages/api/src/services/app-key-slot.ts":
+    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's DEAD keys only: already REVOKED, or EXPIRED, which the verification cache never serves (api-keys.ts re-checks expiry on a hit); the newest two of each sign-in are kept a day; their grants cascade.",
 };
 const DELETE_CALL = /\.delete\(apiKeys\)|DELETE FROM api_keys/;
 const deleting = new Set<string>();
