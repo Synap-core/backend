@@ -58136,6 +58136,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 			};
 		}>;
+		pageVariables: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageVariables;
+		}>;
 		picture: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -58143,13 +58150,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PagePictureAnswer;
-		}>;
-		pageVariables: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				documentId: string;
-			};
-			meta: object;
-			output: PageVariables;
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
