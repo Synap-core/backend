@@ -512,6 +512,10 @@ function PresenceDialog({
       onClose={decline}
       isDismissable={phase.kind !== "signing"}
       size="md"
+      // At the top on a phone: its keyboard covers the bottom half, the code
+      // field with it.
+      placement="top-center"
+      scrollBehavior="inside"
       data-presence-dialog=""
     >
       <ModalContent>
@@ -533,14 +537,35 @@ function PresenceDialog({
           ) : (
             <>
               {doing ? (
-                <p>{t("act", { doing })}</p>
+                <p>{t(view.codeField ? "act.code" : "act", { doing })}</p>
               ) : challenge ? (
                 <ApprovingWhat
                   proposalId={challenge.proposalId}
                   label={ask?.subject.label}
+                  byCode={view.codeField}
                 />
               ) : (
                 <p>{t("action.unnamed")}</p>
+              )}
+              {view.codeField && challenge && (
+                <Input
+                  autoFocus
+                  size="sm"
+                  label={t("code.label")}
+                  description={t("code.help")}
+                  value={typedCode}
+                  onValueChange={setTypedCode}
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck="false"
+                  enterKeyHint="done"
+                  isDisabled={view.busy}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void submitCode(challenge);
+                  }}
+                  data-presence-code=""
+                />
               )}
               <div className="flex flex-col items-start gap-1">
                 <button
@@ -591,22 +616,6 @@ function PresenceDialog({
                     ariaLabel={t("copyDetailsA11y")}
                   />
                 </div>
-              )}
-              {view.codeField && challenge && (
-                <Input
-                  autoFocus
-                  size="sm"
-                  label={t("code.label")}
-                  description={t("code.help")}
-                  value={typedCode}
-                  onValueChange={setTypedCode}
-                  autoComplete="one-time-code"
-                  isDisabled={view.busy}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitCode(challenge);
-                  }}
-                  data-presence-code=""
-                />
               )}
               {view.relayDevice !== null && (
                 <p className="text-foreground/55">
@@ -754,26 +763,37 @@ const TONE = {
 function ApprovingWhat({
   proposalId,
   label,
+  byCode,
 }: {
   proposalId: string;
   /** The page's heading for a request no proposal names. */
   label?: string;
+  /** The person types a code: the sentence no longer says "passkey". */
+  byCode: boolean;
 }) {
   const t = presenceT();
-  if (label) return <p>{t("action", { action: label })}</p>;
-  return <ProposalHeading proposalId={proposalId} />;
+  if (label) {
+    return <p>{t(byCode ? "action.code" : "action", { action: label })}</p>;
+  }
+  return <ProposalHeading proposalId={proposalId} byCode={byCode} />;
 }
 
-function ProposalHeading({ proposalId }: { proposalId: string }) {
+function ProposalHeading({
+  proposalId,
+  byCode,
+}: {
+  proposalId: string;
+  byCode: boolean;
+}) {
   const t = presenceT();
   const query = trpc.proposals.get.useQuery(
     { proposalId },
     { enabled: isUuid(proposalId), retry: false }
   );
   const p = query.data;
-  if (!p) return <p>{t("action.unnamed")}</p>;
+  if (!p) return <p>{t(byCode ? "action.unnamed.code" : "action.unnamed")}</p>;
   const payload =
     (p as { request?: { data?: unknown } | null }).request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
-  return <p>{t("action", { action: heading })}</p>;
+  return <p>{t(byCode ? "action.code" : "action", { action: heading })}</p>;
 }
