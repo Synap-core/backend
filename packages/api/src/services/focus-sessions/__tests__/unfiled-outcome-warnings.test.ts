@@ -131,13 +131,16 @@ describe("unknownAskKeyWarnings is not vacuous", () => {
   // `if (!arm) return []` turns a schema refactor into silent "no warnings":
   // every mode the schema declares must resolve to an arm, so a stray key in
   // it is named.
-  it.each([...ASK_MODES])("mode %s yields an arm and names a stray key", (mode) => {
-    expect(
-      unknownAskKeyWarnings({ label: "x", ask: { mode, zzStray: 1 } })
-    ).toEqual([
-      '"x": ask.zzStray is not an ask field and was not read (`zzStray`).',
-    ]);
-  });
+  it.each([...ASK_MODES])(
+    "mode %s yields an arm and names a stray key",
+    (mode) => {
+      expect(
+        unknownAskKeyWarnings({ label: "x", ask: { mode, zzStray: 1 } })
+      ).toEqual([
+        '"x": ask.zzStray is not an ask field and was not read (`zzStray`).',
+      ]);
+    }
+  );
 
   it("the modes the schema declares are exactly ASK_MODES, none missing", () => {
     const arms = (
