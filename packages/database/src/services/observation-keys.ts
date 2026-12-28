@@ -99,7 +99,7 @@ export function isPodRecordedFact(
 
 /** SQL: {@link isPodRecordedFact} over the event rows (`data` the row's JSON). */
 export function podRecordedWhere(data: SQL | AnyColumn): SQL {
-  return sql`(${data}->>'trust' = 'system' or (${data}->>'trust' = 'keyed' and ${data}->>'producerKey' = 'true'))`;
+  return sql`(${data}->>'trust' = 'system' or (${data}->>'trust' = 'keyed' and ${data}->>${PRODUCER_KEY_STAMP}::text = 'true'))`;
 }
 
 /** A trust's rank; a value the pod does not know ranks below `asserted`. */
