@@ -163,20 +163,20 @@ describe("pending", () => {
     ).not.toContain("Agents it will set up");
   });
 
-  it("asks how the agents' changes land: normal shown and recommended, the others one click away", () => {
+  it("asks how the agents' changes land: Goes ahead shown and recommended, the others one click away", () => {
     const t = text(pending());
     expect(t).toContain("How its agents' changes land");
-    expect(t).toContain("Normal (recommended)");
+    expect(t).toContain("Goes ahead (recommended)");
     expect(t).toContain(
       "Creates and edits apply directly with Undo; deletions and structural changes ask you."
     );
-    expect(t).not.toContain("Asks first");
+    expect(t).not.toContain("Checks with you");
     expect(t).toContain("Show all 3");
   });
 
   it("shows a chosen non-recommended mode without opening anything", () => {
     const t = text(pending({ agentWriteMode: "ask-first" }));
-    expect(t).toContain("Asks first");
+    expect(t).toContain("Checks with you");
     expect(t).toContain("Every change asks you first.");
   });
 
