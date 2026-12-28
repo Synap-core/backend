@@ -126,20 +126,35 @@ export class GithubPassError extends Error {
 
 // ── The grant (person-only) ────────────────────────────────────────────────
 
-/** The person's grant, or null when agents may not push. */
+/**
+ * The person's grant, or null when agents may not push.
+ *
+ * The version before 0591 writes the old column only, and may serve after it
+ * (an update being tried, or rolled back). So the old column decides: null
+ * there is "not allowed", and one written at another time than the new column
+ * is the person's later word.
+ */
 export async function readAgentCodePush(
   userId: string,
   database: Database = db
 ): Promise<AgentCodePushGrant | null> {
   const [row] = await database
-    .select({ grant: userPreferences.agentCodePush })
+    .select({
+      grant: userPreferences.agentCodePush,
+      old: userPreferences.agentGithubPush,
+    })
     .from(userPreferences)
     .where(eq(userPreferences.userId, userId))
     .limit(1);
-  const grant = row?.grant ?? null;
-  return grant && Array.isArray(grant.repos) && grant.repos.length > 0
-    ? grant
-    : null;
+  const old = row?.old;
+  if (!old || !Array.isArray(old.repositories) || !old.repositories.length) {
+    return null;
+  }
+  if (row.grant && row.grant.grantedAt === old.grantedAt) return row.grant;
+  return {
+    repos: old.repositories.map((repo) => ({ host: GITHUB_HOST, repo })),
+    grantedAt: old.grantedAt,
+  };
 }
 
 /** The door the grant is (`CANNOT_RUN_DOORS`): the codes it clears come from the vocabulary. */
@@ -182,8 +197,8 @@ export async function setAgentCodePush(
     }
     grant = { repos, grantedAt: (p.now ?? new Date()).toISOString() };
   }
-  // Both columns: a pod rolled back past 0591 reads the old one, and must not
-  // find a permission withdrawn since.
+  // Both columns, always: a pod rolled back past 0591 reads the old one, and
+  // readAgentCodePush reads it as the later word.
   const written = {
     agentCodePush: grant,
     agentGithubPush: grant && {

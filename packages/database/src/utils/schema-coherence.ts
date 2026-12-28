@@ -1239,8 +1239,8 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "orchestrator_agent_id",
     addedBy: "0534_orchestrator_pointer.sql",
   },
-  // The grant before it named a code host (0539). The grant door still writes
-  // it beside 0591's, so a missing column 500s allowing and withdrawing.
+  // The grant before it named a code host (0539). Read and written beside
+  // 0591's, so a missing column 500s every agent push.
   {
     table: "user_preferences",
     column: "agent_github_push",

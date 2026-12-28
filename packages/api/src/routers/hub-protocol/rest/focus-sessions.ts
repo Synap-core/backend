@@ -994,15 +994,22 @@ const PassRepositoriesSchema = z
   .max(20)
   .optional();
 
-/** `POST /focus-sessions/:id/code-pass` (Plan 3 D1): the run that asks. */
-const CodePassBodySchema = z.object({
+const passRun = {
   process: z.string().min(1).max(300),
   epoch: z.number().int().min(1),
-  repos: PassRepositoriesSchema,
-});
+};
+
+/**
+ * `POST /focus-sessions/:id/code-pass` (Plan 3 D1): the run that asks. Strict:
+ * a misnamed `repos` must be refused, never read as "every granted one".
+ */
+const CodePassBodySchema = z
+  .object({ ...passRun, repos: PassRepositoriesSchema })
+  .strict();
 
 /** `POST /focus-sessions/:id/github-pass`: the same ask, before it named a code host. */
-const GithubPassBodySchema = CodePassBodySchema.omit({ repos: true }).extend({
+const GithubPassBodySchema = z.object({
+  ...passRun,
   repositories: PassRepositoriesSchema,
 });
 

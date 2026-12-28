@@ -112,9 +112,9 @@ export const userPreferences = pgTable("user_preferences", {
   agentCodePush: jsonb("agent_code_push").$type<AgentCodePushGrant>(),
 
   /**
-   * The same grant before it named a code host (0539). Nothing reads it: the
-   * door writes it beside `agentCodePush` so a rolled-back pod never finds a
-   * withdrawn permission.
+   * The same grant before it named a code host (0539). The version before 0591
+   * writes this one only, so `readAgentCodePush` reads both: never read one
+   * column alone.
    */
   agentGithubPush: jsonb("agent_github_push").$type<AgentGithubPushGrant>(),
 

@@ -137,8 +137,8 @@ export interface AgentCodePushGrant {
 
 /**
  * `user_preferences.agent_github_push` (0539): the grant before it named a
- * code host. Written beside {@link AgentCodePushGrant} for a rollback, read by
- * nothing.
+ * code host. Written beside {@link AgentCodePushGrant}; the later of the two
+ * is the person's word.
  */
 export interface AgentGithubPushGrant {
   /** The repositories (`owner/name`) agents may push to, 1 to 20. */
@@ -165,7 +165,7 @@ export interface UserPreference {
   orchestratorAgentId: string | null;
   /** Agents may push to these repositories; null = not allowed (0591). */
   agentCodePush: AgentCodePushGrant | null;
-  /** The same grant before it named a code host (0539); read by nothing. */
+  /** The same grant before it named a code host (0539). */
   agentGithubPush: AgentGithubPushGrant | null;
   updatedAt: Date;
 }

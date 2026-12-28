@@ -21,7 +21,9 @@
  *     the window, whichever of its two doors asked; a pass across two owners;
  *   - `github-pass`, the door's older name, answering an installed worker in
  *     another shape, or standing open after the person withdrew their grant;
- *   - a withdrawn permission left in the column a rolled-back pod reads.
+ *   - a permission withdrawn on one version of the pod standing on the other
+ *     (an update tried or rolled back): each reads what the other wrote;
+ *   - a misnamed `repos` at code-pass read as "every granted repository".
  *
  * Real: the session_runners migrations (0342 → 0538), the claim, the Hub
  * route, the grant door, the events table. Stubbed: the database handle
@@ -115,6 +117,7 @@ import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/
 import { preferencesRouter } from "../../../routers/preferences.js";
 import {
   GITHUB_PASSES_PER_RUN_WINDOW,
+  readAgentCodePush,
   setAgentCodePush,
 } from "../github-pass.js";
 import { guardHubWrites } from "../../../routers/hub-protocol/_middleware/guarded-write.js";
@@ -415,6 +418,54 @@ describe("code-pass: the same door, naming its code host", () => {
     ]);
     await grant(null);
     expect(await old()).toBeNull();
+  });
+
+  it("what the version before wrote alone is the person's word: granted, changed, withdrawn", async () => {
+    const readBack = async () =>
+      (await readAgentCodePush(OWNER))?.repos.map((r) => r.repo) ?? null;
+    const oldVersionWrites = (value: unknown) =>
+      q(
+        `update user_preferences set agent_github_push = $2::jsonb where user_id = $1`,
+        [OWNER, value && JSON.stringify(value)]
+      );
+    // Both columns hold beforeEach's two repositories.
+    await oldVersionWrites({
+      repositories: ["Synap-core/synap-cli"],
+      grantedAt: "2026-12-29T00:00:00.000Z",
+    });
+    expect(await readBack()).toEqual(["Synap-core/synap-cli"]);
+    await oldVersionWrites(null);
+    expect(await readBack()).toBeNull();
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const refused = await door(AGENT, "code-pass")(s, { process: p, epoch });
+    expect(refused.body.code).toBe("GITHUB_PUSH_NOT_GRANTED");
+    // A grant from before 0591: the new column was never written.
+    await q(
+      `update user_preferences set agent_code_push = null where user_id = $1`,
+      [OWNER]
+    );
+    await oldVersionWrites({
+      repositories: ["Synap-core/backend"],
+      grantedAt: "2026-12-20T14:00:00.000Z",
+    });
+    expect((await readAgentCodePush(OWNER))?.repos).toEqual(
+      on("Synap-core/backend")
+    );
+  });
+
+  it("a misnamed repositories key is refused, never a pass for every repository", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door(AGENT, "code-pass")(s, {
+      process: p,
+      epoch,
+      repositories: ["Synap-core/backend"],
+    });
+    expect(r.status).toBe(400);
+    expect(cpCalls).toHaveLength(0);
   });
 });
 
