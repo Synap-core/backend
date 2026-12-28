@@ -48,6 +48,16 @@
  *            the nearest old word. A `lapsed` / `resolved` close also says one
  *            line in the room.
  *
+ *   DECIDED  a slot that asks a decision entity (`slot.decisionId`): its card
+ *            is the WHOLE decision as text and as data (`roomPost.decision`:
+ *            the question, its summary, the options, the recommended one
+ *            marked), so an AI reading the room's text gets it (founder, 28
+ *            Dec 2026). Once settled by an answer (a tap, a typed reply) or
+ *            decided on the decision itself (`decision_resolved`), the card is
+ *            rewritten ONCE to say "Decided: <title> → <choice>, by <name>,
+ *            <date>"; a decision settled away from its card also says that one
+ *            line in the room (the tap's own post already says it).
+ *
  * Still written by their own doors: a room reply that answers no slot (a
  * question about none, or one whose slot stays owed), an agent's own word
  * on a question (its note is on no slot), and "Not what I said" (an un-stamp).
@@ -55,8 +65,10 @@
 
 import {
   db,
+  entities,
   focusSessions,
   messages,
+  users,
   and,
   eq,
   ne,
@@ -68,13 +80,23 @@ import {
 import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput, OutputRetiredReason } from "@synap/playbooks";
 import {
+  ASK_CONFIRM_KEYS,
+  DECLINED_ANSWER_TYPE,
   askCardSlotOf,
   askCardView,
+  askOptionKey,
+  decisionCardText,
+  decisionChoiceLabel,
+  decisionDecidedLine,
+  decisionRoomOptions,
   type AskSettledBy,
   type QuestionClosed,
   type QuestionState,
+  type RoomPostDecision,
   type RoomPostMeta,
 } from "@synap-core/types/ask";
+import type { Locale } from "@synap-core/types/i18n";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   CRITERION_SLOT_KIND,
@@ -455,11 +477,204 @@ function cardOf(
   );
 }
 
-/** The words of the pod's own card: the question, and its why when it adds. */
-function cardContent(slot: ExpectedOutput): string {
+/** The owner's language and time zone, for a decision's words. */
+type OwnerWords = { locale: Locale; timeZone: string | null };
+
+/**
+ * The decision a slot asks, as its open card says it (`roomPost.decision`):
+ * the card's heading, what the decision says beyond it (the slot's `why`),
+ * and what the ask offers. `null` for a slot that asks no decision. Pure.
+ */
+function decisionOfSlot(
+  slot: ExpectedOutput,
+  locale?: Locale
+): RoomPostDecision | null {
+  if (!slot.decisionId) return null;
+  const { heading } = askCardView(askCardSlotOf(slot));
+  const summary = slot.why?.trim();
+  return {
+    entityId: slot.decisionId,
+    title: heading,
+    ...(summary && summary !== heading ? { summary } : {}),
+    options: decisionRoomOptions(slot.ask, locale),
+  };
+}
+
+/**
+ * The words of the pod's own card: the question, and its why when it adds;
+ * a decision's card says the whole decision (`decisionCardText`).
+ */
+function cardContent(slot: ExpectedOutput, words?: OwnerWords): string {
+  const decision = decisionOfSlot(slot, words?.locale);
+  if (decision) return decisionCardText(decision, words);
   const { heading } = askCardView(askCardSlotOf(slot));
   const why = slot.why?.trim();
   return why && why !== heading ? `${heading}\n\n${why}` : heading;
+}
+
+/** The label of an option a decision stored by its key (`chosenOption`). */
+function optionLabelOf(
+  ask: ExpectedOutput["ask"],
+  key: unknown,
+  locale?: Locale
+): string | null {
+  if (typeof key !== "string" || !ask) return null;
+  if (ask.mode === "confirm") {
+    if (key !== ASK_CONFIRM_KEYS.yes && key !== ASK_CONFIRM_KEYS.no) {
+      return null;
+    }
+    return decisionChoiceLabel(
+      ask,
+      { type: "confirm", confirmed: key === ASK_CONFIRM_KEYS.yes },
+      null,
+      locale
+    );
+  }
+  if (ask.mode === "choose") {
+    return ask.options.find((o) => askOptionKey(o) === key)?.label ?? null;
+  }
+  return null;
+}
+
+interface Decided {
+  chosen: string;
+  by: string;
+  at: string;
+  /** Decided away from its card (on the decision itself): said in the room. */
+  elsewhere: boolean;
+}
+
+/**
+ * What decided a settled decision card, or `null` when it was not decided
+ * (withdrawn, lapsed, ended, refused). An answer: the person's pick, in the
+ * card's words. `decision_resolved`: the decision's own status and pick, as
+ * the entity holds them; a status move on a decision is the person's
+ * (founder D1), so the decider is the session's owner.
+ */
+async function decidedOf(
+  card: Card,
+  slot: ExpectedOutput,
+  ownerId: string,
+  locale?: Locale
+): Promise<Decided | null> {
+  const answer = card.meta.answer;
+  if (answer && card.meta.settledBy !== "attested") {
+    const own =
+      slot.answer?.answeredAt === answer.answeredAt ? slot.answer : null;
+    if (own?.value?.type === DECLINED_ANSWER_TYPE) return null;
+    const state = card.meta.state;
+    const chosen =
+      state === "approved" || state === "rejected"
+        ? decisionChoiceLabel(
+            slot.ask,
+            { type: "confirm", confirmed: state === "approved" },
+            null,
+            locale
+          )
+        : decisionChoiceLabel(
+            slot.ask,
+            own?.value ?? null,
+            own?.text ?? answer.text,
+            locale
+          );
+    return chosen
+      ? {
+          chosen,
+          by: answer.answeredBy,
+          at: answer.answeredAt,
+          elsewhere: false,
+        }
+      : null;
+  }
+  if (
+    card.meta.state !== "resolved" ||
+    slot.retiredReason !== "decision_resolved" ||
+    !slot.decisionId
+  ) {
+    return null;
+  }
+  const [row] = await db
+    .select({ properties: entities.properties })
+    .from(entities)
+    .where(eq(entities.id, slot.decisionId))
+    .limit(1);
+  const props = (row?.properties ?? {}) as Record<string, unknown>;
+  const status =
+    typeof props.decisionStatus === "string" ? props.decisionStatus : null;
+  if (!status || status === "proposed") return null;
+  const chosen =
+    (status === "accepted"
+      ? optionLabelOf(slot.ask, props.chosenOption, locale)
+      : null) ?? resolveStatusLabel(status, locale);
+  return {
+    chosen,
+    by: ownerId,
+    at:
+      typeof props.decidedAt === "string"
+        ? props.decidedAt
+        : (slot.retiredAt ?? new Date().toISOString()),
+    elsewhere: true,
+  };
+}
+
+/**
+ * Each settled card of a decision says what was decided, once: its words and
+ * `roomPost.decision` rewritten, and one room line when it was decided away
+ * from the card. The pod's own cards in the session's room only (an agent's
+ * card keeps its words). Throws on a failure: the job retries.
+ */
+async function sayDecided(
+  session: { id: string; userId: string; channelId: string },
+  cards: readonly Card[],
+  outputs: readonly ExpectedOutput[],
+  keys: readonly (string | null | undefined)[],
+  words: OwnerWords | undefined
+): Promise<boolean> {
+  let wrote = false;
+  for (const card of cards) {
+    if (card.deleted || card.thread || card.channelId !== session.channelId)
+      continue;
+    if (!card.meta.slotCopy || card.meta.decision?.chosen) continue;
+    if (!card.meta.answer && !card.meta.state) continue;
+    const slot = outputs[slotIndexOf(card, outputs, keys)];
+    if (!slot?.decisionId) continue;
+    const decided = await decidedOf(card, slot, session.userId, words?.locale);
+    if (!decided) continue;
+    const [person] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, decided.by))
+      .limit(1);
+    const decision: RoomPostDecision = {
+      ...(card.meta.decision ?? decisionOfSlot(slot, words?.locale)!),
+      chosen: decided.chosen,
+      decidedBy: { id: decided.by, name: person?.name?.trim() || null },
+      decidedAt: decided.at,
+    };
+    // Said when it happened: an old settle (a card from before this rule) is
+    // only rewritten, never announced late.
+    const age = Date.now() - Date.parse(String(slot.retiredAt ?? ""));
+    if (decided.elsewhere && age < CLOSE_LINE_WINDOW_MS) {
+      const { roomLine } = await import("../playbooks/stage-child.js");
+      const posted = await roomLine(
+        session,
+        decisionDecidedLine(decision, words)!,
+        `decision-decided:${session.id}:${card.id}`
+      );
+      if (posted === null) throw new Error("decision decided line not posted");
+    }
+    const door = await import("../messaging/post-message.js");
+    const rewritten = await door.rewriteDecidedRoomCard({
+      messageId: card.id,
+      channelId: card.channelId,
+      userId: session.userId,
+      content: decisionCardText(decision, words),
+      decision,
+    });
+    card.meta = { ...card.meta, decision };
+    if (rewritten) wrote = true;
+  }
+  return wrote;
 }
 
 /**
@@ -503,6 +718,11 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     : [];
   const now = new Date();
   const keys = deriveSlotKeys(outputs);
+  // A decision's card speaks the owner's language (lazy: the closer imports
+  // this module).
+  const words: OwnerWords | undefined = outputs.some((o) => o?.decisionId)
+    ? await (await import("./close-ask.js")).ownerWords(session.userId)
+    : undefined;
 
   const channelId = session.channelId;
   const rows = await db
@@ -652,6 +872,16 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
       outputs,
       keys
     );
+    if (words) {
+      const decided = await sayDecided(
+        { id: sessionId, userId: session.userId, channelId },
+        cards,
+        outputs,
+        keys,
+        words
+      );
+      if (decided) wrote = true;
+    }
   }
 
   // ── Cards owed: an ended session gets no new one ──
@@ -673,9 +903,11 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     if (!card) {
       if (!channelId) continue;
       const agentUserId = slot.askedBy;
+      const decision = decisionOfSlot(slot, words?.locale);
       await door.postChannelMessage({
         channelId,
-        content: cardContent(slot),
+        content: cardContent(slot, words),
+        ...(decision ? { decision } : {}),
         userId: session.userId,
         role: agentUserId ? "assistant" : "system",
         ...(agentUserId ? { agentUserId } : {}),
@@ -705,7 +937,14 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
           channelId: card.channelId,
           userId: session.userId,
           slotRef,
-          ...(card.meta.slotCopy ? { content: cardContent(slot) } : {}),
+          ...(card.meta.slotCopy
+            ? {
+                content: cardContent(slot, words),
+                ...(slot.decisionId
+                  ? { decision: decisionOfSlot(slot, words?.locale)! }
+                  : {}),
+              }
+            : {}),
         })
       );
       if (owed) {
