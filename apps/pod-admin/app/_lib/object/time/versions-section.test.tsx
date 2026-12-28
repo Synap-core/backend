@@ -54,8 +54,6 @@ const model: VersionsModel = {
   stale: false,
   retry: null,
   lastSaved: { id: "a-3", at: AGO(10) },
-  current: { id: "r-2", number: 2, label: "Pricing agreed" },
-  newerThanCurrent: true,
   releases: [
     {
       id: "r-2",
@@ -79,6 +77,7 @@ const model: VersionsModel = {
     },
   ],
   revisions: [],
+  line: [],
   moreRevisions: false,
   nextReleaseNumber: 3,
 };
@@ -92,7 +91,6 @@ function draw(over: Partial<VersionsSectionProps> = {}, tr = t) {
       locale="en"
       canRelease={false}
       reading={WORKING_COPY}
-      capped
       onOpen={() => undefined}
       loadMore={() => undefined}
       loadingMore={false}
@@ -167,7 +165,7 @@ describe("the Versions section", () => {
     expect(html).toContain("This save is already release 2.");
   });
 
-  it("caps the releases beside the feed and offers Show all", () => {
+  it("lists every release: the short form is the version line", () => {
     const many: VersionsModel = {
       ...model,
       releases: [5, 4, 3, 2, 1].map((n) => ({
@@ -177,18 +175,14 @@ describe("the Versions section", () => {
         current: n === 5,
       })),
     };
-    const capped = draw({ model: many });
-    expect(capped).toContain('data-release-number="3"');
-    expect(capped).not.toContain('data-release-number="2"');
-    expect(capped).toContain("Show all 5 releases");
-    expect(draw({ model: many, capped: false })).toContain(
-      'data-release-number="1"'
-    );
+    const html = draw({ model: many });
+    expect(html).toContain('data-release-number="5"');
+    expect(html).toContain('data-release-number="1"');
   });
 
   it("no release yet: says what a release is, and the working copy keeps Make release", () => {
     const html = draw({
-      model: { ...model, releases: [], current: null, nextReleaseNumber: 1 },
+      model: { ...model, releases: [], nextReleaseNumber: 1 },
       canRelease: true,
     });
     expect(html).toContain('data-versions-part="no-release"');

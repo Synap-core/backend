@@ -67,8 +67,6 @@ export const en = {
   "versions.none.title": "No release yet",
   "versions.none.body":
     "A release marks a saved draft as the agreed one, so people and links can read exactly that text.",
-  "versions.releases.all": "Show all {n} releases",
-  "versions.releases.fewer": "Show fewer releases",
   "versions.revisions.show": "Show all revisions",
   "versions.revisions.hide": "Hide revisions",
   "versions.revisions.none": "No saved revision yet.",
@@ -92,6 +90,23 @@ export const en = {
   "name.release": "release {n}",
   "name.releaseLabel": "release {n} ({label})",
   "name.draft": "the draft saved {when}",
+  // The versions as one line of marks (`version-circles.tsx`). The icons carry
+  // the meaning; these words are for the card a mark opens and for a screen
+  // reader, which hears what the icon shows.
+  "line.label": "Versions, oldest first",
+  "line.first": "Your first version",
+  "line.version": "Version by {who}, {when}",
+  "line.version.agent": "Version by {who} (agent), {when}",
+  "line.version.pod": "Checkpoint, {when}",
+  "line.release.aria": "{title}, released by {who}, {when}",
+  "line.more": "Show {n} more versions",
+  "line.fewer": "Show fewer versions",
+  "line.waiting": "A change from {who} waits for you",
+  "line.compare": "Compare with now",
+  "line.open": "Open this version",
+  "line.release": "Make this a release",
+  "line.last": "the last saved version",
+  "line.history": "Show the full history",
   // Make a release (the person's door; the pod decides who may).
   "release.make": "Make release",
   "release.make.aria": "Make release {n} from {name}",
@@ -125,12 +140,6 @@ export const en = {
   "release.ask.notNow": "Not now",
   "release.ask.blocked":
     "Only an owner or admin of this space can release this. You can still choose Not now.",
-  // The document's release mark on its header.
-  "badge.released": "Released: {n}",
-  "badge.newer": "newer revisions",
-  "badge.title": "Read release {n}",
-  "badge.titleNewer":
-    "Read release {n}. Newer revisions than release {n} exist.",
   // Reading a past version on the document's page.
   "reading.label": "Version you are reading",
   "reading.release": "You are reading release {n}, not the latest.",
@@ -212,8 +221,6 @@ export const fr: Catalog<typeof en> = {
   "versions.none.title": "Aucune version validée pour l’instant",
   "versions.none.body":
     "Une version validée marque un brouillon enregistré comme la version convenue : les personnes et les liens peuvent alors lire exactement ce texte.",
-  "versions.releases.all": "Afficher les {n} versions validées",
-  "versions.releases.fewer": "Afficher moins de versions validées",
   "versions.revisions.show": "Afficher toutes les révisions",
   "versions.revisions.hide": "Masquer les révisions",
   "versions.revisions.none": "Aucune révision enregistrée pour l’instant.",
@@ -237,6 +244,20 @@ export const fr: Catalog<typeof en> = {
   "name.release": "la version validée {n}",
   "name.releaseLabel": "la version validée {n} ({label})",
   "name.draft": "le brouillon enregistré {when}",
+  "line.label": "Versions, de la plus ancienne à la plus récente",
+  "line.first": "Votre première version",
+  "line.version": "Version enregistrée par {who}, {when}",
+  "line.version.agent": "Version enregistrée par {who} (agent), {when}",
+  "line.version.pod": "Point de sauvegarde, {when}",
+  "line.release.aria": "{title}, validée par {who}, {when}",
+  "line.more": "Afficher {n} versions de plus",
+  "line.fewer": "Afficher moins de versions",
+  "line.waiting": "Une modification de {who} vous attend",
+  "line.compare": "Comparer à maintenant",
+  "line.open": "Ouvrir cette version",
+  "line.release": "En faire une version validée",
+  "line.last": "la dernière version enregistrée",
+  "line.history": "Afficher tout l’historique",
   "release.make": "Valider une version",
   "release.make.aria": "Valider la version {n} depuis {name}",
   "release.confirm.title": "Valider la version {n}",
@@ -269,11 +290,6 @@ export const fr: Catalog<typeof en> = {
   "release.ask.notNow": "Pas maintenant",
   "release.ask.blocked":
     "Seul un propriétaire ou un administrateur de cet espace peut valider ceci. Vous pouvez tout de même choisir «\u00a0Pas maintenant\u00a0».",
-  "badge.released": "Version validée : {n}",
-  "badge.newer": "révisions plus récentes",
-  "badge.title": "Lire la version validée {n}",
-  "badge.titleNewer":
-    "Lire la version validée {n}. Des révisions plus récentes que la version validée {n} existent.",
   "reading.label": "Version que vous lisez",
   "reading.release":
     "Vous lisez la version validée {n}, pas la dernière version.",
