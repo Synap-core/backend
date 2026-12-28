@@ -1147,7 +1147,7 @@ describe("a run in no space saves to the space its automation names", () => {
     h.dispatched = [];
     registerCapabilityExecutor(async (input) => {
       h.dispatched.push(input);
-      return { kind: "run", result: { status: "done" } };
+      return { kind: "run", skillId: "s", result: { status: "done" } };
     });
     const { live } = await runIt(
       { id: "w", type: "output", data },
