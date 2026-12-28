@@ -40,6 +40,7 @@
  * resolves the way it would live, and a later edit of that record is said as
  * an edit of "the record step X would create" instead of a lookup that fails.
  */
+import { entityInRunSpace, inRunSpace } from "../utils/run-space.js";
 import {
   db,
   and,
@@ -188,7 +189,7 @@ export function emptyDryRunReport(): DryRunReport {
 /** What a preview needs to know about the run it previews. */
 export interface PreviewEnv {
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   runContext: RunChainContext;
   producerAgentUserId: string | null | undefined;
@@ -618,10 +619,7 @@ export async function previewEffectStep(
           and(
             eq(automationClaims.namespace, namespace),
             eq(automationClaims.claimKey, key),
-            or(
-              eq(automationClaims.workspaceId, env.workspaceId),
-              isNull(automationClaims.workspaceId)
-            )
+            inRunSpace(automationClaims.workspaceId, env.workspaceId)
           )
         )
         .limit(1);
@@ -690,6 +688,7 @@ async function previewOutputStep(
         properties,
         profileSlug,
         workspaceId: env.workspaceId,
+        ownerId: env.ownerId,
       });
       if (duplicate) {
         return {
@@ -794,10 +793,7 @@ async function previewOutputStep(
             .where(
               and(
                 eq(entities.id, entityId),
-                or(
-                  eq(entities.workspaceId, env.workspaceId),
-                  isNull(entities.workspaceId)
-                ),
+                entityInRunSpace(env.workspaceId, env.ownerId),
                 isNull(entities.deletedAt)
               )
             )

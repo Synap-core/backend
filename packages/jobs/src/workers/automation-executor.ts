@@ -319,7 +319,7 @@ function normalizeCommandId(raw: unknown): string | undefined {
 async function executeAutomationFlow(params: {
   automationId: string;
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   payload: Record<string, unknown>;
   automationContext: RunChainContext;
@@ -1920,7 +1920,8 @@ async function executeAutomationFlow(params: {
                   limit?: number;
                 },
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -2666,7 +2667,7 @@ async function executeAutomationFlow(params: {
  */
 export async function previewAutomationRun(input: {
   automation: typeof automations.$inferSelect;
-  workspaceId: string;
+  workspaceId: string | null;
   triggerPayload: Record<string, unknown>;
   subjectEntityId: string | null;
   triggeredBy: string | null;

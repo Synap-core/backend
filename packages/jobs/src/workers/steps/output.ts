@@ -5,6 +5,7 @@
  * step family; kept as ONE module because every branch shares the SAME
  * idempotency-id/config/attribution preamble and the governance-gate pattern.
  */
+import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
 import { createHash, randomUUID } from "crypto";
 import { automationProposedSentence } from "@synap-core/types/proposals";
 import {
@@ -166,7 +167,7 @@ export async function writeEntityFieldsGoverned(p: {
   description?: string;
   ownerId: string;
   actingUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   automationContext: RunChainContext;
   attribution?: { nodeId?: string; stepRunId?: string };
   producerAgentUserId?: string | null;
@@ -299,9 +300,10 @@ export async function entityCreateDedupeSkip(input: {
   dedupeBy: string | undefined;
   properties: Record<string, unknown>;
   profileSlug: string;
-  workspaceId: string;
+  workspaceId: string | null;
+  ownerId: string;
 }): Promise<Record<string, unknown> | null> {
-  const { dedupeBy, properties, profileSlug, workspaceId } = input;
+  const { dedupeBy, properties, profileSlug, workspaceId, ownerId } = input;
   if (!dedupeBy) return null;
   const rawVal = properties[dedupeBy];
   const dedupeStr = rawVal == null ? "" : String(rawVal).trim();
@@ -316,7 +318,7 @@ export async function entityCreateDedupeSkip(input: {
     .from(entities)
     .where(
       and(
-        or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+        entityInRunSpace(workspaceId, ownerId),
         eq(entities.type, profileSlug),
         isNull(entities.deletedAt),
         drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
@@ -340,7 +342,7 @@ export async function executeOutputStep(
     label?: string;
   },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   automationContext: RunChainContext,
   ownerId: string,
   actingUserId: string,
@@ -445,6 +447,7 @@ export async function executeOutputStep(
         properties,
         profileSlug,
         workspaceId,
+        ownerId,
       });
       if (duplicate) return duplicate;
 
@@ -1086,11 +1089,9 @@ export async function executeOutputStep(
       //
       // The predicate is the WRITE twin of the `messages_query` READ check
       // (`executeMessagesQueryStep`): the channel must live in the automation's
-      // own workspace or be pod-wide. POD-WIDE AUTOMATION (`workspaceId` null at
-      // run time — the cron scheduler dispatches `automation.workspaceId`
-      // verbatim, which the payload type under-declares as `string`) names no
-      // workspace, so NULL must NOT mean "anything goes": it is restricted to
-      // pod-wide channels only. Such a flow reaches a workspace channel via the
+      // own workspace or be pod-wide. A RUN IN NO SPACE (`workspaceId` null)
+      // names no workspace, so NULL must NOT mean "anything goes": it is
+      // restricted to pod-wide channels only. Such a flow reaches a workspace channel via the
       // context-derived paths (`channelEntityRef` / `channelType`), which
       // resolve against the run's own scope.
       //
@@ -1149,10 +1150,7 @@ export async function executeOutputStep(
             .where(
               and(
                 eq(entities.id, entityId),
-                or(
-                  eq(entities.workspaceId, workspaceId),
-                  isNull(entities.workspaceId)
-                ),
+                entityInRunSpace(workspaceId, ownerId),
                 isNull(entities.deletedAt)
               )
             )
@@ -2032,10 +2030,7 @@ export async function executeOutputStep(
               eq(relations.sourceEntityId, config.fromEntityId as string),
               eq(relations.targetEntityId, config.toEntityId as string),
               eq(relations.type, config.relationType as string),
-              or(
-                eq(relations.workspaceId, workspaceId),
-                isNull(relations.workspaceId)
-              )
+              inRunSpace(relations.workspaceId, workspaceId)
             )
           )
           .limit(1);

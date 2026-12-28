@@ -147,7 +147,7 @@ export interface AutomationGovernanceOpts {
    * `RunChainContext.asksFirstWrites`, never from a payload.
    */
   asksFirstWrites?: boolean;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   /** "create" | "update" — the write action being governed. */
   action: string;
@@ -199,6 +199,9 @@ export interface AutomationGovernanceOpts {
    */
   producerAgentUserId?: string | null;
 }
+
+export const AUTOMATION_WRITE_NEEDS_SPACE =
+  "This run is in no space, and saving or changing a record needs one. Give the automation a space, or start it on something that belongs to one.";
 
 /**
  * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent
@@ -252,6 +255,12 @@ export async function decideAutomationWrite(
 
   // Map action → required RBAC permission (canonical map in @synap/governance-policy).
   const requiredPermission = requiredPermissionFor(action);
+
+  // A governed write is judged on a space's roles and rules: none, no write.
+  // Said in words a person can act on, not as a permission failure.
+  if (!workspaceId) {
+    return { verdict: "denied", reason: AUTOMATION_WRITE_NEEDS_SPACE };
+  }
 
   // 1. RBAC: the owner's workspace role gates the action.
   const rbac = await verifyPermission({
@@ -721,7 +730,7 @@ export async function guardProducerEffect(opts: {
    * `actingUserId` for the facet/relation output verbs.
    */
   principalUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   subjectProfileSlug?: string | null;
@@ -815,7 +824,7 @@ export async function guardProducerEffect(opts: {
 export async function guardAgentOutwardEffect(opts: {
   /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
   governedAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   /** An outward key only: each is on the engine's outward floor. */
   subjectType: "webhook" | "channel_message";
   action: "send";

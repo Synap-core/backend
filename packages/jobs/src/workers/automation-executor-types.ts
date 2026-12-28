@@ -86,7 +86,8 @@ export type RunRideAlong = Pick<
 export interface ExecutionPayload {
   runId: string;
   automationId: string;
-  workspaceId: string;
+  /** Null: the run is in no space (an all-spaces automation). */
+  workspaceId: string | null;
   /**
    * The run's own link in its chain, as THE cause record (`by:
    * "automation"`, this run as `transitionId`). Every job the starter sends
