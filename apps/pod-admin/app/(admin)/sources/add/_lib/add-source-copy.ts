@@ -226,6 +226,14 @@ export const en = {
   "synced.notFollowed": "This source isn’t followed: nothing is read.",
   "synced.readFailed": "Whether it was read couldn’t be checked.",
   "synced.open": "Open the source",
+  "synced.fallbackName": "The source",
+  "success.feed.addressFailed": "The source’s address couldn’t be read.",
+  "minted.continue": "I’ve saved it",
+  "success.hook.ready": "{name} is ready",
+  "success.hook.waiting": "Waiting for the first delivery",
+  "success.hook.arrived": "First event arrived",
+  "success.hook.readFailed": "Whether anything arrived couldn’t be checked.",
+  "success.hook.doneForNow": "Done for now",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -445,6 +453,15 @@ export const fr: Catalog<typeof en> = {
   "synced.notFollowed": "Cette source n’est pas suivie : rien n’est lu.",
   "synced.readFailed": "On n’a pas pu vérifier si elle a été lue.",
   "synced.open": "Ouvrir la source",
+  "synced.fallbackName": "La source",
+  "success.feed.addressFailed": "On n’a pas pu lire l’adresse de la source.",
+  "minted.continue": "Je l’ai enregistré",
+  "success.hook.ready": "{name} est prête",
+  "success.hook.waiting": "En attente de la première réception",
+  "success.hook.arrived": "Le premier événement est arrivé",
+  "success.hook.readFailed":
+    "On n’a pas pu vérifier si quelque chose est arrivé.",
+  "success.hook.doneForNow": "Terminé pour l’instant",
 };
 
 export const ADD_SOURCE_CATALOGS = { en, fr };
