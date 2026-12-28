@@ -54,23 +54,13 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import * as database from "@synap/database";
 import { dryRunAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { REVERSIBILITY_DOOR_CLASS } from "@synap/governance-policy";
 import { readAgentMatrix } from "../agent-matrix.js";
+import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${c.name === "created_at" ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -116,22 +106,24 @@ const AUTO_ACTIONS = [
 
 beforeAll(async () => {
   const d = database as unknown as Record<string, PgTable>;
-  for (const name of [
-    "users",
-    "workspaces",
-    "workspaceMembers",
-    "apiKeys",
-    "podMembers",
-    "playbooks",
-    "governanceRules",
-    "governanceCeilings",
-    "events",
-    "entities",
-    "apps",
-    "projectMembers",
-  ]) {
-    await h.client!.exec(ddlFor(d[name]!));
-  }
+  await h.client!.exec(
+    pgliteSchemaDdl(
+      [
+        "users",
+        "workspaces",
+        "workspaceMembers",
+        "apiKeys",
+        "podMembers",
+        "playbooks",
+        "governanceRules",
+        "governanceCeilings",
+        "events",
+        "entities",
+        "apps",
+        "projectMembers",
+      ].map((name) => d[name]!)
+    )
+  );
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@x', 'human'), ($2, 'p@x', 'human')`,
     [OWNER, OTHER]
