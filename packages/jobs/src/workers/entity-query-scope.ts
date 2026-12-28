@@ -65,7 +65,7 @@ export function entityQueryVisibilityWhere(args: {
   podOnly?: boolean;
 }): SQL {
   const { workspaceId, ownerId } = args;
-  const podOnly = args.podOnly === true || workspaceId === null;
+  const podOnly = args.podOnly === true;
 
   // Pod-wide rows the run owner may see: their OWN (owner floor), plus the
   // SHARED ones — a pod-wide entity carrying a LIVE pod-wide facet whose role is
@@ -98,7 +98,7 @@ export function entityQueryVisibilityWhere(args: {
           homeShared
         )
       : undefined;
-  if (podOnly) {
+  if (podOnly || workspaceId === null) {
     // Owner-gate the pod-wide rows (or pod-membership + an explicit pod-wide
     // facet) so this never returns another user's PRIVATE pod-wide entities.
     // Fail closed when the owner is unknown.
@@ -108,7 +108,7 @@ export function entityQueryVisibilityWhere(args: {
     return podWide;
   }
 
-  const workspaceOwn = eq(entities.workspaceId, workspaceId!);
+  const workspaceOwn = eq(entities.workspaceId, workspaceId);
 
   // Default = the workspace-lens union. Fail closed to workspace-only when the
   // owner is unknown (never emit an un-floored NULL-workspace read).
