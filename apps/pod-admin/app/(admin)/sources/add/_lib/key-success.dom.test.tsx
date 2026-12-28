@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Saving a key ends on the success step (pod document 3cf15254 §6, "Key /
- * vault package"): "{service} is connected", the package's name, the verbs it
- * brings, nothing to wait for. A refused save never shows it. Every name and
+ * vault package"): "{name}'s key is saved" (no test call runs, so no
+ * "connected"), the package's name, the verbs it brings, nothing to wait for. A refused save never shows it. Every name and
  * id is invented.
  */
 import { act } from "react";
@@ -45,7 +45,10 @@ vi.mock("../../../../../lib/trpc", () => {
       answer({
         integrations: [
           {
-            name: "Acme Cal",
+            // The tool's raw name differs from the package's display name:
+            // the verbs are matched by the package's id.
+            name: "acme_cal",
+            containerId: "cap-1",
             verbs: [
               { id: "cal.book", label: "Book a slot", governance: "propose" },
               { id: "cal.list", label: "List bookings", governance: "auto" },
@@ -189,7 +192,14 @@ describe("a key saved", () => {
     await saveKey();
     expect(h.added).toHaveLength(1);
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
-    expect(host.textContent).toContain("Acme Cal is connected");
+    // Saving is proven; connecting is not (no test call runs on save).
+    expect(host.textContent).toContain("Acme Cal’s key is saved");
+    expect(host.textContent).not.toContain("is connected");
+    expect(
+      host.querySelector(
+        "[role=status].sr-only:not([data-offers-announcement])"
+      )?.textContent
+    ).toBe("Acme Cal’s key is saved");
     expect(host.querySelector("[data-account-line]")?.textContent).toBe(
       "Acme Cal"
     );

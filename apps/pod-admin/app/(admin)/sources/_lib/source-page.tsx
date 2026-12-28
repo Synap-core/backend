@@ -83,6 +83,8 @@ import {
   landedNoun,
   landsIn,
   localDate,
+  membersSentence,
+  missingIn,
   outcomeTone,
   rereadDefaultDate,
   rereadInvitation,
@@ -451,8 +453,10 @@ function SourceBody({
             onDone={() => router.push(navHref("sources"))}
           />
         )}
-        {state.failure?.detail && (
-          <FailureDetails detail={state.failure.detail} />
+        {(state.failure?.detail ?? state.missing?.detail) && (
+          <FailureDetails
+            detail={(state.failure?.detail ?? state.missing?.detail)!}
+          />
         )}
         {kinds.length > 1 && (
           <SegmentedChoice
@@ -474,6 +478,7 @@ function SourceBody({
           connectionId={connectionId}
           toolName={name}
           spaceName={spaceName}
+          membersSaid={state.missing?.parentKind === kind}
           offersChoose={state.primary.kind === "choose"}
           editing={side.type === "rules"}
           onEdit={() => setSide({ type: "rules" })}
@@ -507,6 +512,7 @@ function stateSummary(
   who: { service: string; isAdmin: boolean }
 ): string {
   if (state.failure) return failureSentence(state.failure, t, who);
+  if (state.missing) return membersSentence(state.missing, t);
   switch (state.phase) {
     case "synced":
       return state.lastRunAt
@@ -744,6 +750,7 @@ function IntakeSection({
   kindIntake,
   toolName,
   spaceName,
+  membersSaid,
   offersChoose,
   editing,
   onEdit,
@@ -760,6 +767,8 @@ function IntakeSection({
   kindIntake: KindIntakeInput | null;
   toolName: string;
   spaceName: (id: string | null) => string;
+  /** The header already says where this kind's members are. */
+  membersSaid: boolean;
   /** The header already offers to choose: no second door here. */
   offersChoose: boolean;
   /** Its rules are open in the rail: the panel holds the moves. */
@@ -777,6 +786,7 @@ function IntakeSection({
   const suggested = kindIntake?.suggested ?? [];
   const kinds = resolveObjectNounPlural(kind).toLowerCase();
   const invitation = rereadInvitation(row);
+  const missing = missingIn(row);
   // Bringing a kind in again moves its run: only for a kind that runs.
   const mayReread = row.enabled && !editing;
 
@@ -899,6 +909,11 @@ function IntakeSection({
         </dd>
       </dl>
 
+      {missing && !membersSaid && (
+        <p className="mt-3 type-meta text-foreground/65">
+          {membersSentence(missing, t)}
+        </p>
+      )}
       {/* What the person decided, and what a run did not bring: said once,
           each with its one door. */}
       {row.lastImport?.decision === "declined" && (

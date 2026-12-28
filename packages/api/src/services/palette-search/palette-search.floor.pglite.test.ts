@@ -356,4 +356,30 @@ describe("the spaces the door names", () => {
     const bound = await key({ permissions: ["entity.read"], bound: A });
     expect(await named(bound)).toEqual([A]);
   });
+
+  it("an agent lists its person's spaces, at most as an editor", async () => {
+    // AGENT acts for OWNER (it installed it); OWNER owns OWNED.
+    const OWNED = randomUUID();
+    await q(`update users set created_by_user_id = $1 where id = $2`, [
+      OWNER,
+      AGENT,
+    ]);
+    await q(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Owned','{}'::jsonb)`,
+      [OWNED, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'owner')`,
+      [OWNED, OWNER]
+    );
+    const { listReadableWorkspaces } =
+      await import("../workspaces/readable-workspaces.js");
+    const roleIn = async (userId: string) =>
+      (await listReadableWorkspaces(userId)).find(
+        (l) => l.workspace.id === OWNED
+      )?.role;
+    expect(await roleIn(OWNER)).toBe("owner");
+    expect(await roleIn(AGENT)).toBe("editor");
+  });
 });

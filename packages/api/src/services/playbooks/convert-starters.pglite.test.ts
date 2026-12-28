@@ -44,6 +44,7 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { playbookActivatorSchema } from "../../schemas/playbook-process.js";
 import { activatorRuleDecl } from "./playbook-activators.js";
 import {
+  activatorInForce,
   convertStartersToActivators,
   planStarterConversion,
   type StarterConversionDeps,
@@ -462,7 +463,7 @@ describe("convertStartersToActivators", () => {
   });
   beforeEach(async () => {
     await h.client!.exec(
-      "delete from playbook_automations; delete from automations; delete from playbooks;"
+      "delete from playbook_automations; delete from links; delete from skills; delete from automations; delete from playbooks;"
     );
   });
 
@@ -652,6 +653,155 @@ describe("convertStartersToActivators", () => {
     });
     expect(calls.declared).toEqual([]);
     expect(calls.archived).toEqual([]);
+  });
+
+  // A declare that lands on the row, as the real playbook write does.
+  const landing: StarterConversionDeps["declareActivator"] = async (i) => {
+    await h.client!.query(
+      "update playbooks set subject_profile = $2::jsonb where id = $1",
+      [i.playbookId, JSON.stringify(i.subjectProfile)]
+    );
+    return { status: "applied" };
+  };
+
+  it("a re-run finishes a starter whose activator went live after the first run", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    const starter = await insertStarter(pb, {
+      name: "A",
+      params: { audience: "A" },
+    });
+    const first = recorder({
+      declareActivator: landing,
+      activatorInForce: async () => ({ active: false, reason: "compiling" }),
+    });
+    const out1 = await convertStartersToActivators({
+      deps: first.deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out1[0]).toMatchObject({ status: "failed" });
+    expect(first.calls.archived).toEqual([]);
+
+    // The rule is live now: the second run archives only, declaring nothing.
+    const second = recorder({ declareActivator: landing });
+    const out2 = await convertStartersToActivators({
+      deps: second.deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out2[0]).toMatchObject({
+      automationId: starter,
+      status: "converted",
+      retireWrite: "proposed",
+    });
+    expect(second.calls.declared).toEqual([]);
+    expect(second.calls.archived).toEqual([starter]);
+  });
+
+  it("a re-run before the activator is live keeps the starter and says to run again", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    await insertStarter(pb, { name: "A", params: { audience: "A" } });
+    await convertStartersToActivators({
+      deps: recorder({
+        declareActivator: landing,
+        activatorInForce: async () => ({ active: false }),
+      }).deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    const again = recorder({
+      declareActivator: landing,
+      activatorInForce: async () => ({ active: false }),
+    });
+    const out = await convertStartersToActivators({
+      deps: again.deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out[0]).toMatchObject({
+      status: "skipped",
+      reason: expect.stringContaining("run again"),
+    });
+    expect(again.calls.declared).toEqual([]);
+    expect(again.calls.archived).toEqual([]);
+  });
+
+  it("an archive that fails after the activator is live says both starts run", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    await insertStarter(pb, { name: "A", params: { audience: "A" } });
+    const { deps } = recorder({
+      archiveStarter: async () => {
+        throw new Error("archive refused");
+      },
+    });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
+    expect(out[0]).toMatchObject({
+      status: "failed",
+      activatorWrite: "applied",
+      reason: expect.stringContaining("both start the process"),
+    });
+  });
+
+  it("activatorInForce reads the compiled rule, its draft mark and its automations", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    const key = "schedule:test";
+    const check = () => activatorInForce({ playbookId: pb, key });
+    expect((await check()).active).toBe(false); // no rule
+
+    const rule = randomUUID();
+    await h.client!.query(
+      `insert into skills (id, user_id, name, category, metadata) values ($1, 'user-1', 'rule', 'rule', $2::jsonb)`,
+      [
+        rule,
+        JSON.stringify({
+          rule: {
+            v: 1,
+            intent: "start",
+            scope: { kind: "workspace", workspaceId: WS },
+            seed: { template: `playbook-activator:${pb}`, key, hash: "h" },
+            behaviours: [],
+          },
+        }),
+      ]
+    );
+    expect(await check()).toMatchObject({
+      active: false,
+      reason: expect.stringContaining("no automation"),
+    });
+
+    const auto = randomUUID();
+    await h.client!.query(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status)
+       values ($1,$2,'user-1','compiled','cron','{}'::jsonb,'{}'::jsonb,'paused')`,
+      [auto, WS]
+    );
+    await h.client!.query(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(),'skill',$1,'automation',$2,'activates')`,
+      [rule, auto]
+    );
+    expect(await check()).toMatchObject({
+      active: false,
+      reason: expect.stringContaining("not active"),
+    });
+
+    await h.client!.query(
+      "update automations set status = 'active' where id = $1",
+      [auto]
+    );
+    expect(await check()).toEqual({ active: true });
+
+    await h.client!.query(
+      `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true') where id = $1`,
+      [rule]
+    );
+    expect(await check()).toMatchObject({
+      active: false,
+      reason: expect.stringContaining("draft"),
+    });
   });
 
   it("reads only the starters of spaces the caller can see", async () => {

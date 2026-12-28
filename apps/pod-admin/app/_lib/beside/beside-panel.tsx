@@ -34,6 +34,9 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { EntityView } from "../../open/_views/entity-view";
 import { ChannelView } from "../../open/_views/channel-view";
+import { DocumentView } from "../../open/_views/document-view";
+import { ViewView } from "../../open/_views/view-view";
+import { FillBottomGapContext } from "../object/content/fill-height";
 import { SessionBody } from "../object/views/session-body";
 import { GoalObject } from "../object/views/goal-object";
 import { ProcessObject } from "../object/views/process-object";
@@ -54,6 +57,7 @@ import {
 import { rememberBesideReturn } from "../object/views/page-window";
 import { markFullScreen } from "./room-arrival-model";
 import { BesideHost, useBeside } from "./beside-host";
+import { BesideInsideContext } from "./beside-inside";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
 import { useBesideToggle } from "./beside-switch";
@@ -190,17 +194,27 @@ function LiveBesidePanel({
     >
       <BesidePageContext.Provider value={pageWindow}>
         <BesideRetryContext.Provider value={retry}>
-          <BesideBody
-            key={`${target.kind}:${target.id}:${attempt}`}
-            target={target}
-          />
+          <BesideInsideContext.Provider value>
+            <BesideBody
+              key={`${target.kind}:${target.id}:${attempt}`}
+              target={target}
+            />
+          </BesideInsideContext.Provider>
         </BesideRetryContext.Provider>
       </BesidePageContext.Provider>
     </BesidePanel>
   );
 }
 
-/** The kind's own object view, in the panel's frame. */
+/** The panel body's own bottom padding (`py-5`): what a filling body leaves. */
+const PANEL_BOTTOM_GAP = 20;
+
+/**
+ * The kind's own object view, in the panel's frame. A document or a view
+ * fills the panel down to its foot. A whiteboard too: its canvas lays itself
+ * out by its own width (a size container, under 600 px the phone's layout),
+ * so it works at the panel's.
+ */
 function BesideBody({ target }: { target: BesideTarget }) {
   const role = useConsoleRole();
   switch (target.kind) {
@@ -220,6 +234,18 @@ function BesideBody({ target }: { target: BesideTarget }) {
       );
     case "channel":
       return <ChannelView id={target.id} frame={BESIDE_FRAME} />;
+    case "document":
+      return (
+        <FillBottomGapContext.Provider value={PANEL_BOTTOM_GAP}>
+          <DocumentView id={target.id} frame={BESIDE_FRAME} />
+        </FillBottomGapContext.Provider>
+      );
+    case "view":
+      return (
+        <FillBottomGapContext.Provider value={PANEL_BOTTOM_GAP}>
+          <ViewView id={target.id} frame={BESIDE_FRAME} />
+        </FillBottomGapContext.Provider>
+      );
     case "time":
       return <TimePanel documentId={target.id} />;
   }

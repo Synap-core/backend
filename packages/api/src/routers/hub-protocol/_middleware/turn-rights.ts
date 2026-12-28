@@ -3,7 +3,7 @@
  * reads of a turn that arrive together.
  *
  * For one question the AI service sends about eight reads at the same moment,
- * all with the same signed delegation, and each repeated the same seven
+ * all with the same signed delegation, and each repeated the same eight
  * queries. The first read starts the check; a read that arrives while it runs
  * awaits the same answer. This is not a cache: the entry is removed when the
  * check ends, answered or failed, so the next read checks again.

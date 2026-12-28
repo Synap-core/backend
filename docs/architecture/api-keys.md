@@ -98,6 +98,18 @@ human behind the key may do.
   `AGENT_GRANT_CATALOG`) is in `packages/types/src/grants/`. The editor UI lives
   in Synap's web client, outside this repository.
 
+## Who may act on whom
+
+Pod roles are `owner` > `admin` > `member`. A pod admin revokes keys and removes
+agents only for accounts that do not outrank them: an admin never acts on the
+owner's account, which matters on a managed pod, where the operator is an admin
+and the client is the owner (`assertAccountNotAbove`,
+`packages/api/src/utils/workspace-role.ts`). A person's own Synap AI has one
+standing limit, the grant on its pod-held key; an app's grant can only narrow
+it. An agent's write also follows its write mode (Normal, Creates only, Asks
+first); deleting for good, connecting an account, sharing, adding a member and
+credentials ask in every mode (see [overview.md](overview.md)).
+
 ## Lifetime, rotation, revocation
 
 - `expiresInDays` omitted: 90 days; a number: that many days; `null`: never

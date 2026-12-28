@@ -83,9 +83,14 @@ import {
 } from "./sync-pacing.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
-  listedParents,
   memberPlanOf,
+  membersSummary,
+  type MemberPlan,
+} from "./member-progress.js";
+import {
+  listedParents,
   runMemberPass,
+  skippedParents,
   type ListedParent,
   type MemberEnv,
 } from "./member-sync.js";
@@ -127,6 +132,11 @@ import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { findRejectedConnectionSyncImport } from "../../utils/pending-capture-dedup.js";
 import { oweWithNoWrite } from "../../utils/nudge-fact.js";
 import { auditLog } from "../../utils/audit-log.js";
+import {
+  echoAsRow,
+  entityFactReceipt,
+  type EchoRow,
+} from "../entities/entity-fact.js";
 import {
   channelMessageKey,
   emptySyncGraph,
@@ -1140,8 +1150,8 @@ async function registerCodesAcross(
  *   - an exact re-read that wrote nothing → no fact at all (`unchanged`): an
  *     event means something changed, the run's counts say what was checked.
  * The repositories' notices are held until the commit (none for a landing
- * that rolls back). After commit the create and the update are logged under
- * the owed id and delivered (the delivery adopts that log row); a crash in
+ * that rolls back). After commit the create's echo and the update's log row
+ * stand under the owed id (ONE `events` row, adopted by the delivery); a crash in
  * between leaves the owed rows to the sweeper, never a write without its event.
  */
 async function landSyncEntity(
@@ -1167,11 +1177,13 @@ async function landSyncEntity(
   // The repositories' own notices (the entity's and its role's event-bus
   // rows, realtime, the attach fan-out) wait for the commit: a rolled-back
   // landing announces nothing.
+  // A created record's echo IS its fact's one `events` row (`echoAsRow`).
+  let echo: EchoRow | null = null;
   const { result: landed, release } = await holdNoticesUntilCommit(() =>
     database.transaction(async (tx) => {
       const upserter = new EntityUpsertService(
         tx as unknown as typeof database,
-        eventRepository
+        echoAsRow(eventRepository, "entity.create.completed", () => echo)
       );
       const res = await upserter.upsert({
         profileSlug: e.profileSlug,
@@ -1217,12 +1229,13 @@ async function landSyncEntity(
           data,
           delivery: "full",
         });
+        echo = syncEchoRow(ctx, owed, data);
         return {
           entityId,
           outcome: "created" as const,
           refresh: "none" as const,
           codesHeld: codes.held,
-          log: { action: "create" as const, data },
+          log: null,
           owed,
           chainId: chain.chainId,
         };
@@ -1279,7 +1292,7 @@ async function landSyncEntity(
           outcome: "merged" as const,
           refresh,
           codesHeld: codes.held,
-          log: { action: "update" as const, data },
+          log: { data },
           owed,
           chainId: chain.chainId,
         };
@@ -1308,16 +1321,9 @@ async function landSyncEntity(
       };
     })
   );
-  await release();
+  await releaseSyncNotices(release);
   if (landed.log && landed.owed) {
-    await recordSyncWrite(
-      ctx,
-      "entity",
-      landed.log.action,
-      landed.entityId,
-      landed.owed,
-      landed.log.data
-    );
+    await recordSyncUpdate(ctx, landed.entityId, landed.owed, landed.log.data);
   }
   if (landed.owed) await dispatchOwed(landed.owed);
   return {
@@ -1336,10 +1342,11 @@ async function landSyncEntity(
 /**
  * ONE edge a sync run writes, in its own transaction with the fact it owes
  * (the repositories' notices held until the commit): the row through the
- * relation repository, then the log row and the fan-out under the owed id.
+ * relation repository, its echo under the owed id (the fact's one `events`
+ * row), then the fan-out.
  * `sourceChain` is the chain of the item the edge comes from (`ItemChain`;
  * none for an edge that belongs to no item). `afterCommit` runs once the row
- * is committed, before its fact is logged (the landing's lazy heads settle
+ * is committed, before its fact is delivered (the landing's lazy heads settle
  * there). Returns the relation's id.
  */
 export async function createSyncEdge(
@@ -1367,6 +1374,8 @@ export async function createSyncEdge(
     toEntityId: targetId,
     sync,
   };
+  // The edge's echo IS its fact's one `events` row (`echoAsRow`).
+  let echo: EchoRow | null = null;
   const { result: written, release } = await holdNoticesUntilCommit(() =>
     database.transaction(async (tx) => {
       if (typeof sourceChain === "function") {
@@ -1375,7 +1384,7 @@ export async function createSyncEdge(
       }
       const relation = await new RelationRepository(
         tx as unknown as typeof database,
-        eventRepository
+        echoAsRow(eventRepository, "relation.create.completed", () => echo)
       ).create(
         {
           sourceEntityId: sourceId,
@@ -1400,25 +1409,18 @@ export async function createSyncEdge(
         data: fanOut,
         delivery: "full",
       });
+      echo = syncEchoRow(ctx, owed, {
+        ...fanOut,
+        type: edge.type,
+        sourceEntityId: sourceId,
+        targetEntityId: targetId,
+        source: ctx.provider,
+      });
       return { relation, owed };
     })
   );
-  await release();
+  await releaseSyncNotices(release);
   if (afterCommit) await afterCommit();
-  await recordSyncWrite(
-    ctx,
-    "relation",
-    "create",
-    written.relation.id,
-    written.owed,
-    {
-      type: edge.type,
-      sourceEntityId: sourceId,
-      targetEntityId: targetId,
-      source: ctx.provider,
-      sync,
-    }
-  );
   await dispatchOwed(written.owed);
   return written.relation.id;
 }
@@ -1683,24 +1685,52 @@ export async function upsertSyncGraph(
 }
 
 /**
- * The log row of a sync write whose fact was OWED in its transaction: it takes
- * the owed id and time, so the delivery adopts it and appends nothing more.
- * Call it after the commit, before `dispatchOwed`.
+ * The one `events` row of a sync CREATE, carried by the repository's echo:
+ * the owed fact's id and time, the run's space, `source = "sync"` (what a
+ * replayed rule reads, `dry-run.ts`) and the keys the feed reads (`data.sync`).
  */
-async function recordSyncWrite(
+function syncEchoRow(
   ctx: SyncKindContext,
-  subjectType: "entity" | "relation",
-  action: "create" | "update",
-  subjectId: string,
+  owed: OwedEvent,
+  data: Record<string, unknown>
+): EchoRow {
+  return {
+    ...entityFactReceipt({ workspaceId: ctx.workspaceId, data }),
+    id: owed.id,
+    at: owed.at,
+    source: "sync",
+  };
+}
+
+/**
+ * Send what a landing held, now that it committed. A failed notice never fails
+ * the committed write: its owed fact is still delivered, which logs the row.
+ */
+async function releaseSyncNotices(release: () => Promise<void>): Promise<void> {
+  try {
+    await release();
+  } catch (err) {
+    logger.warn({ err }, "a held sync notice failed after the commit");
+  }
+}
+
+/**
+ * The log row of a matched record's REFRESH, whose fact was owed in its
+ * transaction: the refresh writes no repository echo, so this row takes the
+ * owed id and time and the delivery adopts it. Call it after the commit,
+ * before `dispatchOwed`.
+ */
+async function recordSyncUpdate(
+  ctx: SyncKindContext,
+  entityId: string,
   owed: OwedEvent,
   data: Record<string, unknown>
 ): Promise<void> {
   await auditLog({
-    // Literals, so `emitted-types-catalogued` reads every type written here.
-    subjectType: subjectType === "entity" ? "entity" : "relation",
-    action: action === "create" ? "create" : "update",
+    subjectType: "entity",
+    action: "update",
     phase: "completed",
-    subjectId,
+    subjectId: entityId,
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
     source: "sync",
@@ -1730,6 +1760,7 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents this run lands are collected for the member pass that follows.
   const memberPlan = memberPlanOf(run.ctx);
   const listed: ListedParent[] = [];
+  const skipped: string[] = [];
   // Writes the rule did not auto-approve, gathered across pages and filed as
   // ONE proposal for the run.
   const deferred = emptySyncGraph();
@@ -1769,7 +1800,9 @@ async function runAuto(run: KindRun): Promise<void> {
       gate
     );
     if (memberPlan) {
-      listed.push(...listedParents(memberPlan, items, landed.entityIds));
+      const parents = listedParents(memberPlan, items, landed.entityIds);
+      listed.push(...parents);
+      skipped.push(...skippedParents(memberPlan, items, parents));
     }
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
@@ -1831,11 +1864,19 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents are saved whatever the members meet. Held writes make no member
   // pass: its links would hang from a parent that is not written yet.
   let memberStop: unknown = null;
-  if (memberPlan && listed.length > 0 && !filedProposalId) {
+  if (memberPlan && !filedProposalId) {
     const passed = await runMemberPass(
       run,
       memberPlan,
-      listed,
+      {
+        parents: listed,
+        skipped,
+        // Read from its first page to its last, with no "changed since" filter.
+        whole:
+          !resuming &&
+          pageToken === null &&
+          Object.keys(memberPlan.mapping.read.steadyParams).length === 0,
+      },
       gate,
       memberEnv(run.ctx)
     );
@@ -2809,6 +2850,38 @@ export const ConnectionSyncStatusSchema = z.object({
       sameAsHeld: z.number().optional(),
     })
     .optional(),
+  /**
+   * The records listed INSIDE each record of this kind (its members), when
+   * the kind declares any and has run: how far bringing them in is. A row with
+   * `filling` true, or an `error` here, is not up to date whatever its
+   * `phase` says (the phase is the parents' own).
+   */
+  members: z
+    .object({
+      /** The members' own intake key (`record.<kind>`). */
+      kind: z.string(),
+      /** Parents whose members are all read, of the parents known. */
+      parents: z.object({ done: z.number(), known: z.number() }),
+      /** Member places read so far (a record listed twice counts twice). */
+      read: z.number(),
+      /** What the service says they hold in all; null until it said so for every parent. */
+      announced: z.number().nullable(),
+      /** Members are still missing, or none was ever read. */
+      filling: z.boolean(),
+      /** Parents whose last read failed (tried again). */
+      failed: z.number(),
+      /** Why the members were not read at all, or stopped: the raw detail. */
+      error: z.string().optional(),
+      /** The error's class and its ONE remedy; present only alongside `error`. */
+      failure: z
+        .object({
+          errorClass: z.enum(FAILURE_ERROR_CLASSES),
+          remedy: z.enum(SOURCE_REMEDIES).optional(),
+          retryAt: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   proposalId: z.string().optional(),
   /**
    * "Keep syncing automatically", on every row. `available` = the connection
@@ -2946,6 +3019,11 @@ export async function getConnectionSyncStatus(input: {
       row.metadata as Record<string, unknown> | null
     )) {
       const cfg = resolveKindConfig(handler, syncCfg);
+      const memberPlan = memberPlanOf({
+        provider: row.name,
+        kind: handler.kind,
+        toolMetadata: (row.metadata ?? {}) as Record<string, unknown>,
+      });
       const base = {
         provider: row.name,
         sourceName: sourceDisplayName({
@@ -2991,6 +3069,9 @@ export async function getConnectionSyncStatus(input: {
           ...(state.lastRunAt ? { lastRunAt: state.lastRunAt } : {}),
           ...(state.phase ? { phase: state.phase } : {}),
           ...(state.counts ? { counts: state.counts } : {}),
+          ...(memberPlan && (state.members || state.lastRunAt)
+            ? { members: statusMembers(memberPlan, state) }
+            : {}),
           ...(state.proposalId ? { proposalId: state.proposalId } : {}),
           ...(state.error ? { error: state.error } : {}),
           // Every reported error carries its failure (and so its remedy,
@@ -3019,6 +3100,30 @@ export async function getConnectionSyncStatus(input: {
     await withLandsScope(await withConnectionFacts(visible)),
     liveOwner
   );
+}
+
+/** How far a kind's members are, and why they stopped, as a status read reports it. */
+export function statusMembers(
+  plan: MemberPlan,
+  state: KindSyncState
+): NonNullable<ConnectionSyncStatusDraft["members"]> {
+  const { error, failure } = state.members ?? {};
+  return {
+    kind: `record.${plan.items.record.kind}`,
+    ...membersSummary(state.members),
+    ...(error
+      ? {
+          error,
+          failure: {
+            errorClass: failure?.errorClass ?? "unknown",
+            remedy:
+              failure?.remedy ??
+              syncFailureRemedy(failure ?? { errorClass: "unknown" }),
+            ...(failure?.retryAt ? { retryAt: failure.retryAt } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** A stored failure as the status row reports it (only the keys the wire declares). */

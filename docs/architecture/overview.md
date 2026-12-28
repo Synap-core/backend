@@ -74,6 +74,19 @@ request (tRPC, Hub REST, MCP)
   member, its owner, or a pod-visible space), `canWrite` / `assertCanWrite`
   (editor+, or the owner with no member row: `assertWorkspaceWrite`).
   A write with no workspace is a personal resource.
+- **Pod roles:** `owner` > `admin` > `member`. A pod has one owner. An admin
+  acts on a person's account (delete it, reset its password, revoke its keys,
+  remove its agents) only when that person does not outrank them, so an admin
+  never acts on the owner's account (`accountsAbove`, `assertAccountNotAbove`
+  in `packages/api/src/utils/workspace-role.ts`; tripwire
+  `__tripwires__/admin-acts-only-below.test.ts`).
+- **Managed pods.** An operator can run a pod for someone else: it is set up,
+  then the owner is changed (`workspaces.changeOwner`: the invitee signs in and
+  becomes the owner, the operator becomes an admin). The pod records who
+  manages it (`pod_settings.settings.managedBy`,
+  `packages/database/src/services/pod-ownership-handover.ts`). A managed pod
+  with no stored app mode admits approved apps only
+  (`services/pod-app-policy.ts`).
 - **Agents are users.** An agent acts as its own user record
   (`users.user_type`), with its own memberships; its role, not the triggering
   human's, is checked.
@@ -83,6 +96,20 @@ request (tRPC, Hub REST, MCP)
   user-editable store, the `governance_rules` table (migration 0215). Rules can
   only say `auto` or `propose`, and sit below the floors for admin, destructive
   and scope-changing actions, so no rule can auto-approve a delete.
+  Each agent follows one write mode (`AGENT_WRITE_MODES`,
+  `packages/types/src/agents/index.ts`): `pod-default` (creates and edits apply
+  with Undo; the person sees "Normal", pre-selected when adding an agent),
+  `create-with-undo` ("Creates only") or `ask-first` ("Asks first"). An agent
+  on a computer follows the stricter of its own mode and the computer's. In
+  every mode these always ask: deleting for good, connecting an account or an
+  app, sharing, adding a member and handing out a credential.
+- **Trusted apps.** A pod admin can mark an app trusted (it needs a description
+  page; trust holds for that document only). A trusted app may open the pod's
+  confirm sheet, but only a person's tap approves: no app holds an approve verb
+  (`services/pod-app-approval.ts`).
+- **One limit per AI.** A person's own Synap AI has one standing limit, set
+  once as the grant on its pod-held key; an app's own grant can only narrow it
+  (`services/synap-ai-ceiling.ts`).
 - **Reads** go through the access layer: `scopedDb(AccessContext.from(ctx))`,
   with a visibility rule per scoped table in `packages/api/src/access/registry.ts`.
   Writes check the loaded row's workspace, never a workspace taken from the

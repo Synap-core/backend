@@ -103,11 +103,16 @@ import {
   type FrameSurface,
 } from "./frame-read-door";
 import type { PageStarts } from "./page-starts";
-import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
-import { FillRegionContext, useFillHeight } from "./fill-height";
+import {
+  FillGrowsContext,
+  FillRegionContext,
+  filledHeightOf,
+  useFillHeight,
+} from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -291,6 +296,11 @@ export function createModuleFrameHost(options: {
    */
   pageStarts?: PageStarts;
   /**
+   * The kinds the host opens beside the page (frame contract 64,
+   * `useFrameBesideKinds`). Absent: the frame is told of none.
+   */
+  besideKinds?: readonly string[];
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -355,6 +365,7 @@ export function createModuleFrameHost(options: {
           : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
+        ...(options.besideKinds ? { besideKinds: options.besideKinds } : {}),
       };
     },
     ...(options.context?.answer ? { context: options.context.answer } : {}),
@@ -1247,6 +1258,7 @@ export function ModuleFrame({
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
+  const grows = useContext(FillGrowsContext);
   // In a bounded region the frame stretches: no height of its own.
   const stretch = useContext(FillRegionContext) && fill;
   const fullSize = useFullSize();
@@ -1354,6 +1366,9 @@ export function ModuleFrame({
     run,
     client,
   });
+  // What it is told opens beside; none in review, where no link leaves it.
+  const opensBeside = useFrameBesideKinds();
+  const besideKinds = reviewKey ? undefined : opensBeside;
   const filterRefusedRef = useRef(identity.onProjectFilterRefused);
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
@@ -1406,6 +1421,7 @@ export function ModuleFrame({
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
       ...(pageStarts ? { pageStarts } : {}),
+      ...(besideKinds ? { besideKinds } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1479,6 +1495,7 @@ export function ModuleFrame({
     readOnly,
     pageInitKey,
     pageStarts,
+    besideKinds,
   ]);
 
   // Leaving the board while a page starts is no freeze (`page-starts.ts`).
@@ -1680,7 +1697,15 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : (height ?? initialHeight)}
+              height={
+                fill
+                  ? filledHeightOf({
+                      fill: fillHeight,
+                      reported: height,
+                      grows,
+                    })
+                  : (height ?? initialHeight)
+              }
               full={fullSize.isFull || stretch}
               bare={look.sandboxBare}
               hidden={starting}

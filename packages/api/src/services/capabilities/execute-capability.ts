@@ -630,6 +630,13 @@ export async function executeCapability(input: {
    */
   liveRead?: boolean;
   /**
+   * The caller only reads (connection sync: `readVerbPage`, whose verb is named
+   * by a tool row's mapping, which is data): a verb that may change something
+   * is refused before the gate, whatever approval it holds.
+   * INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  requireReadOnly?: boolean;
+  /**
    * Optional caller idempotency key (C1). Correlates a logical invocation across
    * retries on BOTH paths: it is stamped onto a `capability.run` proposal (approved
    * run + retry), AND it keys the DIRECT-run path's `capability_run_receipts` CAS
@@ -757,6 +764,13 @@ export async function executeCapability(input: {
   // here, before the gate can file a proposal that could never run.
   const liveRefusal = refuseLiveSourceVerb(skillRow, input.liveRead);
   if (liveRefusal) return liveRefusal;
+  if (input.requireReadOnly && !verbOnlyReads(skillRow)) {
+    return {
+      kind: "error",
+      message: `"${skillRow.name}" may change something at the service, and a source is only ever read: nothing was run. Name a verb that reads (a GET, or one declared read-only).`,
+      errorClass: "permission",
+    };
+  }
 
   // A builtin's parameter aliases (`device` for `computer`) become the word it
   // declares here, before anything reads the call or files it.
@@ -1651,6 +1665,19 @@ export function capabilityVerbHasExternalEffect(
   // declarative GET/HEAD → no; any other method, or code → yes (fail closed).
   // A body sent IS the external effect here, so the two cannot drift.
   return readCallSendsBody(skill);
+}
+
+/**
+ * Does this verb only READ? A builtin says so by its list (its own writes are
+ * local, so "no external effect" is not enough for it); every other verb by
+ * its authored declaration or its wire method, as above.
+ */
+export function verbOnlyReads(
+  skill: Parameters<typeof capabilityVerbHasExternalEffect>[0]
+): boolean {
+  return skill.kind === "builtin"
+    ? READ_ONLY_BUILTIN_VERBS.has(skill.name)
+    : !capabilityVerbHasExternalEffect(skill);
 }
 
 /**

@@ -273,6 +273,13 @@ export function disconnectableId(view: ProviderConnectView): string | null {
     : null;
 }
 
+/** Two names of one service (`gmail`, `google-mail`), by the marks' door. */
+export function sameService(a: string, b: string): boolean {
+  if (a === b) return true;
+  const id = normalizeServiceId(a);
+  return Boolean(id) && id === normalizeServiceId(b);
+}
+
 /**
  * The provider row a service names. The pod's rows are the broker's keys
  * (`google-mail`); Synap AI and a link may say the service's id (`gmail`).

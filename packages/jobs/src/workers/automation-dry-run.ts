@@ -41,10 +41,16 @@
  * an edit of "the record step X would create" instead of a lookup that fails.
  */
 import {
+  entityInRunSpace,
+  inRunSpace,
+  noSpaceLinkRefusal,
+  noSpaceRecordReach,
+  runWriteSpace,
+} from "../utils/run-space.js";
+import {
   db,
   and,
   eq,
-  or,
   isNull,
   entities,
   automations,
@@ -55,6 +61,7 @@ import { validateExternalUrl } from "@synap/shared-utils";
 import { isAiDispatchNode } from "@synap-core/types/automations";
 import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import {
+  AUTOMATION_WRITE_NEEDS_SPACE,
   decideAutomationWrite,
   guardAgentOutwardEffect,
   guardProducerEffect,
@@ -188,7 +195,7 @@ export function emptyDryRunReport(): DryRunReport {
 /** What a preview needs to know about the run it previews. */
 export interface PreviewEnv {
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   runContext: RunChainContext;
   producerAgentUserId: string | null | undefined;
@@ -618,10 +625,7 @@ export async function previewEffectStep(
           and(
             eq(automationClaims.namespace, namespace),
             eq(automationClaims.claimKey, key),
-            or(
-              eq(automationClaims.workspaceId, env.workspaceId),
-              isNull(automationClaims.workspaceId)
-            )
+            inRunSpace(automationClaims.workspaceId, env.workspaceId)
           )
         )
         .limit(1);
@@ -668,11 +672,12 @@ async function previewOutputStep(
     string,
     unknown
   >;
+  const writeSpace = runWriteSpace(env.workspaceId, env.runContext);
   const gateOpts = {
     ownerId: env.ownerId,
     actorAgentUserId: env.runContext.actorAgentUserId,
     asksFirstWrites: env.runContext.asksFirstWrites,
-    workspaceId: env.workspaceId,
+    workspaceId: writeSpace,
     producerAgentUserId: env.producerAgentUserId,
   };
 
@@ -690,6 +695,8 @@ async function previewOutputStep(
         properties,
         profileSlug,
         workspaceId: env.workspaceId,
+        ownerId: env.ownerId,
+        saveWorkspaceId: env.runContext.saveWorkspaceId,
       });
       if (duplicate) {
         return {
@@ -794,14 +801,37 @@ async function previewOutputStep(
             .where(
               and(
                 eq(entities.id, entityId),
-                or(
-                  eq(entities.workspaceId, env.workspaceId),
-                  isNull(entities.workspaceId)
-                ),
+                entityInRunSpace(env.workspaceId, env.ownerId),
                 isNull(entities.deletedAt)
               )
             )
             .limit(1);
+
+      // As the live step: a run in no space is refused a record out of its
+      // reach. A record of the save space stays unread here (`row` above).
+      const reach =
+        env.workspaceId === null && writeSpace && !createdByNodeId
+          ? await noSpaceRecordReach({
+              entityId,
+              saveWorkspaceId: writeSpace,
+              ownerId: env.ownerId,
+            })
+          : null;
+      if (reach && !reach.ok) {
+        throw withPreview(
+          new PolicyBlockedError(
+            "deny",
+            `entity_update refused: ${reach.reason}`
+          ),
+          {
+            ...withType,
+            status: "failed",
+            summary: "Would not change that record.",
+            approval: "blocked",
+            approvalReason: reach.reason,
+          }
+        );
+      }
 
       // The lifecycle split, as the live step: the status key is MOVED.
       let statusWrite: DryRunWrite | undefined;
@@ -809,9 +839,9 @@ async function previewOutputStep(
       let statusReason: string | undefined;
       let statusProposed = false;
       const lifecycleSlug =
-        createdByNodeId || !row
+        createdByNodeId || (!row && !reach)
           ? null
-          : await lifecycleSlugOf(entityId, env.workspaceId);
+          : await lifecycleSlugOf(entityId, writeSpace);
       const hadStatus =
         lifecycleSlug !== null &&
         Object.prototype.hasOwnProperty.call(properties, lifecycleSlug);
@@ -820,7 +850,7 @@ async function previewOutputStep(
         delete properties[lifecycleSlug];
         if (typeof to === "string" && to !== "") {
           const planned = await planStatusMoveFromAutomation({
-            workspaceId: env.workspaceId,
+            workspaceId: writeSpace,
             entityId,
             to,
           });
@@ -834,6 +864,7 @@ async function previewOutputStep(
               ...gateOpts,
               subjectType: "entity",
               action: "transition",
+              privateRecord: reach?.privateRecord,
               lifecycleMove: planned.lifecycleMove,
               data: { entityId, to: planned.to },
               subjectProfileSlug: planned.target.entityType ?? undefined,
@@ -901,8 +932,9 @@ async function previewOutputStep(
         ...gateOpts,
         subjectType: "entity",
         action: "update",
+        privateRecord: reach?.privateRecord,
         data: { entityId, properties },
-        subjectProfileSlug: row?.type,
+        subjectProfileSlug: row?.type ?? reach?.type,
       });
       const beforeProps = (row?.properties ?? null) as Record<
         string,
@@ -940,7 +972,7 @@ async function previewOutputStep(
           ? { approvalReason: verdict.approvalReason ?? statusReason }
           : {}),
       };
-      if (!row && !createdByNodeId) {
+      if (!row && !createdByNodeId && !reach) {
         preview.summary += " The record could not be read now.";
       }
       if (decision.verdict === "denied") {
@@ -1173,6 +1205,30 @@ async function previewOutputStep(
             approval: "none",
           },
         };
+      }
+      // The one refusal the live step raises before its own door: a run in
+      // no space, on a role or link it may not write.
+      if (env.workspaceId === null && /^(facet_|relation_)/.test(outputType)) {
+        const reason = writeSpace
+          ? await noSpaceLinkRefusal(config, {
+              saveWorkspaceId: writeSpace,
+              ownerId: env.ownerId,
+            })
+          : outputType === "relation_create"
+            ? AUTOMATION_WRITE_NEEDS_SPACE
+            : null;
+        if (reason) {
+          throw withPreview(
+            new PolicyBlockedError("deny", `${outputType} refused: ${reason}`),
+            {
+              ...withType,
+              status: "failed",
+              summary: `Would not run "${outputType}".`,
+              approval: "blocked",
+              approvalReason: reason,
+            }
+          );
+        }
       }
       return {
         output: { status: "would_run", outputType },

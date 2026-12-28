@@ -41,6 +41,7 @@ import {
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
 import { secretsVaultRouter } from "../../secrets-vault.js";
+import { router } from "../../../trpc.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -862,8 +863,12 @@ export function registerVaultRoutes(app: HubHono): void {
         c.get("scopes") as string[],
         acting.workspaceId ?? null
       );
-      const caller = secretsVaultRouter.createCaller(ctx as never);
-      const result = await caller.deleteSecret({ id });
+      // Mounted under its key, as in the app router, so the call runs at its
+      // full path (`secretsVault.deleteSecret`).
+      const caller = router({ secretsVault: secretsVaultRouter }).createCaller(
+        ctx as never
+      );
+      const result = await caller.secretsVault.deleteSecret({ id });
       return c.json(result, 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";

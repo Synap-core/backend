@@ -168,6 +168,38 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
   });
 });
 
+describe("a page made from a document: the pod's PDF, and nothing else", () => {
+  const page = (engine: PdfEngineRead, keep?: PdfKeepRead) =>
+    downloadState({
+      document: { state: "read", type: "html" },
+      madePage: true,
+      engine,
+      running: false,
+      keep,
+    });
+
+  it("one item, made on the pod", () => {
+    expect(page("ok", "ok")).toMatchObject({
+      unavailable: null,
+      pdfRoute: "pod",
+      items: [{ key: "pdf", description: "download.page.pod" }],
+    });
+    expect(page("ok", "ok").items).toHaveLength(1);
+  });
+
+  it("when the pod cannot: no item and why, never a print view that cannot draw it", () => {
+    const why = (engine: PdfEngineRead, keep?: PdfKeepRead) => {
+      const s = page(engine, keep);
+      expect(s.items).toEqual([]);
+      return s.unavailable;
+    };
+    expect(why("off", "ok")).toBe("download.page.off");
+    expect(why("down", "ok")).toBe("download.page.down");
+    expect(why("ok", "unread")).toBe("download.page.down");
+    expect(why("off", "read_only")).toBe("download.page.readOnly");
+  });
+});
+
 describe("Markdown and Print need nothing on the pod", () => {
   it("are offered for a text document whatever the engine says", () => {
     for (const e of ["off", "down", "unread", "checking"] as const) {

@@ -57,6 +57,31 @@ const LIVE = {
   hasToken: true,
 };
 
+describe("a page made from a document", () => {
+  const madePage = (canShare: boolean, type = "html") =>
+    publicSectionView({
+      ...base,
+      madePage: true,
+      document: { state: "read", canShare, type },
+    }).kind;
+
+  it("is offered; who may is the pod's answer, not `canShare`", () => {
+    expect(madePage(true)).toBe("off");
+    // `canShare` is also false where the space's policy says no, and that
+    // state has its own words and next step.
+    expect(madePage(false)).toBe("off");
+  });
+
+  it("any other stored page is still not", () => {
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: true, type: "html" },
+      }).kind
+    ).toBe("notText");
+  });
+});
+
 describe("publicSectionView", () => {
   it("the document read decides first: loading, failed (never a refusal), no right, not text", () => {
     expect(

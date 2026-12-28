@@ -887,14 +887,18 @@ export const createProcs = {
                   const matchWorkspaceId =
                     (visibleMatch as { workspaceId?: string | null })
                       .workspaceId ?? null;
-                  const body = await setBodyOwingFact(resolveDb, {
-                    entityId: matchedId,
-                    userId: ctx.userId,
-                    workspaceId: matchWorkspaceId,
-                    title: input.title || undefined,
-                    provenance: writeProvenance,
-                    text: input.content,
-                  });
+                  const body = await setBodyOwingFact(
+                    resolveDb,
+                    {
+                      entityId: matchedId,
+                      userId: ctx.userId,
+                      workspaceId: matchWorkspaceId,
+                      title: input.title || undefined,
+                      provenance: writeProvenance,
+                      text: input.content,
+                    },
+                    ctx.sessionId ?? null
+                  );
                   if (body.documentId) {
                     const bodyDocId = body.documentId;
                     const linkedBody = await enrichCaller.update({
@@ -1598,17 +1602,21 @@ export const createProcs = {
       let contentDocumentId: string | undefined;
       let inlineContent: string | undefined;
       if (input.content) {
-        const body = await setBodyOwingFact(database, {
-          entityId,
-          userId: ctx.userId,
-          workspaceId: entityWorkspaceId ?? null,
-          title: input.title || undefined,
-          // The entity's own stamp: a body is authored by whoever authored
-          // the entity (an agent's body read as `human` before).
-          provenance: writeProvenance,
-          text: input.content,
-          ...(input.bodyAsDocument ? { forceDocument: true } : {}),
-        });
+        const body = await setBodyOwingFact(
+          database,
+          {
+            entityId,
+            userId: ctx.userId,
+            workspaceId: entityWorkspaceId ?? null,
+            title: input.title || undefined,
+            // The entity's own stamp: a body is authored by whoever authored
+            // the entity (an agent's body read as `human` before).
+            provenance: writeProvenance,
+            text: input.content,
+            ...(input.bodyAsDocument ? { forceDocument: true } : {}),
+          },
+          ctx.sessionId ?? null
+        );
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;
       }

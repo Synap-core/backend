@@ -48,7 +48,7 @@
  * understands.
  */
 
-import { cleanLoginHint } from "@synap-core/types/sign-in";
+import { cleanLoginHint, cleanSignInHint } from "@synap-core/types/sign-in";
 import {
   AppAccessAskSyntaxError,
   formatSynapAsk,
@@ -499,6 +499,19 @@ oauthApp.get("/authorize", async (c) => {
   // ENFORCES them server-side (consent.ts `reauthenticationRequired`).
   const loginHint = cleanLoginHint(q.login_hint);
   if (loginHint) target.searchParams.set("login_hint", loginHint);
+  // `synap_sign_in=cloud`: the SDK sends it only after a Synap Cloud chooser
+  // return it verified, so /login may start Synap Cloud sign-in by itself
+  // (one tap, not two). Exactly that value, a pod app's only (the SDK is its
+  // sender; an MCP client or an unknown client has no such handshake). A hint:
+  // see `SIGN_IN_HINT_CLOUD` for what a hostile link can and cannot cause.
+  const signInHint = cleanSignInHint(q.synap_sign_in);
+  if (
+    signInHint &&
+    validated.client.clientKind === "cimd" &&
+    !isMcpClient(validated.client)
+  ) {
+    target.searchParams.set("synap_sign_in", signInHint);
+  }
   // `prompt=consent` asks for the screen itself ("Update access" in an app):
   // dropped here, an app approved for the whole pod was allowed silently and
   // the person could never change what it may do (`podConsentDecision`).

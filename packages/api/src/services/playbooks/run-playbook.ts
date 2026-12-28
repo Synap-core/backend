@@ -222,7 +222,7 @@ export interface RunPlaybookInput {
    * by its stable name rather than a runtime id it can't know at author time.
    */
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   /** The acting principal — used for session.userId, run.createdBy, channel.userId. */
   userId: string;
   params?: Record<string, unknown>;
@@ -891,7 +891,7 @@ function lostOneLiveRunRace(err: unknown): boolean {
 async function eligiblePinIds(
   playbook: Playbook,
   ids: readonly string[],
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
@@ -1541,7 +1541,7 @@ async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
 export async function refuseUnattendedRunIfSkillsOff(input: {
   playbook: Pick<Playbook, "id" | "name" | "goalTemplate">;
   userId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   agentUserId: string | null;
 }): Promise<string | null> {
   const unenabled = await findUnenabledPlaybookSkills({
@@ -1575,7 +1575,7 @@ export async function refuseUnattendedRunIfSkillsOff(input: {
 export async function checkUnattendedPlaybookReadiness(input: {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }): Promise<{ ready: true } | { ready: false; message: string }> {
   const playbook = await resolveRunnablePlaybook({
@@ -1606,7 +1606,7 @@ export async function checkUnattendedPlaybookReadiness(input: {
 export async function refuseRunNobodyCanTake(input: {
   playbook: Playbook;
   userId: string;
-  workspaceId: string;
+  workspaceId: string | null;
 }): Promise<string | null> {
   const { runOn, agentCandidates } = await resolveRunChoice({
     userId: input.userId,

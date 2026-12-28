@@ -79,7 +79,9 @@ export function useKindWork(ctx: KindCtx): {
     refs,
     more: all.length - refs.length,
     loading,
+    // The process list itself must have been read: an unread list is not "none".
     complete:
+      ctx.processesRead === "ready" &&
       !loading &&
       all.length === refs.length &&
       results.every((r) => r.isSuccess),

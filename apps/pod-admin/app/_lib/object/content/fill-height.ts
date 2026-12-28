@@ -48,6 +48,32 @@ export const FillMinHeightContext = createContext(FILL_MIN_HEIGHT);
 export const FillRegionContext = createContext(false);
 
 /**
+ * The filling frame may GROW past the window: a Home (`ScopeHome`) starts at
+ * the height left under it and takes the height its cell reports
+ * (`synap:resize`) when that is taller, so the page scrolls and nothing hides
+ * in a scroll inside the frame. False (every other filling frame, a board or
+ * a map): the frame stays at the window's height and scrolls inside.
+ */
+export const FillGrowsContext = createContext(false);
+
+/**
+ * The height a filling frame draws at: the window's, or, when it may grow, the
+ * cell's own if that is taller. A cell that reports nothing keeps the
+ * window's. Pure.
+ */
+export function filledHeightOf(input: {
+  /** `useFillHeight`: undefined in a bounded region, where the frame stretches. */
+  fill: number | undefined;
+  /** What the cell said (`synap:resize`); undefined until it does. */
+  reported: number | undefined;
+  grows: boolean;
+}): number | undefined {
+  const { fill, reported, grows } = input;
+  if (!grows || fill === undefined || reported === undefined) return fill;
+  return Math.max(fill, reported);
+}
+
+/**
  * The height a filling frame takes: the window under where its top SITS,
  * however far its page is scrolled (`scrolled`: the scroll of every box
  * around it, the reader's body or the window), never shorter than

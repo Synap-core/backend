@@ -402,7 +402,8 @@ export const relationsRouter = router({
    * songs): one page, each member at each of its positions, a link nobody
    * ordered after the ordered ones, a link whose members left the list on the
    * service left out. `types` names the link types the record carries members
-   * under (the page keeps them out of its general connections). The same
+   * under (the page keeps them out of its general connections); `announced` and
+   * `filling` say how far the source is in reading them. The same
    * floors as `list`: an edge or a record the caller may not read is neither
    * shown nor counted.
    */
@@ -410,8 +411,6 @@ export const relationsRouter = router({
     .input(
       z.object({
         entityId: z.string().uuid(),
-        /** One link type; omitted = every type the record carries members under. */
-        type: z.string().min(1).optional(),
         /** Explicit read lens; omitted uses the active workspace header. */
         workspaceId: z.string().uuid().nullable().optional(),
         limit: z.number().int().min(1).max(MEMBERS_PAGE_MAX).default(50),
@@ -425,7 +424,6 @@ export const relationsRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         entityId: input.entityId,
-        ...(input.type ? { type: input.type } : {}),
         limit: input.limit,
         offset: input.offset,
       });

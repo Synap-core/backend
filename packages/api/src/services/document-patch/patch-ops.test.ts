@@ -13,6 +13,7 @@ import {
   removedEmbeds,
   isSectionOnlyPatch,
   isWholeRewrite,
+  changesPageCode,
   renderDocumentPatch,
   resolvePatchFields,
   resolvePatchTitle,
@@ -711,6 +712,15 @@ describe("isWholeRewrite: what the measure counts", () => {
     expect(isWholeRewrite(body("a"), body("b"))).toBe(true);
   });
 
+  it("measures a long body in linear time", () => {
+    const opened = `${words("a", 0, 50)}\n${":::synap-cell\n```json\n".repeat(30_000)}`;
+    const started = performance.now();
+    expect(isWholeRewrite(opened, `${opened}${words("b", 0, 5)}\n`)).toBe(
+      false
+    );
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("an upkeep of a long report is measured on what changed, not on the report", () => {
     // 20 sections of 1,100 words: 22,000 words, a paragraph per line.
     const section = (tag: string, n: number) =>
@@ -735,5 +745,114 @@ describe("isWholeRewrite: what the measure counts", () => {
         report((n) => (n < 11 ? "b" : "a"))
       )
     ).toBe(true);
+  });
+});
+
+describe("changesPageCode: scripts and handlers, not text", () => {
+  const page = (inner: string, head = "") =>
+    `<!doctype html><html><head>${head}</head><body>${inner}</body></html>`;
+  const withScript = page("<p>Hello</p>", "<script>run(1)</script>");
+
+  it("a changed script, an added or removed script, a changed src: true", () => {
+    expect(
+      changesPageCode(
+        withScript,
+        page("<p>Hello</p>", "<script>run(2)</script>")
+      )
+    ).toBe(true);
+    expect(changesPageCode(page("<p>Hello</p>"), withScript)).toBe(true);
+    expect(changesPageCode(withScript, page("<p>Hello</p>"))).toBe(true);
+    expect(
+      changesPageCode(
+        page("", '<script src="/a.js"></script>'),
+        page("", '<script src="/b.js"></script>')
+      )
+    ).toBe(true);
+  });
+
+  it("the same scripts with other text, style or markup: false", () => {
+    expect(
+      changesPageCode(
+        withScript,
+        page(
+          "<h1>New title</h1><p>Other words</p>",
+          "<style>p{color:red}</style><script>run(1)</script>"
+        )
+      )
+    ).toBe(false);
+  });
+
+  it("an added, changed or removed on* handler: true", () => {
+    expect(
+      changesPageCode(
+        page("<button>Go</button>"),
+        page('<button onclick="steal()">Go</button>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page('<button onclick="a()">Go</button>'),
+        page('<button onclick="b()">Go</button>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page('<button onclick="a()">Go</button>'),
+        page('<button onclick="a()">Run</button>')
+      )
+    ).toBe(false);
+  });
+
+  it("a javascript: link: true; a script commented out is not code", () => {
+    expect(
+      changesPageCode(
+        page('<a href="/x">x</a>'),
+        page('<a href="javascript:alert(1)">x</a>')
+      )
+    ).toBe(true);
+    expect(
+      changesPageCode(
+        page("<p>a</p>"),
+        page("<p>a</p><!-- <script>x()</script> -->")
+      )
+    ).toBe(false);
+    expect(
+      changesPageCode(
+        page("<!-- <script>x()</script> -->"),
+        page("<script>x()</script>")
+      )
+    ).toBe(true);
+  });
+
+  it.each([
+    ["a handler after a slash", "<img/onerror=x()>"],
+    ["a handler after a quoted >", '<img alt=">" onerror="x()">'],
+    ["an entity in the scheme", '<a href="java&#115;cript:x()">x</a>'],
+    ["a newline in the scheme", '<a href="java\nscript:x()">x</a>'],
+    ["an SVG animation value", '<svg><set to="javascript:x()"/></svg>'],
+    ["srcdoc", '<iframe srcdoc="<script>x()</script>"></iframe>'],
+    ["a framed document", '<iframe src="https://a.example"></iframe>'],
+    ["a meta refresh", '<meta http-equiv="refresh" content="0;url=/x">'],
+    ["a script no tag closes", "<script>x()"],
+    ["a comment a browser ends early", "<!--><script>x()</script>-->"],
+    ["markup in an SVG style", "<svg><style><img onerror=x()></style></svg>"],
+  ])("%s: true", (_, code) => {
+    expect(changesPageCode("<p>a</p>", `<p>a</p>${code}`)).toBe(true);
+  });
+
+  it("text that names code, and plain styles, are not code", () => {
+    expect(
+      changesPageCode(
+        "<p>a</p>",
+        '<p data-one="1">onclick = &lt;script&gt;</p><style>p{margin:0}</style>'
+      )
+    ).toBe(false);
+  });
+
+  it("reads a large hostile page in linear time", () => {
+    const hostile = "<script ".repeat(60_000);
+    const started = performance.now();
+    changesPageCode("<p>a</p>", hostile);
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });
