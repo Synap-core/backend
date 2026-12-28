@@ -29,37 +29,37 @@ describe("resolveGoalOverride", () => {
         undefined,
         "List {audience}: {count}",
         declared,
-        render
-      )
+        render,
+      ),
     ).toBe("List founders: 25");
-    expect(
-      resolveGoalOverride(null, "List {audience}", declared, render)
-    ).toBe("List founders");
+    expect(resolveGoalOverride(null, "List {audience}", declared, render)).toBe(
+      "List founders",
+    );
   });
 
   it("an override still reading a declared {param} or @{arg:param} is rendered", () => {
-    expect(
-      resolveGoalOverride("Pick {audience}", "T", declared, render)
-    ).toBe("Pick founders");
+    expect(resolveGoalOverride("Pick {audience}", "T", declared, render)).toBe(
+      "Pick founders",
+    );
     expect(
       resolveGoalOverride("Pick @{arg:audience}", "T", declared, (t) =>
-        t.replace("@{arg:audience}", "founders")
-      )
+        t.replace("@{arg:audience}", "founders"),
+      ),
     ).toBe("Pick founders");
   });
 
   it("an override naming no declared param, or written {{mustache}}, is kept byte for byte", () => {
     expect(
-      resolveGoalOverride("Sweep {notAParam}", "T", declared, render)
+      resolveGoalOverride("Sweep {notAParam}", "T", declared, render),
     ).toBe("Sweep {notAParam}");
     expect(
-      resolveGoalOverride("Sweep {{audience}}", "T", declared, render)
+      resolveGoalOverride("Sweep {{audience}}", "T", declared, render),
     ).toBe("Sweep {{audience}}");
   });
 
   it("an EMPTY-string override is an override, not 'no override'", () => {
     expect(resolveGoalOverride("", "List {audience}", declared, render)).toBe(
-      ""
+      "",
     );
   });
 });
@@ -83,16 +83,16 @@ describe("no door re-derives the override rule", () => {
     // Non-vacuity: the scan sees the real tree and both known doors.
     expect(sources.length).toBeGreaterThan(100);
     const readers = sources.filter((f) =>
-      /input\.goalOverride/.test(readFileSync(f, "utf8"))
+      /input\.goalOverride/.test(readFileSync(f, "utf8")),
     );
     expect(readers.map((f) => f.split("/").pop()).sort()).toEqual(
-      expect.arrayContaining(["generate-run.ts", "playbook-lifecycle.ts"])
+      expect.arrayContaining(["generate-run.ts", "playbook-lifecycle.ts"]),
     );
     for (const f of readers) {
       const text = readFileSync(f, "utf8");
       expect(text, f).toMatch(/resolveGoalOverride\(/);
       expect(text, f).not.toMatch(
-        /unfilledPlaceholders\(\s*\[\s*input\.goalOverride/
+        /unfilledPlaceholders\(\s*\[\s*input\.goalOverride/,
       );
     }
   });
