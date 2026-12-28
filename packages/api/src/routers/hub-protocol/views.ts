@@ -510,7 +510,8 @@ export const hubViewsRouter = router({
   /**
    * Update whiteboard content (shapes/elements/storage)
    * Requires: hub-protocol.write scope
-   * Governance: view.updateContent is NOT auto-approved — generates a proposal
+   * Governance: replacing a board's content is a proposal by default (class
+   * `disruptive`); a person's own rule can let it apply at once.
    */
   updateContent: scopedProcedure(["hub-protocol.write"])
     .input(
@@ -616,7 +617,8 @@ export const hubViewsRouter = router({
         await assertBoardUnchanged(view, input.baseContentVersion);
       }
 
-      // Governance check — view.updateContent is NOT in auto-approve whitelist
+      // Governance check — replacing a board's content is a proposal by default
+      // (`view/updateContent` is class `disruptive`), unless a rule allows it.
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId,
