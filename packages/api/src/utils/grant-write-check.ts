@@ -70,6 +70,7 @@ import {
   profiles,
   projects,
   projectTracks,
+  liveRelationWhere,
   relations,
   views,
 } from "@synap/database/schema";
@@ -284,7 +285,8 @@ async function storedEntity(
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        eq(relations.sourceEntityId, entityId)
+        eq(relations.sourceEntityId, entityId),
+        liveRelationWhere()
       )
     );
   return {

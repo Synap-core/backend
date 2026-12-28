@@ -33,6 +33,7 @@ import {
   channels,
   skills,
   tools,
+  liveRelationWhere,
   relations,
   automationRuns,
   drizzleSql,
@@ -1303,7 +1304,8 @@ export async function enrichProposalsForDisplay(
             .where(
               and(
                 inArray(relations.sourceEntityId, removalEntityIds),
-                nameAccess.predicate(relations)
+                nameAccess.predicate(relations),
+                liveRelationWhere()
               )
             )
             .groupBy(relations.sourceEntityId),
@@ -1317,7 +1319,8 @@ export async function enrichProposalsForDisplay(
               and(
                 inArray(relations.targetEntityId, removalEntityIds),
                 drizzleSql`${relations.sourceEntityId} is distinct from ${relations.targetEntityId}`,
-                nameAccess.predicate(relations)
+                nameAccess.predicate(relations),
+                liveRelationWhere()
               )
             )
             .groupBy(relations.targetEntityId),

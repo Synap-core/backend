@@ -41,6 +41,7 @@ import {
   entities,
   profiles,
   profileSlugScopeCondition,
+  liveRelationWhere,
   relations,
 } from "@synap/database";
 import {
@@ -302,7 +303,8 @@ export async function loadLinkedFileRefs(
     columns: { sourceEntityId: true, targetEntityId: true },
     where: and(
       inArray(relations.sourceEntityId, [...entityIds]),
-      eq(relations.type, "references")
+      eq(relations.type, "references"),
+      liveRelationWhere()
     ),
     orderBy: [asc(relations.createdAt), asc(relations.id)],
   });

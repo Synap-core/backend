@@ -20,7 +20,7 @@ import {
   getDb,
   or,
 } from "@synap/database";
-import { entities, relations } from "@synap/database/schema";
+import { entities, liveRelationWhere, relations } from "@synap/database/schema";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   resolveStageCategory,
@@ -415,7 +415,8 @@ export const projectsRouter = router({
         .where(
           and(
             eq(relations.sourceEntityId, input.entityId),
-            eq(relations.type, BELONGS_TO_PROJECT)
+            eq(relations.type, BELONGS_TO_PROJECT),
+            liveRelationWhere()
           )
         );
       const rows = await scopedDb(AccessContext.from(ctx)).findMany<{

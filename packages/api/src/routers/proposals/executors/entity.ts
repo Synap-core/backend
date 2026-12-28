@@ -12,6 +12,7 @@ import {
   links,
   workspaces,
   getWorkspaceMembership,
+  liveRelationWhere,
   relations,
   ProfileResolutionService,
   type PropertyDecisionMap,
@@ -1565,7 +1566,7 @@ export function registerEntityExecutors(): void {
       }
 
       const relation = await db.query.relations.findFirst({
-        where: eq(relations.id, relationId),
+        where: and(eq(relations.id, relationId), liveRelationWhere()),
         columns: { id: true, userId: true, workspaceId: true },
       });
       if (!relation) {
@@ -1667,7 +1668,7 @@ export function registerEntityExecutors(): void {
       }
 
       const relation = await db.query.relations.findFirst({
-        where: eq(relations.id, relationId),
+        where: and(eq(relations.id, relationId), liveRelationWhere()),
         columns: { id: true, userId: true, workspaceId: true },
       });
       if (!relation) {
