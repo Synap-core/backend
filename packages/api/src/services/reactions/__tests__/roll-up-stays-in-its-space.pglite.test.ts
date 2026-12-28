@@ -388,7 +388,7 @@ describe("a declared roll-up moves records of its own space only", () => {
     );
   });
 
-  it("a milestone in another space is not moved when its last task is done", async () => {
+  it("a roll-up moves parents only in its own space", async () => {
     const milestone = await thing(MILESTONE, "running", OWNER_B, WS_B);
     const task = await thing(TASK, "todo", OWNER_B, WS_B);
     await partOf(task, milestone, OWNER_B, WS_B);
