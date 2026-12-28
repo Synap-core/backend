@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * A grid cell's menu writes through the SAME mutations as the agent's Knows
- * tab (`personalities.setAgentDefault` / `addToAgent` / `removeFromAgent`).
+ * Who wears a personality is changed through the SAME mutations as the
+ * agent's Knows tab (`personalities.setAgentDefault` / `addToAgent` /
+ * `removeFromAgent`): a row's "Add" picker and an own agent's remove control.
  * Stubbed: the tRPC client, and HeroUI's dropdown (drawn open, as buttons).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,36 +13,57 @@ const h = vi.hoisted(() => ({
   calls: [] as Array<[string, unknown]>,
 }));
 
-vi.mock("@heroui/react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@heroui/react")>()),
-  Dropdown: ({ children }: { children: ReactNode }) => <>{children}</>,
-  DropdownTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
-  DropdownItem: () => null,
-  DropdownMenu: <T,>({
-    items,
-    onAction,
-    children,
-  }: {
-    items: T[];
-    onAction: (key: string) => void;
-    children: (item: T) => ReactElement<{ children: ReactNode }>;
-  }) => (
-    <span>
-      {items.map((item) => {
-        const el = children(item);
-        return (
-          <button
-            key={el.key}
-            data-item={el.key}
-            onClick={() => onAction(String(el.key))}
-          >
-            {el.props.children}
-          </button>
-        );
-      })}
-    </span>
-  ),
-}));
+vi.mock("@heroui/react", async (importOriginal) => {
+  const React = await import("react");
+  type Item = ReactElement<{ children?: ReactNode }>;
+  const Act = React.createContext<(key: string) => void>(() => {});
+  const asButton = (el: Item, act: (key: string) => void) => (
+    <button key={el.key} data-item={el.key} onClick={() => act(String(el.key))}>
+      {el.props.children}
+    </button>
+  );
+  return {
+    ...(await importOriginal<typeof import("@heroui/react")>()),
+    Dropdown: ({ children }: { children: ReactNode }) => <>{children}</>,
+    DropdownTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+    DropdownItem: () => null,
+    // A menu from `items` (the Knows tab) or from sections (the picker).
+    DropdownMenu: <T,>({
+      items,
+      onAction,
+      children,
+    }: {
+      items?: T[];
+      onAction: (key: string) => void;
+      children: ((item: T) => Item) | ReactNode;
+    }) =>
+      items ? (
+        <span>
+          {items.map((item) =>
+            asButton((children as (item: T) => Item)(item), onAction)
+          )}
+        </span>
+      ) : (
+        <Act.Provider value={onAction}>
+          <span>{children as ReactNode}</span>
+        </Act.Provider>
+      ),
+    DropdownSection: function Section({
+      title,
+      children,
+    }: {
+      title: string;
+      children: ReactNode;
+    }) {
+      const act = React.useContext(Act);
+      return (
+        <span data-section={title}>
+          {React.Children.map(children, (el) => asButton(el as Item, act))}
+        </span>
+      );
+    },
+  };
+});
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace() {}, push() {} }),
 }));
@@ -71,6 +93,11 @@ vi.mock("../../../../lib/trpc", () => {
     archived: false,
   };
   const cto = { ...dev, id: "p2", slug: "cto", name: "CTO" };
+  const claude = (isDefault: boolean) => ({
+    agentUserId: "claude",
+    name: "Claude Code",
+    isDefault,
+  });
   return {
     trpc: {
       useUtils: () => ({}),
@@ -78,20 +105,16 @@ vi.mock("../../../../lib/trpc", () => {
         make({
           personalities: {
             usedBy: ({ slug }: { slug: string }) =>
-              ok({
-                agents:
-                  slug === "dev"
-                    ? [{ agentUserId: "claude", isDefault: true }]
-                    : [{ agentUserId: "claude", isDefault: false }],
-              }),
+              ok({ agents: [claude(slug === "dev")] }),
           },
           skills: { list: () => ok({ skills: [] }) },
         }),
       users: { me: read({ id: "me" }) },
-      workspaces: { listPodMembers: read([]) },
+      workspaces: { listPodMembers: read([{ id: "lee", name: "Lee" }]) },
       agentUsers: {
         list: read([
           { id: "claude", name: "Claude Code", createdByUserId: "me" },
+          { id: "muse", name: "Muse", createdByUserId: "lee" },
         ]),
         roster: read({ agents: [] }),
       },
@@ -127,19 +150,29 @@ function mount(node: ReactNode) {
   act(() => root!.render(node));
 }
 
-/** Pick `item` in the menu of the cell (or button) labelled `label`. */
-async function pick(label: string, item: string) {
+/** The items of the "Add" picker labelled `label`. */
+function picker(label: string): HTMLElement[] {
   const trigger = host.querySelector(`button[aria-label="${label}"]`)!;
-  const button = trigger.parentElement!.querySelector<HTMLElement>(
-    `[data-item="${item}"]`
+  return [
+    ...trigger.parentElement!.querySelectorAll<HTMLElement>("[data-item]"),
+  ];
+}
+
+/** Pick `item` ("<hold>|<agent>") in the "Add" picker labelled `label`. */
+async function pick(label: string, item: string) {
+  const button = picker(label).find((b) => b.dataset.item === item)!;
+  await act(async () => button.click());
+}
+
+/** Press the control a screen reader names `label`. */
+async function press(label: string) {
+  const button = host.querySelector<HTMLElement>(
+    `button[aria-label="${label}"]`
   )!;
   await act(async () => button.click());
 }
 
-const DEFAULT = "Dev, Claude Code: Default";
-const ALSO = "CTO, Claude Code: Can also be";
-
-describe("a grid cell's menu", () => {
+describe("who wears a personality, changed on the list", () => {
   it("makes a default with the Knows tab's mutation", async () => {
     mount(<AgentPersonalities agentUserId="claude" mayChange />);
     const onTab = host.querySelector<HTMLElement>('[data-item="cto"]')!;
@@ -153,14 +186,14 @@ describe("a grid cell's menu", () => {
     host.remove();
     h.calls.length = 0;
     mount(<PersonalitiesPage />);
-    await pick(ALSO, "default");
+    await pick("Add an agent to CTO", "default|claude");
     expect(h.calls).toEqual(tab);
   });
 
   it("removes a 'can also be', and a default, with the pod's own writes", async () => {
     mount(<PersonalitiesPage />);
-    await pick(ALSO, "none");
-    await pick(DEFAULT, "none");
+    await press("Remove Claude Code from CTO");
+    await press("Remove Claude Code from Dev");
     expect(h.calls).toEqual([
       ["removeFromAgent", { agentUserId: "claude", slug: "cto" }],
       ["setAgentDefault", { agentUserId: "claude", slug: null }],
@@ -169,10 +202,24 @@ describe("a grid cell's menu", () => {
 
   it("keeps a default as 'can also be': no default, then added", async () => {
     mount(<PersonalitiesPage />);
-    await pick(DEFAULT, "also");
+    await pick("Add an agent to Dev", "also|claude");
     expect(h.calls).toEqual([
       ["setAgentDefault", { agentUserId: "claude", slug: null }],
       ["addToAgent", { agentUserId: "claude", slug: "dev" }],
     ]);
+  });
+
+  it("offers only the reader's own agents, as default or 'can also be'", () => {
+    mount(<PersonalitiesPage />);
+    expect(picker("Add an agent to Dev").map((b) => b.dataset.item)).toEqual([
+      "default|claude",
+      "also|claude",
+    ]);
+  });
+
+  it("writes nothing when the agent already wears it that way", async () => {
+    mount(<PersonalitiesPage />);
+    await pick("Add an agent to Dev", "default|claude");
+    expect(h.calls).toEqual([]);
   });
 });

@@ -3,9 +3,10 @@
 /**
  * The ONE way the console changes an agent's personalities
  * (`personalities.setAgentDefault` / `addToAgent` / `removeFromAgent`): the
- * agent's Knows tab and Know-how's grid both write through here, so a change
- * made on one refreshes what the other reads. Only the agent's person is
- * accepted by the pod; a refusal is the caller's to show (`failed`).
+ * agent's Knows tab and Know-how's Personalities list both write through
+ * here, so a change made on one refreshes what the other reads. Only the
+ * agent's person is accepted by the pod; a refusal is the caller's to show
+ * (`failed`).
  */
 
 import { trpc } from "../../../lib/trpc";
