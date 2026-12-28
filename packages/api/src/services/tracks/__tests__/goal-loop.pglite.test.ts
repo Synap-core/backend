@@ -159,7 +159,8 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
   // The goal's facts are owed in its transaction, recorded as the emit was.
   oweEvent: async (_tx: unknown, p: Record<string, unknown>) => {
     h.emits.push(p);
