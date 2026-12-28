@@ -1,8 +1,9 @@
 /**
  * Know-how's home, RENDERED (react-dom/server) over a fake `knowhow.overview`,
  * in both languages: the three lanes in delivery order, each with its meter
- * word; the personalities and whose default each is; "Needs a look" only when
- * something does; a failed read.
+ * word; the Exceptions lane's verdicts, each a door to Exceptions filtered; the
+ * personalities and whose default each is; "Needs a look" only when something
+ * does; the agents reach is counted for, with both numbers; a failed read.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => ({
   me: undefined as unknown,
   failed: false,
   ended: false,
+  capped: false,
 }));
 
 const item = (id: string, name: string, over: Record<string, unknown>) => ({
@@ -67,9 +69,14 @@ vi.mock("../../../lib/trpc", () => {
           () => ({
             items: items(),
             lenses: [{ workspaceId: "w1", roomUsed: 0.5 }],
-            exceptions: { total: 6 },
+            exceptions: {
+              total: 6,
+              byVerdict: { auto: 4, propose: 0, deny: 2 },
+            },
+            agents: [{ agentUserId: "a1", name: "Muse", runs: "turn" }],
+            agentsTotal: h.capped ? 64 : 1,
             unreadAgents: 0,
-            capped: false,
+            capped: h.capped,
           }),
           () => h.failed
         ),
@@ -149,6 +156,37 @@ describe.each([
       h.ended = true;
       expect(draw(locale)).toContain(look);
       h.ended = false;
+    });
+  }
+);
+
+describe.each([
+  ["en", "Never", "Goes ahead", "Asks first", "for 1 of your 64 agents"],
+  [
+    "fr",
+    "Jamais",
+    "Agit sans demander",
+    "Demande d’abord",
+    "sur 1 de vos 64 agents",
+  ],
+] as const)(
+  "Know-how home's Exceptions lane (%s)",
+  (locale, never, ahead, asks, cappedWords) => {
+    it("draws each verdict with an exception, strongest first, in Exceptions' words", () => {
+      const html = draw(locale);
+      // A row's title is its verdict's word alone.
+      const at = (word: string) => html.indexOf(`>${word}</span>`);
+      expect(at(never)).toBeGreaterThan(-1);
+      expect(at(ahead)).toBeGreaterThan(at(never));
+      // No exception asks first: no row for it.
+      expect(at(asks)).toBe(-1);
+    });
+
+    it("says how many agents reach is counted for, only when capped", () => {
+      expect(draw(locale)).not.toContain(cappedWords);
+      h.capped = true;
+      expect(draw(locale)).toContain(cappedWords);
+      h.capped = false;
     });
   }
 );
