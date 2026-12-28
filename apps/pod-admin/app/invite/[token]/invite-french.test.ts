@@ -83,14 +83,15 @@ describe("the invite page in French", () => {
 
   it("the expiry line is French around a French relative time and date", () => {
     setAmbientCatalogLocale("fr");
-    const parts = inviteExpiryParts(new Date(Date.now() + 2 * DAY + 3600_000));
+    // 5 days: Intl reads 1 and 2 days as words ("demain", "après-demain").
+    const parts = inviteExpiryParts(new Date(Date.now() + 5 * DAY + 3600_000));
     expect(parts).not.toBeNull();
     expect(parts!.expired).toBe(false);
     expect(parts!.before).toBe("Expire ");
-    expect(parts!.when).toMatch(/^dans 2\s?j/);
+    expect(parts!.when).toMatch(/^dans 5\s?j/);
     expect(parts!.after).toMatch(/^ · \S/);
     expect(`${parts!.before}${parts!.when}${parts!.after}`).not.toMatch(
-      /Expires|\bin 2d\b/
+      /Expires|\bin 5d\b/
     );
   });
 

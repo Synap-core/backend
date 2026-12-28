@@ -55,11 +55,6 @@ import type { ConsoleRole } from "../lib/route-policy";
 type ProvidersProps = {
   children: ReactNode;
   /**
-   * The reader's browser language (`publicCopyLocale` of `Accept-Language`),
-   * spoken on the pages a stranger opens before any account (the invite).
-   */
-  readerLocale?: Locale;
-  /**
    * The viewer's role as the proxy found it (`x-pod-console-role`; `member`
    * on a page where it did not ask). It shapes what the command bar offers.
    */
@@ -156,12 +151,7 @@ function PublicProvidersReady({
   );
 }
 
-function ProvidersReady({
-  children,
-  identityId,
-  consoleRole,
-  readerLocale,
-}: ProvidersProps) {
+function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
   const [queryClient] = useState(() => {
@@ -283,7 +273,7 @@ function ProvidersReady({
                   is still the default (lib/time-zone). */}
               <DeviceTimeZoneSync />
               {/* The person's language, once (rule i18n §4). */}
-              <ConsoleLocaleProvider readerLocale={readerLocale}>
+              <ConsoleLocaleProvider>
                 {/* A local pack drawing in this tab (pod admins only): its
                     one line on every page, the console and `/open`. It wraps
                     the command bar, which draws ⌘K as a sibling of the page:

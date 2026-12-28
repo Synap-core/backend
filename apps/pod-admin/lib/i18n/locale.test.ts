@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createT, type Catalog } from "@synap-core/types/i18n";
-import { consoleLocaleOf, speaksReaderLocale } from "./locale";
+import { consoleLocaleOf } from "./locale";
 
 describe("consoleLocaleOf", () => {
   it("speaks the person's language from users.me", () => {
@@ -26,15 +26,6 @@ describe("a stranger's language (the invite page)", () => {
 
   it("a saved language always wins over the browser's", () => {
     expect(consoleLocaleOf({ locale: "en" }, "fr")).toBe("en");
-  });
-
-  it("only the invite is a stranger's page", () => {
-    expect(speaksReaderLocale("/invite/abc123")).toBe(true);
-    expect(speaksReaderLocale("/invite/abc123/")).toBe(true);
-    expect(speaksReaderLocale("/invite")).toBe(false);
-    expect(speaksReaderLocale("/invite/a/b")).toBe(false);
-    expect(speaksReaderLocale("/settings")).toBe(false);
-    expect(speaksReaderLocale(null)).toBe(false);
   });
 });
 

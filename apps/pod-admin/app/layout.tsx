@@ -104,8 +104,6 @@ export default async function RootLayout({
   const publicLocale = publicPage
     ? publicCopyLocale(h.get("accept-language"))
     : undefined;
-  // A stranger's page (the invite) speaks their browser's language.
-  const readerLocale = publicCopyLocale(h.get("accept-language"));
   // The optional theme file (lib/theme-file.ts): one validated, compiled
   // stylesheet of custom properties, or null for the console's own look.
   const themeCss = await themeStylesheet();
@@ -132,7 +130,6 @@ export default async function RootLayout({
           consoleRole={consoleRole}
           publicPage={publicPage}
           publicLocale={publicLocale}
-          readerLocale={readerLocale}
         >
           {children}
         </Providers>

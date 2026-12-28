@@ -37,34 +37,18 @@ import {
   type TFunction,
 } from "@synap-core/types/i18n";
 import { trpc } from "../trpc";
-import { usePathname } from "next/navigation";
-import { consoleLocaleOf, speaksReaderLocale } from "./locale";
+import { consoleLocaleOf } from "./locale";
 
 const LocaleContext = createContext<Locale>(DEFAULT_LOCALE);
 
-export function ConsoleLocaleProvider({
-  children,
-  readerLocale = DEFAULT_LOCALE,
-}: {
-  children: ReactNode;
-  /**
-   * The language of the reader's browser (`Accept-Language`, read by the
-   * server): spoken only on the pages a stranger opens (the invite), where no
-   * saved language exists.
-   */
-  readerLocale?: Locale;
-}) {
-  const pathname = usePathname();
+export function ConsoleLocaleProvider({ children }: { children: ReactNode }) {
   // A public page (sign-in, invite) has no session: the read fails once and
   // the console stays English, never retried.
   const me = trpc.users.me.useQuery(undefined, {
     staleTime: 300_000,
     retry: false,
   });
-  const locale = consoleLocaleOf(
-    me.data,
-    speaksReaderLocale(pathname) ? readerLocale : DEFAULT_LOCALE
-  );
+  const locale = consoleLocaleOf(me.data);
   // Before the pages below render: they read the ambient locale as they draw.
   setAmbientCatalogLocale(locale);
 
@@ -90,4 +74,32 @@ export function useT<T extends MessageCatalog>(
 ): TFunction<T> {
   const locale = useConsoleLocale();
   return useMemo(() => createT(locale, catalogs), [locale, catalogs]);
+}
+
+/**
+ * The language of a page a stranger opens before any account (the invite):
+ * the saved language when `users.me` has one, else the reader's browser
+ * language (`readerLocale`, from `Accept-Language`, read by the server).
+ * Scoped to that route, so the console's own provider is untouched. It reads
+ * the same `users.me` query as {@link ConsoleLocaleProvider} (one request),
+ * and sets the ambient locale after it, as it draws.
+ */
+export function ReaderLocaleScope({
+  readerLocale,
+  children,
+}: {
+  readerLocale: Locale;
+  children: ReactNode;
+}) {
+  const me = trpc.users.me.useQuery(undefined, {
+    staleTime: 300_000,
+    retry: false,
+  });
+  const locale = consoleLocaleOf(me.data, readerLocale);
+  setAmbientCatalogLocale(locale);
+  return (
+    <LocaleContext.Provider value={locale}>
+      <Fragment key={locale}>{children}</Fragment>
+    </LocaleContext.Provider>
+  );
 }
