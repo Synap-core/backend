@@ -44,6 +44,13 @@ import {
   type McpToolContext,
   type McpHandlerMap,
 } from "./shared.js";
+import {
+  findDocumentSiblings,
+  siblingRefusal,
+  withSimilarWarning,
+  type DocumentSiblings,
+} from "../../../services/document-siblings/find-siblings.js";
+import { documentHomeFor } from "../../../services/document-home/document-home.js";
 import type { ToolArgs } from "../define-tool.js";
 import { toolError, fullUuidError } from "../tool-errors.js";
 import { TRPCError } from "@trpc/server";
@@ -590,6 +597,34 @@ export const entityHandlers = {
         'A `type: "html"` page is not an entity\'s body (`entityId`; a body is read as markdown): pass `attachTo: {kind: "entity", id}` to attach the page to the entity as one of its surfaces.'
       );
     }
+    // A new version of a document is an EDIT, never a new document: a title
+    // that is another version of a document the person has is refused before
+    // anything is written (`document-siblings/`). `whyNew` says it is another
+    // document. Markdown only: a page may be generated from its document, and
+    // a link has no body to edit.
+    const checksSiblings = args.type !== "html" && args.url === undefined;
+    const whyNew = args.whyNew?.trim() || null;
+    const siblingsIn = async (
+      space: () => Promise<string | null | undefined>,
+      session: string | null | undefined
+    ): Promise<DocumentSiblings> =>
+      checksSiblings && !whyNew
+        ? findDocumentSiblings({
+            userId,
+            agentUserId,
+            title: args.title,
+            sessionId: session,
+            space,
+            forAnObject: !!attachEntityId || args.attachTo !== undefined,
+          })
+        : { same: [], similar: [] };
+    // An error reply, so a caller's idempotency key is not spent on it.
+    const refuseSibling = (existing: DocumentSiblings["same"]) => ({
+      ...ok(siblingRefusal(existing)),
+      isError: true,
+    });
+    const said = readReasoning(args) ?? "Created via MCP";
+    const reasoning = whyNew ? `${said} (A new document: ${whyNew})` : said;
     // A document FOR one object (`attachTo`): the surface door makes it and
     // attaches it in one governed act. Kept apart from
     // `entityId`, the entity's ONE body.
@@ -601,6 +636,8 @@ export const entityHandlers = {
       }
       const { createSurface } =
         await import("../../../services/surfaces/create.js");
+      const { anchorWorkspaceId } =
+        await import("../../../services/surfaces/attach.js");
       // A key bound to one space makes surfaces in that space only (H3).
       const { surfaceKeyRefusal } =
         await import("../../../services/surfaces/key-binding.js");
@@ -611,16 +648,23 @@ export const entityHandlers = {
         bodyWorkspaceId: requestedWorkspaceId,
       });
       if (offKey) throw new Error(offKey.error);
+      const anchor = args.attachTo;
+      const siblings = await siblingsIn(
+        // Where the surface door stores the body.
+        async () => requestedWorkspaceId ?? (await anchorWorkspaceId(anchor)),
+        sessionId ?? (anchor.kind === "session" ? anchor.id : null)
+      );
+      if (siblings.same.length > 0) return refuseSibling(siblings.same);
       const outcome = (await createSurface(
         {
           userId,
           agentUserId: agentUserId ?? null,
           sessionId: sessionId ?? null,
-          reasoning: readReasoning(args) ?? "Created via MCP",
+          reasoning,
           door: toolName,
         },
         {
-          anchor: args.attachTo,
+          anchor,
           body: args.type === "html" ? "html" : "document",
           title: args.title,
           spec: {
@@ -638,7 +682,7 @@ export const entityHandlers = {
       if (outcome.status === "refused" || outcome.status === "denied") {
         throw new Error(String(outcome.error ?? outcome.reason));
       }
-      return ok(outcome);
+      return ok(withSimilarWarning(outcome, siblings.similar));
     }
     const replaceBody = args.replaceBody === true;
     // Refuse an attach that would replace a body BEFORE the document exists,
@@ -662,15 +706,31 @@ export const entityHandlers = {
       ctx.confinedWorkspaceId !== undefined &&
       ctx.confinedWorkspaceId === getConnectionSpaceId();
     const named = filledIn ? undefined : ctx.confinedWorkspaceId;
+    // Confined workspace (service-key clamp) — not the raw model-supplied id;
+    // a body takes its entity's space instead (`bodyPlacementFor`).
+    const workspaceId = placement
+      ? placement.workspaceId
+      : (named ?? (args.workspaceId === null ? null : undefined));
+    const siblings = await siblingsIn(
+      // Where the hub door will store it, by the same rule.
+      async () =>
+        (
+          await documentHomeFor({
+            userId,
+            agentUserId,
+            named: workspaceId,
+            sessionId,
+            focus: requestedWorkspaceId,
+          })
+        ).workspaceId,
+      sessionId
+    );
+    if (siblings.same.length > 0) return refuseSibling(siblings.same);
     const result = await caller.documents.createDocument({
       userId,
       // Idempotency: a retry with the same key/content returns the prior doc.
       idempotencyKey: args.idempotencyKey,
-      // Confined workspace (service-key clamp) — not the raw model-supplied id;
-      // a body takes its entity's space instead (`bodyPlacementFor`).
-      workspaceId: placement
-        ? placement.workspaceId
-        : (named ?? (args.workspaceId === null ? null : undefined)),
+      workspaceId,
       ...(requestedWorkspaceId
         ? { focusWorkspaceId: requestedWorkspaceId }
         : {}),
@@ -684,7 +744,7 @@ export const entityHandlers = {
       // agent-appropriate "here's a file" path when there's no local binary.
       ...(args.url ? { url: args.url } : {}),
       // The agent's own words win over the machine string.
-      reasoning: readReasoning(args) ?? "Created via MCP",
+      reasoning,
       ...(agentUserId ? { agentUserId } : {}),
       ...(args.expectedLabel !== undefined
         ? { expectedLabel: args.expectedLabel }
@@ -704,11 +764,12 @@ export const entityHandlers = {
     // router, not a side effect of the document write.
     // OUTPUT LEDGER: recorded inside `documents.createDocument` (the hub door
     // this call goes through), so MCP and the IS REST door share one producer.
-    if (!attachEntityId) return ok(result);
+    const receipt = withSimilarWarning(result, siblings.similar);
+    if (!attachEntityId) return ok(receipt);
     return ok(
       withPlacementWarning(
         await attachCreatedDocument({
-          created: result,
+          created: receipt,
           entityId: attachEntityId,
           replaceBody,
           userId,

@@ -241,6 +241,13 @@ embed, and the project is named with an inline marker.
 
 ### Editing a document (`update_document`)
 
+**A new version is an edit, never a new document.** `synap_update_document` makes a
+draft revision, the person validating it makes release N, and
+`synap_list_document_versions` lists both. `synap_create_document` refuses a title
+that is a version of a document the person has ("Plan v2", "… revised", "… final")
+and names that document: edit it. If yours really is another document, create it
+again with `whyNew`, one line saying why.
+
 Never rewrite a whole document to change part of it. Read it, then patch it:
 
 1. `synap_get_document({ documentId })` (IS: `get_document`) → `content`,

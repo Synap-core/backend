@@ -204,6 +204,9 @@ create, attach, edit and feed one (declared reads, context, brand): skill `surfa
 
 ### Update a document's content (a patch, reviewed)
 
+A new version of a document is this edit, never a new "v2" document (how versions
+work: `document-embeds.md`, "Editing a document").
+
 Change the part you mean, not the whole body. Read it first —
 `GET /api/hub/documents/{id}?userId={userId}` → `content`, `revision`,
 `sections` (id + owner) — then:
