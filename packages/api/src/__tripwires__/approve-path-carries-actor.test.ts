@@ -112,30 +112,28 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
       return { at, text: src.slice(at, at + 2500) };
     };
 
-    // EVERY `relationRepo.create(` site, not just the first. Writing this guard
-    // against one site is how the original fix missed two of the three (the
-    // `visible_to` anchor door and the bulk `createMany` loop) — the guard found
-    // them, which is the whole point of scanning rather than trusting a reading.
+    // EVERY edge written here, not just the first: each site hands the actor to
+    // the ROW (the first argument) and to the FACT (the second). The bulk
+    // `createMany` loop is the one left; the single create and the `visible_to`
+    // door moved out and are pinned right below.
+    expect(src, "a bare repository create drops the fact").not.toContain(
+      "relationRepo.create("
+    );
     let cursor = 0;
     let sites = 0;
-    while (src.indexOf("relationRepo.create(", cursor) !== -1) {
-      const { at, text } = block("relationRepo.create(", cursor);
+    while (src.indexOf("createRelationOwing(", cursor) !== -1) {
+      const { at } = block("createRelationOwing(", cursor);
+      const text = src.slice(at, src.indexOf(");", at));
       sites++;
       expect(
-        text,
-        `relationRepo.create( at index ${at} must receive \`agentUserId: ctx.agentUserId\` — the ROW's actor. Every relation-write door carries it or none is trustworthy.`
-      ).toMatch(/agentUserId:\s*ctx\.agentUserId/);
+        text.match(/agentUserId:\s*ctx\.agentUserId/g) ?? [],
+        `createRelationOwing( at index ${at} must name the actor on the row and on the fact`
+      ).toHaveLength(2);
       cursor = at + 1;
     }
-    // One door remains here (the bulk `createMany` loop). The second — the
-    // single `relations.create` insert — MOVED to the single link writer
-    // (`services/links/relation-writer.ts`, PR #2201), and the third — the
-    // `visible_to` anchor door (`exposeToAnchor`) — MOVED to the share core in
-    // Sites W2 S3. Both are pinned right below instead of being dropped from
-    // the count.
     expect(
       sites,
-      "expected at least the one known relationRepo.create( door in relations.ts"
+      "expected at least the bulk createMany door in relations.ts"
     ).toBeGreaterThanOrEqual(1);
 
     // The moved `relations.create` writer: the single link writer must still
@@ -155,14 +153,14 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
 
     // The moved `visible_to` writer: the share core forwards the actor too.
     const share = read("services/sharing/share-service.ts");
-    const shareAt = share.indexOf("new RelationRepository(");
+    const shareAt = share.indexOf("await createRelationOwing(");
     expect(
       shareAt,
       "the share core's visible_to writer was not found"
     ).toBeGreaterThan(-1);
     expect(
       share.slice(shareAt, shareAt + 900),
-      "the share core's RelationRepository.create must receive the acting agent"
+      "the share core's createRelationOwing must receive the acting agent"
     ).toMatch(/agentUserId:\s*opts\.agentUserId/);
 
     // EVENT SPINE: every relation fact (`oweEvent(tx, {`) and its completed log
@@ -185,7 +183,8 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
       [
         "services/links/relation-writer.ts",
         writer,
-        /agentUserId:\s*caller\.agentUserId/,
+        // `actor`: the row-and-fact writers the other doors call.
+        /agentUserId:\s*(?:caller|actor)\.agentUserId/,
         1,
       ],
     ] as const) {

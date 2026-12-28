@@ -318,7 +318,7 @@ describe("every echo-only product write is named, with its reason", () => {
       .map((f) => `${f}: named ${named[f]}, none found`);
     expect(
       [...unknown, ...stale],
-      'A write that saves a row and only echoes reaches no automation, webhook or search. Owe its fact in the write\'s transaction (oweEvent, delivery: "full"; see packages/api/src/services/entities/entity-fact.ts and links/relation-fact.ts) and let the echo share its id; or name the file in NAMED with the reason no one needs to hear it. A fixed file leaves NAMED.'
+      'A write that saves a row and only echoes reaches no automation, webhook or search. Owe its fact in the write\'s transaction (oweEvent, delivery: "full"; see packages/api/src/services/entities/entity-fact.ts and links/relation-writer.ts) and let the echo share its id; or name the file in NAMED with the reason no one needs to hear it. A fixed file leaves NAMED.'
     ).toEqual([]);
   });
 });

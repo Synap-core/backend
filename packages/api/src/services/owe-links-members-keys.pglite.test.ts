@@ -93,7 +93,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import {
   createRelationOwing,
   deleteRelationOwing,
-} from "./links/relation-fact.js";
+} from "./links/relation-writer.js";
 import { addProjectMemberOwing } from "./project-member-fact.js";
 import { owingKeyStore } from "./person-key-mint.js";
 import { writeSettingsOwing } from "./workspace-settings-fact.js";

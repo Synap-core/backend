@@ -37,7 +37,7 @@ import {
   entities,
 } from "@synap/database";
 import { requireUserId } from "../utils/user-scoped.js";
-import { createRelationOwing } from "../services/links/relation-fact.js";
+import { createRelationOwing } from "../services/links/relation-writer.js";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {

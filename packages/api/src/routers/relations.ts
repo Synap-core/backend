@@ -80,7 +80,6 @@ import { VISIBLE_TO, BELONGS_TO_PROJECT } from "../utils/project-scope.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { AI_KIND } from "../lib/ai-events.js";
 import { auditLog } from "../utils/audit-log.js";
-import { createRelationOwing } from "../services/links/relation-fact.js";
 import { addProjectMemberOwing } from "../services/project-member-fact.js";
 import { resolveFanOutOrigin } from "../utils/fan-out-origin.js";
 import { commitEntityWrite } from "../services/entities/entity-fact.js";
@@ -91,6 +90,7 @@ import { syncRelationToPropertyOnDelete } from "../utils/property-relation-sync.
 import { inheritRelationWorkspaceId } from "../lib/relation-workspace-inherit.js";
 import { readInverseLabel } from "../utils/relation-types.js";
 import {
+  createRelationOwing,
   rejectExposureEdge,
   resolveVisibleRelationEndpoints,
   writeRelation,

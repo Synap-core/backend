@@ -83,7 +83,7 @@ import { auditLog } from "../../utils/audit-log.js";
 import {
   createRelationOwing,
   deleteRelationOwing,
-} from "../links/relation-fact.js";
+} from "../links/relation-writer.js";
 import { addProjectMemberOwing } from "../project-member-fact.js";
 import { writeSettingsOwing } from "../workspace-settings-fact.js";
 import { recordLogOnly } from "@synap/events";

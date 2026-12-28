@@ -208,7 +208,7 @@ import { searchService } from "@synap/search";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "crypto";
 import { writeRelationAsDependency } from "../services/links/dependency-links.js";
-import { createRelationOwing } from "../services/links/relation-fact.js";
+import { createRelationOwing } from "../services/links/relation-writer.js";
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
