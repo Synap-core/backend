@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * A followed feed and an incoming webhook end on the one success step (pod
- * document 3cf15254 §6). A feed: "{name} is connected", the address WITHOUT
- * its key, and the first read as a row (a failed first read is a row, the
- * success stays). A webhook: after the secret was shown once, a WAITING form
+ * document 3cf15254 §6). A feed: "Source added", the address WITHOUT its key,
+ * and the first read as a row; its mark follows that read (a failed or
+ * paused one is never the green check). A webhook: after the secret was shown once, a WAITING form
  * (a closed ring, no check, no secret) that turns to "First event arrived"
  * only when the pod records one. Every name, address and id is invented.
  */
@@ -114,6 +114,11 @@ afterEach(() => {
   h.reads = {};
 });
 
+const markOf = () =>
+  host.querySelector("[data-success-mark]")?.getAttribute("data-success-mark");
+const announced = () =>
+  host.querySelector("[role=status].sr-only:not([data-offers-announcement])")
+    ?.textContent;
 const button = (label: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent?.trim() === label
@@ -155,7 +160,8 @@ describe("a followed feed", () => {
     };
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
-    expect(host.textContent).toContain("Acme news is connected");
+    expect(host.querySelector("h1")?.textContent).toBe("Source added");
+    expect(markOf()).toBe("success");
     const address = host.querySelector("[data-account-line]")!.textContent!;
     expect(address).toBe("https://feeds.example/news.json?page=2");
     for (const secret of ["hunter2", "K123", "T9", "frag"]) {
@@ -184,6 +190,31 @@ describe("a followed feed", () => {
         ?.getAttribute("data-first-arrival")
     ).toBe("waiting");
     expect(host.textContent).toContain("Reading it for the first time");
+    expect(markOf()).toBe("waiting");
+  });
+
+  it.each([
+    ["failed", { status: "error", errorMessage: "Gone." }],
+    ["paused", { status: "paused" }],
+  ])(
+    "a %s first read never draws the green check or says it is connected",
+    (_n, over) => {
+      h.reads = { ...FEED, ...sub(over) };
+      open("step=synced&service=cfg-1");
+      expect(markOf()).toBe("needsYes");
+      expect(host.querySelector("[data-success-mark=success]")).toBeNull();
+      expect(host.textContent).not.toContain("is connected");
+      expect(host.querySelector("h1")?.textContent).toBe("Source added");
+    }
+  );
+
+  it("a feed that is not followed is not a success mark either", () => {
+    h.reads = {
+      ...FEED,
+      "sourceSubscriptions.listBySourceConfig": { data: [] },
+    };
+    open("step=synced&service=cfg-1");
+    expect(markOf()).toBe("needsYes");
   });
 
   it("a failed first read stays a success, the row says so and opens the source", () => {
@@ -250,9 +281,51 @@ describe("an incoming webhook", () => {
         .querySelector("[data-first-arrival]")
         ?.getAttribute("data-first-arrival")
     ).toBe("waiting");
-    expect(host.textContent).toContain("Waiting for the first delivery");
-    act(() => button("Done for now")!.click());
+    expect(host.textContent).toContain("Waiting for the first event");
+    // The primary keeps its name while waiting: Done.
+    expect(button("Done for now")).toBeUndefined();
+    act(() => button("Done")!.click());
     expect(h.pushed).toEqual(["/sources/hook-1"]);
+  });
+
+  it("announces the hook's own state, never 'is connected' for one that received nothing", () => {
+    h.reads = { ...hookRow("hook-1", null) };
+    h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
+    mint();
+    act(() => button("I’ve saved it")!.click());
+    expect(announced()).toBe("Waiting for the first event");
+    expect(host.textContent).not.toContain("is connected");
+  });
+
+  it("waiting says how to get the first event, and after 60 s says what to check", () => {
+    vi.useFakeTimers();
+    try {
+      h.reads = { ...hookRow("hook-1", null) };
+      h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
+      mint();
+      act(() => button("I’ve saved it")!.click());
+      const hint = () => host.querySelector("[data-hook-hint]")?.textContent;
+      expect(hint()).toBe(
+        "Send a test event from the service: it shows here as soon as it arrives."
+      );
+      act(() => void vi.advanceTimersByTime(59_000));
+      expect(hint()).toContain("Send a test event");
+      act(() => void vi.advanceTimersByTime(1_000));
+      expect(hint()).toBe(
+        "Still nothing. Check the address and the secret in the service."
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the arrival block keeps one height, so the button does not jump on arrival", () => {
+    h.reads = { ...hookRow("hook-1", null) };
+    h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
+    mint();
+    act(() => button("I’ve saved it")!.click());
+    const block = host.querySelector("[data-first-arrival]")!.parentElement!;
+    expect(block.className).toContain("min-h-14");
   });
 
   it("the first delivery turns the row to 'First event arrived' and closes the check", () => {
@@ -261,12 +334,17 @@ describe("an incoming webhook", () => {
     mint();
     act(() => button("I’ve saved it")!.click());
     expect(host.textContent).toContain("First event arrived");
+    expect(announced()).toBe("First event arrived");
     expect(
       host
         .querySelector("[data-success-mark]")
         ?.getAttribute("data-success-mark")
     ).toBe("success");
-    expect(host.textContent).not.toContain("Waiting for the first delivery");
+    expect(host.textContent).not.toContain("Waiting for the first event");
+    expect(host.querySelector("[data-hook-hint]")).toBeNull();
+    const block = host.querySelector("[data-first-arrival]")!.parentElement!;
+    expect(block.className).toContain("min-h-14");
+    expect(button("Done")).toBeDefined();
   });
 
   it("an arrival of ANOTHER source does not count", () => {
@@ -274,7 +352,7 @@ describe("an incoming webhook", () => {
     h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
     mint();
     act(() => button("I’ve saved it")!.click());
-    expect(host.textContent).toContain("Waiting for the first delivery");
+    expect(host.textContent).toContain("Waiting for the first event");
   });
 
   it("a failed read is an error row, never 'waiting' and never 'arrived'", () => {

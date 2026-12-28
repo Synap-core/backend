@@ -119,7 +119,7 @@ async function backStampEventSession(
  */
 async function subjectOfAnotherSpace(
   id: string,
-  at: { workspaceId: string; ownerId: string }
+  at: { workspaceId: string | null; ownerId: string }
 ): Promise<
   { usable: { id: string; properties: unknown } } | { why: string } | null
 > {
@@ -137,13 +137,15 @@ async function subjectOfAnotherSpace(
     .limit(1);
   if (!entity) return null;
   // Pod-wide, and the run floor did not admit it: another person's own.
-  const reach = entity.workspaceId
-    ? await subjectReachInSpace(db, {
-        entity,
-        workspaceId: at.workspaceId,
-        userId: at.ownerId,
-      })
-    : "elsewhere";
+  // A run in no space is about a record with no space, never one kept in one.
+  const reach =
+    entity.workspaceId && at.workspaceId
+      ? await subjectReachInSpace(db, {
+          entity,
+          workspaceId: at.workspaceId,
+          userId: at.ownerId,
+        })
+      : "elsewhere";
   if (reach === "usable") return { usable: entity };
   return {
     why:
@@ -232,7 +234,7 @@ export async function executePlaybookRun(
     worker?: PlaybookRunWorkerSpec;
   },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string,
   // F2 safety floor: the chain context of the automation run spawning this
   // playbook's agent — forwarded to the spine, which stamps it onto the session.

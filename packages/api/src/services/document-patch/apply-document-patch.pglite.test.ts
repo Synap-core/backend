@@ -683,6 +683,47 @@ describe("applyDocumentPatch — an agent's patch is a proposal", () => {
     expect(one.res.status).toBe("applied");
   });
 
+  it("a script-changing replace_block on an HTML page is FORCED to review, even when it is a few words", async () => {
+    const page = (script: string) =>
+      `<!doctype html><html><body>` +
+      `<section data-block-id="a"><p>${HUNDRED}</p>${script}</section>` +
+      `<section data-block-id="b"><p>${HUNDRED}</p></section></body></html>`;
+    const changed = await agentPatch(
+      page("<script>run(1)</script>"),
+      [
+        {
+          op: "replace_block",
+          blockId: "a",
+          html: `<section data-block-id="a"><p>${HUNDRED}</p><script>run(2)</script></section>`,
+        },
+      ],
+      "html"
+    );
+    expect(changed.res.status).toBe("proposed");
+    expect(h.gate[h.gate.length - 1]).toMatchObject({
+      forcePropose: true,
+      reason: "PAGE_CODE_CHANGE",
+    });
+    // The same block with a text-only change, scripts untouched, applies at once.
+    const text = await agentPatch(
+      page("<script>run(1)</script>"),
+      [
+        {
+          op: "replace_block",
+          blockId: "a",
+          html: `<section data-block-id="a"><p>${words("b", 0, 3)} ${words("a", 3, 100)}</p><script>run(1)</script></section>`,
+        },
+      ],
+      "html"
+    );
+    expect(text.res.status).toBe("applied");
+    // Markdown has no page code: the same words in a markdown body apply at once.
+    const md = await agentPatch(`${HUNDRED} <script>run(1)</script>\n`, [
+      { op: "replace_text", old: "run(1)", new: "run(2)" },
+    ]);
+    expect(md.res.status).toBe("applied");
+  });
+
   it("the floors refuse BEFORE governance: a person's section is never proposed over", async () => {
     const id = await newDocument();
     await expect(

@@ -7332,6 +7332,73 @@
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
                 },
+                "members": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string" },
+                    "parents": {
+                      "type": "object",
+                      "properties": {
+                        "done": { "type": "number" },
+                        "known": { "type": "number" }
+                      },
+                      "required": ["done", "known"]
+                    },
+                    "read": { "type": "number" },
+                    "announced": { "type": ["number", "null"] },
+                    "filling": { "type": "boolean" },
+                    "failed": { "type": "number" },
+                    "error": { "type": "string" },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "errorClass": {
+                          "type": "string",
+                          "enum": [
+                            "auth",
+                            "no_connection",
+                            "transient",
+                            "permission",
+                            "target_missing",
+                            "provider",
+                            "missing_field",
+                            "validation",
+                            "conflict",
+                            "kind_missing",
+                            "not_connected",
+                            "do_not_contact",
+                            "rate_limited",
+                            "provider_setup",
+                            "space_choice",
+                            "unknown"
+                          ]
+                        },
+                        "remedy": {
+                          "type": "string",
+                          "enum": [
+                            "reconnect",
+                            "provider_setup",
+                            "permission",
+                            "choose_space",
+                            "rate_limit",
+                            "temporary",
+                            "our_bug"
+                          ]
+                        },
+                        "retryAt": { "type": "string" }
+                      },
+                      "required": ["errorClass"]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "parents",
+                    "read",
+                    "announced",
+                    "filling",
+                    "failed"
+                  ]
+                },
                 "proposalId": { "type": "string" },
                 "keepSyncing": {
                   "type": "object",

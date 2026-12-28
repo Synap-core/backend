@@ -31,10 +31,10 @@ interface SectionCardProps {
   /** A sentence under the title. Not a tally — pass `count` for how many. */
   hint?: ReactNode;
   /**
-   * How many this section lists. Drawn after the title; 0 and an unmeasured
-   * count draw nothing.
+   * How many this section lists, or words already said ("1,000 of 6,430 so
+   * far"). Drawn after the title; 0 and an unmeasured count draw nothing.
    */
-  count?: number | null;
+  count?: number | string | null;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;

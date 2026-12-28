@@ -9,7 +9,11 @@
  * OMIT when the record carries no members (most records), and draw nothing
  * while the first read is in flight. A read that FAILED says so with its
  * retry, never "nothing in it": an empty answer and a failed read are
- * different facts. A parent whose members all left the list says it is empty.
+ * different facts. A parent whose members all left the list says it is empty;
+ * one whose members are still being read says how many are here so far, and one
+ * never read says they have not arrived, never that it is empty.
+ *
+ * Each row ends with a few of its own kind's fields (the pod chooses them), quiet.
  */
 
 import { useState } from "react";
@@ -21,7 +25,13 @@ import { openT } from "../../open/copy";
 import { ObjectPageLink } from "../beside/beside-door";
 import { kindIcon, kindLabel } from "./kind-icon";
 import { objectPage } from "./content/markdown-model";
-import { MEMBERS_PAGE, memberRows, type MembersAnswer } from "./members-model";
+import {
+  MEMBERS_PAGE,
+  memberFacts,
+  memberRows,
+  membersCount,
+  type MembersAnswer,
+} from "./members-model";
 
 const DOOR =
   "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
@@ -62,6 +72,7 @@ export function MembersSection({ entityId }: { entityId: string }) {
   const answers = reads.map((r) => r.data as MembersAnswer | undefined);
   const rows = memberRows(answers);
   const total = head.total;
+  const count = membersCount(head, t);
   const loadingMore = reads.some((r) => r.isLoading);
   // The kind's word says something only when the rows are not all of one kind.
   const showKind = new Set(rows.map((m) => m.kind)).size > 1;
@@ -74,15 +85,20 @@ export function MembersSection({ entityId }: { entityId: string }) {
       : t("members.title");
 
   return (
-    <SectionCard variant="flat" title={title} count={total}>
+    <SectionCard variant="flat" title={title} count={count}>
       {rows.length === 0 ? (
-        <p className="type-caption text-foreground/65">{t("members.empty")}</p>
+        <p className="type-caption text-foreground/65">
+          {head.filling
+            ? t("members.notYet", { members: title.toLowerCase() })
+            : t("members.empty")}
+        </p>
       ) : (
         <ol className="flex flex-col" data-members>
           {rows.map((m) => {
             const Icon = kindIcon(m.kind);
             const href = objectPage("entity", m.entityId);
             const name = m.title.trim() || t("connected.untitled");
+            const facts = memberFacts(m, head.fieldDefs);
             return (
               <li
                 key={m.key}
@@ -110,6 +126,22 @@ export function MembersSection({ entityId }: { entityId: string }) {
                 {showKind && (
                   <span className="shrink-0 type-meta text-foreground/50">
                     {kindLabel(m.kind)}
+                  </span>
+                )}
+                {facts.length > 0 && (
+                  <span
+                    data-member-facts
+                    className="ml-auto flex min-w-0 max-w-[50%] justify-end gap-3 type-meta text-foreground/60"
+                  >
+                    {facts.map((f) => (
+                      <span
+                        key={f.key}
+                        title={`${f.label}: ${f.value}`}
+                        className="min-w-0 truncate"
+                      >
+                        {f.value}
+                      </span>
+                    ))}
                   </span>
                 )}
               </li>

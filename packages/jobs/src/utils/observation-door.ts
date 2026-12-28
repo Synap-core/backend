@@ -29,7 +29,7 @@ export interface AutomationObservation {
   /** The automation's OWNER: the person the fact is recorded for. */
   ownerId: string;
   /** The automation's own workspace — never a value read from the config. */
-  workspaceId: string;
+  workspaceId: string | null;
   /**
    * The run's trigger came from a source that proved only a shared secret
    * (`triggerIsUnverifiedSource`): the fact is recorded `asserted`, whoever

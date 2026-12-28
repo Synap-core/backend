@@ -44,9 +44,9 @@
  * found at a fan-out door must also be catalogued `reach: "fan-out"`.
  *
  * MATCHER REACH. A fan-out type whose every door emits it with no
- * `workspaceId` never reaches the automation matcher
- * (`automation-trigger-match-reactor.ts`: a workspace-scoped event, a
- * pod-wide `external_message`, a pod-wide role attach), so its entry must say
+ * `workspaceId` starts no space's own automation, only all-spaces ones
+ * (the matcher's `noSpaceEventReachesEverySpace`: except a pod-wide
+ * `external_message` or role attach), so its entry must say
  * `reachesMatcher: false` and no picker offers it (`getEventCatalog`); the
  * reverse holds too. The same condition 2 of
  * `api/src/__tripwires__/trigger-subject-has-producer.test.ts`.
@@ -111,10 +111,9 @@ const FAN_OUT_DOORS = new Set([
 ]);
 
 /**
- * The types the automation matcher takes WITHOUT a workspace
- * (`automation-trigger-match-reactor.ts`: a workspace-scoped event,
- * a pod-wide `external_message`, a pod-wide role attach). Every other fan-out
- * type reaches the matcher only when a door emits it with a `workspaceId`.
+ * The types that start a space's own automation WITHOUT a workspace (the
+ * matcher's `noSpaceEventReachesEverySpace`). Every other fan-out type does
+ * only when a door emits it with a `workspaceId`.
  */
 const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
   type.startsWith("external_message.") ||
@@ -865,9 +864,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     ).toEqual([]);
   });
 
-  // MATCHER REACH. `automation-trigger-match` takes a workspace-scoped event, a
-  // pod-wide external message and a pod-wide role attach, nothing else: a
-  // fan-out type every door emits with no workspace never fires a trigger, so
+  // MATCHER REACH. A space's own automation starts on a workspace-scoped event,
+  // a pod-wide external message and a pod-wide role attach, nothing else: a
+  // fan-out type every door emits with no workspace never fires one, so
   // its entry says `reachesMatcher: false` and no picker offers it. A type with
   // ONE workspace-passing site reaches the matcher from that site (kept).
   // An act outside the pod (`*.send.completed`) never fires one either, with a

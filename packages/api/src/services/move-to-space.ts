@@ -511,6 +511,13 @@ async function planAutomationLandings(
       }
     }
 
+    // A space's automation saves in its space: the choice does not travel.
+    if (config.saveWorkspaceId !== undefined) {
+      const { saveWorkspaceId: _gone, ...kept } =
+        landing.triggerConfig ?? config;
+      landing.triggerConfig = kept;
+    }
+
     for (const scoped of await scopeLivingElsewhere(
       {
         triggerType: row.triggerType,

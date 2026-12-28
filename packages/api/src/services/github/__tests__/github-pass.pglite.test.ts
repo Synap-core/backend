@@ -217,6 +217,7 @@ beforeAll(async () => {
   client = new PGlite();
   for (const t of allSchemaTables()) {
     if (t === (schema.sessionRunners as unknown)) continue;
+    if (t === (schema.writeReceipts as unknown)) continue;
     await client.exec(pgliteTableDdl(t));
   }
   for (const f of [
@@ -231,6 +232,10 @@ beforeAll(async () => {
     "0557_session_runners_reason_code.sql",
     // The open-block index the pass and grant doors upsert on.
     "0572_session_blocks.sql",
+    // The write wrapper's store, with its unique indexes: without them its
+    // claim fails, every write runs unguarded, and no replay can be seen.
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
   ])
     await client.exec(migration(f));
   await client.exec(

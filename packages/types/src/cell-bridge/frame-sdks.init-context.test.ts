@@ -69,6 +69,7 @@ describe("the frame SDK's init context", () => {
       "proposed",
       "placement",
       "hostInset",
+      "besideKinds",
     ]) {
       expect(context).not.toHaveProperty(key);
     }
@@ -82,6 +83,14 @@ describe("the frame SDK's init context", () => {
     });
     expect(context.placement).toBe("side");
     expect(context.hostInset).toEqual({ start: 0, end: 72 });
+  });
+
+  it("carries the kinds the host opens beside the page (contract 64)", async () => {
+    const context = await frameWith({
+      workspaceId: "w1",
+      besideKinds: ["entity", "document"],
+    });
+    expect(context.besideKinds).toEqual(["entity", "document"]);
   });
 
   it("carries the proposed state a host sends to a cell that declared it (contract v9)", async () => {

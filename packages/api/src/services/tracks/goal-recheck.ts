@@ -121,6 +121,13 @@ export async function recheckGoal(
     trackId,
   });
   const out = await recheckGrades(grades);
+  // A run that closed ungraded has no grade to measure again: its first count
+  // is made here too, or an approval that met it would show nothing for an
+  // hour. Lazy: `goal-first-count.ts` imports this module (`stillAsked`).
+  const { countUngradedChecks } = await import("./goal-first-count.js");
+  out.failed += (
+    await countUngradedChecks(GOAL_RECHECK_PER_TICK, trackId)
+  ).failed;
   await markAndTell(trackId);
   return out;
 }

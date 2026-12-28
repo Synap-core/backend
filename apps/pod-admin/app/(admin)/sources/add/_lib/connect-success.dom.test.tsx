@@ -273,6 +273,16 @@ describe("the other states", () => {
     expect(host.querySelector("[data-success-mark=success]")).toBeNull();
   });
 
+  it("a failed read: Try again is the one filled button and retries the read", () => {
+    h.view = { kind: "failed" };
+    open("gmail");
+    const primary = host.querySelectorAll<HTMLElement>("button[data-primary]");
+    expect(primary).toHaveLength(1);
+    expect(text(primary[0]!)).toBe("Try again");
+    act(() => primary[0]!.click());
+    expect(h.refetched).toContain("connect");
+  });
+
   it("no such account: failed, with Try again back to the connect step", () => {
     h.view = { kind: "not_connected" };
     open("gmail", { add: true });
@@ -452,7 +462,8 @@ describe("setup offers", () => {
           offers: [
             { kind: "automation", id: ID1 },
             { kind: "automation", id: ID2, writes: "auto" },
-            { kind: "package", slug: "pkg-a", writes: "ask_first" },
+            // A catalog install stamps no mode: no writes, no claim.
+            { kind: "package", slug: "pkg-a" },
           ],
         },
       },
@@ -476,12 +487,15 @@ describe("setup offers", () => {
     h.mutations[APPLY] = { results: [{ status: "applied" }] };
     open("gmail");
     const row = host.querySelector("[data-offer]")!;
-    expect(row.querySelector("[data-asks-first]")).not.toBeNull();
-    expect(row.querySelector("button[data-asks-first]")).toBeNull();
+    // No mode mark at all: an install is not stamped, so none is claimed.
+    expect(row.querySelector("[data-asks-first]")).toBeNull();
+    expect(row.querySelector("[data-runs-by-itself]")).toBeNull();
+    expect(text(row)).toContain("From the catalog");
+    expect(text(row)).not.toContain("Package");
     await act(async () => button("Turn on 1")!.click());
     expect(h.applied[0]!.input).toEqual({
       provider: "gmail",
-      offers: [{ kind: "package", slug: "cat-auto", writes: "ask_first" }],
+      offers: [{ kind: "package", slug: "cat-auto" }],
     });
   });
 
@@ -541,7 +555,7 @@ describe("setup offers", () => {
     await act(async () => marks[2]!.querySelector("button")!.click());
     expect(h.applied[1]!.input).toEqual({
       provider: "gmail",
-      offers: [{ kind: "package", slug: "pkg-a", writes: "ask_first" }],
+      offers: [{ kind: "package", slug: "pkg-a" }],
     });
     expect(
       [...host.querySelectorAll("[data-offer-result]")].map((m) =>
@@ -645,5 +659,217 @@ describe("setup offers", () => {
     open("gmail");
     expect(host.querySelector("[data-setup-offers]")).toBeNull();
     expect(host.textContent).not.toContain("couldn’t be read");
+  });
+});
+
+// ─── The review round ───────────────────────────────────────────────
+
+const pkg = (slug: string) =>
+  offer({
+    kind: "package",
+    id: undefined,
+    slug,
+    name: `Package ${slug}`,
+    readOnly: false,
+    level: "installable",
+  });
+const dataPrimary = () => [
+  ...host.querySelectorAll<HTMLButtonElement>("button[data-primary]"),
+];
+
+describe("the primary does not change its mind", () => {
+  it("while the offers read is out it is disabled and says it is checking, never Done", () => {
+    h.reads[OFFERS] = { isLoading: true };
+    open("gmail");
+    const [primary, ...more] = dataPrimary();
+    expect(more).toHaveLength(0);
+    expect(text(primary!)).toBe("Checking what it can switch on…");
+    expect(primary!.disabled).toBe(true);
+    expect(button("Done")).toBeUndefined();
+    // A quiet placeholder holds the room of the section.
+    expect(host.querySelector("[data-setup-offers-loading]")).not.toBeNull();
+  });
+
+  it("the same while the verbs read is out", () => {
+    h.reads["capabilities.registry.sections"] = { isLoading: true };
+    h.reads[OFFERS] = read(level([]), level([]));
+    open("gmail");
+    expect(text(dataPrimary()[0]!)).toBe("Checking what it can switch on…");
+    expect(host.querySelector("[data-switched-on-loading]")).not.toBeNull();
+  });
+
+  it("once both reads settle it is Done, or Turn on N", () => {
+    h.reads[OFFERS] = read(level([offer({})]), level([]));
+    open("gmail");
+    expect(text(dataPrimary()[0]!)).toBe("Turn on 1");
+    expect(dataPrimary()[0]!.disabled).toBe(false);
+  });
+});
+
+describe("Try again respects the switches", () => {
+  it("a row switched off after the request failed is not turned on by the retry", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two" })]),
+      level([])
+    );
+    h.mutations[APPLY] = new Error("network");
+    open("gmail");
+    await act(async () => button("Turn on 2")!.click());
+    await settle();
+    expect(host.textContent).toContain("Switching on didn’t go through");
+    // Switch the second one off, then retry.
+    act(() => host.querySelectorAll<HTMLInputElement>("input")[1]!.click());
+    h.mutations[APPLY] = { results: [{ status: "applied" }] };
+    await act(async () => button("Try again")!.click());
+    expect(h.applied).toHaveLength(2);
+    expect(h.applied[1]!.input).toEqual({
+      provider: "gmail",
+      offers: [{ kind: "automation", id: ID1 }],
+    });
+  });
+
+  it("Turn on does not expand the list as a side effect", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({ id: ID1 }), offer({ id: ID2 })]),
+      level([pkg("p1"), pkg("p2")])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied" },
+        { status: "applied" },
+        { status: "applied" },
+        { status: "applied" },
+      ],
+    };
+    open("gmail");
+    await act(async () => button("Turn on 4")!.click());
+    expect(host.querySelectorAll("[data-offer]")).toHaveLength(3);
+    expect(button("Show all 4")).toBeDefined();
+  });
+});
+
+describe("what the offers say about themselves", () => {
+  it("one quiet sentence above the list, only while a row can be changed", () => {
+    h.reads[OFFERS] = read(level([offer({ readOnly: false })]), level([]));
+    open("gmail");
+    expect(host.querySelector("[data-offers-hint]")?.textContent).toBe(
+      "Anything that changes something asks you first. You can change it per item."
+    );
+  });
+
+  it("no sentence when nothing can be changed (read-only and catalog rows)", () => {
+    h.reads[OFFERS] = read(level([offer({})]), level([pkg("p1")]));
+    open("gmail");
+    expect(host.querySelector("[data-offers-hint]")).toBeNull();
+  });
+
+  it("a catalog install that comes back without a mode never says the mode could not be set", async () => {
+    h.reads[OFFERS] = read(level([]), level([pkg("p1")]));
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied", writes: "ask_first", writesApplied: false },
+      ],
+    };
+    open("gmail");
+    await act(async () => button("Turn on 1")!.click());
+    expect(host.querySelector("[data-offer-result=applied]")).not.toBeNull();
+    expect(host.querySelector("[data-offer-mode-not-set]")).toBeNull();
+  });
+
+  it("the mode chip is a toggle named from what it shows, 24px tall, with an affordance", () => {
+    h.reads[OFFERS] = read(level([offer({ readOnly: false })]), level([]));
+    open("gmail");
+    const chip = () =>
+      host.querySelector<HTMLElement>(
+        "button[data-asks-first], button[data-runs-by-itself]"
+      )!;
+    expect(chip().getAttribute("aria-label")).toBe(
+      "Asks you first, Offer one: change"
+    );
+    expect(chip().getAttribute("aria-pressed")).toBe("false");
+    expect(chip().className).toContain("min-h-6");
+    expect(chip().querySelectorAll("svg").length).toBe(2);
+    act(() => chip().click());
+    expect(chip().getAttribute("aria-label")).toBe(
+      "Runs by itself, Offer one: change"
+    );
+    expect(chip().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("a read-only offer's chip is plain text, not a control", () => {
+    h.reads[OFFERS] = read(level([offer({})]), level([]));
+    open("gmail");
+    expect(host.querySelector("[data-runs-by-itself]")!.tagName).toBe("SPAN");
+  });
+});
+
+describe("results are doors, announced, and a partial failure is said", () => {
+  it("Waiting for your yes opens the proposal; a switched-on automation opens its page", async () => {
+    h.reads[OFFERS] = read(
+      level([
+        offer({}),
+        offer({ id: ID2, name: "Offer two", readOnly: false }),
+      ]),
+      level([])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied" },
+        { status: "proposed", proposalId: "p-9" },
+      ],
+    };
+    open("gmail");
+    await act(async () => button("Turn on 2")!.click());
+    const [applied, proposed] = [
+      ...host.querySelectorAll("[data-offer-result]"),
+    ];
+    act(() => proposed!.querySelector("button")!.click());
+    expect(h.pushed).toEqual(["/proposal/p-9"]);
+    act(() => applied!.querySelector("button")!.click());
+    expect(h.pushed.at(-1)).toBe(`/automations/${ID1}`);
+  });
+
+  it("one polite region announces the batch outcome", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({}), offer({ id: ID2, name: "Offer two" })]),
+      level([pkg("p1")])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied" },
+        { status: "proposed", proposalId: "p-9" },
+        { status: "failed", reason: "No." },
+      ],
+    };
+    open("gmail");
+    const region = () => host.querySelector("[data-offers-announcement]")!;
+    expect(text(region())).toBe("");
+    await act(async () => button("Turn on 3")!.click());
+    expect(region().getAttribute("role")).toBe("status");
+    expect(text(region())).toBe(
+      "1 switched on. 1 waiting for your yes. 1 didn’t switch on"
+    );
+  });
+
+  it("when a row failed, a quiet line says how many, and the failed row stays drawn past the cap", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({ id: ID1 }), offer({ id: ID2 })]),
+      level([pkg("p1"), pkg("p2")])
+    );
+    h.mutations[APPLY] = {
+      results: [
+        { status: "applied" },
+        { status: "applied" },
+        { status: "applied" },
+        { status: "failed", reason: "Unreachable." },
+      ],
+    };
+    open("gmail");
+    expect(host.querySelector("[data-offers-failed]")).toBeNull();
+    await act(async () => button("Turn on 4")!.click());
+    expect(host.querySelector("[data-offers-failed]")?.textContent).toBe(
+      "1 didn’t switch on: retry it above."
+    );
+    expect(host.querySelector("[data-offer='package:p2']")).not.toBeNull();
   });
 });

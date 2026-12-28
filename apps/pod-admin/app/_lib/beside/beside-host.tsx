@@ -48,9 +48,10 @@ export interface BesideDoor {
   /**
    * Open `kind`/`id` beside the page. False when it does not open beside
    * (switched off, a window under 640 px, a kind that opens as a page): the
-   * caller then opens the page.
+   * caller then opens the page. A document or a view opens beside only when
+   * the person `asked` for that (`PAGE_FIRST_KINDS`).
    */
-  open: (kind: string, id: string) => boolean;
+  open: (kind: string, id: string, asked?: boolean) => boolean;
   /** Close the panel; focus goes back to what opened it. */
   close: () => void;
   /**

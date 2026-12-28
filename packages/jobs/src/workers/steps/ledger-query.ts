@@ -161,7 +161,7 @@ export async function executeRunsQueryStep(
     includeSteps?: boolean;
   },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId?: string
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
@@ -294,7 +294,7 @@ export async function executeProposalsQueryStep(
     limit?: number;
   },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId?: string
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);

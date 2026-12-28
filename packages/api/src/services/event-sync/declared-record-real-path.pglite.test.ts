@@ -456,6 +456,35 @@ describe("a declared record's later source change lands, on the real writers", (
     });
   });
 
+  it("a record the owner may no longer write is left as it is by the refresh", async () => {
+    h.items = [track()];
+    await steadyRun();
+    const made = await record();
+    // It moved to a space of someone else, where the owner only reads.
+    await q(
+      `update entities set user_id = $2, workspace_id = $3 where id = $1`,
+      [made.id, randomUUID(), randomUUID()]
+    );
+    const before = recordKindLookup.canWrite;
+    recordKindLookup.canWrite = async (_user, space) => space === WS;
+    try {
+      await new Promise((r) => setTimeout(r, 15));
+      h.items = [track({ name: "Renamed upstream", plays: 99 })];
+      await steadyRun();
+      expect(await record()).toMatchObject({
+        id: made.id,
+        title: "Song A",
+        properties: { plays: 10 },
+      });
+      // Allowed again, the same change lands.
+      recordKindLookup.canWrite = async () => true;
+      await steadyRun();
+      expect(await record()).toMatchObject({ title: "Renamed upstream" });
+    } finally {
+      recordKindLookup.canWrite = before;
+    }
+  });
+
   it("b) a first run is proposed and approved through the real executor; the source changes; the next run updates", async () => {
     h.items = [track()];
     await firstRunApproved();
