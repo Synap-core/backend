@@ -603,7 +603,7 @@ describe("a goal's Home that links to its own goal goes to Progress, never to it
   it("another goal opens as before; nothing runs while the reader did not act", () => {
     const { e, toProgress, beside } = own();
     handleFrameOpen({ source: FRAME, data: open(OTHER_GOAL) }, FRAME, e);
-    expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL);
+    expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL, false);
     handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, {
       ...e,
       activated: () => false,
