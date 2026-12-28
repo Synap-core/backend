@@ -72,8 +72,17 @@ function relationOf(r: ReactionDeclaration): RelationVia | null {
   return r.via.link === "relation" ? r.via : null;
 }
 
-/** The parents the moved thing is a part of, through the declared pair. */
-async function parentsOf(childId: string, via: RelationVia) {
+/**
+ * The parents the moved thing is a part of, through the declared pair, and
+ * only in the space the rule belongs to (`reactionRuleScope`: its relation's
+ * space, else the pod). A rule declared in one space never moves a record of
+ * another: the relation is matched by its slug, which any space may reuse.
+ */
+async function parentsOf(
+  childId: string,
+  via: RelationVia,
+  ruleWorkspaceId: string | null
+) {
   const childCol =
     via.parent === "target"
       ? relations.sourceEntityId
@@ -98,7 +107,8 @@ async function parentsOf(childId: string, via: RelationVia) {
         eq(relations.type, via.relation),
         eq(childCol, childId),
         eq(entities.profileId, parentProfile),
-        isNull(entities.deletedAt)
+        isNull(entities.deletedAt),
+        ruleWorkspaceId ? eq(entities.workspaceId, ruleWorkspaceId) : undefined
       )
     );
 }
@@ -180,7 +190,11 @@ export const rollUpReactionEffect: ReactionEffect = {
     const via = relationOf(reaction);
     if (t.subjectType !== "entity" || !via) return [];
     const declaredTo = reaction.do.to;
-    const parents = await parentsOf(t.subjectId, via);
+    const parents = await parentsOf(
+      t.subjectId,
+      via,
+      reaction.declaredOn?.workspaceId ?? null
+    );
     if (parents.length === 0) return [];
     // The roll-up decides on EVERY part (server code: no reader floor).
     const parts = await readPartsRollups({
