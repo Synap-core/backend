@@ -70,12 +70,14 @@ export function formatRelative(
 }
 
 export function formatTimestamp(
-  date: Date | string | null | undefined
+  date: Date | string | null | undefined,
+  /** A BCP 47 tag; none reads the browser's own. */
+  locale?: string
 ): string {
   if (!date) return "—";
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",

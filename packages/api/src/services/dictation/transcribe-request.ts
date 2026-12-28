@@ -206,7 +206,8 @@ export async function answerTranscription(c: Context, userId: string) {
     outcome = await transcribeSpeech(
       { userId },
       { content, mimeType, ...(language ? { language } : {}) },
-      { signal: c.req.raw.signal, ...(lane ? { lane } : {}) }
+      // The person's own share of the line (`SPEECH_CALLER_DEPTH`).
+      { signal: c.req.raw.signal, caller: userId, ...(lane ? { lane } : {}) }
     );
   } catch (err) {
     return unreachable(c, err);

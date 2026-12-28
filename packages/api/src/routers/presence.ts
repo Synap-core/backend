@@ -92,6 +92,7 @@ import {
   activeTotpFactor,
   beginTotpEnrolment,
   confirmTotpEnrolment,
+  FIRST_APP_NEEDS_SIGN_IN,
 } from "../services/presence/totp.js";
 import {
   cancelPresenceRecovery,
@@ -136,6 +137,7 @@ import {
   passkeyRpId,
   passkeyRpIds,
   presencePodOrigin,
+  hasProofFactor,
   PresenceError,
 } from "../services/presence/proof.js";
 
@@ -165,9 +167,16 @@ function credentialTimeOf(ctx: { session?: unknown }): Date | null {
  * `PRESENCE_ENROLL_FRESH_SECONDS`: what adding a first factor, or finishing a
  * recovery, rests on. A Synap Cloud sign-in alone is not one.
  */
-function assertFreshSignIn(ctx: { session?: unknown }, message: string): void {
+function isFreshSignIn(ctx: { session?: unknown }): boolean {
   const at = credentialTimeOf(ctx);
-  if (!at || Date.now() - at.getTime() > PRESENCE_ENROLL_FRESH_SECONDS * 1000) {
+  return (
+    at !== null &&
+    Date.now() - at.getTime() <= PRESENCE_ENROLL_FRESH_SECONDS * 1000
+  );
+}
+
+function assertFreshSignIn(ctx: { session?: unknown }, message: string): void {
+  if (!isFreshSignIn(ctx)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message,
@@ -652,7 +661,7 @@ export const presenceRouter = router({
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Sign in again on this device, then turn on Face ID approval within 10 minutes.",
+            "Sign in again on this pod with a passkey, your password or an email code, then turn on Face ID approval within 10 minutes. A Synap Cloud sign-in does not count. With none of these yet, add a passkey first.",
           cause: { reasonCode: "STEP_UP_REQUIRED" },
         });
       }
@@ -785,17 +794,19 @@ export const presenceRouter = router({
 
     /**
      * Step 1 of adding a 2FA app: a new secret, shown ONCE (as a QR code and
-     * as text). Needs a fresh sign-in at the pod.
+     * as text). A person who already holds a factor starts freely and proves
+     * it with that factor in step 2; a first factor needs a fresh sign-in at
+     * the pod. (Asking everyone for one shut out whoever signs in with Synap
+     * Cloud: that sign-in never counts as fresh, however recent.)
      */
     begin: protectedProcedure
       .input(z.object({ label: z.string().trim().min(1).max(LABEL_MAX) }))
       .mutation(async ({ ctx, input }) => {
         assertSignedInPerson(ctx, SIGNED_IN);
         assertBrowserSession(ctx);
-        assertFreshSignIn(
-          ctx,
-          "Sign in again, then add your authenticator app within 10 minutes."
-        );
+        if (!(await hasProofFactor(ctx.userId))) {
+          assertFreshSignIn(ctx, FIRST_APP_NEEDS_SIGN_IN);
+        }
         const person = await db.query.users.findFirst({
           where: eq(users.id, ctx.userId),
           columns: { email: true },
@@ -823,10 +834,6 @@ export const presenceRouter = router({
       .mutation(async ({ ctx, input }) => {
         assertSignedInPerson(ctx, SIGNED_IN);
         assertBrowserSession(ctx);
-        assertFreshSignIn(
-          ctx,
-          "Sign in again, then add your authenticator app within 10 minutes."
-        );
         let added: { id: string; label: string };
         try {
           added = await confirmTotpEnrolment({
@@ -834,6 +841,7 @@ export const presenceRouter = router({
             id: input.id,
             code: input.code,
             proof: input.presence ?? null,
+            freshSignIn: isFreshSignIn(ctx),
           });
         } catch (err) {
           asTrpc(err);
@@ -1046,7 +1054,7 @@ export const presenceRouter = router({
       assertBrowserSession(ctx);
       assertFreshSignIn(
         ctx,
-        "Sign in again with your password or an email code, then finish within 10 minutes."
+        "Sign in again on this pod with your password or an email code, then finish within 10 minutes. A Synap Cloud sign-in does not count."
       );
       const current = (ctx as { session?: { id?: unknown } | null }).session
         ?.id;

@@ -49,9 +49,21 @@ export const SPEECH_QUEUE_DEPTH: Record<SpeechLane, number> = {
   pack: 32,
 };
 
+/**
+ * How many jobs ONE caller may have waiting per lane, when the caller names
+ * itself (`run`'s `caller`: the transcribe door passes the person). The deep
+ * lane is shared with the pod's own stored media, so one person sending clips
+ * fills only a few of its places; their next clip is turned away as busy.
+ */
+export const SPEECH_CALLER_DEPTH: Record<SpeechLane, number> = {
+  instant: 4,
+  pack: 4,
+};
+
 export type LaneResult<T> = { ran: true; value: T } | { ran: false };
 
 interface Waiter {
+  caller?: string;
   start: () => void;
   expire: () => void;
 }
@@ -59,12 +71,15 @@ interface Waiter {
 export interface SpeechQueueLimits {
   waitMs: Record<SpeechLane, number>;
   depth: Record<SpeechLane, number>;
+  /** Per caller that names itself; absent = no per-caller bound. */
+  callerDepth?: Record<SpeechLane, number>;
 }
 
 export function createSpeechQueue(
   limits: SpeechQueueLimits = {
     waitMs: SPEECH_WAIT_MS,
     depth: SPEECH_QUEUE_DEPTH,
+    callerDepth: SPEECH_CALLER_DEPTH,
   }
 ) {
   const waiting: Record<SpeechLane, Waiter[]> = { instant: [], pack: [] };
@@ -82,21 +97,30 @@ export function createSpeechQueue(
 
   /**
    * Run `job` when the engine's slot is free. `ran: false` = turned away
-   * (lane full, or waited past its bound). A thrown job releases the slot and
-   * rethrows. A cancelled wait rejects with the signal's reason.
+   * (lane full, the caller's own share of it full, or waited past its bound).
+   * A thrown job releases the slot and rethrows. A cancelled wait rejects
+   * with the signal's reason.
    */
   async function run<T>(
     lane: SpeechLane,
     job: () => Promise<T>,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; caller?: string } = {}
   ): Promise<LaneResult<T>> {
-    const { signal } = options;
+    const { signal, caller } = options;
     signal?.throwIfAborted();
 
     if (running) {
       if (waiting[lane].length >= limits.depth[lane]) return { ran: false };
+      const callerDepth = limits.callerDepth?.[lane];
+      if (
+        caller !== undefined &&
+        callerDepth !== undefined &&
+        waiting[lane].filter((w) => w.caller === caller).length >= callerDepth
+      )
+        return { ran: false };
       const turn = await new Promise<"go" | "expired">((resolve, reject) => {
         const waiter: Waiter = {
+          caller,
           start: () => {
             cleanup();
             resolve("go");

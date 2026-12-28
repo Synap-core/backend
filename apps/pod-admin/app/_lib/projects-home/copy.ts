@@ -30,8 +30,8 @@ export const en = {
   "projects.noGoal": "No goal yet",
   "projects.goalsClosed": "{closed} of {total} goals closed",
   "projects.pillars":
-    "{n, plural, one {{moving} of # pillar moving} other {{moving} of # pillars moving}}",
-  "projects.pillarsFailed": "Couldn’t read its pillars.",
+    "{n, plural, one {{moving} of # space moving} other {{moving} of # spaces moving}}",
+  "projects.pillarsFailed": "Couldn’t read its spaces.",
   "needs.title": "Needs you",
   "needs.showAll": "Show all in Requests",
   "needs.none": "Nothing needs you.",
@@ -81,8 +81,8 @@ export const fr: Catalog<typeof en> = {
   "projects.noGoal": "Pas encore d’objectif",
   "projects.goalsClosed": "{closed} objectifs clos sur {total}",
   "projects.pillars":
-    "{n, plural, one {{moving} pilier sur # avance} other {{moving} sur # piliers avancent}}",
-  "projects.pillarsFailed": "Impossible de lire ses piliers.",
+    "{n, plural, one {{moving} espace sur # avance} other {{moving} sur # espaces avancent}}",
+  "projects.pillarsFailed": "Impossible de lire ses espaces.",
   "needs.title": "Vous attend",
   "needs.showAll": "Tout afficher dans Demandes",
   "needs.none": "Rien ne vous attend.",

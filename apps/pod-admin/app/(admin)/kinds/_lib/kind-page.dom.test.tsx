@@ -112,7 +112,7 @@ function open({ records = 0, name = "Setlist" } = {}) {
       },
       effectiveProperties: [{ slug: "venue", valueType: "string" }],
     },
-    "entities.adminListProfiles": [{ profileSlug: "setlist", count: records }],
+    "entities.countByProfileAll": { counts: { setlist: records } },
     "profiles.adminKindsOverview": [
       {
         profileId: "p1",

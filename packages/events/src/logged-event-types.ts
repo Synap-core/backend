@@ -1244,14 +1244,14 @@ export const LoggedEventTypes = {
     webhookOptIn: true,
     waitable: false,
   },
-  GITHUB_PASS_MINTED: {
-    type: "github.pass_minted",
-    label: "GitHub pass handed to a run",
+  CODE_PASS_MINTED: {
+    type: "code.pass_minted",
+    label: "Code pass handed to a run",
     domain: "Focus sessions",
     description:
-      "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+      "A live run of a session got a code host token narrowed to the repositories its person allowed (never the token itself).",
     subject: { type: "focus_session", id: "the session" },
-    payload: P.GithubPassMintedPayload,
+    payload: P.CodePassMintedPayload,
     source: "pod",
     class: "fact",
     reach: "log",

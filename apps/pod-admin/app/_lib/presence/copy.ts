@@ -13,15 +13,18 @@ import {
 import { presenceWordsEn, presenceWordsFr } from "@synap-core/types/presence";
 
 export const en = {
-  // The shared presence words ("I lost my passkey", "Use a code instead"):
+  // The shared presence words (the reset, "Use an app code or a recovery code"):
   // one wording on every surface.
   ...presenceWordsEn,
   title: "Confirm it’s you",
   "title.progress": "Confirm it’s you ({index} of {total})",
   action: "To approve “{action}”, confirm with your passkey.",
+  "action.code": "To approve “{action}”, type a code.",
   "action.unnamed": "To approve this request, confirm with your passkey.",
   approvalSet: "{n, plural, one {# request} other {# requests}}",
+  "action.unnamed.code": "To approve this request, type a code.",
   act: "Confirm “{doing}” with your passkey.",
+  "act.code": "Confirm “{doing}” with a code.",
   whyToggle: "Why?",
   why: "Some approvals need you in person, not only a signed-in browser: an app or an AI using your session can’t approve them for you. Your browser will ask for Touch ID, Windows Hello or your security key.",
   "why.act":
@@ -89,7 +92,7 @@ export const en = {
   "doing.recoveryCodes": "Create new recovery codes",
   "doing.totpAdd": "Add an authenticator app",
   confirmCode: "Confirm with this code",
-  "code.label": "Code",
+  "code.label": "App code or recovery code",
   "code.help":
     "The 6 digits your authenticator app shows, or one of your recovery codes. A recovery code works once.",
   "again.code":
@@ -106,8 +109,11 @@ const fr: Catalog<typeof en> = {
   title: "Confirmez que c’est vous",
   "title.progress": "Confirmez que c’est vous ({index} sur {total})",
   action: "Pour approuver « {action} », confirmez avec votre clé d’accès.",
+  "action.code": "Pour approuver « {action} », saisissez un code.",
   "action.unnamed":
     "Pour approuver cette demande, confirmez avec votre clé d’accès.",
+  "action.unnamed.code": "Pour approuver cette demande, saisissez un code.",
+  "act.code": "Confirmez « {doing} » avec un code.",
   approvalSet: "{n, plural, one {# demande} other {# demandes}}",
   act: "Confirmez « {doing} » avec votre clé d’accès.",
   whyToggle: "Pourquoi ?",
@@ -175,7 +181,7 @@ const fr: Catalog<typeof en> = {
   "doing.recoveryCodes": "Créer de nouveaux codes de récupération",
   "doing.totpAdd": "Ajouter une app d’authentification",
   confirmCode: "Confirmer avec ce code",
-  "code.label": "Code",
+  "code.label": "Code d’app ou de récupération",
   "code.help":
     "Les 6 chiffres affichés par votre app d’authentification, ou l’un de vos codes de récupération. Un code de récupération ne sert qu’une fois.",
   "again.code":

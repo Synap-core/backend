@@ -50,6 +50,7 @@ export function NewRecordSheet({
     onSuccess: (out) => {
       void utils.entities.adminList.invalidate();
       void utils.entities.adminListProfiles.invalidate();
+      void utils.entities.countByProfileAll.invalidate();
       void utils.lifecycle.board.invalidate();
       onClose();
       const id = (out as { entity?: { id?: string } | null }).entity?.id;

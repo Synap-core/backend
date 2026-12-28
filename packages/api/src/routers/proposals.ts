@@ -5411,12 +5411,15 @@ async function repairProposalSetup(args: {
   if (setupRepairCreatesSecret(setup)) assertFreshAuthentication(ctx);
 
   const { secretsVaultRouter } = await import("./secrets-vault.js");
-  const vault = secretsVaultRouter.createCaller(ctx);
+  // Mounted under its key in the app router (`root.ts`), so the call runs at
+  // its full path, `secretsVault.create`, as it does from the app: the audit
+  // line reads that path (`redactPayloadForLog`).
+  const vault = router({ secretsVault: secretsVaultRouter }).createCaller(ctx);
   const { fields, secretsCreated } = await buildSetupRepair({
     source: proposal,
     userId,
     entries: setup,
-    createSecret: (input) => vault.create(input),
+    createSecret: (input) => vault.secretsVault.create(input),
   });
   await mergeProposalRevision({
     proposalId: proposal.id,
