@@ -789,9 +789,9 @@ function applyPackageUpdateOpen(
 }
 
 app.get("/open/:type/:id", (c) => {
-  // `project` / `workspace` are lens targets (not rows the app "opens" as a
-  // surface) — the browser deep-link handler switches the active lens and lands
-  // on that lens's home dashboard. Backs clickable statusline links (synap-cli).
+  // `project` / `workspace` are lens targets: a signed-in human lands on that
+  // lens's Home in pod-admin. Backs the statusline links (synap-cli) and a
+  // space picked in an app's command bar (`@synap-core/react`, `podUrl`).
   const type = c.req.param("type").trim().toLowerCase();
   const id = normalizeOpenId(c.req.param("id"));
   if (type === "update") return applyPackageUpdateOpen(c, type, id);
