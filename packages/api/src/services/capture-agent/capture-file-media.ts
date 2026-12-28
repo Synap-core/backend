@@ -2,7 +2,7 @@
  * A captured file's media type, decided by its BYTES (finding be596c79).
  *
  * A caller names a file's type from its extension (the CLI's `mimeFor`). A
- * photo saved as `winesafeTech.png` that is really an AVIF image was sent to
+ * photo saved as `trailmateTech.png` that is really an AVIF image was sent to
  * the image model as `image/png`; every provider refused it with a 400
  * ("Image format image/png not supported"), and the person was told the AI
  * was unreachable. The bytes decide here, wherever a capture sends a file to

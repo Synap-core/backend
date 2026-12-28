@@ -155,7 +155,7 @@ describe("deepStructureImportItems: the pick needs evidence from the note", () =
       {
         validSlugs: new Set(["task", "note"]),
         runWorkspaceId: WS,
-        availableProjects: [{ id: PROJECT, name: "Hashguard" }],
+        availableProjects: [{ id: PROJECT, name: "Lantern" }],
       },
       { logger: { warn: () => {} } }
     );
@@ -174,17 +174,17 @@ describe("deepStructureImportItems: the pick needs evidence from the note", () =
   });
 
   it("is not satisfied by the name inside another word", async () => {
-    const ids = await projectIdsFor({ ...stack, body: "Hashguardian notes" });
+    const ids = await projectIdsFor({ ...stack, body: "Lanternfish notes" });
     expect(ids).toEqual([undefined, undefined]);
   });
 
   it.each<[string, Partial<ImportItem>]>([
-    ["sits in the project's folder", { path: ["Projects", "Hashguard"] }],
-    ["sits in its numbered folder", { path: ["3. Hashguard"] }],
-    ["is titled by its name", { title: "hashguard" }],
-    ["names it in its text", { body: "Stack of HashGuard." }],
-    ["wikilinks its note", { links: [{ targetName: "Hashguard" }] }],
-    ["names it in frontmatter", { metadata: { project: ["[[Hashguard]]"] } }],
+    ["sits in the project's folder", { path: ["Projects", "Lantern"] }],
+    ["sits in its numbered folder", { path: ["3. Lantern"] }],
+    ["is titled by its name", { title: "lantern" }],
+    ["names it in its text", { body: "Stack of LanTern." }],
+    ["wikilinks its note", { links: [{ targetName: "Lantern" }] }],
+    ["names it in frontmatter", { metadata: { project: ["[[Lantern]]"] } }],
   ])("keeps the pick when the note %s", async (_, evidence) => {
     const ids = await projectIdsFor({ ...stack, ...evidence });
     expect(ids).toEqual([PROJECT, PROJECT]);

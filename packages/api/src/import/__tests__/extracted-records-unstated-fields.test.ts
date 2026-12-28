@@ -34,7 +34,7 @@ const review = (
   noteTags?: string[]
 ) =>
   reviewExtractedRecord(
-    { slug, title: "Cilkoa", description: "About it.", properties },
+    { slug, title: "Brimo", description: "About it.", properties },
     sourceText(body),
     new Set(["question", "company", "note"]),
     {
@@ -81,7 +81,7 @@ describe("a date is kept only when the note states it without doubt", () => {
 });
 
 describe("a pick is kept when the note says it, a tag when the note declares it", () => {
-  const body = "Cilkoa makes cellulose packaging. High priority.";
+  const body = "Brimo makes rattan basketry. High priority.";
 
   it("drops a guessed industry", () => {
     const v = review("company", body, { industry: "Manufacturing" });
@@ -91,8 +91,8 @@ describe("a pick is kept when the note says it, a tag when the note declares it"
 
   it("keeps a stated industry, anywhere in the note", () => {
     expect(
-      review("company", body, { industry: "Packaging" }).properties
-    ).toEqual({ industry: "Packaging" });
+      review("company", body, { industry: "Basketry" }).properties
+    ).toEqual({ industry: "Basketry" });
   });
 
   it("an option field follows the same rule", () => {
@@ -105,11 +105,11 @@ describe("a pick is kept when the note says it, a tag when the note declares it"
   });
 
   it("keeps only the note's own tags, in the note's spelling", () => {
-    // "cellulose" is a word of the note, not a tag of it.
+    // "rattan" is a word of the note, not a tag of it.
     const v = review(
       "company",
       body,
-      { tags: ["2nd brain", "cellulose", "greentech"] },
+      { tags: ["2nd brain", "rattan", "greentech"] },
       undefined,
       ["2nd_Brain", "Physic"]
     );
