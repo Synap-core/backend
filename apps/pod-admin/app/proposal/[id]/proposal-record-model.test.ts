@@ -991,3 +991,76 @@ describe("proposedRecord — a change to the same value is not drawn", () => {
     expect(record?.fields.map((f) => f.label)).toEqual(["Description"]);
   });
 });
+
+describe("proposedRecord — a column that points at another object", () => {
+  const SPACE = "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e12";
+  const fieldsOf = (
+    change: { path: string; before?: unknown; after?: unknown },
+    objectRefs?: Parameters<typeof proposedRecord>[0]["objectRefs"]
+  ) =>
+    proposedRecord({
+      changes: [{ label: "", operation: "update", ...change }],
+      action: "update",
+      kind: "person",
+      objectRefs,
+    })?.fields;
+
+  it("draws a home space by its name, from none", () => {
+    expect(
+      fieldsOf(
+        { path: "homeWorkspaceId", before: null, after: SPACE },
+        { homeWorkspaceId: { id: SPACE, kind: "workspace", name: "CRM" } }
+      )
+    ).toMatchObject([
+      {
+        label: "Filed in",
+        before: { kind: "text", text: "No space" },
+        after: { kind: "ref", name: "CRM" },
+      },
+    ]);
+  });
+
+  it("a space the reader cannot see is another item, never its id", () => {
+    const fields = fieldsOf({
+      path: "homeWorkspaceId",
+      before: UUID,
+      after: SPACE,
+    });
+    expect(fields).toMatchObject([
+      { before: { kind: "unnamed" }, after: { kind: "unnamed" } },
+    ]);
+    expect(JSON.stringify(fields![0]!.after)).not.toContain(SPACE);
+  });
+
+  it("draws a cleared home and an unnamed body document", () => {
+    expect(
+      fieldsOf({ path: "homeWorkspaceId", before: UUID, after: null })
+    ).toMatchObject([{ after: { kind: "text", text: "No space" } }]);
+    expect(
+      fieldsOf({ path: "documentId", before: null, after: SPACE })
+    ).toMatchObject([
+      {
+        before: { kind: "text", text: "No document" },
+        after: { kind: "unnamed" },
+      },
+    ]);
+  });
+
+  it("keeps a removal nothing recorded, drops one recorded empty", () => {
+    const removal = (before?: unknown) =>
+      proposedRecord({
+        changes: [
+          {
+            path: "properties.role",
+            label: "Role",
+            operation: "delete",
+            ...(before !== undefined ? { before } : {}),
+          },
+        ],
+        action: "update",
+        kind: "person",
+      })?.fields;
+    expect(removal()).toMatchObject([{ op: "remove" }]);
+    expect(removal(null)).toEqual([]);
+  });
+});

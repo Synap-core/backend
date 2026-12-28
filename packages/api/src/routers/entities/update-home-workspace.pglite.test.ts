@@ -326,6 +326,8 @@ describe("entities.update — the home of a pod-wide record", () => {
     expect(out).toMatchObject({ status: "proposed", proposalId: "prop-home" });
     expect(holder.perm.mock.calls[0]![0]).toMatchObject({
       forcePropose: true,
+      // Its own words on the review, never "Changes its kind".
+      forcedForMemberReason: "HOME_SPACE_CHANGE",
       data: { id, homeWorkspaceId: CRM },
     });
     expect(await homeOf(id)).toBeNull();

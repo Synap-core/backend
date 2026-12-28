@@ -780,6 +780,11 @@ export const mutateProcs = {
         source: input.source,
         issuer,
         forcePropose,
+        // Words only: a home space filed by an AI changes where the record
+        // shows, not what it is. A kind change keeps the generic reason.
+        ...(aiHomesRecord && !changesProfileType && !appOrAgentChangesOptOut
+          ? { forcedForMemberReason: "HOME_SPACE_CHANGE" }
+          : {}),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
