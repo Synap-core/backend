@@ -272,6 +272,8 @@ export interface DeepStructureStats {
    * `extractedFolded` with reason "skipped" and the model's `skipReason`).
    */
   units?: UnitsEngineStats;
+  /** The model the units were labelled with (`UnitsRun.pin`); null: none answered. */
+  unitsModel?: string | null;
   /** Wikilinks resolved to a batch entity or existing workspace entity. */
   wikilinkLinksResolved: number;
   /** Wikilinks with no match in the batch or workspace — skipped silently. */
@@ -2262,7 +2264,9 @@ export async function deepStructureImportItems(
         ? { unitsStopped: unitsRun.stopped }
         : {}),
       ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
-      ...(unitsStats ? { units: unitsStats } : {}),
+      ...(unitsStats
+        ? { units: unitsStats, unitsModel: unitsRun.pin.model ?? null }
+        : {}),
     },
   };
 }

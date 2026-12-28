@@ -24,7 +24,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../services/presence/proof.js", () => ({
+vi.mock("../services/presence/proof.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   readPasskeys: (userId: string) => h.readPasskeys(userId),
   presenceFactorCounts: (userId: string) => h.counts(userId),
   issuePresenceChallenge: (args: unknown) => h.issue(args),

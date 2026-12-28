@@ -37,11 +37,12 @@ import {
 } from "../services/preferences/page-templates.js";
 import type { Context } from "../context.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
+import { GITHUB_HOST } from "@synap-core/types/preferences/model";
 import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   GithubPassError,
-  readAgentGithubPush,
-  setAgentGithubPush,
+  readAgentCodePush,
+  setAgentCodePush,
 } from "../services/github/github-pass.js";
 import {
   codeHostRefusal,
@@ -346,23 +347,28 @@ export const preferencesRouter = router({
   }),
 
   /**
-   * Whether the person lets their agents push to GitHub, and to which
-   * repositories (0539, design 2763e190 G2b). Null = not allowed.
+   * Whether the person lets their agents push code, and to which
+   * repositories on which code host (0591, Plan 3 D1). Null = not allowed.
    */
-  agentGithubPush: protectedProcedure.query(async ({ ctx }) => ({
-    grant: await readAgentGithubPush(ctx.userId),
+  agentCodePush: protectedProcedure.query(async ({ ctx }) => ({
+    grant: await readAgentCodePush(ctx.userId),
   })),
 
   /**
    * The person allows (repositories) or withdraws (null) their agents
-   * pushing to GitHub. Person-only: every key is refused, an agent's
+   * pushing code. Person-only: every key is refused, an agent's
    * included; an agent can only ask the person.
    */
-  setAgentGithubPush: protectedProcedure
+  setAgentCodePush: protectedProcedure
     .input(
       z.object({
-        repositories: z
-          .array(z.string().min(3).max(201))
+        repos: z
+          .array(
+            z.object({
+              host: z.literal(GITHUB_HOST),
+              repo: z.string().min(3).max(201),
+            })
+          )
           .min(1)
           .max(GITHUB_GRANT_MAX_REPOSITORIES)
           .nullable(),
@@ -371,13 +377,13 @@ export const preferencesRouter = router({
     .mutation(async ({ ctx, input }) => {
       assertSignedInPerson(
         ctx,
-        "Only the person, signed in, can let agents push to GitHub. Ask them to allow it in pod admin."
+        "Only the person, signed in, can let agents push code. Ask them to allow it in pod admin."
       );
       try {
         return {
-          grant: await setAgentGithubPush({
+          grant: await setAgentCodePush({
             userId: ctx.userId,
-            repositories: input.repositories,
+            repos: input.repos,
           }),
         };
       } catch (err) {

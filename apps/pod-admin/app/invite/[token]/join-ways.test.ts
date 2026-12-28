@@ -131,7 +131,10 @@ describe("joinWithPasskey", () => {
         throw new PasskeyCancelled();
       }),
     });
-    expect(await joinWithPasskey(PASSKEY, d)).toEqual({ kind: "cancelled" });
+    expect(await joinWithPasskey(PASSKEY, d)).toEqual({
+      kind: "cancelled",
+      detail: null,
+    });
     expect(vi.mocked(d.submit).mock.calls.map((c) => c[1].method)).toEqual([
       "profile",
     ]);

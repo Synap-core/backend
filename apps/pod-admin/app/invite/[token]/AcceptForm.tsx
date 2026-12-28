@@ -594,6 +594,8 @@ async function settle(
     error: (message: string) => void;
     /** Only a Cloud try can find Kratos has the method off. */
     cloudOff?: () => void;
+    /** The passkey prompt ended with no passkey (never left silent). */
+    cancelled?: (detail: string | null) => void;
   }
 ): Promise<void> {
   switch (outcome.kind) {
@@ -613,6 +615,7 @@ async function settle(
       on.error(outcome.message);
       return;
     case "cancelled":
+      on.cancelled?.(outcome.detail);
       return;
   }
 }
@@ -636,12 +639,14 @@ function PasskeyPanel({
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState<{ detail: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // The passkey is made from the menu's answer ("Where should this passkey
   // live?"), never by pressing Enter: the answer is the press WebAuthn needs.
   const join = async (placement: PasskeyPlacement) => {
     setError(null);
+    setCancelled(null);
     setSubmitting(true);
     try {
       const outcome = await joinWithPasskey(
@@ -658,6 +663,12 @@ function PasskeyPanel({
         joined: onJoined,
         signedIn: onSignedIn,
         error: setError,
+        cancelled: (detail) =>
+          setCancelled({
+            detail:
+              detail ??
+              `The passkey prompt ended without a passkey and gave no reason. Browser: ${navigator.userAgent}`,
+          }),
       });
     } catch {
       setError(JOIN_UNREACHABLE);
@@ -669,6 +680,18 @@ function PasskeyPanel({
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
       {error ? <ResourceRowError message={error} /> : null}
+      {cancelled ? (
+        <ResourceRowError
+          message={inviteT()("join.passkeyCancelled")}
+          hint={
+            <CopyButton
+              text={cancelled.detail}
+              label="Copy details"
+              variant="light"
+            />
+          }
+        />
+      ) : null}
       <Input
         label="Email"
         type="email"

@@ -1489,10 +1489,15 @@ describe("proof of presence: the recovery ladder (6 Nov 2026)", () => {
     expect(row!.secret).not.toContain(secret);
     expect(
       await refusal(
-        confirmTotpEnrolment({ userId: LADDER, id: begun.id, code: "000000" })
+        confirmTotpEnrolment({
+          userId: LADDER,
+          id: begun.id,
+          code: "000000",
+          freshSignIn: true,
+        })
       )
     ).toMatch(/doesn't match/);
-    // Confirmed two steps back, so the code of NOW is a later step.
+    // A first factor on a Synap Cloud sign-in alone: refused, nothing kept.
     const past = new Date(Date.now() - 60_000);
     const pastCode = totpCode(base32Decode(secret), totpStepAt(past));
     expect(
@@ -1501,6 +1506,19 @@ describe("proof of presence: the recovery ladder (6 Nov 2026)", () => {
           userId: LADDER,
           id: begun.id,
           code: pastCode,
+          freshSignIn: false,
+          now: past,
+        })
+      )
+    ).toBe("STEP_UP_REQUIRED");
+    // Confirmed two steps back, so the code of NOW is a later step.
+    expect(
+      await refusal(
+        confirmTotpEnrolment({
+          userId: LADDER,
+          id: begun.id,
+          code: pastCode,
+          freshSignIn: true,
           now: past,
         })
       )
@@ -1646,7 +1664,12 @@ describe("proof of presence: the recovery ladder (6 Nov 2026)", () => {
         }).then(async (b) => {
           const code = totpCode(base32Decode(b.secret), totpStepAt(new Date()));
           // PERSON holds a device key: no proof, refused under enforce.
-          return confirmTotpEnrolment({ userId: PERSON, id: b.id, code });
+          return confirmTotpEnrolment({
+            userId: PERSON,
+            id: b.id,
+            code,
+            freshSignIn: true,
+          });
         })
       )
     ).toBe("PRESENCE_REQUIRED");
@@ -1660,6 +1683,51 @@ describe("proof of presence: the recovery ladder (6 Nov 2026)", () => {
         })
       )
     ).toMatch(/already use an authenticator app/);
+  });
+
+  it("GUARDRAIL: whoever signed in with Synap Cloud adds an app with the factor they hold, never without it", async () => {
+    const CLOUD = crypto.randomUUID();
+    await q(
+      `insert into users (id, email, name) values ($1, 'c@x.test', 'Cloud')`,
+      [CLOUD]
+    );
+    await seedRecoveryCodes(CLOUD, ["ABCD-EFGH-JKMN-PQRS"]);
+    const begun = await beginTotpEnrolment({
+      userId: CLOUD,
+      label: "App",
+      account: "c@x.test",
+      issuer: "Synap",
+    });
+    const confirm = (
+      proof?: Parameters<typeof confirmTotpEnrolment>[0]["proof"]
+    ) =>
+      runAsBrowserPerson(() =>
+        confirmTotpEnrolment({
+          userId: CLOUD,
+          id: begun.id,
+          code: totpCode(base32Decode(begun.secret), totpStepAt(new Date())),
+          freshSignIn: false,
+          proof,
+        })
+      );
+    // Even where the pod only reports a missing proof: nothing else vouches
+    // for this session.
+    process.env.SYNAP_PRESENCE_PROOF = "report";
+    invalidatePresenceMode();
+    expect(await refusal(confirm())).toBe("PRESENCE_REQUIRED");
+    process.env.SYNAP_PRESENCE_PROOF = "enforce";
+    invalidatePresenceMode();
+    expect(await refusal(confirm())).toBe("PRESENCE_REQUIRED");
+    const c = await challengeFor(`totp_enroll:${begun.id}`, CLOUD);
+    expect(
+      await refusal(
+        confirm({
+          kind: "recovery_code",
+          challengeId: c.challengeId,
+          code: "abcd efgh jkmn pqrs",
+        })
+      )
+    ).toBe("accepted");
   });
 
   it("GUARDRAIL: under enforce a removal never leaves fewer than two ways in; report lets it", async () => {
