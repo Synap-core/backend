@@ -107,7 +107,12 @@ import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
-import { FillRegionContext, useFillHeight } from "./fill-height";
+import {
+  FillGrowsContext,
+  FillRegionContext,
+  filledHeightOf,
+  useFillHeight,
+} from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -1247,6 +1252,7 @@ export function ModuleFrame({
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
+  const grows = useContext(FillGrowsContext);
   // In a bounded region the frame stretches: no height of its own.
   const stretch = useContext(FillRegionContext) && fill;
   const fullSize = useFullSize();
@@ -1680,7 +1686,15 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : (height ?? initialHeight)}
+              height={
+                fill
+                  ? filledHeightOf({
+                      fill: fillHeight,
+                      reported: height,
+                      grows,
+                    })
+                  : (height ?? initialHeight)
+              }
               full={fullSize.isFull || stretch}
               bare={look.sandboxBare}
               hidden={starting}
