@@ -373,6 +373,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "files an app/connect proposal; approving it is gated",
     "apps.rename": "a label",
     "apps.narrow": "only takes reach away",
+    "apps.signOutBrowser": "only takes power away (ends one sign-in)",
+    "apps.signOutEverywhere": "only takes power away (ends every sign-in)",
     "apps.revoke": "only takes power away",
     "apps.remove": "only takes power away",
     "apps.adminRevoke": "only takes power away",

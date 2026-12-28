@@ -21,13 +21,15 @@ const ID = "44444444-4444-4444-8444-444444444444";
 const ID2 = "55555555-5555-4555-8555-555555555555";
 
 describe("which objects open beside", () => {
-  it("an entity, a session, a goal, a process, a room and a document's time open beside", () => {
+  it("an entity, a session, a goal, a process, a room, a document, a view and a document's time open beside", () => {
     expect([...BESIDE_KINDS]).toEqual([
       "entity",
       "session",
       "track",
       "playbook",
       "channel",
+      "document",
+      "view",
       "time",
     ]);
     for (const kind of BESIDE_KINDS) {
@@ -48,14 +50,12 @@ describe("which objects open beside", () => {
       kind: "session",
       id: ID,
     });
-    // The Time door is the only way in: a document itself still opens as a page.
-    expect(besideTarget("document", ID)).toBeNull();
     const value = besideParamValue({ kind: "time", id: ID });
     expect(parseBesideParam(value)).toEqual({ kind: "time", id: ID });
   });
 
-  it("a document, a view, a proposal and a space open as a page", () => {
-    for (const kind of ["document", "view", "proposal", "workspace", "run"]) {
+  it("a proposal, a space and a run open as a page", () => {
+    for (const kind of ["proposal", "workspace", "run"]) {
       expect(besideTarget(kind, ID), kind).toBeNull();
     }
   });
@@ -81,7 +81,7 @@ describe("?beside= in the address", () => {
       "",
       "session",
       `:${ID}`,
-      `document:${ID}`,
+      `proposal:${ID}`,
       "session:x",
     ]) {
       expect(parseBesideParam(bad), String(bad)).toBeNull();
@@ -164,7 +164,17 @@ describe("the off switch", () => {
     expect(opensBeside(target, true, true)).toBe(true);
     expect(opensBeside(target, false, true)).toBe(false);
     expect(opensBeside(target, true, false)).toBe(false);
-    expect(opensBeside(besideTarget("document", ID), true, true)).toBe(false);
+    expect(opensBeside(besideTarget("proposal", ID), true, true)).toBe(false);
+  });
+
+  it("a document or a view goes beside only when asked, and never against the switch or the window", () => {
+    for (const kind of ["document", "view"]) {
+      const target = besideTarget(kind, ID);
+      expect(opensBeside(target, true, true), kind).toBe(false);
+      expect(opensBeside(target, true, true, true), kind).toBe(true);
+      expect(opensBeside(target, false, true, true), kind).toBe(false);
+      expect(opensBeside(target, true, false, true), kind).toBe(false);
+    }
   });
 });
 

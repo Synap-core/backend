@@ -252,6 +252,50 @@ describe("pausing and resuming a source", () => {
   });
 });
 
+describe("the records inside the records it brought", () => {
+  const FILLING = {
+    ...ROW,
+    kind: "record.playlist",
+    members: {
+      kind: "record.track",
+      parents: { done: 12, known: 84 },
+      read: 4000,
+      announced: null,
+      filling: true,
+      failed: 0,
+    },
+  };
+
+  it("still coming in: says how far, once, and never up to date", () => {
+    draw(FILLING, ["disconnect"]);
+    const line = "Bringing in tracks: 4,000 so far, 12 of 84 playlists done.";
+    expect(host.textContent!.split(line)).toHaveLength(2);
+    expect(host.textContent).not.toContain("Up to date");
+  });
+
+  it("stopped: says some are missing, with the reason behind Details", () => {
+    draw(
+      { ...FILLING, members: { ...FILLING.members, error: "The rule holds" } },
+      ["disconnect"]
+    );
+    expect(host.textContent).toContain(
+      "Some tracks did not come in: 12 of 84 playlists done."
+    );
+    expect(host.querySelector("details")?.textContent).toContain(
+      "The rule holds"
+    );
+    expect(host.textContent).not.toContain("Up to date");
+  });
+
+  it("all read: up to date, and nothing more is said", () => {
+    draw({ ...FILLING, members: { ...FILLING.members, filling: false } }, [
+      "disconnect",
+    ]);
+    expect(host.textContent).toContain("Up to date");
+    expect(host.textContent).not.toContain("so far");
+  });
+});
+
 describe("what the first import left out", () => {
   const CUT = {
     ...ROW,

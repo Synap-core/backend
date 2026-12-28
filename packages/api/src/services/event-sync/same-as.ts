@@ -74,8 +74,3 @@ export function sameAsSignals(
 ): Array<{ type: "external_id"; value: string }> {
   return values.map((value) => ({ type: "external_id" as const, value }));
 }
-
-/** Is this signal value a same-as one (and not a provider's own id)? */
-export function isSameAsValue(value: string): boolean {
-  return value.startsWith(`${SAME_AS_NAMESPACE}:`);
-}

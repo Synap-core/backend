@@ -368,10 +368,11 @@ export interface ReviewRow {
    */
   mark: SweepMark | null;
   /**
-   * An access request (P3) that may be allowed from the row: exactly what it
-   * asks; a computer's limit that must rise sends the person to its page.
+   * An access request (P3) that may be allowed from the row: the permissions
+   * its title names, which its Allow sends. Null: no Allow on the row. A
+   * computer's limit that must rise sends the person to its page.
    */
-  inlineAllow: boolean;
+  inlineAllow: readonly string[] | null;
   /**
    * Every member proposal, when the row may join a batch (the sweep rule
    * takes every member); else null.
@@ -606,7 +607,7 @@ function proposalRow(
       changes && hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
     mark: changes ? mark : null,
     batchIds: pickable ? members : null,
-    inlineAllow: false,
+    inlineAllow: null,
     ids: [s.id, ...(s.proposalIds ?? (sampleId ? [sampleId] : []))],
   };
 }
@@ -614,7 +615,7 @@ function proposalRow(
 function accessRow(s: ReviewSignal): RowShape {
   const target = s.target;
   // A request to widen an existing key (P3): its own page decides it, and
-  // the row may allow exactly what it asks (never batched).
+  // the row may allow it when its title names all it asks (never batched).
   const widen = target?.kind === "access-request";
   return {
     nounKind: s.access?.subject ?? "application",
@@ -637,7 +638,7 @@ function accessRow(s: ReviewSignal): RowShape {
     sweep: false,
     hold: null,
     mark: null,
-    inlineAllow: widen,
+    inlineAllow: widen ? (s.access?.asks ?? null) : null,
     batchIds: null,
     ids: [s.id, ...(target ? [target.id] : [])],
   };
@@ -678,7 +679,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     sweep: false,
     hold: null,
     mark: null,
-    inlineAllow: false,
+    inlineAllow: null,
     batchIds: null,
     // About no object: the page of the pod it names (`Signal.link`).
     objectHref: s.link ?? null,
@@ -738,7 +739,7 @@ export function reviewRows(
       ...(expired
         ? {
             inlineApprove: false,
-            inlineAllow: false,
+            inlineAllow: null,
             sweep: false,
             batchIds: null,
           }

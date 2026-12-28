@@ -16,6 +16,7 @@
  */
 
 import {
+  useContext,
   useEffect,
   useMemo,
   useState,
@@ -25,6 +26,7 @@ import {
 import type { FrameExternalLink } from "@synap-core/types/cell-bridge";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import {
+  FRAME_BESIDE_KINDS,
   browserFrameLinkEnv,
   handleFrameConnectSource,
   handleFrameLink,
@@ -32,10 +34,27 @@ import {
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
 import { useBeside } from "../../beside/beside-host";
+import { BesideInsideContext } from "../../beside/beside-inside";
 import { useFrameOwnGoal } from "../../lens/frame-own-goal";
 import { useFrameProject } from "../../lens/frame-project";
 import { handleFrameSelection, useFrameSelection } from "./frame-selection";
 import { handleFrameDecisions, useFrameDecisions } from "./frame-decisions";
+
+/**
+ * The kinds a frame drawn here is told its host opens beside (`besideKinds`,
+ * frame contract 64), or undefined where it is told none: no beside host, a
+ * map that keeps its own side panel (as the door below), or a frame already
+ * inside the beside panel (one slot, never a panel in a panel).
+ */
+export function useFrameBesideKinds(): readonly string[] | undefined {
+  const beside = useBeside();
+  const selection = useFrameSelection();
+  const inside = useContext(BesideInsideContext);
+  if (!beside || inside) return undefined;
+  return !selection || selection.opens === "pass"
+    ? FRAME_BESIDE_KINDS
+    : undefined;
+}
 
 /**
  * Listens to the frame's link messages while `live`, and returns the

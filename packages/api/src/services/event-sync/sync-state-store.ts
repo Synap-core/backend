@@ -10,7 +10,9 @@
  * `tools.get` and every other door that returns a tool row would show it to
  * every member (finding b2c546a4). No door returns these rows: the runner reads
  * them, and the doors that show them check the connection's owner first
- * (`getConnectionSyncStatus({ userId })`, `connection-intake.ts`).
+ * (`getConnectionSyncStatus({ userId })`, `connection-intake.ts`). One fact
+ * leaves for a reader of a RECORD: how far what is inside it was read
+ * (`readRecordMemberProgress`, behind the record's own read floor).
  */
 
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
@@ -18,6 +20,8 @@ import {
   db,
   tools,
   secrets,
+  entities,
+  entityExternalLinks,
   links,
   proposals,
   users,
@@ -28,6 +32,7 @@ import {
   isNotNull,
   desc,
   drizzleSql,
+  type SQL,
 } from "@synap/database";
 import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
@@ -37,7 +42,7 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
 import type { SyncPace } from "./sync-pacing.js";
-import type { MemberState } from "./member-sync.js";
+import type { MemberProgress, MemberState } from "./member-progress.js";
 import type {
   SyncCounts,
   SyncFailure,
@@ -217,6 +222,56 @@ export async function readToolKindStates(
     );
   }
   return out;
+}
+
+/** One connection that brings a record, and how far reading what is inside it is. */
+export interface RecordMemberProgress {
+  provider: string;
+  kind: string;
+  toolMetadata: Record<string, unknown>;
+  /** Null: this connection never read inside the record. */
+  progress: MemberProgress | null;
+}
+
+/**
+ * For ONE record, each connection that keeps it (through its external link)
+ * and that connection's progress inside it (`member-sync.ts`). `readable` is the
+ * caller's entity read floor: the progress of a record they may not read is
+ * never returned. Nothing else of the run state leaves here.
+ */
+export async function readRecordMemberProgress(
+  entityId: string,
+  readable: SQL | undefined
+): Promise<RecordMemberProgress[]> {
+  const L = entityExternalLinks;
+  // A declared record's link is `<kind>:<provider id>` (`shape-writers.ts`); its
+  // progress is kept under the provider id alone.
+  const rows = await db
+    .select({
+      provider: tools.name,
+      kind: S.kind,
+      toolMetadata: tools.metadata,
+      progress: drizzleSql<MemberProgress | null>`${S.state} -> 'members' -> 'parents' -> substr(${L.externalId}, length(${entities.type}) + 2)`,
+    })
+    .from(entities)
+    .innerJoin(L, eq(L.entityId, entities.id))
+    .innerJoin(
+      S,
+      and(
+        drizzleSql`${S.connectionId}::text = ${L.nangoConnectionId}`,
+        drizzleSql`${S.kind} = 'record.' || ${entities.type}`,
+        drizzleSql`starts_with(${L.externalId}, ${entities.type} || ':')`,
+        isNotNull(S.state)
+      )
+    )
+    .innerJoin(tools, and(eq(tools.id, S.toolId), eq(tools.name, L.provider)))
+    .where(
+      and(eq(entities.id, entityId), isNull(entities.deletedAt), readable)
+    );
+  return rows.map((r) => ({
+    ...r,
+    toolMetadata: (r.toolMetadata ?? {}) as Record<string, unknown>,
+  }));
 }
 
 /**

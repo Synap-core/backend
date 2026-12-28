@@ -480,7 +480,8 @@ describe("what Allow answered", () => {
     expect(allowRefusal({ data: { code: "PRECONDITION_FAILED" } })).toBe(
       "review"
     );
-    expect(allowRefusal({ data: { code: "CONFLICT" } })).toBe("failed");
+    expect(allowRefusal({ data: { code: "CONFLICT" } })).toBe("review");
+    expect(allowRefusal({ data: { code: "FORBIDDEN" } })).toBe("failed");
     expect(allowRefusal(null)).toBe("failed");
   });
 
@@ -499,7 +500,58 @@ describe("refusedRowsView — Refused lately (2A)", () => {
     count: 12,
     lastSeenAt: TWO_H_AGO,
     requestId: "r1",
+    requestPermissions: ["agent.read", "tool.read"],
     ...over,
+  });
+
+  it("allows from the row only when it shows all the open request asks", () => {
+    const [same] = refusedRowsView(t, [refusal()], "en", NOW);
+    expect(same).toMatchObject({
+      canAllow: true,
+      shown: ["agent.read", "tool.read"],
+    });
+    // A later ask merged into the request: the row does not show it.
+    const [more] = refusedRowsView(
+      t,
+      [
+        refusal({
+          requestPermissions: ["agent.read", "document.delete", "tool.read"],
+        }),
+      ],
+      "en",
+      NOW
+    );
+    expect(more).toMatchObject({
+      canAllow: false,
+      href: "/access/requests/r1",
+    });
+  });
+
+  it("allows from the row only a sentence that names what is granted", () => {
+    // "Tried to approve …" would grant delete; "Tried to change …" reads the
+    // same for create and update.
+    for (const permission of [
+      "entity.note.delete",
+      "entity.note.create",
+      "entity.note.update",
+    ]) {
+      const [row] = refusedRowsView(
+        t,
+        [
+          refusal({
+            lines: requestLines([permission]),
+            missing: [permission],
+            requestPermissions: [permission],
+          }),
+        ],
+        "en",
+        NOW
+      );
+      expect(row).toMatchObject({
+        canAllow: false,
+        href: "/access/requests/r1",
+      });
+    }
   });
 
   it("no refusal, no rows: the panel omits the section", () => {
@@ -513,6 +565,7 @@ describe("refusedRowsView — Refused lately (2A)", () => {
         refusal({
           lines: requestLines(["agent.read", "tool.read", "agent.update"]),
           missing: ["agent.read", "agent.update", "tool.read"],
+          requestPermissions: ["agent.read", "agent.update", "tool.read"],
         }),
       ],
       "en",
@@ -529,7 +582,8 @@ describe("refusedRowsView — Refused lately (2A)", () => {
     expect(rows[0]).toMatchObject({
       requestId: "r1",
       href: "/access/requests/r1",
-      canAllow: true,
+      // Two rows, one request: neither shows all of it.
+      canAllow: false,
     });
   });
 
@@ -542,6 +596,7 @@ describe("refusedRowsView — Refused lately (2A)", () => {
           missing: ["entity.note.delete"],
           count: 1,
           requestId: null,
+          requestPermissions: null,
         }),
       ],
       "en",

@@ -517,5 +517,13 @@
  *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
  *      project filter, read only by Synap's own cells. A bundle that reads
  *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
+ *  64  open beside, said both ways: the init context gains `besideKinds`
+ *      (the kinds this host opens beside the page; absent where nothing
+ *      opens beside: no beside panel, or a frame already in it), and an
+ *      open message may carry `placement: "side"` (`parseFrameOpen`), the
+ *      person's own "Open beside". Without it a document or a view opens as
+ *      its page, as before; any other kind opens as it did. A host on 63
+ *      sends no list and drops the placement (a document opens as its
+ *      page), so a bundle works on both and need not require 64.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 63;
+export const CELL_BRIDGE_CONTRACT_VERSION = 64;

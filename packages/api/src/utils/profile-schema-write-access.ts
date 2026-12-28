@@ -120,3 +120,33 @@ export async function assertProfileSchemaWrite(
   }
   await assertPodAdmin(userId);
 }
+
+/**
+ * The reactions a link declares (`profile_relations.metadata.reactions`) are
+ * rules that MOVE records of the PARENT kind, wherever those records live.
+ * So declaring, changing or removing one is never additive: it needs the
+ * editor level on each parent kind's schema (the declarations before and
+ * after the write), by the same rule as every other schema write. A roll-up
+ * onto a pod-wide kind is the pod admin's; one onto a space's own kind is
+ * that space's editors'.
+ */
+export async function assertRelationReactionsWrite(
+  db: unknown,
+  userId: string | null | undefined,
+  ends: {
+    source: { workspaceId?: string | null; userId?: string | null };
+    target: { workspaceId?: string | null; userId?: string | null };
+  },
+  declarations: ReadonlyArray<{ parent?: "target" | "source" }>,
+  actingWorkspaceId: string | null | undefined
+): Promise<void> {
+  const parentEnds = new Set(declarations.map((d) => d.parent ?? "target"));
+  for (const end of parentEnds) {
+    await assertProfileSchemaWrite(
+      db,
+      userId,
+      end === "source" ? ends.source : ends.target,
+      { level: "editor", actingWorkspaceId }
+    );
+  }
+}
