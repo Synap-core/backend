@@ -30372,6 +30372,15 @@ export interface OAuthAppOfferItem {
 	 */
 	projects?: OAuthAppOfferProject[];
 }
+/** One browser signed in to a pod app, as its owner reads it. */
+export interface AppSignIn {
+	/** The sign-in's id (its refresh family): what "Sign out" names. */
+	id: string;
+	/** When the person signed in there; null when no longer on record. */
+	signedInAt: Date | null;
+	/** The last time the app used or renewed its access there. */
+	lastActiveAt: Date;
+}
 /** How an app's writes land, as its page shows it. */
 export interface AppWriteModeView {
 	/**
@@ -50654,6 +50663,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: AppWriteModeView;
+		}>;
+		signIns: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				publicId: string;
+			};
+			meta: object;
+			output: AppSignIn[];
+		}>;
+		signOutBrowser: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				publicId: string;
+				signInId: string;
+			};
+			meta: object;
+			output: {
+				signedOut: true;
+			};
+		}>;
+		signOutEverywhere: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				publicId: string;
+			};
+			meta: object;
+			output: {
+				signedOut: true;
+			};
 		}>;
 		updateAccess: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

@@ -48,7 +48,7 @@ const CLASSIFIED: Record<string, string> = {
   revokeConnectionRefreshTokens:
     "an app's tokens (`app_id = …`): never a device's.",
   startRefreshFamily:
-    "a NEW connection's earlier tokens; for a device that is the device signInPersonDevice just created, which has none.",
+    "past the cap of live sign-ins, the oldest families of a pod app connection (`app_id = …`): a device returns before that write.",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
