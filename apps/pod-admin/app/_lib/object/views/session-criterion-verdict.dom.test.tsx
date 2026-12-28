@@ -158,9 +158,11 @@ describe("the owner's own grade of a spent check", () => {
     await press("Fail");
     await press("Confirm Fail");
     await press("Change grade");
-    expect(labels()).toEqual(["Pass", "Fail", "Add a note"]);
+    expect(labels()).toEqual(["Pass", "Fail", "Add a note", "Cancel"]);
     await press("Fail");
     expect(h.sent).toHaveLength(1);
+    // One Cancel at a time: the confirm's own, not a second beside it.
+    expect(labels()).toEqual(["Confirm Fail", "Cancel"]);
     await press("Cancel");
     await press("Pass");
     expect(h.sent.slice(1)).toEqual([

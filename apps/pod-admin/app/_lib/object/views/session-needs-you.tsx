@@ -469,25 +469,15 @@ function ChangeGradeDoor({
   const [open, setOpen] = useState(false);
   if (open)
     return (
-      <div className="flex flex-col gap-2">
-        <CriterionVerdict
-          sessionId={sessionId}
-          criterionKey={criterionKey}
-          onSettled={(verdict) => {
-            setOpen(false);
-            if (verdict) onGraded(verdict);
-          }}
-        />
-        <Button
-          size="sm"
-          radius="md"
-          variant="light"
-          className="self-start max-sm:h-10"
-          onPress={() => setOpen(false)}
-        >
-          {t("act.grade.cancel")}
-        </Button>
-      </div>
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        onCancel={() => setOpen(false)}
+        onSettled={(verdict) => {
+          setOpen(false);
+          if (verdict) onGraded(verdict);
+        }}
+      />
     );
   return (
     <>
@@ -981,6 +971,7 @@ export function CriterionVerdict({
   again = false,
   asked = true,
   spent = false,
+  onCancel,
   onSettled,
 }: {
   sessionId: string;
@@ -991,6 +982,8 @@ export function CriterionVerdict({
   asked?: boolean;
   /** The AI's automatic checks are used up: says why the owner grades it. */
   spent?: boolean;
+  /** Where the control was opened on demand: a way to close it ungraded. */
+  onCancel?: () => void;
   onSettled: (verdict?: "pass" | "fail") => void;
 }) {
   const t = objectViewsT();
@@ -1070,6 +1063,18 @@ export function CriterionVerdict({
           }
           failure={failure}
         />
+      )}
+      {onCancel && !confirmFail && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start max-sm:h-10"
+          isDisabled={grade.isPending}
+          onPress={onCancel}
+        >
+          {t("act.grade.cancel")}
+        </Button>
       )}
       {again && (
         <Button

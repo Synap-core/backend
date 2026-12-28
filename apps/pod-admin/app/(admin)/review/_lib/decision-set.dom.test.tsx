@@ -247,7 +247,7 @@ describe("/review?decisions=: accept a set in one press", () => {
       },
     });
     expect(host.textContent).toContain(
-      "Some of these decisions couldn’t be read."
+      "Some of these decisions couldn’t be read"
     );
     expect(host.textContent).not.toContain("Nothing in this set waits");
     expect(button("Accept")).toBeUndefined();
