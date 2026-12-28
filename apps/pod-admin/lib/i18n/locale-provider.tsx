@@ -22,6 +22,7 @@
 import {
   Fragment,
   createContext,
+  useRef,
   useContext,
   useEffect,
   useMemo,
@@ -41,6 +42,13 @@ import { consoleLocaleOf } from "./locale";
 
 const LocaleContext = createContext<Locale>(DEFAULT_LOCALE);
 
+/**
+ * Set by a nested {@link ReaderLocaleScope} that owns `<html lang>` for its
+ * page. Child effects run before the parent's, so without it the console's
+ * own write ("en" for a stranger) would land last.
+ */
+const LangClaimContext = createContext<{ current: boolean } | null>(null);
+
 export function ConsoleLocaleProvider({ children }: { children: ReactNode }) {
   // A public page (sign-in, invite) has no session: the read fails once and
   // the console stays English, never retried.
@@ -52,14 +60,18 @@ export function ConsoleLocaleProvider({ children }: { children: ReactNode }) {
   // Before the pages below render: they read the ambient locale as they draw.
   setAmbientCatalogLocale(locale);
 
+  const langClaim = useRef(false);
   useEffect(() => {
+    if (langClaim.current) return;
     document.documentElement.lang = locale;
   }, [locale]);
 
   return (
-    <LocaleContext.Provider value={locale}>
-      <Fragment key={locale}>{children}</Fragment>
-    </LocaleContext.Provider>
+    <LangClaimContext.Provider value={langClaim}>
+      <LocaleContext.Provider value={locale}>
+        <Fragment key={locale}>{children}</Fragment>
+      </LocaleContext.Provider>
+    </LangClaimContext.Provider>
   );
 }
 
@@ -97,6 +109,16 @@ export function ReaderLocaleScope({
   });
   const locale = consoleLocaleOf(me.data, readerLocale);
   setAmbientCatalogLocale(locale);
+  // `<html lang>` follows this page's language, and the console's own write
+  // (which runs after this one) stands aside while the scope is mounted.
+  const claim = useContext(LangClaimContext);
+  useEffect(() => {
+    if (claim) claim.current = true;
+    document.documentElement.lang = locale;
+    return () => {
+      if (claim) claim.current = false;
+    };
+  }, [claim, locale]);
   return (
     <LocaleContext.Provider value={locale}>
       <Fragment key={locale}>{children}</Fragment>
