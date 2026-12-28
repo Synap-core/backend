@@ -20,7 +20,11 @@ import type {
   ImportUnitLabel,
 } from "@synap/intelligence-client";
 import type { NoteUnit } from "./note-units.js";
-import type { KindField, KindShape } from "./extracted-records.js";
+import {
+  collapse,
+  type KindField,
+  type KindShape,
+} from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
   type ImportEngineName,
@@ -46,9 +50,41 @@ export const LABEL_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
 
 /** Said in the run's facts when the units engine was asked for and could not run. */
 export const UNITS_ENGINE_FALLBACK =
-  "the Intelligence Service has no import label route: the notes were read with the draw engine";
+  "the Intelligence Service has no import label route (found before any note was labelled): the notes were read with the draw engine";
 
-/** A unit the model gave no label for: skipped, with this reason. */
+/** What a batch the model answered short, or not at all, is called. */
+export const LABEL_INVALID_RESPONSE = "is_invalid_response";
+
+/**
+ * One import's engine state, owned by the caller and handed to every chunk
+ * (`DeepStructureOptions.unitsRun`): one engine and one model for the whole
+ * import, never one per chunk.
+ */
+export interface UnitsRun {
+  /** The model of the import's first answered batch: every later call asks for it. */
+  pin: { model?: string };
+  /** Notes (with units) labelled so far, across chunks. */
+  labelled: number;
+  /**
+   * Set once, before any note was labelled, when the label route is missing:
+   * the whole import is read with the draw engine.
+   */
+  fallback?: string;
+  /**
+   * Set when the model (or the route) is gone AFTER notes were labelled: the
+   * import is not switched to another engine or model; the notes left are not
+   * labelled and each is listed with this reason.
+   */
+  stopped?: string;
+}
+
+export const createUnitsRun = (): UnitsRun => ({ pin: {}, labelled: 0 });
+
+/**
+ * A unit with no label in a note whose batches all came back complete: not
+ * reachable through `labelNote` (a short batch fails the note); kept as the
+ * reason a missing label would be listed with, never a silent skip.
+ */
 export const UNIT_UNANSWERED_REASON = "the model gave no label for it";
 
 /** The minimal client the units engine needs (`IntelligenceHubClient.importLabel`). */
@@ -80,7 +116,11 @@ export interface UnitsEngineStats {
   stubNotes: number;
   /** Label calls answered. */
   batches: number;
-  /** Records whose kind the evidence table changed from the label's (decision 8). */
+  /** Notes not labelled because the pinned model or the route went away (`stopped`). */
+  notLabelled: number;
+  /** Labels naming a kind the model was not offered: made as a note. */
+  invalidKinds: number;
+  /** Records whose kind the evidence table changed from a kind the model did offer (decision 8). */
   kindDisagreements: number;
   /** Claims left out: not found in their unit. */
   claimsDropped: number;
@@ -95,6 +135,8 @@ export const emptyUnitsEngineStats = (): UnitsEngineStats => ({
   skipped: 0,
   stubNotes: 0,
   batches: 0,
+  notLabelled: 0,
+  invalidKinds: 0,
   kindDisagreements: 0,
   claimsDropped: 0,
   namesMade: 0,
@@ -169,10 +211,6 @@ export function labelKinds(
   return out;
 }
 
-/** Whitespace of any kind is one space. */
-const collapse = (text: string): string =>
-  text.normalize("NFC").replace(/\s+/g, " ").trim();
-
 /**
  * The label's claim when it is a span of its unit (whitespace aside), else
  * undefined: a claim the unit does not say is dropped (rule 19, stricter
@@ -216,10 +254,16 @@ export type NoteLabels =
 /**
  * Label a note's units, batch after batch. `pin` holds the model of the
  * import's first answered batch: every later call asks for it (the run is
- * read by one model). A failed call is tried once more; a missing route or
- * an unavailable pinned model is not retried (the caller decides: the run
- * falls back, or the note is not structured). Each unit keeps its first
- * label; a label for a unit not in its batch is ignored.
+ * read by one model), and an answer from another model counts as
+ * MODEL_UNAVAILABLE. A failed call is tried once more; a missing route or an
+ * unavailable pinned model is not retried, and the CALLER decides: a route
+ * missing before any note was labelled makes the run fall back to the draw
+ * engine, but once notes were labelled neither a missing route nor a model
+ * that is gone switches the engine or the model: the notes left are not
+ * labelled, each listed as not structured with that reason. A batch answered
+ * with fewer units than asked is a failed read (`is_invalid_response`), never a
+ * set of skipped units. Each unit keeps its first label; a label for a unit
+ * not in its batch is ignored.
  */
 export async function labelNote(
   client: LabelCapableClient,
@@ -234,11 +278,33 @@ export async function labelNote(
   let meta: StructureRunMeta | null = null;
   let batches = 0;
   for (const batch of labelBatches(units)) {
-    const call = () =>
-      client.importLabel(
+    const asked = new Set(batch.map((u: { n: number }) => u.n));
+    const call = async (): Promise<ImportLabelOutcome> => {
+      const out = await client.importLabel(
         { ...base, units: batch, ...(pin.model ? { model: pin.model } : {}) },
         { timeoutMs }
       );
+      if (!out.ok) return out;
+      const answered = out.answer.meta?.model;
+      if (pin.model && answered && answered !== pin.model)
+        return {
+          ok: false,
+          status: 0,
+          code: LABEL_MODEL_UNAVAILABLE,
+          error: `answered by ${answered}, not the pinned ${pin.model}`,
+        };
+      const got = new Set<number>();
+      for (const l of out.answer.units ?? [])
+        if (l && asked.has(l.n)) got.add(l.n);
+      if (got.size < asked.size)
+        return {
+          ok: false,
+          status: 0,
+          code: LABEL_INVALID_RESPONSE,
+          error: `the model labelled ${got.size} of ${asked.size} units`,
+        };
+      return out;
+    };
     let out = await call();
     if (
       !out.ok &&
@@ -251,7 +317,6 @@ export async function labelNote(
     const answer = out.answer;
     if (!pin.model && answer.meta?.model) pin.model = answer.meta.model;
     meta = mergeStructureRunMeta(meta, metaOf(answer.meta));
-    const asked = new Set(batch.map((u: { n: number }) => u.n));
     for (const label of answer.units ?? []) {
       if (!label || !asked.has(label.n) || labels.has(label.n)) continue;
       labels.set(label.n, label);

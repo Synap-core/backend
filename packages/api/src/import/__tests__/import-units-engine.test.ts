@@ -12,6 +12,7 @@ import type {
   ImportLabelRequest,
   ImportUnitLabel,
 } from "@synap/intelligence-client";
+import { createUnitsRun } from "../import-units.js";
 import {
   deepStructureImportItems,
   type StructureCapableClient,
@@ -51,7 +52,16 @@ type LabelFor = (unit: ImportLabelRequest["units"][number]) => ImportUnitLabel;
 /** A fake IS: the label route answers each unit with `labelFor`. */
 function fakeIs(
   labelFor: LabelFor,
-  opts: { model?: string; route?: "missing" } = {}
+  opts: {
+    model?: string;
+    route?: "missing";
+    /** The model a call answers with (default: the pinned one, else `model`). */
+    modelFor?: (call: number, req: ImportLabelRequest) => string;
+    /** From this call on (1-based), the IS refuses with this code. */
+    failFrom?: { call: number; code: string };
+    /** What a call's answer holds, whatever the units it was asked for. */
+    unitsFor?: (call: number, answered: ImportUnitLabel[]) => ImportUnitLabel[];
+  } = {}
 ) {
   const labelCalls: ImportLabelRequest[] = [];
   let structureCalls = 0;
@@ -75,6 +85,14 @@ function fakeIs(
     },
     async importLabel(req) {
       labelCalls.push(req);
+      const call = labelCalls.length;
+      if (opts.failFrom && call >= opts.failFrom.call)
+        return {
+          ok: false,
+          status: 503,
+          code: opts.failFrom.code,
+          error: "refused",
+        };
       if (opts.route === "missing")
         return {
           ok: false,
@@ -85,9 +103,16 @@ function fakeIs(
       return {
         ok: true,
         answer: {
-          units: req.units.map(labelFor),
+          units: (opts.unitsFor ?? ((_, all) => all))(
+            call,
+            req.units.map(labelFor)
+          ),
           meta: {
-            model: req.model ?? opts.model ?? "model-a",
+            model:
+              opts.modelFor?.(call, req) ??
+              req.model ??
+              opts.model ??
+              "model-a",
             provider: "fake",
             promptVersion: "import-label-v1",
           },
@@ -294,30 +319,37 @@ describe("units engine: a unit left out", () => {
     expect(ids).not.toContain("drawn-unaccounted");
   });
 
-  it("a unit the model did not answer is skipped, never lost", async () => {
-    const is = fakeIs(keepAsKnowledge);
-    const answerOne: typeof is.client.importLabel = async (req) => {
-      const out = await is.client.importLabel(req);
-      return out.ok
-        ? {
-            ...out,
-            answer: { ...out.answer, units: out.answer.units.slice(0, 1) },
-          }
-        : out;
-    };
+  it("a batch answered with fewer units than asked is a failed read, not skipped units", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      unitsFor: (_, all) => all.slice(0, 1),
+    });
     const res = await deepStructureImportItems(
       [note("Alpha", HEADED)],
-      { ...is.client, importLabel: answerOne },
+      is.client,
       { validSlugs: KINDS, engine: "units" },
       { logger }
     );
-    expect(res.stats.extractedFolded).toEqual([
-      expect.objectContaining({
-        reason: "skipped",
-        skipReason: "the model gave no label for it",
-        unit: 2,
-      }),
-    ]);
+    // Tried once more, then the note is not structured with the reason.
+    expect(is.labelCalls).toHaveLength(2);
+    expect(res.stats.notStructured).toEqual(["Alpha.md"]);
+    expect(res.stats.notStructuredWhy?.["Alpha.md"]).toMatch(
+      /is_invalid_response.*1 of 2/
+    );
+    expect(res.stats.extractedFolded).toEqual([]);
+    expect(creates(res.operations).filter((o) => o.ref !== "src0")).toEqual([]);
+  });
+
+  it("a batch answered with no unit at all is a failed read too", async () => {
+    const is = fakeIs(keepAsKnowledge, { unitsFor: () => [] });
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.notStructured).toEqual(["Alpha.md"]);
+    expect(res.stats.notStructuredWhy?.["Alpha.md"]).toMatch(/0 of 2/);
+    expect(res.stats.extractedFolded).toEqual([]);
   });
 });
 
@@ -513,5 +545,152 @@ describe("the run's facts keep the engine, so a rerun replays it", () => {
     expect(
       readSessionRunManifest({ run: { ...manifest, importEngine: "other" } })
     ).not.toHaveProperty("importEngine");
+  });
+});
+
+describe("units engine: a unit labelled note", () => {
+  it("stays a note and is no kind disagreement", async () => {
+    const is = fakeIs((u) => ({ ...keepAsKnowledge(u), kind: "note" }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const records = creates(res.operations).filter((o) => o.ref !== "src0");
+    expect(records.map((r) => r.profileSlug)).toEqual(["note", "note"]);
+    expect(res.stats.units).toMatchObject({
+      kindDisagreements: 0,
+      invalidKinds: 0,
+    });
+  });
+
+  it("a kind the model was not offered is counted apart from disagreements", async () => {
+    const is = fakeIs((u) => ({ ...keepAsKnowledge(u), kind: "spaceship" }));
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    expect(res.stats.units).toMatchObject({
+      invalidKinds: 2,
+      kindDisagreements: 0,
+    });
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    });
+    expect(quality.findings.map((f) => f.id)).toContain("units-invalid-kinds");
+  });
+});
+
+describe("units engine: the model goes away after the pin is set", () => {
+  const three = [
+    note("Alpha", HEADED),
+    note("Beta", HEADED),
+    note("Gamma", HEADED),
+  ];
+  const run = async (is: ReturnType<typeof fakeIs>) =>
+    deepStructureImportItems(
+      three,
+      is.client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      { logger }
+    );
+
+  it("MODEL_UNAVAILABLE labels no more notes, falls back to nothing, and says so", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      failFrom: { call: 2, code: "MODEL_UNAVAILABLE" },
+    });
+    const res = await run(is);
+    // Beta failed; Gamma was never sent; the draw engine never ran.
+    expect(is.labelCalls).toHaveLength(2);
+    expect(is.structureCalls()).toBe(0);
+    expect(res.stats.engineFallback).toBeUndefined();
+    expect(res.stats.notStructured).toEqual(["Beta.md", "Gamma.md"]);
+    expect(res.stats.notStructuredWhy?.["Gamma.md"]).toMatch(
+      /model-a.*no longer available/
+    );
+    expect(res.stats.units).toMatchObject({ notLabelled: 2 });
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    });
+    const finding = quality.findings.find((f) => f.id === "units-not-labelled");
+    expect(finding?.message).toMatch(/2 note\(s\).*model-a/);
+    expect(finding?.metric).toBe(2);
+  });
+
+  it("an answer from another model than the pinned one counts the same", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      modelFor: (call) => (call === 1 ? "model-a" : "model-b"),
+    });
+    const res = await run(is);
+    expect(is.labelCalls[1]!.model).toBe("model-a");
+    expect(is.labelCalls).toHaveLength(2);
+    expect(res.stats.notStructured).toEqual(["Beta.md", "Gamma.md"]);
+    expect(res.stats.notStructuredWhy?.["Beta.md"]).toMatch(/model-b.*model-a/);
+    expect(res.stats.units).toMatchObject({ notLabelled: 2 });
+  });
+});
+
+describe("units engine: one pin and one engine for a whole import", () => {
+  it("chunks share the model pinned by the first", async () => {
+    const is = fakeIs(keepAsKnowledge, { model: "model-a" });
+    const unitsRun = createUnitsRun();
+    for (const title of ["Alpha", "Beta"])
+      await deepStructureImportItems(
+        [note(title, HEADED)],
+        is.client,
+        { validSlugs: KINDS, engine: "units", unitsRun },
+        { logger }
+      );
+    expect(is.labelCalls.map((c) => c.model)).toEqual([undefined, "model-a"]);
+  });
+
+  it("a route missing before any note was labelled puts every chunk on draw", async () => {
+    const is = fakeIs(keepAsKnowledge, { route: "missing" });
+    const unitsRun = createUnitsRun();
+    const outs = [];
+    for (const title of ["Alpha", "Beta"])
+      outs.push(
+        await deepStructureImportItems(
+          [note(title, HEADED)],
+          is.client,
+          { validSlugs: KINDS, engine: "units", unitsRun },
+          { logger }
+        )
+      );
+    // Asked once; the second chunk did not ask again, and both drew.
+    expect(is.labelCalls).toHaveLength(1);
+    expect(is.structureCalls()).toBe(2);
+    for (const o of outs) expect(o.stats.engineFallback).toBeDefined();
+  });
+
+  it("a route found missing after notes were labelled does not switch later chunks to draw", async () => {
+    const is = fakeIs(keepAsKnowledge, {
+      failFrom: { call: 2, code: "is_route_missing" },
+    });
+    const unitsRun = createUnitsRun();
+    const first = await deepStructureImportItems(
+      [note("Alpha", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units", unitsRun },
+      { logger }
+    );
+    const second = await deepStructureImportItems(
+      [note("Beta", HEADED)],
+      is.client,
+      { validSlugs: KINDS, engine: "units", unitsRun },
+      { logger }
+    );
+    expect(first.stats.units).toMatchObject({ units: 2 });
+    expect(is.structureCalls()).toBe(0);
+    expect(second.stats.engineFallback).toBeUndefined();
+    expect(second.stats.notStructured).toEqual(["Beta.md"]);
+    expect(second.stats.units).toMatchObject({ notLabelled: 1 });
   });
 });

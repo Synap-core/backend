@@ -53,6 +53,7 @@ import {
   passageSignal,
   recordsOverCap,
   isInNote,
+  ORGANISATION_KINDS,
   reviewExtractedRecord,
   claimFromPassage,
   recordsPastSectionLimit,
@@ -68,15 +69,18 @@ import { noteUnits, type NoteUnit } from "./note-units.js";
 import {
   canLabel,
   claimInUnit,
+  createUnitsRun,
   emptyUnitsEngineStats,
   labelKinds,
   labelNote,
+  LABEL_MODEL_UNAVAILABLE,
   LABEL_ROUTE_MISSING,
   UNIT_UNANSWERED_REASON,
   UNITS_ENGINE_FALLBACK,
   type ImportEngine,
   type LabelCapableClient,
   type UnitsEngineStats,
+  type UnitsRun,
 } from "./import-units.js";
 import {
   mergeStructureRunMeta,
@@ -254,6 +258,14 @@ export interface DeepStructureStats {
   importEngine?: ImportEngine;
   /** Why the asked engine did not read the notes (`UNITS_ENGINE_FALLBACK`). */
   engineFallback?: string;
+  /**
+   * Set when the pinned model (or the label route) went away after notes were
+   * labelled: the notes left were not labelled (`units.notLabelled`), never
+   * read by another model or engine. Names the model.
+   */
+  unitsStopped?: string;
+  /** Why each note in `notStructured` is, by its name, when the engine knows. */
+  notStructuredWhy?: Record<string, string>;
   /**
    * The units engine's counts. Its records are drawn records like any
    * (`extractedDrawn` = units, each made, merged, or skipped and listed in
@@ -478,6 +490,12 @@ interface DeepStructureOptions {
    * said in `engineFallback`.
    */
   engine?: ImportEngine;
+  /**
+   * The engine state of the WHOLE import (`createUnitsRun`): one pin of the
+   * model and one engine decision, owned by the caller and handed to every
+   * chunk. Absent: this call is the whole import.
+   */
+  unitsRun?: UnitsRun;
   /**
    * The first line of every structure call's `context`, before the note's
    * path and frontmatter: what the IS matches its source guidance on
@@ -897,18 +915,25 @@ export async function deepStructureImportItems(
   let unitsEngine = opts.engine === "units";
   let engineFallback: string | undefined;
   let unitsStats: UnitsEngineStats | undefined;
+  const unitsRun = opts.unitsRun ?? createUnitsRun();
+  /** Why a note the units engine could not label is not structured. */
+  const whyNotStructured: Array<string | undefined> = new Array(items.length);
   const unitsOf: Array<NoteUnit[] | undefined> = new Array(items.length);
   const labelsOf: Array<Map<number, ImportUnitLabel> | undefined> = new Array(
     items.length
   );
-  if (unitsEngine && !canLabel(client)) {
+  if (unitsEngine && !unitsRun.fallback && !canLabel(client)) {
+    // Decided once for the import, before any note was labelled.
+    unitsRun.fallback = UNITS_ENGINE_FALLBACK;
+  }
+  if (unitsEngine && unitsRun.fallback) {
     unitsEngine = false;
-    engineFallback = UNITS_ENGINE_FALLBACK;
+    engineFallback = unitsRun.fallback;
   }
   if (unitsEngine && canLabel(client)) {
     const labeller = client;
     const counts = emptyUnitsEngineStats();
-    const pin: { model?: string } = {};
+    const pin = unitsRun.pin;
     const kinds = labelKinds(
       opts.validSlugs,
       opts.kindShapes,
@@ -922,7 +947,11 @@ export async function deepStructureImportItems(
       id: p.id,
       name: p.name,
     }));
-    /** One note's units and labels; "missing" when the IS has no label route. */
+    /** The import is not switched to another model or engine: say so, once. */
+    const stop = (reason: string) => {
+      unitsRun.stopped ??= reason;
+    };
+    /** One note's units and labels; "missing" when the IS has no label route yet. */
     const labelItem = async (i: number): Promise<"missing" | undefined> => {
       const item = items[i];
       if (!item.body || !item.body.trim()) return undefined;
@@ -933,6 +962,11 @@ export async function deepStructureImportItems(
         labelsOf[i] = new Map();
         extracted[i] = { entities: [], relations: [] };
         counts.stubNotes++;
+        return undefined;
+      }
+      if (unitsRun.stopped) {
+        counts.notLabelled++;
+        whyNotStructured[i] = unitsRun.stopped;
         return undefined;
       }
       try {
@@ -952,15 +986,38 @@ export async function deepStructureImportItems(
           timeoutMs
         );
         if (!out.ok) {
-          if (out.code === LABEL_ROUTE_MISSING) return "missing";
-          // A failed call, or the pinned model unavailable: the note is
-          // imported as its own note only, never read by another model.
+          if (out.code === LABEL_ROUTE_MISSING) {
+            // Before any note was labelled: the whole import is read with
+            // the draw engine. After: no other engine, the notes left stay
+            // unlabelled and are listed.
+            if (unitsRun.labelled === 0) return "missing";
+            stop(
+              `the Intelligence Service lost its import label route after ${unitsRun.labelled} note(s) were labelled${
+                pin.model ? ` with ${pin.model}` : ""
+              }`
+            );
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+            return undefined;
+          }
+          if (out.code === LABEL_MODEL_UNAVAILABLE && pin.model) {
+            stop(
+              `the model ${pin.model} this import was read with is no longer available (${out.error})`
+            );
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+            return undefined;
+          }
+          // A failed call: the note is imported as its own note only, never
+          // read by another model.
+          whyNotStructured[i] = `${out.code}: ${out.error}`;
           deps.logger.warn(
             { code: out.code, error: out.error, title: item.title },
             "deep import: unit labels failed for item"
           );
           return undefined;
         }
+        unitsRun.labelled++;
         unitsOf[i] = units;
         labelsOf[i] = out.labels;
         counts.batches += out.batches;
@@ -972,6 +1029,7 @@ export async function deepStructureImportItems(
           ...(out.meta ? { meta: out.meta } : {}),
         };
       } catch (err) {
+        whyNotStructured[i] = "unit labels failed";
         deps.logger.warn(
           { err, title: item.title },
           "deep import: unit labels failed for item"
@@ -991,6 +1049,20 @@ export async function deepStructureImportItems(
       if (pin.model) {
         const outs = await Promise.all(wave.map(labelItem));
         missing = outs.includes("missing");
+        if (missing && unitsRun.labelled > 0) {
+          // Notes of this wave were labelled: no other engine now.
+          missing = false;
+          stop(
+            `the Intelligence Service lost its import label route after notes were labelled${
+              pin.model ? ` with ${pin.model}` : ""
+            }`
+          );
+          wave.forEach((i: number, k: number) => {
+            if (outs[k] !== "missing") return;
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+          });
+        }
       } else {
         for (const i of wave) {
           if ((await labelItem(i)) === "missing") {
@@ -1010,11 +1082,13 @@ export async function deepStructureImportItems(
     }
     if (missing) {
       // Nothing of the units engine is kept: the run is read as it always was.
+      unitsRun.fallback = UNITS_ENGINE_FALLBACK;
       unitsEngine = false;
       engineFallback = UNITS_ENGINE_FALLBACK;
       extracted.fill(null);
       unitsOf.fill(undefined);
       labelsOf.fill(undefined);
+      whyNotStructured.fill(undefined);
       wsVotes.clear();
     } else {
       unitsStats = counts;
@@ -1146,6 +1220,7 @@ export async function deepStructureImportItems(
   let itemsProcessed = 0;
   let itemsFailed = 0;
   const notStructured: string[] = [];
+  const notStructuredWhy: Record<string, string> = {};
   const emptySkipped: string[] = [];
   const unansweredNoteRefs: string[] = [];
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
@@ -1260,10 +1335,12 @@ export async function deepStructureImportItems(
           named.push({ name: n.name.trim(), kind: n.kind, unit });
       // An alias of a vault note is that note's subject, under its name.
       const title = aliasTitleByNorm.get(normTitle(shortTitle)) ?? shortTitle;
-      const modelSlug =
-        typeof label.kind === "string" && opts.validSlugs.has(label.kind)
-          ? label.kind
-          : "note";
+      // A kind the model was not offered is made as a note, and counted as
+      // its own thing, apart from the evidence-vs-label disagreements.
+      const offered =
+        typeof label.kind === "string" && opts.validSlugs.has(label.kind);
+      if (!offered) counts.invalidKinds++;
+      const modelSlug = offered ? (label.kind as string) : "note";
       const claim = claimInUnit(label.claim, unit.text);
       if (typeof label.claim === "string" && label.claim.trim() && !claim)
         counts.claimsDropped++;
@@ -1405,9 +1482,7 @@ export async function deepStructureImportItems(
     // the unit says as whole words, of a kind the pod has, that the identity
     // rules make a person or an organisation (rules 1, 2 and 9), named by the
     // block of the note that names it (rule 26). Once per note.
-    const orgSlug = ["company", "organization", "organisation"].find((k) =>
-      opts.validSlugs.has(k)
-    );
+    const orgSlug = [...ORGANISATION_KINDS].find((k) => opts.validSlugs.has(k));
     const seenNames = new Set<string>();
     for (const { name, kind, unit } of named) {
       const nameSlug =
@@ -1415,7 +1490,7 @@ export async function deepStructureImportItems(
           ? opts.validSlugs.has("person")
             ? "person"
             : undefined
-          : ["company", "organization", "organisation"].includes(kind)
+          : ORGANISATION_KINDS.has(kind)
             ? orgSlug
             : undefined;
       const title = (aliasTitleByNorm.get(normTitle(name)) ?? name).slice(
@@ -1525,6 +1600,8 @@ export async function deepStructureImportItems(
         itemsFailed++;
         continue;
       }
+      if (whyNotStructured[i])
+        notStructuredWhy[itemName(items[i])] = whyNotStructured[i] as string;
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
       notStructured.push(itemName(items[i]));
@@ -2181,6 +2258,10 @@ export async function deepStructureImportItems(
       homesByWorkspace,
       ...(opts.engine === "units" ? { importEngine: "units" as const } : {}),
       ...(engineFallback ? { engineFallback } : {}),
+      ...(unitsRun.stopped && unitsStats?.notLabelled
+        ? { unitsStopped: unitsRun.stopped }
+        : {}),
+      ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
       ...(unitsStats ? { units: unitsStats } : {}),
     },
   };

@@ -95,6 +95,7 @@ import {
   type SectionRunnerUp,
 } from "../import/import-deep.js";
 import {
+  createUnitsRun,
   mergeUnitsEngineStats,
   type ImportEngine,
   type UnitsEngineStats,
@@ -2607,6 +2608,11 @@ export class ImportOrchestrator {
     // The units engine's counts and fallback, across chunks (plan 4ad38d8f).
     let unitsStats: UnitsEngineStats | undefined;
     let engineFallback: string | undefined;
+    let unitsStopped: string | undefined;
+    const notStructuredWhy: Record<string, string> = {};
+    // One pin of the model and one engine decision for the whole import,
+    // never one per chunk.
+    const unitsRun = createUnitsRun();
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
@@ -2637,6 +2643,7 @@ export class ImportOrchestrator {
           ...(availableRelationTypes ? { availableRelationTypes } : {}),
           runWorkspaceId: workspaceId,
           ...(input.engine ? { engine: input.engine } : {}),
+          unitsRun,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
           validateEntity,
@@ -2741,6 +2748,8 @@ export class ImportOrchestrator {
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
       unitsStats = mergeUnitsEngineStats(unitsStats, deep.stats.units);
       engineFallback = engineFallback ?? deep.stats.engineFallback;
+      unitsStopped = unitsStopped ?? deep.stats.unitsStopped;
+      Object.assign(notStructuredWhy, deep.stats.notStructuredWhy);
       // The chunk's refs are namespaced below: its changes follow them.
       for (const [ref, changes] of Object.entries(deep.stats.changedBy ?? {}))
         changedBy[`c${c}_${ref}`] = changes;
@@ -2951,6 +2960,8 @@ export class ImportOrchestrator {
       changedBy,
       ...(input.engine === "units" ? { importEngine: input.engine } : {}),
       ...(engineFallback ? { engineFallback } : {}),
+      ...(unitsStopped ? { unitsStopped } : {}),
+      ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
       ...(unitsStats ? { units: unitsStats } : {}),
       ...matched.stats,
       sourceDocCount,

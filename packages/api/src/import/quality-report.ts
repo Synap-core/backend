@@ -882,6 +882,28 @@ export function buildImportQualityReport(
       message: `The units engine was asked for, but ${stats.engineFallback}.`,
     });
   }
+  const notLabelled = num(unitsEngine?.notLabelled);
+  if (notLabelled && notLabelled > 0) {
+    findings.push({
+      id: "units-not-labelled",
+      severity: "warn",
+      message: `${notLabelled} note(s) were not read by the units engine: ${
+        typeof stats.unitsStopped === "string" && stats.unitsStopped
+          ? stats.unitsStopped
+          : "the pinned model went away"
+      }. They are imported as their own notes only; no other model or engine read them.`,
+      metric: notLabelled,
+    });
+  }
+  const invalidKinds = num(unitsEngine?.invalidKinds);
+  if (invalidKinds && invalidKinds > 0) {
+    findings.push({
+      id: "units-invalid-kinds",
+      severity: "info",
+      message: `${invalidKinds} unit(s) were labelled with a kind the AI was not offered: they were made as notes.`,
+      metric: invalidKinds,
+    });
+  }
   const kindDisagreements = num(unitsEngine?.kindDisagreements);
   if (kindDisagreements && kindDisagreements > 0) {
     findings.push({

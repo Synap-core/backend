@@ -316,7 +316,11 @@ const URL_KINDS = new Set([
   "video",
 ]);
 
-const ORGANISATION_KINDS = new Set(["company", "organization", "organisation"]);
+export const ORGANISATION_KINDS = new Set([
+  "company",
+  "organization",
+  "organisation",
+]);
 
 /**
  * Kinds that name someone or an organisation (rule 6): a record the model
@@ -1530,7 +1534,7 @@ const normLine = (line: string): string =>
     .trim();
 
 /** Whitespace of any kind is one space: how an excerpt is found in its note. */
-const collapse = (text: string): string =>
+export const collapse = (text: string): string =>
   text.normalize("NFC").replace(/\s+/g, " ").trim();
 
 /** The source note as compared for copying (built once per note). */
@@ -2780,7 +2784,9 @@ export function reviewExtractedRecord(
     ...(typed ? { passage: typed } : {}),
     source,
     validSlugs,
-    quoted: Boolean(excerpt),
+    // A unit's excerpt is its own text, always found: not evidence that the
+    // unit is an idea, so under the units engine it never retypes a note.
+    quoted: !context.unit && Boolean(excerpt),
     isOrganisation: () =>
       record.slug === "note" &&
       (isOrganisationName(record.title) || isLooseName(record.title)) &&
