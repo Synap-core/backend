@@ -64,9 +64,46 @@ vi.mock("@synap/database", async (importOriginal) => {
 const workersOf = vi.hoisted(() => ({
   list: [] as Array<{ playbookId: string; state: "running" | "paused" }>,
 }));
+// What a sweep did, in order: the counts and the loop's own reads.
+const order = vi.hoisted(() => ({ calls: [] as string[] }));
 vi.mock("../../playbooks/workers.js", () => ({
-  listEnabledWorkers: vi.fn(async () => workersOf.list),
+  listEnabledWorkers: vi.fn(async () => {
+    order.calls.push("loop");
+    return workersOf.list;
+  }),
 }));
+vi.mock("../goal-recheck.js", async (orig) => {
+  const real = await orig<typeof import("../goal-recheck.js")>();
+  return {
+    ...real,
+    recheckGoalCounts: (...a: Parameters<typeof real.recheckGoalCounts>) => {
+      order.calls.push("recheck");
+      return real.recheckGoalCounts(...a);
+    },
+  };
+});
+vi.mock("../goal-first-count.js", async (orig) => {
+  const real = await orig<typeof import("../goal-first-count.js")>();
+  return {
+    ...real,
+    countUngradedChecks: (
+      ...a: Parameters<typeof real.countUngradedChecks>
+    ) => {
+      order.calls.push("first-count");
+      return real.countUngradedChecks(...a);
+    },
+  };
+});
+vi.mock("../goal-recount.js", async (orig) => {
+  const real = await orig<typeof import("../goal-recount.js")>();
+  return {
+    ...real,
+    recountGoalChecks: (...a: Parameters<typeof real.recountGoalChecks>) => {
+      order.calls.push("recount");
+      return real.recountGoalChecks(...a);
+    },
+  };
+});
 
 vi.mock("../../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
@@ -892,6 +929,18 @@ describe("the seams that run it", () => {
     );
     expect(proposedFor).toContain(id);
     expect(proposedFor).not.toContain(off);
+  });
+
+  it("the counts come first: a goal's loop decides after the re-check, the first count and the recount", async () => {
+    await goal({ name: "Counted first" });
+    order.calls.length = 0;
+    expect((await sweepGoalLoops()).failed).toBe(0);
+    expect(order.calls.slice(0, 3)).toEqual([
+      "recheck",
+      "first-count",
+      "recount",
+    ]);
+    expect(order.calls).toContain("loop");
   });
 
   it("F5 — the sweep pages on past its page size: no goal is starved", async () => {
