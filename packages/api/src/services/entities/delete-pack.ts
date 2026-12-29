@@ -50,6 +50,11 @@ import {
   type RemovedRecord,
   type StoredItemOutcome,
 } from "@synap-core/types/proposals/item-pack";
+import {
+  FAILURE_HANDLING_KEY,
+  failureHandlingStamp,
+  readFailureHandling,
+} from "@synap-core/types/proposals/failure-handling";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   db,
@@ -66,6 +71,7 @@ import {
   ne,
   personChangedRecordsSince,
   proposals,
+  ProposalStatus,
   verifyPermission,
 } from "@synap/database";
 import { enqueueSearchIndex, getBoss } from "@synap/events";
@@ -82,6 +88,7 @@ import {
 import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { keepRowAsRecorded } from "../../routers/proposals/failure-classification.js";
+import { AUTO_APPLY_KEY } from "../proposals/auto-apply-failed.js";
 import { readLatestApprovalRun } from "../proposals/approval-runs.js";
 import {
   recordItemOutcomes,
@@ -463,7 +470,7 @@ export async function applyDeletePack(args: {
   for (const chunk of chunksOf(pack.items, DELETE_PACK_CHUNK)) {
     const removedBefore = chunk
       .map((item) => item.ref)
-      .filter((ref) => prior[ref]?.outcome === "applied");
+      .filter((ref) => prior[ref]?.outcome === "applied" && !prior[ref].lost);
     const rejected = chunk
       .map((item) => item.ref)
       .filter((ref) => isItemRejected(args.data, ref));
@@ -673,6 +680,8 @@ export async function restoreDeletePack(
  * Undo a removal that never finished: put back what it removed and leave the
  * request where it stands (failed, rejected, withdrawn, expired), since that
  * was decided apart. Under the request's apply lock, on what it holds then.
+ * It ENDS the pod's own retries: the approval they replay is dropped and the
+ * failure is the person's, whose new approval may still remove them again.
  */
 export async function undoUnfinishedRemoval(args: {
   proposalId: string;
@@ -690,21 +699,34 @@ export async function undoUnfinishedRemoval(args: {
   }
   return withProposalApplyLock(proposalId, async () => {
     const [row] = await db
-      .select({ outcomes: drizzleSql<unknown>`${proposals.data}->'outcomes'` })
+      .select({
+        status: proposals.status,
+        outcomes: drizzleSql<unknown>`${proposals.data}->'outcomes'`,
+        failure: drizzleSql<unknown>`${proposals.data}->'failure'`,
+      })
       .from(proposals)
       .where(eq(proposals.id, proposalId));
+    if (row?.status === ProposalStatus.APPROVED) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This request finished while you were undoing it, so nothing was put back. Undo it now.",
+      });
+    }
     const current = { outcomes: row?.outcomes };
     const records = removedByDeletePack(current);
     const { restored, notRestored } = await restoreDeletePack(records);
     const after = outcomesAfterRestore(current, {
       restored,
+      lost: notRestored,
       userId,
       reopen: false,
     });
+    const failure = personHoldsFailure(row?.failure);
     await db
       .update(proposals)
       .set({
-        data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ outcomes: after })}::jsonb`,
+        data: drizzleSql`(COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ outcomes: after, ...(failure ? { failure } : {}) })}::jsonb) - ${AUTO_APPLY_KEY}::text`,
         updatedAt: new Date(),
       })
       .where(eq(proposals.id, proposalId));
@@ -736,6 +758,24 @@ export async function undoUnfinishedRemoval(args: {
         : {}),
     };
   });
+}
+
+/** The recorded failure, handed to the person: no retry answers it any more. */
+function personHoldsFailure(failure: unknown): Record<string, unknown> | null {
+  if (!failure || typeof failure !== "object") return null;
+  const was = failure as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    ...was,
+    [FAILURE_HANDLING_KEY]: failureHandlingStamp({
+      owner: "person",
+      why: "not_fixable",
+      at: new Date(),
+      errorId: text(was.errorId),
+      errorClass: text(was.errorClass),
+      priorReturns: readFailureHandling({ failure })?.returns ?? {},
+    }),
+  };
 }
 
 export const notRestoredSentence = (lost: number, of: number): string =>

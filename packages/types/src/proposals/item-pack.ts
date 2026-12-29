@@ -53,6 +53,8 @@ export interface StoredItemOutcome {
   /** `reverting` / `reverted` only: who undoes it, and when it had been applied (ISO). */
   revertedBy?: string;
   appliedAt?: string;
+  /** `applied` only: an undo could not put it back (purged, removed again). */
+  lost?: true;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -118,6 +120,7 @@ export function readItemOutcomes(
           ? { revertedBy: o.revertedBy }
           : {}),
         ...(typeof o.appliedAt === "string" ? { appliedAt: o.appliedAt } : {}),
+        ...(o.lost === true ? { lost: true as const } : {}),
       };
     }
   }
@@ -451,10 +454,14 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
   };
 }
 
-/** Did an approval apply part of this pack, whatever became of the request? */
+/**
+ * Did an approval apply part of this pack, whatever became of the request?
+ * What an undo already tried and could not put back no longer counts. SQL
+ * twin: `NOT_PARTLY_APPLIED` (`proposal-transition.ts`).
+ */
 export function hasAppliedItems(data: unknown): boolean {
   return Object.values(readItemOutcomes(data)).some(
-    (o) => o.outcome === "applied"
+    (o) => o.outcome === "applied" && !o.lost
   );
 }
 
@@ -467,18 +474,24 @@ export interface RemovedRecord {
 /** What a pack's approval removed and has not put back, from its outcomes. */
 export function removedByDeletePack(data: unknown): RemovedRecord[] {
   return Object.entries(readItemOutcomes(data))
-    .filter(([, o]) => o.outcome === "applied")
+    .filter(([, o]) => o.outcome === "applied" && !o.lost)
     .map(([id, o]) => ({ id, at: o.at }));
 }
 
 /**
- * The outcomes after an undo: each restored record reads undone; a request
+ * The outcomes after an undo: each restored record reads undone, each one that
+ * could not come back is `lost`, so Undo is not offered for it for ever; a request
  * that goes back to review (`reopen`) starts with none, so approving it again
  * removes them again.
  */
 export function outcomesAfterRestore(
   data: unknown,
-  args: { restored: readonly string[]; userId: string; reopen: boolean }
+  args: {
+    restored: readonly string[];
+    lost?: readonly string[];
+    userId: string;
+    reopen: boolean;
+  }
 ): Record<string, StoredItemOutcome> {
   if (args.reopen) return {};
   const outcomes = readItemOutcomes(data);
@@ -492,6 +505,10 @@ export function outcomesAfterRestore(
       revertedBy: args.userId,
       appliedAt: was.at,
     };
+  }
+  for (const id of args.lost ?? []) {
+    const was = outcomes[id];
+    if (was) outcomes[id] = { ...was, lost: true };
   }
   return outcomes;
 }

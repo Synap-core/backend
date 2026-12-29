@@ -605,6 +605,24 @@ describe("a record already known by its link", () => {
 });
 
 describe("review path: the second service's first import", () => {
+  it("a record removed here still matches its live twin by its code, and is not left out", async () => {
+    // Two records of one song: B's own, then removed; A's, live, holds the code.
+    await steady(B, [rec({ id: "b9", name: "Song at B" })], { code: false });
+    await q(`update entities set deleted_at = now()`);
+    await steady(A, [rec()]);
+    const [live] = await tracks();
+    const { key, proposals } = await firstRun(
+      B,
+      [rec({ id: "b9", name: "Song at B" })],
+      { approve: false }
+    );
+    expect(proposals).toHaveLength(1);
+    expect(JSON.stringify(proposals[0]!.data)).toContain(
+      `"existingEntityId":"${live!.id}"`
+    );
+    expect(h.state[key]).toMatchObject({ counts: { skipped: 0, merged: 1 } });
+  });
+
   it("is filed, links the existing record on approval and creates nothing", async () => {
     await firstRun(A, [rec({ artist: "Ana" })]);
     const [made] = await tracks();

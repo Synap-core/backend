@@ -10,6 +10,7 @@
  */
 
 import {
+  hasAppliedItems,
   readDeletePack,
   readItemDispositions,
   readItemOutcomes,
@@ -203,7 +204,7 @@ export function deriveDeletePackReview(proposal: {
         !applied &&
         status !== "pending" &&
         status !== "reverted" &&
-        done.some((o) => o.outcome === "applied"),
+        hasAppliedItems(data),
     },
   };
 }

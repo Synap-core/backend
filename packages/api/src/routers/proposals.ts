@@ -664,11 +664,11 @@ export async function withdrawOwnProposal(
     });
   }
 
-  // Its approval removed some records and stopped: withdrawing would close the
-  // request over them. While it runs the request is pending, and withdrawing
-  // stops it (`applyDeletePack`).
+  // Its approval removed some records: withdrawing would close the request over
+  // them, whether it failed or a crashed run left it pending. A PERSON may
+  // still withdraw a pending one, which stops the run (`applyDeletePack`).
   if (
-    from === ProposalStatus.APPROVAL_FAILED &&
+    (from === ProposalStatus.APPROVAL_FAILED || actingAgentUserId) &&
     hasAppliedItems(proposal.data)
   ) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: PARTLY_DONE });
@@ -3223,7 +3223,6 @@ export const proposalsRouter = router({
       // becomes of them is a person's to say. A person's no stops it there,
       // and Undo stays (`revertableForRow`).
       if (
-        proposal.status === ProposalStatus.APPROVAL_FAILED &&
         (ctx.agentUserId ?? getActingAgentUserId()) &&
         hasAppliedItems(proposal.data)
       ) {
@@ -4675,6 +4674,7 @@ export const proposalsRouter = router({
           ? {
               outcomes: outcomesAfterRestore(existingData, {
                 restored: restoredRecords.restored,
+                lost: restoredRecords.notRestored,
                 userId,
                 reopen: input.reopen,
               }),

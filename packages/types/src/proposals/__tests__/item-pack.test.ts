@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   DELETE_PACK_SCHEMA,
+  hasAppliedItems,
   outcomesAfterRestore,
   readDeletePack,
   readItemPackRefs,
@@ -115,6 +116,18 @@ describe("a removal of many records", () => {
       revertedBy: "u",
     });
     expect(undone.b).toEqual(removal.outcomes.b);
+    // One purged since cannot come back: Undo is not offered for it for ever.
+    const purged = {
+      ...removal,
+      outcomes: outcomesAfterRestore(removal, {
+        restored: [],
+        lost: ["a"],
+        userId: "u",
+        reopen: false,
+      }),
+    };
+    expect(removedByDeletePack(purged)).toEqual([]);
+    expect(hasAppliedItems(purged)).toBe(false);
     expect(
       outcomesAfterRestore(removal, {
         restored: ["a"],

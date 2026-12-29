@@ -351,7 +351,9 @@ async function handBack(
         and(
           eq(proposals.id, row.id),
           eq(proposals.status, ProposalStatus.APPROVAL_FAILED),
-          drizzleSql`(${proposals.data} -> 'failure' ->> 'errorId') IS NOT DISTINCT FROM ${errorId}`
+          drizzleSql`(${proposals.data} -> 'failure' ->> 'errorId') IS NOT DISTINCT FROM ${errorId}`,
+          // Nobody answered it meanwhile (an undo hands it to the person).
+          drizzleSql`(${proposals.data} #>> '{failure,handling,at}') IS NOT DISTINCT FROM ${prior?.at ?? null}`
         )
       )
       .returning({ id: proposals.id });

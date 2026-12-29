@@ -592,6 +592,11 @@ describe("a record removed from the pod does not come back with the next sync", 
     }));
     await runConnectionSync({ provider: PROVIDER });
   }
+  const leftOut = (n: number) => ({
+    created: 0,
+    skipped: n,
+    skippedBy: { removed_from_pod: n },
+  });
   const two = () => [track(), track({ id: "t2", name: "Song B" })];
 
   it("the rule applies by itself: nothing is made again, the others still follow", async () => {
@@ -605,6 +610,7 @@ describe("a record removed from the pod does not come back with the next sync", 
     ];
     await steadyRun();
     expect(await live()).toEqual([{ title: "Song B (remaster)" }]);
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
     expect(
       await q(`select id from entities where type = 'track'`)
     ).toHaveLength(2);
@@ -620,6 +626,8 @@ describe("a record removed from the pod does not come back with the next sync", 
     await remove();
     await reviewedRun(only);
     expect(await asked()).toEqual([]);
+    // A deliberate re-import that brings nothing back says so.
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
 
     h.items = two();
     await reviewedRun(only);

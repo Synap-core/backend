@@ -32,6 +32,7 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+import { OpenAPIHono } from "@hono/zod-openapi";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -128,7 +129,12 @@ import {
 } from "../../../routers/mcp/handlers/shared.js";
 import { proposalsRouter } from "../../../routers/proposals.js";
 import { signalsRouter } from "../../../routers/signals.js";
-import { applyProposalApproval } from "../../../routers/proposals/apply-approval.js";
+import {
+  applyProposalApproval,
+  completeProposalApproval,
+} from "../../../routers/proposals/apply-approval.js";
+import { registerEntitiesRoutes } from "../../../routers/hub-protocol/rest/entities.js";
+import { runAutoApplyJob } from "../../proposals/auto-apply-failed.js";
 import { runApprovalJob } from "../../proposals/approval-runs.js";
 import { revertableForRow } from "../../../routers/proposals/revert.js";
 import { recordGate } from "../../proposals/record-gate.js";
@@ -440,6 +446,86 @@ describe("asking: one request, nothing removed", () => {
   });
 });
 
+describe("the Hub route, POST /entities/batch-delete", () => {
+  /** The route behind a stub of what the hub auth middleware sets. */
+  function post(
+    body: Record<string, unknown>,
+    as: { userId?: string | null; scopes?: string[]; agentUserId?: string } = {}
+  ) {
+    const app = new OpenAPIHono();
+    app.use("*", async (c, next) => {
+      const set = c.set as unknown as (key: string, value: unknown) => void;
+      if (as.userId !== null) set("userId", as.userId ?? OWNER);
+      set("scopes", as.scopes ?? ["hub-protocol.read", "hub-protocol.write"]);
+      if (as.agentUserId) set("agentUserId", as.agentUserId);
+      await next();
+    });
+    registerEntitiesRoutes(app as never);
+    return app.request("/entities/batch-delete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+  const waiting = async () =>
+    (await q(`select id from proposals where status = 'pending'`)).rows.length;
+
+  it.each([
+    ["a key that may not write", { scopes: ["hub-protocol.read"] }, {}],
+    ["nobody signed in", { userId: null }, {}],
+    ["another person named in the body", {}, { userId: OTHER }],
+  ])("%s: refused, nothing filed", async (_who, as, body) => {
+    const entityIds = await seed(1);
+    expect((await post({ entityIds, ...body }, as)).status).toBe(403);
+    expect(await waiting()).toBe(0);
+    expect(await removedOf(entityIds)).toEqual([]);
+  });
+
+  it.each([
+    ["none", 0],
+    ["one more than the most", DELETE_PACK_MAX_ITEMS + 1],
+  ])("%s: refused as a bad request", async (_n, n) => {
+    const entityIds = Array.from({ length: n }, () => randomUUID());
+    expect((await post({ entityIds })).status).toBe(400);
+    expect(await waiting()).toBe(0);
+  });
+
+  it("takes the most it says it takes", async () => {
+    const entityIds = Array.from({ length: DELETE_PACK_MAX_ITEMS }, () =>
+      randomUUID()
+    );
+    const res = await post({ entityIds });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      status: "nothing_to_remove",
+      leftOut: [{ count: DELETE_PACK_MAX_ITEMS }],
+    });
+  });
+
+  it.each([
+    ["an agent's key", { agentUserId: AGENT }],
+    ["a person's own key", {}],
+  ])(
+    "%s: always a request, and an id not theirs is left out",
+    async (_k, as) => {
+      const mine = await seed(2);
+      const [theirs] = await seed(1, { owner: OTHER });
+      const res = await post(
+        { entityIds: [...mine, theirs], reasoning: "Taken out of its source" },
+        as
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        status: "proposed",
+        count: 2,
+        leftOut: [{ count: 1, ids: [theirs] }],
+      });
+      expect(await waiting()).toBe(1);
+      expect(await removedOf([...mine, theirs!])).toEqual([]);
+    }
+  );
+});
+
 describe("the pages that count or list it", () => {
   it("needs-you names the request, never its records", async () => {
     const ids = await seed(30);
@@ -718,7 +804,7 @@ describe("a removal that does not finish", () => {
       "rejected",
       (proposalId: string) => person().reject({ proposalId, reason: "Wait" }),
     ],
-    ["withdrawn", (proposalId: string) => agent().withdraw({ proposalId })],
+    ["withdrawn", (proposalId: string) => person().withdraw({ proposalId })],
   ])(
     "%s while it runs, it stops, says how far it got, and can be undone",
     async (status, close) => {
@@ -786,6 +872,128 @@ describe("a removal that does not finish", () => {
     await expect(
       agent().reject({ proposalId, reason: "Not needed" })
     ).rejects.toThrow(/already applied/);
+  });
+
+  it("a crashed run left it pending with records gone: its agent can neither withdraw nor reject it", async () => {
+    const ids = await seed(3);
+    const { proposalId } = await ask(ids);
+    await q(
+      `update proposals set data = data || jsonb_build_object('outcomes', jsonb_build_object($2::text, jsonb_build_object('outcome', 'applied', 'at', now()))) where id = $1`,
+      [proposalId, ids[0]]
+    );
+    await expect(agent().withdraw({ proposalId })).rejects.toThrow(
+      /already applied/
+    );
+    await expect(
+      agent().reject({ proposalId, reason: "Not needed" })
+    ).rejects.toThrow(/already applied/);
+    expect((await proposalRow(proposalId)).status).toBe("pending");
+  });
+
+  describe("the pod's own retry after an undo", () => {
+    /** Failed midway, its retry scheduled as the hand-back does it. */
+    async function retryScheduled() {
+      const made = await stoppedMidway();
+      const { data } = await proposalRow(made.proposalId);
+      const { failure } = data as unknown as {
+        failure: { errorId?: string };
+      };
+      const errorId = failure.errorId ?? null;
+      const patch = {
+        failure: {
+          ...failure,
+          handling: {
+            owner: "system",
+            why: "retrying",
+            at: new Date().toISOString(),
+            errorId,
+            errorClass: "transient",
+            returns: {},
+          },
+        },
+        autoApply: {
+          revision: 0,
+          approvedBy: OWNER,
+          approvedAt: new Date().toISOString(),
+          input: {},
+          runs: 0,
+          retries: 0,
+          claimed: null,
+        },
+      };
+      await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+        made.proposalId,
+        JSON.stringify(patch),
+      ]);
+      return { ...made, errorId };
+    }
+    const retry = (proposalId: string, errorId: string | null) =>
+      runAutoApplyJob({ proposalId, errorId, trigger: "retry" });
+
+    it("with no undo it runs, and finishes the removal", async () => {
+      const { ids, proposalId, errorId } = await retryScheduled();
+      expect(await retry(proposalId, errorId)).toEqual({ status: "succeeded" });
+      expect(await removedOf(ids)).toHaveLength(450);
+    });
+
+    it("undone, it removes nothing; the person's new approval still can", async () => {
+      const { ids, proposalId, errorId } = await retryScheduled();
+      await person().revert({ proposalId });
+      const { data } = await proposalRow(proposalId);
+      expect(data).not.toHaveProperty("autoApply");
+      expect(data).toMatchObject({
+        failure: { handling: { owner: "person" } },
+      });
+      expect(await retry(proposalId, errorId)).toEqual({ status: "skipped" });
+      expect(await removedOf(ids)).toEqual([]);
+
+      const again = await approve(proposalId);
+      await runApprovalJob({ runId: again.approvalRun!.runId });
+      expect(await removedOf(ids)).toHaveLength(450);
+    });
+
+    it("undone while the retry waits for its turn, it removes nothing", async () => {
+      const { ids, proposalId } = await retryScheduled();
+      // The retry claimed the failure and read the request...
+      await q(
+        `update proposals set data = jsonb_set(data, '{autoApply,claimed}', '"claim"') where id = $1`,
+        [proposalId]
+      );
+      const claimed = await proposalRow(proposalId);
+      // ...then the undo took the lock first.
+      await person().revert({ proposalId });
+      await expect(
+        completeProposalApproval(
+          {
+            proposal: claimed,
+            userId: OWNER,
+            input: { proposalId },
+            ctx: {
+              db: h.db,
+              authenticated: true,
+              userId: OWNER,
+            } as unknown as Context,
+          },
+          null
+        )
+      ).rejects.toThrow();
+      expect(await removedOf(ids)).toEqual([]);
+      expect((await proposalRow(proposalId)).data).not.toHaveProperty(
+        "autoApply"
+      );
+    });
+  });
+
+  it("a record purged since does not keep Undo offered for ever, nor the request open", async () => {
+    const { ids, proposalId } = await stoppedMidway();
+    await q(`delete from entities where id = $1`, [ids[0]]);
+    expect(await person().revert({ proposalId })).toMatchObject({
+      restoredCount: 399,
+    });
+    expect(revertableForRow((await proposalRow(proposalId)) as never)).toBe(
+      false
+    );
+    expect(await sweep(proposalId)).toHaveLength(1);
   });
 
   it("failed midway: a person undoes it, and then a sweep may end it", async () => {
