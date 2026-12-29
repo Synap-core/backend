@@ -2927,6 +2927,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "role/update": "disruptive", // scope (ADMIN)
   "rule/create": "disruptive", // gov: a standing instruction to agents
   "rule/update": "disruptive", // gov
+  "secret/delete": "disruptive", // destroy: a stored secret stops working
   "share/create": "disruptive", // scope (ADMIN)
   "skill/create": "disruptive", // egress
   "skill/delete": "disruptive", // destroy
@@ -3159,6 +3160,7 @@ export const GATE_DOOR_REACH = {
   "role/update": "scope",
   "rule/create": "gov",
   "rule/update": "gov",
+  "secret/delete": "destroy-hard", // no door puts a deleted secret back yet
   "share/create": "scope",
   "skill/create": "egress",
   "skill/delete": "destroy-hard",
@@ -3765,6 +3767,10 @@ export const GATE_WRITE_DOORS = {
   // also the door that ACTIVATES a draft, which is a recompile-and-refuse, not
   // a status flip.
   "rule/update": "gate",
+  // `DELETE /vault/secrets/:id`: an agent ASKS to delete one of its person's
+  // secrets (`delete` always proposes); approving deletes it as the approver,
+  // who must be able to write it (`routers/proposals/executors/vault.ts`).
+  "secret/delete": "gate",
   // SHARING (Sites W2) — expose a record to a project's guests, or mint a
   // link row. ADMIN-floored (`share.create` in ADMIN_ACTIONS_LIVE): an agent
   // always proposes. Approval is `services/sharing/share-executors.ts`, which

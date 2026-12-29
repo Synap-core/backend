@@ -286,6 +286,7 @@ const BY_PAIR: Readonly<Record<string, ReviewPackage>> = {
   "agent/updateCapabilities": "access",
   "app/connect": "access",
   "vault/grant": "access",
+  "secret/delete": "access",
   // A person's yes to a fact an unverified source reported: a question,
   // answered once, that what waits on the fact goes on after.
   "observation/observation.accept": "questions",

@@ -223,7 +223,7 @@ export type ProposalReadingBody =
   | { kind: "duty"; duty: DutyRequestView }
   | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "release"; release: ReleaseRequestView }
-  /** Many records removed at once: how many, and by kind, most first. */
+  /** What goes: how many, and by kind, most first. */
   | { kind: "removal"; total: number; kinds: DeletePackKindCount[] }
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
@@ -304,6 +304,13 @@ function bodyOf(
       return flow ? { kind: "outbound", flow } : { kind: "generic" };
     }
     case "removal": {
+      // One secret: the request names it (its title), nothing to count.
+      if (readingKeyOf(row) === "secret/delete")
+        return {
+          kind: "removal",
+          total: 1,
+          kinds: [{ kind: "secret", count: 1 }],
+        };
       const pack = readDeletePack(payload) ?? readDeletePack(row.data);
       return pack
         ? { kind: "removal", total: pack.total, kinds: pack.kinds }

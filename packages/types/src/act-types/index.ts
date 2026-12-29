@@ -198,6 +198,7 @@ export const ACT_TYPE_BY_DOOR = {
   "relation_def/create": "create_edit",
   "rule/create": "create_edit",
   "rule/update": "create_edit",
+  "secret/delete": "delete", // a vault secret removed
   "share/create": "publish", // a share reaches people outside the pod
   "role/create": "create_edit",
   "role/delete": "delete",

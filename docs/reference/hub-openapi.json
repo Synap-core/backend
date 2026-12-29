@@ -44804,7 +44804,7 @@
       "delete": {
         "tags": ["Vault"],
         "summary": "Soft-delete a credential",
-        "description": "Soft-deletes a vault secret (sets deletedAt/deletedBy). Write-gated on the secret's own workspace (editor+) or its owner for a pod-wide secret. Never hard-deletes — grants and audit rows reference it. Requires hub-protocol.write.",
+        "description": "Soft-deletes a vault secret (sets deletedAt/deletedBy). Write-gated on the secret's own workspace (editor+) or its owner for a pod-wide secret. Never hard-deletes — grants and audit rows reference it. Requires hub-protocol.write. The person's own session or key deletes at once; any other call (an agent's, an app's, a service's) is filed as a proposal (202, `status: 'proposed'`) and the secret is deleted when the person approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -44823,6 +44823,23 @@
                   "type": "object",
                   "properties": { "success": { "type": "boolean" } },
                   "required": ["success"]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
