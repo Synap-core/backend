@@ -22,6 +22,12 @@
  *   - pod-wide row with no owner → system-managed; denied here (use an
  *     admin-scoped path).
  *
+ * A door that makes or changes a document or a view passes `asks`: the write
+ * it performs, which the person's TEAM ROLE answers too (a role that names
+ * documents lists `document.create`), after the floor. One place, so a door
+ * cannot forget it; a role that names nothing of that subject follows its
+ * base and changes nothing.
+ *
  * This is the write-side companion to `userVisibleWhere` / the access layer's
  * read scoping. It is a *floor* (editor+ membership); routes that need finer
  * granularity (e.g. admin-only delete) keep their own `verifyPermission` /
@@ -37,11 +43,32 @@ import {
   workspaces,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
+import { assertTeamRoleMayWrite } from "./team-role-write-check.js";
 // The write floor's role set is SHARED with the clients' space pickers
 // (`@synap-core/types/workspaces`) — one rule, never a mirror (FX-F3).
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 
 export async function assertWorkspaceWrite(
+  db: unknown,
+  userId: string | null | undefined,
+  row: {
+    workspaceId: string | null | undefined;
+    ownerId?: string | null;
+    asks?: { subjectType: "document" | "view"; action: string; id?: string };
+  }
+): Promise<void> {
+  await assertFloor(db, userId, row);
+  if (row.asks && userId) {
+    await assertTeamRoleMayWrite(userId, {
+      subjectType: row.asks.subjectType,
+      action: row.asks.action,
+      workspaceId: row.workspaceId ?? null,
+      ...(row.asks.id ? { data: { id: row.asks.id } } : {}),
+    });
+  }
+}
+
+async function assertFloor(
   db: unknown,
   userId: string | null | undefined,
   row: { workspaceId: string | null | undefined; ownerId?: string | null }

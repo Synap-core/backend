@@ -87,6 +87,7 @@ import { sessionReportReadableWhere } from "../access/session-visibility.js";
 // visibility through THIS entry (`@synap/api/document-access`), so a
 // document's room is joinable by exactly its readers there too.
 import { assertWorkspaceWrite } from "./workspace-write-access.js";
+import { teamRoleWriteDenial } from "./team-role-write-check.js";
 import {
   BELONGS_TO_PROJECT,
   EXPOSURE_RELATION_TYPES,
@@ -141,8 +142,11 @@ export type DocumentEditVerdict =
 
 /** The gate's FORBIDDEN verdict, carrying WHY. */
 class DocumentEditDenied extends TRPCError {
-  constructor(readonly reason: DocumentEditReason) {
-    super({ code: "FORBIDDEN", message: "You cannot edit this document." });
+  constructor(
+    readonly reason: DocumentEditReason,
+    message = "You cannot edit this document."
+  ) {
+    super({ code: "FORBIDDEN", message });
   }
 }
 
@@ -282,6 +286,25 @@ async function isViewWriterOf(
  * membership read) propagates as itself.
  */
 async function assertDocumentEditable(
+  userId: string,
+  doc: DocumentRow
+): Promise<void> {
+  await assertDocumentFloor(userId, doc);
+  // The person's TEAM ROLE answers too, in the words of its refusal: a role
+  // that names documents lists `document.update`. One that names none follows
+  // its base, which the floor above already enforced. Read as `view_only`:
+  // the role does not let this person write.
+  const roleDenied = await teamRoleWriteDenial(userId, {
+    subjectType: "document",
+    action: "update",
+    workspaceId: doc.workspaceId,
+    data: { id: doc.id },
+  });
+  if (roleDenied) throw new DocumentEditDenied("view_only", roleDenied);
+}
+
+/** The write floor of the document's own scope (see `assertDocumentEditable`). */
+async function assertDocumentFloor(
   userId: string,
   doc: DocumentRow
 ): Promise<void> {
