@@ -60,7 +60,7 @@ import {
   proposals,
   verifyPermission,
 } from "@synap/database";
-import { enqueueSearchIndex, getBoss } from "@synap/events";
+import { enqueueSearchIndex, getBoss, oweEvents } from "@synap/events";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import { createLogger } from "@synap-core/core";
 import type { Context } from "../../context.js";
@@ -516,6 +516,7 @@ async function removeChunk(args: {
         .update(entities)
         .set({ deletedAt: at, updatedAt: at })
         .where(inArray(entities.id, going));
+      await oweEvents(tx, going.map((subjectId) => ({ subjectType: "entity", action: "delete", subjectId, userId, data: {}, delivery: "full" as const })));
     }
     const stamp = at.toISOString();
     const outcomes: Record<string, StoredItemOutcome> = {};

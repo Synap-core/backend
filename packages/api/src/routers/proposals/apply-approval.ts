@@ -134,7 +134,6 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
-import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
@@ -728,8 +727,7 @@ export async function applyProposalApproval(args: {
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
-    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,

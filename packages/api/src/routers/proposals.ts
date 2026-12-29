@@ -4576,7 +4576,7 @@ export const proposalsRouter = router({
         revertedBy: userId,
         revertedAt: revertedAt.toISOString(),
         revertReason: input.reason,
-        ...(restoredRecords
+        ...(restoredRecords && !outcomesAfterRestore
           ? {
               outcomes: outcomesAfterRestore(existingData, {
                 restored: restoredRecords.restored,
