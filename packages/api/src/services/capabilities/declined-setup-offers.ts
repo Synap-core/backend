@@ -71,7 +71,7 @@ export async function declineSetupOffers(
     where: eq(userPreferences.userId, ctx.userId),
     columns: { uiPreferences: true },
   });
-  const ui = (current?.uiPreferences as Record<string, unknown>) ?? {};
+  const ui = current?.uiPreferences ?? {};
   const added = offers.map(setupOfferKey);
   // Newest last; a key declined again moves to the end, then the oldest go.
   const kept = keysOf(ui).filter((k) => !added.includes(k));
