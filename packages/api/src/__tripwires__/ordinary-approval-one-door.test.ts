@@ -202,7 +202,7 @@ describe("starting a playbook is its own branch", () => {
       /if \(isRun && !\(await isOrdinaryRun\(p, args\.userId\)\)\)/
     );
     // The run rule is the last word: nothing answers yes for a run before it.
-    expect(v.lastIndexOf("return caller;")).toBeGreaterThan(
+    expect(v.lastIndexOf("return decides;")).toBeGreaterThan(
       v.indexOf("await isOrdinaryRun(")
     );
   });
@@ -223,6 +223,39 @@ describe("starting a playbook is its own branch", () => {
     );
     expect(read("routers/proposals/executors/playbook.ts")).toMatch(
       /!thisRunOnly &&\s*typeof raw\.automationId === "string"/
+    );
+  });
+});
+
+describe("the no in the app: same checks, bound to what the person saw", () => {
+  const v = read("services/proposals/ordinary-approval.ts");
+  const bodyOf = (head: string) => {
+    const at = v.indexOf(head);
+    expect(at, head).toBeGreaterThan(-1);
+    return v.slice(at, v.indexOf("\n}\n", at));
+  };
+
+  it("both verdicts ask the one who-and-where check", () => {
+    expect(bodyOf("export async function ordinaryApprovalVerdict(")).toMatch(
+      /await mayDecideHere\(args, "approve"\)/
+    );
+    const no = bodyOf("export async function inAppRefusalVerdict(");
+    expect(no).toMatch(/ProposalStatus\.PENDING/);
+    expect(no).toMatch(/await mayDecideHere\(args, "reject"\)/);
+    expect(no).toMatch(/await aNoDestroys\(p\)/);
+  });
+
+  it("the door reads as the app, asks the verdict and the revision, and the write holds both", () => {
+    const door = read("routers/proposals/reject-in-app.ts");
+    expect(door).toMatch(/refuseAgentProposalApprover\(args\.ctx\)/);
+    expect(door).toMatch(/assertUserRateLimit\(/);
+    expect(door).toMatch(/scopedDb\(AccessContext\.from\(args\.ctx\)\)/);
+    expect(door).toMatch(/inAppRefusalVerdict\(\{/);
+    expect(door).toMatch(/assertReviewedRevision\(args\.expectedRevision/);
+    const router = read("routers/proposals.ts");
+    expect(router).toMatch(/asSeen: input\.expectedRevision/);
+    expect(router).toMatch(
+      /asSeen !== undefined \? \{ from: \[ProposalStatus\.PENDING\] \}/
     );
   });
 });

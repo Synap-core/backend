@@ -18878,7 +18878,7 @@
       "post": {
         "tags": ["Proposals"],
         "summary": "Reject a pending proposal",
-        "description": "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation.",
+        "description": "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation. A trusted pod app's person connection that holds `proposal.approve_ordinary` (and not `proposal.reject`) may refuse a pending request in that space with the revision it showed: `expectedRevision` is then REQUIRED (400 without it), and a request it may not refuse answers 403 with `code: OPEN_THE_SHEET`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

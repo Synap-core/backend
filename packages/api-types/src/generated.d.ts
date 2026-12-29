@@ -78754,6 +78754,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		rejectInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expectedRevision: number;
+				proposalId: string;
+				reason?: string | undefined;
+				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+			};
+			meta: object;
+			output: {
+				success: boolean;
+			};
+		}>;
 		rejectItem: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				expectedRevision?: number | undefined;

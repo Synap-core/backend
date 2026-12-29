@@ -40,6 +40,14 @@
  * goes through the pod's own rules for agents, and that sends, deletes, pays
  * and shares nothing. It stays `disruptive` in the pod's tables.
  *
+ * REFUSING in the app ({@link inAppRefusalVerdict}): whoever may say yes with a
+ * tap may say no with one. The same person, app, trust, space and authority
+ * checks ({@link mayDecideHere}), bound to the revision the person saw, on a
+ * pending request the app itself may read. It asks neither the ordinary shape
+ * nor undo, because a no applies nothing, with one exception: a few requests
+ * HOLD something that a no throws away for good ({@link aNoDestroys}), and
+ * those keep the pod's page.
+ *
  * Reuses, never re-lists: `REVERSIBILITY_DOOR_CLASS` (reversible) and
  * `GATE_DOOR_REACH` (internal) for the single-proposal doors,
  * `wouldBeRevertable` for undo, `sensitiveApprovalReason` for presence,
@@ -52,19 +60,28 @@
  * ordinary (tripwire `ordinary-approval-one-door`).
  */
 
-import { extractIdentitySignals, getRequestGrant } from "@synap/database";
+import {
+  eq,
+  extractIdentitySignals,
+  getDb,
+  getRequestGrant,
+  users,
+} from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import { patternMatches, permits } from "@synap/governance-policy/grants";
 import {
   GATE_DOOR_REACH,
   REVERSIBILITY_DOOR_CLASS,
 } from "@synap/governance-policy";
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
+import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
 import {
   isCompositeProposalData,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
 
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
+import { stagedSourceBlobFrom } from "../../utils/store-entity-source-blob.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import { isSynapApp } from "../../routers/oauth/config.js";
 import {
@@ -97,6 +114,8 @@ export type OrdinaryRefusal =
   | "needs_its_page"
   | "not_undoable"
   | "run_needs_the_sheet"
+  | "refusal_destroys"
+  | "not_readable_here"
   | "not_granted_here"
   | "app_not_trusted"
   | "not_yours_to_decide";
@@ -285,16 +304,133 @@ export async function ordinaryCallerOf(
   };
 }
 
-/**
- * May the person approve THIS proposal inside the app, with one tap?
- * The only function that answers; the door and the read both call it.
- */
-export async function ordinaryApprovalVerdict(args: {
+/** Everything a verdict is asked with. */
+interface OrdinaryVerdictArgs {
   proposal: OrdinaryProposalRow;
   userId: string;
   ctx: { agentUserId?: string | null };
   roster: boolean;
-}): Promise<
+}
+
+/**
+ * WHO and WHERE, the half a yes and a no share: the connection holds the
+ * in-app right on this proposal's own space (D3), it is this person's own
+ * connection of an app a pod admin trusts now, and the person may decide this
+ * proposal themselves.
+ */
+async function mayDecideHere(
+  args: OrdinaryVerdictArgs,
+  purpose: "approve" | "reject"
+): Promise<
+  { ok: true; caller: OrdinaryCaller } | { ok: false; why: OrdinaryRefusal }
+> {
+  const { proposal: p } = args;
+  // A pod-wide proposal is in no granted space: never here.
+  if (!p.workspaceId) return { ok: false, why: "not_granted_here" };
+  const grant = getRequestGrant();
+  const placed = await withProposalTargetPlace(p);
+  try {
+    assertMayDecideProposal("approve_ordinary", purpose, grant, {
+      workspaceId: p.workspaceId,
+      targetProjectIds: placed.targetProjectIds,
+      targetId: p.targetId,
+    });
+  } catch {
+    return { ok: false, why: "not_granted_here" };
+  }
+  // What the app may not read, it does not refuse unseen.
+  if (
+    purpose === "reject" &&
+    !grant?.scopes.some((s) =>
+      permits(s, {
+        subject: "proposal",
+        action: "read",
+        qualifier: null,
+        workspaceId: p.workspaceId,
+        entityId: p.targetId ?? null,
+        projectIds: placed.targetProjectIds?.length
+          ? [...placed.targetProjectIds]
+          : null,
+      })
+    )
+  ) {
+    return { ok: false, why: "not_readable_here" };
+  }
+  const caller = await ordinaryCallerOf(args.ctx, args.userId);
+  if (!caller.ok) return caller;
+  const { allowed } = await computeCanReviewApproval({
+    proposal: p,
+    userId: args.userId,
+    roster: args.roster,
+    purpose,
+    actingAgentUserId: null,
+  });
+  return allowed ? caller : { ok: false, why: "not_yours_to_decide" };
+}
+
+/**
+ * Does saying no to this request destroy something? The reject door deletes a
+ * file uploaded with it, forgets a stranger's answers to a public form and
+ * drops the writes an agent is waiting on; a request that already applied some
+ * of its items leaves them half done. Reopening brings none of that back.
+ */
+async function aNoDestroys(p: OrdinaryProposalRow): Promise<boolean> {
+  if (`${p.targetType}/${p.proposalType}` === "agent/held_writes") return true;
+  if (stagedSourceBlobFrom(p.data) || hasAppliedItems(p.data)) return true;
+  if (!p.agentUserId) return false;
+  // A public form files as its own agent (`scrubGuestPayloads` reads the same).
+  const db = await getDb();
+  const [filer] = await db
+    .select({ agentType: users.agentType })
+    .from(users)
+    .where(eq(users.id, p.agentUserId))
+    .limit(1);
+  return !filer || (filer.agentType ?? "").startsWith("form:");
+}
+
+/**
+ * Is this request an app's person token that may refuse ONLY with the in-app
+ * right? Then the REST reject door takes this lane; any other key keeps the
+ * plain one (`proposal.reject`).
+ */
+export function refusesWithATap(): boolean {
+  const grant = getRequestGrant();
+  if (!grant || !appSignInPublicId()) return false;
+  const holds = (action: string) =>
+    grant.scopes.some((s) =>
+      s.permissions.some((perm) =>
+        patternMatches(perm, { subject: "proposal", action })
+      )
+    );
+  return !holds("reject") && holds("approve_ordinary");
+}
+
+/** May the person refuse THIS proposal inside the app, with one tap? */
+export async function inAppRefusalVerdict(
+  args: OrdinaryVerdictArgs
+): Promise<
+  { ok: true; caller: OrdinaryCaller } | { ok: false; why: OrdinaryRefusal }
+> {
+  const { proposal: p } = args;
+  if (p.status !== ProposalStatus.PENDING) {
+    return { ok: false, why: "not_pending" };
+  }
+  if (!getRequestGrant() || !appSignInPublicId()) {
+    return { ok: false, why: "not_an_app_person" };
+  }
+  const decides = await mayDecideHere(args, "reject");
+  if (!decides.ok) return decides;
+  if (await aNoDestroys(p)) return { ok: false, why: "refusal_destroys" };
+  return decides;
+}
+
+/**
+ * May the person approve THIS proposal inside the app, with one tap?
+ * The only function that answers; the door and the read both call it.
+ */
+export async function ordinaryApprovalVerdict(
+  args: OrdinaryVerdictArgs
+): Promise<
   { ok: true; caller: OrdinaryCaller } | { ok: false; why: OrdinaryRefusal }
 > {
   const { proposal: p } = args;
@@ -336,31 +472,11 @@ export async function ordinaryApprovalVerdict(args: {
   ) {
     return refuse("not_undoable");
   }
-  // A pod-wide proposal is in no granted space: never here.
-  if (!p.workspaceId) return refuse("not_granted_here");
-  const placed = await withProposalTargetPlace(p);
-  try {
-    assertMayDecideProposal("approve_ordinary", "approve", getRequestGrant(), {
-      workspaceId: p.workspaceId,
-      targetProjectIds: placed.targetProjectIds,
-      targetId: p.targetId,
-    });
-  } catch {
-    return refuse("not_granted_here");
-  }
-  const caller = await ordinaryCallerOf(args.ctx, args.userId);
-  if (!caller.ok) return caller;
-  const { allowed } = await computeCanReviewApproval({
-    proposal: p,
-    userId: args.userId,
-    roster: args.roster,
-    purpose: "approve",
-    actingAgentUserId: null,
-  });
-  if (!allowed) return refuse("not_yours_to_decide");
+  const decides = await mayDecideHere(args, "approve");
+  if (!decides.ok) return decides;
   // Last, because it reads the playbook: what this run could reach.
   if (isRun && !(await isOrdinaryRun(p, args.userId))) {
     return refuse("run_needs_the_sheet");
   }
-  return caller;
+  return decides;
 }

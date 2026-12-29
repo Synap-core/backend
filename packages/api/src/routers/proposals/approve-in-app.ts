@@ -45,7 +45,7 @@ export function openTheSheet(why: OrdinaryRefusal): TRPCError {
   return new TRPCError({
     code: "FORBIDDEN",
     message:
-      "This one needs your confirmation on Synap. Open it there to approve it.",
+      "This one needs your confirmation on Synap. Open it there to decide it.",
     cause: { reasonCode: OPEN_THE_SHEET, why },
   });
 }
