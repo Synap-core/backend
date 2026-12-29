@@ -36,6 +36,7 @@ import { grantRoles } from "./schema/grant-roles.js";
 import { projectMembers } from "./schema/project-members.js";
 import { podMembers, workspaceMembers } from "./schema/workspaces.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
+import { heldPermissions } from "./utils/team-roles.js";
 import * as schema from "./schema/index.js";
 import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 
@@ -130,13 +131,29 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("0597 — team roles", () => {
-  it("seeds the five default rows with today's member-role permissions", async () => {
+  it("seeds the five default rows, unedited: each holds its member role's permissions from the code", async () => {
     const seeded = (await rows()).filter((r) => r.system_key);
     expect(seeded.map((r) => r.system_key).sort()).toEqual(
       [...TEAM_ROLE_SYSTEM_KEYS].sort()
     );
+    const marks = new Map(
+      (
+        await pg.query<{ system_key: string; edited_at: Date | null }>(
+          `SELECT system_key, edited_at FROM grant_roles WHERE system_key IS NOT NULL`
+        )
+      ).rows.map((r) => [r.system_key, r.edited_at])
+    );
     for (const r of seeded) {
-      expect(r.permissions).toEqual(systemRolePermissions(r.system_key!));
+      // Its stored copy is history (0597's); what it holds is the code's,
+      // which grows with no migration (0601, `heldPermissions`).
+      expect(marks.get(r.system_key!)).toBeNull();
+      expect(
+        heldPermissions({
+          systemKey: r.system_key,
+          editedAt: marks.get(r.system_key!) ?? null,
+          permissions: r.permissions,
+        })
+      ).toEqual(systemRolePermissions(r.system_key!));
       expect(r.for_people).toBe(true);
       expect(r.acts).toEqual(systemRoleActs(r.system_key!));
       expect(r.came_from).toBe("system");

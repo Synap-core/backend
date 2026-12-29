@@ -20412,7 +20412,10 @@ export interface TeamRoleView {
 	base: MemberRole;
 	acts: TeamRoleActs;
 	systemKey: TeamRoleSystemKey | null;
+	/** What it holds (`heldPermissions`): a default row's from the code unless edited. */
 	permissions: string[];
+	/** A default row an owner or admin edited (`edited_at`); false otherwise. */
+	edited: boolean;
 }
 /** Where a seat is: the pod, a space or a project, with its name. */
 export type SeatPlace = {
