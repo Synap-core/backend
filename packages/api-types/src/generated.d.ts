@@ -36962,6 +36962,36 @@ export interface KeyRepointOutcome {
 		toolId: string;
 	}[];
 }
+/** Why a check failed, for a surface to say it in the reader's language. */
+export type KeyCheckFailure = 
+/** The service answered 401 / 403: it refused the key. */
+"refused"
+/** The service answered another 4xx. */
+ | "rejected"
+/** The service answered 429 or 5xx: its trouble, not the key's. */
+ | "service_error"
+/** The service could not be reached. */
+ | "unreachable"
+/** The service did not answer in time. */
+ | "timeout"
+/** The pod could not make the call: nothing reached the service. */
+ | "not_runnable";
+export type KeyCheckResult = 
+/** The package declares no check: the key is saved, nothing is proven. */
+{
+	status: "none";
+}
+/** The service answered the declared read with this key. */
+ | {
+	status: "ok";
+} | {
+	status: "failed";
+	code: KeyCheckFailure;
+	/** The service's HTTP status, when it answered. */
+	httpStatus: number | null;
+	/** One short English line (agents, logs). Never the key or a body. */
+	reason: string;
+};
 /** A credential as surfaced to callers — NEVER carries the secret value. */
 export interface CapabilityCredentialView {
 	/** Real `secrets.id` for a persisted row; synthetic `nango:<connectionId>`
@@ -52198,6 +52228,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				output: CapabilityCredentialView & {
 					keyUse: KeyRepointOutcome;
 				};
+			}>;
+			check: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					capabilityId: string;
+					credentialId: string;
+				};
+				meta: object;
+				output: KeyCheckResult;
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
