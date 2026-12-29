@@ -31,7 +31,9 @@ vi.mock("@heroui/react", async (importOriginal) => ({
   PopoverContent: (p: { children: ReactNode; className?: string }) => (
     <Box className={p.className}>{p.children}</Box>
   ),
-  Modal: (p: { children: ReactNode }) => <>{p.children}</>,
+  // The phone's sheet, open; a frame's own full-screen view stays closed.
+  Modal: (p: { hideCloseButton?: boolean; children: ReactNode }) =>
+    p.hideCloseButton ? <>{p.children}</> : null,
   ModalContent: (p: { children: ReactNode }) => (
     <div className="bg-content1">{p.children}</div>
   ),
@@ -60,7 +62,7 @@ const Box = ({
   className?: string;
 }) => (
   <div
-    className={`flex bg-content1 max-sm:h-dvh max-sm:!w-full max-sm:flex-col sm:rounded-2xl sm:shadow-medium ${className}`}
+    className={`flex bg-content1 max-sm:h-dvh max-sm:!w-full max-sm:flex-col sm:max-h-[calc(100dvh-5rem)] sm:rounded-2xl sm:shadow-medium ${className}`}
   >
     {children}
   </div>
