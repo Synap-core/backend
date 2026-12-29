@@ -12,10 +12,9 @@ import { stableStringify } from "../../utils/stable-stringify.js";
 /**
  * `automations.metadata.installedByPackage` — the package that installed the
  * row, and so may re-install over it (`assertNoNamedClash`). Server-owned:
- * only a package apply stamps it, from the package's own `_meta.slug`
- * ({@link stampInstalledByPackage}). No author or client metadata write
- * carries it ({@link withoutServerOwnedAutomationMetadata}): a forged stamp
- * would let any package take over the row.
+ * only the server writes it, when a package apply stamps it from the
+ * package's own `_meta.slug` ({@link stampInstalledByPackage}). No author or
+ * client metadata write carries it ({@link withoutServerOwnedAutomationMetadata}).
  */
 export const INSTALLED_BY_PACKAGE_KEY = "installedByPackage";
 

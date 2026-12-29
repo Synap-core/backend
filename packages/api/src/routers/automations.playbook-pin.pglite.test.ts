@@ -332,6 +332,64 @@ describe("an automation saved before pins existed", () => {
     expect(await cards(SAVED_BEFORE)).toBe(1);
   });
 
+  const NAMED_FLOW = {
+    ...FLOW,
+    nodes: FLOW.nodes.map((n) =>
+      n.type === "playbook_run"
+        ? {
+            ...n,
+            data: { label: "Weekly review", playbookName: "Weekly review" },
+          }
+        : n
+    ),
+  };
+  const pinsOf = async (id: string) =>
+    (
+      await q<{ pins: unknown }>(
+        `select metadata->'playbookPins' as pins from automations where id = $1`,
+        [id]
+      )
+    ).rows[0]!.pins;
+
+  it("pins a playbook named only by name, as the run door reads the name: another member's edit, then the owner's, still asks", async () => {
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+       values ($1, $2, $3, 'Friday review', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
+      [SAVED_BEFORE, WS, OWNER, JSON.stringify(NAMED_FLOW)]
+    );
+    await h.client!.exec(migration);
+    expect(await pinsOf(SAVED_BEFORE)).toEqual({
+      [PLAYBOOK]: { version: 1, workspaceId: PB_HOME },
+    });
+
+    // The owner's later edit does not vouch for the one before it.
+    await editGoal(EDITOR, "Review the week, then mail the summary out");
+    await editGoal(OWNER, "Review the week and the next one");
+    await runOnce(SAVED_BEFORE);
+    expect(h.starts).toEqual([]);
+    expect(await cards(SAVED_BEFORE)).toBe(1);
+  });
+
+  it("does not pin a name two playbooks answer to at the same rank", async () => {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, version)
+       values ($1, $2, $3, 'Weekly review', 'Something else', 'active', 1)`,
+      [randomUUID(), WS, EDITOR]
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, version)
+       values ($1, $2, $3, 'Weekly review', 'Another one', 'active', 1)`,
+      [randomUUID(), WS, EDITOR]
+    );
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+       values ($1, $2, $3, 'Friday review', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
+      [SAVED_BEFORE, WS, OWNER, JSON.stringify(NAMED_FLOW)]
+    );
+    await h.client!.exec(migration);
+    expect(await pinsOf(SAVED_BEFORE)).toBeNull();
+  });
+
   it("leaves a pin already written as it is, and an archived automation alone", async () => {
     await h.client!.exec(migration);
     await q(
