@@ -563,6 +563,14 @@ describe("an agent updates an installed space through synap_apply_package_update
       item: { slug: "system/synap/creative-director", mode: "always" },
       said: "Creative director",
     },
+    teamRoles: {
+      item: {
+        key: "technician",
+        label: { en: "Technician" },
+        can: { deal: ["read"] },
+      },
+      said: "Technician",
+    },
   };
 
   it("every kind the second layer applies is said by name before the yes, one line per item", async () => {

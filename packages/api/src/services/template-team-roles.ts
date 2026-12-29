@@ -118,6 +118,8 @@ export async function applyTemplateTeamRoles(input: {
   agentUserId?: string;
   templateSlug: string;
   teamRoles: readonly unknown[];
+  /** What it would do, written nowhere: an update's lines before the yes. */
+  dryRun?: boolean;
 }): Promise<TemplateTeamRoleOutcome[]> {
   const decls = readTemplateTeamRoles(input.teamRoles);
   // A role is a person's to make (`grantRoles.create`): an AI never authors
@@ -202,6 +204,15 @@ export async function applyTemplateTeamRoles(input: {
         acts: want.acts,
         cannotSee: want.cannotSee,
       };
+      if (input.dryRun) {
+        outcomes.push({
+          key: decl.key,
+          status: existing ? "updated" : "created",
+          ...(existing ? { roleId: existing.id } : {}),
+          ...said,
+        });
+        continue;
+      }
       const row = existing
         ? await repo.updateFromTemplate(input.userId, existing.id, content)
         : await repo.createFromTemplate(input.userId, {
