@@ -103,7 +103,10 @@ type Workspace = {
   memberCount: number;
   /** The Home the INSTALLED template declared (the pod computes it), else null. */
   declaredHome?:
-    { kind: "view"; viewId: string } | { kind: "cell"; cellKey: string } | null;
+    | { kind: "view"; viewId: string }
+    | { kind: "cell"; cellKey: string }
+    | { kind: "document"; documentId: string }
+    | null;
   createdAt: Date | string;
   updatedAt: Date | string;
   archivedAt?: Date | string | null;

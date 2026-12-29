@@ -4,8 +4,8 @@
  * `SourceChangedNote` — on a page made from a document: "Made from <document>"
  * (a door to it), and, only when the document moved past the revision the page
  * was made from, "The document changed since this page was made" with a quiet
- * "Regenerate" (a NEW version of the page; the earlier one stays in its
- * history). Nothing at all for a page that was not made from a document.
+ * "Regenerate" for the person whose page it is (a NEW version of the page; the
+ * earlier one stays in its history). Nothing at all for a page that was not made from a document.
  *
  * A failed read says so with Try again: never an empty note.
  */
@@ -44,7 +44,7 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
   const info = read.data;
   if (!info || !info.madeFrom) return null;
 
-  const { source, changed, madeFrom } = info;
+  const { source, changed, madeFrom, mine } = info;
   // The page was changed by hand since: replacing that is the person's to say.
   const edited = make.error?.data?.code === "CONFLICT";
   const regenerate = (replaceEdits: boolean) =>
@@ -54,6 +54,8 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
         ...madeFrom.recipe,
         lang: madeFrom.lang,
         replaceEdits,
+        // This very page, whatever type and template it had.
+        pageId,
       },
       {
         onSuccess: () =>
@@ -80,20 +82,22 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
           <span role={edited ? "alert" : undefined}>
             {t(edited ? "edited.line" : "source.changed")}
           </span>
-          <Button
-            size="sm"
-            variant="light"
-            isLoading={make.isPending}
-            onPress={() => regenerate(edited)}
-          >
-            {t(
-              make.isPending
-                ? "source.regenerating"
-                : edited
-                  ? "edited.replace"
-                  : "source.regenerate"
-            )}
-          </Button>
+          {mine && (
+            <Button
+              size="sm"
+              variant="light"
+              isLoading={make.isPending}
+              onPress={() => regenerate(edited)}
+            >
+              {t(
+                make.isPending
+                  ? "source.regenerating"
+                  : edited
+                    ? "edited.replace"
+                    : "source.regenerate"
+              )}
+            </Button>
+          )}
           {make.isError && !edited && (
             <span role="alert" className="text-danger">
               {t("failed.line")}

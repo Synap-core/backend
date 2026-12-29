@@ -158,6 +158,15 @@ export const en = {
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
+  // A decision's card in the room, as text an AI reads too (founder, 28 Dec
+  // 2026, `./decision-room.ts`): what is chosen between, then what was decided.
+  "ask.decision.options": "Options:",
+  "ask.decision.recommended": "{label} (recommended)",
+  "ask.decision.decided": "Decided: {title} → {choice}, {date}",
+  "ask.decision.decidedBy": "Decided: {title} → {choice}, by {name}, {date}",
+  // The person's tap on a decision's card, said in the room as them.
+  "ask.decision.tapRoom": "{name} decided “{title}”: {choice}",
+  "ask.decision.tapRoomNoName": "Decided “{title}”: {choice}",
   // A question the person had already answered (same subject, asked the same
   // way, within 30 days; plan §11.4 A4): never asked again, and said in the
   // room so they can answer anew.
@@ -311,6 +320,13 @@ export const fr: Catalog<typeof en> = {
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.decision.options": "Options :",
+  "ask.decision.recommended": "{label} (recommandé)",
+  "ask.decision.decided": "Décidé : {title} → {choice}, le {date}",
+  "ask.decision.decidedBy":
+    "Décidé : {title} → {choice}, par {name}, le {date}",
+  "ask.decision.tapRoom": "{name} a décidé « {title} » : {choice}",
+  "ask.decision.tapRoomNoName": "Décidé « {title} » : {choice}",
   "ask.notAskedAgain.room":
     "Pas reposée : « {question} ». Vous y avez répondu le {date} : {answer}",
   "ask.notAskedOnFile.room":

@@ -193,6 +193,7 @@ export const SERVER_DERIVED_PARAMS = [
   "requireReadOnly",
   "intentRequest",
   "automationRun",
+  "asksFirstWrites",
 ] as const;
 
 /**

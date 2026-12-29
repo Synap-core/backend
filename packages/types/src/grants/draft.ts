@@ -181,13 +181,11 @@ export function isImpliedByAllKinds(
 // ── normalising ────────────────────────────────────────────────────────────
 
 /**
- * Does pattern j cover everything pattern k covers? (both canonical) A k that
- * names a gate verb (`entity.note.merge`) is covered only by a j naming that
- * verb too — a bare `entity` never merges (grammar.ts).
+ * Does pattern j cover everything pattern k covers? (both canonical, given as
+ * their segments) A k that names a gate verb (`entity.note.merge`) is covered
+ * only by a j naming that verb too — a bare `entity` never merges (grammar.ts).
  */
-function subsumes(j: string, k: string): boolean {
-  const js = j.split(".");
-  const ks = k.split(".");
+function subsumes(js: readonly string[], ks: readonly string[]): boolean {
   if (js[0] === "*") return true;
   if (js.length > ks.length) return false;
   const at = isQualifiedGrantSubject(ks[0]) ? 2 : 1;
@@ -231,6 +229,10 @@ function compareRank(a: string, b: string): number {
   return 0;
 }
 
+/** Normalised lists by content (`normalizeGrantPermissions`), cleared when full. */
+const NORMALIZED_MAX = 512;
+const normalized = new Map<string, readonly string[]>();
+
 /**
  * The canonical spelling of a permission list: the governance spelling
  * normalised (`entity.read` → `entity.*.read`; an every-family event pattern
@@ -246,6 +248,19 @@ function compareRank(a: string, b: string): number {
 export function normalizeGrantPermissions(
   permissions: readonly string[]
 ): string[] {
+  // Pure in its input, and called with the same few lists over and over (a
+  // role's permissions, once per holder in `grantRoles.holders`): remember
+  // the answer by content. A copy goes out, so a caller may change it.
+  const key = JSON.stringify(permissions);
+  const hit = normalized.get(key);
+  if (hit) return [...hit];
+  const out = normalizeUncached(permissions);
+  if (normalized.size >= NORMALIZED_MAX) normalized.clear();
+  normalized.set(key, out);
+  return [...out];
+}
+
+function normalizeUncached(permissions: readonly string[]): string[] {
   const valid = new Set<string>();
   const invalid: string[] = [];
   for (const raw of permissions) {
@@ -255,7 +270,10 @@ export function normalizeGrantPermissions(
   }
 
   const all = [...valid];
-  const kept = all.filter((k) => !all.some((j) => j !== k && subsumes(j, k)));
+  const segs = all.map((p) => p.split("."));
+  const kept = all.filter(
+    (_, ki) => !segs.some((js, ji) => ji !== ki && subsumes(js, segs[ki]!))
+  );
   // Compared and ranked in the full segment form; spelled canonically last.
   return [
     ...kept.sort(compareRank).map((k) => canonicalPermission(k.split("."))),

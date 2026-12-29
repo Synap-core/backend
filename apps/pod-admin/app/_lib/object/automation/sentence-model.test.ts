@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { sentenceFit } from "@synap-core/types/automations";
 import {
   readAutomationSentence,
+  saveSpaceSave,
   scheduleIsValid,
   scheduleSave,
   stepsSave,
@@ -16,7 +17,7 @@ import {
   withoutStep,
   type AutomationSentenceSource,
 } from "./sentence-model";
-import { DAILY_DIGEST, PR_MOVES } from "./sentence.fixture";
+import { DAILY_DIGEST, EMAIL_FILING, PR_MOVES } from "./sentence.fixture";
 
 const ID = "22222222-2222-4222-8222-222222222222";
 
@@ -252,5 +253,55 @@ describe("an automation with branches", () => {
     expect(nodes.find((n) => n.id === "n")!.data.config).toEqual({
       title: "A new lead",
     });
+  });
+});
+
+describe("the space an all-spaces automation saves to", () => {
+  const SPACE = "33333333-3333-4333-8333-333333333333";
+  const chosen: AutomationSentenceSource = {
+    ...EMAIL_FILING,
+    triggerConfig: { ...EMAIL_FILING.triggerConfig, saveWorkspaceId: SPACE },
+  };
+
+  it("sets it over the stored trigger, every other key kept", () => {
+    expect(saveSpaceSave(ID, EMAIL_FILING, SPACE)).toEqual({
+      ok: true,
+      input: {
+        id: ID,
+        triggerConfig: {
+          eventPattern: "email.received",
+          audience: "me",
+          saveWorkspaceId: SPACE,
+        },
+      },
+    });
+  });
+
+  it("clears it by removing the key alone", () => {
+    expect(saveSpaceSave(ID, chosen, null)).toEqual({
+      ok: true,
+      input: {
+        id: ID,
+        triggerConfig: { eventPattern: "email.received", audience: "me" },
+      },
+    });
+  });
+
+  it("sends nothing when the choice is the stored one", () => {
+    const unchanged = { ok: false, reason: "unchanged" };
+    expect(saveSpaceSave(ID, chosen, SPACE)).toEqual(unchanged);
+    expect(saveSpaceSave(ID, EMAIL_FILING, null)).toEqual(unchanged);
+  });
+
+  it("survives a new schedule", () => {
+    const source: AutomationSentenceSource = {
+      ...DAILY_DIGEST,
+      triggerConfig: { ...DAILY_DIGEST.triggerConfig, saveWorkspaceId: SPACE },
+    };
+    const save = scheduleSave(ID, source, {
+      ...readAutomationSentence(source).when.schedule!,
+      time: "10:00",
+    });
+    expect(save.ok && save.input.triggerConfig?.saveWorkspaceId).toBe(SPACE);
   });
 });

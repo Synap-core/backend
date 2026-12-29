@@ -53,11 +53,46 @@ const podAppSchema = z
   })
   .strict();
 
+const viewReferenceSchemas = [
+  z
+    .object({
+      kind: z.literal("view"),
+      viewName: z.string().min(1),
+      viewSlug: z.string().min(1).optional(),
+      title: z.string().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("view"),
+      viewName: z.string().min(1).optional(),
+      viewSlug: z.string().min(1),
+      title: z.string().optional(),
+    })
+    .strict(),
+] as const;
+
+/**
+ * A page Home a template ships (founder, 29 Dec 2026): the `documentSlug` of
+ * one of its `documents[]` (an HTML page or a markdown document), resolved at
+ * install to the space's document id. That the template ships it, and that an
+ * HTML page declares its reads, is the create door's cross-reference check.
+ */
+const documentReferenceSchema = z
+  .object({
+    kind: z.literal("document"),
+    documentSlug: z.string().min(1),
+    title: z.string().optional(),
+    fallback: z.union(viewReferenceSchemas).optional(),
+  })
+  .strict();
+
 /**
  * One inbound validator for package/template primary surfaces. A view may use
- * its persisted ID or an authoring-time name/slug; the database layer resolves
- * the latter after view creation. It is shared by tRPC and Hub REST so the two
- * install doors cannot drift.
+ * its persisted ID or an authoring-time name/slug; a page the template ships,
+ * its `documentSlug`. The database layer resolves both after the views and
+ * documents exist. It is shared by tRPC and Hub REST so the two install doors
+ * cannot drift.
  */
 export const workspacePrimarySurfaceSchema: z.ZodType<WorkspacePrimarySurfaceDefinition> =
   z.union([
@@ -103,33 +138,21 @@ export const workspacePrimarySurfaceSchema: z.ZodType<WorkspacePrimarySurfaceDef
         title: z.string().optional(),
       })
       .strict(),
-    z
-      .object({
-        kind: z.literal("view"),
-        viewName: z.string().min(1),
-        viewSlug: z.string().min(1).optional(),
-        title: z.string().optional(),
-      })
-      .strict(),
-    z
-      .object({
-        kind: z.literal("view"),
-        viewName: z.string().min(1).optional(),
-        viewSlug: z.string().min(1),
-        title: z.string().optional(),
-      })
-      .strict(),
+    ...viewReferenceSchemas,
+    documentReferenceSchema,
   ]);
 
 function isRuntimePrimarySurface(
   surface: WorkspacePrimarySurfaceDefinition
 ): surface is WorkspacePrimarySurface {
+  if (surface.kind === "document") return false; // a slug: authoring only
   return surface.kind !== "view" || "viewId" in surface;
 }
 
 /**
- * A document Home: runtime only. A document id means nothing on another pod,
- * so a template (the definition schema above) cannot declare one.
+ * A document Home by its id: runtime only. A document id means nothing on
+ * another pod, so a template (the definition schema above) names its page by
+ * `documentSlug` instead.
  */
 const documentPrimarySurfaceSchema = z
   .object({

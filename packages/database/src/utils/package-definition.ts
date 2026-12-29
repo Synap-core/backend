@@ -224,6 +224,8 @@ export interface PackageDefinition {
   formerWorkspaceNames?: string[];
   /** Names this template gave the Home bento before. */
   formerBentoNames?: string[];
+  /** What an overlay overrides on its base (`template-overrides.ts`). */
+  overrides?: WorkspaceDefinitionInput["overrides"];
   /** Names of the items this template no longer ships. */
   removedItems?: { playbooks?: string[]; views?: string[] };
   description?: string;

@@ -11,6 +11,7 @@
  * Pure: no React, no tRPC.
  */
 import {
+  AUTOMATION_SAVE_SPACE_KEY,
   BOOKKEEPING_KEYS,
   SentenceFitError,
   buildCronExpression,
@@ -38,6 +39,8 @@ export interface AutomationSentenceSource {
   triggerConfig: Record<string, unknown> | null;
   flowDefinition: unknown;
   description?: string | null;
+  /** Its space; null when it covers all spaces. */
+  workspaceId?: string | null;
 }
 
 /** One text field of a Then step the sentence lets the person change. */
@@ -578,6 +581,26 @@ export function scheduleSave(
     return { ok: false, reason: "unchanged" };
   }
   return { ok: true, input: { id, triggerType: "cron", triggerConfig } };
+}
+
+/**
+ * The one space an all-spaces automation saves to, set or cleared (null). The
+ * update replaces `triggerConfig` whole, so the stored one is sent back with
+ * only this key touched.
+ */
+export function saveSpaceSave(
+  id: string,
+  source: AutomationSentenceSource,
+  spaceId: string | null
+): SentenceSave {
+  const stored = source.triggerConfig ?? {};
+  if ((stored[AUTOMATION_SAVE_SPACE_KEY] ?? null) === spaceId) {
+    return { ok: false, reason: "unchanged" };
+  }
+  const triggerConfig: Record<string, unknown> = { ...stored };
+  if (spaceId === null) delete triggerConfig[AUTOMATION_SAVE_SPACE_KEY];
+  else triggerConfig[AUTOMATION_SAVE_SPACE_KEY] = spaceId;
+  return { ok: true, input: { id, triggerConfig } };
 }
 
 /** The sentence's steps saved over the stored ones (the one Then writer). */

@@ -30,6 +30,7 @@ import {
   isUniqueViolation,
   leaveOutDeletedTypes,
   leftSays,
+  overriddenKeys,
   ownKind,
   profiles,
   readTemplateNames,
@@ -337,6 +338,8 @@ export async function readTemplateItems(input: {
   const named =
     !!template.formerWorkspaceNames ||
     !!template.formerBentoNames ||
+    // An overlay's override renames what holds the base's name.
+    overriddenKeys(template.overrides).length > 0 ||
     [template.profiles, template.views, template.playbooks].some((l) =>
       l?.some(renames)
     );

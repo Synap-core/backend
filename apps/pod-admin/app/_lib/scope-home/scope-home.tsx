@@ -944,6 +944,7 @@ function HomePickerBody({
     unbound,
     declared,
     viewIds: choices.map((c) => c.id),
+    pageIds: pages.map((p) => p.id),
     mapCellKey,
     current: currentKey,
   });
