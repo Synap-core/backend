@@ -181,8 +181,14 @@ describe("what the `documents` index reads", () => {
   // BOTH index paths reach it, so a body can never be indexed as a document.
   const text = (x: unknown): string => {
     if (Array.isArray(x)) return x.map(text).join("");
-    const o = x as { queryChunks?: unknown; value?: unknown } | null;
+    const o = x as {
+      queryChunks?: unknown;
+      value?: unknown;
+      columnType?: unknown;
+      name?: string;
+    } | null;
     if (o?.queryChunks) return text(o.queryChunks);
+    if (o?.columnType) return o.name ?? "";
     if (Array.isArray(o?.value)) return (o.value as string[]).join("");
     return "";
   };
