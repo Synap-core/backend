@@ -547,7 +547,7 @@ describe("readImportRun", () => {
         { op: "create_entity", ref: "e1", profileSlug: "person" },
         // Unticked: never materialized.
         { op: "create_entity", ref: "e2", profileSlug: "task" },
-        { op: "create_project", ref: "vproject0", name: "WineSafe" },
+        { op: "create_project", ref: "vproject0", name: "TrailMate" },
         { op: "create_view", ref: "vview0", name: "Notes", viewType: "list" },
         { op: "create_view", ref: "vview1", name: "Off", viewType: "list" },
       ],
@@ -555,8 +555,8 @@ describe("readImportRun", () => {
         projects: [
           {
             ref: "vproject0",
-            name: "WineSafe",
-            folder: "P/WineSafe",
+            name: "TrailMate",
+            folder: "P/TrailMate",
             notes: 2,
             signal: "frontmatter",
             tickedByDefault: true,
@@ -606,7 +606,7 @@ describe("readImportRun", () => {
         { kind: "note", n: 2 },
         { kind: "person", n: 1 },
       ],
-      projects: [{ id: "proj-1", name: "WineSafe", reused: false }],
+      projects: [{ id: "proj-1", name: "TrailMate", reused: false }],
       views: [{ id: "view-1", name: "Notes", viewType: "list" }],
       // No space: no home to invite an AI to draw.
       workspaceId: null,

@@ -159,6 +159,8 @@ vi.mock("../provide-ref.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { updateFocusSession } from "../update-session.js";
+import { fileAsk } from "../file-ask.js";
+import { createFocusSession } from "../create-session.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -305,6 +307,127 @@ describe("ask.nextTime.proposalId is kept only for this author's pending proposa
     const pid = await proposal({ sessionId: id, agent: OTHER_AGENT });
     const { res, nextTime } = await ask(id, pid);
     expect(nextTime).toEqual({ line: "A rule that rotates it nightly" });
+    expect(droppedWarnings(res.warnings)).toHaveLength(1);
+  });
+});
+
+/**
+ * The OTHER doors that stamp an `ask`: the block door (tRPC `blockOutput`,
+ * Hub REST `/outputs/block`: both call `fileAsk` -> `blockExpectedOutput`) and
+ * the session start. Each runs the SAME vet; a foreign id never reaches a card.
+ */
+describe("the block door and the session start vet ask.nextTime.proposalId too", () => {
+  const nextTimeAsk = (proposalId: string) => ({
+    mode: "act" as const,
+    steps: ["Rotate it"],
+    nextTime: { line: "A rule that rotates it nightly", proposalId },
+  });
+
+  async function declared(): Promise<string> {
+    const id = await session();
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "rotate", kind: "access", label: "Rotate the token" },
+        ]),
+      ]
+    );
+    return id;
+  }
+
+  async function block(sessionId: string, proposalId: string) {
+    const res = (await fileAsk({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: "Rotate the token",
+      blockedReason: "physical",
+      why: "Only the person holds the token",
+      unblocks: "The import",
+      ask: nextTimeAsk(proposalId),
+    } as never)) as { status: string; warnings?: string[] };
+    const { rows } = await q<{ expected_outputs: Array<Record<string, any>> }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [sessionId]
+    );
+    return {
+      res,
+      nextTime: rows[0]!.expected_outputs.find((o) => o.key === "rotate")?.ask
+        ?.nextTime,
+    };
+  }
+
+  it("block door: keeps this author's pending proposal on this session", async () => {
+    const id = await declared();
+    const pid = await proposal({ sessionId: id });
+    const { res, nextTime } = await block(id, pid);
+    expect(res.status).toBe("blocked");
+    expect(nextTime?.proposalId).toBe(pid);
+    expect(droppedWarnings(res.warnings)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "another session's proposal",
+      async () => proposal({ sessionId: randomUUID() }),
+    ],
+    ["an unknown id", async () => randomUUID()],
+  ])("block door: drops %s, keeps the line, says so", async (_n, make) => {
+    const id = await declared();
+    const pid = await make();
+    const { res, nextTime } = await block(id, pid);
+    expect(res.status).toBe("blocked");
+    expect(nextTime).toEqual({ line: "A rule that rotates it nightly" });
+    expect(droppedWarnings(res.warnings)).toHaveLength(1);
+  });
+
+  it("block door: a proposal already approved is said to be decided, not foreign", async () => {
+    const id = await declared();
+    const pid = await proposal({ sessionId: id, status: "approved" });
+    const { res, nextTime } = await block(id, pid);
+    expect(nextTime).toEqual({ line: "A rule that rotates it nightly" });
+    const warned = droppedWarnings(res.warnings);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("already approved");
+    expect(warned[0]).not.toContain("not a pending proposal you filed");
+  });
+
+  it("session start: a foreign proposalId on a declared slot is dropped and said back", async () => {
+    const foreign = await proposal({ sessionId: randomUUID() });
+    const res = (await createFocusSession({
+      userId: USER,
+      agentUserId: AGENT,
+      goal: `Rotate ${randomUUID()}`,
+      forceCreate: true,
+      matchTemplate: false,
+      expectedOutputs: [
+        {
+          key: "rotate",
+          kind: "access",
+          label: "Rotate the token",
+          owner: "human",
+          blockedReason: "physical",
+          why: "Only the person holds the token",
+          unblocks: "The import",
+          ask: nextTimeAsk(foreign),
+        },
+      ],
+    } as never)) as unknown as {
+      session?: { id: string };
+      id?: string;
+      warnings?: string[];
+    };
+    const sid = (res.session?.id ?? res.id)!;
+    const { rows } = await q<{ expected_outputs: Array<Record<string, any>> }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [sid]
+    );
+    const slot = rows[0]!.expected_outputs.find((o) => o.key === "rotate");
+    expect(slot?.ask?.nextTime).toEqual({
+      line: "A rule that rotates it nightly",
+    });
     expect(droppedWarnings(res.warnings)).toHaveLength(1);
   });
 });

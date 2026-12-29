@@ -21,6 +21,7 @@
  */
 
 import { indexAbove, isValidIndexKey } from "./fractional-index.js";
+import { BOARD_SPACING } from "./spacing.js";
 import type {
   AutomationEmbedMode,
   BoardPlacementOptions,
@@ -299,15 +300,9 @@ export function artboardProps(input: {
 const ENTITY_CARD_SIZE = { w: 240, h: 160 };
 const DEFAULT_VIEW_SIZE = { w: 600, h: 400 };
 const DEFAULT_CELL_SIZE = { w: 360, h: 240 };
-const GRID_GAP = 32;
-/** Gap an arrow between two pieces of one call needs to read as an arrow. */
-const ARROW_GAP = 96;
 /** Space between a conversation frame's edge and its shapes. */
 const FRAME_PADDING = 24;
 const MIN_FRAME_SIZE = { w: 320, h: 200 };
-const DECK_GAP = 48;
-/** Gap between what the board holds and an auto-anchored placement. */
-const AUTO_ANCHOR_GAP = 120;
 
 function cellPixels(defaultSize?: { w: number; h: number }) {
   if (!defaultSize) return DEFAULT_CELL_SIZE;
@@ -332,7 +327,7 @@ function sizeFor(
   if (resource.kind === "section") return BOARD_SECTION_SIZE;
   if (resource.kind === "text") {
     const w = options.w ?? BOARD_TEXT_WIDTH;
-    return { w, h: textHeight(resource.text, w, resource.size) };
+    return { w, h: boardTextHeight(resource.text, w, resource.size) };
   }
   return DEFAULT_CELL_SIZE;
 }
@@ -341,7 +336,11 @@ function sizeFor(
  * A text shape stores no height (tldraw measures it in the browser): estimated
  * here so layout and sections leave room for it.
  */
-function textHeight(text: string, wrapAt: number, size: unknown): number {
+export function boardTextHeight(
+  text: string,
+  wrapAt: number,
+  size: unknown
+): number {
   const font = TEXT_FONT_SIZES[String(size)] ?? TEXT_FONT_SIZES.m;
   const perLine = Math.max(1, Math.floor(wrapAt / (font * 0.55)));
   const lines = text
@@ -356,7 +355,7 @@ function extentOf(type: unknown, props: unknown): { w: number; h: number } {
   const w = num(p.w) ?? 0;
   if (type === "text" && typeof p.text === "string") {
     const wrapAt = p.autoSize === true ? Infinity : w;
-    return { w, h: textHeight(p.text, wrapAt, p.size) };
+    return { w, h: boardTextHeight(p.text, wrapAt, p.size) };
   }
   return { w, h: num(p.h) ?? 0 };
 }
@@ -380,14 +379,17 @@ export function imageDisplaySize(image: { w: number; h: number }): {
  * two of them, wide enough for its label on one line.
  */
 function pieceGap(resources: BuildPlacementInput["resources"]): number {
-  let gap = GRID_GAP;
+  let gap: number = BOARD_SPACING.insideGroup;
   for (const r of resources) {
     if (r.kind !== "arrow") continue;
     if (!r.from.startsWith("ref:") || !r.to.startsWith("ref:")) continue;
     // About 12 page units per letter of an `m` label, plus the visible line.
     const need = r.label
-      ? Math.min(400, Math.max(160, r.label.length * 12 + ARROW_GAP))
-      : ARROW_GAP;
+      ? Math.min(
+          400,
+          Math.max(160, r.label.length * 12 + BOARD_SPACING.alongArrow)
+        )
+      : BOARD_SPACING.alongArrow;
     gap = Math.max(gap, need);
   }
   return gap;
@@ -964,19 +966,28 @@ export function buildPlacementRecords(
   const centreOnEmpty = !callerPoint && !frameId && !ctx.bounds;
   let anchor: { x: number; y: number };
   if (callerPoint) {
-    anchor = { x: options.x as number, y: options.y as number };
+    // The caller gives the first shape's top-left corner, as `update` does and
+    // as the board reads back; `positionFor` works from its centre.
+    anchor = {
+      x: (options.x as number) + firstSize.w / 2,
+      y: (options.y as number) + firstSize.h / 2,
+    };
   } else if (frameId) {
     const bottom = sectionContentBottom(ctx, frameId, ownPrefix);
     anchor = {
       x: origin.x + FRAME_PADDING + firstSize.w / 2,
       y:
         origin.y +
-        (bottom === null ? FRAME_PADDING : bottom + GRID_GAP) +
+        (bottom === null ? FRAME_PADDING : bottom + BOARD_SPACING.insideGroup) +
         firstSize.h / 2,
     };
   } else if (ctx.bounds) {
     anchor = {
-      x: ctx.bounds.x + ctx.bounds.w + AUTO_ANCHOR_GAP + firstSize.w / 2,
+      x:
+        ctx.bounds.x +
+        ctx.bounds.w +
+        BOARD_SPACING.betweenSections +
+        firstSize.w / 2,
       y: ctx.bounds.y + firstSize.h / 2,
     };
   } else {
@@ -1021,7 +1032,8 @@ export function buildPlacementRecords(
   // pieces go side by side.
   const sideBySide =
     options.layout === undefined &&
-    (gap > GRID_GAP || input.resources.some((r) => r.kind === "section"));
+    (gap > BOARD_SPACING.insideGroup ||
+      input.resources.some((r) => r.kind === "section"));
   let cursorRight = anchor.x - firstSize.w / 2;
   let slot = 0;
 
@@ -1164,7 +1176,7 @@ export function buildPlacementRecords(
     if (resource.kind === "artboard-deck-materialized") {
       // N artboards left to right, each holding its slide's html cell
       // (same as the browser placer: the cell is the artboard's child at 0,0).
-      let cursorX = sideBySide ? cursorRight : anchor.x;
+      let cursorX = sideBySide ? cursorRight : anchor.x - firstSize.w / 2;
       resource.slides.forEach((slide, i) => {
         const props = artboardProps({
           presetId: resource.preset,
@@ -1181,7 +1193,7 @@ export function buildPlacementRecords(
             artboardId,
             BOARD_SHAPE_TYPES.artboard,
             cursorX,
-            anchor.y,
+            anchor.y - firstSize.h / 2,
             props,
             baseMeta()
           )
@@ -1206,9 +1218,9 @@ export function buildPlacementRecords(
           )
         );
         idsByResource[index].push(artboardId);
-        cursorX += (props.w as number) + DECK_GAP;
+        cursorX += (props.w as number) + BOARD_SPACING.betweenGroups;
       });
-      cursorRight = cursorX - DECK_GAP + gap;
+      cursorRight = cursorX - BOARD_SPACING.betweenGroups + gap;
       slot++;
       return;
     }

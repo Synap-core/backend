@@ -1020,6 +1020,7 @@ export function VaultStep({
         href={saved.href}
         head={(title) => <StepHead step="done" title={title} />}
         proof={{
+          kind: "key",
           name: saved.name,
           capabilityId: saved.capabilityId,
           keyUse: saved.line,

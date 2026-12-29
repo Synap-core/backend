@@ -13,6 +13,8 @@
 import { describe, it, expect } from "vitest";
 import {
   noteUnits,
+  LABEL_HEADING_MAX,
+  LABEL_UNIT_TEXT_MAX,
   STUB_NOTE_MAX_CHARS,
   type NoteUnit,
 } from "../note-units.js";
@@ -171,31 +173,31 @@ describe('"## A" over "### a1" and bare "###" ideas', () => {
 const PROS_CONS = [
   "## R&D:",
   "",
-  "Notes on how we keep the files.",
+  "Notes on how we keep the tools.",
   "",
-  "1. For each file:",
+  "1. For each tool:",
   "",
-  "A contract maps each file to a random secret",
+  "A register maps each tool to a random number",
   "",
-  "+ How to keep the secret V2",
+  "+ How to keep the number V2",
   "",
-  "The problem is that the lock is on the file. If the file is shared, the secret is shared too",
+  "The problem is that the lock is on the shed. If the shed is shared, the number is shared too",
   "",
-  "Smart contracts:",
+  "Shared rules:",
   "",
   "+ Group (members)",
   "",
   "Members and their rights, and:",
   "",
-  "+ making tokens with a chosen count",
+  "+ making vouchers with a chosen count",
   "",
-  "+ making tokens owned by the contract ",
+  "+ making vouchers owned by the register ",
   "",
-  "The contract decides who can read",
+  "The register decides who can borrow",
   "",
-  "+ File storage:",
+  "+ Tool storage:",
   "",
-  "1. Making tokens:",
+  "1. Making vouchers:",
   "",
   "+ PROS",
   "",
@@ -205,13 +207,13 @@ const PROS_CONS = [
   "",
   "+ CONS",
   "",
-  "- Where to keep the secret in it ?",
+  "- Where to keep the number in it ?",
   "",
   "-",
   "",
   "+ FACT",
   "",
-  "1. A table between users and files",
+  "1. A table between members and tools",
   "",
   "+ PROS",
   "",
@@ -242,20 +244,20 @@ describe('"+ PROS" / "+ CONS" lists inside numbered points', () => {
     expect(units.every((u) => u.headingPath.join() === "R&D:")).toBe(true);
     const [, perFile, v2, group, making, table] = units;
     expect(perFile!.text).toBe(
-      "1. For each file:\n\nA contract maps each file to a random secret"
+      "1. For each tool:\n\nA register maps each tool to a random number"
     );
-    expect(v2!.text.startsWith("+ How to keep the secret V2")).toBe(true);
-    expect(v2!.text.endsWith("the secret is shared too")).toBe(true);
-    // "+ making tokens owned..." goes on with the list above it.
+    expect(v2!.text.startsWith("+ How to keep the number V2")).toBe(true);
+    expect(v2!.text.endsWith("the number is shared too")).toBe(true);
+    // "+ making vouchers owned..." goes on with the list above it.
     expect(group!.text).toBe(
-      "+ Group (members)\n\nMembers and their rights, and:\n\n+ making tokens with a chosen count\n\n+ making tokens owned by the contract \n\nThe contract decides who can read"
+      "+ Group (members)\n\nMembers and their rights, and:\n\n+ making vouchers with a chosen count\n\n+ making vouchers owned by the register \n\nThe register decides who can borrow"
     );
-    expect(making!.text.startsWith("1. Making tokens:\n\n+ PROS")).toBe(true);
+    expect(making!.text.startsWith("1. Making vouchers:\n\n+ PROS")).toBe(true);
     expect(making!.text).toContain("- Cheaper than the other way");
     expect(making!.text).toContain("+ CONS");
     expect(making!.text.endsWith("+ FACT")).toBe(true);
     // "- Easier for joins" under "+ FACT" is its item, not a new point.
-    expect(table!.text.startsWith("1. A table between users and files")).toBe(
+    expect(table!.text.startsWith("1. A table between members and tools")).toBe(
       true
     );
     expect(table!.text.endsWith("+ FACT\n\n- Easier for joins")).toBe(true);
@@ -375,7 +377,7 @@ describe("bullet groups", () => {
       "\tA big one is made of 2 up and 1 down",
       "",
       "### Others:",
-      "Nature made 2 other sets, acting like the first:",
+      "The mill sells 2 other sets, packed like the first:",
       "- Small < Middle < Large",
       "- Up < Side < Top",
       "",
@@ -392,7 +394,7 @@ describe("bullet groups", () => {
       [
         "bullets",
         "Particles > Others:",
-        "Nature made 2 other sets, acting like the first:\n- Small < Middle < Large\n- Up < Side < Top",
+        "The mill sells 2 other sets, packed like the first:\n- Small < Middle < Large\n- Up < Side < Top",
       ],
       [
         "paragraph",
@@ -511,6 +513,83 @@ describe("front matter, tags and accents", () => {
   it("accents written decomposed give the same keys", () => {
     const keys = noteUnits(body.normalize("NFD"), PATH).map((u) => u.key);
     expect(keys).toEqual(units.map((u) => u.key));
+  });
+});
+
+describe("the AI service's refusal limits", () => {
+  const crates = Array.from(
+    { length: 200 },
+    (_, i) => `- crate ${i + 1} holds spare parts for the bench by the window`
+  ).join("\n");
+
+  it("cuts a long list into units that fit, at line ends, losing nothing", () => {
+    expect(crates.length).toBeGreaterThan(11000);
+    const units = noteUnits(crates, PATH);
+    expectSpans(crates, units);
+    expect(units.length).toBeGreaterThan(1);
+    for (const u of units)
+      expect(u.text.length).toBeLessThanOrEqual(LABEL_UNIT_TEXT_MAX);
+    expect(units.map((u) => u.text).join("\n")).toBe(crates);
+    expect(new Set(units.map((u) => u.key)).size).toBe(units.length);
+  });
+
+  it("cuts a single over-long line at a word", () => {
+    const line = "lantern ".repeat(1500).trim();
+    const units = noteUnits(line, PATH);
+    expectSpans(line, units);
+    for (const u of units)
+      expect(u.text.length).toBeLessThanOrEqual(LABEL_UNIT_TEXT_MAX);
+    expect(units.map((u) => u.text).join(" ")).toBe(line);
+  });
+
+  it("clamps a long heading-path entry", () => {
+    const body = `## ${"orchard ".repeat(50).trim()}\nText.\n## Other\nMore.`;
+    const title = noteUnits(body, PATH)[0]!.headingPath[0]!;
+    expect(title.length).toBeLessThanOrEqual(LABEL_HEADING_MAX);
+    expect(title.endsWith("orchard…")).toBe(true);
+  });
+});
+
+describe("fenced code", () => {
+  it("no line inside a fence is a heading or a list item", () => {
+    const code = [
+      "```bash",
+      "# install",
+      "- the flag list.",
+      "",
+      "# run it",
+      "```",
+    ].join("\n");
+    const other = ["~~~", "```", "# still code", "~~~"].join("\n");
+    const body = `## Setup\nSteps below.\n\n${code}\n\n## Next\n${other}`;
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(brief(units)).toEqual([
+      ["paragraph", "Setup", `Steps below.\n\n${code}`],
+      ["paragraph", "Next", other],
+    ]);
+    expect(walkNoteSections(body)).toHaveLength(2);
+  });
+});
+
+describe("described link lists", () => {
+  it("gives one unit per described link line, final period or not", () => {
+    const body = [
+      "Links kept for later.",
+      "",
+      "- https://example.net/compost a compost guide",
+      "- https://example.com/typing a typing speed test",
+      "- https://example.org/a",
+      "- https://example.org/b",
+    ].join("\n");
+    const units = noteUnits(body, PATH);
+    expectSpans(body, units);
+    expect(units.map((u) => [u.type, u.text])).toEqual([
+      ["paragraph", "Links kept for later."],
+      ["bullet", "- https://example.net/compost a compost guide"],
+      ["bullet", "- https://example.com/typing a typing speed test"],
+      ["bullets", "- https://example.org/a\n- https://example.org/b"],
+    ]);
   });
 });
 

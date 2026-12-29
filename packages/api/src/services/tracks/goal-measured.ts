@@ -283,8 +283,10 @@ export async function countNow(g: MeasuredGrade): Promise<Counted> {
  * December 2026): only what was FINISHED since the goal began, by the day a
  * thing moved into its status, never its last edit; with no logged move, the
  * day it was made (an old invoice imported as paid today counts as today's). A
- * check that names its own window stays inside it too. `null`: not a board, so
- * nothing says when.
+ * check that names its own window stays inside it too. A number field
+ * (`entities.aggregate`) reads only the records dated (its `dateField`, else
+ * when they were made) from the later of its window's start and the day the
+ * goal began. `null`: neither, so nothing says when.
  */
 export async function countSinceGoalBegan(
   g: MeasuredGrade
@@ -294,6 +296,8 @@ export async function countSinceGoalBegan(
     op?: unknown;
     params?: Record<string, unknown>;
   };
+  // The read takes the later of the two itself.
+  if (op === "entities.aggregate") return count(g, { notBefore: began });
   if (op !== "lifecycle.board") return null;
   return count(g, {
     notBefore: began,

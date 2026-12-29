@@ -564,6 +564,90 @@ describe("a declared record's later source change lands, on the real writers", (
   });
 });
 
+// ── A record a person removed from the pod ─────────────────────────────────────
+
+describe("a record removed from the pod does not come back with the next sync", () => {
+  const remove = (where = "true") =>
+    q(
+      `update entities set deleted_at = now() where type = 'track' and ${where}`
+    );
+  const live = () =>
+    q<{ title: string }>(
+      `select title from entities where type = 'track' and deleted_at is null order by title`
+    );
+  const asked = async () =>
+    (
+      await q<{ data: { operations: Array<{ title?: string }> } }>(
+        `select data from proposals where status = 'pending'`
+      )
+    ).flatMap((p) => p.data.operations.flatMap((o) => o.title ?? []));
+  /** A steady run whose rule applies updates but asks before a create. */
+  async function reviewedRun(only?: "create") {
+    h.state[KEY] = { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" };
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    h.decision.mockImplementation(async (d: { action: string }) => ({
+      verdict: only && d.action !== only ? "auto" : "propose",
+      source: "rule",
+      ruleId: "r1",
+    }));
+    await runConnectionSync({ provider: PROVIDER });
+  }
+  const leftOut = (n: number) => ({
+    created: 0,
+    skipped: n,
+    skippedBy: { removed_from_pod: n },
+  });
+  const two = () => [track(), track({ id: "t2", name: "Song B" })];
+
+  it("the rule applies by itself: nothing is made again, the others still follow", async () => {
+    h.items = two();
+    await steadyRun();
+    await remove(`title = 'Song A'`);
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [
+      track({ name: "Song A (remaster)" }),
+      track({ id: "t2", name: "Song B (remaster)" }),
+    ];
+    await steadyRun();
+    expect(await live()).toEqual([{ title: "Song B (remaster)" }]);
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
+    expect(
+      await q(`select id from entities where type = 'track'`)
+    ).toHaveLength(2);
+    expect(await asked()).toEqual([]);
+  });
+
+  it.each([
+    ["every write needs review", undefined],
+    ["only its creates need review", "create" as const],
+  ])("%s: it is not proposed as new; a really new one is", async (_n, only) => {
+    h.items = [track()];
+    await steadyRun();
+    await remove();
+    await reviewedRun(only);
+    expect(await asked()).toEqual([]);
+    // A deliberate re-import that brings nothing back says so.
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
+
+    h.items = two();
+    await reviewedRun(only);
+    expect(await asked()).toEqual(["Song B"]);
+    expect(await live()).toEqual([]);
+  });
+
+  it("an import that was UNDONE may be asked again", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    await q(`update proposals set status = 'reverted'`);
+    await q(
+      `update entities set source_proposal_id = (select id from proposals limit 1) where type = 'track'`
+    );
+    await remove();
+    await reviewedRun();
+    expect(await asked()).toEqual(["Song A"]);
+  });
+});
+
 // ── A pod-level kind's record is filed for the space that homes the kind ───────
 
 describe("a pod-level kind: records stay pod-wide and are filed for the kind's home space", () => {

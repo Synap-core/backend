@@ -17,7 +17,8 @@
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. A text document has the Page button in Share's
- *         place (`shareDoor`), at every width: it is the page's next move. The title is never a door: the mark is.
+ *         place, and a page made from one its own filled Share (`shareDoor`),
+ *         at every width: it is the page's next move. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
  *         holds Share and the doors, which leave the bar to the title.

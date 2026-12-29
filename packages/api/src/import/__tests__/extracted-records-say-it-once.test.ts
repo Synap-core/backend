@@ -67,8 +67,8 @@ describe("a description the note states, with words framing it", () => {
     ],
     [
       "Volta Greenlab",
-      "Volta Greenlab\nhydrogen",
-      "A company working on hydrogen.",
+      "Volta Greenlab\ntandem",
+      "A company working on tandem.",
     ],
   ])("%s keeps it", (title, body, description) => {
     const v = review("company", title, body, { description });
@@ -77,21 +77,16 @@ describe("a description the note states, with words framing it", () => {
   });
 
   it("has a body of its own, so the description is extra", () => {
-    const v = review(
-      "company",
-      "Volta Greenlab",
-      "Volta Greenlab\nhydrogen",
-      {}
-    );
-    expect(v.content).toBe("Volta Greenlab\nhydrogen");
+    const v = review("company", "Volta Greenlab", "Volta Greenlab\ntandem", {});
+    expect(v.content).toBe("Volta Greenlab\ntandem");
   });
 
   it.each([
-    "A company working on hydrogen fuel cells for heavy trucks.",
+    "A company working on tandem fuel cells for heavy trucks.",
     "A company working on solar panels.",
     "A software company.",
   ])("still drops what the note does not state: %s", (description) => {
-    const v = review("company", "Volta Greenlab", "Volta Greenlab\nhydrogen", {
+    const v = review("company", "Volta Greenlab", "Volta Greenlab\ntandem", {
       description,
     });
     expect(v.properties).not.toHaveProperty("description");

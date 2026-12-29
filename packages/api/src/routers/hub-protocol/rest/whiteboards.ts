@@ -25,6 +25,7 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import {
+  BOARD_LAYOUT_CODES,
   BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
   BOARD_PLACE_MAX_BODY_BYTES,
@@ -73,6 +74,38 @@ const StyleSchema = zOpenapi.object({
   size: zOpenapi.string().optional(),
   dash: zOpenapi.string().optional(),
 });
+/** `BoardLayoutReport` (@synap-core/types/whiteboard), documented. */
+const BoardLayoutDoc = zOpenapi
+  .object({
+    status: zOpenapi.enum(["ok", "faults", "nothing_to_check", "unavailable"]),
+    reason: zOpenapi.string().optional(),
+    say: zOpenapi.string().optional(),
+    covers: zOpenapi
+      .object({
+        scope: zOpenapi.enum(["board", "section", "placed"]),
+        pieces: zOpenapi.number(),
+        judged: zOpenapi.number(),
+        notMeasured: zOpenapi.number(),
+      })
+      .optional(),
+    faults: zOpenapi
+      .array(
+        zOpenapi.object({
+          code: zOpenapi.enum(BOARD_LAYOUT_CODES),
+          shapes: zOpenapi.array(zOpenapi.string()),
+          count: zOpenapi.number(),
+          wrong: zOpenapi.string(),
+          fix: zOpenapi.string(),
+        })
+      )
+      .optional(),
+    more: zOpenapi.number().optional(),
+    elsewhere: zOpenapi.number().optional(),
+  })
+  .openapi("BoardLayout", {
+    description:
+      "The layout faults of what agents placed, worst first, each with its fix. `unavailable` means the check did not run, never that the layout is good.",
+  });
 const BoardSceneReadSchema = zOpenapi
   .object({
     viewId: zOpenapi.string(),
@@ -150,6 +183,7 @@ const BoardSceneReadSchema = zOpenapi
           start: ArrowEndSchema,
           end: ArrowEndSchema,
           text: zOpenapi.string().optional(),
+          bend: zOpenapi.number().optional(),
           style: StyleSchema.optional(),
           relationId: zOpenapi.string().optional(),
           graphSourced: zOpenapi.literal(true).optional(),
@@ -181,6 +215,7 @@ const BoardSceneReadSchema = zOpenapi
         })
         .optional(),
     }),
+    layout: BoardLayoutDoc,
   })
   .openapi("BoardScene");
 const BoardSceneQuerySchema = zOpenapi.object({
@@ -332,6 +367,7 @@ const PlacementResultDoc = zOpenapi
     created: PlacementPartDoc.optional(),
     updated: PlacementPartDoc.optional(),
     removed: PlacementPartDoc.optional(),
+    layout: BoardLayoutDoc,
   })
   .openapi("BoardPlacementResult");
 const PlacementErrorDoc = zOpenapi.object({

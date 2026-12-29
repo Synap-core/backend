@@ -1,5 +1,5 @@
 /**
- * `comments.threads` (frame contract 65): the comment threads of THE document
+ * `comments.threads` (frame contract 67): the comment threads of THE document
  * a frame is drawn for, LEAN. The renderer bundle's document page (pod
  * admin's markdown document, `frame-document-page.ts` in the app) draws them
  * as the browser's comment rail does (`CommentsTab`, `ThreadQuestion`): who

@@ -177,6 +177,7 @@ export const en = {
   "success.accounts": "{n} accounts connected",
   "success.accountFailed": "The account’s name couldn’t be read.",
   "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
+  "success.key.saved": "{name}’s key is saved",
   "success.githubFailed": "Its repositories couldn’t be read.",
   "success.github.repos.one": "1 repository",
   "success.github.repos.many": "{n} repositories",
@@ -186,8 +187,16 @@ export const en = {
   "success.asksFirst": "Asks you first",
   "success.offers.title": "Also ready to switch on",
   "success.offers.runsByItself": "Runs by itself",
-  "success.offers.makeAuto": "{name}: let it run by itself",
-  "success.offers.makeAsk": "{name}: ask me first",
+  "success.offers.changeMode": "{mode}, {name}: change",
+  "success.offers.hint":
+    "Anything that changes something asks you first. You can change it per item.",
+  "success.offers.fromCatalog": "From the catalog",
+  "success.offers.checking": "Checking what it can switch on…",
+  "success.offers.outcome.applied": "{n} switched on",
+  "success.offers.outcome.proposed": "{n} waiting for your yes",
+  "success.offers.outcome.failed": "{n} didn’t switch on",
+  "success.offers.someFailed.one": "{n} didn’t switch on: retry it above.",
+  "success.offers.someFailed.many": "{n} didn’t switch on: retry them above.",
   "success.offers.turnOn": "Turn on {n}",
   "success.offers.applied": "Switched on",
   "success.offers.proposed": "Waiting for your yes",
@@ -200,6 +209,8 @@ export const en = {
     "Your own setups that could be switched on couldn’t be read.",
   "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
   "success.offers.applyFailed": "Switching on didn’t go through.",
+  "success.offers.notNow": "Not now",
+  "success.offers.declineFailed": "“Not now” wasn’t saved.",
   "success.verbsFailed": "What it can do couldn’t be read.",
   "success.skip": "Skip for now",
   "success.another": "Add another source",
@@ -220,6 +231,13 @@ export const en = {
   "synced.ran":
     "Read for the first time at {time}. What’s new comes in from now on.",
   "synced.failed": "The first read failed.",
+  "synced.failedForNow": "The first read didn’t go through.",
+  "synced.retries": "The pod tries again at its next read.",
+  "synced.why.rateLimited": "The feed asked the pod to slow down.",
+  "synced.why.notFound": "Nothing is at that address any more.",
+  "synced.why.refused": "The feed refused the pod: it may need a sign-in.",
+  "synced.why.serverError": "The feed’s server had a problem.",
+  "synced.why.unreachable": "The feed couldn’t be reached.",
   "synced.late":
     "The first read hasn’t started. It will run at the next scheduled check.",
   "synced.paused": "This source is paused: nothing is read.",
@@ -230,10 +248,13 @@ export const en = {
   "success.feed.addressFailed": "The source’s address couldn’t be read.",
   "minted.continue": "I’ve saved it",
   "success.hook.ready": "{name} is ready",
-  "success.hook.waiting": "Waiting for the first delivery",
+  "success.hook.waiting": "Waiting for the first event",
+  "success.hook.waitingHint":
+    "Send a test event from the service: it shows here as soon as it arrives.",
+  "success.hook.waitingStuck":
+    "Still nothing. Check the address and the secret in the service.",
   "success.hook.arrived": "First event arrived",
   "success.hook.readFailed": "Whether anything arrived couldn’t be checked.",
-  "success.hook.doneForNow": "Done for now",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -404,23 +425,34 @@ export const fr: Catalog<typeof en> = {
   "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
   "success.key.nothingToWait":
     "Rien à attendre : il répond quand on le sollicite.",
+  "success.key.saved": "La clé de {name} est enregistrée",
   "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
   "success.github.repos.one": "1 dépôt",
   "success.github.repos.many": "{n} dépôts",
   "success.github.repos.plus": "{n}+ dépôts",
   "success.github.repos.unreadable": "Ses dépôts n’ont pas pu être lus",
   "success.can": "Synap peut maintenant",
-  "success.asksFirst": "Vous demande d’abord",
-  "success.offers.title": "Aussi prêt à activer",
-  "success.offers.runsByItself": "Tourne tout seul",
-  "success.offers.makeAuto": "{name} : le laisser tourner tout seul",
-  "success.offers.makeAsk": "{name} : me demander d’abord",
+  "success.asksFirst": "Demande votre accord",
+  "success.offers.title": "Autres réglages prêts à activer",
+  "success.offers.runsByItself": "Agit sans vous demander",
+  "success.offers.changeMode": "{mode}, {name} : modifier",
+  "success.offers.hint":
+    "Tout ce qui modifie quelque chose demande d’abord votre accord. Vous pouvez le changer pour chacun.",
+  "success.offers.fromCatalog": "Du catalogue",
+  "success.offers.checking": "Vérification de ce qui peut être activé…",
+  "success.offers.outcome.applied": "Activés : {n}",
+  "success.offers.outcome.proposed": "En attente de votre accord : {n}",
+  "success.offers.outcome.failed": "Non activés : {n}",
+  "success.offers.someFailed.one":
+    "{n} ne s’est pas activé : réessayez ci-dessus.",
+  "success.offers.someFailed.many":
+    "{n} ne se sont pas activés : réessayez ci-dessus.",
   "success.offers.turnOn": "Activer {n}",
   "success.offers.applied": "Activé",
   "success.offers.proposed": "Attend votre accord",
-  "success.offers.failed": "Il ne s’est pas activé.",
+  "success.offers.failed": "Non activé.",
   "success.offers.modeNotSet":
-    "Le fait qu’il vous demande d’abord n’a pas pu être réglé pour celui-ci.",
+    "Impossible de régler si cela demande votre accord pour celui-ci.",
   "success.offers.readFailed":
     "Ce qui pourrait être activé n’a pas pu être lu.",
   "success.offers.inPodFailed":
@@ -428,6 +460,8 @@ export const fr: Catalog<typeof en> = {
   "success.offers.catalogFailed":
     "Les réglages du catalogue n’ont pas pu être lus.",
   "success.offers.applyFailed": "L’activation n’a pas abouti.",
+  "success.offers.notNow": "Pas maintenant",
+  "success.offers.declineFailed": "« Pas maintenant » n’a pas été enregistré.",
   "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
   "success.skip": "Passer pour l’instant",
   "success.another": "Ajouter une autre source",
@@ -447,6 +481,14 @@ export const fr: Catalog<typeof en> = {
   "synced.ran":
     "Lue une première fois à {time}. Ce qui est nouveau entre désormais.",
   "synced.failed": "La première lecture a échoué.",
+  "synced.failedForNow": "La première lecture n’a pas abouti.",
+  "synced.retries": "Le pod réessaie à sa prochaine lecture.",
+  "synced.why.rateLimited": "Le flux a demandé au pod de ralentir.",
+  "synced.why.notFound": "Il n’y a plus rien à cette adresse.",
+  "synced.why.refused":
+    "Le flux a refusé le pod : il demande peut-être une connexion.",
+  "synced.why.serverError": "Le serveur du flux a eu un problème.",
+  "synced.why.unreachable": "Le flux n’a pas pu être joint.",
   "synced.late":
     "La première lecture n’a pas démarré. Elle aura lieu à la prochaine vérification planifiée.",
   "synced.paused": "Cette source est en pause : rien n’est lu.",
@@ -457,11 +499,14 @@ export const fr: Catalog<typeof en> = {
   "success.feed.addressFailed": "On n’a pas pu lire l’adresse de la source.",
   "minted.continue": "Je l’ai enregistré",
   "success.hook.ready": "{name} est prête",
-  "success.hook.waiting": "En attente de la première réception",
+  "success.hook.waiting": "En attente du premier événement",
+  "success.hook.waitingHint":
+    "Envoyez un événement de test depuis le service : il s’affiche ici dès son arrivée.",
+  "success.hook.waitingStuck":
+    "Toujours rien. Vérifiez l’adresse et le secret dans le service.",
   "success.hook.arrived": "Le premier événement est arrivé",
   "success.hook.readFailed":
     "On n’a pas pu vérifier si quelque chose est arrivé.",
-  "success.hook.doneForNow": "Terminé pour l’instant",
 };
 
 export const ADD_SOURCE_CATALOGS = { en, fr };

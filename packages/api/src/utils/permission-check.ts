@@ -50,6 +50,7 @@ import {
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
+  runWithoutBoundingKey,
   callingKeyAttribution,
   computeProposalDedupHash,
   podGovernanceModeOf,
@@ -177,10 +178,14 @@ import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
-  CELL_LIVE_ROLES,
   cellLiveRuleMessage,
   makesCellLive,
 } from "../services/cells/cell-live-rule.js";
+import {
+  approvalPolicyOf,
+  approverSeatRoles,
+  type ProposalApprovalPolicy,
+} from "../services/proposals/who-may-approve.js";
 import {
   grantWriteDenial,
   type GrantWriteInput,
@@ -845,7 +850,7 @@ export async function getEffectiveGovernance(
      * otherwise).
      */
     podMode: "optimistic" | "careful" | "custom";
-    proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    proposalApprovalPolicy: ProposalApprovalPolicy;
     /**
      * Whether rung 2.5 proposes EVERY destructive action: true unless the
      * pod's `@internal` row is on, which applies a soft delete or an archive
@@ -931,8 +936,7 @@ export async function getEffectiveGovernance(
   );
 
   const settings = effective.settings;
-  const proposalApprovalPolicy =
-    settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
+  const proposalApprovalPolicy = approvalPolicyOf(settings);
 
   // The rules every agent gets: never an agent- or class-scoped row, never a
   // rule naming one object (0420).
@@ -1129,13 +1133,23 @@ function judgedWriteOf(opts: {
   subjectType: string;
   action: string;
   releasesSessionBlocker?: SessionBlockerRelease;
+  changesOwnPendingPieces?: boolean;
 }): {
   subjectType: string;
   action: string;
   /** Rung 0's write for a release: the session update door's, exactly. */
   grantWrite?: GrantWriteInput;
   subjectEntityId?: string;
+  /** The door's own act, whose stricter rule still wins (`alsoRuledAs`). */
+  alsoRuledAs?: { subjectType: string; action: string };
 } {
+  if (opts.changesOwnPendingPieces && opts.subjectType === "whiteboard") {
+    return {
+      subjectType: "whiteboard",
+      action: "place",
+      alsoRuledAs: { subjectType: opts.subjectType, action: opts.action },
+    };
+  }
   const release = opts.releasesSessionBlocker;
   if (!release) return { subjectType: opts.subjectType, action: opts.action };
   return {
@@ -1220,6 +1234,17 @@ export interface PermissionCheckBaseOpts {
    * Any other link type has no cover and is judged as the delete it is.
    */
   releasesSessionBlocker?: SessionBlockerRelease;
+  /**
+   * This `whiteboard/update_shapes` or `delete_shapes` touches ONLY pieces the
+   * acting agent placed for this person and the person has not kept (founder,
+   * 28 Dec 2026). Set ONLY by `placeOnBoard`, from the board itself
+   * (`ownPendingBlockers`), and judged again under the board's lock. Revising a
+   * piece nobody kept is still PLACING it, so every rung (the key's grant, its
+   * spaces, the role, the agent's limit, floors, rules, the ceiling) judges it
+   * as `whiteboard/place`; a person's stricter rule on the act itself wins
+   * (`alsoRuledAs`). What is FILED keeps the door's own act.
+   */
+  changesOwnPendingPieces?: boolean;
   /**
    * The workspace a proposal or auto-approve receipt is FILED in, when it is
    * not the governance home: a shared role's row names no space, so its write
@@ -1570,7 +1595,10 @@ export async function checkPermissionOrPropose(
 export async function previewPermissionDecision(
   opts: PermissionCheckOpts
 ): Promise<PermissionDecisionPreview> {
-  const result = await evaluatePermission(withNamedSession(opts), true);
+  // A dry run records no refusal on a delegated turn's bounding key.
+  const result = await runWithoutBoundingKey(() =>
+    evaluatePermission(withNamedSession(opts), true)
+  );
   if ("__dryRunPropose" in result) return { decision: "propose" };
   if ("denied" in result) return { decision: "deny", reason: result.reason };
   if (result.granted === true) return { decision: "execute" };
@@ -1890,8 +1918,8 @@ async function evaluatePermission(
   // (`judged.grantWrite`); every other write as its own door.
   const grantDenied = await grantWriteDenial({
     ...(judged.grantWrite ?? {
-      subjectType,
-      action,
+      subjectType: judged.subjectType,
+      action: judged.action,
       workspaceId:
         opts.grantWorkspaceId !== undefined
           ? opts.grantWorkspaceId
@@ -2073,17 +2101,18 @@ async function evaluatePermission(
             .from(workspaces)
             .where(eq(workspaces.id, workspaceId))
             .limit(1);
-          const settings = ws?.settings as WorkspaceSettings | undefined;
-          const policy =
-            settings?.aiGovernance?.proposalApprovalPolicy ??
-            "owner_and_admins";
-          // A cell version is approved by an owner or admin whatever the
-          // space's policy (the review ladder's cell rung).
-          const reviewerRoles: string[] = cellLiveWrite
-            ? [...CELL_LIVE_ROLES]
-            : policy === "any_editor"
-              ? ["owner", "admin", "editor"]
-              : ["owner", "admin"];
+          // THE RULE's seats (`services/proposals/who-may-approve.ts`): a
+          // cell version on the space-manage rung whatever the space's
+          // policy, any other write on the policy rung. Only a SEATED
+          // reviewer other than the proposer counts here.
+          const reviewerRoles = [
+            ...approverSeatRoles({
+              rung: cellLiveWrite ? "space-manage" : "policy",
+              policy: approvalPolicyOf(
+                ws?.settings as WorkspaceSettings | undefined
+              ),
+            }),
+          ];
           const reviewerRows = await db
             .select({ userId: workspaceMembers.userId })
             .from(workspaceMembers)
@@ -2523,6 +2552,7 @@ async function evaluatePermission(
         // A blocker release is judged as its session's update (`judged`).
         subjectType: judged.subjectType,
         action: judged.action,
+        ...(judged.alsoRuledAs ? { alsoRuledAs: judged.alsoRuledAs } : {}),
         channelCapabilities,
         subjectProfileSlug,
         subjectEntityId:

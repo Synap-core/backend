@@ -4,9 +4,11 @@
  * what the same dry run answers on the real handle — while identical reads
  * hit the database once. And it can never write.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { PgSelectBase, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import {
   createReadSnapshot,
   dryRunAgentGovernanceDecision,
@@ -136,6 +138,83 @@ describe("createReadSnapshot", () => {
     // Asking everything again costs nothing.
     await Promise.all(CASES.map((c) => ask(snap.db, c)));
     expect(snap.stats().queries).toBe(first.queries);
+  });
+
+  it("keys a read by what built it, never by building its SQL", async () => {
+    const toSQL = vi.spyOn(PgSelectBase.prototype, "toSQL");
+    try {
+      const snap = createReadSnapshot(db);
+      await Promise.all(CASES.map((c) => ask(snap.db, c)));
+      expect(snap.stats().hits).toBeGreaterThan(0); // non-vacuity
+      expect(toSQL).not.toHaveBeenCalled();
+    } finally {
+      toSQL.mockRestore();
+    }
+  });
+
+  it("a read with other inputs is another read, even on a builder changed after it was made", async () => {
+    const usersT = pgTable("users", {
+      id: text("id").primaryKey(),
+      agentType: text("agent_type"),
+    });
+    const snap = createReadSnapshot(db);
+    const s = snap.db as typeof db;
+    const typeOf = async (id: string) =>
+      (
+        await s
+          .select({ t: usersT.agentType })
+          .from(usersT)
+          .where(eq(usersT.id, id))
+      )[0]?.t;
+    expect(await typeOf(AGENT_A)).toBe("claude-code");
+    expect(await typeOf(AGENT_B)).toBe("codex");
+    expect(await typeOf(AGENT_A)).toBe("claude-code");
+    // A Drizzle builder changes in place: the read is what it holds when
+    // awaited, not what it held when made.
+    expect(
+      (await s.select({ id: usersT.id }).from(usersT).$dynamic()).length
+    ).toBe(4);
+    const q = s.select({ id: usersT.id }).from(usersT).$dynamic();
+    q.where(eq(usersT.id, COMPUTER));
+    expect(await q).toEqual([{ id: COMPUTER }]);
+    expect(snap.stats()).toEqual({ queries: 4, hits: 1 });
+  });
+
+  it("holds one instant for the whole request: a later now() is the same read, another offset is not", async () => {
+    const rulesT = pgTable("governance_rules", {
+      id: text("id").primaryKey(),
+      expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
+      createdAt: timestamp("created_at", { mode: "date", withTimezone: true }),
+    });
+    const snap = createReadSnapshot(db);
+    const s = snap.db as typeof db;
+    const live = () =>
+      s
+        .select({ id: rulesT.id })
+        .from(rulesT)
+        .where(or(isNull(rulesT.expiresAt), gt(rulesT.expiresAt, new Date())));
+    const since = (ms: number) =>
+      s
+        .select({ id: rulesT.id })
+        .from(rulesT)
+        .where(and(gt(rulesT.createdAt, new Date(Date.now() - ms))));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const first = await live();
+      await since(86_400_000);
+      expect(snap.stats()).toEqual({ queries: 2, hits: 0 });
+      // Ten minutes into the request: still the snapshot's instant (keyed
+      // against the snapshot's birth, both were read again).
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      expect(await live()).toBe(first);
+      await since(86_400_000);
+      expect(snap.stats()).toEqual({ queries: 2, hits: 2 });
+      // Another offset is another question.
+      await since(3_600_000);
+      expect(snap.stats().queries).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("can never write", () => {

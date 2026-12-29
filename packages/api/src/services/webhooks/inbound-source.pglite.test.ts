@@ -10,8 +10,9 @@
  *     binds to the space's source of that name when it exists, and NEVER
  *     creates one (a source is a person's credential);
  *   - a person creating the source binds every automation of the space that
- *     declared its name (unbound, or bound to a deleted twin) — and nothing
- *     in another space or on another trigger type.
+ *     declared its name (unbound, or bound to a deleted twin) and is theirs
+ *     (or their agent's) — and nothing in another space, on another trigger
+ *     type, or another member's.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -64,7 +65,15 @@ beforeAll(async () => {
       schema.webhookSubscriptions,
       schema.secrets,
       schema.automations,
+      schema.users,
     ])
+  );
+  // The source's creator and their agent: an automation either owns binds.
+  await h.client!.exec(
+    `INSERT INTO users (id, email, user_type, created_by_user_id) VALUES
+       ('u-1', 'u1@x.test', 'human', null),
+       ('u-2', 'u2@x.test', 'human', null),
+       ('agent-of-u-1', 'a1@x.test', 'agent', 'u-1')`
   );
   // The CHECKs and the one-source-per-name index, as the migrations write them.
   await h.client!.exec(migration("0362_webhook_subscriptions_direction.sql"));
@@ -160,11 +169,13 @@ describe("an automation's declared source", () => {
     otherSpace: "00000000-0000-4000-8000-0000000000b3",
     otherTrigger: "00000000-0000-4000-8000-0000000000b4",
     otherName: "00000000-0000-4000-8000-0000000000b5",
+    ownAgent: "00000000-0000-4000-8000-0000000000b6",
+    otherOwner: "00000000-0000-4000-8000-0000000000b7",
   };
 
   beforeAll(async () => {
-    for (const [id, ws, type, config] of [
-      [A.unbound, WS2, "webhook", { webhookSource: { name: "CI" } }],
+    for (const [id, ws, type, config, owner] of [
+      [A.unbound, WS2, "webhook", { webhookSource: { name: "CI" } }, "u-1"],
       [
         A.stale,
         WS2,
@@ -173,14 +184,29 @@ describe("an automation's declared source", () => {
           webhookSource: { name: "ci" },
           webhookSubscriptionId: "00000000-0000-4000-8000-00000000dead",
         },
+        "u-1",
       ],
-      [A.otherSpace, WS1, "webhook", { webhookSource: { name: "CI" } }],
-      [A.otherTrigger, WS2, "event", { webhookSource: { name: "CI" } }],
-      [A.otherName, WS2, "webhook", { webhookSource: { name: "Forms" } }],
+      [A.otherSpace, WS1, "webhook", { webhookSource: { name: "CI" } }, "u-1"],
+      [A.otherTrigger, WS2, "event", { webhookSource: { name: "CI" } }, "u-1"],
+      [
+        A.otherName,
+        WS2,
+        "webhook",
+        { webhookSource: { name: "Forms" } },
+        "u-1",
+      ],
+      [
+        A.ownAgent,
+        WS2,
+        "webhook",
+        { webhookSource: { name: "CI" } },
+        "agent-of-u-1",
+      ],
+      [A.otherOwner, WS2, "webhook", { webhookSource: { name: "CI" } }, "u-2"],
     ] as const) {
       await h.client!.query(
-        `INSERT INTO automations (id, workspace_id, trigger_type, trigger_config) VALUES ($1,$2,$3,$4::jsonb)`,
-        [id, ws, type, JSON.stringify(config)]
+        `INSERT INTO automations (id, workspace_id, trigger_type, trigger_config, created_by) VALUES ($1,$2,$3,$4::jsonb,$5)`,
+        [id, ws, type, JSON.stringify(config), owner]
       );
     }
   });
@@ -204,19 +230,25 @@ describe("an automation's declared source", () => {
     ).not.toContain("CI");
   });
 
-  it("a person creating the source binds the space's automations that declared it, nothing else", async () => {
+  it("a person creating the source binds their own automations of the space that declared it, nothing else", async () => {
     const { source, boundAutomations } = await createInboundWebhookSource({
       userId: "u-1",
       workspaceId: WS2,
       name: "CI",
     });
-    expect(boundAutomations).toBe(2);
-    for (const id of [A.unbound, A.stale]) {
+    expect(boundAutomations).toBe(3);
+    for (const id of [A.unbound, A.stale, A.ownAgent]) {
       const r = await autoRow(id);
       expect(r.trigger_config.webhookSubscriptionId, id).toBe(source.id);
       expect(r.version, id).toBe(2);
     }
-    for (const id of [A.otherSpace, A.otherTrigger, A.otherName]) {
+    // Another member's automation is theirs to bind (by saving it).
+    for (const id of [
+      A.otherSpace,
+      A.otherTrigger,
+      A.otherName,
+      A.otherOwner,
+    ]) {
       const r = await autoRow(id);
       expect(r.trigger_config.webhookSubscriptionId, id).toBeUndefined();
       expect(r.version, id).toBe(1);

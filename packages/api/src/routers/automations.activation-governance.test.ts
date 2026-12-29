@@ -38,6 +38,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    // The automation is the agent's; the caller is the person it works for.
+    personOfOwner: async (_db: unknown, ownerId: string) =>
+      ownerId === "22222222-2222-4222-8222-222222222222" ? "user-1" : ownerId,
     getDb: async () => ({
       // The status door runs in a transaction.
       transaction: async function (

@@ -482,6 +482,7 @@ describe("the read allowlist", () => {
       [
         "entities.list",
         "entities.count",
+        "entities.aggregate",
         "entities.get",
         "views.list",
         "profiles.list",
@@ -497,7 +498,7 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
-        // Frame contract 65.
+        // Frame contract 67.
         "comments.threads",
         "flow.of",
         "sessions.get",
@@ -571,6 +572,8 @@ describe("the read allowlist", () => {
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
+        // Frame contract 66: a deck edited by hand.
+        "slides.get",
       ].sort()
     );
   });

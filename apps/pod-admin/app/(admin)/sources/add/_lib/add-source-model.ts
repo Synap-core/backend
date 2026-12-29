@@ -1016,7 +1016,9 @@ export const FIRST_SYNC_LATE_MS = 2 * 60 * 1000;
  *   late        still no check after {@link FIRST_SYNC_LATE_MS}: the first
  *               fetch did not start; the scheduled one will run it
  *   synced      a check ran; `at` is when
- *   failed      the check failed (`detail` is the pod's reason, or null)
+ *   failed      the check failed (`detail` is the pod's reason, or null);
+ *               `retrying` while the source is still followed: the pod
+ *               tries again at its next turn
  *   paused      followed but paused: no check will run
  *   notFollowed the source has no subscription (removed since, or never made)
  */
@@ -1026,7 +1028,7 @@ export type FirstSyncView =
   | { state: "running" }
   | { state: "late" }
   | { state: "synced"; at: Date }
-  | { state: "failed"; detail: string | null }
+  | { state: "failed"; detail: string | null; retrying: boolean }
   | { state: "paused" }
   | { state: "notFollowed" };
 
@@ -1043,7 +1045,11 @@ export function firstSyncView(
   const sub = read.data[0];
   if (!sub) return { state: "notFollowed" };
   if (sub.status === "error") {
-    return { state: "failed", detail: sub.errorMessage?.trim() || null };
+    return {
+      state: "failed",
+      detail: sub.errorMessage?.trim() || null,
+      retrying: false,
+    };
   }
   if (sub.status === "paused") return { state: "paused" };
   if (sub.lastFetchedAt) {
@@ -1051,10 +1057,43 @@ export function firstSyncView(
   }
   // Still followed: a temporary failure, tried again at its next turn.
   if (sub.errorMessage?.trim()) {
-    return { state: "failed", detail: sub.errorMessage.trim() };
+    return {
+      state: "failed",
+      detail: sub.errorMessage.trim(),
+      retrying: true,
+    };
   }
   const age = now.getTime() - new Date(sub.createdAt).getTime();
   return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
+}
+
+/**
+ * Why a feed's read failed, in a person's terms, from the pod's own line
+ * ("Fetch: The feed answered: 429 Too Many Requests"). The generic error
+ * filter hides any line with an HTTP status (nothing a person can act on), so
+ * a feed's status is named here instead. Null when the line names none of
+ * these: the caller shows the line itself if it is readable.
+ */
+export type FeedFailure =
+  "rateLimited" | "notFound" | "refused" | "serverError" | "unreachable";
+
+export function feedFailureOf(detail: string | null): FeedFailure | null {
+  if (!detail) return null;
+  const status =
+    /\b(?:answered|status(?: code)?|HTTP|responded(?: with)?)\D{0,12}([1-5]\d\d)\b/i.exec(
+      detail
+    )?.[1];
+  if (status === "429") return "rateLimited";
+  if (status === "404" || status === "410") return "notFound";
+  if (status === "401" || status === "403") return "refused";
+  if (status?.startsWith("5")) return "serverError";
+  if (
+    /\bE(?:NOTFOUND|CONNREFUSED|CONNRESET|TIMEDOUT)\b|timed out|could not be reached|fetch failed/i.test(
+      detail
+    )
+  )
+    return "unreachable";
+  return null;
 }
 
 /** How often the step asks again while the first sync has not answered. */

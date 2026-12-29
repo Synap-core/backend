@@ -249,7 +249,7 @@ describe("the host's project filter rides the door for a cell in a space only", 
   });
 });
 
-describe("the document a cell is drawn for rides its comments read only (frame contract 65)", () => {
+describe("the document a cell is drawn for rides its comments read only (frame contract 67)", () => {
   const WS = "22222222-2222-4222-8222-222222222222";
   const door = async (
     surface: FrameSurface,

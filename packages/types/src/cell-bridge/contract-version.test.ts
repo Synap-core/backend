@@ -171,7 +171,9 @@ import {
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
  * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
  * tables: its shape is 63's.
- * 65 adds a document's comment threads (`comments.threads`).
+ * 65 adds one number over a kind's records (`entities.aggregate`).
+ * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
+ * 67 adds a document's comment threads (`comments.threads`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -246,9 +248,13 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 64 adds an init field and an open message's placement, neither in the
   // tables hashed here: its shape is 63's.
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
-  // 65: 64's tables plus `comments.threads`: the hash printed on the devbox at 7fb57874,
-  // where those were the tables (64 changed no table).
-  65: "1f59bf9a4807acc2773041b0c15be4cb58a917ea917150cfc3b2d1af4432c82a",
+  // 65: printed by this test in backend#3076's draft run (the Mac runs no tests).
+  65: "5b471040dc16802ec970116509ed5746e4419f59731aac80042037913a1f69b1",
+  // 66: this test's own shape code run on the devbox (the same script
+  // reproduces the recorded 65 hash); CI checks it.
+  66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
+  // 67: printed by this test on the devbox (the Mac runs no tests).
+  67: "PENDING-DEVBOX",
 };
 
 describe("the frame contract's version", () => {
@@ -557,6 +563,8 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.aggregate` (frame contract 65): that WHERE, aggregated
+    // (goal-number-field.pglite.test.ts, "space × project").
     // `entities.window` (frame contract 33): space x project is their
     // intersection (entities/window.pglite.test.ts, "a space scope is that
     // space; space × project is their intersection").
@@ -564,6 +572,7 @@ describe("the frame contract's version", () => {
     // and the session's project (`sessionScopeConditions`); the door hands it
     // both (frame-read-ops.open-asks.test.ts, "under a project filter").
     expect(narrowed.sort()).toEqual([
+      "entities.aggregate",
       "entities.count",
       "entities.list",
       "entities.recent",
@@ -691,9 +700,22 @@ describe("the frame contract at 64", () => {
   });
 });
 
-describe("the frame contract at 65", () => {
-  it("is at least 65 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(65);
+describe("the frame contract at 66", () => {
+  it("is at least 66 from a deck edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(66);
+    expect(CELL_BRIDGE_READ_OPS["slides.get"]).toEqual(["documentId"]);
+    expect(isCellBridgeSynapOnlyReadOp("slides.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_slides).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      deck: "structure!",
+    });
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
     expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
     expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });

@@ -14,7 +14,7 @@
  * never a `workspaceId` or `projectId` among them.
  *
  * A cell drawn for a document (the document page's editor) also names that
- * document (`documentId`, frame contract 65) on the one read about it,
+ * document (`documentId`, frame contract 67) on the one read about it,
  * `comments.threads`: the host's word, as its room is, never the frame's.
  *
  * A cell may instead carry the host's project FILTER (`projectFilter`, frame
@@ -64,7 +64,7 @@ export interface FrameReadLens {
    */
   withMyData?: boolean;
   /**
-   * The document the host draws this cell for (frame contract 65): the
+   * The document the host draws this cell for (frame contract 67): the
    * page's own, whose room it relays (`room.documentId`). It rides only the
    * read about that document (`comments.threads`), never as the frame's
    * word: the door reads that document's comments, not one the frame names.

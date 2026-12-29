@@ -30,10 +30,12 @@ import {
   boardRoomId,
   boardStoreMapName,
   readStoredBoardBody,
+  type BoardLayoutReport,
 } from "@synap-core/types/whiteboard";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
+import { layoutOfScene } from "./board-layout.js";
 import {
   boardContentVersion,
   buildBoardScene,
@@ -104,6 +106,11 @@ export interface BoardSceneRead {
   /** A stored body in the pre-JSON `yjs:<base64>` form. */
   legacyFormat?: true;
   scene: BoardSceneWindowed;
+  /**
+   * The layout faults of the WHOLE board (or of the section asked for with
+   * `window.frameId`), whatever page of shapes `scene` holds.
+   */
+  layout: BoardLayoutReport;
 }
 
 export interface ReadBoardSceneInput {
@@ -413,6 +420,7 @@ export async function readBoardScene(
 ): Promise<BoardSceneRead> {
   const board = await resolveBoardView(input);
   const read = await loadBoardRecords(board.roomId, board.documentId);
+  const scene = buildBoardScene(read.records);
   return {
     viewId: board.view.id,
     documentId: board.documentId,
@@ -423,6 +431,7 @@ export async function readBoardScene(
     source: read.source,
     asOf: read.asOf,
     ...(read.legacyFormat ? { legacyFormat: true as const } : {}),
-    scene: windowBoardScene(buildBoardScene(read.records), input.window ?? {}),
+    scene: windowBoardScene(scene, input.window ?? {}),
+    layout: layoutOfScene(scene, input.window?.frameId),
   };
 }

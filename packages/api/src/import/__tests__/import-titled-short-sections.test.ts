@@ -75,25 +75,25 @@ const RND = [
   "  ",
   "Ideas:  ",
   "  ",
-  "+ Storing the keys on the ledger",
+  "+ Keeping the lockers on the list",
   "  ",
-  "The first idea is to keep every key in the ledger itself. It costs fees.",
+  "The first idea is to keep every locker on the list itself. It costs time.",
   "  ",
-  "+ How to store the secret V2",
+  "+ How to store the number V2",
   "  ",
-  "The problem is that the lock is on the file. Solution: move the lock.",
+  "The problem is that the lock is on the shed. Solution: move the lock.",
   "  ",
   "If not shared, we can:",
   "  ",
   "- let the user store it",
   "  ",
-  "- store it on the ledger",
+  "- store it on the list",
   "  ",
-  "+ How to change the file:",
+  "+ How to change the shed:",
   "  ",
-  "- change the tag of the token",
+  "- change the tag of the voucher",
   "  ",
-  "- choose at minting if the tag can change",
+  "- choose at printing if the tag can change",
 ].join("\n");
 
 describe("a bullet title over bullets of another marker opens a section", () => {
@@ -101,22 +101,22 @@ describe("a bullet title over bullets of another marker opens a section", () => 
     const starts = noteSections(RND).map((s) => s.collapsed.slice(0, 30));
     expect(starts).toEqual([
       "## R&D: Ideas:",
-      "+ Storing the keys on the ledg",
-      "+ How to store the secret V2 T",
-      "+ How to change the file: - ch",
+      "+ Keeping the lockers on the l",
+      "+ How to store the number V2 T",
+      "+ How to change the shed: - ch",
     ]);
   });
 
   it("a flat list with one marker stays one section", () => {
     const flat = "## List\n\n- one item  \n  \n- two item  \n  \n- three item";
     expect(noteSections(flat)).toHaveLength(1);
-    const flatPlus = "+ User gets a key:\n\n+ New wallet\n\n+ Old wallet";
+    const flatPlus = "+ User gets a badge:\n\n+ New locker\n\n+ Old locker";
     expect(noteSections(flatPlus)).toHaveLength(1);
   });
 
   it("a mixed list whose title has no colon stays one section", () => {
     const mixed =
-      "## Weigh\n\n- Getting files is simpler\n\n+ CONS\n\n- Slower";
+      "## Weigh\n\n- Getting tools is simpler\n\n+ CONS\n\n- Slower";
     expect(noteSections(mixed)).toHaveLength(1);
   });
 });

@@ -30,7 +30,7 @@ import {
   type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
-import { eq, focusSessions, getRequestApiKeyId } from "@synap/database";
+import { eq, focusSessions, getAskingApiKeyId } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
@@ -385,7 +385,7 @@ export async function oweSlotsAsked(
           slot,
           playbook ? null : agentUserId,
           repose,
-          agentUserId ? (getRequestApiKeyId() ?? null) : null,
+          agentUserId ? (getAskingApiKeyId() ?? null) : null,
           keys[p.after.indexOf(slot)]
         ),
         delivery: "full",

@@ -12,7 +12,12 @@
  *
  * Rules held here:
  *   - The in-pod level is ONE derivation with the capability update
- *     (`findProcessUsers`), narrowed to what the caller can see.
+ *     (`findProcessUsers`), narrowed to what the caller OWNS (their own rows,
+ *     and the rows their agents authored for them), never a teammate's: a
+ *     person offers to switch on their own things.
+ *   - Only an ACTIVE tool offers anything.
+ *   - "Reads only" is the capability gate's own rule (`provableReadVerbs`),
+ *     never the catalog's name-based `kind` guess.
  *   - Each level is read on its own: a failed catalog read is `{ ok: false,
  *     reason }`, never an empty list, and never hides the in-pod level.
  *   - Catalog list rows carry no definition (automations and workspace
@@ -31,6 +36,8 @@ import {
   ne,
   liveLinkWhere,
   drizzleSql,
+  skills,
+  actorsOfSamePerson,
 } from "@synap/database";
 import {
   automations,
@@ -48,6 +55,14 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import type { Context } from "../../types/context.js";
 import { queryCatalogCache } from "./catalog-cache-query.js";
 import { findProcessUsers, type ProcessUserVia } from "./process-users.js";
+import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
+import { readCallSendsBody } from "./capability-drift.js";
+import { verbDeclaresReadOnly } from "./execute-capability.js";
+import {
+  readDeclinedSetupOffers,
+  setupOfferKey,
+} from "./declined-setup-offers.js";
+import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 
 const logger = createLogger({ module: "setup-offers" });
 
@@ -83,18 +98,20 @@ export interface SetupOffer {
   /** The catalog kind of an installable offer (what the install door takes). */
   catalogKind?: string;
   /**
-   * TRUE only when every verb it is known to call is one of THIS tool's verbs
-   * declared `kind: "read"`, and nothing in it is unclassifiable. False for
-   * anything that calls another tool's verb, an unknown verb, or a step this
-   * reader cannot classify; false for every catalog package (its body is not
-   * read here). Never a guess: false is the safe answer.
+   * TRUE only when every verb it is known to call is PROVABLY a read by the
+   * capability gate's own rule (a builtin in `READ_ONLY_BUILTIN_VERBS`, or a
+   * verb whose authored declaration is a read that sends no body of its own),
+   * and nothing in it is unclassifiable. False for an unknown verb, a step this
+   * reader cannot classify, and every playbook (an agent run: its pod writes
+   * are not bounded by its tools list); false for every catalog package (its
+   * body is not read here). Never a guess: false is the safe answer.
    */
   readOnly: boolean;
   /** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
   why: { type: ProcessUserVia["type"] | "dependency"; value: string };
 }
 
-/** True only when it calls at least one verb and every one is a read verb of the tool. */
+/** True only when it calls at least one verb and every one is a provable read. */
 export function callsOnlyReads(
   calls: { verbs: string[]; opaque: boolean },
   readVerbs: ReadonlySet<string>
@@ -129,8 +146,6 @@ const NOT_ON_STATE: Record<string, SetupOfferState> = {
 interface ToolFacts {
   verbs: string[];
   capabilityKeys: string[];
-  /** The verbs of these tools declared `kind: "read"`. */
-  readVerbs: string[];
 }
 
 /** The verbs and capability keys of the tool(s) asked for, as the caller sees them. */
@@ -169,6 +184,7 @@ async function resolveTool(
       credentialRef: tools.credentialRef,
       verbs: tools.capabilities,
       service: tools.metadata,
+      status: tools.status,
     })
     .from(tools)
     .where(
@@ -195,26 +211,16 @@ async function resolveTool(
   if ((input.toolId || input.capabilityId) && matched.length === 0)
     return "not_found";
 
-  const verbs = matched.flatMap((t) =>
+  // Only an active tool switches anything on: an inactive or errored one
+  // offers nothing (and is not "not found": the caller can see it).
+  const live = matched.filter((t) => t.status === "active");
+  if (live.length === 0) return { verbs: [], capabilityKeys: [] };
+  const verbs = live.flatMap((t) =>
     (t.verbs ?? []).map((v) => v.id).filter((id): id is string => !!id)
   );
-  // A verb id may be declared by two matched tools: it is read only when no
-  // declaration of it says otherwise.
-  const declared = matched.flatMap((t) => t.verbs ?? []).filter((v) => !!v.id);
-  const readVerbs = [
-    ...new Set(
-      declared
-        .filter(
-          (v) =>
-            v.kind === "read" &&
-            declared.every((d) => d.id !== v.id || d.kind === "read")
-        )
-        .map((v) => v.id)
-    ),
-  ];
   // The capability keys: the template key of every container a matched tool is a
   // live member of, plus (by provider) the service id itself.
-  const toolIds = matched.map((t) => t.id);
+  const toolIds = live.map((t) => t.id);
   const keys = new Set<string>(wanted ? [wanted] : []);
   if (toolIds.length > 0) {
     const containers = await db
@@ -239,7 +245,47 @@ async function resolveTool(
       if (typeof key === "string" && key) keys.add(key);
     }
   }
-  return { verbs: [...new Set(verbs)], capabilityKeys: [...keys], readVerbs };
+  return { verbs: [...new Set(verbs)], capabilityKeys: [...keys] };
+}
+
+/**
+ * Which of `verbIds` are PROVABLY reads, by the capability gate's own rule
+ * (`executeCapability`'s `readOnly`): a builtin in `READ_ONLY_BUILTIN_VERBS`, or
+ * a verb whose backing skill AUTHORED `metadata.readOnly` and whose call sends
+ * no body of its own (`verbDeclaresReadOnly && !readCallSendsBody`). The skill
+ * is resolved as the gate resolves it (`answeringSkillsWhere`, approved first
+ * then newest). NOT `tools.capabilities[].kind`: that is a guess over the verb's
+ * name and description, which the gate refuses. A verb with no answering skill
+ * is not a provable read. A failed read throws (never "no reads").
+ */
+async function provableReadVerbs(
+  userId: string,
+  verbIds: string[]
+): Promise<Set<string>> {
+  const ids = [...new Set(verbIds)];
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({
+      name: skills.name,
+      kind: skills.kind,
+      providerSpec: skills.providerSpec,
+      metadata: skills.metadata,
+    })
+    .from(skills)
+    .where(and(answeringSkillsWhere(userId, null), inArray(skills.name, ids)))
+    .orderBy(...answeringSkillOrder());
+  const reads = new Set<string>();
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.name)) continue; // the first answering skill is the one that runs
+    seen.add(r.name);
+    if (
+      (r.kind === "builtin" && READ_ONLY_BUILTIN_VERBS.has(r.name)) ||
+      (verbDeclaresReadOnly(r) && !readCallSendsBody(r))
+    )
+      reads.add(r.name);
+  }
+  return reads;
 }
 
 async function readInPod(
@@ -250,12 +296,21 @@ async function readInPod(
   alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]>;
 }> {
   const access = AccessContext.from(ctx);
+  // OWNED, not merely visible: the caller's own rows, and the rows their agents
+  // authored for them (`createdBy` is the owner person, or an agent they own).
+  const mine = await actorsOfSamePerson(db, access.userId);
   const users = await findProcessUsers({
     verbs: tool.verbs,
     capabilityKeys: tool.capabilityKeys,
     floor: {
-      automations: scopedDb(access).predicate(automations),
-      playbooks: scopedDb(access).predicate(playbooks),
+      automations: and(
+        scopedDb(access).predicate(automations),
+        inArray(automations.createdBy, mine)
+      ),
+      playbooks: and(
+        scopedDb(access).predicate(playbooks),
+        inArray(playbooks.createdBy, mine)
+      ),
     },
   });
   // A pod-wide playbook is system-managed: `playbooks.update` refuses it for
@@ -279,7 +334,10 @@ async function readInPod(
             )
         ).map((r) => r.id)
   );
-  const readVerbs = new Set(tool.readVerbs);
+  const readVerbs = await provableReadVerbs(
+    access.userId,
+    users.flatMap((u) => (u.calls.opaque ? [] : u.calls.verbs))
+  );
   const offers: SetupOffer[] = [];
   const alreadyOn: NonNullable<SetupOffersResult["inPod"]["alreadyOn"]> = [];
   for (const u of users) {
@@ -375,9 +433,25 @@ export async function listSetupOffers(
   const tool = await resolveTool(ctx, input);
   if (tool === "not_found") return "not_found";
 
+  // What the person answered "Not now" to stays quiet (decision 6fa8eb11).
+  // Read once, awaited by each level: a failed read fails the level (with its
+  // retry), never shows the declined offers again as if nothing was declined.
+  const declined = ctx.userId
+    ? readDeclinedSetupOffers({ userId: ctx.userId })
+    : Promise.resolve(new Set<string>());
+  const notDeclined = <T extends { offers: SetupOffer[] }>(
+    r: T,
+    keys: ReadonlySet<string>
+  ): T => ({
+    ...r,
+    offers: r.offers.filter((o) => !keys.has(setupOfferKey(o))),
+  });
   const [inPod, catalog] = await Promise.all([
-    readInPod(ctx, tool).then(
-      (r): SetupOffersResult["inPod"] => ({ ok: true, ...r }),
+    Promise.all([readInPod(ctx, tool), declined]).then(
+      ([r, keys]): SetupOffersResult["inPod"] => ({
+        ok: true,
+        ...notDeclined(r, keys),
+      }),
       (err): SetupOffersResult["inPod"] => {
         logger.warn({ err }, "setup offers: in-pod read failed");
         return {
@@ -386,8 +460,11 @@ export async function listSetupOffers(
         };
       }
     ),
-    readCatalog(ctx, tool).then(
-      (r): SetupOffersResult["catalog"] => ({ ok: true, ...r }),
+    Promise.all([readCatalog(ctx, tool), declined]).then(
+      ([r, keys]): SetupOffersResult["catalog"] => ({
+        ok: true,
+        ...notDeclined(r, keys),
+      }),
       (err): SetupOffersResult["catalog"] => {
         logger.warn({ err }, "setup offers: catalog read failed");
         return { ok: false, reason: "The catalog could not be read." };

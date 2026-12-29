@@ -26,6 +26,8 @@ import type { TrackWorkKind } from "@synap-core/types/units";
 import {
   goalTemplateStartProblems,
   readGoalTemplate,
+  windowDaysParam,
+  windowDaysProblem,
 } from "../../schemas/goal-template.js";
 import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
 import {
@@ -220,6 +222,19 @@ export function goalContentFromTemplate(
   // structuredClone: the goal must share no object with the playbook row.
   const criteria = readCriteria(structuredClone(playbook.criteria)).map((c) => {
     const numberFrom = read.goal?.thresholds?.[c.key];
+    const windowFrom = windowDaysParam(
+      (c.check.params as { params?: { windowDays?: unknown } } | undefined)
+        ?.params?.windowDays
+    );
+    const windowDays = windowFrom === null ? undefined : values[windowFrom];
+    if (windowFrom !== null) {
+      const bad = windowDaysProblem(windowDays);
+      if (bad)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `"${playbook.name}": "${windowFrom}" is how many days the check "${c.key}" looks back over, and it ${bad}. Pass params: ${windowFrom}.`,
+        });
+    }
     return countInsideGoal(
       {
         ...c,
@@ -236,6 +251,19 @@ export function goalContentFromTemplate(
                   >),
                   // Checked above: a required number, so it was answered.
                   ...(numberFrom ? { threshold: values[numberFrom] } : {}),
+                  // Checked above: a whole number of days in range.
+                  ...(windowFrom !== null
+                    ? {
+                        params: {
+                          ...((
+                            fillArguments(c.check.params, values) as {
+                              params?: Record<string, unknown>;
+                            }
+                          ).params ?? {}),
+                          windowDays,
+                        },
+                      }
+                    : {}),
                 },
               }
             : {}),

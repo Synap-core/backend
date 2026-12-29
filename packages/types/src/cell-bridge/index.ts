@@ -301,6 +301,9 @@ export {
   type SpaceHealthTier,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
+  ENTITY_AGGREGATE_FNS,
+  type EntityAggregateFn,
+  type EntityAggregateAnswer,
   type CellFrameViewNarrow,
   CELL_FRAME_NARROW_SEARCH_MAX,
   parseCellFrameViewNarrow,
@@ -607,6 +610,12 @@ export {
   type FrameModuleRequest,
 } from "./frame-modules.js";
 export {
+  FRAME_UNSAVED_STATES,
+  FRAME_UNSAVED_TYPE,
+  parseFrameUnsaved,
+  type FrameUnsavedState,
+} from "./frame-unsaved.js";
+export {
   CELL_FRAME_HOTKEY_SCRIPT,
   FRAME_HOTKEY_COMMAND_BAR,
   FRAME_HOTKEY_TYPE,
@@ -795,6 +804,7 @@ export {
 export {
   CELL_BRIDGE_ACT_OP,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
+  CELL_BRIDGE_MAX_STRUCTURE_CHARS,
   CELL_BRIDGE_MAX_PROPERTY_KEYS,
   CELL_BRIDGE_MAX_WRITE_STRING,
   CELL_BRIDGE_MAX_WRITE_TEXT,
