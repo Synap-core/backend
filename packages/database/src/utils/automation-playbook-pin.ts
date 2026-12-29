@@ -19,6 +19,7 @@
  * a door created without pinning) is pinned at its first run.
  */
 import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   automations,
   playbooks,
@@ -33,8 +34,6 @@ export interface PlaybookPin {
   version: number;
   workspaceId: string | null;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The pins an automation's metadata carries. Pure. */
 export function readPlaybookPins(
@@ -70,7 +69,7 @@ export function playbookIdsStartedBy(flow: unknown): string[] {
     const node = value as Record<string, unknown>;
     if (node.type === "playbook_run") {
       const id = (node.data as Record<string, unknown> | undefined)?.playbookId;
-      if (typeof id === "string" && UUID.test(id)) ids.add(id);
+      if (typeof id === "string" && isUuid(id)) ids.add(id);
     }
     for (const v of Object.values(node)) walk(v);
   };
@@ -115,25 +114,21 @@ async function currentOf(
 }
 
 /**
- * Pin `playbookIds` (default: every playbook the automation's flow starts) at
- * their current version and space: the owner stands behind them as they are.
+ * Pin `playbookIds` (for a flow: {@link playbookIdsStartedBy}) at their
+ * current version and space: the owner stands behind them as they are.
  * Call it only for the owner's own act (saving the flow, approving the card).
  */
 export async function pinAutomationPlaybooks(
   database: Database,
   automationId: string,
-  playbookIds?: string[]
+  playbookIds: string[]
 ): Promise<void> {
-  let ids = playbookIds;
-  if (!ids) {
-    const [row] = await database
-      .select({ flow: automations.flowDefinition })
-      .from(automations)
-      .where(eq(automations.id, automationId))
-      .limit(1);
-    ids = row ? playbookIdsStartedBy(row.flow) : [];
-  }
-  await writePins(database, automationId, await currentOf(database, ids));
+  if (playbookIds.length === 0) return;
+  await writePins(
+    database,
+    automationId,
+    await currentOf(database, playbookIds)
+  );
 }
 
 /**

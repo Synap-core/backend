@@ -182,6 +182,10 @@ const editGoal = (userId: string, goal: string) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The starter rows' write names this key in its ON CONFLICT.
+  await h.client!.exec(
+    `create unique index on playbook_automations (playbook_id, automation_id)`
+  );
   registerPlaybookReadinessGate(async () => ({ ready: true }));
   registerPlaybookRunner(async (input) => {
     h.starts.push(input as unknown as Record<string, unknown>);

@@ -725,14 +725,20 @@ describe("why it stopped, for the rule's owner", () => {
           payload: { ...WEBHOOK, triggeredBy: OWNER, note: "Dupin" },
         })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    // A colleague may still start it as it stands: that start is theirs, so
-    // its error may quote what the owner cannot read.
+    // A colleague may still start it on a record they read: one of their
+    // own the owner cannot open, so its error may quote what the owner
+    // cannot read (the start's typed words are no longer theirs to give).
+    const theirRecord = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'company','Dupin','{}'::jsonb)`,
+      [theirRecord, COLLEAGUE]
+    );
     const { runId: theirs } = await automationsRouter
       .createCaller({
         ...ctxOf(COLLEAGUE),
         workspaceRole: "editor",
       } as unknown as Context)
-      .trigger({ id: RULE });
+      .trigger({ id: RULE, subjectEntityId: theirRecord });
     const { rows: started } = await q(
       `update automation_runs set status = 'failed', error_message = 'Dupin has no address'
         where id = $1 returning trigger_payload ->> 'triggeredBy' as by, trigger_payload ->> 'type' as type`,

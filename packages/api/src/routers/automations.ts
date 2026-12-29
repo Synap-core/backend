@@ -128,6 +128,7 @@ import {
   syncPlaybookRunStarters,
   verifyPermission,
   pinAutomationPlaybooks,
+  playbookIdsStartedBy,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -3146,7 +3147,11 @@ export const automationsRouter = router({
       // The person writing it stands behind the playbooks it starts, as they
       // are now (`automation-playbook-pin.ts`).
       if (automationId && writer) {
-        await pinAutomationPlaybooks(database, automationId);
+        await pinAutomationPlaybooks(
+          database,
+          automationId,
+          playbookIdsStartedBy(input.flowDefinition)
+        );
       }
 
       // B2a: an agent's create is born draft and could never run until a
@@ -3697,7 +3702,11 @@ export const automationsRouter = router({
       // they are now: re-approves one another member edited or moved
       // (`automation-playbook-pin.ts`).
       if (ownerWrites && updates.flowDefinition !== undefined) {
-        await pinAutomationPlaybooks(database, input.id);
+        await pinAutomationPlaybooks(
+          database,
+          input.id,
+          playbookIdsStartedBy(updates.flowDefinition)
+        );
       }
 
       return {
