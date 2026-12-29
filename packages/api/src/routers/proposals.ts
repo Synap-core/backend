@@ -4488,6 +4488,24 @@ export const proposalsRouter = router({
             partialFailures: failures,
           };
         }
+      } else if (plan.kind === "restore-board-pieces") {
+        // Pieces kept or changed since are left as they are and named.
+        const { undoBoardPieces } =
+          await import("../services/whiteboards/undo-own-pending.js");
+        const undone = await undoBoardPieces({ record: plan.record, userId });
+        for (const id of undone.left) {
+          failures.push(
+            `board piece ${id} (it was kept or changed since, so it was left)`
+          );
+        }
+        if (undone.restored.length === 0) {
+          return {
+            success: false,
+            nothingReverted: true,
+            reverted: deleted,
+            partialFailures: failures,
+          };
+        }
       } else {
         // Everything the record names — entities, relations, facets, config
         // rows, and what a merge overwrote — through the ONE undo engine: one

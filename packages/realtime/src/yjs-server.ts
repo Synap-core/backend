@@ -312,8 +312,8 @@ export class WhiteboardApplyError extends Error {
 function applyBoardRecords(
   ydoc: Y.Doc,
   documentId: string,
-  request: Pick<YjsRoomApplyRequest, "put" | "patch" | "remove" | "origin">
-): {
+  request: Omit<YjsRoomApplyRequest, "documentId">
+): Pick<YjsRoomApplyReply, "undo" | "restored" | "left"> & {
   put: number;
   patched: number;
   removed: number;
@@ -327,6 +327,8 @@ function applyBoardRecords(
       create: request.put,
       patch: request.patch,
       remove: request.remove,
+      own: request.own,
+      restore: request.restore,
     });
   } catch (err) {
     if (err instanceof BoardApplyError) {
@@ -338,14 +340,22 @@ function applyBoardRecords(
     for (const record of plan.put) yMap.set(record.id, record);
     for (const id of plan.delete) yMap.delete(id);
   }, request.origin);
-  const patchedIds = new Set((request.patch ?? []).map((u) => u.shapeId));
+  const patchedIds = new Set(
+    [...(request.patch ?? []), ...(request.own?.patch ?? [])].map(
+      (u) => u.shapeId
+    )
+  );
   return {
-    put: plan.created.length,
+    put: plan.created.length + (plan.restored?.length ?? 0),
     patched: plan.put.filter((r) => patchedIds.has(r.id)).length,
     removed: plan.delete.length,
     skipped: plan.skipped,
     // Removing the last record is a real save, not an empty client state.
     emptied: plan.delete.length > 0 && yMap.size === 0,
+    ...(plan.undo ? { undo: plan.undo } : {}),
+    ...(plan.restored
+      ? { restored: plan.restored, left: plan.left ?? [] }
+      : {}),
   };
 }
 

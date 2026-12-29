@@ -602,9 +602,12 @@ async function executeAutomationFlow(params: {
           sessionId,
           agentUserId: principal.governedAgentUserId,
           authorAgentUserId: principal.authorAgentUserId,
-          ...(automationContext.asksFirstWrites ? { asksFirst: true } : {}),
         }
       : null;
+  // The automation asks first (`automationAsksFirst`): handed to every
+  // capability dispatch on its own, so it holds whether or not the run has a
+  // session (`automationRun` is null for a session-less run).
+  const asksFirstWrites = automationContext.asksFirstWrites === true;
   let automationRun = automationRunOf(runSessionId);
   // A `delay` resume re-enters its own session: another run may have reused
   // the room meanwhile, so the session names THIS run's link again before a
@@ -1616,6 +1619,7 @@ async function executeAutomationFlow(params: {
                             ownerId,
                             producerAgentUserId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1639,6 +1643,7 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             triggerConnectionId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1747,6 +1752,7 @@ async function executeAutomationFlow(params: {
                             workspaceId,
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1880,6 +1886,7 @@ async function executeAutomationFlow(params: {
                 workspaceId,
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
+                asksFirstWrites,
               });
               break;
             }
@@ -2101,6 +2108,7 @@ async function executeAutomationFlow(params: {
                   stepRun,
                   producerAgentUserId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               break;
@@ -2137,6 +2145,7 @@ async function executeAutomationFlow(params: {
                   producerAgentUserId,
                   triggerConnectionId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               // The tool that lists records leaves out what the `query` step

@@ -769,7 +769,14 @@ export function sessionStoppedOnItsAsksWhere(
     AND EXISTS (SELECT 1 FROM ${slotsOf(s)} WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))})
     AND NOT EXISTS (
       SELECT 1 FROM ${slotsOf(s)}
-      WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))} AND NOT ${SLOT_ENDS_WITH_SESSION_SQL}
+      WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))}
+        AND (NOT ${SLOT_ENDS_WITH_SESSION_SQL}
+          -- The person's Later holds until its time (\`isSetAside\`): an ask
+          -- set aside is theirs, not the reaper's, and keeps its session. Only
+          -- a readable toISOString stamp counts, as in the rule; an unreadable
+          -- one protects nothing, so it never keeps an ask forever.
+          OR (slot->>'laterUntil' ~ ${ISO_STAMP_PATTERN}
+            AND (slot->>'laterUntil') COLLATE "C" > (${now.toISOString()}::text COLLATE "C")))
     )
     AND NOT ${awaitedGatePendingIn(col(s, "id"))})`;
 }

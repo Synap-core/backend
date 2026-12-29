@@ -22,12 +22,24 @@
  *    props are never patched; the merged record stays small.
  *  - remove: the shapes, what they hold and the bindings that point at them,
  *    all from the live map.
+ *  - own: changes the place door let through because they touch only the
+ *    agent's own pending pieces (`own-pending.ts`). Judged AGAIN here, so a
+ *    piece the person kept since the door read the board refuses them all.
+ *  - restore: the undo of an `own` change.
  */
 
 import {
   BOARD_REFERENCE_PROP_KEYS,
   type BoardShapeUpdate,
 } from "./resources.js";
+import {
+  describeOwnPendingBlockers,
+  ownPendingBlockers,
+  planBoardRestore,
+  samePlacer,
+  type BoardUndoEntry,
+  type OwnPendingChange,
+} from "./own-pending.js";
 import {
   BOARD_PLACEMENT_META_KEYS,
   isPendingPlacement,
@@ -58,6 +70,10 @@ export interface BoardApplyOps {
   patch?: readonly BoardShapePatch[];
   /** Shape ids; their children and bindings go with them. */
   remove?: readonly string[];
+  /** Patches and removals of `own.by`'s own pending pieces, and nothing else. */
+  own?: OwnPendingChange;
+  /** Records an `own` change wrote, to put back (undo). */
+  restore?: readonly BoardUndoEntry[];
 }
 
 export interface BoardApplyPlan {
@@ -69,9 +85,15 @@ export interface BoardApplyPlan {
   created: string[];
   /** Created record ids left alone (the board holds them, kept). */
   skipped: string[];
+  /** What `own` changed, before and after (present only with `own`). */
+  undo?: BoardUndoEntry[];
+  /** Record ids `restore` put back, and those it left (only with `restore`). */
+  restored?: string[];
+  left?: string[];
 }
 
-export type BoardApplyFailure = "shape_not_found" | "bad_request";
+export type BoardApplyFailure =
+  "shape_not_found" | "bad_request" | "not_own_pending";
 
 export class BoardApplyError extends Error {
   constructor(
@@ -85,18 +107,6 @@ export class BoardApplyError extends Error {
 
 const kindOf = (v: unknown): string =>
   v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
-
-function sameActor(
-  a: ReturnType<typeof readPlacedBy>,
-  b: ReturnType<typeof readPlacedBy>
-): boolean {
-  return (
-    a !== null &&
-    b !== null &&
-    a.userId === b.userId &&
-    (a.agentUserId ?? null) === (b.agentUserId ?? null)
-  );
-}
 
 /** May a created record replace what the board holds under its id? */
 function replaceable(
@@ -114,14 +124,14 @@ function replaceable(
       isRec(arrow) &&
       next !== undefined &&
       isPendingPlacement(arrow) &&
-      sameActor(readPlacedBy(arrow), readPlacedBy(next as { meta?: unknown }))
+      samePlacer(readPlacedBy(arrow), readPlacedBy(next as { meta?: unknown }))
     );
   }
   if (created.typeName !== "shape") return false; // a page that exists stays
   return (
     existing.typeName === "shape" &&
     isPendingPlacement(existing) &&
-    sameActor(
+    samePlacer(
       readPlacedBy(existing),
       readPlacedBy(created as { meta?: unknown })
     )
@@ -189,21 +199,33 @@ export function planBoardApply(
   current: Record<string, unknown>,
   ops: BoardApplyOps
 ): BoardApplyPlan {
-  const put: BoardRecord[] = [];
+  if (ops.own) {
+    const blockers = ownPendingBlockers(current, ops.own);
+    if (blockers.length > 0) {
+      throw new BoardApplyError(
+        "not_own_pending",
+        `Not only your own pending pieces any more: ${describeOwnPendingBlockers(blockers)}. Nothing was changed.`
+      );
+    }
+  }
+  const patches = [...(ops.own?.patch ?? []), ...(ops.patch ?? [])];
+  const removals = [...(ops.own?.remove ?? []), ...(ops.remove ?? [])];
+  const patchedById = new Map<string, BoardRecord>();
   const created: string[] = [];
   const skipped: string[] = [];
 
   const missing: string[] = [];
-  for (const u of ops.patch ?? []) {
-    const rec = current[u.shapeId];
+  for (const u of patches) {
+    // Two patches of one shape (a change, and its section's growth) add up.
+    const rec = patchedById.get(u.shapeId) ?? current[u.shapeId];
     if (!isRec(rec) || rec.typeName !== "shape") {
       missing.push(u.shapeId);
       continue;
     }
-    put.push(patchRecord(rec, u));
+    patchedById.set(u.shapeId, patchRecord(rec, u));
   }
-  const removal = ops.remove?.length
-    ? shapeRemovalIds(current, ops.remove)
+  const removal = removals.length
+    ? shapeRemovalIds(current, removals)
     : { ids: [], missing: [] as string[] };
   missing.push(...removal.missing);
   if (missing.length > 0) {
@@ -215,7 +237,7 @@ export function planBoardApply(
 
   // A shape that is removed is not also patched.
   const removed = new Set(removal.ids);
-  const patched = put.filter((r) => !removed.has(r.id));
+  const patched = [...patchedById.values()].filter((r) => !removed.has(r.id));
 
   const createdRecords: BoardRecord[] = [];
   for (const record of ops.create ?? []) {
@@ -265,11 +287,29 @@ export function planBoardApply(
     )
     .map(([id]) => id);
 
+  const undo: BoardUndoEntry[] = [];
+  if (ops.own) {
+    const entry = (id: string, after: BoardRecord | null) =>
+      undo.push({ id, before: current[id] as BoardRecord, after });
+    for (const id of new Set(ops.own.patch?.map((u) => u.shapeId)))
+      if (!removed.has(id)) entry(id, patchedById.get(id) ?? null);
+    if (ops.own.remove?.length)
+      for (const id of shapeRemovalIds(current, ops.own.remove).ids)
+        entry(id, null);
+  }
+  const restore = ops.restore
+    ? planBoardRestore(current, ops.restore)
+    : undefined;
+
   return {
-    put: [...patched, ...writtenCreates],
+    put: [...patched, ...writtenCreates, ...(restore?.put ?? [])],
     delete: [...removal.ids, ...stale],
     created,
     skipped,
+    ...(ops.own ? { undo } : {}),
+    ...(restore
+      ? { restored: restore.put.map((r) => r.id), left: restore.left }
+      : {}),
   };
 }
 

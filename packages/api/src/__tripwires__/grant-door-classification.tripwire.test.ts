@@ -195,6 +195,8 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   "POST /files/uploads/finalize": "canWrite",
   // rest/cells.ts — a person's define needs the write floor, an agent's the gate.
   "POST /cells/define": "canWrite",
+  // rest/users.ts — the person's "last seen" marker: `preference.update`.
+  "PUT /users/me/seen": "grantWriteDenial",
   // rest/capture.ts — drafting a process into a space: its write floor.
   "POST /capture/draft-process": "assertWorkspaceWrite",
   // rest/commands.ts — running a command is a governed write.
