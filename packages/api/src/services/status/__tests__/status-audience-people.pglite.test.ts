@@ -33,7 +33,7 @@ const AGENT = "user-agent";
 const SPACE = randomUUID();
 const KIND = randomUUID();
 const ROLE = randomUUID();
-/** Pod-wide, roled in a space both are members of. */
+/** Pod-wide, roled in the person's space. */
 const LIVE = randomUUID();
 /** The same, soft-deleted. */
 const DELETED = randomUUID();
@@ -78,29 +78,23 @@ beforeAll(async () => {
     logger: { logQuery: (_sql, params) => bound.push(...params) },
   });
 
-  for (const [id, type] of [
-    [PERSON, "human"],
-    [AGENT, "agent"],
-  ] as const) {
-    await q(`insert into users (id, email, user_type) values ($1, $2, $3)`, [
-      id,
-      `${id}@example.test`,
-      type,
-    ]);
-  }
+  await q(`insert into users (id, email) values ($1, $2)`, [
+    PERSON,
+    `${PERSON}@example.test`,
+  ]);
+  // An agent holds no seat: it reads through the person who made it.
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, $2, 'agent', $3)`,
+    [AGENT, `${AGENT}@example.test`, PERSON]
+  );
   await q(
     `insert into workspaces (id, owner_id, name, workspace_type) values ($1, $2, 'Space', 'team')`,
     [SPACE, PERSON]
   );
-  for (const [user, role] of [
-    [PERSON, "owner"],
-    [AGENT, "editor"],
-  ] as const) {
-    await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
-      [randomUUID(), SPACE, user, role]
-    );
-  }
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+    [randomUUID(), SPACE, PERSON]
+  );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1, 'task', 'Task', 'kind', 'pod')`,
     [KIND]
