@@ -54794,6 +54794,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				applied: boolean;
 				proposalId: string | null;
 				result: "structured";
 				sessionId: string | null;
@@ -54801,9 +54802,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ai: {
 					kind: "budget_paused" | "credits_empty" | "credits_low" | "limit_reached" | "not_entitled" | "ok" | "provider_issue" | "service_down" | "suspended" | "unknown";
 					message: string;
-				};
+				} | null;
 				result: "kept_as_typed";
+				sessionId: string | null;
 				sourceDocumentId: string;
+				why: "ai_unavailable" | "filing_failed" | "nothing_found" | "question";
 			};
 		}>;
 		thought: import("@trpc/server").TRPCMutationProcedure<{

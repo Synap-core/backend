@@ -109,6 +109,8 @@ export type PersonCaptureOutcome =
       sourceDocumentId: string | null;
       ai: PersonCaptureAi | null;
     }
+  /** AI organised it but the plan could not be filed. Words stored and marked: the sweep tries again. */
+  | { kind: "filing_failed"; error: unknown; sourceDocumentId: string | null }
   /** Structuring refused, was rate-limited, timed out or threw. Words stored and marked. */
   | {
       kind: "structure_failed";
@@ -302,16 +304,29 @@ export async function submitPersonCapture(
     : sourceDocumentId
       ? [sourceDocumentId]
       : [];
-  const graph = await submitCaptureGraph({
-    ...(sourceDocumentIds.length ? { sourceDocumentIds } : {}),
-    userId,
-    workspaceId: targetWorkspaceId,
-    ...(runSessionId ? { sessionId: runSessionId } : {}),
-    entities,
-    relations,
-    ...(rawSource ? { rawSource } : {}),
-    ...(summary ? { summary } : {}),
-  });
+  let graph: SubmitCaptureGraphResult;
+  try {
+    graph = await submitCaptureGraph({
+      ...(sourceDocumentIds.length ? { sourceDocumentIds } : {}),
+      userId,
+      workspaceId: targetWorkspaceId,
+      ...(runSessionId ? { sessionId: runSessionId } : {}),
+      entities,
+      relations,
+      ...(rawSource ? { rawSource } : {}),
+      ...(summary ? { summary } : {}),
+    });
+  } catch (error) {
+    // The words are safe: the caller must not read this as "nothing was kept"
+    // and have the person type them again.
+    logger.error({ err: error, userId }, "person capture: plan not filed");
+    await markDegraded({
+      reason: "is_invalid_response",
+      failureClass: "filing_failed",
+      agentUserId: null,
+    });
+    return { kind: "filing_failed", error, sourceDocumentId };
+  }
 
   return {
     kind: "filed",

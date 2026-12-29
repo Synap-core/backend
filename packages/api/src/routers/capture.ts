@@ -5935,13 +5935,16 @@ const captureAnswerRouter = router({
    * anything is stored. The structurer inside carries its own limit; a refusal
    * of it keeps the words (marked for the sweep) and says so.
    *
-   *   structured     — AI ran. `proposalId` is the waiting proposal, or null
-   *                    when AI asked a question or found nothing to file
-   *                    (`sessionId` is the room holding the question);
-   *   kept_as_typed  — the words are saved as typed and AI did not organise
-   *                    them: `ai` says why in the deck's words ("paused" and
-   *                    "out of credits" stay distinct); `kind` "unknown" when
-   *                    no state is proven.
+   *   structured     — AI organised them: `proposalId` waits for the person's
+   *                    yes (`applied` true only when a rule of theirs already
+   *                    said yes);
+   *   kept_as_typed  — the words are saved as typed. `why`:
+   *                    `ai_unavailable`: `ai` says so in the deck's words
+   *                    ("paused" and "out of credits" stay distinct; `kind`
+   *                    "unknown" when no state is proven);
+   *                    `question`: AI asks something first, in the room
+   *                    `sessionId`; `nothing_found`: nothing to organise;
+   *                    `filing_failed`: tried again later.
    * If storing the words fails this THROWS: never claims they were kept.
    */
   submit: podProcedure
@@ -5970,11 +5973,15 @@ const captureAnswerRouter = router({
             result: "structured";
             sessionId: string | null;
             proposalId: string | null;
+            applied: boolean;
           }
         | {
             result: "kept_as_typed";
+            why:
+              "ai_unavailable" | "question" | "nothing_found" | "filing_failed";
             sourceDocumentId: string;
-            ai: PersonCaptureAi;
+            sessionId: string | null;
+            ai: PersonCaptureAi | null;
           }
       > => {
         const userId = requireUserId(ctx.userId);
@@ -6021,29 +6028,40 @@ const captureAnswerRouter = router({
                 (outcome.structure.sessionId as string | null | undefined) ??
                 null,
               proposalId: outcome.graph.proposalId ?? null,
+              applied: outcome.graph.applied,
             };
           case "not_filed":
-            if (outcome.ai) {
-              if (!sourceDocumentId) break;
-              return {
-                result: "kept_as_typed",
-                sourceDocumentId,
-                ai: outcome.ai,
-              };
-            }
+            if (!sourceDocumentId) break;
             return {
-              result: "structured",
+              result: "kept_as_typed",
+              why: outcome.ai
+                ? "ai_unavailable"
+                : outcome.structure.followUp != null
+                  ? "question"
+                  : "nothing_found",
+              sourceDocumentId,
               sessionId:
                 (outcome.structure.sessionId as string | null | undefined) ??
                 null,
-              proposalId: null,
+              ai: outcome.ai,
             };
           case "structure_failed":
             if (!sourceDocumentId) break;
             return {
               result: "kept_as_typed",
+              why: "ai_unavailable",
               sourceDocumentId,
+              sessionId: null,
               ai: outcome.ai,
+            };
+          case "filing_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: "filing_failed",
+              sourceDocumentId,
+              sessionId: null,
+              ai: null,
             };
         }
         // Unreachable for text input; never claim words were kept without a row.

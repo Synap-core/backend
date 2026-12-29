@@ -833,7 +833,10 @@ export function registerCaptureRoutes(app: HubHono): void {
         });
         // Refused, rate-limited, timed out, threw: the words are stored and
         // marked; THIS door's answer is the failure it always gave.
-        if (personOutcome.kind === "structure_failed") {
+        if (
+          personOutcome.kind === "structure_failed" ||
+          personOutcome.kind === "filing_failed"
+        ) {
           throw personOutcome.error;
         }
         result = personOutcome.structure as typeof result;

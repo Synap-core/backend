@@ -226,6 +226,21 @@ describe("submitPersonCapture", () => {
     expect(submitCaptureGraph).not.toHaveBeenCalled();
   });
 
+  it("a plan that cannot be filed: the words stay, marked for the sweep, and the outcome never reads as lost", async () => {
+    submitCaptureGraph.mockRejectedValueOnce(new Error("db down"));
+    const out = await run(async () => ({ ...PLAN }));
+    const rows = await sources();
+    expect(rows).toHaveLength(1);
+    expect(out).toMatchObject({
+      kind: "filing_failed",
+      sourceDocumentId: rows[0]!.id,
+    });
+    expect(rows[0]!.metadata.intakeSource.degraded).toMatchObject({
+      reason: "is_invalid_response",
+      failureClass: "filing_failed",
+    });
+  });
+
   it("a question from the structurer files nothing and leaves the words stored once", async () => {
     const out = await run(async () => ({
       proposals: [],
