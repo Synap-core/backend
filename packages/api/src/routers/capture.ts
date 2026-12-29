@@ -25,7 +25,7 @@ import {
 } from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
-import { assertKeyMayWrite } from "../utils/grant-write-check.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { submitPersonCapture } from "../services/capture-agent/submit-person-capture.js";
 import type { PersonCaptureAi } from "../services/capture-agent/submit-person-capture.js";
 import type { Context } from "../context.js";

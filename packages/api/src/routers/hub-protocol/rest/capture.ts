@@ -15,7 +15,11 @@ import { getDefaultActiveService } from "../../../utils/intelligence-routing.js"
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  APP_PERSON_WRITE_UNSUPPORTED,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
+import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -753,6 +757,19 @@ export function registerCaptureRoutes(app: HubHono): void {
    * POST /capture/structure
    */
   app.post("/capture/structure", async (c) => {
+    // A connected app does not capture for the person yet: this door stores
+    // words, spends AI and files a plan of ANY kind, where the AI places it.
+    // The grant checked below bounds the first of those only, so the app is
+    // refused here as it was by the write baseline (29 Dec 2026).
+    if (c.get("keyType") === APP_PERSON_KEY_TYPE) {
+      return c.json(
+        {
+          error: APP_PERSON_WRITE_UNSUPPORTED,
+          code: "GRANT_DOOR_UNSUPPORTED",
+        },
+        403
+      );
+    }
     if (
       !hasScope(c.get("scopes") as string[], "hub-protocol.read") &&
       !hasScope(c.get("scopes") as string[], "mcp.read")
