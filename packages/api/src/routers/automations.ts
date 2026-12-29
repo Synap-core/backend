@@ -4394,11 +4394,15 @@ export const automationsRouter = router({
       }
 
       // A hand-started run reads as the owner: its input is the owner's to
-      // give (`assertRunInputAllowed`).
-      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
-        subjectEntityId: input.subjectEntityId,
-        payload: input.payload,
-      });
+      // give (`assertRunInputAllowed`), except what a server door composed
+      // itself (`ctx.runInputFromDoor`).
+      await assertRunInputAllowed(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { subjectEntityId: input.subjectEntityId, payload: input.payload },
+        ctx.runInputFromDoor
+      );
 
       if (agentUserId) {
         const perm = await checkPermissionOrPropose({

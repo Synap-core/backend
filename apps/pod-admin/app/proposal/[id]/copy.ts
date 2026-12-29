@@ -199,6 +199,8 @@ export const en = {
   "frame.replace": "Proposed · New version",
   "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
   "frame.drift": "Changed since asked",
+  "doc.movedSince":
+    "The page changed since this draft: review against the current text.",
   // An entity drawn with its proposed change on it (wave 7 slice 2, design
   // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
   "frame.move": "Proposed · Status",
@@ -449,6 +451,15 @@ export const en = {
     "The approval didn’t go through. Try again with the button above.",
   "confirmSheet.retry": "Try again",
   "confirmSheet.changed": "This request changed; review it again.",
+  // An ask about a runbook kept by name (a knowledge key).
+  "knowledgeKey.create": "Add the runbook {key}",
+  "knowledgeKey.update": "Change the runbook {key}",
+  "knowledgeKey.archive": "Archive the runbook {key}",
+  "knowledgeKey.space": "In {space}",
+  "knowledgeKey.podWide": "Every space reads it",
+  "knowledgeKey.before": "Now",
+  "knowledgeKey.after": "Becomes",
+  "knowledgeKey.says": "Says",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -649,6 +660,8 @@ export const fr: Catalog<typeof en> = {
   "frame.update":
     "Proposé · {n, plural, one {# changement} other {# changements}}",
   "frame.drift": "Modifié depuis la demande",
+  "doc.movedSince":
+    "La page a changé depuis ce brouillon\u00a0: comparez avec le texte actuel.",
   "frame.move": "Proposé · Statut",
   "frame.delete": "Proposé · Sera supprimé",
   "frame.leftOut": "Laissé de côté",
@@ -864,6 +877,14 @@ export const fr: Catalog<typeof en> = {
   "import.leftOut.added": "Sera ajouté",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
+  "knowledgeKey.create": "Ajouter la procédure {key}",
+  "knowledgeKey.update": "Modifier la procédure {key}",
+  "knowledgeKey.archive": "Archiver la procédure {key}",
+  "knowledgeKey.space": "Dans {space}",
+  "knowledgeKey.podWide": "Tous les espaces la lisent",
+  "knowledgeKey.before": "Actuellement",
+  "knowledgeKey.after": "Devient",
+  "knowledgeKey.says": "Contenu",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

@@ -12,7 +12,15 @@
  * rows' heroes only, as two bounded `IN (...)` reads (`rules/read-performance`).
  * A failed read THROWS, like any other half of the needs-you read.
  */
-import { db, documents, drizzleSql, entities, inArray } from "@synap/database";
+import {
+  and,
+  db,
+  documents,
+  drizzleSql,
+  entities,
+  inArray,
+  isNull,
+} from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import type { Signal, SignalHero } from "./needs-you-union.js";
 
@@ -73,7 +81,9 @@ export async function readHeroMedia(
             mimeType: documents.mimeType,
           })
           .from(documents)
-          .where(inArray(documents.id, documentIds))
+          .where(
+            and(inArray(documents.id, documentIds), isNull(documents.deletedAt))
+          )
       : Promise.resolve([]),
   ]);
   const out = new Map<string, SignalHero["media"]>();

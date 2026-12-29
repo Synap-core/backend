@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   /** Subjects whose run is already live: the run door answers `already_running`. */
   liveFor: new Set<string>(),
   sets: [] as Array<Record<string, unknown>>,
+  /** Rules whose right to start the playbook on their own was renewed. */
+  pinned: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -58,6 +60,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     },
     getWorkspaceMembership: async () => ({ role: "owner" }),
+    ownedByPerson: async () => true,
+    pinAutomationPlaybooks: async (_db: unknown, automationId: string) => {
+      h.pinned.push(automationId);
+    },
   };
 });
 vi.mock("../../../playbooks.js", () => ({
@@ -102,9 +108,11 @@ const executor = proposalExecRegistry.resolveExact("playbook/run")!;
 const approve = (
   inner: Record<string, unknown>,
   outer: Record<string, unknown> = {},
-  agentUserId: string | null = null
+  agentUserId: string | null = null,
+  extra: Record<string, unknown> = {}
 ) =>
   executor.execute({
+    ...extra,
     proposal: {
       id: "p-1",
       workspaceId: "ws-1",
@@ -129,6 +137,7 @@ beforeEach(() => {
   h.failFor.clear();
   h.liveFor.clear();
   h.sets.length = 0;
+  h.pinned.length = 0;
 });
 
 /** The `data.runResult` the approval stamped on the proposal, if any. */
@@ -292,5 +301,23 @@ describe("approving a run proposed as a detour", () => {
   it("never replays a suspendedIntent without a parent", async () => {
     await approve({ subjectId: "lead-1", suspendedIntent: "orphan" });
     expect(h.runs[0]).not.toHaveProperty("suspendedIntent");
+  });
+});
+
+describe("a rule's run, approved by its owner", () => {
+  const automationId = "3b7c1f0e-0000-4000-8000-000000000001";
+
+  it("on the pod's sheet: renews the rule's right to start it on its own", async () => {
+    await approve({ subjectId: "lead-0" }, { automationId });
+    expect(h.runs).toHaveLength(1);
+    expect(h.pinned).toEqual([automationId]);
+  });
+
+  it("by a tap inside an app: starts this run and renews nothing", async () => {
+    await approve({ subjectId: "lead-0" }, { automationId }, null, {
+      thisRunOnly: true,
+    });
+    expect(h.runs).toHaveLength(1);
+    expect(h.pinned).toEqual([]);
   });
 });

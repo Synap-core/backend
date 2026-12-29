@@ -8,6 +8,11 @@
  *    asks for the editor level on that kind's schema. A pod-wide kind's is the
  *    pod admin's: an editor of one space cannot declare a roll-up onto it, and
  *    nothing is stored; the pod admin can.
+ *  - Removing: unlinking a link that declares a roll-up
+ *    (`profileRelations.unlink`) takes that kind's rule away, so it asks the
+ *    same: an admin of one space cannot remove a roll-up onto a pod-wide
+ *    kind (the link stays); the same admin unlinks a link that declares
+ *    none, and the pod admin removes the roll-up.
  *  - Applying: a declared rule belongs to its relation's space
  *    (`reactionRuleScope`). The reactor (`handleReactions`, the one job) and
  *    the `roll_up` effect move a parent in that space and never one in
@@ -18,8 +23,10 @@
  * the effect. Stubbed: post-commit delivery only (as roll-up.pglite.test.ts).
  *
  * NEGATIVE CONTROL: with `assertRelationReactionsWrite` taken out of
- * `linkProfileRelation`, the first test below fails; with the space filter
- * taken out of `parentsOf` (`roll-up-effect.ts`), the fourth fails.
+ * `linkProfileRelation`, the first test below fails; taken out of
+ * `profileRelations.unlink`, the first removal test fails; with the space
+ * filter taken out of `parentsOf` (`roll-up-effect.ts`), the roll-up space
+ * test fails.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -149,8 +156,10 @@ const migration = (f: string) =>
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-// People: an editor of space A, the owner of space B, the pod admin.
+// People: an editor of space A, an admin of space A, the owner of space B,
+// the pod admin.
 const EDITOR_A = randomUUID();
+const ADMIN_A = randomUUID();
 const OWNER_B = randomUUID();
 const ADMIN = randomUUID();
 const WS_A = randomUUID();
@@ -160,6 +169,8 @@ const WS_POD_ADMIN = randomUUID();
 // Two pod-wide kinds: a task is part of a milestone.
 const TASK = randomUUID();
 const MILESTONE = randomUUID();
+// Space A's own kind: a step of a milestone.
+const STEP = randomUUID();
 const TASK_STATUS = randomUUID();
 const MILESTONE_STATUS = randomUUID();
 // Relation types made in space A: one for the declaring door, one whose
@@ -263,6 +274,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   for (const [id, name] of [
     [EDITOR_A, "Editor of A"],
+    [ADMIN_A, "Admin of A"],
     [OWNER_B, "Owner of B"],
     [ADMIN, "Pod admin"],
   ] as const) {
@@ -280,6 +292,7 @@ beforeAll(async () => {
   );
   for (const [ws, user, role] of [
     [WS_A, EDITOR_A, "editor"],
+    [WS_A, ADMIN_A, "admin"],
     [WS_A, ADMIN, "owner"],
     [WS_B, OWNER_B, "owner"],
     [WS_POD_ADMIN, ADMIN, "owner"],
@@ -294,6 +307,11 @@ beforeAll(async () => {
      values ($1, 'task', 'Task', 'kind', 'system', 'pod', null, true, '{}'::jsonb, now(), now()),
             ($2, 'milestone', 'Milestone', 'kind', 'system', 'pod', null, true, '{}'::jsonb, now(), now())`,
     [TASK, MILESTONE]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, created_at, updated_at)
+     values ($1, 'step', 'Step', 'kind', 'workspace', 'workspace', $2, true, '{}'::jsonb, now(), now())`,
+    [STEP, WS_A]
   );
   const options = (keys: string[]) =>
     JSON.stringify({
@@ -375,6 +393,57 @@ describe("declaring a roll-up asks for the parent kind's schema", () => {
     const rows = await storedLink(A_LINKS_TO);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.metadata).toMatchObject(ROLLUP_TO_KILLED);
+  });
+});
+
+describe("removing a roll-up asks for the parent kind's schema", () => {
+  const stepLinks = async (relationDefId: string) =>
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from profile_relations
+          where source_profile_id = $1 and target_profile_id = $2 and relation_def_id = $3`,
+        [STEP, MILESTONE, relationDefId]
+      )
+    ).rows[0]!.n;
+  const stepLink = (relationDefId: string, metadata: object) =>
+    q(
+      `insert into profile_relations (source_profile_id, target_profile_id, relation_def_id, display_order, metadata)
+       values ($1, $2, $3, 0, $4::jsonb)
+       on conflict do nothing`,
+      [STEP, MILESTONE, relationDefId, JSON.stringify(metadata)]
+    );
+  const unlink = (userId: string, relationDefId: string) =>
+    as(userId).unlink({
+      sourceProfileId: STEP,
+      targetProfileId: MILESTONE,
+      relationDefId,
+    });
+
+  beforeEach(async () => {
+    await q(`delete from profile_relations where source_profile_id = $1`, [
+      STEP,
+    ]);
+    // A roll-up from space A's own kind onto the pod-wide milestone, and a
+    // plain link that declares none.
+    await stepLink(A_LINKS_TO, ROLLUP_TO_KILLED);
+    await stepLink(A_PART_OF, {});
+  });
+
+  it("an admin of one space cannot remove a roll-up onto a pod-wide kind: refused, the link stays", async () => {
+    await expect(unlink(ADMIN_A, A_LINKS_TO)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await stepLinks(A_LINKS_TO)).toBe(1);
+  });
+
+  it("the same admin unlinks a link that declares no roll-up", async () => {
+    await unlink(ADMIN_A, A_PART_OF);
+    expect(await stepLinks(A_PART_OF)).toBe(0);
+  });
+
+  it("the pod admin removes the roll-up", async () => {
+    await unlink(ADMIN, A_LINKS_TO);
+    expect(await stepLinks(A_LINKS_TO)).toBe(0);
   });
 });
 

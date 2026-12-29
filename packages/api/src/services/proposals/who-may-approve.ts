@@ -11,7 +11,8 @@
  *  - the structure guideline approvers
  *    (`assertCanApproveStructureGuideline`,
  *    `services/guidelines/guideline-versions.ts`).
- * Each now asks this module, and the tripwire
+ * Each now asks this module, as does naming who else may decide a request
+ * (`othersWhoDecide`, `services/proposals/approved-act.ts`), and the tripwire
  * `__tripwires__/one-rule-who-may-approve.test.ts` refuses a fourth answer.
  *
  * What is decided here is the AUTHORITY: which seat in a space, the request's

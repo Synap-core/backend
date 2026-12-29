@@ -596,6 +596,7 @@ import {
 import { ShareLiveRegion, WithShare } from "../object/share/share-menu";
 import { MadePageShare } from "./made-page-share";
 import { PageMenu } from "./page-door";
+import { addLeaveHold } from "../object/content/leave-holds";
 import { SourceChangedNote } from "./source-changed-note";
 
 let host: HTMLDivElement;
@@ -1570,7 +1571,9 @@ describe("Share, on the page", () => {
     await click(named("PDF", panel()));
     expect(panel().querySelector("select")).toBeNull();
     expect(panel().textContent).toContain("One slide a page.");
-    expect(preview()).toContain(STORED);
+    expect(preview()).toContain("My own words");
+    // As it prints: light, on white, whatever the console wears.
+    expect(preview()).toContain("--synap-background:#fff");
     expect(preview()).not.toContain("@page");
     await click(named("Make the PDF"));
     expect(h.printed).toEqual([{ documentId: PAGE }]);
@@ -2336,6 +2339,25 @@ describe("the note on a made page", () => {
     mount(<SourceChangedNote pageId={PAGE} />);
     expect(host.textContent).toContain("changed since this page was made");
     expect(named("Regenerate")).toBeUndefined();
+  });
+
+  it("Regenerate waits while the page's editor holds changes not saved", async () => {
+    h.source = made({ changed: true });
+    const held: (() => void)[] = [];
+    const letGo = addLeaveHold((go) => {
+      held.push(go);
+      return true;
+    });
+    try {
+      mount(<SourceChangedNote pageId={PAGE} />);
+      await click(named("Regenerate"));
+      expect(held).toHaveLength(1);
+      expect(h.sent).toEqual([]);
+      await act(async () => held[0]!());
+      expect(h.sent).toHaveLength(1);
+    } finally {
+      letGo();
+    }
   });
 
   it("a page changed by hand: Regenerate asks before it replaces that", async () => {

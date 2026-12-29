@@ -10,6 +10,8 @@
  * again, never an empty list.
  */
 
+import type { InviteMailIssue } from "./page-people-model";
+
 export const PERSON_LIST_CAP = 3;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -42,7 +44,14 @@ export type PersonRefusal =
 
 export type PersonOutcome =
   | { kind: "sent"; email: string }
-  | { kind: "copyLink"; email: string; token: string | null; why: string }
+  /** `why`: the pod's own detail, only for an email that did not go. */
+  | {
+      kind: "copyLink";
+      email: string;
+      token: string | null;
+      issue: InviteMailIssue;
+      why: string;
+    }
   | { kind: "alreadyInvited"; email: string }
   | { kind: "alreadyMember"; email: string }
   | { kind: "proposed"; email: string };
@@ -111,6 +120,7 @@ export function outcomeOf(
       status?: string;
       emailSent?: boolean;
       emailError?: string | null;
+      emailIssue?: InviteMailIssue | null;
       token?: string;
     };
   } | null;
@@ -123,11 +133,13 @@ export function outcomeOf(
   if (invite.status === "already_invited")
     return { kind: "alreadyInvited", email };
   if (invite.emailSent) return { kind: "sent", email };
+  const issue = invite.emailIssue ?? "not_sent";
   return {
     kind: "copyLink",
     email,
     token: invite.token ?? null,
-    why: invite.emailError ?? "",
+    issue,
+    why: issue === "not_sent" ? (invite.emailError ?? "") : "",
   };
 }
 
