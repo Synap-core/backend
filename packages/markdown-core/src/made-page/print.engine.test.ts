@@ -1,0 +1,151 @@
+/**
+ * A made page through the REAL browser that prints it: the image pinned in
+ * deploy/docker-compose.yml, as `.github/workflows/page-pdf.yml` runs it. The
+ * other tests check what the browser is asked; this one, what comes out. It
+ * exists because every made page printed with no design at all while every
+ * other test was green (29 Dec 2026).
+ *
+ * Skipped without PAGE_PRINT_TEST_URL. Needs poppler (`pdfinfo`, `pdftotext`,
+ * `pdffonts`).
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { printRequest } from "./print.js";
+import { defaultRecipe, parsePaper, type PageType } from "./recipe.js";
+import { renderPage } from "./render.js";
+
+const BROWSER = process.env.PAGE_PRINT_TEST_URL;
+const OUT = process.env.PAGE_PRINT_TEST_OUT;
+const TITLE = "Harbour repair review";
+const TEXT = `Opening words.
+
+## Where we are
+
+The north pier is closed.
+
+| Part | Cost |
+| - | - |
+| Beams | 1200 |
+
+## What comes next
+
+${"Finish the deck before the autumn storms, then open the pier to boats. ".repeat(90)}
+`;
+
+const post = (body: unknown) =>
+  fetch(`${BROWSER}/pdf`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+const made = (type: PageType) =>
+  renderPage({ title: TITLE, markdown: TEXT, recipe: defaultRecipe(type) });
+
+describe.skipIf(!BROWSER)("printed by the real browser", () => {
+  let dir = "";
+  const tool = (name: string, ...args: string[]) =>
+    execFileSync(name, args, { encoding: "utf8" });
+  async function print(name: string, body: unknown): Promise<string> {
+    const res = await post(body);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    expect(res.status, bytes.toString("utf8").slice(0, 300)).toBe(200);
+    const file = join(dir, `${name}.pdf`);
+    writeFileSync(file, bytes);
+    return file;
+  }
+  const page = (file: string, n: number) =>
+    tool("pdftotext", "-layout", "-f", `${n}`, "-l", `${n}`, file, "-");
+  const pages = (file: string) =>
+    Number(/Pages:\s+(\d+)/.exec(tool("pdfinfo", file))![1]);
+
+  /** What a page would reach if it could. */
+  let canary: Server;
+  let hits: string[] = [];
+  let reach = "";
+  beforeAll(async () => {
+    dir = OUT ?? mkdtempSync(join(tmpdir(), "print-"));
+    mkdirSync(dir, { recursive: true });
+    canary = createServer((req, res) => {
+      hits.push(req.url ?? "");
+      res.end("<p>reached</p>");
+    });
+    await new Promise<void>((ok) => canary.listen(0, "127.0.0.1", ok));
+    reach = `http://127.0.0.1:${(canary.address() as AddressInfo).port}`;
+  });
+  afterAll(() => {
+    canary?.close();
+  });
+
+  it("a report: its fonts, its part numbers, its header on every page, on A4", async () => {
+    const file = await print(
+      "report",
+      printRequest(made("page"), parsePaper({}), TITLE)
+    );
+    expect(tool("pdfinfo", file)).toMatch(/Page size:\s+59[45][.\d]* x 84[12]/);
+    const count = pages(file);
+    expect(count).toBeGreaterThan(1);
+    const all = Array.from({ length: count }, (_, i) => page(file, i + 1));
+    expect(all[0]).toMatch(/1\.\s+Where we are/);
+    expect(all[0]).toMatch(/2\.\s+What comes next/);
+    all.forEach((text, i) => {
+      const [first] = text.split("\n").filter((line) => line.trim());
+      expect(first).toMatch(new RegExp(`^\\s*${TITLE}\\s+${i + 1}\\s*$`));
+    });
+    // The header once, and the title once, on the first page.
+    expect(all[0]!.split(TITLE)).toHaveLength(3);
+    const fonts = tool("pdffonts", file);
+    expect(fonts).toMatch(/Georgia|Gelasio|Times|LiberationSerif/);
+    expect(fonts).toMatch(/Helvetica|Arial|LiberationSans/);
+  }, 60_000);
+
+  it("a landscape sheet, with no header, is that", async () => {
+    const file = await print(
+      "landscape",
+      printRequest(
+        made("page"),
+        parsePaper({ paper: "letter-landscape", header: "none" }),
+        TITLE
+      )
+    );
+    expect(tool("pdfinfo", file)).toMatch(/Page size:\s+792 x 612/);
+    expect(page(file, 1).split(TITLE)).toHaveLength(2);
+  }, 60_000);
+
+  it("slides: one a page, each the slide's size", async () => {
+    const html = made("slides");
+    const file = await print("slides", printRequest(html, null, TITLE));
+    expect(pages(file)).toBe(html.match(/data-slide\b/g)!.length);
+    expect(tool("pdfinfo", file)).toMatch(/Page size:\s+9(59|60)[.\d]* x 540/);
+  }, 60_000);
+
+  it("a hostile page runs nothing, and reaches no address and no file", async () => {
+    const hostile = `<!doctype html><html><head>
+<meta http-equiv="refresh" content="0;url=${reach}/refresh">
+<link rel="stylesheet" href="${reach}/link.css">
+<style>@import url("${reach}/import.css");body{background:url("${reach}/bg.png")}@font-face{font-family:x;src:url("${reach}/font")}p{font-family:x}</style>
+</head><body><main><p>Still here.</p>
+<script>document.querySelector("p").textContent="RAN";fetch("${reach}/fetch")</script>
+<img src="${reach}/img.png" onerror="document.body.textContent='RAN'">
+<iframe src="${reach}/frame"></iframe><iframe src="file:///etc/passwd"></iframe>
+<object data="file:///etc/passwd"></object><embed src="file:///etc/passwd">
+</main></body></html>`;
+    hits = [];
+    const file = await print(
+      "hostile",
+      printRequest(hostile, parsePaper({}), TITLE)
+    );
+    const text = tool("pdftotext", file, "-");
+    expect(text).toContain("Still here.");
+    expect(text).not.toMatch(/RAN|root:|reached/);
+    expect(hits).toEqual([]);
+    // The address was there to reach: a plain request to this browser does.
+    await post({ url: `${reach}/open` });
+    expect(hits).toContain("/open");
+  }, 60_000);
+});

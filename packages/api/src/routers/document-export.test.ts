@@ -25,10 +25,8 @@ vi.mock("../trpc.js", () => {
   };
   return { protectedProcedure: procedure };
 });
-vi.mock("../services/pdf/stirling-client.js", () => ({
-  probePdfEngine: h.probe,
-}));
 vi.mock("../services/pdf/run-pdf-verb.js", () => ({
+  pdfOfDocumentEngine: h.probe,
   pdfOfDocumentKeep: h.keep,
 }));
 
@@ -103,6 +101,7 @@ describe("documents.exportStatus: two independent reads", () => {
       await status({ ctx: { userId: "u1" }, input: { documentId: DOC } })
     ).toEqual({ pdfEngine: "ok", keep: "read_only" });
     expect(h.keep).toHaveBeenCalledWith("u1", DOC);
+    expect(h.probe).toHaveBeenCalledWith("u1", DOC);
   });
 
   it("a failed keep read says unread and keeps the engine's answer", async () => {

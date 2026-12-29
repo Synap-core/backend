@@ -4,8 +4,8 @@
  * `documentsRouter`; kept in their own module so the document read and edit
  * doors stay as they are.
  *
- *   exportStatus  for one document: whether the pod's PDF engine can take
- *                 work now (`off`: not turned on on this pod; `down`: on but
+ *   exportStatus  for one document: whether the engine that prints it (the
+ *                 pod's browser for a web page) can take work now (`off`: not turned on on this pod; `down`: on but
  *                 not answering), and whether its PDF would be KEPT for this
  *                 person (`keep`: `read_only` = they read the document but
  *                 may not add to the space it is kept in; `unread` = that
@@ -134,14 +134,12 @@ export const documentExportProcedures = {
     .input(z.object({ documentId: z.string().uuid() }))
     .query(async ({ ctx, input }): Promise<DocumentExportStatus> => {
       const userId = requireUserId(ctx.userId);
-      const [{ probePdfEngine }, { pdfOfDocumentKeep }] = await Promise.all([
-        import("../services/pdf/stirling-client.js"),
-        import("../services/pdf/run-pdf-verb.js"),
-      ]);
+      const { pdfOfDocumentEngine, pdfOfDocumentKeep } =
+        await import("../services/pdf/run-pdf-verb.js");
       // Independent reads, together (read-performance), each failing on its
       // own: a failed keep read never hides the engine's answer.
       const [engine, keep] = await Promise.allSettled([
-        probePdfEngine(),
+        pdfOfDocumentEngine(userId, input.documentId),
         pdfOfDocumentKeep(userId, input.documentId),
       ]);
       // The probe answers `down` for a failed probe; a throw here is a fault.
