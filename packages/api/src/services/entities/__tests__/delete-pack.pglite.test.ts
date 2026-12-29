@@ -586,7 +586,8 @@ describe("an agent, or a key, limited to some kinds", () => {
 
   it("the same for a key limited to both kinds", async () => {
     const mixed = [...(await tasks()), ...(await seed(3))];
-    expect(await file(mixed, BOTH)).toMatchObject({
+    // What a key may not read it cannot name: it holds the reads too.
+    expect(await file(mixed, ["entity.read", ...BOTH])).toMatchObject({
       status: "proposed",
       count: 5,
       leftOut: [],
