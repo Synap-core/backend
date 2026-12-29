@@ -1,4 +1,4 @@
--- 0595: the files that arrived in a conversation with somebody outside belong
+-- 0600: the files that arrived in a conversation with somebody outside belong
 -- to the conversation and its owner (founder decision eff3f76e, 26 Dec 2026).
 -- `hold-external-media.ts` saves them with no home space; this brings the stored
 -- ones to the same rule.
@@ -16,7 +16,7 @@
 --   - a file that is also in a room of the space.
 -- NOT TOLD APART, and moved with the others: a file somebody filed on purpose into the very
 -- space it was saved for (that act left no trace). A project it was filed into,
--- or a role it wears, still shows it there. `scripts/0595-dry-run.sql` counts
+-- or a role it wears, still shows it there. `scripts/0600-dry-run.sql` counts
 -- them on a pod before it updates; the selection there is this one, word for
 -- word (pinned by the test).
 --
@@ -36,12 +36,12 @@ DECLARE
   file_ids text[];
   stayed bigint;
 BEGIN
-  CREATE TEMP TABLE IF NOT EXISTS conversation_files_0595 (
+  CREATE TEMP TABLE IF NOT EXISTS conversation_files_0600 (
     file_id uuid, owner_id text, document_id uuid, home_id uuid,
     document_space_id uuid, provider text
   ) ON COMMIT DROP;
-  TRUNCATE conversation_files_0595;
-  INSERT INTO conversation_files_0595
+  TRUNCATE conversation_files_0600;
+  INSERT INTO conversation_files_0600
     -- <files of private conversations>
     SELECT e."id" AS file_id, e."user_id" AS owner_id, e."document_id" AS document_id,
            e."home_workspace_id" AS home_id, d."workspace_id" AS document_space_id,
@@ -117,7 +117,7 @@ BEGIN
        )
     -- </files of private conversations>
   ;
-  SELECT array_agg(file_id::text) INTO file_ids FROM conversation_files_0595;
+  SELECT array_agg(file_id::text) INTO file_ids FROM conversation_files_0600;
   IF file_ids IS NULL THEN
     RETURN;
   END IF;
@@ -126,17 +126,17 @@ BEGIN
      SET "home_workspace_id" = NULL,
          "system_data" = coalesce(e."system_data", '{}'::jsonb) || jsonb_build_object(
            'leftSpace', jsonb_build_object(
-             'by', '0595',
+             'by', '0600',
              'home', f.home_id,
              'documentSpace', f.document_space_id,
              'at', now()
            ))
-    FROM conversation_files_0595 f
+    FROM conversation_files_0600 f
    WHERE e."id" = f.file_id;
 
   UPDATE "documents" d
      SET "workspace_id" = NULL
-    FROM conversation_files_0595 f
+    FROM conversation_files_0600 f
    WHERE d."id" = f.document_id
      AND d."workspace_id" IS NOT NULL;
 
@@ -151,7 +151,7 @@ BEGIN
            ELSE ' files that came with private conversations have left their spaces: the spaces no longer show them to anybody.' END
          || ' Nothing was deleted and you still have it all. If you want one back in its space, or all of a conversation, ask your AI to put them back.',
          'lock', 'system', 'conversation-files-closed', 'unread', '[]'::jsonb, now()
-    FROM conversation_files_0595 f
+    FROM conversation_files_0600 f
    GROUP BY f.owner_id
   HAVING NOT EXISTS (
     SELECT 1 FROM "notifications" n
@@ -166,13 +166,13 @@ BEGIN
        AND "subject_id" = ANY (file_ids)
        AND ("workspace_id" IS NOT NULL OR "data" ? 'workspaceId');
   EXCEPTION WHEN others THEN
-    RAISE NOTICE '0595: the events were refused (non-fatal): %', SQLERRM;
+    RAISE NOTICE '0600: the events were refused (non-fatal): %', SQLERRM;
   END;
 
   SELECT count(*) INTO stayed FROM "events"
    WHERE "subject_type" = 'entity'
      AND "subject_id" = ANY (file_ids)
      AND coalesce("workspace_id", "data" ->> 'workspaceId') IS NOT NULL;
-  RAISE NOTICE '0595: % files left their space; % of their events still name it',
+  RAISE NOTICE '0600: % files left their space; % of their events still name it',
     array_length(file_ids, 1), stayed;
 END $$;

@@ -101,7 +101,7 @@ const MISSED_REINDEX_WINDOW_S = 15 * 60;
 export async function handleBulkIndex(
   boss?: Pick<PgBoss, "send">
 ): Promise<void> {
-  // Before anything else: the files 0595 moved.
+  // Before anything else: the files 0600 moved.
   await closeFilesInSearch();
 
   const queueStatus = indexingService.getQueueStatus();

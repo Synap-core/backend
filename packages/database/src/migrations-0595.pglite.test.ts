@@ -1,85 +1,48 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0595: the stored files of a
- * conversation with somebody outside lose the space they were saved for (the
- * file, its document, its events), and one somebody placed keeps it. The cases
- * are `__tests__/conversation-files-0595.ts`. Also: what a file lost is written on
- * it, a second run changes nothing, one put back stays, its owner is told once,
- * and the dry run counts what the migration then does.
- *
- * Cannot see: a compressed `events` chunk, or the constraints a pod's own
- * migrations made (`__tests__/migration-0595.live.test.ts`).
+ * REAL-POSTGRES (PGlite) test for migration 0595: hands-off windows. Idempotent;
+ * the baseline carries the same table; boot coherence names it; the database
+ * itself holds the 7 day limit and one open window per person.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import * as schema from "./schema/index.js";
-import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
-import {
-  filesNow,
-  homeOf,
-  LEAVING,
-  putBack,
-  seedConversationFiles,
-  toldTo,
-  type Query,
-} from "./__tests__/conversation-files-0595.js";
+import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
-const read = (path: string) =>
-  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), path), "utf8");
-const M0595 = read("../migrations/0595_conversation_files_leave_the_space.sql");
-const DRY_RUN = read("../scripts/0595-dry-run.sql");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (file: string) =>
+  readFileSync(resolve(HERE, "../migrations", file), "utf8");
+const M0595 = read("0595_hands_off_windows.sql");
 
-const selection = (sql: string) =>
-  /-- <files of private conversations>\n([\s\S]+?)-- <\/files of private conversations>/.exec(
-    sql
-  )![1];
+const insert = (hours: number, actions = "{merge}") =>
+  `insert into hands_off_windows (user_id, actions, repos, expires_at) values ('u', '${actions}', '{a/b}', now() + interval '${hours} hours')`;
 
-describe("0595: a conversation's files leave the space", () => {
-  it("the dry run asks for the files the migration changes, word for word", () => {
-    expect(selection(DRY_RUN)).toBe(selection(M0595));
+describe("migration 0595: hands_off_windows", () => {
+  it("runs twice, and holds the limits", async () => {
+    const pg = new PGlite();
+    await pg.exec(M0595);
+    await pg.exec(M0595);
+    await expect(pg.exec(insert(169))).rejects.toThrow(/length_check/);
+    await expect(pg.exec(insert(0))).rejects.toThrow(/length_check/);
+    await expect(pg.exec(insert(1, "{plan}"))).rejects.toThrow(/scope_check/);
+    await expect(pg.exec(insert(1, "{}"))).rejects.toThrow(/scope_check/);
+    // CONTROL: the longest allowed one goes in; a second open one does not.
+    await pg.exec(insert(168));
+    await expect(pg.exec(insert(1))).rejects.toThrow(
+      /uq_hands_off_windows_open/
+    );
+    await pg.exec(`update hands_off_windows set ended_at = now()`);
+    await pg.exec(insert(1));
   });
 
-  it("takes the space off those only, writes it down, and can be undone", async () => {
-    const pg = new PGlite();
-    await pg.exec(
-      pgliteSchemaDdl([
-        schema.users,
-        schema.workspaces,
-        schema.entities,
-        schema.documents,
-        schema.channels,
-        schema.messages,
-        schema.channelContextItems,
-        schema.notifications,
-        schema.events,
-      ])
-    );
-    const q: Query = async (sql, params) =>
-      (await pg.query<Record<string, unknown>>(sql, params)).rows;
-    const seeded = await seedConversationFiles(q);
-    const dryRun = async () =>
-      (await q(DRY_RUN))
-        .filter((r) => ["1-total", "5-events"].includes(r.section as string))
-        .map((r) => Number(r.n));
-
-    expect(await dryRun()).toEqual([LEAVING, LEAVING]);
-    await pg.exec(M0595);
-    const once = await filesNow(q, seeded);
-    expect(once.now).toEqual(once.expected);
-    expect(await dryRun()).toEqual([0, 0]);
-
-    const back = await putBack(q, seeded);
-    await pg.exec(M0595);
-    expect(await homeOf(q, back)).toBe(seeded.space);
-
-    const told = await toldTo(q, seeded.owner);
-    expect(told).toHaveLength(1);
-    expect(told[0]!.body).toMatch(
-      new RegExp(
-        `^${LEAVING} files .*no longer show them to anybody.*Nothing was deleted.*put them back`
-      )
-    );
+  it("the baseline and the coherence list carry it", () => {
+    const ddl = M0595.slice(M0595.indexOf('"hands_off_windows" (')).trim();
+    expect(read("0000_baseline_schema.sql")).toContain(ddl);
+    expect(REQUIRED_COLUMNS).toContainEqual({
+      table: "hands_off_windows",
+      column: "expires_at",
+      addedBy: "0595_hands_off_windows.sql",
+    });
   });
 });

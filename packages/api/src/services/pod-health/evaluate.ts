@@ -505,7 +505,7 @@ export interface PodOwnReadings {
    */
   webhookSecrets?: { vaultKey: boolean; plain: number } | null;
   /**
-   * Files that left their space (0595) and that search, though it answers, still
+   * Files that left their space (0600) and that search, though it answers, still
    * shows there after a quarter of an hour (`lateClosedFiles`). Absent = not
    * read; null = not known, or search does not answer (the alert stays as it is).
    */

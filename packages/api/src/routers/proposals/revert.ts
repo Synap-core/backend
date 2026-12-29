@@ -25,6 +25,7 @@ import {
   documentEditUndoBlocker,
   type DocumentEditRecord,
 } from "../../services/document-patch/document-edit-undo.js";
+import type { BoardPiecesRecord } from "../../services/whiteboards/undo-own-pending.js";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
 import { readAppliedMove } from "./applied-move.js";
 
@@ -114,6 +115,11 @@ export type ProposalRevertPlan =
    * restore (`undo-document-edit.ts`).
    */
   | { kind: "restore-document-edit"; edit: DocumentEditRecord }
+  /**
+   * An agent's change to its own pending whiteboard pieces: each put back only
+   * while the board still holds what the change left (`undoBoardPieces`).
+   */
+  | { kind: "restore-board-pieces"; record: BoardPiecesRecord }
   | { kind: "unsupported"; reason: string };
 
 /**
@@ -473,6 +479,16 @@ export function planProposalRevert(
       reason:
         "Revert of this status move is not supported: it moved from no status, so there is no status to move back to.",
     };
+  }
+
+  // A board change records its before-state only when it touched the agent's
+  // own pending pieces; an approved change to kept ones has none.
+  if (proposal.targetType === "whiteboard") {
+    const record = (materialized as CompleteMaterializedRecord | undefined)
+      ?.boardPieces;
+    if (record && record.pieces.length > 0) {
+      return { kind: "restore-board-pieces", record };
+    }
   }
 
   return {

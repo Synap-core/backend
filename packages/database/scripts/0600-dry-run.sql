@@ -1,8 +1,8 @@
--- 0595 DRY RUN: READ ONLY. How many stored files of private conversations
--- migration 0595 would take out of their space on THIS pod, before it updates:
+-- 0600 DRY RUN: READ ONLY. How many stored files of private conversations
+-- migration 0600 would take out of their space on THIS pod, before it updates:
 --
 --   BEGIN TRANSACTION READ ONLY;
---   \i packages/database/scripts/0595-dry-run.sql
+--   \i packages/database/scripts/0600-dry-run.sql
 --   ROLLBACK;
 --
 -- One result set: (section, item, n).

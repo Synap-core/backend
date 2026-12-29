@@ -58,6 +58,10 @@ import { findProcessUsers, type ProcessUserVia } from "./process-users.js";
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
 import { readCallSendsBody } from "./capability-drift.js";
 import { verbDeclaresReadOnly } from "./execute-capability.js";
+import {
+  readDeclinedSetupOffers,
+  setupOfferKey,
+} from "./declined-setup-offers.js";
 import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 
 const logger = createLogger({ module: "setup-offers" });
@@ -429,9 +433,25 @@ export async function listSetupOffers(
   const tool = await resolveTool(ctx, input);
   if (tool === "not_found") return "not_found";
 
+  // What the person answered "Not now" to stays quiet (decision 6fa8eb11).
+  // Read once, awaited by each level: a failed read fails the level (with its
+  // retry), never shows the declined offers again as if nothing was declined.
+  const declined = ctx.userId
+    ? readDeclinedSetupOffers({ userId: ctx.userId })
+    : Promise.resolve(new Set<string>());
+  const notDeclined = <T extends { offers: SetupOffer[] }>(
+    r: T,
+    keys: ReadonlySet<string>
+  ): T => ({
+    ...r,
+    offers: r.offers.filter((o) => !keys.has(setupOfferKey(o))),
+  });
   const [inPod, catalog] = await Promise.all([
-    readInPod(ctx, tool).then(
-      (r): SetupOffersResult["inPod"] => ({ ok: true, ...r }),
+    Promise.all([readInPod(ctx, tool), declined]).then(
+      ([r, keys]): SetupOffersResult["inPod"] => ({
+        ok: true,
+        ...notDeclined(r, keys),
+      }),
       (err): SetupOffersResult["inPod"] => {
         logger.warn({ err }, "setup offers: in-pod read failed");
         return {
@@ -440,8 +460,11 @@ export async function listSetupOffers(
         };
       }
     ),
-    readCatalog(ctx, tool).then(
-      (r): SetupOffersResult["catalog"] => ({ ok: true, ...r }),
+    Promise.all([readCatalog(ctx, tool), declined]).then(
+      ([r, keys]): SetupOffersResult["catalog"] => ({
+        ok: true,
+        ...notDeclined(r, keys),
+      }),
       (err): SetupOffersResult["catalog"] => {
         logger.warn({ err }, "setup offers: catalog read failed");
         return { ok: false, reason: "The catalog could not be read." };

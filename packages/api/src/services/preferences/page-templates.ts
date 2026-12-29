@@ -28,22 +28,27 @@ const KEY = "pageTemplates";
 function storedIn(uiPreferences: unknown): {
   templates: SavedPageTemplate[];
   unread: unknown[];
+  /** Each template's own row: it can hold more than is read (a PDF's paper). */
+  rows: Map<SavedPageTemplate, unknown>;
 } {
   const raw = (uiPreferences as Record<string, unknown> | null | undefined)?.[
     KEY
   ];
   const templates: SavedPageTemplate[] = [];
   const unread: unknown[] = [];
+  const rows = new Map<SavedPageTemplate, unknown>();
   for (const row of Array.isArray(raw) ? raw : []) {
     const { id, name, recipe } = (row ?? {}) as Record<string, unknown>;
     const parsed = parseRecipe(recipe);
     if (parsed.ok && typeof id === "string" && typeof name === "string") {
-      templates.push({ id, name, recipe: parsed.recipe });
+      const template = { id, name, recipe: parsed.recipe };
+      templates.push(template);
+      rows.set(template, row);
     } else {
       unread.push(row);
     }
   }
-  return { templates, unread };
+  return { templates, unread, rows };
 }
 
 export async function readPageTemplates(
@@ -80,7 +85,7 @@ export async function editPageTemplates(
     await tx
       .update(userPreferences)
       .set({
-        uiPreferences: drizzleSql`jsonb_set(coalesce(${userPreferences.uiPreferences}, '{}'::jsonb), ${`{${KEY}}`}::text[], ${JSON.stringify([...templates, ...stored.unread])}::jsonb)`,
+        uiPreferences: drizzleSql`jsonb_set(coalesce(${userPreferences.uiPreferences}, '{}'::jsonb), ${`{${KEY}}`}::text[], ${JSON.stringify([...templates.map((t) => stored.rows.get(t) ?? t), ...stored.unread])}::jsonb)`,
         updatedAt: new Date(),
       })
       .where(eq(userPreferences.userId, userId));

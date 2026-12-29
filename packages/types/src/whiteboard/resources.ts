@@ -401,7 +401,7 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
     {
       path: ["options"],
       message:
-        "options.x and options.y go together: the anchor is a point (the CENTRE of the first shape). Send both, or neither to place to the right of what the board holds.",
+        "options.x and options.y go together: the anchor is a point (the top-left corner of the first shape). Send both, or neither to place to the right of what the board holds.",
     }
   )
   .refine(
@@ -479,6 +479,11 @@ export const BOARD_PLACE_FAILURES = {
   frame_not_found: 400,
   /** An `update`/`remove` names a shape the board does not hold. */
   shape_not_found: 400,
+  /**
+   * The call changed only the agent's own pending pieces when it was checked,
+   * and no longer did when it was written (the person kept one meanwhile).
+   */
+  not_own_pending: 409,
   /**
    * An entity, view, cell or automation the call names does not exist, is not
    * readable by the person, or is not in the board's space.

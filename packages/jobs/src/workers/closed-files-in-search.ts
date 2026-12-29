@@ -1,5 +1,5 @@
 /**
- * The files migration 0595 moved are the first that search indexes again.
+ * The files migration 0600 moved are the first that search indexes again.
  *
  * Search keeps its own copy of a record, with the space whose people may find
  * it, and the full reindex takes as long as the pod is large. So each file the
@@ -27,9 +27,9 @@ export const FAILS_IN_A_ROW = 3;
 
 let running = false;
 
-/** The files 0595 marked and search has not written again: only files are marked. */
+/** The files 0600 marked and search has not written again: only files are marked. */
 const waiting = and(
-  drizzleSql`${entities.systemData} #>> '{leftSpace,by}' = '0595'`,
+  drizzleSql`${entities.systemData} #>> '{leftSpace,by}' = '0600'`,
   drizzleSql`${entities.systemData} #> '{leftSpace,search}' IS NULL`
 );
 

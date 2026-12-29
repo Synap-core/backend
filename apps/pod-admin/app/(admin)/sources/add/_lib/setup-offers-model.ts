@@ -5,8 +5,10 @@
  *   - which rows the two levels of `connectors.setupOffers` give (in-pod
  *     before catalog; a level that FAILED is a fact apart from one that is
  *     empty, and never hides the other);
+ *   - where each switch starts: an in-pod offer ON, a catalog one OFF;
  *   - what "Turn on N" sends: `writes` only for an offer that writes, and
  *     the person's choice for it (ask first by default);
+ *   - what "Not now" declines: the drawn rows not answered yet;
  *   - what each answer of `connectors.applySetupOffers` means per row.
  *
  * An EMPTY answer and a FAILED read are different facts all the way down.
@@ -86,18 +88,63 @@ export function offersViewOf(read: OffersRead): OffersView {
   return { rows, inPodFailed: !read.inPod.ok, catalogFailed: !read.catalog.ok };
 }
 
-/** Every offer starts ON: only the keys the person switched off are stored. */
-export function isOn(off: ReadonlySet<string>, key: string): boolean {
-  return !off.has(key);
+/** What the person set each switch to; a row they never touched is absent. */
+export type OfferChoices = ReadonlyMap<string, boolean>;
+
+/**
+ * Where a switch starts. An offer from the person's own pod starts ON (founder,
+ * 27 Dec 2026); one from the catalog starts OFF, because installing new code
+ * stays an explicit choice (founder, 29 Dec 2026, decision f7edcccb).
+ */
+export function startsOn(row: Pick<OfferRow, "installable">): boolean {
+  return !row.installable;
+}
+
+/** The switch as the person set it, else where it starts. */
+export function isOn(
+  choices: OfferChoices,
+  row: Pick<OfferRow, "key" | "installable">
+): boolean {
+  return choices.get(row.key) ?? startsOn(row);
 }
 
 /** Offers switched on and not yet answered: what "Turn on N" counts. */
 export function pendingCount(
   rows: readonly OfferRow[],
-  off: ReadonlySet<string>,
+  choices: OfferChoices,
   results: Readonly<Record<string, unknown>>
 ): number {
-  return rows.filter((r) => isOn(off, r.key) && !(r.key in results)).length;
+  return rows.filter((r) => isOn(choices, r) && !(r.key in results)).length;
+}
+
+/**
+ * The rows the section draws: the first OFFER_CAP (all of them once "Show all"
+ * is pressed), plus any row that failed, past the cap, so its retry stays.
+ * "Not now" declines exactly these (the ones the person saw), never a row
+ * hidden behind "Show all".
+ */
+export function shownRows(
+  rows: readonly OfferRow[],
+  all: boolean,
+  results: Readonly<Record<string, RowResult>>
+): OfferRow[] {
+  return rows.filter(
+    (r, i) => all || i < OFFER_CAP || results[r.key]?.status === "failed"
+  );
+}
+
+/** What "Not now" declines: the drawn rows the person has not answered yet. */
+export function declineOffersOf(
+  shown: readonly OfferRow[],
+  results: Readonly<Record<string, unknown>>
+): Array<Pick<OfferRow, "kind" | "id" | "slug">> {
+  return shown
+    .filter((r) => !(r.key in results))
+    .map((r) =>
+      r.installable
+        ? { kind: r.kind, slug: r.slug }
+        : { kind: r.kind, id: r.id }
+    );
 }
 
 export interface ApplyOffer {

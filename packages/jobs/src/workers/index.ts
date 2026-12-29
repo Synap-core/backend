@@ -805,7 +805,7 @@ export async function registerAllWorkers(): Promise<void> {
   try {
     await collectionService.initializeCollections();
     logger.info("Typesense collections initialized");
-    // The files 0595 moved are indexed first; the full reindex takes longer.
+    // The files 0600 moved are indexed first; the full reindex takes longer.
     // Not awaited: the workers below do not wait for it. It never throws.
     void closeFilesInSearch();
     // An indexer change reaches existing rows only through a full reindex:

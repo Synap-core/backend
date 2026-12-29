@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0596: an old message waiting to go
+ * REAL-POSTGRES (PGlite) test for migration 0601: an old message waiting to go
  * out names its person, whether they or their agent filed it; one that names a
  * person, or is no message, is left as it is.
  */
@@ -12,10 +12,10 @@ import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema/index.js";
 import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
 
-const M0596 = readFileSync(
+const M0601 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../migrations/0596_waiting_messages_name_their_person.sql"
+    "../migrations/0601_waiting_messages_name_their_person.sql"
   ),
   "utf8"
 );
@@ -39,7 +39,7 @@ const CASES: Array<
   ["an ordinary request", "entity", "ana", null, null, null],
 ];
 
-describe("0596: a waiting message names its person", () => {
+describe("0601: a waiting message names its person", () => {
   it("writes the person where there is none, twice without harm", async () => {
     const pg = new PGlite();
     await pg.exec(pgliteSchemaDdl([schema.proposals, schema.users]));
@@ -56,8 +56,8 @@ describe("0596: a waiting message names its person", () => {
         [id, c[1], c[2], c[3], c[4]]
       );
     }
-    await pg.exec(M0596);
-    await pg.exec(M0596);
+    await pg.exec(M0601);
+    await pg.exec(M0601);
     for (const [id, c] of ids) {
       const { rows } = await pg.query(
         `SELECT subject_user_id AS s FROM proposals WHERE id = $1`,

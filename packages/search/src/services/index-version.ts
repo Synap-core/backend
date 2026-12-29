@@ -29,7 +29,7 @@ export const SEARCH_INDEX_VERSIONS: Readonly<Record<string, number>> = {
   //    it before, finding 2d40acc3) and a pod-wide entity carries the space
   //    it was filed for (`homeWorkspaceId`), so that space's members find it.
   // 4: the files of a conversation with somebody outside have no home space
-  //    (migration 0595).
+  //    (migration 0600).
   entities: 4,
   // 1: an agent is indexed as the pod-wide record it is (no invented space,
   //    its owner type and owning person): the import refused every agent

@@ -1,7 +1,7 @@
 /**
- * The cases of migration 0595, for its two tests: on PGlite
- * (`migrations-0595.pglite.test.ts`) and on a real pod's database, with every
- * constraint its migrations made (`__tests__/migration-0595.live.test.ts`).
+ * The cases of migration 0600, for its two tests: on PGlite
+ * (`migrations-0600.pglite.test.ts`) and on a real pod's database, with every
+ * constraint its migrations made (`__tests__/migration-0600.live.test.ts`).
  */
 import { randomUUID } from "node:crypto";
 
@@ -138,8 +138,8 @@ export async function seedConversationFiles(q: Query): Promise<Seeded> {
     [owner, `${owner}@x.test`]
   );
   for (const [id, name] of [
-    [space, "Clients 0595"],
-    [other, "Other 0595"],
+    [space, "Clients 0600"],
+    [other, "Other 0600"],
   ])
     await q(`INSERT INTO workspaces (id, name, owner_id) VALUES ($1, $2, $3)`, [
       id,
@@ -161,7 +161,7 @@ export async function seedConversationFiles(q: Query): Promise<Seeded> {
         space,
         type,
         source,
-        source ? `0595-${id}` : null,
+        source ? `0600-${id}` : null,
         JSON.stringify(metadata),
       ]
     );
@@ -208,7 +208,7 @@ export async function seedConversationFiles(q: Query): Promise<Seeded> {
           message,
           channel,
           owner,
-          `0595-${message}`,
+          `0600-${message}`,
           JSON.stringify(c.named ? { attachments: [{ entityId: file }] } : {}),
         ]
       );

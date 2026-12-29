@@ -1,4 +1,4 @@
--- 0596: a message waiting to go out names its person.
+-- 0601: a message waiting to go out names its person.
 --
 -- It is that person's alone (founder decision eff3f76e, 26 Dec 2026), read by
 -- `subject_user_id`. Where there is none, this writes the person: who filed it, or

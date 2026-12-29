@@ -342,6 +342,12 @@ export const en = {
   "act.grade.receipt.pass": "Graded Pass. You can change it.",
   "act.grade.receipt.fail": "Graded Fail. You can change it.",
   "act.grade.change": "Change grade",
+  "grade.readFailed":
+    "Whether this check waits for your grade couldn’t be read.",
+  "needs.title": "Needs you",
+  "needs.waiting": "{n} waiting on you",
+  "needs.showAll": "Show all {n}",
+  "needs.failed": "What this session is waiting on you for couldn’t be read.",
   "act.grade.noteLabel": "Note with your grade",
   "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
   "act.terminal":
@@ -694,6 +700,12 @@ export const fr: Catalog<typeof en> = {
   "act.grade.receipt.pass": "Évalué Réussi. Vous pouvez modifier l’évaluation.",
   "act.grade.receipt.fail": "Évalué Échoué. Vous pouvez modifier l’évaluation.",
   "act.grade.change": "Modifier l’évaluation",
+  "grade.readFailed":
+    "Impossible de lire si ce contrôle attend votre évaluation.",
+  "needs.title": "Attend votre réponse",
+  "needs.waiting": "{n} en attente de vous",
+  "needs.showAll": "Tout afficher ({n})",
+  "needs.failed": "Impossible de lire ce que cette session attend de vous.",
   "act.grade.noteLabel": "Note avec votre évaluation",
   "act.grade.notePlaceholder":
     "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",

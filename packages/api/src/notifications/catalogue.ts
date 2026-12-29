@@ -93,7 +93,7 @@ import { resolveNotificationCategoryLabel } from "@synap-core/types/vocabulary";
  */
 export const PRODUCERLESS_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   // ── The original ten (pre-S3 audit) ──────────────────────────────────────
-  // Written once by a migration (0595), never by code: nothing to switch off.
+  // Written once by a migration (0600), never by code: nothing to switch off.
   "system.conversation_files_closed",
   "proposal.auto_approved",
   "ai_request.terminal_exec",

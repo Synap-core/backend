@@ -1,5 +1,5 @@
 /**
- * The files migration 0595 moved are indexed again at once
+ * The files migration 0600 moved are indexed again at once
  * (`closed-files-in-search.ts`), on PGlite, with an index that keeps its own copy
  * as the real one does. Rows hold:
  *   - after one pass search answers for them as the database does: their owner
@@ -101,7 +101,7 @@ beforeEach(async () => {
         closed
           ? JSON.stringify({
               leftSpace: {
-                by: "0595",
+                by: "0600",
                 home: TEAM,
                 at: new Date().toISOString(),
               },
