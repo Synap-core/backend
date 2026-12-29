@@ -298,6 +298,8 @@ describe("the other states", () => {
 
 const ID1 = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
+const ID3 = "33333333-3333-4333-8333-333333333333";
+const ID4 = "44444444-4444-4444-8444-444444444444";
 const offer = (over: Record<string, unknown>) => ({
   kind: "automation",
   id: ID1,
@@ -318,9 +320,18 @@ const text = (el: Element) => el.textContent ?? "";
 const button = (label: string) =>
   [...host.querySelectorAll("button")].find((b) => text(b).includes(label));
 const settle = () => act(async () => {});
+/** Switch one row by its key (a catalog row starts OFF: decision f7edcccb). */
+const flip = (key: string) =>
+  act(() =>
+    host
+      .querySelector(`[data-offer='${key}']`)!
+      .querySelector<HTMLInputElement>("input")!
+      .click()
+  );
+const DECLINE = "connectors.declineSetupOffers";
 
 describe("setup offers", () => {
-  it("draws each offer with its switch ON, and the primary reads Turn on N", () => {
+  it("own offers start ON, a catalog offer starts OFF under its heading; Turn on counts the ON ones", () => {
     h.reads[OFFERS] = read(
       level([
         offer({}),
@@ -345,10 +356,17 @@ describe("setup offers", () => {
       "package:pkg-a",
     ]);
     const switches = [...host.querySelectorAll<HTMLInputElement>("input")];
-    expect(switches).toHaveLength(3);
-    expect(switches.every((i) => i.checked)).toBe(true);
-    expect(button("Turn on 3")).toBeDefined();
+    expect(switches.map((i) => i.checked)).toEqual([true, true, false]);
+    const catalog = host.querySelector("[data-offers-catalog]")!;
+    expect(catalog.querySelector("h3")!.textContent).toBe("From the catalog");
+    expect(
+      catalog.querySelector("[data-offer='package:pkg-a']")
+    ).not.toBeNull();
+    expect(button("Turn on 2")).toBeDefined();
     expect(button("Done")).toBeUndefined();
+    // Switched on, it counts like the others.
+    flip("package:pkg-a");
+    expect(button("Turn on 3")).toBeDefined();
     // ONE filled button: the primary alone.
     expect(
       host.querySelectorAll("button[data-primary], button.bg-primary").length
@@ -392,7 +410,7 @@ describe("setup offers", () => {
     expect(first().querySelector("[data-asks-first]")).not.toBeNull();
   });
 
-  it("caps at three with Show all N, group-free, in-pod before catalog", () => {
+  it("caps at three with Show all N, in-pod before catalog", () => {
     h.reads[OFFERS] = read(
       level([offer({ id: ID1 }), offer({ id: ID2 })]),
       level([
@@ -453,6 +471,7 @@ describe("setup offers", () => {
     // Offer two: let it run by itself. The package stays on ask first.
     const two = host.querySelectorAll("[data-offer]")[1]!;
     act(() => two.querySelector<HTMLElement>("[data-asks-first]")!.click());
+    flip("package:pkg-a");
     await act(async () => button("Turn on 3")!.click());
     expect(h.applied).toEqual([
       {
@@ -490,8 +509,12 @@ describe("setup offers", () => {
     // No mode mark at all: an install is not stamped, so none is claimed.
     expect(row.querySelector("[data-asks-first]")).toBeNull();
     expect(row.querySelector("[data-runs-by-itself]")).toBeNull();
-    expect(text(row)).toContain("From the catalog");
     expect(text(row)).not.toContain("Package");
+    expect(host.querySelector("[data-offers-catalog] h3")!.textContent).toBe(
+      "From the catalog"
+    );
+    expect(button("Turn on")).toBeUndefined();
+    flip("automation:cat-auto");
     await act(async () => button("Turn on 1")!.click());
     expect(h.applied[0]!.input).toEqual({
       provider: "gmail",
@@ -538,6 +561,7 @@ describe("setup offers", () => {
       ],
     };
     open("gmail");
+    flip("package:pkg-a");
     await act(async () => button("Turn on 3")!.click());
     const marks = [...host.querySelectorAll("[data-offer-result]")];
     expect(marks.map((m) => m.getAttribute("data-offer-result"))).toEqual([
@@ -771,6 +795,7 @@ describe("what the offers say about themselves", () => {
       ],
     };
     open("gmail");
+    flip("package:p1");
     await act(async () => button("Turn on 1")!.click());
     expect(host.querySelector("[data-offer-result=applied]")).not.toBeNull();
     expect(host.querySelector("[data-offer-mode-not-set]")).toBeNull();
@@ -853,8 +878,13 @@ describe("results are doors, announced, and a partial failure is said", () => {
 
   it("when a row failed, a quiet line says how many, and the failed row stays drawn past the cap", async () => {
     h.reads[OFFERS] = read(
-      level([offer({ id: ID1 }), offer({ id: ID2 })]),
-      level([pkg("p1"), pkg("p2")])
+      level([
+        offer({ id: ID1 }),
+        offer({ id: ID2 }),
+        offer({ id: ID3 }),
+        offer({ id: ID4 }),
+      ]),
+      level([])
     );
     h.mutations[APPLY] = {
       results: [
@@ -870,6 +900,60 @@ describe("results are doors, announced, and a partial failure is said", () => {
     expect(host.querySelector("[data-offers-failed]")?.textContent).toBe(
       "1 didn’t switch on: retry it above."
     );
-    expect(host.querySelector("[data-offer='package:p2']")).not.toBeNull();
+    expect(
+      host.querySelector(`[data-offer='automation:${ID4}']`)
+    ).not.toBeNull();
+  });
+});
+
+describe("Not now (decision 6fa8eb11)", () => {
+  it("declines the drawn rows not answered yet, closes the section, and the primary is Done", async () => {
+    h.reads[OFFERS] = read(
+      level([offer({ id: ID1 }), offer({ id: ID2 })]),
+      level([pkg("p1"), pkg("p2")])
+    );
+    h.mutations[DECLINE] = { declined: 3 };
+    open("gmail");
+    expect(button("Turn on 2")).toBeDefined();
+    await act(async () => button("Not now")!.click());
+    // The three drawn rows; p2 sits behind Show all and was never seen.
+    expect(h.applied).toEqual([
+      {
+        path: DECLINE,
+        input: {
+          offers: [
+            { kind: "automation", id: ID1 },
+            { kind: "automation", id: ID2 },
+            { kind: "package", slug: "p1" },
+          ],
+        },
+      },
+    ]);
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(button("Turn on")).toBeUndefined();
+    act(() => button("Done")!.click());
+    expect(h.pushed).toEqual(["/sources/service/gmail"]);
+  });
+
+  it("a Not now that did not save says so with a retry, and the offers stay", async () => {
+    h.reads[OFFERS] = read(level([offer({ id: ID1 })]), level([]));
+    h.mutations[DECLINE] = new Error("down");
+    open("gmail");
+    await act(async () => button("Not now")!.click());
+    expect(host.textContent).toContain("“Not now” wasn’t saved.");
+    expect(host.querySelector("[data-offer]")).not.toBeNull();
+    expect(button("Turn on 1")).toBeDefined();
+    h.mutations[DECLINE] = { declined: 1 };
+    await act(async () => button("Try again")!.click());
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+  });
+
+  it("is not offered once every drawn row is answered", async () => {
+    h.reads[OFFERS] = read(level([offer({ id: ID1 })]), level([]));
+    h.mutations[APPLY] = { results: [{ status: "applied" }] };
+    open("gmail");
+    expect(button("Not now")).toBeDefined();
+    await act(async () => button("Turn on 1")!.click());
+    expect(button("Not now")).toBeUndefined();
   });
 });
