@@ -544,14 +544,20 @@
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
  *      the default, so it holds the bundle.
- *  67  a page edited by hand, as slides are: the read `pageLayout.get`
+ *  67  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
+ *      the bundle.
+ *  68  a page edited by hand, as slides are: the read `pageLayout.get`
  *      (`documentId`: its sections, columns and blocks, and the revision to
  *      save against, for who may edit it; Synap-only) and the person-gesture
  *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
  *      for the document the frame was opened on, answered `{ revision }`, or
  *      denied with `data.result: "conflict"` when the page changed since. A
  *      bundle's `defaults.page` names the cell a page opens in. A bundle that
- *      declares `save_page` needs 67: an older pod refuses the op and the
+ *      declares `save_page` needs 68: an older pod refuses the op and the
  *      default, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 67;
+export const CELL_BRIDGE_CONTRACT_VERSION = 68;

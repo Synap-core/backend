@@ -811,7 +811,7 @@ const GRANT_CHECKED_DEEPER: Readonly<
   },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
-    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal",
+    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal; an app's person token holding only the in-app right goes to proposals.rejectInApp, which asks proposal.approve_ordinary first, then on the proposal's own space (inAppRefusalVerdict)",
   },
   "POST /proposals/:id/revert": {
     chain: [{ name: "revert", file: "routers/proposals.ts" }],

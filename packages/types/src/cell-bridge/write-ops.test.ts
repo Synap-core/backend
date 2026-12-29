@@ -45,13 +45,13 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
-        // Frame contract 66: a deck edited by hand; 67: a page.
+        // Frame contract 66: a deck edited by hand; 68: a page.
         "save_slides",
         "save_page",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, from 66 a deck's save, from 67 a page's.
+    // a room's attachment, from 66 a deck's save, from 68 a page's.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
@@ -560,7 +560,7 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
     ).toMatchObject({ ok: false, error: expect.stringContaining("nested") });
   });
 
-  it("a page is saved under the same rules (save_page, frame contract 67)", () => {
+  it("a page is saved under the same rules (save_page, frame contract 68)", () => {
     const page = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
     const base = { documentId: ID, baseRevision: 3 };
     expect(

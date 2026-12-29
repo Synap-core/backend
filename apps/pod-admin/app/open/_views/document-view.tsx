@@ -218,7 +218,7 @@ export function DocumentView({
   const from = madeFrom.data?.madeFrom ?? null;
   const madePage = from !== null;
   // Slides and pages are edited by hand in the pack's own cell (frame
-  // contracts 66 and 67), by who may edit them. Anybody else, and a pod
+  // contracts 66 and 68), by who may edit them. Anybody else, and a pod
   // without that cell, reads the page, which the pod writes at every save.
   const editSubject = {
     kind: "document" as const,

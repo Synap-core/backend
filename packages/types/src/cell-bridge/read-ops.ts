@@ -467,7 +467,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // Answered to who may EDIT the document alone: it holds the notes its page
   // does not print. `revision` goes back in `save_slides`.
   "slides.get": ["documentId"],
-  // A page a person edits by hand (frame contract 67; `documents.pageLayout`):
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
+  // A page a person edits by hand (frame contract 68; `documents.pageLayout`):
   // `{ state: "ready", page, revision }`, or why it only reads. Answered to
   // who may EDIT the document alone. `revision` goes back in `save_page`.
   "pageLayout.get": ["documentId"],
@@ -606,7 +611,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "sessions.openAsks",
     // Frame contract 66: a deck's structure and its notes, for the editor.
     "slides.get",
-    // Frame contract 67: a page's structure, for the editor.
+    // Frame contract 68: a page's structure, for the editor.
     "pageLayout.get",
   ]);
 
@@ -963,6 +968,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "source.image": "unaffected",
   // One deck by its document's id.
   "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
   "pageLayout.get": "unaffected",
 };
 

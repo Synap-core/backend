@@ -915,6 +915,15 @@ export async function runFrameReadOp(
       });
       return read;
     }
+    // The picture of an HTML page (frame contract 67): the procedure's own
+    // floor, `documents.get`'s; a refused document answers as it does there.
+    case "documents.picture": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).picture({
+        documentId: required(op, "a documentId", str(p.documentId)),
+        theme: str(p.theme) === "light" ? "light" : "dark",
+      });
+    }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
     // The lean read, and the process its run follows (frame contract 43,
@@ -1853,7 +1862,7 @@ export async function runFrameReadOp(
         documentId: required(op, "a documentId", str(p.documentId)),
       });
     }
-    // A page edited by hand (frame contract 67): the same, for its layout.
+    // A page edited by hand (frame contract 68): the same, for its layout.
     case "pageLayout.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
       return documentsRouter.createCaller(ctx).pageLayout({
