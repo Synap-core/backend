@@ -2162,6 +2162,10 @@ async function evaluatePermission(
             .from(workspaces)
             .where(eq(workspaces.id, workspaceId))
             .limit(1);
+          // STATED LIMIT: this lookup is by seat role. A team role that says
+          // `proposal.approve` "never" (`roleMayApprove`) is not read here, so
+          // "someone else could approve" may count a seat whose role narrows
+          // it out; the review ladder still refuses that seat.
           // THE RULE's seats (`services/proposals/who-may-approve.ts`): a
           // cell version on the space-manage rung whatever the space's
           // policy, any other write on the policy rung. Only a SEATED

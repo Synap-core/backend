@@ -74,6 +74,7 @@ export const ROLE_ACTS = [
   "comment.create",
   "session.start",
   "ask.answer",
+  "proposal.approve",
 ] as const;
 export type RoleAct = (typeof ROLE_ACTS)[number];
 
@@ -89,6 +90,7 @@ export const ANSWERED_ROLE_ACTS = [
   "comment.create",
   "session.start",
   "ask.answer",
+  "proposal.approve",
 ] as const satisfies readonly RoleAct[];
 
 /**
@@ -109,6 +111,25 @@ export type InteractionRoleAct = (typeof INTERACTION_ROLE_ACTS)[number];
 export function isInteractionRoleAct(act: string): act is InteractionRoleAct {
   return (INTERACTION_ROLE_ACTS as readonly string[]).includes(act);
 }
+
+/**
+ * The acts with NO ASK: yes or no, never "asks first" (no ask flow exists for
+ * them). The interaction acts, and approving a request (`proposal.approve`:
+ * the space's approval policy decides which seats approve, this act only
+ * narrows it, so a role either may or may not).
+ */
+export const NO_ASK_ROLE_ACTS = [
+  ...INTERACTION_ROLE_ACTS,
+  "proposal.approve",
+] as const satisfies readonly RoleAct[];
+
+export function isNoAskRoleAct(act: string): boolean {
+  return (NO_ASK_ROLE_ACTS as readonly string[]).includes(act);
+}
+
+/** The act approving a request is, on a team role. The one name. */
+export const APPROVE_ACT = "proposal.approve" as const satisfies RoleAct;
+
 export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
 
 export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
@@ -195,7 +216,9 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
     case "editor":
       return act === "record.delete" ? "asks_first" : "goes_ahead";
     case "viewer":
-      return isInteractionRoleAct(act) ? "never" : "asks_first";
+      return isInteractionRoleAct(act) || act === APPROVE_ACT
+        ? "never"
+        : "asks_first";
   }
 }
 
@@ -205,8 +228,10 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
  * and editor base carry anything (the owner may let such a role delete without
  * asking). A viewer base carries at most "asks_first" for a record act, but may
  * go ahead for an interaction act: the Member row sits on Viewer and interacts.
+ * A viewer base never approves (`proposal.approve`: at most "never").
  */
 export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
+  if (base === "viewer" && act === APPROVE_ACT) return "never";
   if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
   return "goes_ahead";
 }

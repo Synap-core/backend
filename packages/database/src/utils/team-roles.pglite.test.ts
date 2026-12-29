@@ -189,6 +189,29 @@ describe("a role never answers looser than its base can carry", () => {
     ).resolves.toMatchObject({ acts: { "record.delete": "goes_ahead" } });
   });
 
+  it("approving is yes or no: asks_first is refused, never is stored, a viewer base cannot go ahead", async () => {
+    const refused = (p: Promise<unknown>) =>
+      expect(p).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await refused(
+      repo.setActs((await rowOf("editor")).id, {
+        "proposal.approve": "asks_first",
+      })
+    );
+    await refused(
+      repo.setActs((await rowOf("viewer")).id, {
+        "proposal.approve": "goes_ahead",
+      })
+    );
+    await expect(
+      repo.setActs((await rowOf("editor")).id, {
+        "proposal.approve": "never",
+      })
+    ).resolves.toMatchObject({ acts: { "proposal.approve": "never" } });
+    await repo.setActs((await rowOf("editor")).id, {
+      "record.delete": "asks_first",
+    });
+  });
+
   it("create and update refuse it by the base the permissions derive", async () => {
     const reader = {
       name: "Reader",

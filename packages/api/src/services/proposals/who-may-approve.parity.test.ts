@@ -225,6 +225,7 @@ describe("former path 3: the structure guideline approvers", () => {
                 return podAdmin;
               },
               workspaceRole: async () => role,
+              roleApproves: async () => undefined,
             }).then(
               () => true,
               (e: { code?: string }) => {
