@@ -1,8 +1,9 @@
 /**
  * The version chip on a document's page header: it says where the versions
  * stand (the release, no release yet, nothing saved) in the version line's
- * own marks, says the same in words, and is drawn only where the panel it
- * opens can open. Its reads are the panel's own, so one cache answers both.
+ * own marks and says the same in words, in any window (where it opens the
+ * history is `version-chip.dom.test.tsx`). Its reads are the panel's own, so
+ * one cache answers both.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -161,11 +162,10 @@ describe("the version chip", () => {
     expect(state.asked).toEqual([pendingChangesInput(DOC)]);
   });
 
-  it("drawn only where the beside slot exists (640 px or more, and a host)", () => {
+  it("is drawn whatever the window and the side panel switch", () => {
     state.wide = false;
-    expect(render()).toBe("");
-    state.wide = true;
+    expect(render()).toContain("data-version-chip");
     state.beside = false;
-    expect(render()).toBe("");
+    expect(render()).toContain("data-version-chip");
   });
 });

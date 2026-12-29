@@ -15,7 +15,8 @@
  * (`version-circles.tsx`), read through `documents.versions.list`
  * (`use-document-versions.ts`), so no release is dropped by a row cap. A
  * version opens on the document's page, read-only (`?at=`, the page's
- * address). The page's header opens this panel (`version-chip.tsx`).
+ * address). The page's header opens this panel (`version-chip.tsx`), beside
+ * the page or, where nothing opens beside, in a sheet over it.
  *
  * Each source fails ALONE: the others still draw, and the failed one says so
  * with its own Try again (`source failed`, never "nothing happened"). The
@@ -69,7 +70,14 @@ function useOnline(): boolean {
   );
 }
 
-export function TimePanel({ documentId }: { documentId: string }) {
+export function TimePanel({
+  documentId,
+  onLeave,
+}: {
+  documentId: string;
+  /** The page moved to a version: a panel lying over the page closes. */
+  onLeave?: () => void;
+}) {
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const waiting = trpc.proposals.list.useQuery(
     pendingChangesInput(documentId),
@@ -142,7 +150,10 @@ export function TimePanel({ documentId }: { documentId: string }) {
           // the space), never to every editor: it comes with the list read.
           canRelease={versions.canRelease}
           reading={address}
-          onOpen={go}
+          onOpen={(next) => {
+            go(next);
+            onLeave?.();
+          }}
           loadMore={versions.loadMore}
           loadingMore={versions.loadingMore}
         />

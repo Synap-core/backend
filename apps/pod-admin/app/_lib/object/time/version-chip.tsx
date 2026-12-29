@@ -15,19 +15,24 @@
  * the panel says that failure, with its retry.
  *
  * It opens the time panel beside the page (docked from 1024 px, over the
- * page from 640 px: `BesideFromAddress`). Nothing where nothing opens beside
- * (no host, a window under 640 px, the person switched it off): a page's
- * door never changes the page.
+ * page from 640 px: `BesideFromAddress`). Where nothing opens beside (a
+ * window under 640 px, the person switched it off, no host), the same panel
+ * opens in a sheet over the page, so the history is always one press away.
+ * Reading or comparing a version closes the sheet: it lies over that page.
  */
 
+import { useState } from "react";
 import { Button } from "@heroui/react";
 import { Flag, History } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { SM_UP, useMediaQuery } from "../../../../lib/use-media-query";
+import { DetailDrawer } from "../../../(admin)/components/detail-drawer";
 import { useBeside } from "../../beside/beside-host";
+import { CATALOGS as BESIDE_CATALOGS } from "../../beside/copy";
 import { pendingChangesInput } from "../proposed/proposed-changes-model";
 import { TIME_CATALOGS } from "./copy";
+import { TimePanel } from "./time-panel";
 import { useDocumentVersions } from "./use-document-versions";
 import {
   DraftGlyph,
@@ -43,14 +48,15 @@ const CHIP_DRAFTS = 3;
 export function VersionChip({ documentId }: { documentId: string }) {
   const door = useBeside();
   const t = useT(TIME_CATALOGS);
+  const panelT = useT(BESIDE_CATALOGS);
   const fits = useMediaQuery(SM_UP);
+  const [sheet, setSheet] = useState(false);
   // The object door's own read and the panel's own reads: one cache each.
   const waiting = trpc.proposals.list.useQuery(
     pendingChangesInput(documentId),
     { staleTime: 30_000 }
   );
   const versions = useDocumentVersions(documentId, null);
-  if (!door || !door.on || !fits) return null;
 
   const waits = (waiting.data?.items?.length ?? 0) > 0;
   const state = chipState(versions.model, versions.canRelease);
@@ -73,39 +79,51 @@ export function VersionChip({ documentId }: { documentId: string }) {
     .join(". ");
 
   return (
-    <Button
-      size="sm"
-      variant="light"
-      radius="full"
-      disableRipple
-      data-version-chip={state.kind}
-      data-version-waits={waits ? "" : undefined}
-      aria-label={name}
-      title={t("door.title")}
-      // The flag and the pulse reach past the button's edge.
-      className="min-w-0 gap-1.5 overflow-visible"
-      onPress={() => void door.open("time", documentId)}
-    >
-      {state.kind === "release" ? (
-        <ReleaseGlyph>{word}</ReleaseGlyph>
-      ) : (
-        <>
-          {state.kind === "unreleased" ? (
-            <Flag aria-hidden className="h-3.5 w-3.5 text-foreground/65" />
-          ) : (
-            <History aria-hidden className="h-3.5 w-3.5 text-foreground/65" />
-          )}
-          {word}
-        </>
-      )}
-      {drafts.length > 0 && (
-        <span data-version-chip-drafts="" className="inline-flex gap-0.5">
-          {drafts.slice(-CHIP_DRAFTS).map((d) => (
-            <DraftGlyph key={d.id} kind={d.actor.kind} />
-          ))}
-        </span>
-      )}
-      {waits && <WaitingGlyph />}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        variant="light"
+        radius="full"
+        disableRipple
+        data-version-chip={state.kind}
+        data-version-waits={waits ? "" : undefined}
+        aria-label={name}
+        title={t("door.title")}
+        // The flag and the pulse reach past the button's edge.
+        className="min-w-0 gap-1.5 overflow-visible"
+        onPress={() => {
+          if (!door?.open("time", documentId)) setSheet(true);
+        }}
+      >
+        {state.kind === "release" ? (
+          <ReleaseGlyph>{word}</ReleaseGlyph>
+        ) : (
+          <>
+            {state.kind === "unreleased" ? (
+              <Flag aria-hidden className="h-3.5 w-3.5 text-foreground/65" />
+            ) : (
+              <History aria-hidden className="h-3.5 w-3.5 text-foreground/65" />
+            )}
+            {word}
+          </>
+        )}
+        {drafts.length > 0 && (
+          <span data-version-chip-drafts="" className="inline-flex gap-0.5">
+            {drafts.slice(-CHIP_DRAFTS).map((d) => (
+              <DraftGlyph key={d.id} kind={d.actor.kind} />
+            ))}
+          </span>
+        )}
+        {waits && <WaitingGlyph />}
+      </Button>
+      <DetailDrawer
+        isOpen={sheet}
+        onClose={() => setSheet(false)}
+        title={panelT("panel.time")}
+        size={fits ? "sm" : "full"}
+      >
+        <TimePanel documentId={documentId} onLeave={() => setSheet(false)} />
+      </DetailDrawer>
+    </>
   );
 }
