@@ -253,9 +253,6 @@ async function readsWorkspace(
   ) {
     return false;
   }
-  // A space's room streams every record of it: a team role that reads less
-  // there (0595) is refused the room, never streamed what it cannot read.
-  if (!(await personReadsWholeStreamOf(p, workspaceId))) return false;
   const member = await db.query.workspaceMembers.findFirst({
     where: and(
       eq(workspaceMembers.workspaceId, workspaceId),
@@ -308,7 +305,11 @@ async function readsRoom(p: Principal, roomId: string): Promise<boolean> {
         (await personReadsWholeStreamOf(p, null))
       );
     case "workspace":
-      return readsWorkspace(p, id);
+      // A space's room streams every record of it: a team role that reads
+      // less there (0595) is refused the ROOM, never streamed what it cannot
+      // read. Reading the space itself (`canRead(p, {workspace})`) is not
+      // this: its rows narrow one by one.
+      return (await personReadsWholeStreamOf(p, id)) && readsWorkspace(p, id);
     case "channel":
     case "view": {
       const row = await readRow(p, prefix === "channel" ? channels : views, id);
