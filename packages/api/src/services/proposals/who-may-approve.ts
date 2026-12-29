@@ -63,11 +63,11 @@ export function approvalPolicyOf(
  *  - `guideline-audience`: a structure guideline; whom it applies to decides
  *    (founder D1). Checked ON TOP of the `policy` rung on approve (the review
  *    ladder runs first), never instead of it.
- *  - `pod-admin`: deleting a record for good, or an install that lands
+ *  - `pod-admin-only`: deleting a record for good, or an install that lands
  *    pod-wide; only a pod admin decides.
  */
 export type ApprovalRung =
-  "policy" | "space-manage" | "guideline-audience" | "pod-admin";
+  "policy" | "space-manage" | "guideline-audience" | "pod-admin-only";
 
 const POLICY_ROLES: Record<ProposalApprovalPolicy, readonly string[]> = {
   admins_only: ["owner", "admin"],
@@ -93,7 +93,7 @@ export function approverSeatRoles(args: {
       // Every policy: a workspace guideline biases every member, so a member
       // who writes there decides it (founder D1).
       return POLICY_ROLES.any_editor;
-    case "pod-admin":
+    case "pod-admin-only":
       return [];
   }
 }
@@ -112,13 +112,13 @@ function ownerAdmits(
       // subject is not enough.
       return !inSpace;
     case "space-manage":
-    case "pod-admin":
+    case "pod-admin-only":
       return false;
   }
 }
 
 /** Why the rule admitted the viewer; `null` when it did not. */
-export type ApprovalBasis = "seat" | "own" | "pod-admin" | null;
+export type ApprovalBasis = "seat" | "own" | "pod-admin-role" | null;
 
 /**
  * THE RULE: may this viewer approve this request?
@@ -146,6 +146,6 @@ export function mayApprove(args: {
     return "seat";
   }
   if (args.ownsIt && ownerAdmits(rung, policy, inSpace)) return "own";
-  if (args.viewerIsPodAdmin) return "pod-admin";
+  if (args.viewerIsPodAdmin) return "pod-admin-role";
   return null;
 }

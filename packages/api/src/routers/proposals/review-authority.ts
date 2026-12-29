@@ -399,7 +399,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   // admission below; the ladder only picks the rung and applies the floors.
   const inSpace = Boolean(proposal.workspaceId);
   const rule = (
-    rung: "policy" | "space-manage" | "pod-admin",
+    rung: "policy" | "space-manage" | "pod-admin-only",
     ownsIt: boolean,
     place: boolean = inSpace
   ) =>
@@ -473,7 +473,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   if (proposalInstallsPackage(proposal)) {
     const scope = installProposalScope(proposal);
     return scope.scope === "pod"
-      ? decidedBy(rule("pod-admin", false))
+      ? decidedBy(rule("pod-admin-only", false))
       : decidedBy(rule("space-manage", false, true));
   }
 
@@ -484,7 +484,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   // Both purposes (one `viewerCanReview` gates both buttons). It only ever
   // NARROWS.
   if (proposalPurgesRecord(proposal)) {
-    return decidedBy(rule("pod-admin", false));
+    return decidedBy(rule("pod-admin-only", false));
   }
 
   const proposalData = proposal.data as Record<string, unknown> | null;
@@ -551,7 +551,7 @@ export function computeCanReviewApprovalFromFacts(args: {
     ownsIt: isOwner,
     viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
-  if (basis === "pod-admin") {
+  if (basis === "pod-admin-role") {
     return { allowed: true, reason: "admin" };
   }
   const allowed = basis !== null;
