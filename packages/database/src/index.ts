@@ -972,6 +972,7 @@ export * from "./projectors/index.js";
 export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
+export * from "./utils/automation-playbook-pin.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";

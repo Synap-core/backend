@@ -127,6 +127,7 @@ import {
   withCronTimezone,
   syncPlaybookRunStarters,
   verifyPermission,
+  pinAutomationPlaybooks,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -3132,15 +3133,21 @@ export const automationsRouter = router({
       // unless its activation would apply without a person (`statusAtCreate`).
       // A person writing their own automation approves its definition (0466);
       // an agent's create, even one its rules let through, records none.
+      const writer = await personWritingId(ctx, agentUserId);
       const inserted = await insertAutomationAfterGovernance(
         database,
         input,
         owner,
         undefined,
         false,
-        await personWritingId(ctx, agentUserId)
+        writer
       );
       const automationId = inserted?.id ?? null;
+      // The person writing it stands behind the playbooks it starts, as they
+      // are now (`automation-playbook-pin.ts`).
+      if (automationId && writer) {
+        await pinAutomationPlaybooks(database, automationId);
+      }
 
       // B2a: an agent's create is born draft and could never run until a
       // person switched it on, with no card telling them so. File the
@@ -3685,6 +3692,12 @@ export const automationsRouter = router({
       // re-syncs it in its own door).
       if (triggerChanged) {
         await syncScheduleWaits(database, input.id);
+      }
+      // The owner saving the flow stands behind the playbooks it starts, as
+      // they are now: re-approves one another member edited or moved
+      // (`automation-playbook-pin.ts`).
+      if (ownerWrites && updates.flowDefinition !== undefined) {
+        await pinAutomationPlaybooks(database, input.id);
       }
 
       return {

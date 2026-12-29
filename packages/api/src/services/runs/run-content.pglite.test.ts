@@ -725,6 +725,23 @@ describe("why it stopped, for the rule's owner", () => {
           payload: { ...WEBHOOK, triggeredBy: OWNER, note: "Dupin" },
         })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A colleague may still start it as it stands: that start is theirs, so
+    // its error may quote what the owner cannot read.
+    const { runId: theirs } = await automationsRouter
+      .createCaller({
+        ...ctxOf(COLLEAGUE),
+        workspaceRole: "editor",
+      } as unknown as Context)
+      .trigger({ id: RULE });
+    const { rows: started } = await q(
+      `update automation_runs set status = 'failed', error_message = 'Dupin has no address'
+        where id = $1 returning trigger_payload ->> 'triggeredBy' as by, trigger_payload ->> 'type' as type`,
+      [theirs]
+    );
+    expect(started).toEqual([{ by: COLLEAGUE, type: "manual" }]);
+    const told = await getRun(OWNER, theirs!);
+    expect(told.run.errorMessage).toBe(MAY_QUOTE);
+    expect(JSON.stringify(told)).not.toContain("Dupin");
     for (const triggeredBy of [undefined, COLLEAGUE]) {
       const { runId } = await automationsRouter
         .createCaller(ctxOf(OWNER))

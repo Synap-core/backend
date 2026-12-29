@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { db, and, eq, drizzleSql, automations } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  drizzleSql,
+  automations,
+  PLAYBOOK_PINS_KEY,
+} from "@synap/database";
 import { stableStringify } from "../../utils/stable-stringify.js";
 
 /**
@@ -19,7 +26,17 @@ export const INSTALLED_BY_PACKAGE_KEY = "installedByPackage";
  */
 export const AS_INSTALLED_KEY = "asInstalled";
 
-const SERVER_OWNED_KEYS = [INSTALLED_BY_PACKAGE_KEY, AS_INSTALLED_KEY];
+/**
+ * `automations.metadata.playbookPins` — the version of each playbook the
+ * automation starts, as its owner last stood behind it
+ * (`automation-playbook-pin.ts`). Server-owned: a forged pin would let a run
+ * start an edited playbook as its owner.
+ */
+const SERVER_OWNED_KEYS = [
+  INSTALLED_BY_PACKAGE_KEY,
+  AS_INSTALLED_KEY,
+  PLAYBOOK_PINS_KEY,
+];
 
 /** A client/author metadata bag with every server-owned key dropped. Pure. */
 export function withoutServerOwnedAutomationMetadata<

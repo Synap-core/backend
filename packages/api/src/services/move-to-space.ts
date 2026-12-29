@@ -49,6 +49,7 @@ import {
   automations,
   bindWebhookSourceDeclaration,
   db,
+  followOwnersPlaybookMove,
   readWebhookSourceDeclaration,
   drizzleSql,
   eq,
@@ -798,6 +799,12 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         .where(eq(views.id, object.id));
     }
   });
+  // The owner moving a playbook takes their automations' pins on it along;
+  // anyone else's move leaves them, and those automations lapse to asking
+  // (`automation-playbook-pin.ts`).
+  if (input.objectType === "playbook") {
+    await followOwnersPlaybookMove(db, object.id, input.userId);
+  }
   return moveResult(plan.input, "moved", carried, plan.warnings);
 }
 

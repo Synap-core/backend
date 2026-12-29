@@ -14,6 +14,7 @@ import {
   subjectKeptPrivate,
   subjectReachInSpace,
   WORKER_HELD_OUTPUT_KEY,
+  playbookPinHolds,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import {
@@ -249,7 +250,7 @@ export async function executePlaybookRun(
   // a propose-mode proposal so `proposals.list({ automationId })` finds it.
   attribution?: { nodeId: string; stepRunId: string }
 ): Promise<Record<string, unknown>> {
-  const mode = readPlaybookRunMode(data.mode);
+  let mode = readPlaybookRunMode(data.mode);
 
   // A hand-off names who does the RUN. An appointment waits for the person and
   // a proposal starts nothing, so neither can carry one: fail the step by name
@@ -290,6 +291,32 @@ export async function executePlaybookRun(
         parentSessionId,
       };
     }
+  }
+
+  // The playbook runs as the automation's OWNER, and anyone who writes in its
+  // space may edit it. Started on its own only while the owner still stands
+  // behind it (the pinned version and space, or only their own edits since:
+  // `automation-playbook-pin.ts`); otherwise the step lapses to a proposal
+  // the owner approves, and starts nothing.
+  if (
+    mode !== "propose" &&
+    automationContext?.automationId &&
+    data.playbookId &&
+    isUuid(data.playbookId) &&
+    !(await playbookPinHolds(db, {
+      automationId: automationContext.automationId,
+      ownerId,
+      playbookId: data.playbookId,
+    }))
+  ) {
+    logger.info(
+      {
+        automationId: automationContext.automationId,
+        playbookId: data.playbookId,
+      },
+      "playbook_run: the playbook changed since its owner pinned it — proposing instead of running"
+    );
+    mode = "propose";
   }
 
   // The confused-deputy guard protects an UNGOVERNED launch: an agent-produced
