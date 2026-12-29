@@ -1190,7 +1190,10 @@ export function reviewRefusalMessage(
  * `proposal-decision-grant.tripwire`.
  */
 export function assertMayDecideProposal(
-  verb: "approve" | "reject",
+  // `approve_ordinary`: the narrower in-app right (`proposal.approve_ordinary`,
+  // services/proposals/ordinary-approval.ts); `proposal.approve` never covers
+  // it and it never covers `approve`: a gate verb is matched by name only.
+  verb: "approve" | "reject" | "approve_ordinary",
   act: string = verb,
   grant: KeyGrant | undefined = getRequestGrant(),
   target?: ProposalGrantTarget

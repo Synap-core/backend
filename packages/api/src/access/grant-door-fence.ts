@@ -2867,6 +2867,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
     "signals.classify": GATED, // writes nothing
     "playbooks.promote": GATED,
     "playbooks.update": GATED,
+    "entities.deleteEntities": GATED,
     "entities.deleteEntity": GATED,
     "documents.createDocument": GATED,
     "documents.patchDocument": GATED,

@@ -58,6 +58,7 @@ import { personalitiesRouter } from "./routers/personalities.js";
 import { knowhowRouter } from "./routers/knowhow.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
+import { handsOffWindowsRouter } from "./routers/hands-off-windows.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
 import { guidelinesRouter } from "./routers/guidelines.js";
 import { govConfigRouter } from "./routers/gov-config.js";
@@ -214,6 +215,8 @@ export const coreRouter = router({
   knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
+  // The person's hands-off window over deploy approvals (0595).
+  handsOffWindows: handsOffWindowsRouter,
   governanceCeilings: governanceCeilingsRouter,
   guidelines: guidelinesRouter,
   govConfig: govConfigRouter,

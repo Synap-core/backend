@@ -712,12 +712,45 @@ describe("why it stopped, for the rule's owner", () => {
   });
 
   it("a start by hand keeps who started it, whatever they typed", async () => {
-    for (const triggeredBy of [undefined, OWNER]) {
-      const { runId } = await automationsRouter
+    // Only the owner gives a hand-started run its input (`owner-rule.ts`):
+    // a colleague's typed start is refused before any run exists.
+    await expect(
+      automationsRouter
         .createCaller({
           ...ctxOf(COLLEAGUE),
           workspaceRole: "editor",
         } as unknown as Context)
+        .trigger({
+          id: RULE,
+          payload: { ...WEBHOOK, triggeredBy: OWNER, note: "Dupin" },
+        })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A colleague may still start it on a record they read: one of their
+    // own the owner cannot open, so its error may quote what the owner
+    // cannot read (the start's typed words are no longer theirs to give).
+    const theirRecord = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'company','Dupin','{}'::jsonb)`,
+      [theirRecord, COLLEAGUE]
+    );
+    const { runId: theirs } = await automationsRouter
+      .createCaller({
+        ...ctxOf(COLLEAGUE),
+        workspaceRole: "editor",
+      } as unknown as Context)
+      .trigger({ id: RULE, subjectEntityId: theirRecord });
+    const { rows: started } = await q(
+      `update automation_runs set status = 'failed', error_message = 'Dupin has no address'
+        where id = $1 returning trigger_payload ->> 'triggeredBy' as by, trigger_payload ->> 'type' as type`,
+      [theirs]
+    );
+    expect(started).toEqual([{ by: COLLEAGUE, type: "manual" }]);
+    const told = await getRun(OWNER, theirs!);
+    expect(told.run.errorMessage).toBe(MAY_QUOTE);
+    expect(JSON.stringify(told)).not.toContain("Dupin");
+    for (const triggeredBy of [undefined, COLLEAGUE]) {
+      const { runId } = await automationsRouter
+        .createCaller(ctxOf(OWNER))
         .trigger({
           id: RULE,
           payload: { ...WEBHOOK, triggeredBy, note: "Dupin" },
@@ -728,10 +761,10 @@ describe("why it stopped, for the rule's owner", () => {
         [runId]
       );
       // The rest is as typed: it does look like a webhook's delivery.
-      expect(rows).toEqual([{ by: COLLEAGUE, type: "webhook" }]);
+      expect(rows).toEqual([{ by: OWNER, type: "webhook" }]);
+      // Their own words, said back to them.
       const mine = await getRun(OWNER, runId!);
-      expect(mine.run.errorMessage).toBe(MAY_QUOTE);
-      expect(JSON.stringify(mine)).not.toContain("Dupin");
+      expect(mine.run.errorMessage).toBe("Dupin has no address");
     }
   });
 

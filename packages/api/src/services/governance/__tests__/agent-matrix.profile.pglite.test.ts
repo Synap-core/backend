@@ -90,7 +90,11 @@ const AGENTS = Array.from({ length: 52 }, (_, i) => ({
   // 16 on a computer: 8 seeded, 8 guests.
   host: i < 16 ? COMPUTERS[i % 4]!.id : null,
 }));
+// The fixture's posture rows, frozen with the answer hash: a door added since
+// would push the last one out and renumber every rule after it.
+const ADDED_SINCE = ["entity/delete_pack"];
 const ACTIONS = Object.keys(REVERSIBILITY_DOOR_CLASS)
+  .filter((door) => !ADDED_SINCE.includes(door))
   .sort()
   .map((door) => door.replace("/", "."))
   .slice(0, 66);

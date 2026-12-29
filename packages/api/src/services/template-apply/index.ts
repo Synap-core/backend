@@ -20,8 +20,10 @@
 import { tellGuides, type GuidesOff } from "../capabilities/guides-left-off.js";
 import {
   db,
+  HOME_OVERRIDE,
   layerOneUnconvergedLines,
   leaveOutDeletedTypes,
+  overriddenKeys,
   recordTemplateGiven,
   withoutAutomationsOn,
   type WorkspaceDefinitionInput,
@@ -800,13 +802,17 @@ async function applyOnce(
     if (body && (input.alwaysRunLayerTwo || declaresLayerTwo(body)))
       layer2 = await runLayerTwo(body, posture);
     // The Home comes after layer two, so a cell it opens on is there first.
-    if (layerOne) {
+    // A composed overlay's only when it overrides it (`template-home.ts`).
+    if (
+      layerOne ||
+      (overlay && overriddenKeys(definition.overrides).includes(HOME_OVERRIDE))
+    ) {
       try {
         await applyTemplateHome({
           workspaceId,
           userId,
           packageSlug: identity.packageSlug,
-          definition: layerOne.resyncedDefinition ?? definition,
+          definition: layerOne?.resyncedDefinition ?? definition,
           shipped: shippedCellKeys(identity.packageSlug, body),
         });
       } catch (err) {

@@ -11,6 +11,7 @@
  * pod's own internal engine.
  */
 import { z } from "zod";
+import { parsePaper } from "@synap-core/markdown-core/made-page";
 
 const fileId = z.string().uuid();
 
@@ -93,7 +94,17 @@ export const pdfInfoParams = z.object({ fileId }).strict();
  * handler; the text goes only to the pod's own engine.
  */
 export const pdfFromDocumentParams = z
-  .object({ documentId: z.string().uuid() })
+  .object({
+    documentId: z.string().uuid(),
+    /**
+     * How an HTML page goes on paper (`PAGE_PAPER`: size, margins, header),
+     * chosen where its PDF is made. Left out, the page prints as stored.
+     */
+    paper: z
+      .record(z.string(), z.string())
+      .refine((raw) => parsePaper(raw) !== null, "Unknown paper choice")
+      .optional(),
+  })
   .strict();
 
 /** Every PDF verb and its schema, in one table (the runner reads it). */

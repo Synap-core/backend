@@ -226,6 +226,18 @@ async function fireSlot(schedule: { handToAgentId?: string }) {
   if (!node) throw new Error("compiler emitted no playbook_run node");
   const automationId = randomUUID();
   const automationRunId = randomUUID();
+  // The slot's automation, the person's (its pin is read off the row).
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata)
+     values ($1, $2, $3, $4, 'cron', '{}'::jsonb, $5::jsonb, 'active', '{}'::jsonb)`,
+    [
+      automationId,
+      WS,
+      USER,
+      `slot-${automationId}`,
+      JSON.stringify({ nodes: [node], edges: [] }),
+    ]
+  );
   return executePlaybookRun(
     node.data as unknown as Parameters<typeof executePlaybookRun>[0],
     {
@@ -300,6 +312,12 @@ beforeAll(async () => {
     `insert into playbooks (id, workspace_id, created_by, name, goal_template, executor, status, metadata, params, input_strategy, channel_spec, expected_outputs, stages, criteria)
      values ($1, $2, $3, 'Weekly account review', 'Review the account', 'is-agent', 'active', '{}'::jsonb, '[]'::jsonb, '{"kind":"none"}'::jsonb, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`,
     [PLAYBOOK, WS, USER]
+  );
+  // Its kept version 1, the person's: the slot's automation starts it on its
+  // own (`automation-playbook-pin.ts`).
+  await q(
+    `insert into playbook_versions (playbook_id, version, definition, created_by) values ($1, 1, '{}'::jsonb, $2)`,
+    [PLAYBOOK, USER]
   );
   await q(
     `insert into entities (id, workspace_id, user_id, title, type) values ($1, $2, $3, 'Acme', 'company')`,

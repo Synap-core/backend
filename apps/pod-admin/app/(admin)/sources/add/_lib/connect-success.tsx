@@ -46,7 +46,12 @@ import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, type KeyUseLine } from "./key-use";
-import { capRows, flowHref, type FirstSyncView } from "./add-source-model";
+import {
+  capRows,
+  feedFailureOf,
+  flowHref,
+  type FirstSyncView,
+} from "./add-source-model";
 import { readableError } from "../../../../../lib/format";
 import {
   accountLineOf,
@@ -430,7 +435,10 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
     );
   }
   if (sync.state === "failed") {
-    const detail = readableError(sync.detail ?? undefined);
+    const failure = feedFailureOf(sync.detail);
+    const detail = failure
+      ? t(`synced.why.${failure}`)
+      : readableError(sync.detail ?? undefined);
     return (
       <ArrivalRow
         state="failed"
@@ -445,8 +453,9 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
           </Button>
         }
       >
-        {t("synced.failed")}
+        {t(sync.retrying ? "synced.failedForNow" : "synced.failed")}
         {detail ? ` ${detail}` : ""}
+        {sync.retrying ? ` ${t("synced.retries")}` : ""}
       </ArrivalRow>
     );
   }

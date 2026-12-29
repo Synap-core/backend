@@ -188,7 +188,7 @@ beforeEach(async () => {
   h.catalogFails = false;
   // Several statements: `exec` (a prepared `query` takes exactly one).
   await h.client!.exec(
-    `delete from automations; delete from playbooks; delete from skills; delete from tools; delete from capabilities; delete from links; delete from cp_catalog_cache;`
+    `delete from automations; delete from playbooks; delete from skills; delete from tools; delete from capabilities; delete from links; delete from cp_catalog_cache; delete from user_preferences;`
   );
   // A tool with two verbs, member of the `gh` capability container.
   await q(
@@ -923,5 +923,101 @@ describe("connectors.applySetupOffers, the stamp the doors write", () => {
     expect(await metaOf("playbooks", id)).toMatchObject({
       governance: { other: 1, forceProposeWrites: true },
     });
+  });
+});
+
+describe("connectors.declineSetupOffers (Not now, decision 6fa8eb11)", () => {
+  const as = (userId: string) =>
+    connectorsRouter.createCaller({
+      authenticated: true,
+      userId,
+    } as unknown as Context);
+  const catalogRow = (slug: string, name: string) =>
+    q(
+      `insert into cp_catalog_cache (source, kind, slug, name, definition)
+       values ('https://cp.test','automation',$1,$2,$3::jsonb)`,
+      [
+        slug,
+        name,
+        JSON.stringify({
+          dependencies: [
+            { kind: "capability", slug: "gh", relation: "require" },
+          ],
+        }),
+      ]
+    );
+  const uiOf = async (userId: string) =>
+    (
+      (await q(
+        `select ui_preferences from user_preferences where user_id = $1`,
+        [userId]
+      )) as { rows: Array<{ ui_preferences: Record<string, unknown> }> }
+    ).rows[0]?.ui_preferences;
+
+  it("a declined automation and a declined package are no longer offered; the rest are", async () => {
+    const declined = await automation("Declined digest", "draft", "gh_get");
+    const kept = await automation("Kept digest", "paused", "gh_merge");
+    await catalogRow("declined-pkg", "Declined package");
+    await catalogRow("kept-pkg", "Kept package");
+    const before = await offers({ toolId: TOOL });
+    expect(before.inPod.ok && before.inPod.offers).toHaveLength(2);
+    expect(before.catalog.ok && before.catalog.offers).toHaveLength(2);
+
+    await expect(
+      as(MEMBER).declineSetupOffers({
+        offers: [
+          { kind: "automation", id: declined },
+          { kind: "automation", slug: "declined-pkg" },
+        ],
+      })
+    ).resolves.toEqual({ declined: 2 });
+
+    const after = await offers({ toolId: TOOL });
+    expect(after.inPod.ok && after.inPod.offers.map((o) => o.id)).toEqual([
+      kept,
+    ]);
+    expect(after.catalog.ok && after.catalog.offers.map((o) => o.slug)).toEqual(
+      ["kept-pkg"]
+    );
+  });
+
+  it("stays declined when the same tool is read again by provider (a second account)", async () => {
+    const id = await automation("Declined digest", "draft", "gh_get");
+    await as(MEMBER).declineSetupOffers({
+      offers: [{ kind: "automation", id }],
+    });
+    const out = await offers({ provider: "github" });
+    expect(out.inPod.ok && out.inPod.offers).toEqual([]);
+  });
+
+  it("keeps the person's other preferences, and is the caller's own row only", async () => {
+    await q(
+      `insert into user_preferences (user_id, ui_preferences) values ($1, $2::jsonb)`,
+      [MEMBER, JSON.stringify({ review: { grouping: "kind" } })]
+    );
+    const id = await automation("Declined digest", "draft", "gh_get");
+    await as(MEMBER).declineSetupOffers({
+      offers: [{ kind: "automation", id }],
+    });
+    // Declined twice is one key, not two.
+    await as(MEMBER).declineSetupOffers({
+      offers: [{ kind: "automation", id }],
+    });
+    expect(await uiOf(MEMBER)).toEqual({
+      review: { grouping: "kind" },
+      declinedSetupOffers: [`automation:${id}`],
+    });
+    expect(await uiOf(OTHER)).toBeUndefined();
+  });
+
+  it("refuses an offer named by both an id and a slug, or by neither", async () => {
+    await expect(
+      as(MEMBER).declineSetupOffers({
+        offers: [{ kind: "automation", id: randomUUID(), slug: "x" }],
+      })
+    ).rejects.toThrow();
+    await expect(
+      as(MEMBER).declineSetupOffers({ offers: [{ kind: "automation" }] })
+    ).rejects.toThrow();
   });
 });

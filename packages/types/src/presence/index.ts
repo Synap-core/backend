@@ -98,6 +98,7 @@ export const SENSITIVE_APPROVALS: Readonly<Record<string, SensitiveReason>> = {
   "focus_session/dev.deploy_approval": "deploy",
   // Deletions.
   "entity/delete": "deletion",
+  "entity/delete_pack": "deletion",
   "document/delete": "deletion",
   "entity/purge": "deletion",
   "entity/merge": "deletion",
@@ -689,6 +690,9 @@ export const SENSITIVE_ACTIONS = {
   // Whether the person's orchestrator hands sessions to their agents in a
   // space without asking (one class rule per space).
   "governanceRules.setOrchestratorHandOff": "governance",
+  // A window in which the pod answers deploy approvals for the person.
+  "handsOffWindows.open": "governance",
+  "handsOffWindows.extend": "governance",
   "govConfig.set": "governance",
   // A host the pod's AIs may read JSON from (`http.get_json`'s allow-list).
   "govConfig.allowHost": "governance",
@@ -790,6 +794,14 @@ export const SENSITIVE_ACTION_TOKENS = {
   "governanceRules.setOrchestratorHandOff": {
     action: "update",
     objectKind: "rule",
+  },
+  "handsOffWindows.open": {
+    action: "open",
+    objectKind: "hands_off_window",
+  },
+  "handsOffWindows.extend": {
+    action: "update",
+    objectKind: "hands_off_window",
   },
   "govConfig.set": { action: "update", objectKind: "rule" },
   "govConfig.allowHost": { action: "add", objectKind: "website" },
