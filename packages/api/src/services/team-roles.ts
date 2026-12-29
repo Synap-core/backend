@@ -118,6 +118,9 @@ async function ownAt(
   };
 }
 
+/** `data.reasonCode` of the refusal of a role wider than the giver's own. */
+export const ROLE_WIDER_THAN_GIVER = "ROLE_WIDER_THAN_GIVER";
+
 /** The part of a role the width check reads. */
 export interface RoleWidth {
   permissions: readonly string[];
@@ -143,6 +146,9 @@ export async function assertNotWider(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `You cannot make or give a role wider than your own: ${why}`,
+      // The machine code a client matches on (tRPC carries it as
+      // `data.reasonCode`, as the step-up refusal's does), never the words.
+      cause: { reasonCode: ROLE_WIDER_THAN_GIVER },
     });
   };
   if (!own) refuse("you hold no role here.");

@@ -8,16 +8,10 @@
  * Under it, the AI that acts for them: it can do no more than they can.
  */
 
-import {
-  addToast,
-  Button,
-  Select,
-  SelectItem,
-  useDisclosure,
-} from "@heroui/react";
+import { addToast, Button, useDisclosure } from "@heroui/react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { agentHref } from "../../../../lib/console-nav";
+import { agentHref, navHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -164,8 +158,9 @@ function PodRoleLead({
 
 /**
  * The role picker of the POD seat: what the seat holds is read
- * (`grantRoles.seatTeamRole`). A failed read leaves the picker a GIVE: it
- * never claims "as their seat" for a pointer it could not read.
+ * (`grantRoles.seatTeamRole`). A failed read is said, with Retry, in place of
+ * the picker: it never claims "as their seat" for a pointer it could not
+ * read, and never turns into a bare "Give a role".
  */
 export function PodSeatPicker({ userId }: { userId: string }) {
   const tr = useT(ROLES_CATALOGS);
@@ -173,6 +168,14 @@ export function PodSeatPicker({ userId }: { userId: string }) {
     { userId, at: { kind: "pod" } },
     { staleTime: 30_000 }
   );
+  if (seat.isError)
+    return (
+      <ResourceRowError
+        compact
+        message={tr("pick.seatFailed")}
+        onRetry={() => void seat.refetch()}
+      />
+    );
   return (
     <TeamRolePicker
       userId={userId}
@@ -180,64 +183,85 @@ export function PodSeatPicker({ userId }: { userId: string }) {
       placeName={tr("pick.pod")}
       seatRole={seat.data?.seatRole ?? "member"}
       teamRoleId={seat.data?.teamRoleId ?? null}
+      // A pod seat the pod does not know is the honest "no read": a GIVE.
       known={Boolean(seat.data)}
       isDisabled={seat.isLoading}
     />
   );
 }
 
+/** Project seats drawn before "Show all N projects". */
+const PROJECTS_SHOWN = 5;
+
 /**
- * A role on a PROJECT seat: the person's project seats are read
- * (`grantRoles.projectSeats`); one is chosen, then the role picker of that
- * seat shows what it holds. No project seat, nothing is drawn; a failed read
- * is said where it is drawn.
+ * A person's PROJECT seats, as rows like the Spaces tab: the project (a
+ * door) and the role picker of that seat, which shows what it holds
+ * (`grantRoles.projectSeats`). No project seat, nothing is drawn; a failed
+ * read is said, with Retry.
  */
 export function ProjectSeatPicker({ userId }: { userId: string }) {
   const tr = useT(ROLES_CATALOGS);
+  const router = useRouter();
   const seats = trpc.grantRoles.projectSeats.useQuery(
     { userId },
     { staleTime: 30_000 }
   );
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   if (seats.isError)
     return (
       <ResourceRowError
-        message={tr("pick.listFailed")}
+        message={tr("pick.seatFailed")}
         onRetry={() => void seats.refetch()}
       />
     );
   const list = seats.data ?? [];
   if (list.length === 0) return null;
-  const seat = list.find((p) => p.projectId === projectId) ?? null;
+  const shown = all ? list : list.slice(0, PROJECTS_SHOWN);
   return (
-    <section className="flex flex-col gap-2 pt-2">
-      <Select
-        size="sm"
-        radius="md"
-        className="w-56"
-        aria-label={tr("pick.project.aria")}
-        placeholder={tr("pick.project.placeholder")}
-        selectedKeys={projectId ? [projectId] : []}
-        onSelectionChange={(keys) => {
-          const next = [...keys][0];
-          if (typeof next === "string") setProjectId(next);
-        }}
-      >
-        {list.map((p) => (
-          <SelectItem key={p.projectId}>
-            {p.projectName ?? p.projectId}
-          </SelectItem>
-        ))}
-      </Select>
-      {seat ? (
-        <TeamRolePicker
-          key={seat.projectId}
-          userId={userId}
-          at={{ kind: "project", projectId: seat.projectId }}
-          placeName={seat.projectName ?? ""}
-          seatRole={seat.seatRole}
-          teamRoleId={seat.teamRoleId}
-        />
+    <section className="flex flex-col gap-1 pt-2">
+      <h4 className="type-caption font-medium text-foreground">
+        {tr("pick.projects.title")}
+      </h4>
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {shown.map((p) => {
+          const name = p.projectName ?? tr("pick.project.hidden");
+          return (
+            <ResourceRow
+              key={p.projectId}
+              wrap
+              primary={name}
+              onSelect={
+                p.projectName
+                  ? () =>
+                      router.push(
+                        `${navHref("projects")}/${encodeURIComponent(p.projectId)}`
+                      )
+                  : undefined
+              }
+              actions={
+                <TeamRolePicker
+                  userId={userId}
+                  at={{ kind: "project", projectId: p.projectId }}
+                  placeName={name}
+                  seatRole={p.seatRole}
+                  teamRoleId={p.teamRoleId}
+                />
+              }
+            />
+          );
+        })}
+      </div>
+      {!all && list.length > PROJECTS_SHOWN ? (
+        <div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll(true)}
+          >
+            {tr("pick.projects.showAll", { n: list.length })}
+          </Button>
+        </div>
       ) : null}
     </section>
   );

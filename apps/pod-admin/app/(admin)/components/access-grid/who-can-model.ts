@@ -10,6 +10,7 @@
  * there (`withinSpace`).
  */
 
+import type { ReactNode } from "react";
 import {
   ACCESS_AREAS,
   MATRIX_HOLDER_ORDER,
@@ -206,6 +207,8 @@ export interface AccessGridRow {
   readonly cells: Readonly<Record<AccessAreaId, AccessMatrixCell>> | null;
   /** A role's row: what the role allows, drawn in its cells, and its door. */
   readonly role?: RoleLine | null;
+  /** A section's note, drawn whole in place of a name (a row of its own). */
+  readonly note?: ReactNode;
   /**
    * A holder that moved from its role: how, and the areas whose cell differs
    * from the role's (empty = the difference is where it applies).
@@ -470,6 +473,11 @@ export function roleRows(
 export interface RoleSection {
   readonly key: string;
   readonly label: string;
+  /**
+   * What the section says in place of, or after, its roles (a read that is
+   * loading or failed, an invitation): drawn under ITS head, never apart.
+   */
+  readonly note?: ReactNode;
   readonly roles: readonly (RoleLine & {
     readonly key: string;
     readonly name: string;
@@ -482,7 +490,7 @@ export function roleOnlyRows(
   folded: ReadonlySet<string>
 ): AccessGridRow[] {
   return sections.flatMap((s): AccessGridRow[] => {
-    if (s.roles.length === 0) return [];
+    if (s.roles.length === 0 && !s.note) return [];
     const open = !folded.has(s.key);
     const head: AccessGridRow = {
       key: s.key,
@@ -508,6 +516,21 @@ export function roleOnlyRows(
         cells: null,
         role,
       })),
+      ...(open && s.note
+        ? [
+            {
+              key: `${s.key}:note`,
+              isGroup: false,
+              level: 2 as const,
+              kind: null,
+              label: "",
+              count: 0,
+              holder: null,
+              cells: null,
+              note: s.note,
+            },
+          ]
+        : []),
     ];
   });
 }

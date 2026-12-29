@@ -11,7 +11,6 @@
  *   Kinds     kinds × See · Create · Change · Delete, each cell one permission
  *             of the grant grammar (`role-kinds.ts`); a cell a wider line holds
  *             is drawn on and locked, never a control that does nothing
- *   Hidden    "coming next" until the masking step lands: never a fake control
  *   Acts      what the role answers for deleting a record (`setActs`); the
  *             Owner row is never limited
  *   Holders   the seats that point to a custom role (`teamRoleHolders`), each
@@ -30,6 +29,7 @@ import {
   Input,
   Select,
   SelectItem,
+  Tooltip,
 } from "@heroui/react";
 import { ArrowLeft, Check, Lock, Minus } from "lucide-react";
 import Link from "next/link";
@@ -44,10 +44,13 @@ import {
 } from "@synap-core/types/grants";
 import {
   resolveAccessLevelLabel,
+  resolveObjectNoun,
   resolveActionLabel,
   resolveActionRunModeLabel,
 } from "@synap-core/types/vocabulary";
+import { consolePath } from "@synap-core/types/console";
 import { navHref, personHref } from "../../../../lib/console-nav";
+import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
@@ -119,14 +122,31 @@ export function TeamRolePage({
     () =>
       (profiles.data?.profiles ?? [])
         .filter((p) => p.profileKind !== "role")
-        .map((p) => ({ slug: p.slug, name: p.displayName || p.slug })),
-    [profiles.data]
+        .map((p) => ({
+          slug: p.slug,
+          name: p.displayName || resolveObjectNoun(p.slug, locale),
+        })),
+    [profiles.data, locale]
   );
 
+  const wide = useMediaQuery(MD_UP);
+  // Who holds a custom role (a default row's seats point to none).
+  const held = trpc.grantRoles.teamRoleHolders.useQuery(
+    { roleId: role.id },
+    { staleTime: 30_000, enabled: !system }
+  );
+  useEffect(() => {
+    if (held.error) redirectToLoginIfUnauthorized(held.error);
+  }, [held.error]);
+  const holdsAny = (held.data?.length ?? 0) > 0;
   const [name, setName] = useState(role.name);
   const [description, setDescription] = useState(role.description ?? "");
   useEffect(() => setName(role.name), [role.name]);
   useEffect(() => setDescription(role.description ?? ""), [role.description]);
+
+  // A rename to a name that exists keeps what was typed and says so.
+  const typed = name.trim();
+  const nameTaken = typed !== role.name && allNames.includes(typed);
 
   const failed = (
     e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
@@ -184,13 +204,16 @@ export function TeamRolePage({
 
   return (
     <PageShell>
-      <Link
-        href={navHref("permRoles")}
-        className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        {t("roles.title")}
-      </Link>
+      {/* No "← Back" on a desktop: the top bar names the place. */}
+      {wide ? null : (
+        <Link
+          href={navHref("permRoles")}
+          className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
+        >
+          <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
+          {t("roles.title")}
+        </Link>
+      )}
       {editable ? (
         <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -198,10 +221,13 @@ export function TeamRolePage({
               aria-label={t("role.name")}
               value={name}
               onValueChange={setName}
+              isInvalid={nameTaken}
+              errorMessage={
+                nameTaken ? tr("team.nameTaken", { name: typed }) : undefined
+              }
               onBlur={() => {
-                const next = name.trim();
-                if (next && next !== role.name && !allNames.includes(next))
-                  save({ name });
+                if (nameTaken) return;
+                if (typed && typed !== role.name) save({ name });
                 else setName(role.name);
               }}
               variant="underlined"
@@ -227,15 +253,21 @@ export function TeamRolePage({
               {tr("team.live")}
             </span>
           </div>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            color="danger"
-            onPress={() => setDeleting(true)}
-          >
-            {tr("team.delete")}
-          </Button>
+          <Tooltip content={tr("team.delete.held")} isDisabled={!holdsAny}>
+            {/* A span keeps the tooltip reachable while the button is off. */}
+            <span>
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                color="danger"
+                isDisabled={holdsAny}
+                onPress={() => setDeleting(true)}
+              >
+                {tr("team.delete")}
+              </Button>
+            </span>
+          </Tooltip>
         </header>
       ) : (
         <PageHeader
@@ -294,14 +326,6 @@ export function TeamRolePage({
       </section>
 
       <section
-        aria-label={tr("team.hidden.title")}
-        className="mb-8 flex flex-col gap-2"
-      >
-        <SectionTitle as="h2" title={tr("team.hidden.title")} />
-        <p className="type-meta text-foreground/65">{tr("team.hidden.soon")}</p>
-      </section>
-
-      <section
         aria-label={tr("team.acts.title")}
         className="mb-8 flex flex-col gap-3"
       >
@@ -331,7 +355,7 @@ export function TeamRolePage({
 
       {/* A seat on a default row points to no role, so it is not listed:
           the section is for a custom role only. */}
-      {system ? null : <RoleHolders roleId={role.id} />}
+      {system ? null : <RoleHolders held={held} />}
 
       <ConfirmModal
         isOpen={deleting}
@@ -347,20 +371,32 @@ export function TeamRolePage({
 }
 
 /** Who holds a custom role: the seats that point to it, each a door to the person. */
-function RoleHolders({ roleId }: { roleId: string }) {
+function RoleHolders({
+  held,
+}: {
+  held: ReturnType<typeof trpc.grantRoles.teamRoleHolders.useQuery>;
+}) {
   const tr = useT(ROLES_CATALOGS);
   const [all, setAll] = useState(false);
-  const held = trpc.grantRoles.teamRoleHolders.useQuery(
-    { roleId },
-    { staleTime: 30_000 }
-  );
-  useEffect(() => {
-    if (held.error) redirectToLoginIfUnauthorized(held.error);
-  }, [held.error]);
   const seats = held.data ?? [];
   const shown = all ? seats : seats.slice(0, HOLDERS_SHOWN);
-  const placeOf = (at: (typeof seats)[number]["at"]) =>
-    at.kind === "pod" ? tr("pick.pod") : (at.name ?? "");
+  const placeOf = (at: (typeof seats)[number]["at"]) => {
+    if (at.kind === "pod") return { name: tr("pick.pod"), href: null };
+    const name = at.name ?? tr("team.holders.hiddenPlace");
+    if (at.kind === "space")
+      return {
+        name,
+        href: at.name
+          ? consolePath({ page: "space", id: at.workspaceId })
+          : null,
+      };
+    return {
+      name,
+      href: at.name
+        ? `${navHref("projects")}/${encodeURIComponent(at.projectId)}`
+        : null,
+    };
+  };
   return (
     <section
       aria-label={tr("team.holders.title")}
@@ -375,33 +411,52 @@ function RoleHolders({ roleId }: { roleId: string }) {
           onRetry={() => void held.refetch()}
         />
       ) : seats.length === 0 ? (
+        // INVITE: a role is given from a person's page.
         <p className="type-meta text-foreground/65">
-          {tr("team.holders.none")}
+          {tr("team.holders.none")}{" "}
+          <Link
+            href={navHref("members")}
+            className="text-foreground underline underline-offset-2"
+          >
+            {tr("team.holders.give")}
+          </Link>
         </p>
       ) : (
         <ul className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
-          {shown.map((s) => (
-            <li
-              key={`${s.userId}:${s.at.kind}:${
-                s.at.kind === "space"
-                  ? s.at.workspaceId
-                  : s.at.kind === "project"
-                    ? s.at.projectId
-                    : ""
-              }`}
-              className="flex min-h-11 items-center justify-between gap-3 px-4 py-1.5"
-            >
-              <Link
-                href={personHref(s.userId)}
-                className="truncate type-caption text-foreground underline-offset-2 hover:underline"
+          {shown.map((s) => {
+            const place = placeOf(s.at);
+            return (
+              <li
+                key={`${s.userId}:${s.at.kind}:${
+                  s.at.kind === "space"
+                    ? s.at.workspaceId
+                    : s.at.kind === "project"
+                      ? s.at.projectId
+                      : ""
+                }`}
+                className="flex min-h-11 items-center justify-between gap-3 px-4 py-1.5"
               >
-                {s.userName ?? s.userId}
-              </Link>
-              <span className="truncate type-meta text-foreground/65">
-                {placeOf(s.at)}
-              </span>
-            </li>
-          ))}
+                <Link
+                  href={personHref(s.userId)}
+                  className="truncate type-caption text-foreground underline-offset-2 hover:underline"
+                >
+                  {s.userName ?? tr("team.holders.unnamed")}
+                </Link>
+                {place.href ? (
+                  <Link
+                    href={place.href}
+                    className="truncate type-meta text-foreground/65 underline-offset-2 hover:underline"
+                  >
+                    {place.name}
+                  </Link>
+                ) : (
+                  <span className="truncate type-meta text-foreground/65">
+                    {place.name}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {!all && seats.length > HOLDERS_SHOWN ? (
@@ -479,10 +534,8 @@ function KindsGrid({
             </span>
             {KIND_ACTIONS.map((a) => {
               const cell = kindCell(permissions, k.slug, a);
-              const label = tr("team.kinds.cell", {
-                action: heads[a],
-                kind: k.name,
-              });
+              const cellArgs = { action: heads[a], kind: k.name };
+              const label = tr("team.kinds.cell", cellArgs);
               return (
                 <span key={a} className="flex justify-center">
                   {editable && cell !== "locked" ? (
@@ -495,7 +548,15 @@ function KindsGrid({
                   ) : (
                     <span
                       role="img"
-                      aria-label={`${label}: ${cell === "off" ? "–" : "✓"}`}
+                      tabIndex={cell === "locked" ? 0 : undefined}
+                      aria-label={tr(
+                        cell === "off"
+                          ? "team.kinds.cell.off"
+                          : cell === "locked"
+                            ? "team.kinds.cell.locked"
+                            : "team.kinds.cell.on",
+                        cellArgs
+                      )}
                       title={
                         cell === "locked" ? tr("team.kinds.locked") : undefined
                       }

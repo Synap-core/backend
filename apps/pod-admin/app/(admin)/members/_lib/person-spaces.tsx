@@ -21,7 +21,12 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { personError } from "../../../_lib/person-error";
 import { ConfirmModal } from "../../components/confirm-modal";
-import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../components/resource-row";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { SectionCard } from "../../components/section-card";
 import { TeamRolePicker } from "../../../_lib/access/team-role-picker";
 import { AddPeopleModal } from "./add-people-modal";
@@ -194,7 +199,7 @@ export function PersonSpaces({
  * with the space's own pages). A failed read leaves the picker a GIVE: it
  * never claims "as their seat" for a pointer it could not read.
  */
-function SpaceSeatPicker({
+export function SpaceSeatPicker({
   userId,
   space,
   disabled,
@@ -203,11 +208,21 @@ function SpaceSeatPicker({
   space: PodMember["workspaces"][number];
   disabled: boolean;
 }) {
+  const tr = useT(ROLES_CATALOGS);
   const seats = trpc.workspaces.listMembers.useQuery(
     { workspaceId: space.id },
     { staleTime: 30_000 }
   );
   const seat = seats.data?.find((m) => m.userId === userId);
+  // A failed read is said, with Retry, in place of the picker: never a GIVE.
+  if (seats.isError)
+    return (
+      <ResourceRowError
+        compact
+        message={tr("pick.seatFailed")}
+        onRetry={() => void seats.refetch()}
+      />
+    );
   return (
     <TeamRolePicker
       userId={userId}

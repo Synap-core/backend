@@ -6,13 +6,17 @@
  * rows only (founder, 22 Dec 2026: one grid), the seven areas once as column
  * headers; on a phone, a list:
  *
- *   Built-in, for agents   the pod's presets (Standard first), fixed
+ *   Built-in, for agents   the pod's presets (Normal first), fixed
  *   Custom                 the roles made here (`grantRoles.list`), each
  *                          editable on its page; none yet: an INVITE to
- *                          duplicate Standard
- *   For people             Owner, Admin, Member: a person's pod role, with
- *                          who holds it, read-only, opening People
- *   In a space             Owner, Admin, Editor, Viewer: what each allows
+ *                          duplicate Normal
+ *   For people             the five default rows (Owner, Admin, Editor,
+ *                          Viewer, Member) then the pod's own roles for
+ *                          people, each a door to its page, where its
+ *                          permissions edit (Owner's is fixed)
+ *
+ * Each section says its own loading, failed and empty state under its head.
+ * Who holds a role is one mark, never a control: a row is the one door.
  *
  * One filter chip, For (All · Agents · People, `?for=`). The one primary,
  * New role, creates the role and lands on its page (no wizard). Who holds a
@@ -26,7 +30,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { areaLevelsOfPermissions } from "@synap-core/types/grants";
 import type { GrantRole } from "@synap-core/types/grants";
-import { personHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
@@ -138,7 +141,6 @@ function RolesInner() {
   });
   const holderMarks = new Map<string, ReactNode>();
   const sections: RoleSection[] = [];
-  const notes: ReactNode[] = [];
   if (forWho !== "people") {
     for (const role of [...builtInRoles(), ...custom])
       holderMarks.set(role.id, agentHolders(role));
@@ -147,18 +149,14 @@ function RolesInner() {
       label: t("roles.group.builtIn"),
       roles: builtInRoles().map(agentRow),
     });
-    sections.push({
-      key: "custom",
-      label: t("roles.group.custom"),
-      roles: stored.isSuccess ? custom.map(agentRow) : [],
-    });
+    const customNote: ReactNode[] = [];
     const standard = builtInRoles().find((r) => r.id === STANDARD_ROLE_ID);
     // Custom roles belong to the pod: everyone sees them, admins make them.
     // None yet: an INVITE for whoever may make one, else nothing (OMIT).
     if (stored.isLoading)
-      notes.push(<ResourceRowSkeleton key="custom" count={1} />);
+      customNote.push(<ResourceRowSkeleton key="custom" count={1} />);
     else if (stored.isError)
-      notes.push(
+      customNote.push(
         <ResourceRowError
           key="custom"
           message={t("home.rolesFailed")}
@@ -167,7 +165,7 @@ function RolesInner() {
       );
     else if (custom.length === 0 && canManage)
       // INVITE: the person can fill it themselves.
-      notes.push(
+      customNote.push(
         <div key="custom" className="flex flex-wrap items-center gap-3">
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="type-caption font-medium text-foreground">
@@ -190,6 +188,12 @@ function RolesInner() {
           ) : null}
         </div>
       );
+    sections.push({
+      key: "custom",
+      label: t("roles.group.custom"),
+      roles: stored.isSuccess ? custom.map(agentRow) : [],
+      note: customNote.length > 0 ? <>{customNote}</> : undefined,
+    });
   }
   if (forWho !== "agents") {
     // Who holds a default row, where the pod says so: a person's role over
@@ -203,20 +207,25 @@ function RolesInner() {
         holderMarks.set(
           `team:${r.id}`,
           held.holders.length === 0 ? (
-            <span className="text-foreground/45">
+            <span className="text-foreground/65">
               {tr("role.holders.none")}
             </span>
           ) : (
-            <HolderStack
-              max={3}
-              label={tr("role.holders.people", { n: held.holders.length })}
-              holders={held.holders.map((m) => ({
-                id: m.id,
-                name: m.name,
-                kind: "person" as const,
-                href: personHref(m.id),
-              }))}
-            />
+            // One mark, not a door per avatar: the row opens the role.
+            <>
+              <HolderStack
+                max={3}
+                label={tr("role.holders.people", { n: held.holders.length })}
+                holders={held.holders.map((m) => ({
+                  id: m.id,
+                  name: m.name,
+                  kind: "person" as const,
+                }))}
+              />
+              <span>
+                {tr("role.holders.people", { n: held.holders.length })}
+              </span>
+            </>
           )
         );
       return {
@@ -236,24 +245,20 @@ function RolesInner() {
       key: "people",
       label: t("roles.group.people"),
       roles: stored.isSuccess ? team.map(teamRow) : [],
-    });
-    notes.push(
-      stored.isLoading ? (
-        <ResourceRowSkeleton key="people" count={2} />
+      note: stored.isLoading ? (
+        <ResourceRowSkeleton count={2} />
       ) : stored.isError ? (
         <ResourceRowError
-          key="people"
           message={t("home.rolesFailed")}
           onRetry={() => void stored.refetch()}
         />
       ) : members.isError ? (
         <ResourceRowError
-          key="people"
           message={t("home.peopleFailed")}
           onRetry={() => void members.refetch()}
         />
-      ) : null
-    );
+      ) : undefined,
+    });
   }
   const rows = roleOnlyRows(sections, folded);
   const extra = (row: AccessGridRow) => holderMarks.get(row.key);
@@ -323,7 +328,6 @@ function RolesInner() {
       ) : (
         <RolesList sections={sections} holders={holderMarks} />
       )}
-      <div className="mt-3 flex flex-col gap-3">{notes}</div>
     </PageShell>
   );
 }
@@ -359,7 +363,7 @@ function RolesList({
   return (
     <div className="flex flex-col gap-4">
       {sections
-        .filter((s) => s.roles.length > 0)
+        .filter((s) => s.roles.length > 0 || s.note)
         .map((s) => (
           <section
             key={s.key}
@@ -384,6 +388,7 @@ function RolesList({
                 );
               })}
             </div>
+            {s.note ? <div className="px-1 pt-1">{s.note}</div> : null}
           </section>
         ))}
     </div>

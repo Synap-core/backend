@@ -30,6 +30,15 @@ import { pickerOptions, type PickerRole } from "./team-role-options";
 import { podRoleName, roleHref } from "./roles";
 import { ROLES_CATALOGS } from "./roles-copy";
 
+/** The pod's reason code for a role wider than the giver's own (`services/team-roles.ts`). */
+export const ROLE_WIDER_THAN_GIVER = "ROLE_WIDER_THAN_GIVER";
+
+/** A typed refusal's machine code: tRPC carries it as `data.reasonCode`. */
+function reasonCodeOf(e: unknown): unknown {
+  return (e as { data?: { reasonCode?: unknown } | null } | null)?.data
+    ?.reasonCode;
+}
+
 export type SeatPlace =
   | { kind: "pod" }
   | { kind: "space"; workspaceId: string }
@@ -104,11 +113,9 @@ export function TeamRolePicker({
     e: { message?: string; data?: { code?: string | null } | null }
   ) => {
     if (redirectToLoginIfUnauthorized(e)) return;
-    // The pod's refusal of a wider role: said with a door to the role.
-    if (
-      e.data?.code === "FORBIDDEN" &&
-      /wider than your own/i.test(e.message ?? "")
-    ) {
+    // The pod's refusal of a wider role, by its reason code (never its
+    // English sentence): said with a door to the role.
+    if (reasonCodeOf(e) === ROLE_WIDER_THAN_GIVER) {
       setRefused(roleId);
       return;
     }

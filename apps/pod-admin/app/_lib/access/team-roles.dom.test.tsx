@@ -22,8 +22,14 @@ const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   sent: [] as Array<{ path: string; input: unknown }>,
   /** A write that the pod refuses: path → the error it answers. */
-  refuse: new Map<string, { message: string; data: { code: string } }>(),
+  refuse: new Map<
+    string,
+    { message: string; data: { code: string; reasonCode?: string } }
+  >(),
   params: {} as Record<string, string>,
+  /** Reads that fail: path → isError, with no data. */
+  failing: new Set<string>(),
+  refetched: [] as string[],
 }));
 
 vi.mock("@heroui/react", async (importOriginal) => {
@@ -63,12 +69,12 @@ vi.mock("../../../lib/trpc", () => {
       get(_t, key: string) {
         if (key === "useQuery")
           return () => ({
-            data: h.answers.get(path),
+            data: h.failing.has(path) ? undefined : h.answers.get(path),
             isLoading: false,
-            isError: false,
-            isSuccess: h.answers.has(path),
-            error: null,
-            refetch: () => undefined,
+            isError: h.failing.has(path),
+            isSuccess: h.answers.has(path) && !h.failing.has(path),
+            error: h.failing.has(path) ? { message: "failed" } : null,
+            refetch: () => void h.refetched.push(path),
           });
         if (key === "useMutation")
           return (opts?: {
@@ -108,6 +114,7 @@ import {
   PodSeatPicker,
   ProjectSeatPicker,
 } from "../../(admin)/members/_lib/person-may-do";
+import { SpaceSeatPicker } from "../../(admin)/members/_lib/person-spaces";
 import { TeamRolePicker } from "./team-role-picker";
 
 (
@@ -207,6 +214,8 @@ afterEach(() => {
   h.sent.length = 0;
   h.refuse.clear();
   h.params = {};
+  h.failing.clear();
+  h.refetched.length = 0;
 });
 
 const button = (label: string) =>
@@ -289,7 +298,7 @@ describe("the people's role picker", () => {
     const options = [...document.querySelectorAll("select option")].map(
       (o) => o.textContent
     );
-    expect(options).toContain("As their seat · Editor");
+    expect(options).toContain("Editor (default)");
     expect(options).toContain("Field worker");
     // Owner is never offered; the key role is not a role for people.
     expect(options).not.toContain("Owner");
@@ -324,9 +333,10 @@ describe("the people's role picker", () => {
   it("says why a role wider than the giver's own is refused, with a door to it", () => {
     answerRoles();
     h.refuse.set("grantRoles.give", {
-      message:
-        "You cannot make or give a role wider than your own: your role does not allow entity.*.delete.",
-      data: { code: "FORBIDDEN" },
+      // Reworded on purpose: the picker reads the pod's reason code, never
+      // its English sentence.
+      message: "Not allowed.",
+      data: { code: "FORBIDDEN", reasonCode: "ROLE_WIDER_THAN_GIVER" },
     });
     mount(picker());
     choose(ID.field);
@@ -339,6 +349,60 @@ describe("the people's role picker", () => {
 });
 
 const PROJECT = "d0000000-0000-4000-8000-000000000001";
+
+describe("a refusal without the pod's reason code", () => {
+  it("is not read from the English words: no wider-role alert", () => {
+    answerRoles();
+    h.refuse.set("grantRoles.give", {
+      message: "You cannot make or give a role wider than your own: x.",
+      data: { code: "FORBIDDEN" },
+    });
+    mount(
+      <TeamRolePicker
+        userId={USER}
+        at={{ kind: "space", workspaceId: SPACE }}
+        placeName="Brand"
+        seatRole="editor"
+        teamRoleId={null}
+      />
+    );
+    choose(ID.field);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("a role's page: renaming", () => {
+  const typeName = (value: string) => {
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Role name"]'
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      input.focus();
+      input.blur();
+    });
+    return input;
+  };
+
+  it("keeps a name that exists as typed, says so, and does not save", () => {
+    answerRoles();
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", { profiles: [] });
+    mount(<RolePage />);
+    const input = typeName("Sales helper");
+    expect(input.value).toBe("Sales helper");
+    expect(document.body.textContent).toContain(
+      "A role named Sales helper already exists."
+    );
+    expect(h.sent).toEqual([]);
+  });
+});
 
 describe("a role's page: who holds it", () => {
   it("lists the seats that point to a custom role, each a door to the person", () => {
@@ -400,7 +464,7 @@ describe("a default row's permissions", () => {
     h.answers.set("profiles.list", kinds);
     mount(<RolePage />);
     // Editor's own grant is `entity.*.read`: Create is a cell it can switch on.
-    await act(async () => box("Create Task")!.click());
+    await act(async () => box("Task: Create")!.click());
     expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
     expect(h.sent[0]!.input).toMatchObject({
       id: ID.editor,
@@ -433,7 +497,7 @@ describe("a person's seats", () => {
     expect(document.querySelector("select")!.value).toBe(ID.field);
   });
 
-  it("gives a role on a project seat, after choosing the project", () => {
+  it("shows each project seat as a row and gives a role on it", () => {
     answerRoles();
     h.answers.set("grantRoles.projectSeats", [
       {
@@ -445,10 +509,9 @@ describe("a person's seats", () => {
       },
     ]);
     mount(<ProjectSeatPicker userId={USER} />);
-    // One choice at rest: the project. The role picker follows the choice.
+    // The project is a row, its role picker at rest: no step to choose first.
+    expect(document.body.textContent).toContain("Launch");
     expect(document.querySelectorAll("select").length).toBe(1);
-    choose(PROJECT, "Project");
-    expect(document.querySelectorAll("select").length).toBe(2);
     choose(ID.field, "Role in Launch");
     expect(h.sent).toEqual([
       {
@@ -460,6 +523,40 @@ describe("a person's seats", () => {
         },
       },
     ]);
+  });
+
+  it("says a failed read of the POD seat, with Retry, in place of the picker", () => {
+    answerRoles();
+    h.failing.add("grantRoles.seatTeamRole");
+    mount(<PodSeatPicker userId={USER} />);
+    expect(document.querySelector("select")).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn’t read what this seat holds."
+    );
+    act(() => button("Retry")!.click());
+    expect(h.refetched).toContain("grantRoles.seatTeamRole");
+  });
+
+  it("says a failed read of a SPACE seat, with Retry, in place of the picker", () => {
+    answerRoles();
+    h.failing.add("workspaces.listMembers");
+    mount(
+      <SpaceSeatPicker
+        userId={USER}
+        space={
+          { id: SPACE, name: "Brand", role: "editor" } as Parameters<
+            typeof SpaceSeatPicker
+          >[0]["space"]
+        }
+        disabled={false}
+      />
+    );
+    expect(document.querySelector("select")).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn’t read what this seat holds."
+    );
+    act(() => button("Retry")!.click());
+    expect(h.refetched).toContain("workspaces.listMembers");
   });
 
   it("draws nothing for a person with no project seat", () => {

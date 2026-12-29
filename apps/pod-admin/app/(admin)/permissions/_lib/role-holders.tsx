@@ -37,7 +37,7 @@ export function RoleHoldersMark({
   const holders = entry?.holders ?? [];
   if (holders.length === 0)
     return (
-      <span className="whitespace-nowrap text-foreground/45">
+      <span className="whitespace-nowrap text-foreground/65">
         {tr("role.holders.none")}
       </span>
     );

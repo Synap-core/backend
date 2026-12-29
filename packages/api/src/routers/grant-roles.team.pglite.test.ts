@@ -243,6 +243,8 @@ describe("team roles — giving one", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringContaining("entity.client.read"),
+      // The machine code the pod-admin picker matches on (never the words).
+      cause: { reasonCode: "ROLE_WIDER_THAN_GIVER" },
     });
     // The space's owner is never limited.
     await expect(

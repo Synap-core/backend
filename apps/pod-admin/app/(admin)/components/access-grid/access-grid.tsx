@@ -156,6 +156,15 @@ function DiffersWord({ word }: { word: string }) {
 /** A group's row, or a role's: its name (a door), its count, who holds it. */
 function HeadLabel({ row, extra }: { row: AccessGridRow; extra?: ReactNode }) {
   const role = row.role;
+  if (row.note)
+    return (
+      <span
+        className="flex min-w-0 flex-col py-1"
+        style={{ paddingLeft: (row.level - 1) * 16 }}
+      >
+        {row.note}
+      </span>
+    );
   return (
     <span
       className="flex min-w-0 items-center gap-1.5"
