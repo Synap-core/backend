@@ -522,6 +522,21 @@ export interface RequestLine {
 	readonly subject: string;
 	readonly kind: string | null;
 }
+declare const MEMBER_ROLES: readonly [
+	"owner",
+	"admin",
+	"editor",
+	"viewer"
+];
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+declare const TEAM_ROLE_SYSTEM_KEYS: readonly [
+	"owner",
+	"admin",
+	"editor",
+	"viewer",
+	"member"
+];
+export type TeamRoleSystemKey = (typeof TEAM_ROLE_SYSTEM_KEYS)[number];
 declare const ROLE_ANSWERS: readonly [
 	"never",
 	"asks_first",
@@ -20087,6 +20102,52 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	resumeDue: boolean;
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
 	reviewDue: boolean;
+}
+/** A team role as the answer reads it. */
+export interface TeamRoleView {
+	/** The row; null only for a system row a pod does not have (pre-0597). */
+	id: string | null;
+	name: string;
+	base: MemberRole;
+	acts: TeamRoleActs;
+	systemKey: TeamRoleSystemKey | null;
+	permissions: string[];
+}
+/** Where a seat is: the pod, a space or a project, with its name. */
+export type SeatPlace = {
+	kind: "pod";
+} | {
+	kind: "space";
+	name: string | null;
+	workspaceId: string;
+} | {
+	kind: "project";
+	name: string | null;
+	projectId: string;
+};
+/** A seat that points to a team role. */
+export interface TeamRoleHolder {
+	roleId: string;
+	userId: string;
+	userName: string | null;
+	at: SeatPlace;
+	/** The seat's role column (the role's base, in the words of the place). */
+	seatRole: string;
+}
+/** What ONE seat holds: its role column, its pointer, and the role it holds. */
+export interface SeatTeamRole {
+	seatRole: string;
+	/** The live pointer, or null (the seat holds its role's default row). */
+	teamRoleId: string | null;
+	role: TeamRoleView;
+}
+/** A person's seat on a project. */
+export interface ProjectSeat {
+	projectId: string;
+	projectName: string | null;
+	workspaceId: string | null;
+	seatRole: string;
+	teamRoleId: string | null;
 }
 /**
  * What a merge wrote onto a PRE-EXISTING entity, with the values it replaced.
@@ -65205,6 +65266,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			}[];
 		}>;
+		projectSeats: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				userId: string;
+			};
+			meta: object;
+			output: ProjectSeat[];
+		}>;
 		reapply: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id: string;
@@ -65247,6 +65315,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: RoleReapplyResult;
+		}>;
+		seatTeamRole: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at: {
+					kind: "pod";
+				} | {
+					kind: "project";
+					projectId: string;
+				};
+				userId: string;
+			};
+			meta: object;
+			output: SeatTeamRole | null;
 		}>;
 		setActs: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -65291,6 +65372,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			};
+		}>;
+		teamRoleHolders: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				roleId?: string | undefined;
+			} | undefined;
+			meta: object;
+			output: TeamRoleHolder[];
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -77579,6 +77667,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		approveInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				comment?: string | undefined;
+				expectedRevision: number;
+				proposalId: string;
+			};
+			meta: object;
+			output: ProposalExecutorResult;
+		}>;
 		approveSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				comment?: string | undefined;
@@ -77819,6 +77916,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				createdBy: string | null;
 				data: unknown;
+				decidableHere?: true | undefined;
 				dedupHash: string | null;
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;
