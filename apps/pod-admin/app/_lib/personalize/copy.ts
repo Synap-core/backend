@@ -96,6 +96,7 @@ export const en = {
   "failed.line": "The page couldn’t be made. Nothing was changed.",
   "failed.refused": "You can’t make a page in this document’s space.",
   "failed.back": "Back to settings",
+  notSaved: "The last try didn’t go through, so nothing was saved.",
   "edited.title": "This page was changed by hand",
   "edited.line":
     "It was changed since it was made. Making it again replaces those changes; the earlier version stays in its history.",
@@ -234,6 +235,7 @@ export const fr: Catalog<typeof en> = {
   "failed.refused":
     "Vous ne pouvez pas créer de page dans l’espace de ce document.",
   "failed.back": "Retour aux réglages",
+  notSaved: "La dernière tentative n’a pas abouti : rien n’a été enregistré.",
   "edited.title": "Cette page a été modifiée à la main",
   "edited.line":
     "Elle a été modifiée depuis sa création. La créer à nouveau remplace ces modifications ; la version précédente reste dans son historique.",

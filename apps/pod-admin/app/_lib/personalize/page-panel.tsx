@@ -24,6 +24,7 @@ import type { PageRecipe } from "../object/content/made-page";
 import type { ShareState } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
+import { NotSavedNote } from "./not-saved-note";
 import { PdfFile, Preview } from "./page-preview";
 import {
   currentRecipe,
@@ -338,6 +339,7 @@ function Personalize(props: PagePanelProps) {
         )
       }
     >
+      {state.notSaved && <NotSavedNote />}
       <TypeTabs type={state.type} onMove={onMove} />
       <TemplateGallery recipe={recipe} onMove={onMove} />
       <SettingsFields recipe={recipe} onMove={onMove} />

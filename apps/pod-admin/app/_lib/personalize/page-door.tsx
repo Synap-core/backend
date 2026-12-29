@@ -99,8 +99,16 @@ function useFullPage(state: PanelState) {
       makeHref(window.location.href, latest.current)
     );
   }, []);
+  // Going back takes a moment, and the page is still there: a second Esc then
+  // would go back once more, out of the document.
+  const leaving = useRef(false);
+  useEffect(() => {
+    leaving.current = false;
+  }, [isOpen]);
   const close = useCallback(() => {
+    if (leaving.current) return;
     if (ownEntry()) {
+      leaving.current = true;
       window.history.back();
     } else {
       window.history.replaceState(

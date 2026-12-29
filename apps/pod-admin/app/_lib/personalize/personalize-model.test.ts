@@ -156,6 +156,21 @@ describe("while the full page is open over what the panel says", () => {
     expect(run([{ do: "edited" }], asked).step).toBe("edited");
     expect(run([wide, { do: "edited" }], asked).step).toBe("personalize");
   });
+
+  it("nothing saved, and never read: kept to be said, until the next try", () => {
+    const making = run([{ do: "make", then: "made" }]);
+    const said = (moves: PanelMove[]) => run(moves, making).notSaved;
+    // The answer came after the settings moved, or before.
+    expect(said([wide, { do: "edited" }])).toBe(true);
+    expect(said([{ do: "edited" }, wide])).toBe(true);
+    expect(said([wide, { do: "failed" }, { do: "undo" }])).toBe(true);
+    // Read in the panel, where Back to settings leads on.
+    expect(said([{ do: "failed" }, { do: "personalize" }, wide])).toBe(false);
+    expect(said([wide, { do: "edited" }, { do: "make", then: "made" }])).toBe(
+      false
+    );
+    expect(said([wide, { do: "madeIt", pageId: "p1", recipe }])).toBe(false);
+  });
 });
 
 describe("the page on screen", () => {

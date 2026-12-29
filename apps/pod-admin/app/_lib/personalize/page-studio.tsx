@@ -21,9 +21,11 @@ import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
+import { NotSavedNote } from "./not-saved-note";
 import { DocumentFacts, PdfFile, Preview } from "./page-preview";
 import {
   currentRecipe,
+  triedInVain,
   type PanelMove,
   type PanelState,
 } from "./personalize-model";
@@ -182,6 +184,7 @@ function Studio({
               onDone={() => setNaming(false)}
             />
           )}
+          {(state.notSaved || triedInVain(state)) && <NotSavedNote />}
           <TemplateGallery recipe={recipe} onMove={onMove} />
           <SettingsFields recipe={recipe} onMove={onMove} />
           {recipe.type === "pdf" && <PdfFile documentId={documentId} />}

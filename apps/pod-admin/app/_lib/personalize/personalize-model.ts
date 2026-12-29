@@ -44,6 +44,8 @@ export interface PanelState {
   then: "made" | "share";
   /** What the pod was last asked to make: its answer is about this alone. */
   asked: PageRecipe | null;
+  /** The last try saved nothing, and the settings moved before it was read. */
+  notSaved: boolean;
   sharing: Sharing;
   /** The recipes before each change, the last one nearest; and those undone. */
   past: readonly PageRecipe[];
@@ -75,6 +77,7 @@ export const PANEL_START: PanelState = {
   made: null,
   then: "made",
   asked: null,
+  notSaved: false,
   sharing: "page",
   past: [],
   future: [],
@@ -96,12 +99,14 @@ export function currentRecipe(state: PanelState): PageRecipe {
 /**
  * Another recipe on screen. "Saved", "It wasn't made" and "changed by hand"
  * were said of the one before, so they are over; what is being made, or
- * shared, goes on.
+ * shared, goes on. Only the full page moves settings over the last two, and it
+ * does not show them: that nothing was saved is kept, to be said (`notSaved`).
  */
 function withRecipe(state: PanelState, recipe: PageRecipe): PanelState {
   return {
     ...state,
     step: ["making", "share"].includes(state.step) ? state.step : "personalize",
+    notSaved: state.notSaved || triedInVain(state),
     type: recipe.type,
     recipes: { ...state.recipes, [recipe.type]: recipe },
   };
@@ -117,6 +122,11 @@ function changed(state: PanelState, recipe: PageRecipe): PanelState {
     past: [...state.past, was].slice(-UNDO_MAX),
     future: [],
   };
+}
+
+/** The last try saved nothing: it failed, or its page was changed by hand. */
+export function triedInVain(state: PanelState): boolean {
+  return state.step === "failed" || state.step === "edited";
 }
 
 export function panelMove(state: PanelState, move: PanelMove): PanelState {
@@ -152,7 +162,13 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
       };
     }
     case "make":
-      return { ...state, step: "making", then: move.then, asked: recipe };
+      return {
+        ...state,
+        step: "making",
+        then: move.then,
+        asked: recipe,
+        notSaved: false,
+      };
     case "madeIt":
       return {
         ...state,
@@ -168,13 +184,9 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
       return { ...state, step: "failed" };
     case "edited":
       // The yes this asks for replaces ONE page: never asked over another recipe.
-      return {
-        ...state,
-        step:
-          state.asked && recipeKey(state.asked) === recipeKey(recipe)
-            ? "edited"
-            : "personalize",
-      };
+      return state.asked && recipeKey(state.asked) === recipeKey(recipe)
+        ? { ...state, step: "edited" }
+        : { ...state, step: "personalize", notSaved: true };
     case "personalize":
       // From the full page, opened again while a page is being made: it still is.
       return state.step === "making"

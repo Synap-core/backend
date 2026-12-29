@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   /** What makePage does: answer, refuse with a code, or not answer yet. */
   make: "ok" as
     "ok" | "FORBIDDEN" | "CONFLICT" | "INTERNAL_SERVER_ERROR" | "waits",
+  /** While it `waits`: the pod's answer, when the test gives it. */
+  answer: (() => {}) as (make: "ok" | "CONFLICT" | "FORBIDDEN") => void,
   /** `documents.madePages`: the pages the pod holds. */
   pages: { isError: false, list: [] as unknown[] },
   engine: "ok",
@@ -231,20 +233,23 @@ vi.mock("../../../lib/trpc", async () => {
                 }
               ) => {
                 h.sent.push(input);
-                if (h.make === "waits") return;
-                // As the pod: said once, the changes are replaced.
-                const refuses =
-                  h.make === "CONFLICT" ? !input.replaceEdits : h.make !== "ok";
-                if (refuses) {
-                  const refusal = { data: { code: h.make } };
-                  setError(refusal);
-                  o?.onError?.(refusal);
-                  return;
-                }
-                setError(null);
-                const made: Made = { pageId: PAGE, outcome: "created" };
-                opts?.onSuccess?.(made);
-                o?.onSuccess?.(made);
+                const answer = (make: string) => {
+                  // As the pod: said once, the changes are replaced.
+                  const refuses =
+                    make === "CONFLICT" ? !input.replaceEdits : make !== "ok";
+                  if (refuses) {
+                    const refusal = { data: { code: make } };
+                    setError(refusal);
+                    o?.onError?.(refusal);
+                    return;
+                  }
+                  setError(null);
+                  const made: Made = { pageId: PAGE, outcome: "created" };
+                  opts?.onSuccess?.(made);
+                  o?.onSuccess?.(made);
+                };
+                if (h.make === "waits") h.answer = answer;
+                else answer(h.make);
               },
             };
           },
@@ -1389,6 +1394,50 @@ describe("the full page", () => {
       ["update", false],
     ]);
     expect(named("Replace the changes")).toBeTruthy();
+  });
+
+  it("a save refused while the settings move: both places say nothing was saved", async () => {
+    const line = () => panel().textContent!.includes("nothing was saved");
+    h.make = "waits";
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    await forward();
+    await type(select("Width"), "wide");
+    expect(line()).toBe(false);
+    await act(async () => h.answer("CONFLICT"));
+    expect(line()).toBe(true);
+    // One line, no control.
+    expect(wide()).toHaveLength(14);
+    await settled(() => window.history.back());
+    expect(line()).toBe(true);
+    expect(controls()).toHaveLength(15);
+    // The next try is a new one.
+    h.make = "ok";
+    await click(named("Just save"));
+    await click(named("Edit settings"));
+    expect(line()).toBe(false);
+  });
+
+  it("two Escs before the browser went back leave the full page once", async () => {
+    await openFull();
+    const went = vi.spyOn(window.history, "back");
+    const esc = () =>
+      void select("Width").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    await settled(() => {
+      esc();
+      esc();
+    });
+    expect(went).toHaveBeenCalledTimes(1);
+    expect(full()).toBeNull();
+    // Opened again, it can be left again.
+    await forward();
+    await settled(esc);
+    expect(went).toHaveBeenCalledTimes(2);
+    expect(full()).toBeNull();
+    went.mockRestore();
   });
 
   it("Forward over a closed panel: Share… still leads to its step", async () => {
