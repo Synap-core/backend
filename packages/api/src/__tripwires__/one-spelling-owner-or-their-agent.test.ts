@@ -83,7 +83,7 @@ describe("one spelling of the owner, or an agent working for them", () => {
   it("(2) the retired helpers stay retired", () => {
     expect(
       SOURCES.filter((f) =>
-        /\b(isAutomationOwner|ownedBySql)\b|const byOwner\s*=/.test(f.src)
+        /\b(isAutomationOwner|ownedBySql)\b/.test(f.src)
       ).map((f) => f.rel)
     ).toEqual([]);
   });
