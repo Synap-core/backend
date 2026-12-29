@@ -44,6 +44,8 @@ import type { Ask } from "@synap-core/types/ask";
 import { pendingChangesInput } from "../../../_lib/object/proposed/proposed-changes-model";
 import type { AskSlot } from "./ask-detail";
 import { AskDrafts } from "./ask-draft";
+// Read with the file, not inside the first test: its modules are many.
+import "./ask-draft-body";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -84,9 +86,10 @@ let host: HTMLElement;
 /** Drawn afresh, its lazily loaded body included. */
 async function draw(s: AskSlot, folded = false): Promise<string> {
   act(() => root.render(null));
+  act(() => root.render(<AskDrafts slot={s} folded={folded} />));
+  // The render above asked for the body; let it arrive inside `act`.
   await act(async () => {
-    root.render(<AskDrafts slot={s} folded={folded} />);
-    await import("../../../proposal/[id]/DocumentUpdateChanges");
+    await import("./ask-draft-body");
   });
   return host.innerHTML;
 }

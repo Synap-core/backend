@@ -4,7 +4,7 @@
  * The draft a question is about, drawn with the question (every ask card,
  * `AskAnswer`): when a document the ask names has a text change waiting
  * (`ask-draft-model.ts`), the change is shown on that document, through the
- * request page's own body (`DocumentUpdateChanges`: the text as it is now
+ * request page's own body (`ask-draft-body.tsx`: the text as it is now
  * with the change marked, or an HTML page before and after, and the line that
  * says the page moved since). Read-only: it is decided on its page, one door
  * away, where the document opens in review.
@@ -14,13 +14,12 @@
  */
 
 import { Suspense, lazy, useId, useState } from "react";
-import { Button } from "@heroui/react";
+import { Button, Spinner } from "@heroui/react";
 import { trpc } from "../../../../lib/trpc";
 import { ExitLink } from "../../../../lib/exit-link";
 import { openIn } from "../../../../lib/open-in";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
-import { DocumentChanges } from "../../../_lib/object/content/document-changes";
 import {
   pendingChangesInput,
   type PendingChange,
@@ -34,13 +33,11 @@ import {
 } from "./ask-draft-model";
 
 // Loaded when a draft is drawn: it draws documents, whose embeds draw this
-// ask card (a static import would be a cycle). React's own `lazy`, not
-// `next/dynamic`: the content tests' double of that module loads the markdown
-// view, which reaches this file, and would wait on itself.
-const DocumentUpdateChanges = lazy(() =>
-  import("../../../proposal/[id]/DocumentUpdateChanges").then((m) => ({
-    default: m.DocumentUpdateChanges,
-  }))
+// ask card (a static import would be a cycle). Nothing here may import the
+// content renderer or `next/dynamic`: the content tests' double of that module
+// loads the markdown view, which reaches this file, and would wait on itself.
+const AskDraftBody = lazy(() =>
+  import("./ask-draft-body").then((m) => ({ default: m.AskDraftBody }))
 );
 
 export function AskDrafts({
@@ -95,7 +92,7 @@ function Draft({
     (waiting.data?.items ?? []) as unknown as PendingChange[]
   );
   if (!draft) return null;
-  const { change, payload, regions, others } = draft;
+  const { change, others } = draft;
   const title = t("ask.draft.title", { title: document.title });
   return (
     <section
@@ -129,17 +126,8 @@ function Draft({
       </div>
       <div id={id} hidden={!open} className="min-w-0">
         {open && (
-          <Suspense fallback={<DocumentChanges changes={regions} />}>
-            <DocumentUpdateChanges
-              payload={payload}
-              envelope={change.data}
-              documentId={document.id}
-              workspaceId={change.workspaceId ?? null}
-              status="pending"
-              actionable
-              regions={regions}
-              fallback={<DocumentChanges changes={regions} />}
-            />
+          <Suspense fallback={<Spinner size="sm" />}>
+            <AskDraftBody draft={draft} documentId={document.id} />
           </Suspense>
         )}
       </div>
