@@ -27,7 +27,6 @@
  */
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { isUuid } from "@synap-core/types/property-render";
 import {
   automations,
   playbooks,
@@ -116,7 +115,7 @@ export async function findStartedPlaybook(
   database: Database,
   input: StartedPlaybookRef & { workspaceId: string | null }
 ): Promise<{ playbook: Playbook | undefined; ambiguous: boolean }> {
-  if (input.playbookId && isUuid(input.playbookId)) {
+  if (input.playbookId) {
     const byId = (await database.query.playbooks.findFirst({
       where: eq(playbooks.id, input.playbookId),
     })) as Playbook | undefined;
