@@ -121,7 +121,7 @@ async function automationOf(createdBy: string, space: string): Promise<string> {
   return id;
 }
 
-const messageArrives = (channelId: string | undefined, space: string) =>
+const messageArrives = (channelId: string | undefined, space: string | null) =>
   handleAutomationTriggerMatch({
     data: {
       eventType: "external_message.received.completed",
@@ -249,6 +249,32 @@ describe("a message starts an automation", () => {
     await messageArrives(undefined, ALONE);
     expect(fired(id)).toBe(0);
     expect(told.map((t) => t.data.what)).toEqual(["unnamed"]);
+  });
+});
+
+describe("a message in no space reaches the automations of each space", () => {
+  // It goes to every space of its person (`noSpaceEventReachesEverySpace`),
+  // and each automation is judged where IT runs: its own space.
+  it("on a conversation everybody in that space reads, it starts there", async () => {
+    const id = await automationOf(OWNER, TEAM);
+    await messageArrives(SHARED, null);
+    expect(fired(id)).toBe(1);
+    expect(told).toEqual([]);
+  });
+
+  it("on the person's own, in a space with other people, it does not start, and the person is told", async () => {
+    const id = await automationOf(OWNER, TEAM);
+    await messageArrives(IN_NONE, null);
+    expect(fired(id)).toBe(0);
+    expect(told.map((t) => t.userId)).toEqual([OWNER]);
+    expect(JSON.stringify(told)).not.toContain(TEXT);
+  });
+
+  it("on the person's own, where they are alone, it starts", async () => {
+    const id = await automationOf(OWNER, ALONE);
+    await messageArrives(IN_NONE, null);
+    expect(fired(id)).toBe(1);
+    expect(told).toEqual([]);
   });
 });
 
