@@ -59,6 +59,7 @@ vi.mock("../../../lib/trpc", () => ({
 }));
 
 import { en } from "./copy";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { SUB_PROJECT_CAP, SubProjects } from "./sub-projects";
 
 const kids = (n: number) =>
@@ -101,7 +102,9 @@ describe("the Sub-projects section", () => {
     expect(doors[0]!.getAttribute("href")).toBe(
       "/projects/00000000-0000-4000-8000-000000000000"
     );
-    expect(host.querySelector("h2")?.textContent).toBe(en["sub.title"]);
+    expect(host.querySelector("h2")?.textContent).toBe(
+      resolveObjectNounPlural("sub_project", "en")
+    );
     expect(button(en["sub.showAll"].replace("{n}", "2"))).toBeUndefined();
   });
 
@@ -125,7 +128,7 @@ describe("the Sub-projects section", () => {
     await render();
     expect(host.querySelector("h2")).toBeNull();
     expect(host.querySelectorAll("button").length).toBe(1);
-    await act(async () => button(en["sub.add"])!.click());
+    await act(async () => button("Add a sub-project")!.click());
     const input = host.querySelector<HTMLInputElement>("input")!;
     await act(async () => {
       const set = Object.getOwnPropertyDescriptor(
@@ -147,7 +150,7 @@ describe("the Sub-projects section", () => {
   it("says a create waits for review, and does not navigate", async () => {
     h.outcome = { status: "proposed", projectId: "" };
     await render();
-    await act(async () => button(en["sub.add"])!.click());
+    await act(async () => button("Add a sub-project")!.click());
     const input = host.querySelector<HTMLInputElement>("input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(
@@ -171,9 +174,9 @@ describe("the Sub-projects section", () => {
     h.read = { data: undefined, isError: true };
     await render();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      en["sub.loadFailed"]
+      "couldn’t be loaded"
     );
-    expect(button(en["sub.add"])).toBeUndefined();
+    expect(button("Add a sub-project")).toBeUndefined();
     const retry = [...host.querySelectorAll("button")].find(
       (b) => b.textContent
     );

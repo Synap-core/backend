@@ -19,7 +19,11 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { trpc } from "../../../lib/trpc";
-import { useT } from "../../../lib/i18n/locale-provider";
+import {
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { SUB_PROJECT_CATALOGS } from "./copy";
 
@@ -31,6 +35,10 @@ export function subProjectHref(id: string): string {
 
 export function SubProjects({ projectId }: { projectId: string }) {
   const t = useT(SUB_PROJECT_CATALOGS);
+  const locale = useConsoleLocale();
+  const noun = resolveObjectNoun("sub_project", locale).toLowerCase();
+  const nouns = resolveObjectNounPlural("sub_project", locale);
+  const title = nouns;
   const router = useRouter();
   const utils = trpc.useUtils();
   const query = trpc.projects.get.useQuery(
@@ -47,9 +55,9 @@ export function SubProjects({ projectId }: { projectId: string }) {
   if (query.isLoading) return null;
   if (query.isError && !query.data) {
     return (
-      <section aria-label={t("sub.title")} data-testid="sub-projects">
+      <section aria-label={title} data-testid="sub-projects">
         <ResourceRowError
-          message={t("sub.loadFailed")}
+          message={t("sub.loadFailed", { nouns: nouns.toLowerCase() })}
           onRetry={() => void query.refetch()}
         />
       </section>
@@ -129,20 +137,20 @@ export function SubProjects({ projectId }: { projectId: string }) {
       startContent={<Plus aria-hidden className="h-3.5 w-3.5" />}
       onPress={() => setAdding(true)}
     >
-      {t("sub.add")}
+      {t("sub.add", { noun })}
     </Button>
   );
 
   return (
     <section
-      aria-label={t("sub.title")}
+      aria-label={title}
       data-testid="sub-projects"
       className="flex flex-col gap-2 px-1 py-3"
     >
       {children.length > 0 && (
         <>
           <h2 className="type-caption font-medium text-foreground/70">
-            {t("sub.title")}
+            {title}
           </h2>
           <ul className="flex flex-col">
             {shown.map((c) => (
@@ -177,7 +185,7 @@ export function SubProjects({ projectId }: { projectId: string }) {
       <div>{form}</div>
       {failed && (
         <p role="alert" className="type-meta text-status-down">
-          {t("sub.createFailed")}
+          {t("sub.createFailed", { noun })}
         </p>
       )}
       {note && (

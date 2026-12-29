@@ -1,36 +1,34 @@
 /**
  * The words of a project's Sub-projects section (`@synap-core/types/i18n`
  * catalogs): English is the source and the type. DRAFT French ("vous"),
- * awaiting the founder's review. The project noun itself and the
- * "Retry" word come from the vocabulary and the shared row, not from here.
+ * awaiting the founder's review. The noun ("sub-project") is never written
+ * here: it comes from the vocabulary door (`resolveObjectNoun`) as a parameter.
  */
 import { type Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "sub.title": "Sub-projects",
   "sub.open": "Open {name}",
   "sub.showAll": "Show all {n}",
   "sub.showLess": "Show fewer",
-  "sub.add": "Add a sub-project",
+  "sub.add": "Add a {noun}",
   "sub.name": "Name",
   "sub.create": "Create",
   "sub.cancel": "Cancel",
-  "sub.loadFailed": "The sub-projects couldn’t be loaded.",
-  "sub.createFailed": "The sub-project couldn’t be created. Try again.",
+  "sub.loadFailed": "The {nouns} couldn’t be loaded.",
+  "sub.createFailed": "The {noun} couldn’t be created. Try again.",
   "sub.proposed": "Waiting for review: it will appear once approved.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "sub.title": "Sous-projets",
   "sub.open": "Ouvrir {name}",
   "sub.showAll": "Tout afficher ({n})",
   "sub.showLess": "Afficher moins",
-  "sub.add": "Ajouter un sous-projet",
+  "sub.add": "Ajouter un {noun}",
   "sub.name": "Nom",
   "sub.create": "Créer",
   "sub.cancel": "Annuler",
-  "sub.loadFailed": "Impossible de charger les sous-projets.",
-  "sub.createFailed": "Impossible de créer le sous-projet. Réessayez.",
+  "sub.loadFailed": "Impossible de charger les {nouns}.",
+  "sub.createFailed": "Impossible de créer le {noun}. Réessayez.",
   "sub.proposed": "En attente de validation : il apparaîtra une fois approuvé.",
 };
 
