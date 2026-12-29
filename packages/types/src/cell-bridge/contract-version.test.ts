@@ -34,6 +34,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  CELL_BRIDGE_WRITE_WAIT_MS,
   isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
@@ -174,6 +175,7 @@ import {
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  * 67 adds where a typed line could be sent (`palette.route`).
+ * 68 adds what the command bar keeps (`capture_text`, `keep_link`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -255,6 +257,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
   // 67: printed by this test in backend#3123's draft run (the Mac runs no tests).
   67: "e5e70c1c80a755fa1a8a68e036bd6a18a81f18c42ecc2f5d5f90eef38e132a53",
+  // 68: TODO(not recorded): the shape hash is NOT invented here. Run this
+  // test: its failure message prints it ("record <hash>"); CI prints it too.
+  // Add `68: "<hash>",` here, then delete this comment.
 };
 
 describe("the frame contract's version", () => {
@@ -620,6 +625,15 @@ describe("the frame contract at 67", () => {
       "anchorId",
     ]);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.route"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 68", () => {
+  it("is at least 68 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+    expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
+    expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({ capture_text: 90_000 });
   });
 });
 

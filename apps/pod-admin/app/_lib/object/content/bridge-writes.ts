@@ -20,6 +20,13 @@
  *                     an untrusted cell's rule proposes)
  *   run_command     → intelligence.runCommand (frame contract 39: in the
  *                     page's space; an untrusted cell is refused)
+ *   capture_text    → capture.submit (frame contract 68: the words, kept
+ *                     first as typed; the pod's own wait for them is
+ *                     `CELL_BRIDGE_WRITE_WAIT_MS`; an untrusted cell is
+ *                     refused before anything is stored)
+ *   keep_link       → library.add (frame contract 68: ONE link, in the
+ *                     page's space and project; an untrusted cell is
+ *                     refused before anything is stored)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
@@ -102,6 +109,15 @@
  *                     of the same goal was there and was returned)
  *   create_rule     → `{ ruleId }`
  *   run_command     → `{ threadId, runId }`: the conversation it started
+ *   capture_text    → `approved` `{ result: "structured", sessionId,
+ *                     proposalId, applied: true }` (a rule of the person's
+ *                     said yes) or `{ result: "kept_as_typed", why, ai,
+ *                     sourceDocumentId, sessionId }` (the words are saved as
+ *                     typed: a SUCCESS, never `proposed`, never a failure);
+ *                     `proposed` (with its proposal) when the organised
+ *                     version waits for the person's yes
+ *   keep_link       → `approved` `{ itemId, deduplicated }` (a link already
+ *                     kept is a success too)
  *
  * A run that waits for the person (a proposal, an agent's held draft, a
  * one-shot's draft filed for review) is `proposed`; a run that did not start
@@ -363,6 +379,104 @@ export function readCommandRunAnswer(answer: unknown): CellBridgeMutateResult {
       ...(typeof a.runId === "string" ? { runId: a.runId } : {}),
     },
   };
+}
+
+const CAPTURE_WHY = new Set<unknown>([
+  "ai_unavailable",
+  "question",
+  "nothing_found",
+  "filing_failed",
+]);
+
+/**
+ * `capture.submit`'s answer, as the frame reads it. The words are always
+ * saved FIRST, so no answer here says "not saved":
+ *  - `structured` applied (a rule of the person's said yes): approved;
+ *  - `structured` whose organised version waits: proposed, with its proposal;
+ *  - `kept_as_typed`: approved. The words are kept as typed, and `why`, `ai`
+ *    and `sourceDocumentId` say how (a success, never proposed or denied).
+ * Anything else did not say what was kept.
+ */
+export function readCaptureTextAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    result?: unknown;
+    sessionId?: unknown;
+    proposalId?: unknown;
+    applied?: unknown;
+    why?: unknown;
+    ai?: unknown;
+    sourceDocumentId?: unknown;
+  };
+  const sessionId = typeof a.sessionId === "string" ? a.sessionId : null;
+  if (a.result === "structured") {
+    const proposalId = typeof a.proposalId === "string" ? a.proposalId : null;
+    const data = {
+      result: "structured",
+      sessionId,
+      proposalId,
+      applied: a.applied === true,
+    };
+    if (a.applied === true) return { status: "approved", data };
+    return proposalId
+      ? { status: "proposed", proposalId, data }
+      : { status: "proposed", data };
+  }
+  if (
+    a.result === "kept_as_typed" &&
+    CAPTURE_WHY.has(a.why) &&
+    typeof a.sourceDocumentId === "string"
+  ) {
+    return {
+      status: "approved",
+      data: {
+        result: "kept_as_typed",
+        why: a.why,
+        sourceDocumentId: a.sourceDocumentId,
+        sessionId,
+        ai: a.ai ?? null,
+      },
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/** What a frame reads when the link it sent is not one the Library keeps. */
+export const KEEP_LINK_NOT_WEB =
+  "That is not a web link: only http and https links can be kept.";
+
+/** What a frame reads when the Library refused a link for another reason. */
+export const KEEP_LINK_REFUSED = "This link could not be kept.";
+
+/**
+ * `library.add`'s answer for ONE link, as the frame reads it: kept (or
+ * already kept: `deduplicated`) is approved with its item; a refusal is
+ * denied with its words (`invalid_url`: not http(s), refused at
+ * `stage.ts` before anything is stored). An answer naming neither did not
+ * say.
+ */
+export function readKeepLinkAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    staged?: Array<{ itemId?: unknown; deduplicated?: unknown }>;
+    refused?: Array<{ reason?: unknown }>;
+  };
+  const kept = a.staged?.[0];
+  if (kept && typeof kept.itemId === "string") {
+    return {
+      status: "approved",
+      data: { itemId: kept.itemId, deduplicated: kept.deduplicated === true },
+    };
+  }
+  const refused = a.refused?.[0];
+  if (refused) {
+    return {
+      status: "denied",
+      error:
+        refused.reason === "invalid_url"
+          ? KEEP_LINK_NOT_WEB
+          : KEEP_LINK_REFUSED,
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
 }
 
 /**
@@ -1036,6 +1150,31 @@ export async function writeForFrame(
             {
               commandId: p.commandId,
               argumentValues: values.values,
+              viewContext,
+            },
+            lensContext(request)
+          )
+        );
+      }
+      case "capture_text": {
+        const p = request.payload;
+        return readCaptureTextAnswer(
+          await client.capture.submit.mutate(
+            { text: p.text, viewContext },
+            lensContext(request)
+          )
+        );
+      }
+      case "keep_link": {
+        const p = request.payload;
+        const { projectId } = request.lens;
+        return readKeepLinkAnswer(
+          await client.library.add.mutate(
+            {
+              items: [{ kind: "url", url: p.url }],
+              // The page's project, never the frame's; its space rides the
+              // header (`lensContext`).
+              ...(projectId ? { projectId } : {}),
               viewContext,
             },
             lensContext(request)

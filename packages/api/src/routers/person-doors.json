@@ -17,7 +17,6 @@
     "capabilities.retireShadows",
     "capture.analyzeBulkMapping",
     "capture.executeWithSchema",
-    "capture.submit",
     "capture.thought",
     "cellInstances.duplicate",
     "cells.versions.approve",

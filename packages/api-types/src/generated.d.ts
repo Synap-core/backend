@@ -68598,6 +68598,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				note?: string | undefined;
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;

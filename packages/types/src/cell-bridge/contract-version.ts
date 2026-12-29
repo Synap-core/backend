@@ -556,5 +556,20 @@
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
  *      filter. A bundle that reads it needs 67; a pod on 66 refuses the op,
  *      so it holds the bundle.
+ *  68  what the command bar keeps: the writes `capture_text` (`text`, up to
+ *      the `text!` limit: the words are saved first as typed, and AI organises
+ *      them for the person's yes) and `keep_link` (`url`, one http(s) link,
+ *      up to the same limit: kept in the Library). Both are governed by the
+ *      view's trust (an untrusted view writes nothing) and are not
+ *      person-gesture ops. `capture_text` answers `approved` with `data`
+ *      `{ result: "structured", sessionId, proposalId, applied }` or
+ *      `{ result: "kept_as_typed", why, sourceDocumentId, sessionId, ai }`
+ *      (kept as typed is a success), or `proposed` when the organised version
+ *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
+ *      host gives `capture_text` its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`,
+ *      the others keep the usual), and a write whose wait ran out reads
+ *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved. A
+ *      bundle that declares either op needs 68: a pod on 67 refuses the op,
+ *      so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 67;
+export const CELL_BRIDGE_CONTRACT_VERSION = 68;

@@ -810,6 +810,8 @@ export {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_ONE_OF,
   CELL_BRIDGE_WRITE_OPS,
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
   CELL_BRIDGE_WRITE_OP_NAMES,
   cellBridgeUnknownWrite,
   cellBridgeWriteRefusal,
@@ -829,8 +831,10 @@ export {
   type CellBridgeFieldValue,
   type CellBridgeFieldsOf,
   type CellBridgeJsonValue,
+  type CaptureTextAnswerData,
   type CellBridgeMutateResult,
   type CellBridgeWriteOp,
+  type KeepLinkAnswerData,
   type CellBridgeWritePayload,
 } from "./write-ops.js";
 export {
