@@ -19,6 +19,11 @@ import {
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
 import { noteUnits } from "../note-units.js";
+import {
+  DRAWN_FROM_NOTE_RELATION,
+  NAMED_RECORD_RELATION,
+  namedRecordLinks,
+} from "../extracted-records.js";
 import { buildImportQualityReport } from "../quality-report.js";
 import {
   mergeRunManifest,
@@ -898,5 +903,216 @@ describe("quality report: a passage left out", () => {
     expect(report("lantern ".repeat(100).trim())).toBe(
       `${"lantern ".repeat(75).trim()}…`
     );
+  });
+});
+
+describe("units engine: one record per idea (a unit that joins an earlier one)", () => {
+  // Invented text. Units 1-4 under "Rides", 5-6 under "Bakery".
+  const CLUB = [
+    "## Rides",
+    "",
+    "- The bike club meets near the old bakery on the river road.",
+    "- Most riders in the club prefer the long flat loop.",
+    "- After the ride the club shares a sourdough loaf.",
+    "- The club also keeps a shared box of spare parts.",
+    "",
+    "## Bakery",
+    "",
+    "- The sourdough loaf rests in a cool place overnight.",
+    "- The baker shapes each loaf by hand before dawn.",
+    "",
+  ].join("\n");
+  const units = noteUnits(CLUB, "Club.md");
+  const text = (n: number) => units[n - 1]!.text;
+
+  const run = async (labelFor: LabelFor) => {
+    const is = fakeIs(labelFor);
+    const res = await deepStructureImportItems(
+      [note("Club", CLUB)],
+      is.client,
+      { validSlugs: KINDS, engine: "units" },
+      { logger }
+    );
+    const records = creates(res.operations).filter((o) => o.ref !== "src0");
+    const quality = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+      fileRefs: new Set(["src0"]),
+      drawn: { refs: res.drawnRecordRefs ?? new Set(), mergedRows: [] },
+    });
+    return { res, records, quality };
+  };
+  /** units = made + merged + skipped + joined, and the report says nothing is unaccounted. */
+  const accounted = (quality: Awaited<ReturnType<typeof run>>["quality"]) => {
+    const c = quality.counts;
+    expect(
+      (c.unitsMade ?? 0) +
+        (c.unitsMerged ?? 0) +
+        (c.unitsSkipped ?? 0) +
+        (c.unitsJoined ?? 0)
+    ).toBe(c.units);
+    expect(quality.findings.map((f) => f.id)).not.toContain(
+      "drawn-unaccounted"
+    );
+  };
+  const joining =
+    (joins: Record<number, unknown>): LabelFor =>
+    (u) => ({
+      ...keepAsKnowledge(u),
+      ...(u.n in joins ? { joins: joins[u.n] as number } : {}),
+    });
+
+  it("the fixture cuts as the tests below read it", () => {
+    expect(units.map((u) => u.headingPath)).toEqual([
+      ["Rides"],
+      ["Rides"],
+      ["Rides"],
+      ["Rides"],
+      ["Bakery"],
+      ["Bakery"],
+    ]);
+  });
+
+  it("a unit that continues the one before joins its record", async () => {
+    const base = await run(keepAsKnowledge);
+    const { res, records, quality } = await run(joining({ 2: 1 }));
+    expect(records).toHaveLength(5);
+    const root = records[0]!;
+    expect(root.content).toBe(`${text(1)}\n\n${text(2)}`);
+    // Title, kind, claim, fields and unit key stay unit 1's.
+    expect({ ...root, content: undefined }).toEqual({
+      ...base.records[0]!,
+      content: undefined,
+    });
+    expect(root.title).toBe("Idea 1");
+    expect(root.properties?.importUnitKey).toBe(units[0]!.key);
+    expect(records.map((r) => r.properties?.importUnitKey)).not.toContain(
+      units[1]!.key
+    );
+    expect(records.slice(1).map((r) => r.content)).toEqual(
+      [3, 4, 5, 6].map(text)
+    );
+    // Each record is drawn from its note once.
+    const drawnFrom = res.operations.filter(
+      (o) =>
+        o.op === "create_relation" &&
+        (o as { type?: string }).type === DRAWN_FROM_NOTE_RELATION
+    );
+    expect(drawnFrom).toHaveLength(5);
+    expect(res.stats.units).toMatchObject({
+      units: 6,
+      skipped: 0,
+      joined: 1,
+      joinRefused: 0,
+    });
+    expect(quality.counts).toMatchObject({
+      units: 6,
+      unitsMade: 5,
+      unitsMerged: 0,
+      unitsSkipped: 0,
+      unitsJoined: 1,
+      unitsJoinRefused: 0,
+    });
+    accounted(quality);
+  });
+
+  it("a chain 1 <- 2 <- 3 is one record with the three texts in order", async () => {
+    const { res, records, quality } = await run(joining({ 2: 1, 3: 2 }));
+    expect(records).toHaveLength(4);
+    expect(records[0]!.content).toBe(`${text(1)}\n\n${text(2)}\n\n${text(3)}`);
+    expect(records[0]!.title).toBe("Idea 1");
+    expect(res.stats.units).toMatchObject({ joined: 2, joinRefused: 0 });
+    expect(quality.counts).toMatchObject({ unitsMade: 4, unitsJoined: 2 });
+    accounted(quality);
+  });
+
+  it("a join the pod refuses leaves the unit its own record, counted", async () => {
+    const { res, records, quality } = await run((u) =>
+      u.n === 3
+        ? { n: 3, keep: false, reason: "a remark with no idea of its own" }
+        : joining({
+            2: 4, // a later unit
+            4: 3, // a skipped unit
+            5: 1, // a unit under other headings
+            6: 0, // no such unit
+          })(u)
+    );
+    expect(records.map((r) => r.title)).toEqual([
+      "Idea 1",
+      "Idea 2",
+      "Idea 4",
+      "Idea 5",
+      "Idea 6",
+    ]);
+    expect(records.map((r) => r.content)).toEqual([1, 2, 4, 5, 6].map(text));
+    expect(res.stats.units).toMatchObject({
+      units: 6,
+      skipped: 1,
+      joined: 0,
+      joinRefused: 4,
+    });
+    expect(quality.counts).toMatchObject({
+      unitsMade: 5,
+      unitsSkipped: 1,
+      unitsJoined: 0,
+      unitsJoinRefused: 4,
+    });
+    accounted(quality);
+  });
+
+  it("a label with no join, or a null one, gives the same records as before", async () => {
+    const base = await run(keepAsKnowledge);
+    const nulls = await run((u) => ({ ...keepAsKnowledge(u), joins: null }));
+    expect(nulls.res.operations).toEqual(base.res.operations);
+    expect(base.records.map((r) => r.content)).toEqual(
+      units.map((u) => u.text)
+    );
+    expect(nulls.res.stats.units).toMatchObject({
+      units: 6,
+      joined: 0,
+      joinRefused: 0,
+    });
+    expect(base.quality.counts).toMatchObject({
+      unitsMade: 6,
+      unitsJoined: 0,
+      unitsJoinRefused: 0,
+    });
+  });
+
+  it("counts a join the IS dropped (its join_dropped flag)", async () => {
+    const { res, records, quality } = await run((u) => ({
+      ...keepAsKnowledge(u),
+      ...(u.n === 2 ? { flags: ["join_dropped"] } : {}),
+    }));
+    expect(records).toHaveLength(6);
+    expect(res.stats.units).toMatchObject({ joined: 0, joinRefused: 1 });
+    expect(quality.counts).toMatchObject({ unitsJoinRefused: 1 });
+  });
+
+  it("what a joined unit names is linked from the record it joined", async () => {
+    // Unit 3 joins unit 1 across skipped unit 2: the body's parts are apart
+    // in the note, each its own words.
+    const { res, records } = await run((u) =>
+      u.n === 2
+        ? { n: 2, keep: false, reason: "an aside" }
+        : u.n === 1
+          ? { ...keepAsKnowledge(u), title: "Club meeting place" }
+          : u.n === 3
+            ? { ...keepAsKnowledge(u), joins: 1 }
+            : u.n === 5
+              ? { ...keepAsKnowledge(u), title: "Sourdough loaf" }
+              : keepAsKnowledge(u)
+    );
+    const root = records.find((r) => r.title === "Club meeting place")!;
+    const loaf = records.find((r) => r.title === "Sourdough loaf")!;
+    expect(root.content).toBe(`${text(1)}\n\n${text(3)}`);
+    const links = namedRecordLinks(res.operations);
+    expect(links).toContainEqual({
+      op: "create_relation",
+      type: NAMED_RECORD_RELATION,
+      sourceRef: root.ref,
+      targetRef: loaf.ref,
+    });
   });
 });

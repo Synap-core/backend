@@ -3318,7 +3318,10 @@ export const NAMED_RECORD_RELATION = "mentions";
  * note whose passage names another record of the same run `mentions` it: the
  * link follows the note's own text, made by rule. The links the AI proposes
  * stay dropped (decision 7bb56f4d). The passage is the record's body, and
- * only when it is the words of a note it is drawn from (`derived_from`).
+ * only when it is the words of a note it is drawn from (`derived_from`):
+ * each of its blank-line-separated parts in that note, so a units-engine
+ * record whose body joined passages apart in the note (round 37) is read
+ * too.
  * "Names": the other record's title as whole words, folded (`namesAsWords`),
  * and that title is specific: a person or an organisation, a file's own note
  * (`fileNotes`: the person named the file, like a wikilink target; founder,
@@ -3386,9 +3389,15 @@ export function namedRecordLinks(
     const notes = notesOf.get(record.ref) ?? [];
     if (!passage || notes.length === 0) continue;
     const flat = collapse(passage);
+    const parts = passage
+      .split(/\n[ \t]*\n/)
+      .map(collapse)
+      .filter((p) => p.length > 0);
     const ownWords = notes.some((ref) => {
       const text = byRef.get(ref)?.content;
-      return !!text && collapse(text).includes(flat);
+      if (!text) return false;
+      const said = collapse(text);
+      return said.includes(flat) || parts.every((p) => said.includes(p));
     });
     if (!ownWords) continue;
     const folded = fold(flat);
