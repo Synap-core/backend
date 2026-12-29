@@ -5,6 +5,7 @@ import {
   goalWriteFailure,
   replacementChoices,
   VERDICT_BAR_COPY,
+  verdictBarCopy,
   verdictChoice,
   type VerdictChoiceInput,
 } from "./verdict-choice.js";
@@ -215,5 +216,21 @@ describe("goalWriteFailure", () => {
     expect(goalWriteFailure("keep_running")).toMatch(
       /^Couldn't keep running the \w+\. /
     );
+  });
+});
+
+describe("the bar's words, through the goal catalog", () => {
+  it("speaks French when asked: the legend, the blocked reason, the switch, the confirm", () => {
+    const fr = verdictChoice(input({ locale: "fr" }));
+    expect(fr.legend).toBe("Votre verdict");
+    expect(fr.blocked).toBe("Choisissez comment il s’est terminé.");
+    expect(fr.switchLabel).toBe("L’abandonner plutôt");
+    expect(fr.legend).not.toBe(VERDICT_BAR_COPY.closeLegend);
+    expect(verdictBarCopy("fr").notYet).toBe("Pas encore");
+  });
+
+  it("keeps the English words relay reads, equal to the catalog's English", () => {
+    expect(verdictBarCopy("en")).toEqual(VERDICT_BAR_COPY);
+    expect(VERDICT_BAR_COPY.notYet).toBe("Not yet");
   });
 });

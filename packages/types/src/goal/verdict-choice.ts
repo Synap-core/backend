@@ -24,31 +24,65 @@ import {
   type TrackStatus,
   type TrackVerdict,
 } from "../units/index.js";
+import type { Locale } from "../i18n/index.js";
 import {
   nounInSentence,
   resolveActionLabel,
   resolveObjectNoun,
 } from "../vocabulary/index.js";
 import { goalTitle } from "./collection.js";
+import { en as goalCopyEn, goalT } from "./copy.js";
 import type { GoalLike, GoalVerdictChoice, GoalVerdicts } from "./model.js";
 
 export type VerdictEnding = "close" | "drop";
 
-/** The bar's own words — copy, not stored values. One set for desk and phone. */
-export const VERDICT_BAR_COPY = {
-  closeLegend: "Your verdict",
-  dropLegend: "Why drop it?",
-  dropInstead: "Drop it instead",
-  closeInstead: "Close it instead",
-  notYet: "Not yet",
-  tryAgain: "Try again",
-  impossibleAsk: "What makes it impossible?",
-  replacedAsk: "Which goal replaces it?",
+/** Each of the bar's words, by the key of the goal catalog (`./copy.ts`) it reads. */
+const VERDICT_BAR_KEYS = {
+  closeLegend: "goal.verdict.closeLegend",
+  dropLegend: "goal.verdict.dropLegend",
+  dropInstead: "goal.verdict.dropInstead",
+  closeInstead: "goal.verdict.closeInstead",
+  notYet: "goal.verdict.notYet",
+  tryAgain: "goal.verdict.tryAgain",
+  impossibleAsk: "goal.verdict.impossibleAsk",
+  replacedAsk: "goal.verdict.replacedAsk",
   /** Why the confirm is disabled. */
-  pickOne: "Pick how it ended.",
-  sayWhy: "Say what makes it impossible.",
-  pickReplacement: "Pick the goal that replaces it.",
-} as const;
+  pickOne: "goal.verdict.pickOne",
+  sayWhy: "goal.verdict.sayWhy",
+  pickReplacement: "goal.verdict.pickReplacement",
+} as const satisfies Record<string, keyof typeof goalCopyEn>;
+
+export type VerdictBarCopy = {
+  readonly [K in keyof typeof VERDICT_BAR_KEYS]: string;
+};
+
+/**
+ * The bar's own words in `locale` (else the ambient catalog locale): the
+ * goal catalog's (`goalCopy`, EN and FR). One set for desk and phone.
+ */
+export function verdictBarCopy(locale?: Locale): VerdictBarCopy {
+  const t = goalT(locale);
+  return Object.fromEntries(
+    (Object.keys(VERDICT_BAR_KEYS) as Array<keyof typeof VERDICT_BAR_KEYS>).map(
+      (word) => [word, t(VERDICT_BAR_KEYS[word])]
+    )
+  ) as VerdictBarCopy;
+}
+
+/**
+ * The same words in English, read from the catalog's source: kept for a
+ * reader that has no locale yet (relay's VerdictBar). A surface that speaks
+ * the person's language reads {@link verdictBarCopy}.
+ */
+export const VERDICT_BAR_COPY = Object.fromEntries(
+  (Object.keys(VERDICT_BAR_KEYS) as Array<keyof typeof VERDICT_BAR_KEYS>).map(
+    (word) => [word, goalCopyEn[VERDICT_BAR_KEYS[word]]]
+  )
+) as {
+  readonly [
+    K in keyof typeof VERDICT_BAR_KEYS
+  ]: (typeof goalCopyEn)[(typeof VERDICT_BAR_KEYS)[K]];
+};
 
 /** What the bar asks beside the chosen verdict, when it needs more than the pick. */
 export type VerdictReasonAsk =
@@ -86,6 +120,8 @@ export interface VerdictChoiceInput {
   replacementId: string | null;
   /** The goals that may replace this one (`replacementChoices`). */
   replacements?: readonly ReplacementChoice[];
+  /** The words' language; default the ambient catalog locale. */
+  locale?: Locale;
 }
 
 export interface VerdictChoiceView {
@@ -112,12 +148,16 @@ export interface VerdictChoiceView {
 /** The confirm's words: "Close as met", "Drop as impossible", "Retire"; a bare "Close"/"Drop" before a pick. */
 export function verdictConfirmLabel(
   choice: GoalVerdictChoice | null,
-  ending: VerdictEnding
+  ending: VerdictEnding,
+  locale?: Locale
 ): string {
-  if (!choice) return resolveActionLabel(ending, "imperative");
+  if (!choice) return resolveActionLabel(ending, "imperative", locale);
   if (choice.verdict === "retired")
-    return resolveActionLabel("retire", "imperative");
-  return `${resolveActionLabel(choice.ending, "imperative")} as ${nounInSentence(choice.label)}`;
+    return resolveActionLabel("retire", "imperative", locale);
+  return goalT(locale)("goal.verdict.confirm", {
+    act: resolveActionLabel(choice.ending, "imperative", locale),
+    verdict: nounInSentence(choice.label),
+  });
 }
 
 /** The side the bar opens on. */
@@ -132,7 +172,8 @@ export function openingVerdictEnding(
 
 /** The bar for one render. */
 export function verdictChoice(input: VerdictChoiceInput): VerdictChoiceView {
-  const { verdicts } = input;
+  const { verdicts, locale } = input;
+  const copy = verdictBarCopy(locale);
   const ending =
     input.ending ?? openingVerdictEnding(verdicts, input.initialEnding);
   const choices = ending === "close" ? verdicts.close : verdicts.drop;
@@ -144,8 +185,8 @@ export function verdictChoice(input: VerdictChoiceInput): VerdictChoiceView {
   const ask: VerdictReasonAsk | null = !choice?.needsReason
     ? null
     : choice.verdict === "replaced"
-      ? { kind: "goal", label: VERDICT_BAR_COPY.replacedAsk }
-      : { kind: "text", label: VERDICT_BAR_COPY.impossibleAsk };
+      ? { kind: "goal", label: copy.replacedAsk }
+      : { kind: "text", label: copy.impossibleAsk };
   const replacement =
     ask?.kind === "goal"
       ? ((input.replacements ?? []).find((r) => r.id === input.replacementId) ??
@@ -153,11 +194,11 @@ export function verdictChoice(input: VerdictChoiceInput): VerdictChoiceView {
       : null;
   const words = input.reason.trim();
   const blocked = !choice
-    ? VERDICT_BAR_COPY.pickOne
+    ? copy.pickOne
     : ask?.kind === "text" && !words
-      ? VERDICT_BAR_COPY.sayWhy
+      ? copy.sayWhy
       : ask?.kind === "goal" && !replacement
-        ? VERDICT_BAR_COPY.pickReplacement
+        ? copy.pickReplacement
         : null;
   const declaration: VerdictDeclaration | null =
     choice && !blocked
@@ -177,20 +218,17 @@ export function verdictChoice(input: VerdictChoiceInput): VerdictChoiceView {
   return {
     shown: verdicts.close.length > 0 || verdicts.drop.length > 0,
     ending,
-    legend:
-      ending === "close"
-        ? VERDICT_BAR_COPY.closeLegend
-        : VERDICT_BAR_COPY.dropLegend,
+    legend: ending === "close" ? copy.closeLegend : copy.dropLegend,
     choices,
     choice,
     switchLabel:
       verdicts.mayClose && verdicts.mayDrop
         ? ending === "close"
-          ? VERDICT_BAR_COPY.dropInstead
-          : VERDICT_BAR_COPY.closeInstead
+          ? copy.dropInstead
+          : copy.closeInstead
         : null,
     ask,
-    confirmLabel: verdictConfirmLabel(choice, ending),
+    confirmLabel: verdictConfirmLabel(choice, ending, locale),
     blocked,
     declaration,
   };
