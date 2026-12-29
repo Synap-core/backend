@@ -84,6 +84,7 @@ import {
   droppedAskWarnings,
   outputKeyWarnings,
   sanitizeDeclaredOutputs,
+  vetAskNextTimeOutputs,
 } from "./update-session.js";
 import { fileAskList } from "./file-ask-list.js";
 import { readFittingStart } from "./fitting-start.js";
@@ -780,7 +781,7 @@ export async function createFocusSession(
     channelId = null,
     agentIds: requestedAgentIds = [],
     templateId: requestedTemplateId = null,
-    expectedOutputs = [],
+    expectedOutputs: declaredOutputs = [],
     parentSessionId = null,
     suspendedIntent = null,
     forOutput = null,
@@ -1308,10 +1309,10 @@ export async function createFocusSession(
   //
   // Thrown as FORBIDDEN rather than returned: this result type has no refusal
   // member, and the door beside it (`perm.denied`) already refuses this way.
-  if (expectedOutputs.length > 0) {
+  if (declaredOutputs.length > 0) {
     const unreachable = await findUnreachableOutputRefs({
       userId,
-      outputs: expectedOutputs,
+      outputs: declaredOutputs,
     });
     if (unreachable.length > 0) {
       throw Object.assign(new Error(unreachableOutputRefError(unreachable)), {
@@ -1329,6 +1330,15 @@ export async function createFocusSession(
   // 91191f04, 2026-09-14). The dedup hash strips `id`, so retries still dedup.
   // A held start's replay brings back the id it was first given (see above).
   const sessionId = heldSessionId ?? randomUUID();
+
+  // "Automate this next time" opens a proposal: the ONE vet every ask door runs
+  // (`vetAskNextTime`). A new session has no proposal of its own yet, so a
+  // foreign id on a declared slot is dropped and said back in `warnings`.
+  const vettedStart = await vetAskNextTimeOutputs(declaredOutputs, {
+    sessionId,
+    author: agentUserId ?? userId,
+  });
+  const expectedOutputs = vettedStart.outputs;
 
   // TRACK PARAMS (0274) — resolved BEFORE the membrane so a mistyped answer
   // refuses its author rather than landing in a human's queue. Only when no
@@ -2215,6 +2225,7 @@ export async function createFocusSession(
   );
   // A criterion whose outputKey names no output of the session as born: it
   // checks nothing yet — said back, never refused (the update door's rule).
+  warnings.push(...vettedStart.notes);
   warnings.push(...outputKeyWarnings(criteria, sessionOut.expectedOutputs));
   if (gradeSlotsFailed) {
     warnings.push(
