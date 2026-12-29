@@ -320,6 +320,22 @@ export function runMaskedExit<T>(
 }
 
 /**
+ * A tRPC procedure's exit: a request served over HTTP (`isServed`) leaves
+ * masked, the outermost call only; a caller built inside the server answers
+ * whole (its own door's exit masks). Used by every tRPC door that enters the
+ * person grant (`personGrantMiddleware`, the key door `apiKeyMiddleware`).
+ */
+export function trpcMaskedExit<R extends { ok: boolean; data?: unknown }>(
+  isServed: boolean,
+  next: () => Promise<R>
+): Promise<R> {
+  if (!isServed) return next();
+  return runMaskedExit(next, async (result) =>
+    result.ok ? { ...result, data: await maskAnswer(result.data) } : result
+  );
+}
+
+/**
  * Mask a JSON HTTP answer (Hub REST, the external API) in place of `c.res`.
  * Only a JSON body is read; a stream or a file passes (no route streams a
  * record's properties to a masked person: see the tripwire).

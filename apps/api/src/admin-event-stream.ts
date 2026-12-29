@@ -20,6 +20,7 @@ import {
   refuseGuestSession,
 } from "@synap/api";
 import { createLogger } from "@synap-core/core";
+import { getDb, viewerMaskOf } from "@synap/database";
 import { isAllowedOrigin } from "./cors-origin.js";
 
 const log = createLogger({ module: "api-server" });
@@ -39,6 +40,19 @@ export function mountAdminEventStream(app: Hono): void {
           return c.json({ error: "Pod admin access required" }, 403);
         }
         throw err;
+      }
+      // Hidden fields (team roles, step 5): the raw fanout carries every
+      // record whole, which nothing masks in flight. An admin whose role
+      // hides a field is refused it, as a narrowed read is refused a room.
+      if (await viewerMaskOf(await getDb(), userId)) {
+        return c.json(
+          {
+            error:
+              "Your role hides some fields, and this stream carries every field: it is not open to you.",
+            reasonCode: "FIELD_HIDDEN",
+          },
+          403
+        );
       }
 
       const clientId = crypto.randomUUID();

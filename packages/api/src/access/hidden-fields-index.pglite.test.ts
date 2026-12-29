@@ -1,0 +1,211 @@
+/**
+ * TEAM ROLES, step 5 — HIDDEN FIELDS in what every person reads alike: the
+ * search body (Typesense) and the vector AI recall matches on. Neither can be
+ * read per viewer, so a field ANY role of the pod hides is left out of both;
+ * changing what a role hides queues the records of its kinds again.
+ *
+ * WHAT IS REAL: the embedding worker (`handleEntityEmbedding`) and its text,
+ * the search indexer's entity read (`fetchDocuments`), the role door
+ * (`grantRoles.setHiddenFields`: the field check, the save, the queue), on
+ * PGlite. STUBBED: the IS (the vector), the vector upsert, the job queue.
+ *
+ * THE CONTROL: with no role hiding anything, the same worker and indexer
+ * carry the value. NEGATIVE CONTROL: take `maskFields` out of the worker (or
+ * the indexer) and its row goes red.
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  embedded: [] as string[],
+  sent: [] as Array<{ name: string; data: Record<string, unknown> }>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    // The vector upsert (a raw client): nothing to store here.
+    sql: async () => [],
+  };
+});
+vi.mock("@synap/jobs/workers/is-embeddings.js", () => ({
+  generateEmbedding: async (text: string) => {
+    h.embedded.push(text);
+    return [0, 0, 0];
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    send: async (name: string, data: Record<string, unknown>) => {
+      h.sent.push({ name, data });
+      return null;
+    },
+  }),
+}));
+vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { markServedRequest } from "./guest-containment.js";
+import { handleEntityEmbedding } from "@synap/jobs/workers/entity-embedding.js";
+import { indexingService } from "@synap/search";
+import { grantRolesRouter } from "../routers/grant-roles.js";
+
+const OWNER = "hfi-owner";
+const W = randomUUID();
+const ENGAGEMENT = randomUUID();
+const ROLE = randomUUID();
+const ENG = randomUUID();
+const VALUE = 987654;
+const SITE = "North yard";
+
+const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+const setHidden = (specs: string[] | null) =>
+  q(`update grant_roles set cannot_see = $2::text[] where id = $1`, [
+    ROLE,
+    specs,
+  ]);
+
+async function embeddedText(): Promise<string> {
+  h.embedded = [];
+  await handleEntityEmbedding({
+    data: { entityId: ENG, userId: OWNER },
+  } as never);
+  expect(h.embedded).toHaveLength(1);
+  return h.embedded[0]!;
+}
+async function indexedDocument(): Promise<string> {
+  const docs = await (
+    indexingService as unknown as {
+      fetchDocuments: (c: string, ids: string[]) => Promise<unknown[]>;
+    }
+  ).fetchDocuments("entities", [ENG]);
+  expect(docs).toHaveLength(1);
+  return JSON.stringify(docs[0]);
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await q(
+    `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+    [OWNER, `${OWNER}@example.test`]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Field',$2,'{}'::jsonb)`,
+    [W, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), W, OWNER]
+  );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
+    [randomUUID(), OWNER]
+  );
+  // A role nobody holds yet: what it hides is still left out of the index.
+  await q(
+    `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+     values ($1,'pod','Field worker','',ARRAY['*']::text[],true,'editor','{}'::jsonb,'person',false)`,
+    [ROLE]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id, origin) values
+       ($1,'engagement','Engagement','kind','system','workspace',true,'{}'::jsonb,null,'user')`,
+    [ENGAGEMENT]
+  );
+  for (const slug of ["value", "site"]) {
+    const def = randomUUID();
+    await q(
+      `insert into property_defs (id, slug, value_type) values ($1,$2,'string')`,
+      [def, slug]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id) values ($1,$2)`,
+      [ENGAGEMENT, def]
+    );
+  }
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+     values ($1,$2,$3,$4,'engagement','Site visit',$5::jsonb,'{}'::jsonb)`,
+    [ENG, OWNER, W, ENGAGEMENT, JSON.stringify({ value: VALUE, site: SITE })]
+  );
+}, 120_000);
+
+describe("search and recall leave out what any role hides", () => {
+  it("the control: no role hides anything, both carry the value", async () => {
+    await setHidden(null);
+    expect(await embeddedText()).toContain(String(VALUE));
+    expect(await indexedDocument()).toContain(String(VALUE));
+  });
+
+  it("the vector's text (AI recall) leaves the value out, keeps the rest", async () => {
+    await setHidden(["engagement.value"]);
+    const text = await embeddedText();
+    expect(text).not.toContain(String(VALUE));
+    expect(text).toContain(SITE);
+  });
+
+  it("the search body (Typesense) leaves the value out, keeps the rest", async () => {
+    await setHidden(["engagement.value"]);
+    const doc = await indexedDocument();
+    expect(doc).not.toContain(String(VALUE));
+    expect(doc).toContain(SITE);
+  });
+});
+
+describe("changing a role's hidden fields (grantRoles.setHiddenFields)", () => {
+  const owner = () => {
+    const req = new Request("http://pod.test/trpc/x");
+    markServedRequest(req);
+    return grantRolesRouter.createCaller({
+      authenticated: true,
+      userId: OWNER,
+      workspaceId: null,
+      req,
+    } as never) as unknown as {
+      setHiddenFields: (i: unknown) => Promise<{
+        cannotSee: string[];
+        reindex: { kinds: string[]; records: number; queued: boolean };
+      }>;
+    };
+  };
+
+  it("refuses a field the kind does not have", async () => {
+    await expect(
+      owner().setHiddenFields({ id: ROLE, cannotSee: ["engagement.price"] })
+    ).rejects.toThrow(/no field "price"/);
+  });
+
+  it("saves, and queues the kind's records for recall and search again", async () => {
+    await setHidden(null);
+    h.sent = [];
+    const role = await owner().setHiddenFields({
+      id: ROLE,
+      cannotSee: ["engagement.value"],
+    });
+    expect(role.cannotSee).toEqual(["engagement.value"]);
+    expect(role.reindex).toEqual({
+      kinds: ["engagement"],
+      records: 1,
+      queued: true,
+    });
+    expect(h.sent.map((s) => [s.name, s.data.entityId ?? s.data.documentId]))
+      .toEqual([
+        ["entity-embedding", ENG],
+        ["search-index", ENG],
+      ]);
+  });
+});

@@ -53,6 +53,11 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 vi.mock("./cors-origin.js", () => ({ isAllowedOrigin: () => false }));
+// Hidden fields (team roles): no role hides a field here.
+vi.mock("@synap/database", () => ({
+  getDb: async () => ({}),
+  viewerMaskOf: async () => null,
+}));
 
 import { mountAdminEventStream } from "./admin-event-stream.js";
 

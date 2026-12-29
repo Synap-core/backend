@@ -12,7 +12,11 @@ import { t } from "../init-trpc.js";
 import { TRPCError } from "@trpc/server";
 import { apiKeyService } from "../services/api-keys.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
-import { runPersonGrantIfServed } from "../access/guest-containment.js";
+import {
+  isServedRequest,
+  runPersonGrantIfServed,
+} from "../access/guest-containment.js";
+import { trpcMaskedExit } from "../access/hidden-fields.js";
 import { createLogger } from "@synap-core/core";
 import {
   runWithProbeWrites,
@@ -208,6 +212,8 @@ export const apiKeyMiddleware = t.middleware(
             runWithGrant(grant, () =>
               // Team roles: the key never reads past its person's role.
               runPersonGrantIfServed(ctx.req, effectiveUserId, () =>
+                // Hidden fields (step 5): and its answer leaves masked.
+                trpcMaskedExit(isServedRequest(ctx.req), () =>
                 next({
                   ctx: {
                     ...ctx,
@@ -230,6 +236,7 @@ export const apiKeyMiddleware = t.middleware(
                     grant,
                   },
                 })
+                )
               )
             )
           )
