@@ -77474,6 +77474,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		approveInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				comment?: string | undefined;
+				expectedRevision: number;
+				proposalId: string;
+			};
+			meta: object;
+			output: ProposalExecutorResult;
+		}>;
 		approveSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				comment?: string | undefined;
@@ -77714,6 +77723,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				createdBy: string | null;
 				data: unknown;
+				decidableHere?: true | undefined;
 				dedupHash: string | null;
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;

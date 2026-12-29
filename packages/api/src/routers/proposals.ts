@@ -258,6 +258,8 @@ export {
   type RevertPlannerInput,
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
+import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
+import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
   alreadyDecidedApprovalError,
   applyProposalApproval,
@@ -2026,6 +2028,20 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        // The same verdict `approveInApp` enforces: `true` when a tap in this
+        // app may approve it. Absent means no (never set for anything but a
+        // trusted app's person token), so a client that predates the field
+        // still types against this read.
+        ...((
+          await ordinaryApprovalVerdict({
+            proposal,
+            userId,
+            ctx,
+            roster: rosterReadFor(ctx),
+          }).catch(() => ({ ok: false as const }))
+        ).ok
+          ? { decidableHere: true as const }
+          : {}),
         // The SAME derivation `list` stamps and the `package` filter reads.
         package: reviewPackageOfRow(proposal),
         // The "allow without review" tick the card may offer (an agent-made
@@ -2708,6 +2724,34 @@ export const proposalsRouter = router({
       } finally {
         releaseInPlace?.();
       }
+    }),
+
+  /**
+   * Approve an ORDINARY request with one tap inside a trusted pod app (founder,
+   * 29 Dec 2026): creating or updating ordinary records or documents, undoable,
+   * needing no proof. The rule is `ordinaryApprovalVerdict`; anything it
+   * refuses answers FORBIDDEN with `reasonCode: OPEN_THE_SHEET` and the app
+   * opens the pod's confirm sheet instead. `expectedRevision` is required.
+   * `approve` itself is unchanged (an app's token never holds it).
+   */
+  approveInApp: protectedProcedure
+    .input(
+      z.object({
+        proposalId: z.string(),
+        expectedRevision: z.number().int().nonnegative(),
+        comment: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertMayDecideProposal("approve_ordinary", "approve in the app");
+      return approveOrdinaryInApp({
+        ctx,
+        userId: requireUserId(ctx.userId),
+        proposalId: input.proposalId,
+        expectedRevision: input.expectedRevision,
+        ...(input.comment !== undefined ? { comment: input.comment } : {}),
+        roster: rosterReadFor(ctx),
+      });
     }),
 
   /**
