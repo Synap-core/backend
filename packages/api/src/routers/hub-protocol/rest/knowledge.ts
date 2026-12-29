@@ -513,8 +513,14 @@ export function registerKnowledgeRoutes(app: HubHono): void {
     const body = c.req.valid("json");
 
     try {
+      // `namespace` and `slug` are required columns, derived from the key as
+      // the repository stores them ("namespace:slug"); without them the parse
+      // refused every PUT with a 400.
+      const sep = decodedKey.indexOf(":");
       const parsed = insertKnowledgeKeySchema.parse({
         key: decodedKey,
+        namespace: sep === -1 ? decodedKey : decodedKey.slice(0, sep),
+        slug: sep === -1 ? "" : decodedKey.slice(sep + 1),
         value: body.value,
         status: body.status ?? "active",
         author: body.author ?? authUserId,

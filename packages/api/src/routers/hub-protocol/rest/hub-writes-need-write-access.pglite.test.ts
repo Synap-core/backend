@@ -129,7 +129,9 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   await q(`create unique index on knowledge_keys (key)`);
-  await q(`create unique index on agents (intelligence_service_id, slug)`);
+  await q(
+    `create unique index on agents (intelligence_service_id, agent_slug)`
+  );
 
   for (const u of [OWNER, VIEWER, EDITOR]) {
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
@@ -342,7 +344,7 @@ describe("POST /agents/sync", () => {
   const count = async (slug: string) =>
     (
       await q<{ n: number }>(
-        `select count(*)::int n from agents where slug = $1`,
+        `select count(*)::int n from agents where agent_slug = $1`,
         [slug]
       )
     ).rows[0]!.n;
