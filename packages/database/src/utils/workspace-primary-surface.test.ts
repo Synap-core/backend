@@ -61,4 +61,43 @@ describe("resolveWorkspacePrimarySurface", () => {
       ])
     ).toThrow(/ambiguous/);
   });
+
+  // Founder, 29 Dec 2026: a template's Home may be a page it ships.
+  describe("a document Home names the page the template ships", () => {
+    const pages = { "money-home": "doc-money" };
+
+    it("resolves its documentSlug to the space's document id", () => {
+      expect(
+        resolveWorkspacePrimarySurface(
+          { kind: "document", documentSlug: "money-home", title: "Money" },
+          candidates,
+          pages
+        )
+      ).toEqual({ kind: "document", documentId: "doc-money", title: "Money" });
+    });
+
+    it("a page the space does not have opens its fallback view", () => {
+      expect(
+        resolveWorkspacePrimarySurface(
+          {
+            kind: "document",
+            documentSlug: "money-home",
+            fallback: { kind: "view", viewSlug: "accounts" },
+          },
+          candidates,
+          {}
+        )
+      ).toEqual({ kind: "view", viewId: "view-accounts" });
+    });
+
+    it("with no fallback, a page the space does not have fails (never a Home on nothing)", () => {
+      expect(() =>
+        resolveWorkspacePrimarySurface(
+          { kind: "document", documentSlug: "money-home" },
+          candidates,
+          { "other-page": "doc-other" }
+        )
+      ).toThrow('documentSlug "money-home" did not match a document');
+    });
+  });
 });

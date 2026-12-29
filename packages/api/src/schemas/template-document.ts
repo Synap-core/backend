@@ -14,6 +14,10 @@
  */
 import { z } from "zod";
 import type { WorkspaceDocumentInput } from "@synap-core/types/workspaces/definition";
+import {
+  parseDeclaredReads,
+  type CellBridgeDeclaredReads,
+} from "@synap-core/types/cell-bridge";
 
 /** A template document slug: kebab-case, stable across template versions. */
 export const TEMPLATE_DOCUMENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -23,7 +27,16 @@ export const templateDocumentSchema = z.object({
     message: "a document slug is kebab-case (a-z, 0-9, -)",
   }),
   title: z.string().trim().min(1),
+  /** `html`: a self-contained page run in the host's isolated frame. */
+  type: z.enum(["markdown", "html"]).optional(),
   content: z.string(),
+  /** An HTML page's declared reads, inside the frame read ceiling. */
+  reads: z
+    .custom<CellBridgeDeclaredReads>((value) => parseDeclaredReads(value).ok, {
+      message:
+        "reads must be a list of { op, params? } inside the frame read ceiling",
+    })
+    .optional(),
   scope: z.enum(["space", "pod"]).optional(),
 });
 

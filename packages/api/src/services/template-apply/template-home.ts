@@ -2,7 +2,8 @@
  * A template's Home arrives with its update.
  *
  * A template DECLARES a Home (`layoutConfig.primarySurface`: a view, a cell, a
- * url or an app; a cell may be one the template ships itself). It is applied
+ * url, an app, or a page it ships, `{kind: "document", documentSlug}`, founder
+ * 29 Dec 2026; a cell may be one the template ships itself). It is applied
  * AFTER layer two, and only when what it points at is really there, on a
  * create and on an update alike (it used to be set on create alone, before its
  * cell existed). What was GIVEN is on the template's record
@@ -30,6 +31,7 @@ import {
   liveLinkWhere,
   resolveWorkspacePrimarySurface,
   setTemplateGivenValue,
+  templateDocumentsOfSpace,
   START_HOME_KEY,
   type TemplateGiven,
   type WorkspaceDefinitionInput,
@@ -37,6 +39,7 @@ import {
 } from "@synap/database";
 import {
   cellInstances,
+  documents,
   links,
   views,
   widgetDefinitions,
@@ -104,7 +107,8 @@ async function currentIdentity(workspaceId: string): Promise<string | null> {
 
 /**
  * The Home the definition declares, when what it points at is in the space:
- * a view it holds, a cell this template ships that is installed. Null: none
+ * a view it holds, a cell this template ships that is installed, a page it
+ * ships that is live in the space (else its fallback view). Null: none
  * declared, or not there (never a Home pointing at nothing).
  */
 async function declaredHere(
@@ -122,6 +126,12 @@ async function declaredHere(
     })
     .from(views)
     .where(eq(views.workspaceId, workspaceId));
+  // A page Home: the template's LIVE documents of the space, by slug (one the
+  // person deleted is not brought back as the Home).
+  const pages: Record<string, string> = {};
+  if (authored.kind === "document")
+    for (const [slug, row] of await templateDocumentsOfSpace(db, workspaceId))
+      if (row.live) pages[slug] = row.id;
   let resolved;
   try {
     resolved = resolveWorkspacePrimarySurface(
@@ -130,7 +140,8 @@ async function declaredHere(
         id: v.id,
         name: v.name,
         ...(typeof v.slug === "string" ? { slug: v.slug } : {}),
-      }))
+      })),
+      pages
     );
   } catch {
     return null; // a view the space does not hold, or holds twice
@@ -159,6 +170,14 @@ async function declaredHere(
   }
   if (choice.kind === "link")
     return { choice, name: choice.title || choice.url || choice.appId || "" };
+  if (choice.kind === "document") {
+    const [page] = await db
+      .select({ title: documents.title })
+      .from(documents)
+      .where(eq(documents.id, choice.documentId))
+      .limit(1);
+    return page ? { choice, name: choice.title || page.title || "" } : null;
+  }
   return { choice, name: choice.title ?? "" };
 }
 

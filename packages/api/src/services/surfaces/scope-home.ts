@@ -44,6 +44,7 @@ import type { SurfaceRef, SurfaceRow } from "@synap-core/types/surfaces";
 import type { AccessContext } from "../../access/context.js";
 import {
   anchorWorkspaceId,
+  homeDocumentProblem,
   readAttachedSurfaces,
   replaceSlot,
 } from "./attach.js";
@@ -179,6 +180,11 @@ export async function setScopeHome(
       alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
+  }
+  if (choice?.kind === "document") {
+    // Only an HTML page or a markdown document is a Home (founder, 29 Dec 2026).
+    const notAHome = await homeDocumentProblem(choice.documentId);
+    if (notAHome) throw new Error(notAHome);
   }
   const surface: SurfaceRef | null =
     choice?.kind === "view"
