@@ -99,7 +99,10 @@ vi.mock("../../../connectors/team-tools.js", async (importOriginal) => ({
 // plain limited key held by a person (adopted by the auth door).
 vi.mock("../../../services/app-person-token.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  classifyAppPersonKey: async () => ({ kind: "not_person" }),
+  classifyAppPersonKey: async (a: { grant: unknown }) => ({
+    kind: "person",
+    grant: a.grant,
+  }),
 }));
 vi.mock("../../../connectors/app-return.js", () => ({
   appReturnFor: (...a: unknown[]) => h.appReturnFor(...a),

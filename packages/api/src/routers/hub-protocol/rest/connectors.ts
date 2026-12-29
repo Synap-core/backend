@@ -135,18 +135,23 @@ async function toolNotOfferedFor(
   c: { get: (k: string) => unknown },
   service: string
 ) {
-  if (c.get("agentUserId") || c.get("keyType") === "is_internal") return null;
+  if (c.get("keyType") === "is_internal") return null;
+  // An app (its grant names it) acts for the person who connected it, even
+  // when the pod holds it as an agent identity: it is refused like them.
+  if (c.get("agentUserId") && !getRequestGrant()?.clientId) return null;
   return teamToolRefusal(c.get("userId") as string, service);
 }
 
 /**
- * Is this an APP's person token: a limited key that is neither an agent nor
- * the AI service and that names the app it acts for (`grant.clientId`)? It
+ * Is this an APP's token: a limited key, not the AI service's, that names the
+ * app it acts for (`grant.clientId`)? It
  * reads the pod's tools in the app's own shape (`appToolList`).
  */
 function appClientIdOf(c: { get: (k: string) => unknown }): string | null {
   if (!asksPerson(c)) return null;
-  if (c.get("agentUserId") || c.get("keyType") === "is_internal") return null;
+  if (c.get("keyType") === "is_internal") return null;
+  // An app is named by its grant (`clientId`), whether the pod holds its key
+  // as the person's own or as the app's agent identity: a plain agent names none.
   return getRequestGrant()?.clientId ?? null;
 }
 
