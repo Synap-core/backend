@@ -28,6 +28,8 @@ const h = vi.hoisted(() => {
     link: undefined as unknown,
     plan: null as unknown,
     resources: { read: "failed" } as unknown,
+    owner: null as unknown,
+    ownerFails: false,
   };
 });
 
@@ -90,6 +92,10 @@ vi.mock("@synap/database", () => ({
   readControlPlaneLink: async () => h.link,
   readControlPlaneEntitlement: async () => h.plan,
   readControlPlaneEntitlementSync: async () => null,
+  readPodOwnerAccess: async () => {
+    if (h.ownerFails) throw new Error("db down");
+    return h.owner;
+  },
   eq: vi.fn(),
   and: vi.fn(),
   sql: vi.fn(),
@@ -146,6 +152,8 @@ beforeEach(() => {
   };
   h.plan = null;
   h.resources = { read: "failed" };
+  h.owner = null;
+  h.ownerFails = false;
 });
 
 describe("GET /api/provision/status → who reads the details", () => {
@@ -168,11 +176,13 @@ describe("GET /api/provision/status → who reads the details", () => {
       "courier",
       "splitBrain",
       "podRole",
+      "owner",
     ]) {
       expect(body, k).not.toHaveProperty(k);
     }
     expect(JSON.stringify(body)).not.toContain("pod-secret-id");
     expect(JSON.stringify(body)).not.toContain("is.invalid");
+    expect(JSON.stringify(body)).not.toContain("owner@example.com");
     expect(h.probes).toBe(0);
   });
 
@@ -217,6 +227,34 @@ describe("GET /api/provision/status → who reads the details", () => {
     ).json()) as Record<string, unknown>;
     expect(member.restricted).toBe(true);
     expect(member).not.toHaveProperty("updates");
+  });
+});
+
+describe("GET /api/provision/status → owner", () => {
+  const access = {
+    podRole: "owner",
+    podMember: true,
+    workspaceScopes: [],
+    projectScopes: [],
+  };
+
+  it("the CP reads the owner's email and projection; the public answer never has it", async () => {
+    h.owner = { email: "owner@example.com", access };
+    expect((await status()).owner).toEqual({
+      read: "ok",
+      email: "owner@example.com",
+      access,
+    });
+    const anon = await provisionRouter.request("/status");
+    expect(JSON.stringify(await anon.json())).not.toContain(
+      "owner@example.com"
+    );
+  });
+
+  it("no owner reads none; a failed read says so, never none", async () => {
+    expect((await status()).owner).toEqual({ read: "none" });
+    h.ownerFails = true;
+    expect((await status()).owner).toEqual({ read: "failed" });
   });
 });
 

@@ -89,9 +89,9 @@ const orchestrator = () =>
   new ImportOrchestrator({ workspaceId: WS, userId: "user-1", trpcCtx: {} });
 
 const vault = [
-  { path: "Projects/WineSafe/todo.md", content: "Todo body" },
-  { path: "Projects/WineSafe/WineSafe.md", content: "Hub body" },
-  { path: "Projects/WineSafe/notes.md", content: "Notes body" },
+  { path: "Projects/TrailMate/todo.md", content: "Todo body" },
+  { path: "Projects/TrailMate/TrailMate.md", content: "Hub body" },
+  { path: "Projects/TrailMate/notes.md", content: "Notes body" },
   { path: "Projects/other.md", content: "Other body" },
 ];
 
@@ -128,7 +128,7 @@ function expectFolderGraph(
     creates(ops)
       .map((o) => o.title)
       .sort()
-  ).toEqual(["WineSafe", "notes", "other", "todo"]);
+  ).toEqual(["TrailMate", "notes", "other", "todo"]);
   for (const op of creates(ops)) {
     expect(op.properties?.isContainer).toBeUndefined();
     expect(op.properties?.corpusIntent).toBeUndefined();
@@ -139,13 +139,13 @@ function expectFolderGraph(
       creates(ops).map((o) => [o.title ?? "", o.properties?.folder])
     )
   ).toEqual({
-    WineSafe: "Projects/WineSafe",
-    notes: "Projects/WineSafe",
-    todo: "Projects/WineSafe",
+    TrailMate: "Projects/TrailMate",
+    notes: "Projects/TrailMate",
+    todo: "Projects/TrailMate",
     other: "Projects",
   });
   // The folder note parents the folder's other notes, and nothing else.
-  const hub = refOf(ops, "WineSafe");
+  const hub = refOf(ops, "TrailMate");
   expect(
     parentOf(ops)
       .map((r) => [r.sourceRef, r.targetRef])
@@ -160,7 +160,7 @@ function expectFolderGraph(
   expect(corpusMap.folderHandling).toEqual([
     { path: "Projects", items: 1, handling: "tag" },
     {
-      path: "Projects/WineSafe",
+      path: "Projects/TrailMate",
       items: 3,
       handling: "folder-note",
       folderNoteRef: hub,
@@ -288,7 +288,7 @@ describe("the excerpt ask is assembled inside the IS budget", () => {
 
 describe("a record the pod already held is mentioned by the note, not drawn from it", () => {
   it.each(["analyze", "analyzeLarge"] as const)("%s", async (door) => {
-    // The live run: "Iexec" linked to a company older than the note.
+    // The live run: "Veloce" linked to a company older than the note.
     const answer = h.deep.getMockImplementation()!;
     h.deep.mockImplementationOnce(async (...args) => {
       const out = await answer(...args);
@@ -297,7 +297,7 @@ describe("a record the pod already held is mentioned by the note, not drawn from
           op: "create_entity",
           ref: "e0",
           profileSlug: "company",
-          title: "Iexec",
+          title: "Veloce",
           existingEntityId: "bf2676ea-f05e-4349-80db-c0ba344e323d",
         },
         {
@@ -315,7 +315,7 @@ describe("a record the pod already held is mentioned by the note, not drawn from
       aiStructure: true,
       previewOnly: true,
     });
-    const record = creates(out.operations).find((o) => o.title === "Iexec")!;
+    const record = creates(out.operations).find((o) => o.title === "Veloce")!;
     const links = out.operations.filter(
       (o): o is RelationOp =>
         o.op === "create_relation" &&
@@ -365,19 +365,19 @@ describe("a folder is path data, a folder note is the parent", () => {
   });
 
   it("a folder note named like its folder, linked by NAME to the pod's record of that name, stays the folder's note", async () => {
-    // Finding 8f4a7a2c (real vault, proposal de0ca41c): Hashguard/Hashguard.md
-    // and Smart live revolution/Smart live revolution.md matched records the
+    // Finding 8f4a7a2c (real vault, proposal de0ca41c): Lantern/Lantern.md
+    // and Slow streets movement/Slow streets movement.md matched records the
     // pod already held by name; refused as folder notes, their folders lost
     // their confirmation (one was not proposed, one folded into its parent).
     const older = {
       id: "22222222-2222-4222-8222-222222222222",
       type: "note",
-      title: "WineSafe",
+      title: "TrailMate",
       properties: {},
     };
     h.identityCandidates.mockResolvedValue({
       podCandidates: new Map([
-        [`note|${normalizeLinkTargetName("WineSafe")}`, [older]],
+        [`note|${normalizeLinkTargetName("TrailMate")}`, [older]],
       ]),
       signalHits: new Map(),
     });
@@ -397,7 +397,7 @@ describe("a folder is path data, a folder note is the parent", () => {
         { analyzeChunkSize: 2 }
       ),
     ]) {
-      const hub = creates(out.operations).find((o) => o.title === "WineSafe");
+      const hub = creates(out.operations).find((o) => o.title === "TrailMate");
       expect(hub?.existingEntityId).toBe(older.id);
       expect(
         parentOf(out.operations)
@@ -411,10 +411,10 @@ describe("a folder is path data, a folder note is the parent", () => {
       );
       expect(
         corpusMapOf(out.stats).folderHandling.find(
-          (f) => f.path === "Projects/WineSafe"
+          (f) => f.path === "Projects/TrailMate"
         )
       ).toEqual({
-        path: "Projects/WineSafe",
+        path: "Projects/TrailMate",
         items: 3,
         handling: "folder-note",
         folderNoteRef: hub!.ref,
@@ -423,9 +423,9 @@ describe("a folder is path data, a folder note is the parent", () => {
   });
 
   const indexVault = [
-    { path: "Projects/WineSafe/index.md", content: "Hub body" },
-    { path: "Projects/WineSafe/notes.md", content: "Notes body" },
-    { path: "Projects/WineSafe/todo.md", content: "Todo body" },
+    { path: "Projects/TrailMate/index.md", content: "Hub body" },
+    { path: "Projects/TrailMate/notes.md", content: "Notes body" },
+    { path: "Projects/TrailMate/todo.md", content: "Todo body" },
   ];
   const olderIndex = (properties: Record<string, unknown>) => ({
     id: "33333333-3333-4333-8333-333333333333",
@@ -461,7 +461,7 @@ describe("a folder is path data, a folder note is the parent", () => {
       podCandidates: new Map([
         [
           `note|${normalizeLinkTargetName("index")}`,
-          [olderIndex({ sourcePath: "Projects/WineSafe/index.md" })],
+          [olderIndex({ sourcePath: "Projects/TrailMate/index.md" })],
         ],
       ]),
       signalHits: new Map(),
@@ -494,12 +494,12 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
     const older = {
       id: "44444444-4444-4444-8444-444444444444",
       type: "note",
-      title: "WineSafe",
+      title: "TrailMate",
       properties,
     };
     h.identityCandidates.mockResolvedValue({
       podCandidates: new Map([
-        [`note|${normalizeLinkTargetName("WineSafe")}`, [older]],
+        [`note|${normalizeLinkTargetName("TrailMate")}`, [older]],
       ]),
       signalHits: new Map(),
     });
@@ -552,7 +552,7 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
           [
             older.id,
             {
-              title: "WineSafe",
+              title: "TrailMate",
               properties: { contentHash: importContentHash("older") },
               body: { documentId: "d1", revision: 7, content: "A summary" },
             },
@@ -573,7 +573,7 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
         baseRevision: 7,
       });
       expect(
-        creates(out.operations).find((o) => o.title === "WineSafe")
+        creates(out.operations).find((o) => o.title === "TrailMate")
           ?.existingEntityId
       ).toBe(older.id);
       const quality = out.quality as {
@@ -594,7 +594,7 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
           [
             older.id,
             {
-              title: "WineSafe",
+              title: "TrailMate",
               properties: {},
               body: { documentId: "d1", revision: 1, content: "Hub body\n" },
             },
@@ -607,7 +607,7 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
           [
             older.id,
             {
-              title: "WineSafe",
+              title: "TrailMate",
               properties: {},
               body: { documentId: "d1", revision: 1, content: "A summary" },
             },

@@ -8,7 +8,12 @@
  * A HINT, never trusted (`cleanLoginHint`, shared with the pod's
  * /authorize, decides what is kept).
  */
-import { cleanLoginHint, confirmItsYouReason } from "@synap-core/types/sign-in";
+import {
+  cleanLoginHint,
+  cleanSignInHint,
+  confirmItsYouReason,
+  type SignInHint,
+} from "@synap-core/types/sign-in";
 
 const CONSENT_PATH = "/oauth/consent";
 
@@ -42,6 +47,39 @@ export function loginHintFor(
 ): string | null {
   if (direct !== undefined) return cleanLoginHint(direct);
   return cleanLoginHint(consentRequest(returnTo)?.get("login_hint"));
+}
+
+/**
+ * The app's `synap_sign_in` hint for this sign-in (`cloud`: it came from a
+ * Synap Cloud pod chooser): `?synap_sign_in=`, else the consent it returns to
+ * (where `/authorize` put it). Only that value is read.
+ */
+export function signInHintFor(
+  direct: string | undefined,
+  returnTo: string
+): SignInHint | null {
+  if (direct !== undefined) return cleanSignInHint(direct);
+  return cleanSignInHint(consentRequest(returnTo)?.get("synap_sign_in"));
+}
+
+/**
+ * May `/login` press Synap Cloud by itself: the page-level conditions (no flow
+ * id, no refresh, a Cloud-allowed credential). Here, not beside the start it
+ * allows (`lib/cloud-auto-start.ts`): the page asks it on the server, and that
+ * file reads browser-only code.
+ */
+export function autoStartsCloud(opts: {
+  hint: string | null;
+  flowId: string | null;
+  refresh: boolean;
+  podCredentialOnly: boolean;
+}): boolean {
+  return (
+    cleanSignInHint(opts.hint) === "cloud" &&
+    opts.flowId === null &&
+    !opts.refresh &&
+    !opts.podCredentialOnly
+  );
 }
 
 interface FlowNodes {

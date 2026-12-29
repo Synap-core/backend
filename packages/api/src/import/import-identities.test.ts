@@ -561,12 +561,12 @@ describe("a file moved to another source links to its record by content", () => 
 });
 
 describe("a pod record is paired by name with at most one file (finding 16497771)", () => {
-  // Live verification, 18 Dec 2026: two `Hashguard.md` files (a project's
+  // Live verification, 18 Dec 2026: two `Lantern.md` files (a project's
   // folder note and another folder's note) both matched one older pod note
   // by name; its one update mixed the two files and the folder note's body
   // was lost.
   const OLD_NOTE = "88888888-8888-4888-8888-888888888888";
-  const hashguard = (
+  const lantern = (
     ref: string,
     tags: string[],
     content: string
@@ -574,30 +574,26 @@ describe("a pod record is paired by name with at most one file (finding 16497771
     op: "create_entity",
     profileSlug: "note",
     ref,
-    title: "Hashguard",
+    title: "Lantern",
     properties: { tags, content },
   });
-  const OTHER = hashguard("t1", ["other"], "The other folder's note.");
-  const FOLDER_NOTE = hashguard(
-    "t2",
-    ["project"],
-    "The project's folder note."
-  );
+  const OTHER = lantern("t1", ["other"], "The other folder's note.");
+  const FOLDER_NOTE = lantern("t2", ["project"], "The project's folder note.");
   const SOURCES = new Map([
-    ["t1", "Other/Hashguard.md"],
-    ["t2", "Projects/Hashguard/Hashguard.md"],
+    ["t1", "Other/Lantern.md"],
+    ["t2", "Projects/Lantern/Lantern.md"],
   ]);
   const plan = (podProperties: Record<string, unknown>) =>
     planImportIdentities({
       operations: [OTHER, FOLDER_NOTE],
       podCandidates: new Map([
         [
-          "note|hashguard",
+          "note|lantern",
           [
             {
               id: OLD_NOTE,
               type: "note",
-              title: "Hashguard",
+              title: "Lantern",
               properties: podProperties,
             },
           ],
@@ -616,7 +612,7 @@ describe("a pod record is paired by name with at most one file (finding 16497771
     ) as CompositeUpdateEntityOp[];
 
   it("the file whose folder fits the record's is its one match; the other is a new record", () => {
-    const p = plan({ folder: "5. Projects/Hashguard" });
+    const p = plan({ folder: "5. Projects/Lantern" });
     expect(p.matchedByName.map((d) => [d.ref, d.target])).toEqual([
       ["t2", OLD_NOTE],
     ]);
@@ -652,21 +648,21 @@ describe("a pod record is paired by name with at most one file (finding 16497771
       operations: [OTHER, FOLDER_NOTE],
       podCandidates: new Map([
         [
-          "note|hashguard",
+          "note|lantern",
           [
             {
               id: OLD_NOTE,
               type: "note",
-              title: "Hashguard",
-              properties: { folder: "Hashguard" },
+              title: "Lantern",
+              properties: { folder: "Lantern" },
             },
           ],
         ],
       ]),
       signalHits: new Map(),
       sourceByRef: new Map([
-        ["t1", "a/Hashguard/Hashguard.md"],
-        ["t2", "b/Hashguard/Hashguard.md"],
+        ["t1", "a/Lantern/Lantern.md"],
+        ["t2", "b/Lantern/Lantern.md"],
       ]),
     });
     expect(p.matchedByName).toEqual([]);
@@ -678,12 +674,12 @@ describe("a pod record is paired by name with at most one file (finding 16497771
       operations: [OTHER],
       podCandidates: new Map([
         [
-          "note|hashguard",
-          [{ id: OLD_NOTE, type: "note", title: "Hashguard", properties: {} }],
+          "note|lantern",
+          [{ id: OLD_NOTE, type: "note", title: "Lantern", properties: {} }],
         ],
       ]),
       signalHits: new Map(),
-      sourceByRef: new Map([["t1", "Other/Hashguard.md"]]),
+      sourceByRef: new Map([["t1", "Other/Lantern.md"]]),
     });
     expect(p.matchedByName.map((d) => d.target)).toEqual([OLD_NOTE]);
   });
@@ -694,21 +690,21 @@ describe("planNameMatchedTextUpdates (finding 58fee15d)", () => {
   const record: PodIdentityCandidate = {
     id: OLD,
     type: "note",
-    title: "Hashguard",
+    title: "Lantern",
     properties: {},
   };
   const file = {
     ref: "src0",
-    path: "5. Projects/Started projects/Hashguard/Hashguard.md",
-    title: "Hashguard",
-    body: "Hashguard, the newer text of the file.",
+    path: "5. Projects/Started projects/Lantern/Lantern.md",
+    title: "Lantern",
+    body: "Lantern, the newer text of the file.",
   };
   const plan = (now: Partial<ImportedEntityNow> | undefined) =>
     planNameMatchedTextUpdates({
       files: [file],
       linkedTo: new Map([["src0", record]]),
       current: now
-        ? new Map([[OLD, { title: "Hashguard", properties: {}, ...now }]])
+        ? new Map([[OLD, { title: "Lantern", properties: {}, ...now }]])
         : new Map(),
     });
 
@@ -776,7 +772,7 @@ describe("planNameMatchedTextUpdates (finding 58fee15d)", () => {
       body: {
         documentId: "d1",
         revision: 4,
-        content: `# Hashguard\n\n${file.body}`,
+        content: `# Lantern\n\n${file.body}`,
       },
     });
     expect(p.operations).toEqual([]);

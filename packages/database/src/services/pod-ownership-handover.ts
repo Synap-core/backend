@@ -20,7 +20,10 @@
  *   - `pod_members` (`setPodRole`): the new owner's row is `owner` and live,
  *     the old owner's is `admin` (`ownerAndActor` reads the owner there);
  *   - `pod_settings.settings.managedBy`: the old owner, and since when — the
- *     mark "end managed service" (Lane D2) reads;
+ *     mark "end managed service" (Lane D2) reads. A pod that is ALREADY
+ *     managed keeps its mark's manager and date through a later hand-over
+ *     (the client changing the owner again must not become its manager);
+ *     only `ownerUserId` and `inviteId` follow;
  *   - whatever the caller's `within` writes in the same transaction (the
  *     accept door: the acceptance record and spending the invite), so the
  *     pod never changes hands while its invite stays redeemable.
@@ -68,6 +71,8 @@ export interface PodOwnershipHandover {
   /** The pod-visible spaces whose roles followed the hand-over. */
   spaceIds: string[];
   managedBy: PodManagedMark;
+  /** False when the pod already carried a managed mark (a later hand-over). */
+  firstHandover: boolean;
 }
 
 /** `settings.managedBy` key on the singleton `pod_settings` row. */
@@ -196,19 +201,31 @@ export async function handOverPodOwnership(
       invitedBy: fromUserId,
     });
 
-    // The managed mark, on the singleton row (created when absent).
-    const managedBy: PodManagedMark = {
-      userId: fromUserId,
-      since: at.toISOString(),
-      ownerUserId: toUserId,
-      inviteId: args.inviteId ?? null,
-    };
-    const patch: PodSettingsBlob = { [POD_MANAGED_BY_SETTING]: managedBy };
+    // The managed mark, on the singleton row (created when absent). A pod
+    // that is already managed keeps who manages it and since when: a second
+    // hand-over (the client passing the pod on) only moves the owner.
     const [settingsRow] = await tx
-      .select({ id: podSettings.id })
+      .select({ id: podSettings.id, settings: podSettings.settings })
       .from(podSettings)
       .orderBy(asc(podSettings.createdAt))
       .limit(1);
+    const existing = (settingsRow?.settings as PodSettingsBlob | undefined)?.[
+      POD_MANAGED_BY_SETTING
+    ];
+    const firstHandover = !(existing && typeof existing.userId === "string");
+    const managedBy: PodManagedMark = firstHandover
+      ? {
+          userId: fromUserId,
+          since: at.toISOString(),
+          ownerUserId: toUserId,
+          inviteId: args.inviteId ?? null,
+        }
+      : {
+          ...existing!,
+          ownerUserId: toUserId,
+          inviteId: args.inviteId ?? null,
+        };
+    const patch: PodSettingsBlob = { [POD_MANAGED_BY_SETTING]: managedBy };
     if (settingsRow) {
       await tx
         .update(podSettings)
@@ -223,7 +240,12 @@ export async function handOverPodOwnership(
 
     if (args.within) await args.within(tx);
 
-    return { podAdminWorkspaceId: podAdmin.id, spaceIds, managedBy };
+    return {
+      podAdminWorkspaceId: podAdmin.id,
+      spaceIds,
+      managedBy,
+      firstHandover,
+    };
   });
 }
 

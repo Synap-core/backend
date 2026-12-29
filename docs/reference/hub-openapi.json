@@ -5657,6 +5657,7 @@
                       "required": ["shapeId", "x", "y", "via"]
                     },
                     "text": { "type": "string" },
+                    "bend": { "type": "number" },
                     "style": {
                       "type": "object",
                       "properties": {
@@ -5726,7 +5727,8 @@
               }
             },
             "required": ["pages", "shapes", "arrows", "counts", "bounds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
         "required": [
           "viewId",
@@ -5737,8 +5739,64 @@
           "asOf",
           "access",
           "contentVersion",
-          "scene"
+          "scene",
+          "layout"
         ]
+      },
+      "BoardLayout": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "faults", "nothing_to_check", "unavailable"]
+          },
+          "reason": { "type": "string" },
+          "say": { "type": "string" },
+          "covers": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": ["board", "section", "placed"]
+              },
+              "pieces": { "type": "number" },
+              "judged": { "type": "number" },
+              "notMeasured": { "type": "number" }
+            },
+            "required": ["scope", "pieces", "judged", "notMeasured"]
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "overlap",
+                    "cut_by_section",
+                    "bad_arrow",
+                    "unreadable",
+                    "no_sections",
+                    "fake_title",
+                    "too_small",
+                    "list_as_cards",
+                    "almost_aligned"
+                  ]
+                },
+                "shapes": { "type": "array", "items": { "type": "string" } },
+                "count": { "type": "number" },
+                "wrong": { "type": "string" },
+                "fix": { "type": "string" }
+              },
+              "required": ["code", "shapes", "count", "wrong", "fix"]
+            }
+          },
+          "more": { "type": "number" },
+          "elsewhere": { "type": "number" }
+        },
+        "required": ["status"],
+        "description": "The layout faults of what agents placed, worst first, each with its fix. `unavailable` means the check did not run, never that the layout is good."
       },
       "BoardPlacementResult": {
         "type": "object",
@@ -5781,9 +5839,10 @@
               "reviewUrl": { "type": "string" }
             },
             "required": ["status", "shapeIds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
-        "required": ["viewId", "documentId", "workspaceId"]
+        "required": ["viewId", "documentId", "workspaceId", "layout"]
       },
       "BoardPlacementRequest": {
         "type": "object",
@@ -7331,6 +7390,73 @@
                     "sameAsHeld": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
+                },
+                "members": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string" },
+                    "parents": {
+                      "type": "object",
+                      "properties": {
+                        "done": { "type": "number" },
+                        "known": { "type": "number" }
+                      },
+                      "required": ["done", "known"]
+                    },
+                    "read": { "type": "number" },
+                    "announced": { "type": ["number", "null"] },
+                    "filling": { "type": "boolean" },
+                    "failed": { "type": "number" },
+                    "error": { "type": "string" },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "errorClass": {
+                          "type": "string",
+                          "enum": [
+                            "auth",
+                            "no_connection",
+                            "transient",
+                            "permission",
+                            "target_missing",
+                            "provider",
+                            "missing_field",
+                            "validation",
+                            "conflict",
+                            "kind_missing",
+                            "not_connected",
+                            "do_not_contact",
+                            "rate_limited",
+                            "provider_setup",
+                            "space_choice",
+                            "unknown"
+                          ]
+                        },
+                        "remedy": {
+                          "type": "string",
+                          "enum": [
+                            "reconnect",
+                            "provider_setup",
+                            "permission",
+                            "choose_space",
+                            "rate_limit",
+                            "temporary",
+                            "our_bug"
+                          ]
+                        },
+                        "retryAt": { "type": "string" }
+                      },
+                      "required": ["errorClass"]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "parents",
+                    "read",
+                    "announced",
+                    "filling",
+                    "failed"
+                  ]
                 },
                 "proposalId": { "type": "string" },
                 "keepSyncing": {
@@ -11586,6 +11712,84 @@
             }
           },
           "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/users/me/seen": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "When the person last looked",
+        "description": "The person's ONE \"last seen\" marker (`seenAt`, null = never stamped), the same stamp pod admin's Home reads, so \"what moved since you left\" follows the person across devices. A scoped key (an app signed in as you) needs `preference.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The marker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No hub-protocol.read, or no preference.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["Users"],
+        "summary": "Mark that the person has looked",
+        "description": "Sets the person's ONE \"last seen\" marker to `at` (default now), the stamp pod admin's Home shares. A time more than a few minutes in the future is refused (400), and the marker never moves backwards: the later of the stored and the given time is kept, and returned. A PERSON's act only: an agent key is refused `PERSON_ONLY` (an agent marking you as having looked would hide what moved from you). A scoped key (an app signed in as you) needs `preference.update`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The marker now stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or `at` in the future",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "PERSON_ONLY (agent key) or GRANT_DENIED (no preference.update)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
         }
       }
     },
@@ -42284,6 +42488,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42321,6 +42526,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42358,6 +42564,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42395,6 +42602,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42432,6 +42640,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42469,6 +42678,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42506,6 +42716,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42543,6 +42754,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42580,6 +42792,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42646,6 +42859,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42683,6 +42897,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42720,6 +42935,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42757,6 +42973,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42794,6 +43011,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42831,6 +43049,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42868,6 +43087,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -61438,6 +61658,115 @@
         }
       }
     },
+    "/focus-sessions/{id}/outputs/attest": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Close an \"act\" ask: \"I did it\" (people only)",
+        "description": "The person says they did the thing an agent handed them (signed it, sent it): the slot is closed as done, the receipt is posted in the session room as the person, and the agent that handed it over is woken. Only for an `act` ask or an ask-less slot a person owes; an ask that wants an answer is refused (400 `ask_invalid:`: answer it through `/outputs/answer`). Refused (403) for an agent key. 409 when the slot has already moved on (done, retired, not the person's) or its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind the tap to the ask the person saw. Emits `focus_session.slot_attested.completed`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "askFingerprint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
+                },
+                "required": ["expectedLabel"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "expectedLabel": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "messageId": { "type": ["string", "null"] },
+                    "questionId": { "type": ["string", "null"] },
+                    "wokeAgentType": { "type": ["string", "null"] },
+                    "triggered": { "type": "boolean" }
+                  },
+                  "required": [
+                    "ok",
+                    "expectedLabel",
+                    "kind",
+                    "messageId",
+                    "questionId",
+                    "wokeAgentType",
+                    "triggered"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The slot already moved on, or its ask changed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/answers/relay": {
       "post": {
         "tags": ["FocusSessions"],
@@ -62027,11 +62356,154 @@
         }
       }
     },
+    "/focus-sessions/{id}/code-pass": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Get a code host token for the live claimed run",
+        "description": "Design 2763e190 G2b: a worker run asks for a token of its code host (`host`, GitHub today) narrowed to the repositories its person allowed agents to push to (`repos` narrows them further; default: all of them), with write access to push a branch and open its change for review, valid at most one hour. Git signs in over https to `host` with `username` and `secret`. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The secret is never stored or logged by the pod: keep it in memory and never print it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "epoch": { "type": "integer", "minimum": 1 },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 201
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  }
+                },
+                "required": ["process", "epoch"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "host": { "type": "string" },
+                    "username": { "type": "string" },
+                    "secret": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "repos": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": [
+                    "host",
+                    "username",
+                    "secret",
+                    "expiresAt",
+                    "repos"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the live claimed run",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "424": {
+            "description": "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many passes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Control Plane failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "No Control Plane",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/github-pass": {
       "post": {
         "tags": ["FocusSessions"],
-        "summary": "Get a GitHub token for the live claimed run",
-        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "summary": "Get a GitHub token for the live claimed run (older name)",
+        "description": "The older name of `POST /focus-sessions/{id}/code-pass`, kept for the workers already installed: the same pass, checks, refusals and limit, with GitHub's words in the ask (`repositories`) and the answer. Use `code-pass`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -65319,6 +65791,15 @@
                         "reason": { "type": "string" }
                       },
                       "required": ["status", "reason"]
+                    },
+                    "layout": {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string" },
+                        "reason": { "type": "string" }
+                      },
+                      "required": ["status"],
+                      "additionalProperties": {}
                     }
                   },
                   "required": ["surface", "reads", "tokens", "a11y", "render"]

@@ -382,3 +382,34 @@ export async function markMembersGone(input: {
   );
   return rows.length;
 }
+
+/**
+ * How many places this connection's live stamps hold in a parent (a record at
+ * two positions counts twice): what a read counted, for a parent read before
+ * the count was kept in its progress.
+ */
+export async function countPlaces(input: {
+  parentId: string;
+  type: string;
+  workspaceId: string | null;
+  owner: string;
+  connectionId: string;
+}): Promise<number> {
+  const database = await getDb();
+  const stamp = drizzleSql`(${objectOf(drizzleSql`relations.metadata`)} -> 'members' -> ${input.connectionId}::text)`;
+  const [row] = rowsOf<{ n: number | string }>(
+    await database.execute(drizzleSql`
+      SELECT COALESCE(sum(
+               CASE WHEN jsonb_typeof(${stamp} -> 'at') = 'array'
+                 THEN jsonb_array_length(${stamp} -> 'at') ELSE 0 END), 0) AS n
+        FROM relations
+       WHERE relations.source_kind = 'entity'
+         AND relations.target_kind = 'entity'
+         AND relations.source_entity_id = ${input.parentId}::uuid
+         AND relations.type = ${input.type}
+         AND ${edgeScope(input.workspaceId, input.owner)}
+         AND ${liveRelationWhere()}
+         AND COALESCE(${stamp} ->> 'gone', 'false') <> 'true'`)
+  );
+  return Number(row?.n ?? 0);
+}

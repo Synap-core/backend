@@ -53,6 +53,7 @@ export function registerSurfaceExecutors(): void {
             agentUserId: proposal.agentUserId ?? null,
             data,
             proposalId: input.proposalId,
+            sessionId: proposal.sessionId ?? null,
           });
           if (!made.ok) throw refuse(made.why);
           rows = 1;

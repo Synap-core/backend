@@ -610,7 +610,7 @@ async function decideCapabilityExecution(
   //        below; founder, 27 Dec 2026, session dacc0961). A declared read
   //        returned at 0.7, so only writes reach here.
   if (input.asksFirstWrites === true) {
-    return buildProposeDecision(input, "CAPABILITY_PROPOSE");
+    return buildProposeDecision(input, AUTOMATION_ASKS_FIRST);
   }
 
   // ── 1. Owner bypass — only a GENUINE human owner run (no agentUserId) skips the
@@ -727,6 +727,14 @@ export const LIMITED_KEY_INSTALL = "LIMITED_KEY_INSTALL";
 
 /** `proposals.governance_reason` of a run an untrusted framed view asked for. */
 export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
+
+/**
+ * `proposals.governance_reason` of a write verb an automation stamped to ask
+ * first proposed (`asksFirstWrites`, founder, 27 Dec 2026, session dacc0961).
+ * Its own code, so the run door files the proposal for an unattended run that
+ * would otherwise suppress it, and the review says why it asks.
+ */
+export const AUTOMATION_ASKS_FIRST = "AUTOMATION_ASKS_FIRST";
 
 /**
  * Outward = the verb's intent has an effect other than `read` in

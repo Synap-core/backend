@@ -24,7 +24,7 @@ describe("deep import path — the imported note keeps its folder", () => {
     };
     const res = await deepStructureImportItems(
       adaptItems("obsidian", [
-        { path: "Projects/WineSafe/todo.md", content: "Ship it. #launch" },
+        { path: "Projects/TrailMate/todo.md", content: "Ship it. #launch" },
         { path: "loose.md", content: "At the root." },
       ]),
       client,
@@ -39,7 +39,7 @@ describe("deep import path — the imported note keeps its folder", () => {
       )
     );
     expect(byTitle.todo).toEqual({
-      folder: "Projects/WineSafe",
+      folder: "Projects/TrailMate",
       tags: ["launch"],
     });
     expect(byTitle.loose).toEqual({});

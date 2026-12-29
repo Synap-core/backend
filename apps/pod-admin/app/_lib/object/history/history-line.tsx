@@ -675,7 +675,11 @@ function Decided({ act, t }: { act: HistoryAct; t: T }) {
   );
 }
 
-function decidedText(d: NonNullable<HistoryAct["decision"]>, t: T): string {
+/** "Approved by you": how an act was decided, in words. */
+export function decidedText(
+  d: NonNullable<HistoryAct["decision"]>,
+  t: T
+): string {
   if (d.kind === "failed") return t("decided.failed");
   if (d.kind === "stopped") return t("decided.stopped");
   const you = d.by.kind === "human" && d.by.isViewer;

@@ -72,6 +72,9 @@ import type { Context } from "../types/context.js";
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
 const MEMBER = randomUUID();
+const OTHER = randomUUID();
+const MY_AGENT = randomUUID();
+const OTHERS_AGENT = randomUUID();
 const TOOL = randomUUID();
 const CAP = randomUUID();
 
@@ -93,15 +96,34 @@ const automation = async (
   name: string,
   status: string,
   verbId: string,
-  flowJson: string = flow(verbId)
+  flowJson: string = flow(verbId),
+  owner: string = MEMBER
 ): Promise<string> => {
   const id = randomUUID();
   await q(
     `insert into automations (id, name, status, flow_definition, created_by) values ($1,$2,$3,$4::jsonb,$5)`,
-    [id, name, status, flowJson, MEMBER]
+    [id, name, status, flowJson, owner]
   );
   return id;
 };
+/** The verb's backing skill: what the capability gate reads to call it a read. */
+const skill = (
+  name: string,
+  over: { kind?: string; metadata?: unknown; providerSpec?: unknown } = {}
+) =>
+  q(
+    `insert into skills (id, user_id, name, kind, scope, status, metadata, provider_spec)
+     values (gen_random_uuid(), $1, $2, $3, 'pod', 'active', $4::jsonb, $5::jsonb)`,
+    [
+      MEMBER,
+      name,
+      over.kind ?? "declarative",
+      JSON.stringify(over.metadata ?? {}),
+      over.providerSpec === undefined
+        ? null
+        : JSON.stringify(over.providerSpec),
+    ]
+  );
 /** A space the member owns (a playbook offer lives in one: pod-wide ones are system-managed). */
 const space = async () => {
   const ws = randomUUID();
@@ -149,13 +171,24 @@ beforeAll(async () => {
     `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
     [MEMBER]
   );
+  await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [
+    OTHER,
+  ]);
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, $1 || '@x.test', 'agent', $2)`,
+    [MY_AGENT, MEMBER]
+  );
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, $1 || '@x.test', 'agent', $2)`,
+    [OTHERS_AGENT, OTHER]
+  );
 }, 120_000);
 
 beforeEach(async () => {
   h.catalogFails = false;
   // Several statements: `exec` (a prepared `query` takes exactly one).
   await h.client!.exec(
-    `delete from automations; delete from playbooks; delete from tools; delete from capabilities; delete from links; delete from cp_catalog_cache;`
+    `delete from automations; delete from playbooks; delete from skills; delete from tools; delete from capabilities; delete from links; delete from cp_catalog_cache;`
   );
   // A tool with two verbs, member of the `gh` capability container.
   await q(
@@ -170,9 +203,20 @@ beforeEach(async () => {
       JSON.stringify([
         { id: "gh_get", kind: "read" },
         { id: "gh_merge", kind: "write" },
+        // Named like a read, declared `kind: read`, but no skill AUTHORS it
+        // read-only: the catalog's guess, which the gate refuses.
+        { id: "gh_list", kind: "read" },
+        // Declared reads the gate still asks about (a POST body, propose-only).
+        { id: "gh_search", kind: "read" },
+        { id: "gh_peek", kind: "read" },
       ]),
     ]
   );
+  // gh_get is the one verb provably a read: declared, a GET with no body.
+  await skill("gh_get", {
+    metadata: { readOnly: true },
+    providerSpec: { method: "GET", transport: "rest" },
+  });
   await q(
     `insert into links (id, from_type, from_id, to_type, to_id, link_type)
      values (gen_random_uuid(),'tool',$1,'capability',$2,'member_of')`,
@@ -293,6 +337,87 @@ describe("connectors.setupOffers, in the pod", () => {
   });
 });
 
+describe("connectors.setupOffers, whose things", () => {
+  it("offers only what the caller owns, not a teammate's automation or playbook", async () => {
+    await automation("Mine", "draft", "gh_get");
+    await automation(
+      "Teammate's pod-wide",
+      "draft",
+      "gh_get",
+      flow("gh_get"),
+      OTHER
+    );
+    const ws = await space();
+    await playbook("My playbook", { tools: ["gh_get"] }, "draft", ws);
+    await q(
+      `insert into playbooks (id, name, status, tools, created_by, workspace_id) values (gen_random_uuid(),'Teammate playbook','draft',$1::jsonb,$2,$3)`,
+      [JSON.stringify(["gh_get"]), OTHER, ws]
+    );
+    const out = await offers({ toolId: TOOL });
+    expect(
+      (out.inPod.ok ? out.inPod.offers : []).map((o) => o.name).sort()
+    ).toEqual(["Mine", "My playbook"]);
+  });
+
+  it("offers what the caller's own agent authored, not another person's agent's", async () => {
+    await automation(
+      "By my agent",
+      "draft",
+      "gh_get",
+      flow("gh_get"),
+      MY_AGENT
+    );
+    await automation(
+      "By their agent",
+      "draft",
+      "gh_get",
+      flow("gh_get"),
+      OTHERS_AGENT
+    );
+    const out = await offers({ toolId: TOOL });
+    expect((out.inPod.ok ? out.inPod.offers : []).map((o) => o.name)).toEqual([
+      "By my agent",
+    ]);
+  });
+
+  it("apply inherits it: a teammate's automation id is failed and stays off", async () => {
+    const theirs = await automation(
+      "Teammate's",
+      "draft",
+      "gh_get",
+      flow("gh_get"),
+      OTHER
+    );
+    const out = await connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+      } as unknown as Context)
+      .applySetupOffers({
+        toolId: TOOL,
+        offers: [{ kind: "automation", id: theirs }],
+      });
+    expect(out.results[0]).toMatchObject({ status: "failed" });
+    const row = (await q(`select status from automations where id = $1`, [
+      theirs,
+    ])) as { rows: Array<{ status: string }> };
+    expect(row.rows[0]?.status).toBe("draft");
+  });
+});
+
+describe("connectors.setupOffers, tool status", () => {
+  it.each(["inactive", "error"])(
+    "offers nothing for a %s tool",
+    async (status) => {
+      await automation("Digest", "draft", "gh_get");
+      await q(`update tools set status = $1 where id = $2`, [status, TOOL]);
+      const out = await offers({ toolId: TOOL });
+      expect(out.inPod.ok && out.inPod.offers).toEqual([]);
+      expect(out.tool.verbs).toEqual([]);
+    }
+  );
+});
+
 describe("connectors.setupOffers, from the catalog", () => {
   const catalogRow = (slug: string, name: string, definition: unknown) =>
     q(
@@ -344,12 +469,37 @@ describe("connectors.setupOffers, readOnly", () => {
     return byName;
   };
 
-  it("is true when every verb it calls is a read verb of the tool", async () => {
+  it("is true when every verb it calls is a provable read (the gate's rule)", async () => {
     await automation("Reads only", "draft", "gh_get");
-    await playbook("Reads too", { tools: ["gh_get"] }, "draft", await space());
     const r = await read();
     expect(r.get("Reads only")).toBe(true);
-    expect(r.get("Reads too")).toBe(true);
+  });
+
+  it("is false for a verb only the catalog GUESSES is a read", async () => {
+    // `tools.capabilities[].kind: "read"` is a name heuristic; no skill declares it.
+    await automation("Guessed read", "draft", "gh_list");
+    // Declared read, but it POSTs a body it wrote: outward, the gate asks.
+    await skill("gh_search", {
+      metadata: { readOnly: true },
+      providerSpec: { method: "POST", transport: "rest" },
+    });
+    await automation("Declared body read", "draft", "gh_search");
+    // Declared read AND propose-only: the tighter declaration wins.
+    await skill("gh_peek", {
+      metadata: { readOnly: true, proposeOnly: true },
+      providerSpec: { method: "GET", transport: "rest" },
+    });
+    await automation("Propose-only read", "draft", "gh_peek");
+    const r = await read();
+    expect(r.get("Guessed read")).toBe(false);
+    expect(r.get("Declared body read")).toBe(false);
+    expect(r.get("Propose-only read")).toBe(false);
+  });
+
+  it("is never true for a playbook, even one listing only read verbs", async () => {
+    await playbook("Reads too", { tools: ["gh_get"] }, "draft", await space());
+    const r = await read();
+    expect(r.get("Reads too")).toBe(false);
   });
 
   it("is false when it calls a write verb of the tool", async () => {
@@ -472,13 +622,25 @@ describe("connectors.applySetupOffers", () => {
   });
 
   it("fails an id that is not offered, and touches nothing", async () => {
-    const live = await automation("Already on", "active", "gh_get");
-    const out = await apply([
-      { kind: "automation", id: randomUUID() },
-      { kind: "automation", id: live },
+    const out = await apply([{ kind: "automation", id: randomUUID() }]);
+    expect(out.results.map((r) => r.status)).toEqual(["failed"]);
+  });
+
+  it("applying the same offer twice is applied both times, not a false failure", async () => {
+    const id = await automation("Reads only", "draft", "gh_get");
+    const first = await apply([{ kind: "automation", id }]);
+    const second = await apply([{ kind: "automation", id }]);
+    expect(first.results[0]).toMatchObject({ status: "applied" });
+    expect(second.results).toEqual([
+      expect.objectContaining({
+        kind: "automation",
+        id,
+        name: "Reads only",
+        status: "applied",
+      }),
     ]);
-    expect(out.results.map((r) => r.status)).toEqual(["failed", "failed"]);
-    expect(await statusOf(live)).toBe("active");
+    expect(second.results[0]).not.toHaveProperty("reason");
+    expect(await statusOf(id)).toBe("active");
   });
 
   it("a name the read no longer offers is not switched on blind", async () => {
@@ -551,7 +713,7 @@ describe("applySetupOffers, results per door", () => {
         reason: "boom",
         readOnly: false,
       }),
-      expect.objectContaining({ id: pb, status: "applied", readOnly: true }),
+      expect.objectContaining({ id: pb, status: "applied", readOnly: false }),
     ]);
   });
 

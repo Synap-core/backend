@@ -1,14 +1,16 @@
 /**
- * MAKE A PAGE FROM A DOCUMENT (slice 1), through its REAL door
+ * MAKE A PAGE FROM A DOCUMENT, through its REAL door
  * (`documents.makePage`, `documents.pageSource`) on PGlite with every
  * @synap/database table and the real event outbox:
  *   - a person's call writes an html page through the ONE page door
  *     (`type: html`, `text/html`, `metadata.reads: []`) that remembers its
- *     source in `metadata.madeFrom = {documentId, revision, look}`;
- *   - the same document and look again is a NEW VERSION of THAT page: same
+ *     source in `metadata.madeFrom = {documentId, revision, recipe}`;
+ *   - the same document, type and template again, whatever the settings, is
+ *     a NEW VERSION of THAT page (one made before recipes included): same
  *     id, no second page, the revision moved, `madeFrom.revision` updated, the
  *     declared reads kept, the earlier body still in the version history;
- *   - another look is another page;
+ *   - another type or template is another page;
+ *   - a recipe the shared list does not hold is refused, nothing written;
  *   - `pageSource` says the source changed only once its revision moved past
  *     the stamp, and says no source for a page not made from a document;
  *   - an agent caller is refused and nothing is written (the person's door;
@@ -159,6 +161,9 @@ const pageRow = async (id: string) =>
       [id]
     )
   )[0]!;
+const BLANK = { type: "page", template: "blank" } as const;
+const REPORT = { type: "page", template: "report" } as const;
+
 const htmlCount = async () =>
   (
     await q<{ n: number }>(
@@ -190,7 +195,7 @@ describe("documents.makePage", () => {
       title: "Launch plan",
       body: "# Launch plan\n\n## Goals\n\nShip it.\n",
     });
-    const made = await caller().makePage({ documentId: src.id, look: "page" });
+    const made = await caller().makePage({ documentId: src.id, ...BLANK });
     expect(made.outcome).toBe("created");
     const page = await pageRow(made.pageId);
     expect(page.type).toBe("html");
@@ -199,7 +204,18 @@ describe("documents.makePage", () => {
     expect(page.metadata.madeFrom).toEqual({
       documentId: src.id,
       revision: 1,
-      look: "page",
+      recipe: {
+        type: "page",
+        template: "blank",
+        settings: {
+          theme: "paper",
+          width: "narrow",
+          cover: "title",
+          contents: false,
+        },
+      },
+      lang: "en",
+      pageRevision: 1,
     });
     const body = h.blobs.get(page.storage_key)!;
     expect(body).toContain("<h1>Launch plan</h1>");
@@ -207,14 +223,14 @@ describe("documents.makePage", () => {
     expect(body).not.toMatch(/<script/i);
   });
 
-  it("again for the same document and look is a NEW VERSION of the same page, the old body kept", async () => {
+  it("again for the same document, type and template is a NEW VERSION of the same page, the old body kept", async () => {
     const src = await seedDocument({
       title: "Brief",
       body: "# Brief\n\nFirst words.\n",
     });
     const first = await caller().makePage({
       documentId: src.id,
-      look: "report",
+      ...REPORT,
     });
     const before = await pageRow(first.pageId);
     const oldBody = h.blobs.get(before.storage_key)!;
@@ -224,7 +240,8 @@ describe("documents.makePage", () => {
     await editSource(src, "# Brief\n\nSecond words.\n");
     const second = await caller().makePage({
       documentId: src.id,
-      look: "report",
+      ...REPORT,
+      settings: { width: "wide" },
     });
 
     expect(second.outcome).toBe("regenerated");
@@ -232,10 +249,10 @@ describe("documents.makePage", () => {
     expect(await htmlCount()).toBe(htmlBefore);
     const after = await pageRow(first.pageId);
     expect(after.content_revision).toBe(before.content_revision + 1);
-    expect(after.metadata.madeFrom).toEqual({
+    expect(after.metadata.madeFrom).toMatchObject({
       documentId: src.id,
       revision: 2,
-      look: "report",
+      recipe: { ...REPORT, settings: { width: "wide" } },
     });
     // The declared reads ride through the metadata merge.
     expect(after.metadata.reads).toEqual([]);
@@ -256,18 +273,114 @@ describe("documents.makePage", () => {
     ).toBe(true);
   });
 
-  it("another look is another page", async () => {
+  it("another type or template is another page", async () => {
     const src = await seedDocument({
       title: "Deck",
       body: "# Deck\n\n## One\n\nA\n",
     });
-    const a = await caller().makePage({ documentId: src.id, look: "page" });
-    const b = await caller().makePage({ documentId: src.id, look: "slides" });
+    const a = await caller().makePage({ documentId: src.id, ...BLANK });
+    const b = await caller().makePage({
+      documentId: src.id,
+      type: "slides",
+      template: "blank",
+    });
+    const c = await caller().makePage({ documentId: src.id, ...REPORT });
+    expect(new Set([a.pageId, b.pageId, c.pageId]).size).toBe(3);
     expect(b.outcome).toBe("created");
     expect(b.pageId).not.toBe(a.pageId);
     expect(h.blobs.get((await pageRow(b.pageId)).storage_key)).toContain(
       "data-slide"
     );
+  });
+
+  it("a page made before recipes is found by its look, and made again", async () => {
+    const src = await seedDocument({ title: "Old", body: "# Old\n\nx\n" });
+    const made = await caller().makePage({ documentId: src.id, ...REPORT });
+    await q(
+      `update documents set metadata = jsonb_set(metadata, '{madeFrom}', $2::jsonb) where id = $1`,
+      [
+        made.pageId,
+        JSON.stringify({ documentId: src.id, revision: 1, look: "report" }),
+      ]
+    );
+    const again = await caller().makePage({ documentId: src.id, ...REPORT });
+    expect(again).toEqual({ pageId: made.pageId, outcome: "regenerated" });
+    expect((await pageRow(made.pageId)).metadata.madeFrom).toMatchObject({
+      recipe: REPORT,
+    });
+  });
+
+  it("a page changed by hand is not replaced until the caller says so", async () => {
+    const src = await seedDocument({ title: "Hand", body: "# Hand\n\nx\n" });
+    const again = (extra: Record<string, unknown> = {}) =>
+      caller().makePage({ documentId: src.id, ...REPORT, ...extra });
+    const { pageId } = await again();
+    // Made again untouched: no question, twice (the stamp moves with it).
+    expect((await again()).outcome).toBe("regenerated");
+    expect((await again()).outcome).toBe("regenerated");
+    const made = await pageRow(pageId);
+    const key = made.storage_key;
+    h.blobs.set(key, "<!doctype html><p>my words</p>");
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [pageId]
+    );
+    await expect(again()).rejects.toMatchObject({ code: "CONFLICT" });
+    const kept = await pageRow(pageId);
+    expect(h.blobs.get(kept.storage_key)).toContain("my words");
+    expect(kept.metadata).toEqual(made.metadata);
+    expect((await again({ replaceEdits: true })).outcome).toBe("regenerated");
+    expect((await again()).outcome).toBe("regenerated");
+  });
+
+  it("draws the template's words in the language asked, and makes it again in it", async () => {
+    const src = await seedDocument({ title: "Fr", body: "# Fr\n\nx\n" });
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      lang: "fr",
+    });
+    const page = await pageRow(pageId);
+    expect(h.blobs.get(page.storage_key)).toContain(">Rapport<");
+    expect(await caller().pageSource({ documentId: pageId })).toMatchObject({
+      madeFrom: { lang: "fr" },
+    });
+  });
+
+  it("names who wrote the document and when, as the panel's preview does", async () => {
+    const src = await seedDocument({ title: "By", body: "By {{owner}}\n" });
+    // No name set: nobody is named, never a stand-in or an address.
+    await q(`update users set name = null where id = $1`, [USER]);
+    expect(
+      (await caller().pageVariables({ documentId: src.id })).owner
+    ).toBeNull();
+    await q(`update users set name = 'Camille Roy' where id = $1`, [USER]);
+    const variables = await caller().pageVariables({ documentId: src.id });
+    expect(variables.owner).toBe("Camille Roy");
+    expect(Number.isNaN(Date.parse(variables.date!))).toBe(false);
+    const made = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      settings: { cover: "byline" },
+    });
+    const body = h.blobs.get((await pageRow(made.pageId)).storage_key)!;
+    expect(body).toContain("By Camille Roy");
+    expect(body).toContain('class="byline">Camille Roy · ');
+  });
+
+  it("a recipe the shared list does not hold is refused, nothing written", async () => {
+    const src = await seedDocument({ title: "Bad", body: "# Bad\n\nx\n" });
+    const before = await htmlCount();
+    for (const bad of [
+      { type: "poster", template: "blank" },
+      { type: "page", template: "pitch" },
+      { ...REPORT, settings: { width: "huge" } },
+    ]) {
+      await expect(
+        caller().makePage({ documentId: src.id, ...bad })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(await htmlCount()).toBe(before);
   });
 
   it("an agent caller is refused and nothing is written", async () => {
@@ -276,13 +389,13 @@ describe("documents.makePage", () => {
     await expect(
       caller({ agentUserId: randomUUID() }).makePage({
         documentId: src.id,
-        look: "page",
+        ...BLANK,
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
       caller({ keyType: "is_internal" }).makePage({
         documentId: src.id,
-        look: "page",
+        ...BLANK,
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await htmlCount()).toBe(before);
@@ -296,26 +409,84 @@ describe("documents.makePage", () => {
     });
     const before = await htmlCount();
     await expect(
-      caller().makePage({ documentId: src.id, look: "page" })
+      caller().makePage({ documentId: src.id, ...BLANK })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await htmlCount()).toBe(before);
+  });
+});
+
+describe("documents.madePages", () => {
+  const publish = (pageId: string, over: { state?: string } = {}) =>
+    q(
+      `insert into resource_shares (id, resource_type, resource_id, audience, state, published_at, token_hash, visibility, created_by, created_at, updated_at)
+       values ($1,'document',$2,'public',$3,now(),$4,'public',$5,now(),now())`,
+      [randomUUID(), pageId, over.state ?? "published", `h-${pageId}`, USER]
+    );
+
+  it("says which pages exist and which anyone can open, whoever asks later", async () => {
+    const src = await seedDocument({ title: "Pub", body: "# Pub\n\nx\n" });
+    const other = await seedDocument({ title: "Else", body: "# E\n\nx\n" });
+    await caller().makePage({ documentId: other.id, ...REPORT });
+    const live = await caller().makePage({ documentId: src.id, ...REPORT });
+    const off = await caller().makePage({ documentId: src.id, ...BLANK });
+    await publish(live.pageId);
+    await publish(off.pageId, { state: "draft" });
+    const { pages, truncated } = await caller().madePages({
+      documentId: src.id,
+    });
+    expect(truncated).toBe(false);
+    expect(
+      Object.fromEntries(pages.map((p) => [p.pageId, [p.public, p.mine]]))
+    ).toEqual({ [live.pageId]: ["live", true], [off.pageId]: ["off", true] });
+    expect(pages.find((p) => p.pageId === live.pageId)!.recipe).toMatchObject(
+      REPORT
+    );
+  });
+
+  it("a member who may only read is told nothing about a colleague's page, never that it is not public", async () => {
+    const src = await seedDocument({ title: "Ro", body: "# Ro\n\nx\n" });
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+    });
+    await publish(pageId);
+    const viewer = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      viewer,
+      `${viewer}@x.test`,
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), WS, viewer]
+    );
+    const { pages } = await caller({ userId: viewer }).madePages({
+      documentId: src.id,
+    });
+    expect(pages).toMatchObject([{ pageId, mine: false, public: "unknown" }]);
+  });
+
+  it("a document the caller cannot read answers nothing", async () => {
+    const src = await seedDocument({ title: "No", body: "x" });
+    await expect(
+      caller({ userId: randomUUID() }).madePages({ documentId: src.id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
 
 describe("documents.pageSource", () => {
   it("says the source changed only once its revision moved past the stamp", async () => {
     const src = await seedDocument({ title: "Src", body: "# Src\n\nv1\n" });
-    const made = await caller().makePage({ documentId: src.id, look: "page" });
+    const made = await caller().makePage({ documentId: src.id, ...BLANK });
     const fresh = await caller().pageSource({ documentId: made.pageId });
     expect(fresh).toMatchObject({
-      madeFrom: { documentId: src.id, revision: 1, look: "page" },
+      madeFrom: { documentId: src.id, revision: 1, recipe: BLANK, lang: "en" },
       source: { id: src.id, title: "Src", revision: 1 },
       changed: false,
     });
     await editSource(src, "# Src\n\nv2\n");
     const moved = await caller().pageSource({ documentId: made.pageId });
     expect(moved).toMatchObject({ changed: true, source: { revision: 2 } });
-    await caller().makePage({ documentId: src.id, look: "page" });
+    await caller().makePage({ documentId: src.id, ...BLANK });
     const again = await caller().pageSource({ documentId: made.pageId });
     expect(again).toMatchObject({ changed: false, madeFrom: { revision: 2 } });
   });

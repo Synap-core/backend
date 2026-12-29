@@ -195,6 +195,8 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   "POST /files/uploads/finalize": "canWrite",
   // rest/cells.ts — a person's define needs the write floor, an agent's the gate.
   "POST /cells/define": "canWrite",
+  // rest/users.ts — the person's "last seen" marker: `preference.update`.
+  "PUT /users/me/seen": "grantWriteDenial",
   // rest/capture.ts — drafting a process into a space: its write floor.
   "POST /capture/draft-process": "assertWorkspaceWrite",
   // rest/commands.ts — running a command is a governed write.
@@ -207,8 +209,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // rest/focus-sessions.ts — a run claim needs the key's session update right
   // where the session counts (the PATCH door's check).
   "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
-  // The GitHub pass (design 2763e190 G2b) leads to writes on the session's
+  // The code pass (design 2763e190 G2b), by both its names, leads to writes on the session's
   // work: the claim's check, before the live-run check.
+  "POST /focus-sessions/:id/code-pass": "grantWriteDenial",
   "POST /focus-sessions/:id/github-pass": "grantWriteDenial",
 };
 

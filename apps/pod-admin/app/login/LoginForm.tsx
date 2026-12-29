@@ -51,10 +51,16 @@ import {
   withoutFederatedSignIn,
 } from "../../lib/login-hint";
 import { flowDestination, signInHref } from "../../lib/sign-in-href";
+import {
+  claimCloudAutoStart,
+  cloudSignInBody,
+} from "../../lib/cloud-auto-start";
+import { useT } from "../../lib/i18n/locale-provider";
+import { en, fr } from "./copy";
 import { SignInCard } from "./sign-in-card";
 import { ResourceRowError } from "../(admin)/components/resource-row";
 import { personError } from "../_lib/person-error";
-import { PASSKEYS_PATH } from "../settings/security/passkeys-path";
+import { NoWayHereYet } from "./no-way-here-yet";
 
 interface LoginFormProps {
   returnTo: string;
@@ -72,6 +78,22 @@ interface LoginFormProps {
   serverSession: "active" | "none" | "unavailable";
   /** Who is signing in, as the app hinted (`lib/login-hint.ts`). */
   loginHint?: string | null;
+  /**
+   * The person just signed in to Synap Cloud and picked this pod
+   * (`lib/cloud-auto-start.ts`): start Synap Cloud sign-in for them, once.
+   */
+  autoStartCloud?: boolean;
+}
+
+const CATALOGS = { en, fr };
+
+/** This tab's storage, or null where reading it throws (some private modes). */
+function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
 }
 
 export function LoginForm({
@@ -82,8 +104,14 @@ export function LoginForm({
   podCredentialOnly = false,
   serverSession,
   loginHint = null,
+  autoStartCloud = false,
 }: LoginFormProps) {
+  const t = useT(CATALOGS);
   const router = useRouter();
+  // Synap Cloud sign-in is being started for the person (a waiting panel,
+  // with a way to sign in otherwise); `cloudCancelled` is that way, pressed.
+  const [autoStarting, setAutoStarting] = useState(false);
+  const cloudCancelled = useRef(false);
   // What the flow behind `?flow=` said about this sign-in, kept for that
   // flow id only (`destinationFromFlow`).
   const [fromFlow, setFromFlow] = useState<{
@@ -221,6 +249,37 @@ export function LoginForm({
           }
           if (!r.flow) throw new Error("Kratos returned no flow");
           loaded = r.flow;
+          // Came from Synap Cloud's chooser: press its button for them, once.
+          // Every other case (no provider on this flow, already tried in this
+          // tab) falls through to the form.
+          const body = autoStartCloud ? cloudSignInBody(loaded) : null;
+          if (
+            body &&
+            !cancelled &&
+            claimCloudAutoStart(tabStorage(), destinationRef.current)
+          ) {
+            setAutoStarting(true);
+            try {
+              const sent = await submitLoginFlow(loaded, body);
+              if (cancelled) return;
+              // "Sign in another way" pressed meanwhile: the form, not Cloud.
+              if (!cloudCancelled.current) {
+                if (sent.redirectBrowserTo) {
+                  window.location.assign(sent.redirectBrowserTo);
+                  return;
+                }
+                if (sent.session) {
+                  goReturn();
+                  return;
+                }
+                // Kratos answered something else: the form, with its words.
+                if (sent.flow) loaded = sent.flow;
+              }
+            } catch {
+              /* the form below is the way on */
+            }
+            if (!cancelled) setAutoStarting(false);
+          }
         }
         if (cancelled) return;
         setFlow(loaded);
@@ -247,6 +306,8 @@ export function LoginForm({
     // The destination is read through a ref: a new `return` still starts over.
     returnTo,
     loginHint,
+    autoStartCloud,
+    goReturn,
     onExistingSession,
     refresh,
     router,
@@ -391,6 +452,35 @@ export function LoginForm({
     [submitFlow, values]
   );
 
+  if (autoStarting && !cloudCancelled.current) {
+    return (
+      <SignInCard>
+        <div className="flex flex-col gap-4" role="status">
+          <div className="flex flex-col gap-1.5">
+            <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
+              {t("cloudAuto.title")}
+            </h1>
+            <p className="type-caption leading-relaxed text-foreground/65">
+              {t("cloudAuto.body")}
+            </p>
+          </div>
+          <Button
+            size="md"
+            variant="flat"
+            radius="md"
+            className="min-h-11 self-start"
+            onPress={() => {
+              cloudCancelled.current = true;
+              setAutoStarting(false);
+            }}
+          >
+            {t("cloudAuto.other")}
+          </Button>
+        </div>
+      </SignInCard>
+    );
+  }
+
   return (
     <SignInCard>
       {loading ? (
@@ -489,16 +579,7 @@ export function LoginForm({
       {!loading && podCredentialOnly ? (
         // Signed in with Synap Cloud and holding nothing for this pod: the
         // password and passkey fields here can never confirm them.
-        <p className="type-meta text-foreground/65">
-          No password or passkey on this pod yet?{" "}
-          <a
-            href={PASSKEYS_PATH}
-            className="rounded-sm underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            Add a passkey first
-          </a>
-          , then come back.
-        </p>
+        <NoWayHereYet />
       ) : null}
       {!loading && (!isRefresh || podCredentialOnly) ? (
         <a

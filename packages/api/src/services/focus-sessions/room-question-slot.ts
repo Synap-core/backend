@@ -53,6 +53,7 @@ import { fileAsk } from "./file-ask.js";
 import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { handOverStamped } from "./block-output.js";
 import { escalationStop } from "./ask-escalation-stop.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
 import {
   vetAskResolvesWhen,
@@ -268,6 +269,20 @@ export async function checkRoomQuestionSlot(p: {
       posing: [posing],
     });
     if (stop) return { status: "stopped", reason: stop.reason };
+  }
+  // A PERMISSION QUESTION WITH NO REQUEST is refused BEFORE the post, on the
+  // slot as the hand-over would stamp it (`bare-permission-ask.ts`): refused
+  // after it, the message stands and the reason is lost.
+  if (p.agentUserId && label && existing) {
+    const stamped = handOverStamped(existing, {
+      ...questionHandOver(existing, { ask: p.ask }),
+    });
+    const { refusal } = await barePermissionAskRefusal({
+      sessionId: session.id,
+      before: slots,
+      after: slots.map((s, i) => (i === at ? stamped : s)),
+    });
+    if (refusal) return { status: "stopped", reason: refusal };
   }
   if (!label || !existing) return { status: "ok" };
   const key = deriveSlotKeys(slots)[at];

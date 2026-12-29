@@ -104,10 +104,12 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 import { channels, channelMembers, ChannelType } from "../schema/channels.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
+import { entities } from "../schema/entities.js";
+import { documents } from "../schema/documents.js";
 import type { db as Db } from "../client-pg.js";
 import { podGuestWhere, podSeatWhere } from "./pod-membership.js";
 import { membershipHolderIds } from "./owner-person.js";
@@ -161,6 +163,31 @@ export function registerObjectRoomFloor(
 /** Is a floor registered for `type`? (Diagnostics + tests.) */
 export function hasObjectRoomFloor(type: ObjectRoomType): boolean {
   return objectRoomFloors.has(type);
+}
+
+/**
+ * Which of `ids` `userId` may read, by the registered floor of `type`: a
+ * person's own rule for a reader below the API (an automation run). No floor
+ * registered in this process → none (fail closed).
+ */
+export async function readableObjectIds(
+  database: Pick<typeof Db, "select">,
+  type: ObjectRoomType,
+  userId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  const floor = objectRoomFloors.get(type);
+  if (!floor || ids.length === 0) return new Set();
+  // Aliased: the floor queries the object's own table, which would otherwise
+  // shadow the id it correlates to and admit every row.
+  // Both tables key on a uuid `id`, the only column read here.
+  const table = (type === "entity" ? entities : documents) as typeof entities;
+  const asked = alias(table, "asked");
+  const rows = await database
+    .select({ id: asked.id })
+    .from(asked)
+    .where(and(inArray(asked.id, [...ids]), floor(userId, asked.id)));
+  return new Set(rows.map((r) => r.id));
 }
 
 /**

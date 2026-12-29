@@ -74,10 +74,13 @@ import {
   labelKinds,
   labelNote,
   LABEL_MODEL_UNAVAILABLE,
+  LABEL_MODEL_BUSY,
+  LABEL_BUSY_REASON,
   LABEL_ROUTE_MISSING,
   UNIT_UNANSWERED_REASON,
   UNITS_ENGINE_FALLBACK,
   type ImportEngine,
+  type Sleep,
   type LabelCapableClient,
   type UnitsEngineStats,
   type UnitsRun,
@@ -302,6 +305,8 @@ export interface ImportFoldedRecord {
   skipReason?: string;
   /** Under "skipped": the unit's place in its note (`NoteUnit.n`). */
   unit?: number;
+  /** Under "skipped": the unit's passage, shown to the reviewer. */
+  text?: string;
 }
 
 /**
@@ -516,6 +521,8 @@ export interface StructureRelationType {
 
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
+  /** The wait before a busy model is asked again (tests pass their own). */
+  sleep?: Sleep;
 }
 
 /**
@@ -953,6 +960,8 @@ export async function deepStructureImportItems(
     const stop = (reason: string) => {
       unitsRun.stopped ??= reason;
     };
+    /** This chunk called the label route. */
+    let called = false;
     /** One note's units and labels; "missing" when the IS has no label route yet. */
     const labelItem = async (i: number): Promise<"missing" | undefined> => {
       const item = items[i];
@@ -972,6 +981,7 @@ export async function deepStructureImportItems(
         return undefined;
       }
       try {
+        called = true;
         const out = await labelNote(
           labeller,
           {
@@ -985,18 +995,21 @@ export async function deepStructureImportItems(
           },
           units,
           pin,
-          timeoutMs
+          timeoutMs,
+          deps.sleep
         );
         if (!out.ok) {
           if (out.code === LABEL_ROUTE_MISSING) {
-            // Before any note was labelled: the whole import is read with
-            // the draw engine. After: no other engine, the notes left stay
-            // unlabelled and are listed.
-            if (unitsRun.labelled === 0) return "missing";
+            // Before any note was labelled or any earlier chunk asked: the
+            // whole import is read with the draw engine. After: no other
+            // engine, the notes left stay unlabelled and are listed.
+            if (unitsRun.labelled === 0 && !unitsRun.engaged) return "missing";
             stop(
-              `the Intelligence Service lost its import label route after ${unitsRun.labelled} note(s) were labelled${
-                pin.model ? ` with ${pin.model}` : ""
-              }`
+              unitsRun.labelled === 0
+                ? "the Intelligence Service has no import label route, found after earlier notes of this import were already sent to it"
+                : `the Intelligence Service lost its import label route after ${unitsRun.labelled} note(s) were labelled${
+                    pin.model ? ` with ${pin.model}` : ""
+                  }`
             );
             counts.notLabelled++;
             whyNotStructured[i] = unitsRun.stopped;
@@ -1012,7 +1025,10 @@ export async function deepStructureImportItems(
           }
           // A failed call: the note is imported as its own note only, never
           // read by another model.
-          whyNotStructured[i] = `${out.code}: ${out.error}`;
+          whyNotStructured[i] =
+            out.code === LABEL_MODEL_BUSY
+              ? LABEL_BUSY_REASON
+              : `${out.code}: ${out.error}`;
           deps.logger.warn(
             { code: out.code, error: out.error, title: item.title },
             "deep import: unit labels failed for item"
@@ -1093,6 +1109,7 @@ export async function deepStructureImportItems(
       whyNotStructured.fill(undefined);
       wsVotes.clear();
     } else {
+      if (called) unitsRun.engaged = true;
       unitsStats = counts;
     }
   }
@@ -1329,6 +1346,7 @@ export async function deepStructureImportItems(
               "no reason given"
             : UNIT_UNANSWERED_REASON,
           unit: unit.n,
+          text: unit.text,
         });
         continue;
       }
@@ -1344,7 +1362,11 @@ export async function deepStructureImportItems(
       if (!offered) counts.invalidKinds++;
       const modelSlug = offered ? (label.kind as string) : "note";
       const claim = claimInUnit(label.claim, unit.text);
-      if (typeof label.claim === "string" && label.claim.trim() && !claim)
+      // Dropped here, or already by the IS (its `claim_dropped` flag).
+      if (
+        (typeof label.claim === "string" && label.claim.trim() && !claim) ||
+        label.flags?.includes("claim_dropped")
+      )
         counts.claimsDropped++;
       const properties =
         label.properties && typeof label.properties === "object"
@@ -1366,6 +1388,7 @@ export async function deepStructureImportItems(
           reason: "skipped",
           skipReason: `the import's checks left it out (${verdict.dropReason ?? "no-own-content"})`,
           unit: unit.n,
+          text: unit.text,
         });
         continue;
       }

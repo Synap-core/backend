@@ -183,17 +183,28 @@ describe("reviewRows", () => {
       class: "access",
       title: 'Widen access for API key "Mac worker"',
       target: { kind: "access-request", id: "w1" },
-      access: { subject: "api_key", name: "Mac worker", from: "Mac" },
+      access: {
+        subject: "api_key",
+        name: "Mac worker",
+        from: "Mac",
+        asks: ["agent.read"],
+      },
       lifetimeHours: null,
     });
     const [row] = reviewRows([widen], new Map());
+    // A title that does not name all it asks (no `asks`): no Allow on the row.
+    const [unnamed] = reviewRows(
+      [{ ...widen, access: { ...widen.access!, asks: undefined } }],
+      new Map()
+    );
+    expect(unnamed!.inlineAllow).toBeNull();
     expect(row).toMatchObject({
       group: "access",
       nounKind: "api_key",
       where: "Mac",
       detail: { kind: "access-request", requestId: "w1" },
       inlineApprove: false,
-      inlineAllow: true,
+      inlineAllow: ["agent.read"],
       batchIds: null,
       expiresAt: null,
     });
@@ -204,12 +215,7 @@ describe("reviewRows", () => {
       [issuer, appRequest, cluster("c1"), ask],
       new Map([facts("c1-p1")])
     );
-    expect(others.map((r) => r.inlineAllow)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(others.map((r) => r.inlineAllow)).toEqual([null, null, null, null]);
     expect(others.map((r) => accessRequestPageOf(r.detail))).toEqual([
       null,
       null,

@@ -4444,6 +4444,24 @@ export const proposalsRouter = router({
             partialFailures: failures,
           };
         }
+      } else if (plan.kind === "restore-board-pieces") {
+        // Pieces kept or changed since are left as they are and named.
+        const { undoBoardPieces } =
+          await import("../services/whiteboards/undo-own-pending.js");
+        const undone = await undoBoardPieces({ record: plan.record, userId });
+        for (const id of undone.left) {
+          failures.push(
+            `board piece ${id} (it was kept or changed since, so it was left)`
+          );
+        }
+        if (undone.restored.length === 0) {
+          return {
+            success: false,
+            nothingReverted: true,
+            reverted: deleted,
+            partialFailures: failures,
+          };
+        }
       } else {
         // Everything the record names — entities, relations, facets, config
         // rows, and what a merge overwrote — through the ONE undo engine: one
@@ -5411,12 +5429,15 @@ async function repairProposalSetup(args: {
   if (setupRepairCreatesSecret(setup)) assertFreshAuthentication(ctx);
 
   const { secretsVaultRouter } = await import("./secrets-vault.js");
-  const vault = secretsVaultRouter.createCaller(ctx);
+  // Mounted under its key in the app router (`root.ts`), so the call runs at
+  // its full path, `secretsVault.create`, as it does from the app: the audit
+  // line reads that path (`redactPayloadForLog`).
+  const vault = router({ secretsVault: secretsVaultRouter }).createCaller(ctx);
   const { fields, secretsCreated } = await buildSetupRepair({
     source: proposal,
     userId,
     entries: setup,
-    createSecret: (input) => vault.create(input),
+    createSecret: (input) => vault.secretsVault.create(input),
   });
   await mergeProposalRevision({
     proposalId: proposal.id,

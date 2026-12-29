@@ -222,7 +222,7 @@ export interface RunPlaybookInput {
    * by its stable name rather than a runtime id it can't know at author time.
    */
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   /** The acting principal — used for session.userId, run.createdBy, channel.userId. */
   userId: string;
   params?: Record<string, unknown>;
@@ -369,6 +369,14 @@ export interface RunPlaybookInput {
   goalTemplateOverride?: string;
   /** Automation chain context — stamped onto the session (F2 depth floor). */
   chainContext?: RunChainContext;
+  /**
+   * The automation whose `playbook_run` step starts this run asks first
+   * (`automationAsksFirst`; founder, 27 Dec 2026, session dacc0961): the
+   * session is stamped `metadata.governance.forceProposeWrites`, exactly as a
+   * stamped playbook's is, so every write made in it is a proposal. Set only
+   * by the automation step from the automation row. Tighten-only.
+   */
+  forceProposeWrites?: boolean;
   /**
    * The session this run was started FROM — an agent working in session A that
    * runs a playbook. Recorded as `run session --spawned_from--> A` through the
@@ -615,6 +623,25 @@ export function deriveForceProposeWrites(metadata: unknown): boolean {
   const governance = (metadata as Record<string, unknown> | null | undefined)
     ?.governance as { forceProposeWrites?: unknown } | undefined;
   return governance?.forceProposeWrites === true;
+}
+
+/**
+ * Whether a run's session is stamped propose-only: the playbook declares it
+ * (`deriveForceProposeWrites`), a per_moment batch whose worker proposes, or
+ * the automation whose `playbook_run` step starts it asks first
+ * (`RunPlaybookInput.forceProposeWrites`; founder, 27 Dec 2026, session
+ * dacc0961). Only a real `true` counts. Pure so it is unit-testable.
+ */
+export function deriveRunForceProposeWrites(opts: {
+  playbookMetadata: unknown;
+  batchProposeWrites?: boolean;
+  automationAsksFirst?: boolean;
+}): boolean {
+  return (
+    deriveForceProposeWrites(opts.playbookMetadata) ||
+    opts.batchProposeWrites === true ||
+    opts.automationAsksFirst === true
+  );
 }
 
 /**
@@ -891,7 +918,7 @@ function lostOneLiveRunRace(err: unknown): boolean {
 async function eligiblePinIds(
   playbook: Playbook,
   ids: readonly string[],
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
@@ -1541,7 +1568,7 @@ async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
 export async function refuseUnattendedRunIfSkillsOff(input: {
   playbook: Pick<Playbook, "id" | "name" | "goalTemplate">;
   userId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   agentUserId: string | null;
 }): Promise<string | null> {
   const unenabled = await findUnenabledPlaybookSkills({
@@ -1575,7 +1602,7 @@ export async function refuseUnattendedRunIfSkillsOff(input: {
 export async function checkUnattendedPlaybookReadiness(input: {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }): Promise<{ ready: true } | { ready: false; message: string }> {
   const playbook = await resolveRunnablePlaybook({
@@ -1606,7 +1633,7 @@ export async function checkUnattendedPlaybookReadiness(input: {
 export async function refuseRunNobodyCanTake(input: {
   playbook: Playbook;
   userId: string;
-  workspaceId: string;
+  workspaceId: string | null;
 }): Promise<string | null> {
   const { runOn, agentCandidates } = await resolveRunChoice({
     userId: input.userId,
@@ -2274,9 +2301,11 @@ async function executeSingleRun(
   // trigger matcher reads automationChainContext (F2 depth floor).
   // A per_moment batch whose worker proposes makes EVERY agent write in it a
   // proposal: the batch card is the session's pending proposals.
-  const forceProposeWrites =
-    deriveForceProposeWrites(playbook.metadata) ||
-    batch?.proposeWrites === true;
+  const forceProposeWrites = deriveRunForceProposeWrites({
+    playbookMetadata: playbook.metadata,
+    batchProposeWrites: batch?.proposeWrites,
+    automationAsksFirst: input.forceProposeWrites,
+  });
   const sessionMetadata = {
     ...buildRunSessionMetadata({
       chainContext: input.chainContext,

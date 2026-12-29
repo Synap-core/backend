@@ -16,6 +16,10 @@
  *   units of 2 to SENTENCES_PER_UNIT_MAX sentences ("sentences");
  * - a heading with nothing under it and no deeper heading is a unit itself
  *   ("section").
+ * A list line with a link and words of its own is a unit of its own
+ * ("bullet"). A fenced code block is read as prose: nothing in it is a
+ * heading, a list item or a label. No unit is longer than
+ * LABEL_UNIT_TEXT_MAX (a longer one is cut into several, at line ends).
  * Front matter, blank lines, tags-only lines, rules ("---") and lone embeds
  * are no unit. A short note (under STUB_NOTE_MAX_CHARS characters, fewer than
  * STUB_NOTE_MIN_HEADINGS headings) stays a note: no unit. A list line with a
@@ -23,7 +27,11 @@
  * separate things to read or do, not one small thought.
  */
 import { createHash } from "node:crypto";
-import { walkNoteSections, type WalkedSection } from "./extracted-records.js";
+import {
+  fencedLines,
+  walkNoteSections,
+  type WalkedSection,
+} from "./extracted-records.js";
 
 export type NoteUnitType =
   | "section"
@@ -53,6 +61,14 @@ export interface NoteUnit {
   headingPath: string[];
 }
 
+/**
+ * The AI service refuses a longer unit text, and the whole batch with it
+ * (synap-intelligence-service routes/import-label.ts). Wire contract: change
+ * both together.
+ */
+export const LABEL_UNIT_TEXT_MAX = 8000;
+/** The same refusal, for one entry of a unit's heading path. */
+export const LABEL_HEADING_MAX = 300;
 /** A note shorter than this, with few headings, stays a note (decision 3). */
 export const STUB_NOTE_MAX_CHARS = 600;
 /** ...unless it has at least this many headings. */
@@ -103,13 +119,54 @@ const itemText = (line: string): string =>
 const isBreakLine = (line: string): boolean =>
   TAGS_ONLY.test(line) || EMBED_ONLY.test(line) || !hasWords(itemText(line));
 
-/** A list line that says something besides its link. */
-const isDescribedLinkLine = (line: string): boolean => {
-  if (!LIST_ITEM.test(line) || EMBED_ONLY.test(line)) return false;
-  const text = itemText(line);
+/** Does this text hold a link AND words of its own? */
+const isDescribedLink = (text: string): boolean => {
   const rest = text.replace(URL_IN_TEXT, "");
   return rest !== text && hasWords(rest);
 };
+
+/** A list line that says something besides its link. */
+const isDescribedLinkLine = (line: string): boolean =>
+  LIST_ITEM.test(line) &&
+  !EMBED_ONLY.test(line) &&
+  isDescribedLink(itemText(line));
+
+/** `at`, moved back one if it would split a surrogate pair. */
+const wholeChar = (text: string, at: number): number =>
+  /[\uD800-\uDBFF]/.test(text.charAt(at - 1)) ? at - 1 : at;
+
+/** A heading-path entry within LABEL_HEADING_MAX, cut at a word. */
+const clampHeading = (title: string): string => {
+  if (title.length <= LABEL_HEADING_MAX) return title;
+  const max = LABEL_HEADING_MAX - 1; // room for "…"
+  const space = title.lastIndexOf(" ", max);
+  const cut = space > 0 ? space : wholeChar(title, max);
+  return `${title.slice(0, cut).trimEnd()}…`;
+};
+
+/**
+ * A span of the body as spans of at most LABEL_UNIT_TEXT_MAX characters: cut
+ * at the last line end that fits, and only a single longer line at a word.
+ */
+function boundedSpans(
+  body: string,
+  start: number,
+  end: number
+): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let from = start;
+  while (end - from > LABEL_UNIT_TEXT_MAX) {
+    const window = body.slice(from, from + LABEL_UNIT_TEXT_MAX + 1);
+    let cut = window.lastIndexOf("\n");
+    if (cut <= 0) cut = window.search(/\s\S*$/);
+    if (cut <= 0) cut = wholeChar(window, LABEL_UNIT_TEXT_MAX);
+    out.push([from, from + window.slice(0, cut).trimEnd().length]);
+    from += cut;
+    while (from < end && /\s/.test(body.charAt(from))) from++;
+  }
+  out.push([from, end]);
+  return out;
+}
 
 /** A one-line label: a few words ending in ":", or a line wholly in bold. */
 const isLabelLine = (line: string): boolean => {
@@ -118,7 +175,7 @@ const isLabelLine = (line: string): boolean => {
   return text.endsWith(":") || BOLD_LINE.test(line);
 };
 
-/** A label, or a list line that is one ("+ File storage:"). */
+/** A label, or a list line that is one ("+ Tool storage:"). */
 const isTitleLine = (line: string): boolean => {
   if (isLabelLine(line)) return true;
   const text = itemText(line);
@@ -159,14 +216,20 @@ function sentenceSpans(
   const out: Array<[number, number]> = [];
   const boundary = /[.!?…]["'»”’)\]]*\s+/gu;
   let from = 0;
+  // text[from, checked) is known to hold no word: a piece without one joins
+  // the next sentence, and each character is read once.
+  let checked = 0;
   for (const m of text.matchAll(boundary)) {
     const stop = m.index! + m[0].trimEnd().length;
-    if (hasWords(text.slice(from, stop))) {
+    if (hasWords(text.slice(checked, stop))) {
       out.push([start + from, start + stop]);
       from = m.index! + m[0].length;
+      checked = from;
+    } else {
+      checked = stop;
     }
   }
-  if (hasWords(text.slice(from))) out.push([start + from, end]);
+  if (hasWords(text.slice(checked))) out.push([start + from, end]);
   return out;
 }
 
@@ -191,6 +254,7 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
   }
 
   const sections = walkNoteSections(body);
+  const fenced = fencedLines(lines);
   const headings = sections.reduce(
     (count, s) =>
       count +
@@ -202,7 +266,7 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
   if (
     content.length < STUB_NOTE_MAX_CHARS &&
     headings < STUB_NOTE_MIN_HEADINGS &&
-    !lines.slice(bodyFrom).some(isDescribedLinkLine)
+    !lines.some((l, i) => i >= bodyFrom && !fenced[i] && isDescribedLinkLine(l))
   )
     return [];
 
@@ -225,8 +289,9 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
     end: number,
     headingPath: string[]
   ) => {
-    if (end > start && hasWords(body.slice(start, end)))
-      drafts.push({ type, start, end, headingPath });
+    for (const [from, to] of boundedSpans(body, start, end))
+      if (to > from && hasWords(body.slice(from, to)))
+        drafts.push({ type, start: from, end: to, headingPath });
   };
 
   /** Prose blocks in a row: one unit, or cut when long. */
@@ -294,6 +359,22 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
     let blankBefore = false;
     for (let i = from; i < to; i++) {
       const line = lines[i]!;
+      if (fenced[i]) {
+        // Code: never an item or a label, and a blank line does not end it.
+        if (!line.trim()) continue;
+        const goesOn = !blankBefore || fenced[i - 1];
+        if (current?.type === "list" && (/^\s/.test(line) || goesOn)) {
+          current.lines.push(i);
+          current.items[current.items.length - 1]!.push(i);
+        } else if (current?.type === "prose" && goesOn) {
+          current.lines.push(i);
+        } else {
+          current = { type: "prose", lines: [i], items: [] };
+          blocks.push(current);
+        }
+        blankBefore = false;
+        continue;
+      }
       // An empty item ("-") inside a list is read as a blank line.
       if (!line.trim() || (LIST_ITEM.test(line) && !hasWords(itemText(line)))) {
         blankBefore = true;
@@ -375,21 +456,32 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
       if (leadIn) run.pop();
       proseRun(run, path);
       run = [];
-      const start = lineFrom((leadIn ?? block).lines[0]!);
-      const single = !leadIn && block.items.length === 1;
-      add(
-        single ? "bullet" : "bullets",
-        start,
-        lineTo(block.lines.at(-1)!),
-        path
-      );
+      // One group, except that each described link is a unit of its own.
+      const groups: Array<{ items: number[][]; link: boolean }> = [];
+      for (const item of block.items) {
+        const link = isDescribedLink(
+          item.map((i) => itemText(lines[i]!)).join(" ")
+        );
+        const last = groups[groups.length - 1];
+        if (last && !last.link && !link) last.items.push(item);
+        else groups.push({ items: [item], link });
+      }
+      for (const [g, group] of groups.entries()) {
+        const lead = g === 0 ? leadIn : undefined;
+        add(
+          !lead && group.items.length === 1 ? "bullet" : "bullets",
+          lineFrom(lead ? lead.lines[0]! : group.items[0]![0]!),
+          lineTo(group.items.at(-1)!.at(-1)!),
+          path
+        );
+      }
     }
     proseRun(run, path);
   };
 
   /** The kind of list line i is: its marker, or "1" for any number. */
   const listKind = (i: number): string | undefined => {
-    if (!LIST_ITEM.test(lines[i]!)) return undefined;
+    if (fenced[i] || !LIST_ITEM.test(lines[i]!)) return undefined;
     const indent = lines[i]!.length - lines[i]!.trimStart().length;
     const mark = lines[i]!.trimStart()[0]!;
     return `${indent}:${/\d/.test(mark) ? "1" : mark}`;
@@ -406,7 +498,7 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
    * one unit). A bullet goes on after any bullet at the same indent ("- b"
    * under "+ FACT" is its item), unless it ends in ":" (a title opening its
    * own group); a numbered line goes on after a numbered line at the same
-   * indent, unless it is a point over bullets ("2. Paymaster", "- a").
+   * indent, unless it is a point over bullets ("2. Treasurer", "- a").
    */
   const continuesList = (i: number): boolean => {
     const prev = nextFilled(i, -1);
@@ -450,7 +542,8 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
       const level = /^\s*(#{1,6})/.exec(lines[i]!)![1]!.length;
       while (stack.length > 0 && stack[stack.length - 1]!.level >= level)
         stack.pop();
-      stack.push({ level, title: lines[i]!.replace(HEADING_MARK, "").trim() });
+      const title = lines[i]!.replace(HEADING_MARK, "").trim();
+      stack.push({ level, title: clampHeading(title) });
       lastHeading = i;
     }
     textFrom = Math.max(textFrom, bodyFrom);
@@ -461,17 +554,18 @@ export function noteUnits(body: string, notePath: string): NoteUnit[] {
     if (outline !== undefined) {
       // A point with its sub-lines, up to the next top-level numbered line
       // when it is numbered; a label or list title left at its end
-      // ("Smart contracts:", "+ File storage:") opens what follows.
+      // ("Shared rules:", "+ Tool storage:") opens what follows.
       let stop = sectionEnd;
       if (NUMBERED_LINE.test(lines[outline]!))
         for (let i = outline + 1; i < sectionEnd; i++)
-          if (NUMBERED_LINE.test(lines[i]!)) {
+          if (!fenced[i] && NUMBERED_LINE.test(lines[i]!)) {
             stop = i;
             break;
           }
       let last = stop - 1;
       while (
         last > outline &&
+        !fenced[last] &&
         (isBreakLine(lines[last]!) || isTitleLine(lines[last]!))
       )
         last--;

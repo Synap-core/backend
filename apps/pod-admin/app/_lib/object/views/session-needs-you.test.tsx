@@ -822,7 +822,7 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
       const seenText = text(render(section));
       expect(seenText).toContain("Approve all 1");
       expect(seenText).toMatch(
-        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in the job it belongs to can\./
+        /Quarterly budget.*You can’t decide this because you aren’t part of the job it was filed in\. An admin of Sales who is in it can\./
       );
       // Said of that one alone.
       expect(seenText.match(/can’t decide/g)).toHaveLength(1);
@@ -1016,13 +1016,16 @@ describe("A criterion's grade — once, in the rail", () => {
     }
   });
 
-  it("one click grades: Pass and Fail each send the answer door with the ask the reader saw", () => {
+  it("one click grades Pass through the answer door with the ask the reader saw; Fail asks first (its own DOM test)", () => {
     seen.signals = [criterionSlot];
     const ask = (criterionSlot as unknown as { ask: Ask }).ask;
-    for (const [label, value] of [
-      ["Pass", "pass"],
-      ["Fail", "fail"],
-    ] as const) {
+    render(
+      <CriterionGrade sessionId={SESSION_ID} criterionKey="relay-approve" />
+    );
+    calls.length = 0;
+    buttons.find((x) => x.children === "Fail")!.onPress!();
+    expect(calls).toEqual([]);
+    for (const [label, value] of [["Pass", "pass"]] as const) {
       render(
         <CriterionGrade sessionId={SESSION_ID} criterionKey="relay-approve" />
       );
