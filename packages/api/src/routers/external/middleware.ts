@@ -13,6 +13,7 @@
  * attributed and no grant, so nothing downstream could govern it.
  */
 
+import { runWithPersonGrantOf } from "../../access/person-grant.js";
 import type { Context, Next } from "hono";
 import {
   runWithProbeWrites,
@@ -124,7 +125,12 @@ export function externalApiKeyAuth(requiredScope: string) {
     await runWithProbeWrites(isProbeApiKey(keyRecord), () =>
       runWithActingAgent(agentUserId, () =>
         // B7: the calling key, recorded on every proposal this request files.
-        runWithCallingKey(keyRecord.id, () => runWithGrant(grant, () => next()))
+        runWithCallingKey(keyRecord.id, () =>
+          runWithGrant(grant, () =>
+            // Team roles: and its person's role (0595, step 3).
+            runWithPersonGrantOf(effectiveUserId, () => next())
+          )
+        )
       )
     );
   };

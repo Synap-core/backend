@@ -126,6 +126,11 @@ export function markServedRequest(req: object): void {
   servedRequests.add(req);
 }
 
+/** Did `req` arrive over tRPC HTTP (`markServedRequest`)? */
+export function isServedRequest(req: object | null | undefined): boolean {
+  return !!req && servedRequests.has(req);
+}
+
 /**
  * tRPC middleware: refuse a guest's mutation unless allowlisted. Runs before
  * input parsing, so a refused call never reaches the procedure body.

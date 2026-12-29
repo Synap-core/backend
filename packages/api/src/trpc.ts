@@ -48,6 +48,7 @@ import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
 } from "./access/guest-containment.js";
+import { runPersonGrantIfServed } from "./access/person-grant.js";
 
 const logger = createLogger({ module: "trpc" });
 
@@ -248,6 +249,17 @@ const needsYouDropMiddleware = t.middleware(async (opts) => {
 });
 
 /**
+ * Team roles (0595, step 3): the person's roles narrow every scoped read of
+ * the request (`access/person-grant.ts`). Entered for a request served over
+ * tRPC HTTP; a caller built inside the server inherits its door's.
+ */
+const personGrantMiddleware = t.middleware((opts) =>
+  opts.ctx.authenticated && opts.ctx.userId
+    ? runPersonGrantIfServed(opts.ctx.req, opts.ctx.userId, () => opts.next())
+    : opts.next()
+);
+
+/**
  * Public procedure (no auth required)
  * Base error-catching middleware applied to all procedures, then guest
  * containment: every procedure is built from this one, so a signed-in guest's
@@ -288,6 +300,7 @@ export const protectedProcedure = publicProcedure
     });
   })
   .use(podAccessReportMiddleware)
+  .use(personGrantMiddleware)
   .use(readOnlyGuardMiddleware)
   .use(needsYouDropMiddleware)
   .use(auditLogMiddleware);

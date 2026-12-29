@@ -278,11 +278,12 @@ export function eventVisibleWhereFor(
   },
   narrowing: EventFloorNarrowing = {}
 ): SQL {
-  return eventVisibleWhere(
-    {
-      userId: requireUserId(ctx.userId),
-      roster: rosterReadFor(ctx),
-    },
-    narrowing
-  );
+  const userId = requireUserId(ctx.userId);
+  // The request's grants (a key's, the person's team roles): narrow only, as
+  // `scopedDb` ANDs them. A door reads for its own caller, so they apply here,
+  // never inside `eventVisibleWhere` (it also answers for other readers).
+  return and(
+    eventVisibleWhere({ userId, roster: rosterReadFor(ctx) }, narrowing),
+    grantReadPredicate(events, userId)
+  )!;
 }

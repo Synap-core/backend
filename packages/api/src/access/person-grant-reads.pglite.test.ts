@@ -1,0 +1,341 @@
+/**
+ * TEAM ROLES, step 3 — a person's team role narrows what they READ, the way a
+ * key's grant narrows what the key reads (design: pod document 0c7c93e2).
+ *
+ * A "Field worker" role reads only `engagement` records. Its holder, an editor
+ * seat in space W pointing to the role, must not read the deal in W through
+ * any door: entities.list / get / search, views.execute, relations, the graph,
+ * events, MCP `synap_get_entity`, the recall lane of `synap_ask` (`retrieve`)
+ * and raw search hits (Typesense's page, bounded by the DB).
+ *
+ * THE CONTROL, per door: a colleague with the SAME editor seat and no role of
+ * their own (a system row) reads the deal through that door. So each refusal
+ * below is the role at work, not the floor. A person holding only system
+ * roles gets NO person grant at all (no behaviour change).
+ *
+ * WHAT IS REAL: every router, its middlewares and the entry door
+ * (`protectedProcedure` → `runPersonGrantIfServed` for a request marked
+ * served, as `createContext` marks it), `personGrantOf` on PGlite,
+ * `grantReadPredicate`, the floors. STUBBED: the search index (returns both
+ * records, as a live index ranks everything the seat once read), the IS (no
+ * embeddings), the graph signal and rank strategy of `retrieve`, event
+ * appends, audit log, the job queue.
+ *
+ * NOT COVERED HERE: the timeline (its read runs on a raw pg client; the seam
+ * `timelineEventsWhere` ANDs the person clause), realtime room joins (a
+ * separate process: no person grant is entered there).
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  indexHits: [] as string[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: {
+      append: async () => undefined,
+      emitCompleted: async () => undefined,
+    },
+    EventRepository: class {
+      async append() {
+        return undefined;
+      }
+    },
+  };
+});
+vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+vi.mock("../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("@synap/search", () => ({
+  searchService: {
+    search: async () => ({
+      results: h.indexHits.map((id) => ({
+        collection: "entities",
+        document: { id },
+      })),
+    }),
+  },
+}));
+vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getDefaultActiveService: async () => {
+    throw new Error("no IS in this test");
+  },
+}));
+vi.mock("../services/retrieval/graph-signal.js", () => ({
+  graphExpand: async () => [],
+}));
+vi.mock("../services/retrieval/rank-strategy.js", () => ({
+  resolveRankStrategy: async () => "baseline",
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import { getRequestPersonGrant } from "@synap/database";
+import { markServedRequest } from "./guest-containment.js";
+import { runWithPersonGrantOf } from "./person-grant.js";
+import { entitiesRouter } from "../routers/entities.js";
+import { viewsRouter } from "../routers/views.js";
+import { relationsRouter } from "../routers/relations.js";
+import { graphRouter } from "../routers/graph.js";
+import { eventsRouter } from "../routers/events.js";
+import { readHandlers } from "../routers/mcp/handlers/read.js";
+import { retrieve } from "../services/retrieval/retrieve.js";
+import { withinGrantSearchHits } from "../services/retrieval/grant-bounded-search-hits.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const array = t.endsWith("[]");
+    const base = BASIC.test(t)
+      ? t.replace(/\(.*\)/, "").replace("[]", "")
+      : "text";
+    const type = array ? `${base}[]` : base;
+    const pk = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    const def =
+      c.name === "created_at" ||
+      c.name === "updated_at" ||
+      c.name === "timestamp"
+        ? " default now()"
+        : c.name === "is_active"
+          ? " default true"
+          : typeof c.default === "number" || typeof c.default === "boolean"
+            ? ` default ${c.default}`
+            : "";
+    return `"${c.name}" ${type}${pk}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const OWNER = "pg-owner";
+const FW = "pg-field-worker";
+const ED = "pg-editor"; // the control: the same seat, a system row
+const W = randomUUID();
+const ENGAGEMENT = randomUUID();
+const DEAL = randomUUID();
+const FIELD_ROLE = randomUUID();
+const ENG = randomUUID();
+const DEAL1 = randomUUID();
+const VDEAL = randomUUID();
+const SECRET = "Big deal secret";
+
+/** What a Field worker may do: engagements, and the plumbing around them. */
+const FIELD_PERMISSIONS = [
+  "entity.engagement.read",
+  "entity.engagement.create",
+  "entity.engagement.update",
+  "view.read",
+  "relation.read",
+  "event.read",
+  "document.read",
+  "facet.read",
+  "profile.read",
+  "property_def.read",
+  "project.read",
+  "session.read",
+  "channel.read",
+];
+
+const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+
+type Caller = Record<string, (input?: unknown) => Promise<unknown>>;
+/** A request as `createContext` builds it: marked served, so the door enters. */
+function served(userId: string) {
+  const req = new Request("http://pod.test/trpc/x");
+  markServedRequest(req);
+  return { authenticated: true, userId, workspaceId: null, req } as never;
+}
+const caller = (
+  router: { createCaller: (ctx: never) => unknown },
+  userId: string
+) => router.createCaller(served(userId)) as unknown as Caller;
+
+const text = (v: unknown) => JSON.stringify(v ?? null);
+/** Does the answer carry the deal (its id or its title)? */
+const carriesDeal = (v: unknown) =>
+  text(v).includes(DEAL1) || text(v).includes(SECRET);
+/** A refused read (not found) is not a leak either. */
+async function answer(read: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return await read();
+  } catch (err) {
+    return { refused: (err as Error).message };
+  }
+}
+
+beforeAll(async () => {
+  for (const value of Object.values(schema)) {
+    if (
+      value &&
+      typeof value === "object" &&
+      Symbol.for("drizzle:IsDrizzleTable") in value
+    )
+      await h.client!.exec(ddlFor(value as PgTable));
+  }
+  for (const id of [OWNER, FW, ED])
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [id, `${id}@example.test`]
+    );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Field',$2,'{}'::jsonb)`,
+    [W, OWNER]
+  );
+  await q(
+    `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+     values ($1,'pod','Field worker','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
+    [FIELD_ROLE, FIELD_PERMISSIONS]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values
+       ($1,$4,$5,'owner',null), ($2,$4,$6,'editor',$8), ($3,$4,$7,'editor',null)`,
+    [randomUUID(), randomUUID(), randomUUID(), W, OWNER, FW, ED, FIELD_ROLE]
+  );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$4,'owner'), ($2,$5,'member'), ($3,$6,'member')`,
+    [randomUUID(), randomUUID(), randomUUID(), OWNER, FW, ED]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id, origin) values
+       ($1,'engagement','Engagement','kind','system','workspace',true,'{}'::jsonb,null,'user'),
+       ($2,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null,'user')`,
+    [ENGAGEMENT, DEAL]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data) values
+       ($1,$5,$6,$3,'engagement','Site visit','{}'::jsonb,'{}'::jsonb),
+       ($2,$5,$6,$4,'deal',$7,'{}'::jsonb,'{}'::jsonb)`,
+    [ENG, DEAL1, ENGAGEMENT, DEAL, OWNER, W, SECRET]
+  );
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+     values ($1,$2,$3,$4,$5,'related_to')`,
+    [randomUUID(), OWNER, W, ENG, DEAL1]
+  );
+  for (const [subject, title] of [
+    [ENG, "Site visit"],
+    [DEAL1, SECRET],
+  ] as const)
+    await q(
+      `insert into events (id, type, subject_id, subject_type, user_id, workspace_id, data, source)
+       values ($1,'entities.create.completed',$2,'entity',$3,$4,$5::jsonb,'api')`,
+      [randomUUID(), subject, OWNER, W, JSON.stringify({ title })]
+    );
+  await q(
+    `insert into views (id, user_id, workspace_id, type, name, scope_profile_ids, query, config)
+     values ($1,$2,$3,'table','Deals',ARRAY[$4]::uuid[],'{}'::jsonb,'{}'::jsonb)`,
+    [VDEAL, OWNER, W, DEAL]
+  );
+}, 120_000);
+
+/** Each door, as the person reads it. */
+const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
+  "entities.list": (u) => caller(entitiesRouter, u).list!({ limit: 50 }),
+  "entities.get": (u) => caller(entitiesRouter, u).get!({ id: DEAL1 }),
+  "entities.search": (u) =>
+    caller(entitiesRouter, u).search!({ query: "deal", limit: 50 }),
+  "views.execute": (u) => caller(viewsRouter, u).execute!({ id: VDEAL }),
+  "relations.getConnections": (u) =>
+    caller(relationsRouter, u).getConnections!({ entityId: ENG }),
+  "graph.getSubgraph": (u) =>
+    caller(graphRouter, u).getSubgraph!({ entityIds: [ENG, DEAL1] }),
+  "events.search": (u) =>
+    caller(eventsRouter, u).search!({ subjectIds: [ENG, DEAL1] }),
+  // The doors below are entered as their HTTP door enters them (MCP: the
+  // handler; Hub REST: the middleware after auth): `runWithPersonGrantOf`.
+  "MCP synap_get_entity": (u) =>
+    runWithPersonGrantOf(u, () =>
+      readHandlers.synap_get_entity!({
+        toolName: "synap_get_entity",
+        args: { entityId: DEAL1, detail: "full" },
+        userId: u,
+        apiKeyScopes: ["mcp.read"],
+      } as never)
+    ),
+  "synap_ask recall (retrieve)": (u) =>
+    runWithPersonGrantOf(u, () => {
+      h.indexHits = [ENG, DEAL1];
+      return retrieve({ query: "deal", userId: u, catalog: [], limit: 10 });
+    }),
+  "raw search hits (Hub /search)": (u) =>
+    runWithPersonGrantOf(u, () =>
+      withinGrantSearchHits(
+        {
+          results: [ENG, DEAL1].map((id) => ({
+            id,
+            collection: "entities",
+            document: { id, title: id === DEAL1 ? SECRET : "Site visit" },
+          })),
+          found: 2,
+        },
+        u
+      )
+    ),
+};
+
+describe("a team role narrows what its holder reads", () => {
+  it("only system roles: no person grant is entered", async () => {
+    expect(
+      await runWithPersonGrantOf(ED, async () => getRequestPersonGrant())
+    ).toBeUndefined();
+    expect(
+      await runWithPersonGrantOf(OWNER, async () => getRequestPersonGrant())
+    ).toBeUndefined();
+  });
+
+  it("the Field worker's grant: their role in W, nothing pod-wide widened", async () => {
+    const grant = await runWithPersonGrantOf(FW, async () =>
+      getRequestPersonGrant()
+    );
+    expect(grant?.personId).toBe(FW);
+    const inW = grant!.grant.scopes.find((s) => s.workspaceIds?.includes(W));
+    expect(inW?.permissions).toEqual(FIELD_PERMISSIONS);
+    // A member's pod seat is a system row: the pod place reads as before.
+    expect(grant!.podPermissions).toEqual(["*"]);
+  });
+
+  for (const [door, read] of Object.entries(DOORS)) {
+    it(`${door}: the control reads the deal, the Field worker does not`, async () => {
+      const control = await answer(() => read(ED));
+      expect(
+        carriesDeal(control),
+        `control saw no deal: ${text(control)}`
+      ).toBe(true);
+      const worker = await answer(() => read(FW));
+      expect(carriesDeal(worker), `${door} leaked: ${text(worker)}`).toBe(
+        false
+      );
+    });
+  }
+
+  it("the Field worker still reads the engagement (narrowed, not blinded)", async () => {
+    const list = await caller(entitiesRouter, FW).list!({ limit: 50 });
+    expect(text(list)).toContain(ENG);
+  });
+});

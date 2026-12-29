@@ -85,6 +85,10 @@ export interface RequestWriteContext {
   readonly runReport?: RunReport;
   /** W1 — what the calling key may touch (absent = a key with no grant). */
   readonly grant?: KeyGrant;
+  /** Team roles (0595) — what the request's PERSON reads (absent = no narrowing). */
+  readonly personGrant?: PersonGrant;
+  /** Who `personGrant` was built for (set even when it is absent). */
+  readonly personGrantOf?: string;
   /** B4 — the sessions this request's writes were FILED under (see below). */
   readonly writeSessions?: WriteSessionLedger;
   /** B7 — the `api_keys.id` the request authenticated with. */
@@ -458,6 +462,58 @@ export function runWithoutGrant<T>(fn: () => T): T {
 /** The grant bounding the calling key, if any. */
 export function getRequestGrant(): KeyGrant | undefined {
   return storage.getStore()?.grant;
+}
+
+// ═══ Concern: PERSON GRANT (team roles, 0595) ═════════════════════════════════
+//
+// What the request's PERSON reads, from the team roles they hold (design: pod
+// document 0c7c93e2, step 3). Built ONCE at the request's entry door
+// (`api/access/person-grant.ts`) and read only by the read clause
+// (`grantReadPredicate`), which ANDs it with any key grant: an agent reads
+// key grant ∩ its person's person grant ∩ the floor. It narrows READS only:
+// the write gate and the door fences read the key grant alone.
+//
+// ABSENT when every role the person holds is a system row (Owner, Admin,
+// Editor, Viewer, Member): no behaviour change for a pod without team roles.
+
+/**
+ * A person's reads as a grant: one scope per place a role is held at (a space
+ * role → that space; the pod role → the pod place and every space without a
+ * seat of its own; a project role → that project), each with the role's
+ * permissions (a system row: `*`, it narrows nothing). `podPermissions` answer
+ * for a table with no place column (preferences, personalities…): the role
+ * held at the pod decides there.
+ */
+export interface PersonGrant {
+  /** The person the grant was built for (`membershipHolderIds` resolved). */
+  readonly personId: string;
+  readonly grant: KeyGrant;
+  readonly podPermissions: readonly string[];
+}
+
+/**
+ * Run `fn` with the person's grant recorded. `null` (only system roles) still
+ * records WHO was asked, so a nested door for the same person reads no twice.
+ */
+export function runWithPersonGrant<T>(
+  personId: string,
+  personGrant: PersonGrant | null,
+  fn: () => T
+): T {
+  return runWithPatch(
+    { personGrant: personGrant ?? undefined, personGrantOf: personId },
+    fn
+  );
+}
+
+/** The person grant in force, if any. */
+export function getRequestPersonGrant(): PersonGrant | undefined {
+  return storage.getStore()?.personGrant;
+}
+
+/** The person the request's person grant was already built for, if any. */
+export function personGrantBuiltFor(): string | undefined {
+  return storage.getStore()?.personGrantOf;
 }
 
 // ═══ Concern: CALLING KEY (B7) ════════════════════════════════════════════════

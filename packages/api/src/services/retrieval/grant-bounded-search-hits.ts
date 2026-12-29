@@ -28,7 +28,14 @@
  * as "no results" (empty ≠ failed).
  */
 
-import { db, and, inArray, isNull, getRequestGrant } from "@synap/database";
+import {
+  db,
+  and,
+  inArray,
+  isNull,
+  getRequestGrant,
+  getRequestPersonGrant,
+} from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
@@ -49,7 +56,10 @@ function entityIdOf(hit: HitLike): string {
 export async function withinGrantSearchHits<
   R extends { results: HitLike[]; found: number; facetCounts?: unknown },
 >(response: R, userId: string): Promise<R & { boundedByGrant?: true }> {
-  if (!isFencedGrant(getRequestGrant())) return response;
+  // A person narrowed by a team role (0595) is bounded the same way: the
+  // index ranks every match their seat once read.
+  if (!isFencedGrant(getRequestGrant()) && !getRequestPersonGrant())
+    return response;
 
   // A hit whose id is not a uuid names no `entities` row: not readable (and
   // a non-uuid in the IN list would fail the whole read).

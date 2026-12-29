@@ -52,11 +52,14 @@ import {
   isNull,
   or,
   podSharedFacetForSpacesWhere,
+  uuidFromTextSql,
   type KeyGrant,
+  type PersonGrant,
 } from "@synap/database";
 // Its own subpath: a test that mocks the `@synap/database` barrel must still
 // load the real hook (a module-load call into a mock export broke 6 suites).
 import {
+  getRequestPersonGrant,
   getTurnChannelId,
   registerGrantReadProvider,
 } from "@synap/database/grant-read-hook";
@@ -681,11 +684,81 @@ export function grantReadPredicate(
   userId?: string
 ): SQL | undefined {
   const grant = getRequestGrant();
-  if (!grant) return undefined;
-  const clause = keyGrantReadClause(table, grant, userId);
-  const turnChannel =
-    table === channels && clause ? getTurnChannelId() : undefined;
-  return turnChannel ? or(clause, eq(channels.id, turnChannel)) : clause;
+  const person = getRequestPersonGrant();
+  if (!grant && !person) return undefined;
+  const turnChannel = table === channels ? getTurnChannelId() : undefined;
+  const withTurn = (clause: SQL | undefined) =>
+    turnChannel && clause ? or(clause, eq(channels.id, turnChannel)) : clause;
+  // The key's grant AND the person's (team roles, `access/person-grant.ts`):
+  // an agent never reads past its person's role.
+  const clauses = [
+    grant ? withTurn(keyGrantReadClause(table, grant, userId)) : undefined,
+    person ? withTurn(personGrantReadClause(table, person, userId)) : undefined,
+  ].filter((c): c is SQL => c !== undefined);
+  if (clauses.length === 0) return undefined;
+  return clauses.length === 1 ? clauses[0] : and(...clauses);
+}
+
+/**
+ * The request's PERSON grant alone (team roles, 0595), for a read that is
+ * bounded by the key's grant elsewhere (a fenced door) but must still follow
+ * the person's role. Undefined when no person grant is in force.
+ */
+export function personGrantReadPredicate(
+  table: object,
+  userId?: string
+): SQL | undefined {
+  const person = getRequestPersonGrant();
+  return person ? personGrantReadClause(table, person, userId) : undefined;
+}
+
+/**
+ * The clause for a person's grant (team roles, 0595): their roles' scopes,
+ * OR'd as a key's are. A table with no place column (preferences,
+ * personalities…) is no space's: the role held at the POD decides it, by its
+ * permissions alone (a key's space-limited scope reads none of it; a person
+ * must still read their own preferences).
+ */
+export function personGrantReadClause(
+  table: object,
+  person: PersonGrant,
+  userId?: string
+): SQL | undefined {
+  const s = GRANT_READ_SPECS.get(table);
+  if (s && !s.workspaceColumn)
+    return grantReadClause(
+      table,
+      { permissions: person.podPermissions },
+      userId
+    );
+  const clause = keyGrantReadClause(table, person.grant, userId);
+  // An event about a record FOLLOWS the record: a role that does not read
+  // deals reads no deal's history (its title and fields ride in the event).
+  return table === events
+    ? and(clause, eventSubjectReadWhere(person.grant, userId))
+    : clause;
+}
+
+/**
+ * An event whose subject is a record is read only when the record is, under
+ * the same grant (its kinds, its places). Any other event passes. A record
+ * that no longer exists hides its events (fail closed).
+ */
+function eventSubjectReadWhere(grant: KeyGrant, userId?: string): SQL {
+  return or(
+    sql`${events.subjectType} IS DISTINCT FROM 'entity'`,
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, uuidFromTextSql(sql`${events.subjectId}`)),
+            keyGrantReadClause(entities, grant, userId)
+          )
+        )
+    )
+  )!;
 }
 
 // Database-level visibility helpers (e.g. ownerPrivateVisibleWhere) cannot

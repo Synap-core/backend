@@ -13,7 +13,11 @@
  * so a test that mocks the `@synap/database` barrel still loads the real hook.
  */
 import { sql, type SQL } from "drizzle-orm";
-import { getRequestGrant, isFullAccessGrant } from "./request-write-context.js";
+import {
+  getRequestGrant,
+  getRequestPersonGrant,
+  isFullAccessGrant,
+} from "./request-write-context.js";
 
 /**
  * The turn's own channel (`getTurnChannelId`), re-exported here so the API's
@@ -27,6 +31,11 @@ export { getTurnChannelId } from "./request-write-context.js";
  * write, and many tests mock the barrel without it.
  */
 export { getTurnCallerAgentUserId } from "./request-write-context.js";
+/**
+ * The request's person grant (team roles, 0595), through this subpath for the
+ * same reason: the API's read clause ANDs it on every scoped read.
+ */
+export { getRequestPersonGrant } from "./request-write-context.js";
 
 /**
  * `userId`: the person the read is FOR, when the caller knows it. A clause that
@@ -48,7 +57,10 @@ export function grantReadClauseFor(
 ): SQL | undefined {
   if (!provider) {
     const grant = getRequestGrant();
-    return grant && !isFullAccessGrant(grant) ? sql`false` : undefined;
+    // A person narrowed by a team role (0595) fails closed the same way.
+    return (grant && !isFullAccessGrant(grant)) || getRequestPersonGrant()
+      ? sql`false`
+      : undefined;
   }
   const table = (column as { table?: object } | null)?.table;
   return table ? provider(table, userId) : undefined;
