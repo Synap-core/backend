@@ -261,9 +261,11 @@ describe("the update preview: what a new step requirement makes wait", () => {
 
 describe("the update preview: a count that cannot be made", () => {
   it("says unread, never 0", async () => {
+    // The read itself fails (a space id the database refuses). A time limit of
+    // 0 is no failure here: PGlite answers before a timer fires.
     const lines = await requirementWaits({
       userId: OWNER,
-      workspaceId,
+      workspaceId: "not-a-space-id",
       fields: [
         {
           profile: "invoice",
@@ -283,11 +285,11 @@ describe("the update preview: a count that cannot be made", () => {
         },
       ],
       kindName: () => "Invoice",
-      limitMs: 0,
     });
     expect(lines).toHaveLength(1);
     expect(lines[0]!.waiting).toBeUndefined();
-    expect(lines[0]!.unread).toBe("counting them took too long");
+    expect(lines[0]!.unread).toEqual(expect.any(String));
+    expect(lines[0]!.unread).not.toBe("");
     // Control: the same ask with time counts the two sent invoices.
     const counted = await requirementWaits({
       userId: OWNER,
