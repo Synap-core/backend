@@ -351,15 +351,14 @@ export function registerShareExecutors(): void {
       // proposal's SUBJECT and frozen NOW, never with a column the reviewer was
       // not shown.
       if (inner.op === "share_view") {
-        const { resourceId, inviteEmail, columns, shareId } = inner;
+        const { resourceId, inviteEmail, columns } = inner;
         const valid =
           audience === "person" &&
           resourceType === "view" &&
           typeof resourceId === "string" &&
           typeof inviteEmail === "string" &&
           Array.isArray(columns) &&
-          columns.every((c): c is string => typeof c === "string") &&
-          (shareId === undefined || typeof shareId === "string");
+          columns.every((c): c is string => typeof c === "string");
         if (!valid) throw refuse("the stored view copy request is malformed.");
         if (!ownerUserId) {
           throw refuse(
@@ -371,7 +370,6 @@ export function registerShareExecutors(): void {
           viewId: resourceId,
           email: inviteEmail,
           columns,
-          shareId,
         });
         const shared = await applyViewCopy(database, plan, {
           userId: ownerUserId,

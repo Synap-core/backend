@@ -157,7 +157,12 @@ export function shownColumns(
   if (type === "list") {
     const chosen = Array.isArray(config.cardFields)
       ? strings(config.cardFields)
-      : resolveKindProjection({ properties: [...properties] }).lineItem;
+      : resolveKindProjection({
+          properties: properties.map((p) => ({
+            ...p,
+            uiHints: { ...p.uiHints },
+          })),
+        }).lineItem;
     columns = chosen.map((path) => columnOf(path));
   } else {
     const saved = (Array.isArray(config.columns) ? config.columns : []).flatMap(

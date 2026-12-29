@@ -1,136 +1,117 @@
 // @vitest-environment jsdom
 /**
- * Share › Person, mounted for real (jsdom): the REAL `WithShare` (its
- * `usePersonShare`), `ShareMenuView` and `PersonSection` against a fake tRPC
- * whose answers a row sets. HeroUI's popover is drawn open and plain, and
- * told it opened (the pod is asked only then).
+ * Share › Person for a view, mounted for real (jsdom): the REAL `WithShare`,
+ * `ShareMenuView` and `PersonSection` against a fake pod whose answers a row
+ * sets. HeroUI's popover is drawn open and plain, and told it opened.
  *
  * Rows that rule something out:
- *   - Invite sends `shares.share` with audience `guest`, the typed address
- *     and the anchor the VIEW carries (`views.projectId`): reachability, not
- *     shape;
- *   - a view with no project: one line, no form, and `shares.share` is never
- *     called (no project is picked silently);
- *   - the states: sending, sent, sent without mail (the link, once, to copy),
- *     already invited, already a member, refused (pinned elsewhere, not
- *     allowed), a thrown network failure;
- *   - a FAILED read of who can view is a failure with Try again, never "No
- *     one yet", and an empty read says so;
- *   - the list is capped at three with "and N more";
- *   - Invite is the popover's ONE filled button and Copy link steps down; a
- *     view with no project keeps Copy link filled;
- *   - nothing is asked until the popover opens.
+ *   - what will happen is on screen BEFORE there is a button that does it, and
+ *     Enter before the pod answered sends nothing;
+ *   - a copy is sent with exactly the columns that were named;
+ *   - a teammate is never sent a copy: there is no button, and the link is the
+ *     filled act;
+ *   - somebody who can't open the view is added to its space only when the pod
+ *     says this person may, as a viewer;
+ *   - an invite link given once stays reachable, emailed or not;
+ *   - the project is never mentioned; nothing is asked until Share opens.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
+type Answer = { data?: unknown; error?: unknown };
 const h = vi.hoisted(() => ({
-  view: {
-    data: { view: { projectId: "p1" } } as unknown,
-    error: null as unknown,
-  },
-  list: { data: undefined as unknown, error: null as unknown },
-  viewEnabled: [] as boolean[],
-  shared: [] as unknown[],
-  answer: {} as unknown,
+  standing: {} as { data?: unknown; error?: unknown },
+  copies: {} as { data?: unknown; error?: unknown },
+  asked: [] as string[],
+  listEnabled: [] as boolean[],
+  calls: [] as Array<{ door: string; input: unknown }>,
+  answers: {} as Record<string, unknown>,
   fail: null as unknown,
-  listRefetches: 0,
-  copies: [] as Array<Record<string, unknown>>,
-  buttons: [] as Array<{ text: string; variant?: string; color?: string }>,
+  copyButtons: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../../../../lib/trpc", () => ({
-  trpc: {
-    useUtils: () => ({}),
-    views: {
-      get: {
-        useQuery: (_i: unknown, o: { enabled?: boolean }) => {
-          h.viewEnabled.push(Boolean(o.enabled));
-          return {
-            data: o.enabled ? h.view.data : undefined,
-            error: o.enabled ? h.view.error : null,
-            refetch: async () => ({}),
-          };
+vi.mock("../../../../lib/trpc", () => {
+  const mutation = (door: string) => () => ({
+    mutateAsync: async (input: unknown) => {
+      h.calls.push({ door, input });
+      if (h.fail) throw h.fail;
+      return h.answers[door];
+    },
+  });
+  const query = (answer: () => Answer, enabled?: boolean) => ({
+    data: enabled ? answer().data : undefined,
+    error: enabled ? (answer().error ?? null) : null,
+    isFetching: false,
+    refetch: async () => ({}),
+  });
+  return {
+    trpc: {
+      shares: {
+        listViewCopies: {
+          useQuery: (_i: unknown, o: { enabled?: boolean }) => {
+            h.listEnabled.push(Boolean(o.enabled));
+            return query(() => h.copies, o.enabled);
+          },
         },
-      },
-    },
-    shares: {
-      listShares: {
-        useQuery: (_i: unknown, o: { enabled?: boolean }) => ({
-          data: o.enabled ? h.list.data : undefined,
-          error: o.enabled ? h.list.error : null,
-          refetch: async () => {
-            h.listRefetches += 1;
-            return {};
+        viewPerson: {
+          useQuery: (i: { email: string }, o: { enabled?: boolean }) => {
+            if (o.enabled) h.asked.push(i.email);
+            return query(() => h.standing, o.enabled);
           },
-        }),
+        },
+        shareViewCopy: { useMutation: mutation("shareViewCopy") },
+        unsharePage: { useMutation: mutation("unsharePage") },
       },
-      share: {
-        useMutation: () => ({
-          mutateAsync: async (input: unknown) => {
-            h.shared.push(input);
-            if (h.fail) throw h.fail;
-            return h.answer;
-          },
-        }),
-      },
+      workspaces: { addMember: { useMutation: mutation("addMember") } },
     },
-  },
-}));
+  };
+});
 
 vi.mock("../../copy-button", () => ({
   CopyButton: (props: Record<string, unknown>) => {
-    h.copies.push(props);
-    return createElement(
-      "button",
-      {
-        type: "button",
-        "data-copy": props.text as string,
-        "data-variant": props.variant as string,
-      },
-      props.label as string
-    );
+    h.copyButtons.push(props);
+    return createElement("button", { type: "button" }, props.label as string);
   },
 }));
 
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
-  const Popover = (props: Record<string, unknown>) => {
-    const onOpenChange = props.onOpenChange as (open: boolean) => void;
-    // Once, on mount: the real popover tells the host when it opens, not on every render.
+  type P = Record<string, unknown> & { children?: ReactNode };
+  const Popover = (p: P) => {
+    const onOpenChange = p.onOpenChange as (open: boolean) => void;
+    // Once, on mount: the real popover tells the host when it opens.
     useEffect(() => onOpenChange(true), []);
-    return createElement("div", null, props.children as ReactNode);
+    return createElement("div", null, p.children);
   };
-  const Pass = ({ children }: { children?: ReactNode }) =>
-    createElement("div", null, children);
-  const Button = (props: Record<string, unknown>) => {
-    h.buttons.push({
-      text: String(props.children),
-      variant: props.variant as string | undefined,
-      color: props.color as string | undefined,
-    });
-    return createElement(
+  const Pass = (p: P) => createElement("div", null, p.children);
+  const Button = (p: P) =>
+    createElement(
       "button",
       {
-        type: (props.type as string) ?? "button",
-        disabled: props.isDisabled as boolean | undefined,
-        "data-variant": props.variant as string | undefined,
-        onClick: props.onPress as (() => void) | undefined,
+        type: (p.type as "submit" | undefined) ?? "button",
+        "aria-label": p["aria-label"] as string | undefined,
+        "data-variant": p.variant as string | undefined,
+        onClick: p.onPress as (() => void) | undefined,
       },
-      props.children as ReactNode
+      p.children
     );
-  };
-  const Input = (props: Record<string, unknown>) =>
-    createElement("input", {
-      type: "email",
-      "aria-label": props.label as string,
-      value: props.value as string,
-      "data-invalid": String(Boolean(props.isInvalid)),
-      onChange: (e: { target: { value: string } }) =>
-        (props.onValueChange as (v: string) => void)(e.target.value),
-    });
+  const Input = (p: P) =>
+    createElement(
+      "span",
+      null,
+      createElement("input", {
+        "aria-label": p["aria-label"] as string,
+        value: p.value as string,
+        readOnly: p.isReadOnly as boolean | undefined,
+        onChange: (e: { target: { value: string } }) =>
+          (p.onValueChange as ((v: string) => void) | undefined)?.(
+            e.target.value
+          ),
+      }),
+      p.errorMessage as string
+    );
   return {
     ...real,
     Popover,
@@ -138,9 +119,14 @@ vi.mock("@heroui/react", async (importOriginal) => {
     PopoverContent: Pass,
     Button,
     Input,
+    Dropdown: Pass,
+    DropdownTrigger: Pass,
+    DropdownMenu: Pass,
+    DropdownItem: Button,
   };
 });
 
+import { ASK_AFTER_MS } from "./person-section";
 import { ShareLiveRegion, ShareMenuView, WithShare } from "./share-menu";
 
 (
@@ -167,18 +153,62 @@ function Harness() {
   );
 }
 
+const ANA = "ana@x.test";
+const COPY = {
+  mode: "copy",
+  name: null,
+  copy: {
+    rows: 12,
+    more: false,
+    columns: [
+      { key: "title", label: "Title", core: "title" },
+      { key: "budget", label: "Budget (k€)", core: null },
+    ],
+    leftOut: ["Company"],
+  },
+};
+const LIVE = {
+  mode: "live",
+  name: "Vera",
+  rows: { seen: 1, of: 2, more: false },
+};
+const BLOCKED = {
+  mode: "live_blocked",
+  name: "Fay",
+  space: { id: "w1", name: "Sales" },
+  add: { userId: "u-fay" },
+  admins: [],
+};
+const invited = (person: Record<string, unknown>) => ({
+  status: "created",
+  email: ANA,
+  person: { status: "invited", expiresAt: null, ...person },
+});
+const holder = (n: number, status = "joined") => ({
+  shareId: `s${n}`,
+  email: `p${n}@x.test`,
+  name: null,
+  status,
+  sharedAt: new Date("2026-12-29T10:00:00Z"),
+});
+
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   setAmbientCatalogLocale("en");
-  h.view = { data: { view: { projectId: "p1" } }, error: null };
-  h.list = { data: { people: [], truncated: false }, error: null };
-  h.viewEnabled.length = 0;
-  h.shared.length = 0;
-  h.answer = {};
+  h.standing = { data: COPY };
+  h.copies = { data: { people: [], truncated: false } };
+  h.asked.length = 0;
+  h.listEnabled.length = 0;
+  h.calls.length = 0;
+  h.answers = {
+    shareViewCopy: invited({ emailSent: true, token: "tok/1" }),
+    unsharePage: { status: "revoked" },
+    addMember: { status: "added" },
+  };
   h.fail = null;
-  h.listRefetches = 0;
-  h.copies.length = 0;
+  h.copyButtons.length = 0;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -191,298 +221,244 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-async function mount() {
-  await act(async () => {
-    root.render(<Harness />);
-  });
-}
-const person = (name: string, status = "joined") => ({
-  status,
-  userId: status === "joined" ? name : null,
-  inviteId: status === "invited" ? name : null,
-  displayName: name,
-});
-const section = () =>
-  host
-    .querySelector("[data-person-section]")
-    ?.getAttribute("data-person-section");
-const button = (text: string) =>
-  Array.from(host.querySelectorAll("button")).find(
-    (b) => b.textContent === text
-  );
-async function type(value: string) {
-  const input = host.querySelector("input")!;
-  await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(
+const text = () => host.textContent ?? "";
+const mount = () => act(async () => root.render(<Harness />));
+const button = (name: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+const press = (name: string) => {
+  const found = button(name);
+  expect(found, name).toBeTruthy();
+  return act(async () => found!.click());
+};
+const type = (value: string) =>
+  act(async () => {
+    const input = host.querySelector("input")!;
+    Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value"
-    )!.set!;
-    set.call(input, value);
+    )!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-}
-async function invite(address = "ada@example.com") {
-  await type(address);
-  await act(async () => {
-    button("Invite")!.click();
+const settle = () =>
+  act(async () => {
+    vi.advanceTimersByTime(ASK_AFTER_MS);
   });
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
+const enter = () =>
+  act(async () => {
+    host
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
-}
-const done = () =>
-  host.querySelector("[data-person-done]")?.getAttribute("data-person-done");
-const live = () => host.querySelector("[data-share-live]")?.textContent;
+const live = () => host.querySelector("[data-share-live]")?.textContent ?? "";
+const topLink = () =>
+  h.copyButtons.filter((c) => c.label === "Copy link").at(-1);
+const inviteLink = () =>
+  h.copyButtons.filter((c) => c.label === "Copy invite link").at(-1)?.text;
 
-describe("Share with a person: the invitation", () => {
-  it("Invite sends the typed address, as a guest, anchored on the view's own project", async () => {
-    h.answer = {
-      status: "created",
-      invite: { status: "invited", emailSent: true },
-    };
+describe("before anything is sent", () => {
+  it("asks nothing until Share opens, and about nobody until an address is typed", async () => {
     await mount();
-    expect(section()).toBe("form");
-    await invite("  Ada@Example.com ");
-    expect(h.shared).toEqual([
+    expect(h.listEnabled[0]).toBe(false);
+    expect(h.listEnabled.at(-1)).toBe(true);
+    await settle();
+    expect(h.asked).toEqual([]);
+    expect(text()).toContain("Someone on this pod sees the live view.");
+    expect(text()).not.toMatch(/project/i);
+  });
+
+  it("says what they get first; only then is there a button, and Enter does nothing before", async () => {
+    await mount();
+    await type(` ${ANA.toUpperCase()} `);
+    expect(text()).toContain("Checking what");
+    expect(button("Send a copy")).toBeUndefined();
+    await enter();
+    expect(h.calls).toEqual([]);
+    await settle();
+    expect(h.asked.at(-1)).toBe(ANA);
+    expect(text()).toContain(
+      "is not on this pod: they get a copy as it is now."
+    );
+    expect(text()).toContain("Rows: 12. Columns: Title, Budget (k€).");
+    expect(text()).toContain("Company");
+    expect(button("Send a copy")!.getAttribute("data-variant")).toBe("solid");
+    expect(topLink()).toMatchObject({ variant: "flat" });
+  });
+
+  it("a failed check is a failure with Try again, never a button", async () => {
+    h.standing = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
+    await mount();
+    await type(ANA);
+    await settle();
+    expect(text()).toContain("Couldn’t check what ana@x.test would see.");
+    expect(button("Send a copy")).toBeUndefined();
+    await enter();
+    expect(h.calls).toEqual([]);
+  });
+
+  it("an address that is not one is said on Enter, and nobody is asked about it", async () => {
+    await mount();
+    await type("not-an-email");
+    await settle();
+    await enter();
+    expect(text()).toContain("Enter an email address like");
+    expect(h.asked).toEqual([]);
+  });
+
+  it("somebody who may not share the view gets that line and no form", async () => {
+    h.copies = { error: { data: { code: "FORBIDDEN" } } };
+    await mount();
+    expect(text()).toContain("Only the view’s owner");
+    expect(host.querySelector("input")).toBeNull();
+    expect(topLink()).toMatchObject({ variant: "solid" });
+  });
+});
+
+describe("a copy", () => {
+  const send = async () => {
+    await mount();
+    await type(ANA);
+    await settle();
+    await press("Send a copy");
+  };
+
+  it("goes with exactly the columns that were named, and its link stays reachable", async () => {
+    await send();
+    expect(h.calls).toEqual([
       {
-        resourceType: "view",
-        resourceId: "v1",
-        anchorProjectId: "p1",
-        audience: "guest",
-        inviteEmail: "Ada@Example.com",
+        door: "shareViewCopy",
+        input: { viewId: "v1", email: ANA, columns: ["title", "budget"] },
       },
     ]);
-    expect(done()).toBe("sent");
-    expect(host.textContent).toContain(
-      "Invitation sent to ada@example.com. They can view this."
-    );
-    expect(live()).toContain("Invitation sent to ada@example.com");
-    expect(h.listRefetches).toBe(1);
+    expect(live()).toBe("Invitation sent to ana@x.test.");
+    expect(text()).toContain("Invitation sent to ana@x.test.");
+    expect(inviteLink()).toBe("https://pod.example/invite/tok%2F1");
+    expect(host.querySelector("input")!.value).toBe("");
   });
 
-  it("an address that is not one is said, and nothing is sent", async () => {
+  it("whose email did not go says so, on screen and announced", async () => {
+    h.answers.shareViewCopy = invited({
+      emailSent: false,
+      emailIssue: "no_mailer",
+      token: "t",
+    });
+    await send();
+    expect(live()).toContain("This pod can’t send email");
+    expect(text()).toContain("This pod can’t send email");
+    expect(live()).not.toContain("Invitation sent");
+    expect(inviteLink()).toBe("https://pod.example/invite/t");
+  });
+
+  it("to somebody who has one already: no link, and what they see now", async () => {
+    h.copies = {
+      data: { people: [{ ...holder(1), email: ANA }], truncated: false },
+    };
+    h.answers.shareViewCopy = {
+      status: "updated",
+      email: ANA,
+      person: { status: "joined", emailSent: false, expiresAt: null },
+    };
     await mount();
-    await invite("not-an-email");
-    expect(h.shared).toEqual([]);
-    expect(host.textContent).toContain("Enter an email address like");
-    expect(host.querySelector("input")!.getAttribute("data-invalid")).toBe(
-      "true"
+    await type(ANA);
+    await settle();
+    expect(text()).toContain("It replaces the copy they have.");
+    await press("Send a copy");
+    expect(live()).toBe(
+      "ana@x.test sees the new copy now. They aren’t notified."
+    );
+    expect(inviteLink()).toBeUndefined();
+  });
+
+  it("refused because the view changed: nothing was sent; no answer: it may have been", async () => {
+    h.fail = { data: { code: "CONFLICT" } };
+    await send();
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain(
+      "nothing was sent"
+    );
+    h.fail = new Error("Failed to fetch");
+    await press("Send a copy");
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain(
+      "it may have happened or not"
     );
   });
+});
 
-  it("Invite is off until something is typed", async () => {
+describe("somebody on this pod", () => {
+  it("sees it live: no button, no copy, and the link is the filled act", async () => {
+    h.standing = { data: LIVE };
     await mount();
-    expect(button("Invite")!.hasAttribute("disabled")).toBe(true);
-    await type("a@b.co");
-    expect(button("Invite")!.hasAttribute("disabled")).toBe(false);
+    await type("vera@x.test");
+    await settle();
+    expect(text()).toContain("Vera is on this pod: they see the live view.");
+    expect(text()).toContain("They see 1 of the 2 rows you see.");
+    expect(text()).toContain("They aren’t notified");
+    expect(host.querySelector('button[type="submit"]')).toBeNull();
+    expect(topLink()).toMatchObject({ variant: "solid" });
+    await enter();
+    expect(h.calls).toEqual([]);
   });
 
-  it("no email went: the reason, and the invite link to copy (shown once)", async () => {
-    h.answer = {
-      status: "created",
-      invite: {
-        status: "invited",
-        emailSent: false,
-        emailError: "No mail service is set up",
-        token: "tok/1",
+  it("who can't open it is added to its space as a viewer, once that is said", async () => {
+    h.standing = { data: BLOCKED };
+    await mount();
+    await type("fay@x.test");
+    await settle();
+    expect(text()).toContain("everything in Sales, not only this view");
+    await press("Add to Sales");
+    expect(h.calls).toEqual([
+      {
+        door: "addMember",
+        input: { workspaceId: "w1", userId: "u-fay", role: "viewer" },
       },
-    };
-    await mount();
-    await invite();
-    expect(done()).toBe("copyLink");
-    expect(host.textContent).toContain("The email didn’t go.");
-    expect(host.textContent).toContain("Reason: No mail service is set up");
-    expect(host.textContent).toContain("shown only once");
-    const copy = h.copies.find((c) => c.label === "Copy invite link");
-    expect(copy?.text).toBe("https://pod.example/invite/tok%2F1");
+    ]);
+    expect(live()).toBe("Fay is now in Sales.");
   });
 
-  it.each([
-    ["no_mailer", "This pod can’t send email."],
-    ["no_answer", "The email may still arrive, but nothing confirmed it."],
-    ["not_sent", "The email didn’t go."],
-  ])(
-    "%s: the same words on screen and announced, never as sent",
-    async (emailIssue, words) => {
-      h.answer = {
-        status: "created",
-        invite: {
-          status: "invited",
-          emailSent: false,
-          emailError: "pod detail",
-          emailIssue,
-          token: "tok/1",
-        },
-      };
-      await mount();
-      await invite();
-      const said = `Invitation made for ada@example.com. ${words}`;
-      expect(host.querySelector("[data-person-done]")!.textContent).toContain(
-        said
-      );
-      expect(live()).toContain(said);
-      expect(live()).not.toContain("Invitation sent");
-      // The pod's own detail only beside an email that did not go.
-      expect(host.textContent!.includes("Reason: pod detail")).toBe(
-        emailIssue === "not_sent"
-      );
-    }
-  );
-
-  it("no email went and no token: the reason, never a copy button with nothing to copy", async () => {
-    h.answer = {
-      status: "created",
-      invite: { status: "invited", emailSent: false, emailError: "off" },
-    };
+  it("whom this person may not add: who can, and no button", async () => {
+    h.standing = { data: { ...BLOCKED, add: null, admins: ["Ada"] } };
     await mount();
-    await invite();
-    expect(done()).toBe("copyLink");
-    expect(h.copies.some((c) => c.label === "Copy invite link")).toBe(false);
-  });
-
-  it("an open invitation and a seated person are each said, not re-sent", async () => {
-    h.answer = { status: "exists", invite: { status: "already_invited" } };
-    await mount();
-    await invite();
-    expect(done()).toBe("alreadyInvited");
-    expect(live()).toContain("already has an open invitation");
-    h.answer = { status: "exists", invite: { status: "already_member" } };
-    await invite();
-    expect(done()).toBe("alreadyMember");
-    expect(host.textContent).toContain("can already view this");
-  });
-
-  it("an agent's share waits for approval, and says so", async () => {
-    h.answer = { status: "proposed", proposalId: "x" };
-    await mount();
-    await invite();
-    expect(done()).toBe("proposed");
-    expect(live()).toContain("is waiting for approval");
-  });
-
-  it("refusals are in plain words: pinned elsewhere, not allowed, policy, anything else", async () => {
-    await mount();
-    const cases: Array<[unknown, string]> = [
-      [
-        {
-          message:
-            "This view is pinned to another project and cannot be shared with this one.",
-        },
-        "pinned",
-      ],
-      [{ message: "nope", data: { code: "FORBIDDEN" } }, "notAllowed"],
-      [
-        {
-          message: "This workspace's exposure policy does not allow sharing",
-          data: { code: "FORBIDDEN" },
-        },
-        "policy",
-      ],
-      [new Error("Failed to fetch"), "other"],
-    ];
-    for (const [error, reason] of cases) {
-      h.fail = error;
-      await invite();
-      expect(
-        host
-          .querySelector("[data-person-refused]")
-          ?.getAttribute("data-person-refused")
-      ).toBe(reason);
-    }
-    expect(host.textContent).not.toContain("guest");
+    await type("fay@x.test");
+    await settle();
+    expect(text()).toContain("Ask Ada to add them to Sales.");
+    expect(button("Add to Sales")).toBeUndefined();
+    await enter();
+    expect(h.calls).toEqual([]);
   });
 });
 
-describe("Share with a person: where it applies", () => {
-  it("a view with no project: one line, no form, the pod is never asked to share", async () => {
-    h.view = { data: { view: { projectId: null } }, error: null };
-    await mount();
-    expect(section()).toBe("noProject");
-    expect(host.querySelector("input")).toBeNull();
-    expect(button("Invite")).toBeUndefined();
-    expect(h.shared).toEqual([]);
-  });
-
-  it("a failed read of the view is a failure with Try again, not a calm form", async () => {
-    h.view = { data: undefined, error: new Error("boom") };
-    await mount();
-    expect(section()).toBe("unread");
-    expect(button("Try again")).toBeTruthy();
-    expect(host.querySelector("input")).toBeNull();
-  });
-
-  it("nothing is asked before the popover opens", async () => {
-    // The harness's popover opens on mount; the first render is before it.
-    await mount();
-    expect(h.viewEnabled[0]).toBe(false);
-    expect(h.viewEnabled.at(-1)).toBe(true);
-  });
-});
-
-describe("Share with a person: who can view", () => {
-  it("lists people, capped at three, with how many more", async () => {
-    h.list = {
+describe("who has a copy", () => {
+  it("lists two, then all; sending again goes through the field", async () => {
+    h.copies = {
       data: {
-        people: ["Ada", "Bo", "Cy", "Di", "Ed"].map((n) => person(n)),
+        people: [holder(1), holder(2, "invited"), holder(3)],
         truncated: false,
       },
-      error: null,
     };
     await mount();
-    const rows = host.querySelectorAll("[data-person-list=read] li");
-    expect(rows).toHaveLength(4);
-    expect(rows[3].textContent).toBe("and 2 more");
-    expect(rows[0].textContent).toContain("Ada");
+    const rows = () => host.querySelectorAll("[data-copy-holder]").length;
+    expect(rows()).toBe(2);
+    await press("Show all 3");
+    expect(rows()).toBe(3);
+    await press("Send it as it is now");
+    expect(h.calls).toEqual([]);
+    expect(host.querySelector("input")!.value).toBe("p1@x.test");
   });
 
-  it("an invited person reads Invited; a seat reads Can view", async () => {
-    h.list = {
-      data: {
-        people: [person("Ada"), person("Bo", "invited")],
-        truncated: false,
-      },
-      error: null,
-    };
+  it("Stop says what it does before it does it", async () => {
+    h.copies = { data: { people: [holder(1)], truncated: false } };
     await mount();
-    const rows = host.querySelectorAll("[data-person-list=read] li");
-    expect(rows[0].textContent).toBe("AdaCan view");
-    expect(rows[1].textContent).toBe("BoInvited");
-  });
-
-  it("an empty read says so; a FAILED read is a failure with Try again, never 'No one yet'", async () => {
-    await mount();
-    expect(
-      host.querySelector("[data-person-list]")?.getAttribute("data-person-list")
-    ).toBe("empty");
-    act(() => root.unmount());
-    root = createRoot(host);
-    h.list = { data: undefined, error: new Error("boom") };
-    await mount();
-    expect(
-      host.querySelector("[data-person-list]")?.getAttribute("data-person-list")
-    ).toBe("failed");
-    expect(host.textContent).not.toContain("No one yet");
-    expect(host.textContent).toContain("Couldn’t read who can view this.");
-  });
-});
-
-describe("Share with a person: the one filled button", () => {
-  it("Invite is filled and Copy link steps down", async () => {
-    await mount();
-    const filled = Array.from(host.querySelectorAll("button")).filter(
-      (b) => b.getAttribute("data-variant") === "solid"
-    );
-    expect(filled.map((b) => b.textContent)).toEqual(["Invite"]);
-    const copy = h.copies.filter((c) => c.label === "Copy link").at(-1);
-    expect(copy).toMatchObject({ variant: "flat", color: "default" });
-  });
-
-  it("with no project there is no Invite, so Copy link stays the filled one", async () => {
-    h.view = { data: { view: { projectId: null } }, error: null };
-    await mount();
-    const copy = h.copies.filter((c) => c.label === "Copy link").at(-1);
-    expect(copy).toMatchObject({ variant: "solid", color: "primary" });
+    await press("Stop sharing");
+    expect(h.calls).toEqual([]);
+    expect(text()).toContain("They can’t open their copy any more");
+    const confirm = [...host.querySelectorAll("[role=group] button")].at(
+      -1
+    ) as HTMLButtonElement;
+    await act(async () => confirm.click());
+    expect(h.calls).toEqual([
+      { door: "unsharePage", input: { shareId: "s1" } },
+    ]);
+    expect(live()).toContain("Stopped sharing.");
   });
 });

@@ -100,7 +100,7 @@ import {
 export const badRequest = (message: string) =>
   new TRPCError({ code: "BAD_REQUEST", message });
 
-export const shareNotFound = () =>
+const shareNotFound = () =>
   new TRPCError({ code: "NOT_FOUND", message: "Share not found" });
 
 /** The most people one page's list returns. */
@@ -671,7 +671,7 @@ export async function updatePageShare(
  * share and one the caller may not manage are the SAME answer: the person it
  * was sent to knows its id.
  */
-export async function loadManagedShare(
+async function loadManagedShare(
   database: Db,
   userId: string,
   shareId: string

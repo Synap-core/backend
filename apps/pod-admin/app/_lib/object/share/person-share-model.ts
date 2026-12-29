@@ -1,18 +1,24 @@
 /**
- * Share › Person: the pure half (founder, 21 Dec 2026). What the section
- * shows, from what was read and what was sent; no React, no reads. Its
- * twin is `person-section.tsx`.
+ * Share › Person, for a VIEW: the pure half (founder, 29 Dec 2026). Somebody on
+ * this pod sees it live, anybody else gets a copy as it is now; the POD says
+ * which (`shares.viewPerson`), never this code. What the section says, from
+ * what the pod answered; no React, no reads. Its twin is `person-section.tsx`.
  *
- * ONE person, ONE view: `shares.share` with audience `guest` and an
- * `inviteEmail`, anchored on the view's OWN project (`views.projectId`).
- * A view with no project has no anchor, and the section says so: it never
- * picks a project for the person. A failed read is a failure with Try
- * again, never an empty list.
+ * A failed read is a failure with Try again, never a guess of what would
+ * happen.
  */
 
-import type { InviteMailIssue } from "./page-people-model";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
+import type { exportT } from "../export/copy";
 
-export const PERSON_LIST_CAP = 3;
+type Out = inferRouterOutputs<AppRouter>["shares"];
+/** What sharing the view with an address does, as the pod answered. */
+export type ViewStanding = Out["viewPerson"];
+export type ViewCopies = Out["listViewCopies"];
+export type ViewCopyHolder = ViewCopies["people"][number];
+type CopyPreview = Extract<ViewStanding, { mode: "copy" }>["copy"];
+
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** An address worth sending: the door's own shape check, trimmed. */
@@ -21,126 +27,151 @@ export function validEmail(raw: string): boolean {
   return email.length <= 320 && EMAIL_SHAPE.test(email);
 }
 
-export type PersonViewRead =
-  | { state: "idle" }
+/** May this person share the view at all, and who has a copy of it. */
+export type CopiesRead =
   | { state: "loading" }
   | { state: "failed" }
-  | { state: "read"; projectId: string | null };
+  | { state: "refused" }
+  | { state: "read"; data: ViewCopies };
 
-export interface PersonRow {
-  key: string;
-  name: string;
-  status: "joined" | "invited";
+type ReadError = { data?: { code?: string } | null } | null;
+
+export function copiesReadOf(input: {
+  data: ViewCopies | undefined;
+  error: ReadError;
+}): CopiesRead {
+  if (input.error?.data?.code === "FORBIDDEN") return { state: "refused" };
+  if (input.error) return { state: "failed" };
+  return input.data
+    ? { state: "read", data: input.data }
+    : { state: "loading" };
 }
 
-export type PersonListRead =
-  | { state: "idle" }
-  | { state: "loading" }
+/** What is known of the address typed. `none`: nothing worth asking yet. */
+export type StandingRead =
+  | { state: "none" }
+  | { state: "checking" }
   | { state: "failed" }
-  | { state: "read"; people: PersonRow[]; truncated: boolean };
+  | { state: "read"; standing: ViewStanding };
 
-export type PersonRefusal =
-  "pinned" | "notAllowed" | "policy" | "email" | "other";
+export function standingReadOf(input: {
+  typed: string;
+  /** The address the pod was asked about: an older one answers nothing here. */
+  asked: string;
+  data: ViewStanding | undefined;
+  error: ReadError;
+}): StandingRead {
+  if (!validEmail(input.typed)) return { state: "none" };
+  if (input.typed.trim().toLowerCase() !== input.asked) {
+    return { state: "checking" };
+  }
+  if (input.error) return { state: "failed" };
+  return input.data
+    ? { state: "read", standing: input.data }
+    : { state: "checking" };
+}
 
-export type PersonOutcome =
-  | { kind: "sent"; email: string }
-  /** `why`: the pod's own detail, only for an email that did not go. */
-  | {
-      kind: "copyLink";
-      email: string;
-      token: string | null;
-      issue: InviteMailIssue;
-      why: string;
+type Say = ReturnType<typeof exportT>;
+
+const columnName = (column: CopyPreview["columns"][number], t: Say): string =>
+  column.core ? t(`share.view.col.${column.core}`) : column.label;
+
+/** What sharing with `email` does, in sentences, before anything is pressed. */
+export function standingWords(
+  standing: ViewStanding,
+  email: string,
+  /** They hold a copy already: sending again replaces it. */
+  has: boolean,
+  t: Say
+): string[] {
+  const name = ("name" in standing && standing.name) || email;
+  switch (standing.mode) {
+    case "self":
+      return [t("share.view.self")];
+    case "copy": {
+      const { copy } = standing;
+      return [
+        standing.name
+          ? t("share.view.copy.member", { name })
+          : t("share.view.copy", { email }),
+        ...(has ? [t("share.view.copy.again")] : []),
+        `${t(copy.more ? "share.view.copy.rows.more" : "share.view.copy.rows", {
+          rows: copy.rows,
+        })} ${t("share.view.copy.columns", {
+          columns: copy.columns.map((c) => columnName(c, t)).join(", "),
+        })}`,
+        ...(copy.leftOut.length > 0
+          ? [
+              t("share.view.copy.leftOut", {
+                columns: copy.leftOut.join(", "),
+              }),
+            ]
+          : []),
+      ];
     }
-  | { kind: "alreadyInvited"; email: string }
-  | { kind: "alreadyMember"; email: string }
-  | { kind: "proposed"; email: string };
-
-export type PersonSend =
-  | { state: "idle" }
-  | { state: "invalid" }
-  | { state: "sending" }
-  | { state: "done"; outcome: PersonOutcome }
-  | { state: "refused"; reason: PersonRefusal }
-  | { state: "failed" };
-
-export type PersonSectionView =
-  | { kind: "checking" }
-  | { kind: "unread" }
-  | { kind: "noProject" }
-  | {
-      kind: "form";
-      send: PersonSend;
-      list: PersonListRead;
-      shown: PersonRow[];
-      more: number;
-    };
-
-export function personSectionView(input: {
-  opened: boolean;
-  view: PersonViewRead;
-  list: PersonListRead;
-  send: PersonSend;
-}): PersonSectionView {
-  const { opened, view, list, send } = input;
-  if (!opened || view.state === "idle" || view.state === "loading")
-    return { kind: "checking" };
-  if (view.state === "failed") return { kind: "unread" };
-  if (!view.projectId) return { kind: "noProject" };
-  const people = list.state === "read" ? list.people : [];
-  return {
-    kind: "form",
-    send,
-    list,
-    shown: people.slice(0, PERSON_LIST_CAP),
-    more: Math.max(0, people.length - PERSON_LIST_CAP),
-  };
+    case "no_copy":
+      return [
+        standing.why === "type"
+          ? t(
+              standing.name
+                ? "share.view.none.type.member"
+                : "share.view.none.type",
+              { name }
+            )
+          : t(`share.view.none.${standing.why}`),
+      ];
+    case "live": {
+      const { rows } = standing;
+      return [
+        t("share.view.live", { name }),
+        ...(rows && rows.of > 0 ? [liveRowsWords(rows, t)] : []),
+        t("share.view.live.send"),
+      ];
+    }
+    case "live_blocked": {
+      const space = standing.space.name;
+      return [
+        t("share.view.blocked", { name, space }),
+        standing.add
+          ? t("share.view.blocked.reach", { space })
+          : standing.admins.length > 0
+            ? t("share.view.blocked.ask", {
+                space,
+                admins: standing.admins.join(", "),
+              })
+            : t("share.view.blocked.askAny", { space }),
+      ];
+    }
+  }
 }
 
-/** Why the door refused, from a tRPC error (its code and the core's words). */
-export function refusalOf(error: unknown): PersonRefusal {
-  const e = error as
-    { message?: string; data?: { code?: string } } | null | undefined;
-  const message = (e?.message ?? "").toLowerCase();
-  if (message.includes("pinned to another project")) return "pinned";
-  if (message.includes("exposure policy")) return "policy";
-  if (message.includes("not an email")) return "email";
-  if (e?.data?.code === "FORBIDDEN") return "notAllowed";
-  return "other";
+function liveRowsWords(
+  rows: { seen: number; of: number; more: boolean },
+  t: Say
+): string {
+  if (rows.seen === 0) return t("share.view.live.zero");
+  // All of the first rows is not all of them.
+  if (rows.seen === rows.of && !rows.more) {
+    return t("share.view.live.all", { of: rows.of });
+  }
+  return t(rows.more ? "share.view.live.some.more" : "share.view.live.some", {
+    seen: rows.seen,
+    of: rows.of,
+  });
 }
 
-/** What `shares.share` did about the person (the core's `ShareResult`). */
-export function outcomeOf(
-  result: unknown,
-  email: string
-): PersonOutcome | null {
-  const r = result as {
-    status?: string;
-    invite?: {
-      status?: string;
-      emailSent?: boolean;
-      emailError?: string | null;
-      emailIssue?: InviteMailIssue | null;
-      token?: string;
-    };
-  } | null;
-  if (!r) return null;
-  if (r.status === "proposed") return { kind: "proposed", email };
-  const invite = r.invite;
-  if (!invite) return null;
-  if (invite.status === "already_member")
-    return { kind: "alreadyMember", email };
-  if (invite.status === "already_invited")
-    return { kind: "alreadyInvited", email };
-  if (invite.emailSent) return { kind: "sent", email };
-  const issue = invite.emailIssue ?? "not_sent";
-  return {
-    kind: "copyLink",
-    email,
-    token: invite.token ?? null,
-    issue,
-    why: issue === "not_sent" ? (invite.emailError ?? "") : "",
-  };
+export type ViewShareFailure = "changed" | "notAllowed" | "unsure";
+
+/** Why an act did not go: the pod refused (nothing was done), or no answer came. */
+export function viewShareFailureOf(error: unknown): ViewShareFailure {
+  const code = (error as ReadError)?.data?.code;
+  if (code === "FORBIDDEN") return "notAllowed";
+  return code === "CONFLICT" ||
+    code === "BAD_REQUEST" ||
+    code === "PRECONDITION_FAILED" ||
+    code === "NOT_FOUND"
+    ? "changed"
+    : "unsure";
 }
 
 /** The person invite page's path for a token (shown ONCE, never stored). */

@@ -545,7 +545,9 @@ describe("one person, one page, from the invite to the page", () => {
     );
     expect(wire).not.toContain(SRC_TITLE);
     expect(wire).not.toContain("@example.test");
+    expect(page.copy).toBeNull();
     expect(Object.keys(page).sort()).toEqual([
+      "copy",
       "page",
       "sharedAt",
       "sharedBy",

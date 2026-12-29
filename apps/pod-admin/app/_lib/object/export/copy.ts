@@ -216,47 +216,81 @@ export const en = {
   "share.page.failed.unsure":
     "No confirmation came back: it may have happened or not. Check the list below, then try again.",
   "share.person.title": "Share with a person",
-  "share.person.explain":
-    "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
   "share.person.email": "Email address",
   "share.person.invite": "Invite",
-  "share.person.checking": "Checking who this view can be shared with…",
-  "share.person.unread": "Couldn’t check who this view can be shared with.",
-  "share.person.retry": "Try again",
-  "share.person.noProject":
-    "This view isn’t part of a project, so it can’t be shared with a person yet. Add it to a project first.",
   "share.person.invalid": "Enter an email address like name@example.com.",
-  "share.person.sending": "Sending the invitation…",
-  "share.person.sent": "Invitation sent to {email}. They can view this.",
-  "share.person.copyLink": "Invitation made for {email}. {mail}",
-  "share.person.copyLink.why": "Reason: {why}",
-  "share.person.mail.no_mailer": "This pod can’t send email.",
-  "share.person.mail.no_answer":
-    "The email may still arrive, but nothing confirmed it.",
-  "share.person.mail.not_sent": "The email didn’t go.",
   "share.person.copyLink.copy": "Copy invite link",
   "share.person.copyLink.copied": "Invite link copied",
-  "share.person.copyLink.once": "Copy it now: the link is shown only once.",
-  "share.person.alreadyInvited":
-    "{email} already has an open invitation. Nothing new was sent.",
-  "share.person.alreadyMember": "{email} can already view this.",
   "share.person.proposed": "The invitation to {email} is waiting for approval.",
-  "share.person.refused.pinned":
-    "This view belongs to another project, so it can’t be shared here.",
-  "share.person.refused.notAllowed":
-    "Only people who can edit this view and manage its project can invite someone.",
   "share.person.refused.policy":
     "This space doesn’t allow sharing with people outside it.",
-  "share.person.refused.email": "That doesn’t look like an email address.",
-  "share.person.refused.other": "The invitation wasn’t sent. Try again.",
-  "share.person.failed": "The invitation wasn’t sent. Try again.",
-  "share.person.list.title": "Can view",
-  "share.person.list.joined": "Can view",
   "share.person.list.invited": "Invited",
-  "share.person.list.more": "and {count} more",
-  "share.person.list.failed": "Couldn’t read who can view this.",
-  "share.person.list.retry": "Try again",
   "share.person.list.none": "No one yet.",
+  "share.view.explain":
+    "Someone on this pod sees the live view. Anyone else gets a copy as it is now.",
+  "share.view.notAllowed":
+    "Only the view’s owner, or an owner or admin of its space, can share it with a person.",
+  "share.view.listUnread": "Couldn’t check who has a copy of this view.",
+  "share.view.loading": "Checking who has a copy of this view…",
+  "share.view.checking": "Checking what {email} would see…",
+  "share.view.unread": "Couldn’t check what {email} would see.",
+  "share.view.self": "That’s your own address.",
+  "share.view.copy":
+    "{email} is not on this pod: they get a copy as it is now.",
+  "share.view.copy.member":
+    "{name} is on this pod, but this view is in no space, so only you can open it live. They get a copy as it is now.",
+  "share.view.copy.again": "It replaces the copy they have.",
+  "share.view.copy.rows": "Rows: {rows}.",
+  "share.view.copy.rows.more": "Rows: the first {rows}. The view has more.",
+  "share.view.copy.columns": "Columns: {columns}.",
+  "share.view.copy.leftOut":
+    "Not copied, because they point to something else on this pod or are private: {columns}.",
+  "share.view.copy.send": "Send a copy",
+  "share.view.none.type":
+    "{name} is not on this pod, and only a table or a list can be sent as a copy for now.",
+  "share.view.none.type.member":
+    "{name} is on this pod, but this view is in no space, so only you can open it. Only a table or a list can be sent as a copy for now.",
+  "share.view.none.policy":
+    "This space doesn’t allow sharing its views with people outside it.",
+  "share.view.none.filter":
+    "One of this view’s filters can’t be read, so a copy could show more than you mean. Fix the filter first.",
+  "share.view.none.nothing": "Nothing this view shows can be copied.",
+  "share.view.live": "{name} is on this pod: they see the live view.",
+  "share.view.live.all": "They see all the rows you see ({of}).",
+  "share.view.live.some": "They see {seen} of the {of} rows you see.",
+  "share.view.live.some.more":
+    "They see {seen} of the first {of} rows you see.",
+  "share.view.live.zero":
+    "They can open it, but they see none of the rows you see.",
+  "share.view.live.send":
+    "They aren’t notified: copy the link above and send it to them.",
+  "share.view.blocked":
+    "{name} is on this pod but can’t open this view: it is in {space}, and they aren’t.",
+  "share.view.blocked.add": "Add to {space}",
+  "share.view.blocked.reach":
+    "They join as a viewer: they can read everything in {space}, not only this view.",
+  "share.view.blocked.ask": "Ask {admins} to add them to {space}.",
+  "share.view.blocked.askAny": "Ask an owner or admin of {space} to add them.",
+  "share.view.added": "{name} is now in {space}.",
+  "share.view.added.proposed":
+    "Adding {name} to {space} is waiting for approval.",
+  "share.view.joined": "{email} sees the new copy now. They aren’t notified.",
+  "share.view.alreadyInvited":
+    "{email} hasn’t joined yet. The invitation they already have opens the new copy. No new email was sent.",
+  "share.view.failed.changed":
+    "This view just changed, so nothing was sent. Check what will be sent, then try again.",
+  "share.view.failed.unsure":
+    "No confirmation came back: it may have happened or not. Check the list below, then try again.",
+  "share.view.list": "Have a copy",
+  "share.view.list.on": "Copy of {date}",
+  "share.view.again": "Send it as it is now",
+  "share.view.stop.consequence":
+    "They can’t open their copy any more, and an unused invitation stops working. A copy already open in their browser can’t be taken back.",
+  "share.view.col.title": "Title",
+  "share.view.col.kind": "Type",
+  "share.view.col.status": "Status",
+  "share.view.col.created": "Created",
+  "share.view.col.updated": "Updated",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -466,52 +500,89 @@ export const fr: Catalog<typeof en> = {
   "share.page.failed.unsure":
     "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
   "share.person.title": "Partager avec une personne",
-  "share.person.explain":
-    "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",
   "share.person.email": "Adresse e-mail",
   "share.person.invite": "Inviter",
-  "share.person.checking":
-    "Vérification des personnes avec qui cette vue peut être partagée…",
-  "share.person.unread":
-    "Impossible de vérifier avec qui cette vue peut être partagée.",
-  "share.person.retry": "Réessayer",
-  "share.person.noProject":
-    "Cette vue ne fait partie d’aucun projet : elle ne peut pas encore être partagée avec une personne. Ajoutez-la d’abord à un projet.",
   "share.person.invalid": "Saisissez une adresse e-mail comme nom@exemple.fr.",
-  "share.person.sending": "Envoi de l’invitation…",
-  "share.person.sent":
-    "Invitation envoyée à {email}. Cette personne peut la consulter.",
-  "share.person.copyLink": "Invitation créée pour {email}. {mail}",
-  "share.person.copyLink.why": "Raison : {why}",
-  "share.person.mail.no_mailer": "Ce pod ne peut pas envoyer d’e-mail.",
-  "share.person.mail.no_answer":
-    "L’e-mail peut encore arriver, mais rien ne le confirme.",
-  "share.person.mail.not_sent": "L’e-mail n’est pas parti.",
   "share.person.copyLink.copy": "Copier le lien d’invitation",
   "share.person.copyLink.copied": "Lien d’invitation copié",
-  "share.person.copyLink.once":
-    "Copiez-le maintenant : le lien n’est affiché qu’une seule fois.",
-  "share.person.alreadyInvited":
-    "{email} a déjà une invitation ouverte. Rien de nouveau n’a été envoyé.",
-  "share.person.alreadyMember": "{email} peut déjà consulter cette vue.",
   "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
-  "share.person.refused.pinned":
-    "Cette vue appartient à un autre projet : elle ne peut pas être partagée ici.",
-  "share.person.refused.notAllowed":
-    "Seules les personnes qui peuvent modifier cette vue et gérer son projet peuvent inviter quelqu’un.",
   "share.person.refused.policy":
     "Cet espace n’autorise pas le partage avec des personnes extérieures.",
-  "share.person.refused.email": "Cela ne ressemble pas à une adresse e-mail.",
-  "share.person.refused.other": "L’invitation n’a pas été envoyée. Réessayez.",
-  "share.person.failed": "L’invitation n’a pas été envoyée. Réessayez.",
-  "share.person.list.title": "Peuvent consulter",
-  "share.person.list.joined": "Peut consulter",
   "share.person.list.invited": "Invitée",
-  "share.person.list.more": "et {count} autres",
-  "share.person.list.failed":
-    "Impossible de lire qui peut consulter cette vue.",
-  "share.person.list.retry": "Réessayer",
   "share.person.list.none": "Personne pour l’instant.",
+  "share.view.explain":
+    "Une personne de ce pod voit la vue en direct. Toute autre personne reçoit une copie dans son état actuel.",
+  "share.view.notAllowed":
+    "Seul le propriétaire de la vue, ou un propriétaire ou administrateur de son espace, peut la partager avec une personne.",
+  "share.view.listUnread":
+    "Impossible de vérifier qui a une copie de cette vue.",
+  "share.view.loading":
+    "Vérification des personnes qui ont une copie de cette vue…",
+  "share.view.checking": "Vérification de ce que {email} verrait…",
+  "share.view.unread": "Impossible de vérifier ce que {email} verrait.",
+  "share.view.self": "C’est votre propre adresse.",
+  "share.view.copy":
+    "{email} n’est pas sur ce pod : cette personne reçoit une copie de la vue dans son état actuel.",
+  "share.view.copy.member":
+    "{name} est sur ce pod, mais cette vue n’est dans aucun espace : vous seul pouvez l’ouvrir en direct. Cette personne reçoit une copie dans son état actuel.",
+  "share.view.copy.again": "Elle remplace la copie déjà reçue.",
+  "share.view.copy.rows": "Lignes : {rows}.",
+  "share.view.copy.rows.more":
+    "Lignes : les {rows} premières. La vue en contient d’autres.",
+  "share.view.copy.columns": "Colonnes : {columns}.",
+  "share.view.copy.leftOut":
+    "Non copiées, car elles renvoient à autre chose sur ce pod ou sont privées : {columns}.",
+  "share.view.copy.send": "Envoyer une copie",
+  "share.view.none.type":
+    "{name} n’est pas sur ce pod, et seul un tableau ou une liste peut être envoyé en copie pour l’instant.",
+  "share.view.none.type.member":
+    "{name} est sur ce pod, mais cette vue n’est dans aucun espace : vous seul pouvez l’ouvrir. Seul un tableau ou une liste peut être envoyé en copie pour l’instant.",
+  "share.view.none.policy":
+    "Cet espace n’autorise pas le partage de ses vues avec des personnes extérieures.",
+  "share.view.none.filter":
+    "Un des filtres de cette vue est illisible : une copie pourrait montrer plus que prévu. Corrigez d’abord le filtre.",
+  "share.view.none.nothing":
+    "Rien de ce que montre cette vue ne peut être copié.",
+  "share.view.live":
+    "{name} est sur ce pod : cette personne voit la vue en direct.",
+  "share.view.live.all": "Elle voit toutes les lignes que vous voyez ({of}).",
+  "share.view.live.some":
+    "Lignes visibles pour cette personne : {seen} sur les {of} que vous voyez.",
+  "share.view.live.some.more":
+    "Lignes visibles pour cette personne : {seen} sur les {of} premières que vous voyez.",
+  "share.view.live.zero":
+    "Cette personne peut l’ouvrir, mais ne voit aucune des lignes que vous voyez.",
+  "share.view.live.send":
+    "Aucune notification n’est envoyée : copiez le lien ci-dessus et envoyez-le-lui.",
+  "share.view.blocked":
+    "{name} est sur ce pod mais ne peut pas ouvrir cette vue : elle est dans {space}, dont cette personne ne fait pas partie.",
+  "share.view.blocked.add": "Ajouter à {space}",
+  "share.view.blocked.reach":
+    "Son rôle sera lecteur : il donne accès à tout le contenu de {space}, pas seulement à cette vue.",
+  "share.view.blocked.ask": "Demandez à {admins} de l’ajouter à {space}.",
+  "share.view.blocked.askAny":
+    "Demandez à un propriétaire ou administrateur de {space} de l’ajouter.",
+  "share.view.added": "{name} fait maintenant partie de {space}.",
+  "share.view.added.proposed":
+    "L’ajout de {name} à {space} attend d’être approuvé.",
+  "share.view.joined":
+    "{email} voit maintenant la nouvelle copie. Aucune notification n’est envoyée.",
+  "share.view.alreadyInvited":
+    "{email} n’a pas encore accepté. L’invitation déjà reçue ouvre la nouvelle copie. Aucun nouvel e-mail n’a été envoyé.",
+  "share.view.failed.changed":
+    "Cette vue vient de changer : rien n’a été envoyé. Vérifiez ce qui sera envoyé, puis réessayez.",
+  "share.view.failed.unsure":
+    "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
+  "share.view.list": "Ont une copie",
+  "share.view.list.on": "Copie du {date}",
+  "share.view.again": "Envoyer l’état actuel",
+  "share.view.stop.consequence":
+    "Cette personne ne pourra plus ouvrir sa copie, et une invitation non utilisée ne fonctionnera plus. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.view.col.title": "Titre",
+  "share.view.col.kind": "Type",
+  "share.view.col.status": "Statut",
+  "share.view.col.created": "Création",
+  "share.view.col.updated": "Modification",
 };
 
 /** The Share popover's and print view's translator, in the ambient catalog locale. */

@@ -63,8 +63,8 @@
  *   - viewPerson   what sharing a VIEW with an address does, read before it is
  *                  done (`services/sharing/view-copy.ts`): live for somebody
  *                  on this pod, else a copy, and what the copy would hold.
- *   - shareViewCopy / updateViewCopy  send the view's rows as they are now to
- *                  somebody who is not on this pod (same gate as sharePage).
+ *   - shareViewCopy  send the view's rows as they are now to somebody who is
+ *                  not on this pod (same gate as sharePage); again = replace.
  *   - listViewCopies  who holds a copy of a view. Signed-in owner/admin only.
  *   - listPageShares  who a page is shared with by name, and its newest
  *                  version (the one to send). Signed-in owner/admin only.
@@ -134,7 +134,6 @@ import {
   listViewCopies,
   openViewCopy,
   shareViewWithPerson,
-  updateViewCopy,
   viewPersonStanding,
 } from "../services/sharing/view-copy.js";
 import {
@@ -364,21 +363,6 @@ export const sharesRouter = router({
       shareViewWithPerson(
         { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
         { viewId: input.viewId, email: input.email, columns: input.columns }
-      )
-    ),
-
-  updateViewCopy: credentialProcedure
-    .input(
-      z.object({
-        shareId: Uuid,
-        columns: CopyColumns,
-        reasoning: z.string().max(2000).optional(),
-      })
-    )
-    .mutation(({ input, ctx }) =>
-      updateViewCopy(
-        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
-        { shareId: input.shareId, columns: input.columns }
       )
     ),
 

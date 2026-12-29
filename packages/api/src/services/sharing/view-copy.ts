@@ -4,6 +4,8 @@
  * never picks which: {@link viewPersonStanding} says it before they send, and
  * {@link shareViewWithPerson} enforces it.
  *
+ * Sending again to the same address replaces the copy they have.
+ *
  * THE COPY is a `person` row of `resource_shares` (0588, 0601), beside a made
  * page's: the same invite, email, page to open and permanent stop
  * (`writePersonShare`, `unsharePage`). What it holds is `view-freeze.ts`'s: the
@@ -63,8 +65,6 @@ import {
   PAGE_SHARE_LIST_CAP,
   badRequest,
   loadLiveShare,
-  loadManagedShare,
-  shareNotFound,
   writePersonShare,
   type PagePersonInvite,
   type SharedPage,
@@ -359,8 +359,6 @@ export interface ViewCopyRequest {
   email: string;
   /** The keys of the columns the sharer was shown (`ViewCopyPreview.columns`). */
   columns: string[];
-  /** A new copy for THIS share only; stopped meanwhile, nothing is sent. */
-  shareId?: string;
 }
 
 export interface ViewCopyPlan {
@@ -384,17 +382,12 @@ export async function planViewCopy(
         "This space does not let its views be shared with people outside it.",
     });
   }
-  if (req.shareId) {
-    const live = await loadLiveShare(database, view.id, email);
-    if (live?.id !== req.shareId) throw shareNotFound();
-  } else {
-    // Live for the team: a copy would go stale beside the view they can open.
-    const member = await memberAt(database, email);
-    if (member && (view.workspaceId || member.id === userId)) {
-      throw badRequest(
-        "This person is on this pod: they see the live view, not a copy."
-      );
-    }
+  // Live for the team: a copy would go stale beside the view they can open.
+  const member = await memberAt(database, email);
+  if (member && (view.workspaceId || member.id === userId)) {
+    throw badRequest(
+      "This person is on this pod: they see the live view, not a copy."
+    );
   }
   return { view, email, columns: req.columns };
 }
@@ -456,7 +449,6 @@ export async function shareViewWithPerson(
         columns: copy.columns.map((c) => c.label),
         leftOut: copy.leftOut,
       },
-      ...(req.shareId ? { shareId: req.shareId } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -554,22 +546,6 @@ async function writeViewCopy(
     mintToken: opts.mintToken,
   });
   return { ...written, email: plan.email, copy: previewOf(freeze) };
-}
-
-/** Send the view as it is now to somebody who already has a copy. */
-export async function updateViewCopy(
-  actor: ShareActor,
-  req: { shareId: string; columns: string[] }
-): Promise<ViewCopyResult> {
-  const database = await getDb();
-  const share = await loadManagedShare(database, actor.userId, req.shareId);
-  if (share.revokedAt || share.resourceType !== "view") throw shareNotFound();
-  return shareViewWithPerson(actor, {
-    viewId: share.pageId,
-    email: share.email,
-    columns: req.columns,
-    shareId: share.id,
-  });
 }
 
 // ── Open ─────────────────────────────────────────────────────────────────────

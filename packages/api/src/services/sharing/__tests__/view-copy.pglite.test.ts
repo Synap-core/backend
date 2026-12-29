@@ -365,7 +365,7 @@ describe("what sharing with an address does, said before it is done", () => {
           { key: "budget", label: "Budget (k€)", core: null },
           { key: "due", label: "Due", core: null },
         ],
-        leftOut: ["Company", "Api token", "Ghost"],
+        leftOut: ["Company", "API token", "Ghost"],
       },
     });
   });
@@ -580,12 +580,18 @@ describe("the copy", () => {
       ).toEqual([]);
   });
 
-  it("does not move when the view does, until a new version is sent", async () => {
+  it("does not move when the view does, until it is sent again", async () => {
     const { id, shareId } = await joined();
     const added = await insertDeal("Late deal", W, { stage: "won" });
     const open = async () => (await shares(id).openPage({ shareId })).page;
     expect(await open()).not.toContain("Late deal");
-    const res = await shares(A).updateViewCopy({ shareId, columns: KEPT });
+    cpCalls.length = 0;
+    const res = await shares(A).shareViewCopy({
+      viewId: TABLE,
+      email: mail(id),
+      columns: KEPT,
+    });
+    expect(cpCalls).toEqual([]); // they joined: no second invitation
     expect(res).toMatchObject({
       status: "updated",
       shareId,
@@ -595,25 +601,23 @@ describe("the copy", () => {
     await q(`delete from entities where id=$1`, [added]);
   });
 
-  it("stops for good, and a stopped copy is never sent again by a new version", async () => {
+  it("stops for good; a page's own door never touches it", async () => {
     const { id, shareId } = await joined();
+    // `updatePage` pins a page's version: a view's copy has none.
+    expect(
+      await codeOf(shares(A).updatePage({ shareId, versionId: randomUUID() }))
+    ).toBe("NOT_FOUND");
     expect(await shares(A).unsharePage({ shareId })).toEqual({
       status: "revoked",
       shareId,
     });
     expect(await codeOf(shares(id).openPage({ shareId }))).toBe("NOT_FOUND");
-    expect(
-      await codeOf(shares(A).updateViewCopy({ shareId, columns: KEPT }))
-    ).toBe("NOT_FOUND");
   });
 
   it("a person it was sent to can't manage it, nor can an editor of the space", async () => {
     const { id, shareId } = await joined();
     expect(await codeOf(shares(id).unsharePage({ shareId }))).toBe("NOT_FOUND");
     expect(await codeOf(shares(ED).unsharePage({ shareId }))).toBe("NOT_FOUND");
-    expect(
-      await codeOf(shares(ED).updateViewCopy({ shareId, columns: KEPT }))
-    ).toBe("NOT_FOUND");
   });
 
   it("ends when the view is deleted, or its space stops letting views out", async () => {
@@ -722,7 +726,7 @@ describe("an agent", () => {
       copy: {
         rows: 2,
         columns: ["Title", "Stage", "Budget (k€)", "Due"],
-        leftOut: ["Company", "Api token", "Ghost"],
+        leftOut: ["Company", "API token", "Ghost"],
       },
     });
     const count = async () =>
