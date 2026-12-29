@@ -38,6 +38,7 @@ import {
 import { entities } from "@synap/database/schema";
 import { EntitySchema } from "@synap-core/types";
 import { TITLE_HARD_MAX } from "@synap-core/types/titles";
+import { DAY_MS } from "@synap-core/types/time";
 import { TRPCError } from "@trpc/server";
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
 import {
@@ -365,9 +366,7 @@ export async function aggregateEntities(
   const dated = dateField
     ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}::text) = 'string' AND (${entities.properties} ->> ${dateField}::text) ~ ${ISO_DATE_RE}::text THEN (${entities.properties} ->> ${dateField}::text)::timestamptz END)`
     : drizzleSql`${entities.createdAt}`;
-  const windowStart = windowDays
-    ? Date.now() - windowDays * 86_400_000
-    : undefined;
+  const windowStart = windowDays ? Date.now() - windowDays * DAY_MS : undefined;
   const from =
     windowStart !== undefined || opts.notBefore
       ? new Date(
