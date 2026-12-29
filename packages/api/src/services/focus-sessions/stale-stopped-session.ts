@@ -119,12 +119,7 @@ export async function staleStoppedSession(input: {
         reason: "It stopped on its own questions.",
       },
       set: {
-        expectedOutputs: stampRetired(
-          outputs,
-          "session_ended",
-          now,
-          reapable
-        ),
+        expectedOutputs: stampRetired(outputs, "session_ended", now, reapable),
       },
     });
     return {
