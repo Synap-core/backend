@@ -37,7 +37,18 @@ import {
   ConnectionNotFoundError,
   ConnectionUnreadError,
 } from "../services/sources/read-connection.js";
-import { isSignedInPerson } from "../utils/signed-in-person.js";
+import {
+  assertSignedInPerson,
+  isSignedInPerson,
+} from "../utils/signed-in-person.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
+import { requireUserId } from "../utils/user-scoped.js";
+import {
+  readTeamTools,
+  updateTeamTools,
+  TEAM_TOOLS_MAX,
+  TEAM_TOOL_KEY_MAX,
+} from "../connectors/team-tools.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -584,6 +595,43 @@ export const connectorsRouter = router({
   providers: protectedProcedure
     .input(cpUrlInput)
     .query(({ ctx }) => listProviders(ctx)),
+
+  /**
+   * "Outils proposés à l'équipe": the tools the pod's owner or admin lets the
+   * team connect their own accounts to (`connectors/team-tools.ts`).
+   * `restricted: false` = never chosen, every tool is offered. Any signed-in
+   * member reads it (they see only what is offered to them anyway);
+   * `canManage` says whether this caller may change it.
+   */
+  teamTools: protectedProcedure.query(async ({ ctx }) => ({
+    ...(await readTeamTools()),
+    canManage: await isPodAdmin(requireUserId(ctx.userId)),
+  })),
+
+  /**
+   * Choose the offered tools: `offered` = the provider keys (`providers[].id`),
+   * `null` = offer every tool again. A pod admin signed in in person (never an
+   * agent, a key or a Hub call, as the dictation engines).
+   */
+  setTeamTools: podAdminProcedure
+    .input(
+      z.object({
+        offered: z
+          .array(z.string().min(1).max(TEAM_TOOL_KEY_MAX))
+          .max(TEAM_TOOLS_MAX)
+          .nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can choose the tools offered to the team."
+      );
+      return {
+        ...(await updateTeamTools(requireUserId(ctx.userId), input.offered)),
+        canManage: true,
+      };
+    }),
 
   /**
    * List the user's live connections. A failed read THROWS — an empty array
