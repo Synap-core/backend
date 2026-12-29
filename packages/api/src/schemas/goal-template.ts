@@ -25,6 +25,32 @@ import { findGoalPlaceholderProblems } from "../services/playbooks/goal-referenc
 
 const criterionKey = z.string().min(1).max(80);
 
+/** The days a counted check may look back over: 1 to 10 years. */
+export const GOAL_WINDOW_DAYS_MIN = 1;
+export const GOAL_WINDOW_DAYS_MAX = 3650;
+
+/**
+ * The param a counted check's `windowDays` reads: `{ param: "days" }` in
+ * place of a number. `null` for a literal number or anything else.
+ */
+export function windowDaysParam(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const name = (value as { param?: unknown }).param;
+  return typeof name === "string" ? name : null;
+}
+
+/** Why a window is not a number of days a check can look back over; `null` = fine. */
+export function windowDaysProblem(days: unknown): string | null {
+  if (
+    typeof days !== "number" ||
+    !Number.isInteger(days) ||
+    days < GOAL_WINDOW_DAYS_MIN ||
+    days > GOAL_WINDOW_DAYS_MAX
+  )
+    return `must be a whole number of days from ${GOAL_WINDOW_DAYS_MIN} to ${GOAL_WINDOW_DAYS_MAX}`;
+  return null;
+}
+
 /** What a goal is about, when it is one record: a job. */
 export const goalJobSchema = z.looseObject({
   /** The kind of that record (`engagement`). */
@@ -181,6 +207,29 @@ export function goalTemplateStartProblems(
       problems.push({
         path: ["criteria", i, "check", "capability"],
         message: `A goal template's check may only read: use ${MEASURE_CHECK_VERB}, not "${String(c.check.capability)}"`,
+      });
+  });
+  const declaredParams = readPlaybookParams(pb.params);
+  checksOf(pb).forEach((c, i) => {
+    const own = (c.check?.params as { params?: { windowDays?: unknown } })
+      ?.params;
+    const at = ["criteria", i, "check", "params", "params", "windowDays"];
+    if (own?.windowDays === undefined) return;
+    const name = windowDaysParam(own.windowDays);
+    if (name === null) return; // a literal (or a "{days}" text) keeps working
+    const param = declaredParams.find((p) => p.name === name);
+    if (param?.type !== "number")
+      problems.push({
+        path: at,
+        message: `windowDays reads "${name}", which must be a number param the template declares. ${known}`,
+      });
+    else if (
+      param.default !== undefined &&
+      windowDaysProblem(param.default) !== null
+    )
+      problems.push({
+        path: at,
+        message: `windowDays reads "${name}", whose default ${windowDaysProblem(param.default)}`,
       });
   });
   const read = readGoalTemplate(pb.metadata);
