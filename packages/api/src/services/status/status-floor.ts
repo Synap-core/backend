@@ -21,7 +21,7 @@
  *   slot     its SESSION's floor: a slot (`<session id>/<slot key>`) is read
  *            only through the session that declares it.
  *
- * COST: the audience asks every user of the pod (O(users) reads per move).
+ * COST: the audience asks every person of the pod (O(people) reads per move).
  * Runs and slots move often (the run reaper's bulk sweeps), so a run's or a
  * slot's audience is MEMOISED per subject for a few seconds
  * ({@link AUDIENCE_TTL_MS}): a burst of moves of one subject reads its
@@ -35,6 +35,7 @@ import {
   eq,
   focusSessions,
   isNull,
+  ne,
   playbookRuns,
   projectTracks,
   proposals,
@@ -150,10 +151,10 @@ async function canReadSession(
 const AUDIENCE_CONCURRENCY = 8;
 
 /**
- * Every user who may read this subject's status — the realtime AUDIENCE of
- * its moves and signals. Each user of the pod is asked through
- * {@link canReadStatus}, so the set is the floor's by construction (pods are
- * small; the channel audience of an object room is read the same way).
+ * Every person who may read this subject's status — the realtime AUDIENCE of
+ * its moves and signals. Each person of the pod (never an agent account, see
+ * `readersOf`) is asked through {@link canReadStatus}, so the set is the
+ * floor's by construction.
  *
  * Read OUTSIDE the request that made the move: the mover's key grant bounds
  * what the MOVER reads, never what another reader may read. THROWS: a failed
@@ -193,18 +194,23 @@ function readAudience(subject: StatusSubjectRef): Promise<string[]> {
 }
 
 /**
- * Every user of the pod `mayRead` admits, asked OUTSIDE the request that
+ * Every person of the pod `mayRead` admits, asked OUTSIDE the request that
  * made the write (the writer's key grant never narrows another reader).
+ * Agent accounts are not asked: they have no live-push consumer (the CLI, the
+ * bridge and the AI service do not open the `/presence` socket).
  * THROWS: a failed read is not "nobody".
  */
 function readersOf(
   mayRead: (userId: string) => Promise<boolean>
 ): Promise<string[]> {
   return runOutsideRequestContext(async () => {
-    const everyone = await db.select({ id: users.id }).from(users);
+    const people = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(ne(users.userType, "agent"));
     const readers: string[] = [];
-    for (let i = 0; i < everyone.length; i += AUDIENCE_CONCURRENCY) {
-      const part = everyone.slice(i, i + AUDIENCE_CONCURRENCY);
+    for (let i = 0; i < people.length; i += AUDIENCE_CONCURRENCY) {
+      const part = people.slice(i, i + AUDIENCE_CONCURRENCY);
       const ok = await Promise.all(part.map((u) => mayRead(u.id)));
       part.forEach((u, j) => {
         if (ok[j]) readers.push(u.id);
@@ -215,7 +221,7 @@ function readersOf(
 }
 
 /**
- * Every user who may read this ENTITY — the audience of a pod-wide entity's
+ * Every person who may read this ENTITY — the audience of a pod-wide entity's
  * `entity:*` push (`domain-event-bridge.ts`): the thing's status audience
  * (the entity read floor), so an entity's change and its status move reach
  * the same people. A DELETED entity is floored without its `deletedAt` guard
