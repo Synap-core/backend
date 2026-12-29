@@ -134,6 +134,32 @@ export async function loadPersonTokenApp(publicId: string) {
   return null;
 }
 
+/** The document hash the pod holds NOW for this client id, or null. */
+export async function currentDocumentSha256(
+  oauthClientId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({ sha: oauthClients.metadataSha256 })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, oauthClientId))
+    .limit(1);
+  return row?.sha ?? null;
+}
+
+/**
+ * Has a pod admin marked this app trusted, for the document the pod holds now
+ * (founder, 20 Dec 2026)? Trust lets the app open the pod's confirm sheet; it
+ * never adds a permission: `appSignInReach` rule 3 still cuts approve/reject
+ * from its token.
+ */
+export async function podAppTrusted(clientId: string): Promise<boolean> {
+  if (isSynapApp(clientId)) return false;
+  const { trusted } = await readPodAppPolicy();
+  // Most apps are not trusted: skip the document read for them.
+  if (!trusted.some((t) => t.clientId === clientId)) return false;
+  return trustHolds(trusted, clientId, await currentDocumentSha256(clientId));
+}
+
 /**
  * The security-relevant part of a client-id document, hashed (founder, 28 Dec
  * 2026): what a connection depends on to stay the same app. client_id, the
