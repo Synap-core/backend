@@ -657,6 +657,100 @@ describe("a person's gate stays a person's", () => {
   });
 });
 
+describe("a step is never taken over a stage the rule must not leave or enter", () => {
+  /** RED when `resolveStageGate(left)?.kind === "awaits"` no longer holds the step. */
+  it("NEGATIVE: out of a stage that waits for the deploy approval, its work met: it stays", async () => {
+    const stages = [
+      {
+        key: "ship",
+        name: "Ship",
+        gate: { proposalType: "dev.deploy_approval" },
+        expectedOutputs: [{ kind: "document", label: "Spec" }],
+      },
+      { key: "dogfood", name: "Dogfood" },
+    ];
+    const id = await runAt({ stage: "ship", outputs: [spec()], stages });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("ship");
+  });
+
+  /** RED when the entered stage may be a legacy approval stamp. */
+  it("NEGATIVE: INTO a stage named like a legacy approval stamp: it stays (a person's mark)", async () => {
+    const stages = [
+      STAGES[0]!,
+      { key: "deploy_approved", name: "Deploy approved" },
+    ];
+    const id = await runAt({ stage: "build", outputs: [spec()], stages });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("build");
+    expect((await sessionOf(id)).stage_history).toEqual([]);
+  });
+});
+
+describe("a failed read leaves the step where it is", () => {
+  /** The lifecycle options of the subject cannot be read while `run` runs. */
+  async function whileLifecycleUnreadable<T>(run: () => Promise<T>) {
+    await h.client!.exec("alter table property_defs rename to property_defs_x");
+    try {
+      return await run();
+    } finally {
+      await h.client!.exec(
+        "alter table property_defs_x rename to property_defs"
+      );
+    }
+  }
+  const humanOnlyStages = [
+    STAGES[0]!,
+    { key: "review", name: "Review", subjectStatus: "approved" },
+  ];
+
+  /** RED when a fault of the read is folded into "no target" and the step goes on. */
+  it("through the reactor: the read throws, the step stays; once readable, the person's status still holds it", async () => {
+    const post = await seedPost("Briefed");
+    const id = await runAt({
+      stage: "build",
+      outputs: [spec()],
+      stages: humanOnlyStages,
+      subject: post,
+    });
+    await satisfyClaimsByEvidence({ sessionId: id, userId: USER });
+    await whileLifecycleUnreadable(() =>
+      expect(react(id)).rejects.toThrow()
+    );
+    expect((await sessionOf(id)).current_stage).toBe("build");
+    expect(await statusOf(post)).toBe("Briefed");
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("build");
+  });
+
+  it("through the grade door: the grade stands, the step stays, the rule's row says it failed", async () => {
+    const post = await seedPost("Briefed");
+    const id = await runAt({
+      stage: "build",
+      criteria: [
+        {
+          key: "spec-read",
+          statement: "The spec was read",
+          check: { kind: "human" },
+          stageKey: "build",
+        },
+      ],
+      stages: humanOnlyStages,
+      subject: post,
+    });
+    await whileLifecycleUnreadable(() =>
+      gradeCriterionAsOwner({
+        sessionId: id,
+        userId: USER,
+        criterionKey: "spec-read",
+        verdict: "pass",
+      })
+    );
+    expect((await sessionOf(id)).current_stage).toBe("build");
+    expect((await logOf(id)).map((l) => l.data.code)).toEqual(["failed"]);
+  });
+});
+
 describe("compare-and-set on the step", () => {
   it("update_session with a stale expectedStage answers conflict and writes nothing", async () => {
     const id = await runAt({ stage: "review" });
