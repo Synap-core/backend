@@ -95,7 +95,9 @@ describe("tripwire: data.sourceId writers keep their documented principal", () =
       /purpose\s*===\s*"approve"\s*&&\s*facts\.viewerIsAgent/
     );
     const ownerFloor = src.search(/isOwner\s*&&\s*facts\.viewerIsAgent/);
-    const roleRung = src.search(/canReviewProposal\s*\(\s*\{/);
+    // The role/policy rung asks THE rule (`services/proposals/who-may-approve.ts`)
+    // on its `policy` rung; `canReviewProposal` is its boolean form.
+    const roleRung = src.search(/mayApprove\(\s*\{\s*rung:\s*"policy"/);
 
     // NON-VACUITY: all three must exist. A renamed helper makes a `search`
     // return -1, which would otherwise satisfy "floor < roleRung" trivially.
