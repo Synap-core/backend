@@ -5,6 +5,7 @@
  * says about its file. One for both hosts, the panel and the full page.
  */
 
+import { Fragment } from "react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -19,6 +20,34 @@ import { exportT } from "../object/export/copy";
 import { madePageReason } from "../object/export/export-model";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { templateWord, typeWord, usePageLanguage } from "./words";
+
+const FACT = "rounded-full px-2 font-mono ring-1 ring-inset ring-foreground/10";
+
+/** The document as it is made from: its text, its facts, and their words. */
+function useSource(documentId: string) {
+  // Fresh each time it opens: the live editor changes the text without
+  // telling this page.
+  const text = trpc.documents.get.useQuery(
+    { documentId, format: "readable" },
+    { retry: false, staleTime: 0 }
+  );
+  const lang = usePageLanguage();
+  const facts = trpc.documents.pageVariables.useQuery(
+    { documentId },
+    { retry: false }
+  );
+  const said = {
+    title: text.data?.document.title,
+    owner: facts.data?.owner,
+    date: pageDate(facts.data?.date ?? null, lang),
+  };
+  /** Only those there is something to say for. */
+  const values = PAGE_VARIABLES.flatMap((name): [string, string][] => {
+    const value = said[name];
+    return value ? [[name, value]] : [];
+  });
+  return { text, facts, lang, values };
+}
 
 /**
  * What it will look like, with the document's own facts named under it. `large`:
@@ -36,27 +65,19 @@ export function Preview({
   large?: boolean;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
-  // Fresh each time the panel opens: the live editor changes the text without
-  // telling this page.
-  const text = trpc.documents.get.useQuery(
-    { documentId, format: "readable" },
-    { retry: false, staleTime: 0 }
-  );
-  const lang = usePageLanguage();
-  const facts = trpc.documents.pageVariables.useQuery(
-    { documentId },
-    { retry: false }
-  );
+  const { text, facts, lang, values } = useSource(documentId);
   if (text.isError || facts.isError) {
     return (
-      <ResourceRowError
-        compact
-        message={t("preview.failed")}
-        onRetry={() => {
-          void text.refetch();
-          void facts.refetch();
-        }}
-      />
+      <div className={large ? "p-4" : undefined}>
+        <ResourceRowError
+          compact
+          message={t("preview.failed")}
+          onRetry={() => {
+            void text.refetch();
+            void facts.refetch();
+          }}
+        />
+      </div>
     );
   }
   if (!text.data || !facts.data) {
@@ -64,7 +85,7 @@ export function Preview({
       <div
         role="status"
         aria-label={t("preview.loading")}
-        className={`${large ? "min-h-0 flex-1" : "h-40 shrink-0"} w-full animate-pulse rounded-xl bg-foreground/[0.04]`}
+        className={`${large ? "m-4 min-h-0 flex-1" : "h-40 w-full shrink-0"} animate-pulse rounded-xl bg-foreground/[0.04]`}
       />
     );
   }
@@ -73,16 +94,9 @@ export function Preview({
     recipe.type === "slides" && !recipe.settings.notes
       ? countSpeakerNotes(text.data.content)
       : 0;
-  const values = {
-    title,
-    owner: facts.data.owner,
-    date: pageDate(facts.data.date, lang),
-  };
   return (
     <div
-      className={
-        large ? "flex min-h-0 flex-1 flex-col gap-2" : "flex flex-col gap-2"
-      }
+      className={large ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-2"}
     >
       <MadePagePreview
         large={
@@ -108,23 +122,48 @@ export function Preview({
         })}
       />
       {leftOut > 0 && (
-        <p className="type-meta text-foreground/65" data-notes-left-out="">
+        <p
+          className={`type-meta text-foreground/65 ${large ? "px-4 py-2" : ""}`}
+          data-notes-left-out=""
+        >
           {t("preview.notesLeftOut", { n: leftOut })}
         </p>
       )}
-      <p className="type-label flex flex-wrap items-center gap-1.5 text-foreground/65">
-        {t("variables.label")}
-        {PAGE_VARIABLES.filter((name) => values[name]).map((name) => (
-          <span
-            key={name}
-            title={values[name] ?? undefined}
-            className="rounded-full px-2 font-mono ring-1 ring-inset ring-foreground/10"
-          >
-            {`{{${name}}}`}
-          </span>
-        ))}
-      </p>
+      {/* The full page has the room to say each value: `DocumentFacts`. */}
+      {!large && (
+        <p className="type-label flex flex-wrap items-center gap-1.5 text-foreground/65">
+          {t("variables.label")}
+          {values.map(([name, value]) => (
+            <span key={name} title={value} className={FACT}>
+              {`{{${name}}}`}
+            </span>
+          ))}
+        </p>
+      )}
     </div>
+  );
+}
+
+/** The document's own facts, each name a text may use with what it stands for. */
+export function DocumentFacts({ documentId }: { documentId: string }) {
+  const t = useT(PERSONALIZE_CATALOGS);
+  const { text, facts, values } = useSource(documentId);
+  // Reading, or not read: the preview says so.
+  if (!text.data || !facts.data) return null;
+  return (
+    <section className="type-meta flex flex-col gap-2 border-t border-foreground/[0.06] pt-4 text-foreground/65">
+      <h2>{t("variables.label")}</h2>
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+        {values.map(([name, value]) => (
+          <Fragment key={name}>
+            <dt className={FACT}>{`{{${name}}}`}</dt>
+            <dd title={value} className="truncate text-right text-foreground">
+              {value}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
   );
 }
 

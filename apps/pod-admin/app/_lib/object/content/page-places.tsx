@@ -179,13 +179,13 @@ export function PreviewWithPlaces({
     rows.current[next]?.focus();
   };
   return (
-    <div className="flex min-h-0 w-full flex-1 gap-4">
+    <div className="flex min-h-0 w-full flex-1">
       {/* One place is no list. Too narrow for it, a phone scrolls the page. */}
       {places.length > 1 && (
         <div
           role="listbox"
           aria-label={listLabel}
-          className="flex w-44 shrink-0 flex-col gap-1 overflow-y-auto p-0.5 max-lg:hidden"
+          className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto p-3 max-lg:hidden"
         >
           {places.map((place, i) => {
             const chosen = place.id === current;
@@ -216,13 +216,16 @@ export function PreviewWithPlaces({
           })}
         </div>
       )}
-      <div
-        ref={box}
-        tabIndex={-1}
-        data-made-page-preview={type}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl outline-none ring-1 ring-inset ring-foreground/10"
-      >
-        {children}
+      {/* The page lies on a ground of its own: it may wear the console's colour. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-foreground/[0.06] p-4 max-sm:p-2">
+        <div
+          ref={box}
+          tabIndex={-1}
+          data-made-page-preview={type}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl outline-none ring-1 ring-foreground/10"
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

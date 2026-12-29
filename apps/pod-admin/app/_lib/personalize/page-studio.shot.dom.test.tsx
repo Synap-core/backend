@@ -99,29 +99,41 @@ describe("the full page, drawn", () => {
       "utf8"
     )
       .replaceAll(":root", ":root, body")
-      .replaceAll(".light", ".light body");
+      .replaceAll(".light", ".light body")
+      .replaceAll(".dark", ".dark body");
     document.head.append(style);
-    document.documentElement.className = process.env.THEME ?? "light";
   });
 
-  it.each([
-    { state: "page", make: "page.report", width: 1440, shows: ["Width"] },
-    {
-      state: "slides",
-      make: "slides.pitch",
-      width: 1440,
-      shows: ["Slide size"],
-    },
-    { state: "pdf", make: "pdf.memo", width: 1440, shows: ["Margins"] },
-    { state: "phone", make: "slides.status", width: 390, shows: ["Settings"] },
-    {
-      state: "phone-settings",
-      make: "page.report",
-      width: 390,
-      press: "Settings",
-      shows: ["Width"],
-    },
-  ])("$state", async ({ state, make, width, press, shows }) => {
+  it.each(
+    [
+      { state: "page", make: "page.report", width: 1440, shows: ["Width"] },
+      {
+        state: "slides",
+        make: "slides.pitch",
+        width: 1440,
+        shows: ["Slide size"],
+      },
+      { state: "pdf", make: "pdf.memo", width: 1440, shows: ["Margins"] },
+      {
+        state: "phone",
+        make: "slides.status",
+        width: 390,
+        shows: ["Settings"],
+      },
+      {
+        state: "phone-settings",
+        make: "page.report",
+        width: 390,
+        press: "Settings",
+        shows: ["Width"],
+      },
+    ].flatMap((shot) =>
+      // The frame copies the theme's own values, so each theme is drawn apart:
+      // `shots.sh`, then `THEME=dark shots.sh` for the `dark-` ones.
+      (["light", "dark"] as const).map((theme) => ({ ...shot, theme }))
+    )
+  )("$theme $state", async ({ state, make, width, press, shows, theme }) => {
+    document.documentElement.className = theme;
     search = `make=${make}`;
     const door = (
       <PageMenu
@@ -133,7 +145,7 @@ describe("the full page, drawn", () => {
     );
     await renderShot({
       screen: "page-studio",
-      state,
+      state: `${theme}-${state}`,
       width,
       height: width < 600 ? 844 : 900,
       reads: answers(),

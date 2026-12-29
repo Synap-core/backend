@@ -1490,6 +1490,21 @@ describe("the full page", () => {
     expect(h.sent).toEqual([]);
   });
 
+  it("says the document's facts beside the settings, each with its value", async () => {
+    await openFull();
+    const facts = panel().querySelector("dl")!;
+    expect([...facts.children].map((c) => c.textContent)).toEqual([
+      "{{title}}",
+      "Launch plan",
+      "{{owner}}",
+      "Camille Roy",
+      "{{date}}",
+      "26 Dec 2026",
+    ]);
+    // Once, not under the preview too.
+    expect(panel().textContent!.split("{{owner}}")).toHaveLength(2);
+  });
+
   it("naming a template: the rest waits, ONE filled", async () => {
     await openFull();
     await click(named("Save as my template"));

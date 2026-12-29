@@ -21,7 +21,7 @@ import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
-import { PdfFile, Preview } from "./page-preview";
+import { DocumentFacts, PdfFile, Preview } from "./page-preview";
 import {
   currentRecipe,
   type PanelMove,
@@ -82,7 +82,7 @@ function Studio({
   const settingsId = useId();
   return (
     <div className="flex h-dvh min-h-0 w-full flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-foreground/[0.06] px-3 py-2 sm:px-4">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-foreground/[0.06] px-3 py-2 sm:px-4">
         <Button
           size="sm"
           variant="light"
@@ -144,7 +144,7 @@ function Studio({
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
           aria-label={t("full.preview")}
-          className="flex min-h-0 min-w-0 flex-1 flex-col p-4 max-sm:p-2"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <Preview
             documentId={documentId}
@@ -168,6 +168,7 @@ function Studio({
           <TemplateGallery recipe={recipe} onMove={onMove} />
           <SettingsFields recipe={recipe} onMove={onMove} />
           {recipe.type === "pdf" && <PdfFile documentId={documentId} />}
+          <DocumentFacts documentId={documentId} />
         </section>
       </div>
     </div>
