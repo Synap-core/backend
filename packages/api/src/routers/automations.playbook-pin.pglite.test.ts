@@ -360,8 +360,8 @@ const insertAutomation = (id: string, flow: unknown) =>
   );
 const keptVersion = (playbookId: string, version: number, by: string) =>
   q(
-    `insert into playbook_versions (id, playbook_id, version, definition, created_by) values ($1, $2, $3, '{}'::jsonb, $4)`,
-    [randomUUID(), playbookId, version, by]
+    `insert into playbook_versions (playbook_id, version, definition, created_by) values ($1, $2, '{}'::jsonb, $3)`,
+    [playbookId, version, by]
   );
 
 describe("an automation never pinned", () => {
