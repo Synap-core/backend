@@ -15,8 +15,9 @@
  *
  * ONLY WHAT WAS FINISHED SINCE THE GOAL BEGAN (`countSinceGoalBegan`): the pod
  * counts by itself here, and work done before the goal is not the goal's. A
- * thing in an open status is counted as it stands. A count of another kind
- * (throughput, what waits on a person) is left to the run.
+ * thing in an open status is counted as it stands. A number field
+ * (`entities.aggregate`) reads only the records dated since the goal began. A
+ * count of another kind (throughput, what waits on a person) is left to the run.
  *
  * WHICH: `measure.check` naming the goal, on an open goal, whose latest started
  * run that carries it is not ACTIVE (paused, stale or ended), asked today as
@@ -42,7 +43,10 @@ import {
 } from "@synap/database";
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { todayInTimeZone } from "@synap-core/types/time";
-import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
+import {
+  LIVE_TRACK_STATUSES,
+  sameCriterionCheck,
+} from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
   compareMeasure,
@@ -77,6 +81,9 @@ async function ungradedChecks(
   onlyGoal?: string
 ): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
+  // Graded already: a grade with no record of its check, or of this very one.
+  // The SQL drops the exact twins; whether a record that differs (a hint
+  // edited) is the same check is `sameCriterionCheck`'s, below.
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
     SELECT DISTINCT ON (s.track_id, x.c->>'key')
@@ -93,7 +100,12 @@ async function ungradedChecks(
            NULL AS "before",
            t.user_id AS "goalUserId",
            t.criteria AS "asked",
-           extract(epoch FROM t.created_at) * 1000 AS "goalBegan"
+           extract(epoch FROM t.created_at) * 1000 AS "goalBegan",
+           (SELECT coalesce(jsonb_agg(e.criterion), '[]'::jsonb)
+              FROM ${sessionEvaluations} e
+              JOIN ${focusSessions} es ON es.id = e.session_id
+             WHERE es.track_id = s.track_id
+               AND e.criterion_key = x.c->>'key') AS "gradedAs"
     FROM ${focusSessions} s
     JOIN ${projectTracks} t ON t.id = s.track_id
     CROSS JOIN LATERAL jsonb_array_elements(
@@ -130,11 +142,39 @@ async function ungradedChecks(
   // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
   const rows = (
     Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
-  ) as MeasuredGrade[];
+  ) as Array<MeasuredGrade & { gradedAs: unknown }>;
   const last = rows.at(-1)?.trackId;
   const whole = rows.filter((r) => r.trackId !== last);
   const more = rows.length === limit;
-  return { checks: more && whole.length > 0 ? whole : rows, more };
+  const page = more && whole.length > 0 ? whole : rows;
+  return {
+    // The ONE rule of "the same check" (a hint edited is still the same one).
+    checks: page
+      .filter((r) => !gradedAsThis(r))
+      .map(({ gradedAs: _graded, ...r }) => r),
+    more,
+  };
+}
+
+/** Was this very check graded already, by any run of the goal? */
+function gradedAsThis(r: MeasuredGrade & { gradedAs: unknown }): boolean {
+  const graded = Array.isArray(r.gradedAs) ? r.gradedAs : [];
+  return graded.some((c: unknown) => {
+    const g = c as { statement?: unknown; check?: unknown } | null;
+    return (
+      !!g &&
+      typeof g.check === "object" &&
+      g.check !== null &&
+      sameCriterionCheck(
+        r.criterionKey,
+        {
+          statement: typeof g.statement === "string" ? g.statement : "",
+          check: g.check as MeasuredGrade["check"],
+        },
+        { statement: r.statement, check: r.check }
+      )
+    );
+  });
 }
 
 /** Would a project where nothing was done pass it? */

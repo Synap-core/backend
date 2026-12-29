@@ -125,6 +125,13 @@ export function accessFamiliesForScope(
 const specOf = (subject: string): GrantSubjectSpec | undefined =>
   GRANT_SUBJECT_CATALOG.find((s) => s.subject === subject);
 
+/**
+ * Catalog cells NO level gives: a person ticks them on their own. Content's
+ * "edit" would otherwise hand `library.create` ("Add to your Library", 29 Dec
+ * 2026) to every key set to edit content, with no word said about it.
+ */
+const LEVEL_EXCLUDED: ReadonlySet<string> = new Set(["library.create"]);
+
 /** The catalog cells a level gives on one subject. */
 function cellsAt(
   subject: string,
@@ -136,9 +143,11 @@ function cellsAt(
     level === "view"
       ? spec.actions.filter((a) => a === "read")
       : level === "post"
-        ? spec.actions.filter((a) => a === "create")
+        ? spec.actions.filter(
+            (a) => a === "create" && !LEVEL_EXCLUDED.has(`${subject}.${a}`)
+          )
         : level === "edit"
-          ? spec.actions
+          ? spec.actions.filter((a) => !LEVEL_EXCLUDED.has(`${subject}.${a}`))
           : [];
   return actions.map((action) => ({ subject, action }));
 }

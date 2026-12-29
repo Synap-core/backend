@@ -75,6 +75,7 @@ import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
 import {
   actionChangeWords,
+  spaceChangeSections,
   stateCountLabel,
   summaryMark,
 } from "../_lib/update-words";
@@ -1283,16 +1284,14 @@ function SpaceChanges({
         {t("space.title", { name: space.name })}
       </h3>
       <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
-        {space.changes.map((change) => (
-          <div key={change.path} className="flex flex-col gap-0.5">
-            <dt className="type-meta text-foreground/65">{change.label}</dt>
-            {(Array.isArray(change.after) ? change.after : [change.after]).map(
-              (line) => (
-                <dd key={String(line)} className="type-caption text-foreground">
-                  {String(line)}
-                </dd>
-              )
-            )}
+        {spaceChangeSections(t, space).map((section) => (
+          <div key={section.key} className="flex flex-col gap-0.5">
+            <dt className="type-meta text-foreground/65">{section.label}</dt>
+            {section.lines.map((line) => (
+              <dd key={line} className="type-caption text-foreground">
+                {line}
+              </dd>
+            ))}
           </div>
         ))}
       </dl>

@@ -39,7 +39,7 @@ import type {
 } from "@synap/database";
 import { validateWorkspaceAccess } from "../utils/workspace-membership.js";
 import { createLogger } from "@synap-core/core";
-import { isUuid } from "@synap-core/types/property-render";
+import { isUuid, targetsOf } from "@synap-core/types/property-render";
 
 const logger = createLogger({ module: "workspace-composition" });
 
@@ -125,9 +125,10 @@ function toDefinitionProfile(
       const enumValues = Array.isArray(constraints.enum)
         ? (constraints.enum as string[])
         : undefined;
-      const targetSlug = d.targetProfileId
-        ? slugById.get(d.targetProfileId)
-        : undefined;
+      const targetSlugs = targetsOf(d).flatMap((id) => {
+        const slug = slugById.get(id);
+        return slug ? [slug] : [];
+      });
       return {
         slug: d.slug,
         label: typeof dh.displayName === "string" ? dh.displayName : d.slug,
@@ -137,7 +138,10 @@ function toDefinitionProfile(
           typeof dh.placeholder === "string" ? dh.placeholder : undefined,
         enumValues,
         constraints,
-        ...(targetSlug ? { targetProfileSlug: targetSlug } : {}),
+        ...(targetSlugs.length > 0
+          ? { targetProfileSlug: targetSlugs[0] }
+          : {}),
+        ...(targetSlugs.length > 1 ? { targetProfileSlugs: targetSlugs } : {}),
       };
     }),
   };

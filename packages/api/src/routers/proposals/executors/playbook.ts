@@ -11,6 +11,9 @@ import {
   setRunStatus,
   transitionProposal,
   ownerOfProposal,
+  automations,
+  pinAutomationPlaybooks,
+  ownedByPerson,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
@@ -1016,6 +1019,30 @@ export function registerPlaybookExecutors(): void {
           ),
         };
       });
+
+      // A rule's run its OWNER approves re-approves the playbook as it is now:
+      // the rule starts it on its own again, until someone else edits or
+      // moves it (`automation-playbook-pin.ts`).
+      if (
+        typeof raw.automationId === "string" &&
+        isLikelyUUID(raw.automationId)
+      ) {
+        const [rule] = await db
+          .select({
+            createdBy: automations.createdBy,
+            workspaceId: automations.workspaceId,
+          })
+          .from(automations)
+          .where(eq(automations.id, raw.automationId));
+        if (rule && (await ownedByPerson(db, rule.createdBy, userId))) {
+          await pinAutomationPlaybooks(
+            db,
+            raw.automationId,
+            [{ playbookId }],
+            rule.workspaceId
+          );
+        }
+      }
 
       // A run that starts now supersedes an earlier failed attempt: the
       // approval's own failure record (`rejectionReason`, `data.failure`,

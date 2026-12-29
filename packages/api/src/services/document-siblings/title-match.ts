@@ -14,7 +14,11 @@
  *   - `similar`: worth naming, never refused. Equal keys but the dates differ
  *     (a weekly report is a new report), or the trailing parentheses do with no
  *     version mark, or another space, or a title made of general words only
- *     ("Plan v2") outside the session, or most words shared.
+ *     ("Plan v2") outside the session, or most words shared, or the version
+ *     of an API or SDK differs ("Migrate to API v3" / "… API v2").
+ *
+ * Known false positive: the version of any OTHER product reads as the
+ * document's ("Migrate to Tailwind v4" / "… v3" is refused). `whyNew` passes.
  */
 
 const MONTH =
@@ -36,6 +40,8 @@ const VERSION_MARKS = [
   /\br\d{1,2}\b/g,
   /\b(?:revised|final)(?:\s+(?:version|draft))?\b/gi,
 ];
+/** A version that belongs to the API or SDK named, not to the document. */
+const PRODUCT_VERSION = /\b(?:api|sdk)s?\s+v\.?\s?(\d{1,3}(?:\.\d{1,3})*)\b/gi;
 /** "extends plan v2" and what follows it: which document this one continues. */
 const CONTINUES =
   /\b(?:extends|supersedes|replaces)\s+(?:the\s+)?(?:plan|report|doc(?:ument)?|version|v\d+)\b.*$/i;
@@ -64,6 +70,8 @@ export interface TitleKey {
   dates: string;
   /** The trailing parentheses' words, version marks left out. */
   aside: string;
+  /** The versions of the APIs and SDKs it names: "API v3" → "3". */
+  productVersions: string;
   /** Nothing but general words: "Plan v2", "Meeting notes". */
   general: boolean;
 }
@@ -106,6 +114,9 @@ export function titleKey(title: string): TitleKey {
     versioned: body.found || aside.found,
     dates: dates.join(" "),
     aside: wordsOf(aside.rest).join(" "),
+    productVersions: [...folded.matchAll(PRODUCT_VERSION)]
+      .map((m) => m[1])
+      .join(" "),
     general: words.every((w) => GENERAL_WORDS.has(w) || /^\d+$/.test(w)),
   };
 }
@@ -145,7 +156,12 @@ export function siblingMatch(
   const versioned = created.versioned || existing.versioned;
   const sameName =
     versioned || (!place.forAnObject && created.aside === existing.aside);
-  return near && sameName && created.dates === existing.dates
+  // Both name an API's version, and not the same one: two subjects.
+  const sameProduct =
+    !created.productVersions ||
+    !existing.productVersions ||
+    created.productVersions === existing.productVersions;
+  return near && sameName && sameProduct && created.dates === existing.dates
     ? "same"
     : "similar";
 }

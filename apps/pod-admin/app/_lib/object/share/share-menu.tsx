@@ -246,6 +246,7 @@ export function ShareSections({
   audience,
   share,
   publicNote,
+  onPdf,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
@@ -253,6 +254,8 @@ export function ShareSections({
   share: ShareState;
   /** What a public copy would show that its owner should know, beside Publish. */
   publicNote?: ReactNode;
+  /** A made page's PDF is looked at first: PDF leads there, not to the run. */
+  onPdf?: () => void;
 }) {
   const t = exportT();
   const linkHeadingId = useId();
@@ -316,7 +319,9 @@ export function ShareSections({
           <DownloadSection
             state={download.state}
             receipt={download.receipt}
-            onAction={download.onAction}
+            onAction={(key) =>
+              key === "pdf" && onPdf ? onPdf() : download.onAction(key)
+            }
           />
         </div>
       )}

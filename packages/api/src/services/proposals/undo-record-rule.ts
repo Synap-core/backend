@@ -15,6 +15,8 @@ function recordsPutBack(plan: ProposalRevertPlan): string[] {
   switch (plan.kind) {
     case "restore-delete":
       return [plan.entityId];
+    case "restore-records":
+      return plan.records.map((record) => record.id);
     case "unmerge":
       return [plan.winnerId, plan.loserId];
     case "delete-creations":
@@ -41,5 +43,10 @@ export async function assertMayPutRecordsBack(
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  for (const row of rows) await mayDecideOnRecord(row, userId, "record.undo");
+  // Asked once per owner and space: that is all the rule reads of a record.
+  const places = new Map(
+    rows.map((row) => [`${row.userId}|${row.workspaceId ?? ""}`, row])
+  );
+  for (const row of places.values())
+    await mayDecideOnRecord(row, userId, "record.undo");
 }

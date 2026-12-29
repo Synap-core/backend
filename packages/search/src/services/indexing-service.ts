@@ -225,8 +225,11 @@ export class IndexingService {
           // is (title-only until its light read; see fullReindex below). An
           // entity's, view's or skill's body is not indexed as a document: its
           // owner is (`indexableDocumentWhere`).
+          // A deleted document never comes back in through a late upsert: its
+          // delete took it out, and a restore puts it back.
           where: and(
             inArray(schema.documents.id, ids),
+            isNull(schema.documents.deletedAt),
             indexableDocumentWhere(schema.documents)
           ),
         });

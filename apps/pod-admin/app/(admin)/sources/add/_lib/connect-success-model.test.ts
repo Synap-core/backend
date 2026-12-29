@@ -8,6 +8,7 @@ import {
   successViewOf,
   verbsOf,
   feedMarkOf,
+  keyCheckViewOf,
 } from "./connect-success-model";
 
 const q = (s: string) => new URLSearchParams(s);
@@ -254,12 +255,46 @@ describe("feedMarkOf", () => {
       expect(feedMarkOf({ state })).toBe("waiting");
     }
     for (const sync of [
-      { state: "failed", detail: null },
+      { state: "failed", detail: null, retrying: false },
       { state: "paused" },
       { state: "notFollowed" },
       { state: "readFailed" },
     ] as const) {
       expect(feedMarkOf(sync)).toBe("attention");
     }
+  });
+});
+
+describe("keyCheckViewOf", () => {
+  const read = (over: Partial<Parameters<typeof keyCheckViewOf>[0]>) =>
+    keyCheckViewOf({ isError: false, isFetching: false, ...over });
+  const failed = (code: string) =>
+    ({ status: "failed", code, httpStatus: 401, reason: "x" }) as never;
+
+  it("connected only on ok; saved only on none", () => {
+    expect(read({ data: { status: "ok" } })).toEqual({ state: "connected" });
+    expect(read({ data: { status: "none" } })).toEqual({ state: "saved" });
+  });
+  it("a check running again shows checking, never the last answer", () => {
+    expect(read({ isFetching: true, data: { status: "ok" } })).toEqual({
+      state: "checking",
+    });
+    expect(read({})).toEqual({ state: "checking" });
+  });
+  it("a failed request, or a check the pod could not make, is unchecked, never saved or connected", () => {
+    expect(read({ isError: true })).toEqual({ state: "unchecked" });
+    expect(read({ isError: true, data: { status: "ok" } })).toEqual({
+      state: "unchecked",
+    });
+    expect(read({ data: failed("not_runnable") })).toEqual({
+      state: "unchecked",
+    });
+  });
+  it("a key the service did not take is failed, with its reason", () => {
+    expect(read({ data: failed("refused") })).toEqual({
+      state: "failed",
+      code: "refused",
+      httpStatus: 401,
+    });
   });
 });

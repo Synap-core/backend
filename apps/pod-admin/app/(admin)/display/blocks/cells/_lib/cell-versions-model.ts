@@ -73,7 +73,7 @@ export function cellAuthority(input: {
   const role = input.roles.roleIn(input.workspaceId) ?? "";
   return {
     // A space writer keeps drafts; a space manager makes a version live
-    // (the pod's `CELL_LIVE_ROLES` is the same list).
+    // (the pod's rule, `approverSeatRoles` on its space-manage rung, reads the same list).
     draft: isSpaceWriteRole(role) ? "yes" : "no",
     approve: isSpaceManageRole(role) ? "yes" : "no",
     approver: "space",

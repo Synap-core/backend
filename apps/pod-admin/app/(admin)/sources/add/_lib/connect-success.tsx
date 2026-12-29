@@ -14,7 +14,10 @@
  *   failed     the read failed, or no such account: say so, with a way on.
  *
  * Three other proofs end on the same step, each earning its own mark: a saved
- * key (saved, nothing more is claimed), a followed feed (its first read:
+ * key (its package's declared check, `capabilities.credentials.check`: a
+ * ring while it runs, the check once the service answers with the key, a
+ * cross and "Try another key" when it does not, "saved" and nothing more
+ * when the package declares no check), a followed feed (its first read:
  * check, ring or "!"), an incoming webhook (a ring until the first event).
  *
  * Reads that exist today: `connectors.providers` (through the connect hook),
@@ -46,7 +49,12 @@ import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, type KeyUseLine } from "./key-use";
-import { capRows, flowHref, type FirstSyncView } from "./add-source-model";
+import {
+  capRows,
+  feedFailureOf,
+  flowHref,
+  type FirstSyncView,
+} from "./add-source-model";
 import { readableError } from "../../../../../lib/format";
 import {
   accountLineOf,
@@ -56,8 +64,10 @@ import {
   FIRST_DELIVERY_POLL_MS,
   FIRST_DELIVERY_STUCK_MS,
   githubFacts,
+  keyCheckViewOf,
   successViewOf,
   verbsOf,
+  type KeyCheckView,
   type SuccessView,
 } from "./connect-success-model";
 import { outcomeCounts } from "./setup-offers-model";
@@ -301,9 +311,11 @@ function AccountLine({ service }: { service: string }) {
 }
 
 /**
- * A package that connects with a key: the proof is that the key was saved
- * (`capabilities.credentials.add` answered). No test call runs on save, so
- * "saved" is all the step says.
+ * A package that connects with a key: the key was saved
+ * (`capabilities.credentials.add` answered), then tested with the package's
+ * declared check (`capabilities.credentials.check`, decision 746c54ba).
+ * "Connected" only when the service answered with this key; "saved" when the
+ * package declares no check.
  */
 export interface KeyProof {
   kind: "key";
@@ -311,8 +323,12 @@ export interface KeyProof {
   name: string;
   /** The package's capability id: what its setup offers are read by. */
   capabilityId: string;
+  /** The saved key's credential id: what the check runs with. */
+  credentialId: string;
   /** What saving did to the tools that use the service, when it did. */
   keyUse: KeyUseLine | null;
+  /** Back to the key step, to give another key in place of this one. */
+  onTryAnotherKey: () => void;
 }
 
 /**
@@ -430,7 +446,10 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
     );
   }
   if (sync.state === "failed") {
-    const detail = readableError(sync.detail ?? undefined);
+    const failure = feedFailureOf(sync.detail);
+    const detail = failure
+      ? t(`synced.why.${failure}`)
+      : readableError(sync.detail ?? undefined);
     return (
       <ArrivalRow
         state="failed"
@@ -445,8 +464,9 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
           </Button>
         }
       >
-        {t("synced.failed")}
+        {t(sync.retrying ? "synced.failedForNow" : "synced.failed")}
         {detail ? ` ${detail}` : ""}
+        {sync.retrying ? ` ${t("synced.retries")}` : ""}
       </ArrivalRow>
     );
   }
@@ -546,9 +566,10 @@ type SuccessProps = {
   comesIn?: ReactNode;
 };
 
-/** The one success step. An OAuth service proves itself by its provider row; a key package by its saved key (`proof`). */
+/** The one success step. An OAuth service proves itself by its provider row; a key package by its checked key (`proof`). */
 export function ConnectSuccess(props: SuccessProps & { proof?: Proof }) {
   const { proof, ...rest } = props;
+  if (proof?.kind === "key") return <KeySuccess {...rest} proof={proof} />;
   return proof ? (
     <SuccessFrame
       {...rest}
@@ -558,6 +579,156 @@ export function ConnectSuccess(props: SuccessProps & { proof?: Proof }) {
     />
   ) : (
     <ProviderSuccess {...rest} />
+  );
+}
+
+/**
+ * A saved key, tested before the step says it works: connected or saved (no
+ * check declared) end on the success frame; checking, failed and a check
+ * that could not run are drawn here, with no success mark.
+ */
+function KeySuccess(props: SuccessProps & { proof: KeyProof }) {
+  const { proof, ...rest } = props;
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  // Never kept: a key given again in place of this one is checked afresh.
+  const read = trpc.capabilities.credentials.check.useQuery(
+    { capabilityId: proof.capabilityId, credentialId: proof.credentialId },
+    {
+      retry: false,
+      staleTime: Infinity,
+      gcTime: 0,
+      refetchOnWindowFocus: false,
+    }
+  );
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+  const check = keyCheckViewOf({
+    isError: read.isError,
+    isFetching: read.isFetching,
+    data: read.data,
+  });
+  if (check.state === "connected" || check.state === "saved") {
+    return (
+      <SuccessFrame
+        {...rest}
+        view={{ state: "success" }}
+        connect={null}
+        proof={proof}
+        keyConnected={check.state === "connected"}
+      />
+    );
+  }
+  const name = proof.name;
+  // Why a check failed, in the reader's words: one message per reason.
+  const failedLine = (c: Extract<KeyCheckView, { state: "failed" }>) => {
+    const status = c.httpStatus ?? "";
+    switch (c.code) {
+      case "refused":
+        return t("success.key.failed.refused", { name, status });
+      case "rejected":
+        return t("success.key.failed.rejected", { name, status });
+      case "service_error":
+        return t("success.key.failed.serviceError", { name, status });
+      case "unreachable":
+        return t("success.key.failed.unreachable", { name });
+      case "timeout":
+        return t("success.key.failed.timeout", { name });
+    }
+  };
+  const title =
+    check.state === "checking"
+      ? t("success.key.checking")
+      : check.state === "failed"
+        ? t("success.key.notConnected", { name })
+        : t("success.key.saved", { name });
+  return (
+    <>
+      <div className="flex items-start gap-4" data-key-check={check.state}>
+        <SuccessMark
+          state={
+            check.state === "checking"
+              ? "arriving"
+              : check.state === "failed"
+                ? "failed"
+                : "waiting"
+          }
+        />
+        <div className="flex min-w-0 flex-col gap-1">
+          {rest.head(title)}
+          <p className="type-caption text-foreground/75" data-account-line="">
+            {name}
+          </p>
+        </div>
+      </div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {check.state === "checking" ? t("success.key.checking") : ""}
+      </p>
+      {check.state === "checking" && (
+        <div>
+          <Button
+            color="primary"
+            data-primary=""
+            radius="md"
+            className="min-h-11"
+            isDisabled
+          >
+            {t("done.button")}
+          </Button>
+        </div>
+      )}
+      {check.state === "failed" && (
+        <>
+          <p
+            role="alert"
+            data-key-failed={check.code}
+            className="type-body text-foreground"
+          >
+            {failedLine(check)}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              color="primary"
+              data-primary=""
+              radius="md"
+              className="min-h-11"
+              onPress={proof.onTryAnotherKey}
+            >
+              {t("success.key.tryAnother")}
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => void read.refetch()}
+            >
+              {t("success.key.checkAgain")}
+            </Button>
+          </div>
+        </>
+      )}
+      {check.state === "unchecked" && (
+        <>
+          <ResourceRowError
+            compact
+            message={t("success.key.unchecked")}
+            retrying={read.isFetching}
+            onRetry={() => void read.refetch()}
+          />
+          <div>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => router.push(rest.href)}
+            >
+              {t("success.skip")}
+            </Button>
+          </div>
+        </>
+      )}
+    </>
   );
 }
 
@@ -595,10 +766,13 @@ function SuccessFrame({
   view,
   connect,
   proof,
+  keyConnected = false,
 }: SuccessProps & {
   view: SuccessView;
   connect: ReturnType<typeof useProviderConnect> | null;
   proof?: Proof;
+  /** A key whose check the service answered: connected, not only saved. */
+  keyConnected?: boolean;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
@@ -632,7 +806,9 @@ function SuccessFrame({
         ? t("success.checking", { service: name })
         : view.state === "success"
           ? key
-            ? t("success.key.saved", { name })
+            ? keyConnected
+              ? t("success.key.connected", { name })
+              : t("success.key.saved", { name })
             : t(add ? "done.titleAnother" : "done.title", { service: name })
           : view.state === "needsYes"
             ? t("success.needsYes", { service: name })
@@ -650,7 +826,9 @@ function SuccessFrame({
         : feed
           ? t("synced.title")
           : key
-            ? t("success.key.saved", { name })
+            ? keyConnected
+              ? t("success.key.connected", { name })
+              : t("success.key.saved", { name })
             : t("success.announce", { service: name });
   const failedRows = outcomeCounts(offers.results).failed;
   return (

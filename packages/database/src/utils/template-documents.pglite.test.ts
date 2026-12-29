@@ -393,4 +393,103 @@ describe("template documents install like views", () => {
       workspacesBefore
     );
   });
+
+  // Founder, 29 Dec 2026: a template's Home may be a page it ships.
+  const MONEY_PAGE = "<!doctype html><html><body><h1>Money</h1></body></html>";
+  const MONEY_READS = [
+    { op: "entities.list", params: { profileSlug: "invoice" } },
+  ];
+  const pageHomeDefinition = (primarySurface: unknown) => ({
+    workspaceName: `Page home ${Math.random()}`,
+    views: [{ name: "Money", type: "bento" }],
+    documents: [
+      {
+        slug: "money-home",
+        title: "Money",
+        type: "html" as const,
+        content: MONEY_PAGE,
+        reads: MONEY_READS,
+        scope: "space" as const,
+      },
+    ],
+    layoutConfig: { primarySurface },
+  });
+
+  it("(7) a page Home: the page is stored as an HTML page with its declared reads, and the space opens on it", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: pageHomeDefinition({
+        kind: "document",
+        documentSlug: "money-home",
+      }) as never,
+      userId: USER,
+      createdBy: "provisioning",
+    });
+    const [page] = await q<{
+      id: string;
+      type: string;
+      mime_type: string;
+      metadata: { reads?: unknown };
+    }>(
+      `select id, type, mime_type, metadata from documents where workspace_id = $1`,
+      [r.workspaceId]
+    );
+    expect(page).toMatchObject({ type: "html", mime_type: "text/html" });
+    expect(page!.metadata.reads).toEqual(MONEY_READS);
+    expect(r.startPage).toEqual({ kind: "document", documentId: page!.id });
+  });
+
+  it("(7b) negative control: the same template with a view Home opens on the view, never the page", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: pageHomeDefinition({
+        kind: "view",
+        viewName: "Money",
+      }) as never,
+      userId: USER,
+      createdBy: "provisioning",
+    });
+    expect(r.startPage).toMatchObject({ kind: "view" });
+  });
+
+  it("(8) the create door refuses a page Home it cannot open, before any write", async () => {
+    const workspacesBefore = (await q(`select id from workspaces`)).length;
+    const def = pageHomeDefinition({
+      kind: "document",
+      documentSlug: "money-home",
+    });
+    const refused = (definition: unknown) =>
+      createWorkspaceFromDefinition({
+        definition: definition as never,
+        userId: USER,
+        createdBy: "provisioning",
+      });
+    await expect(
+      refused({
+        ...def,
+        layoutConfig: {
+          primarySurface: { kind: "document", documentSlug: "missing" },
+        },
+      })
+    ).rejects.toThrow(/documentSlug 'missing' not in definition\.documents/);
+    await expect(
+      refused({
+        ...def,
+        documents: [{ ...def.documents[0], reads: undefined }],
+      })
+    ).rejects.toThrow(/is the Home and declares no reads/);
+    await expect(
+      refused({
+        ...def,
+        documents: [{ ...def.documents[0], type: "markdown" }],
+      })
+    ).rejects.toThrow(/only an html page declares reads/);
+    await expect(
+      refused({
+        ...def,
+        documents: [{ ...def.documents[0], type: "pdf" }],
+      })
+    ).rejects.toThrow(/type 'pdf' is not 'markdown' or 'html'/);
+    expect((await q(`select id from workspaces`)).length).toBe(
+      workspacesBefore
+    );
+  });
 });

@@ -28,7 +28,10 @@
 import { z } from "zod";
 import { AskSchema } from "@synap-core/types/ask";
 import { FORMER_NAMES_MAX } from "@synap/database";
-import { goalTemplateProblems } from "./goal-template.js";
+import {
+  criteriaParamProblems,
+  goalTemplateProblems,
+} from "./goal-template.js";
 import {
   podLocalGuidanceProblem,
   validateGuidanceList,
@@ -59,7 +62,7 @@ import {
   playbookActivatorsSchema,
   playbookSubjectProfileSchema,
 } from "./playbook-process.js";
-import { sessionCriteriaSchema } from "./session-criteria.js";
+import { playbookCriteriaSchema } from "./session-criteria.js";
 import {
   playbookRunnerSchema,
   requiresSchema,
@@ -388,7 +391,7 @@ export const playbookDefinitionSchema = z.object({
    */
   stages: playbookStagesSchema.optional(),
   /** Binary acceptance criteria every instantiated session is graded against. */
-  criteria: sessionCriteriaSchema.optional(),
+  criteria: playbookCriteriaSchema.optional(),
   /** See `playbookToolsSchema`: what a run of it may use, "only these". */
   tools: playbookToolsSchema.optional(),
   /** DEPRECATED input, folded into `tools` (`foldPlaybookTools`). */
@@ -490,7 +493,10 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     // `entity:<id>` ref or a dedicated record.
     refusePodLocalPlaybookRefs(def, ctx);
     // `metadata.goal` makes it a goal template (schemas/goal-template.ts).
-    for (const p of goalTemplateProblems(def)) {
+    for (const p of [
+      ...goalTemplateProblems(def),
+      ...criteriaParamProblems(def),
+    ]) {
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     }
     if (runnerNamesAgentId(def.runner)) {

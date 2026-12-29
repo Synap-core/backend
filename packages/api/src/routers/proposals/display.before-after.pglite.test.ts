@@ -534,7 +534,7 @@ describe("delete removal — what disappears", () => {
     for (const c of review.changes) expect(c).not.toHaveProperty("drift");
   });
 
-  it("a document delete is hard: recoverable false (same as the planner), no entity counts", async () => {
+  it("a document delete is soft: recoverable (same as the planner), no entity counts", async () => {
     const { review, row } = await reviewOf({
       proposalType: "delete",
       targetType: "document",
@@ -543,7 +543,7 @@ describe("delete removal — what disappears", () => {
     });
     expect(review.removal).toMatchObject({
       kind: "document",
-      recoverable: false,
+      recoverable: true,
     });
     expect(review.removal!.recoverable).toBe(revertableForRow(row as never));
     expect(review.removal).not.toHaveProperty("propertyCount");

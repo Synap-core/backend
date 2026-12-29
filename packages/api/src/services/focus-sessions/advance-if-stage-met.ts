@@ -163,6 +163,8 @@ export async function planStageWorkStep(
   if (!here?.key || !left) return null;
   if (!resume) {
     if (resolveStageGate(left)?.kind === "awaits") return null;
+    // A legacy approval stamp is a person's mark: never written by itself.
+    if (LEGACY_STAMPS.has(here.key)) return null;
     const gate = resolveStageGate(here);
     if (gate && gate.kind !== "check") return null;
   }

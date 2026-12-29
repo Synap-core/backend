@@ -101,6 +101,7 @@ import {
   documentContent,
   isLivingDocument,
 } from "../../_lib/object/content/document-model";
+import { leaveBy } from "../../_lib/object/content/leave-holds";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import {
   RenderedObject,
@@ -109,6 +110,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
+import { MadePageShare } from "../../_lib/personalize/made-page-share";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { VersionChip } from "../../_lib/object/time/version-chip";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -116,6 +118,7 @@ import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
 import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
+import { DocumentMoreMenu } from "../../_lib/object/document-delete/document-more-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
@@ -200,7 +203,9 @@ export function DocumentView({
     ownAddress: !frame,
   });
   // How the body shows: Read by default, Source from the bar's switch.
-  const [mode, setMode] = useState<DocumentMode>("read");
+  const [mode, setMode] = useState<DocumentMode | "edit">("read");
+  // Slides stay mounted once edited, so a save on its way still lands.
+  const [edited, setEdited] = useState(false);
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
@@ -210,7 +215,20 @@ export function DocumentView({
     { documentId: id },
     { enabled: query.data?.document.type === "html", retry: false }
   );
-  const madePage = Boolean(madeFrom.data?.madeFrom);
+  const from = madeFrom.data?.madeFrom ?? null;
+  const madePage = from !== null;
+  // Slides are edited by hand in the pack's own cell (frame contract 66), by
+  // who may edit them. Anybody else, and a pod without that cell, reads the
+  // page, which the pod writes from the slides at every save.
+  const deckSubject = {
+    kind: "document" as const,
+    documentId: id,
+    documentType: "html",
+    deck: true as const,
+  };
+  const deckDraws = useDrawsCell(deckSubject, workspaceId);
+  const editsDeck =
+    deckDraws && from?.recipe.type === "slides" && query.data?.canEdit === true;
 
   if (query.isLoading)
     return frame ? (
@@ -320,17 +338,26 @@ export function DocumentView({
     frame || editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
-  const showing: DocumentMode = source ? mode : "read";
+  const showing = !source || (mode === "edit" && !editsDeck) ? "read" : mode;
   const modes = source
     ? {
         label: t("document.modes.aria"),
         options: [
           { key: "read", label: t("document.mode.read") },
+          ...(editsDeck
+            ? [{ key: "edit", label: t("document.mode.edit") }]
+            : []),
           { key: "source", label: t("document.mode.source") },
         ],
         active: showing,
-        onSelect: (key: string) =>
-          setMode(key === "source" ? "source" : "read"),
+        onSelect: (key: string) => {
+          if (key === "edit") setEdited(true);
+          const next = key === "source" || key === "edit" ? key : "read";
+          // Out of the slides: held while they have changes not saved.
+          if (showing === "edit" && next !== "edit")
+            leaveBy(() => setMode(next));
+          else setMode(next);
+        },
       }
     : null;
   // A text document as it is now is made into a page and shared through ONE
@@ -379,7 +406,7 @@ export function DocumentView({
         {/* Source stays a switch away without tearing Read down: the read
                 body stays mounted (hidden), so a running page or the editor
                 keeps its state and its own scroll when the reader comes back. */}
-        <div hidden={showing === "source"} data-document-read="">
+        <div hidden={showing !== "read"} data-document-read="">
           {media ? (
             <MediaView
               media={media}
@@ -399,6 +426,18 @@ export function DocumentView({
             readBody
           )}
         </div>
+        {edited && editsDeck && (
+          <div hidden={showing !== "edit"} data-slides-edit="">
+            <RenderedObject
+              subject={deckSubject}
+              workspaceId={workspaceId}
+              title={title}
+              anchor={{ kind: "document", id }}
+              fill
+              fallback={() => readBody}
+            />
+          </div>
+        )}
         {showing === "source" && source && (
           <DocumentSourceBody prepared={source} />
         )}
@@ -436,7 +475,20 @@ export function DocumentView({
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : undefined
+          : from
+            ? (share) => (
+                <MadePageShare
+                  key={id}
+                  share={share}
+                  pageId={id}
+                  sourceId={from.documentId}
+                  recipe={from.recipe}
+                  paper={from.paper}
+                  workspaceId={workspaceId}
+                  spaceName={spaceName ?? null}
+                />
+              )
+            : undefined
       }
       header={{
         kind: "document",
@@ -467,7 +519,18 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <VersionChip documentId={id} />
+            <VersionChip
+              documentId={id}
+              reading={
+                past && version.address.compare === null
+                  ? version.address.at
+                  : null
+              }
+            />
+            {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
+            {query.data?.canEdit === true && (
+              <DocumentMoreMenu documentId={id} />
+            )}
           </>
         ),
       }}

@@ -40,12 +40,16 @@ import {
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   isPageLanguage,
+  isPdfRecipe,
   lookOfRecipe,
+  paperOfPdf,
+  parsePaper,
   parseRecipe,
   recipeOfLook,
   renderPage,
   type PageLanguage,
   type PageRecipe,
+  type PageSettings,
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
@@ -69,6 +73,15 @@ export interface MadeFrom {
    * kept.
    */
   pageRevision: number | null;
+  /** The paper it was laid out for while a PDF was a type (Dec 2026). */
+  paper?: PageSettings;
+}
+
+/** A page of the time a PDF was a type: it reads as a page now. */
+export function wasMadeAsPdf(metadata: unknown): boolean {
+  return isPdfRecipe(
+    (metadata as { madeFrom?: { recipe?: unknown } } | null)?.madeFrom?.recipe
+  );
 }
 
 /** The stored link, or null for a page that was not made from a document. */
@@ -76,13 +89,15 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
   if (typeof metadata !== "object" || metadata === null) return null;
   const raw = (metadata as Record<string, unknown>).madeFrom;
   if (typeof raw !== "object" || raw === null) return null;
-  const { documentId, revision, recipe, look, lang, pageRevision } =
+  const { documentId, revision, recipe, look, lang, pageRevision, paper } =
     raw as Record<string, unknown>;
   if (typeof documentId !== "string" || typeof revision !== "number") {
     return null;
   }
   const parsed = parseRecipe(recipe);
   const read = parsed.ok ? parsed.recipe : recipeOfLook(look);
+  // Kept once the page is made again as a page: offered first for its PDF.
+  const onPaper = paper ? parsePaper(paper) : paperOfPdf(recipe);
   return (
     read && {
       documentId,
@@ -90,6 +105,7 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
       recipe: read,
       lang: isPageLanguage(lang) ? lang : "en",
       pageRevision: typeof pageRevision === "number" ? pageRevision : null,
+      ...(onPaper ? { paper: onPaper } : {}),
     }
   );
 }
@@ -157,6 +173,14 @@ export class PageEditedError extends Error {
   }
 }
 
+/** The page to renew is gone, or is not the caller's page of this document. */
+export class PageNotFoundError extends Error {
+  constructor() {
+    super("That page is not one of yours made from this document.");
+    this.name = "PageNotFoundError";
+  }
+}
+
 export async function makePageFromDocument(input: {
   userId: string;
   sessionId?: string | null;
@@ -167,6 +191,11 @@ export async function makePageFromDocument(input: {
   lang: PageLanguage;
   /** Replace changes made to the page by hand; without it they refuse the make. */
   replaceEdits: boolean;
+  /**
+   * The very page to renew, whatever its type and template were. Left out, the
+   * person's own of the same type and template is renewed, else one is made.
+   */
+  pageId?: string;
 }): Promise<MakePageResult> {
   const { userId, source, recipe, lang } = input;
   const content = renderPage({
@@ -201,20 +230,23 @@ export async function makePageFromDocument(input: {
         eq(documents.type, "html"),
         isNull(documents.deletedAt),
         drizzleSql`${documents.metadata}->'madeFrom'->>'documentId' = ${source.id}`,
-        or(
-          and(
-            drizzleSql`${documents.metadata}->'madeFrom'->'recipe'->>'type' = ${recipe.type}`,
-            drizzleSql`${documents.metadata}->'madeFrom'->'recipe'->>'template' = ${recipe.template}`
-          ),
-          look
-            ? drizzleSql`${documents.metadata}->'madeFrom'->>'look' = ${look}`
-            : undefined
-        )
+        input.pageId
+          ? eq(documents.id, input.pageId)
+          : or(
+              and(
+                drizzleSql`${documents.metadata}->'madeFrom'->'recipe'->>'type' = ${recipe.type}`,
+                drizzleSql`${documents.metadata}->'madeFrom'->'recipe'->>'template' = ${recipe.template}`
+              ),
+              look
+                ? drizzleSql`${documents.metadata}->'madeFrom'->>'look' = ${look}`
+                : undefined
+            )
       )
     )
     .orderBy(desc(documents.createdAt))
     .limit(1);
 
+  if (!existing && input.pageId) throw new PageNotFoundError();
   if (!existing) {
     const page = await createDocumentOwingFact(
       db,
@@ -275,6 +307,9 @@ export async function makePageFromDocument(input: {
       { authorKind: "user", authorId: userId },
       {
         content,
+        // Made anew, it is the template's page: slides edited by hand are in
+        // the version this checkpoint keeps, and `replaceEdits` said so.
+        structure: null,
         checkpoint: {
           message: `Made again from the document (revision ${source.contentRevision})`,
         },
@@ -284,7 +319,7 @@ export async function makePageFromDocument(input: {
       .update(documents)
       .set({
         updatedAt: new Date(),
-        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: madeAt(claimed.revision) })}::jsonb`,
+        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
       })
       .where(eq(documents.id, existing.id));
     return { owed: owedUpdate };

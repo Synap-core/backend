@@ -20,7 +20,8 @@
  *     surface door's own floor, `validateSurfaceLink`). An unknown, unreadable
  *     or malformed id gets the same refusal (no existence oracle). A document
  *     need not live in this space: it is the caller's to read, as an attached
- *     document is.
+ *     document is. It must be an HTML page or a markdown document
+ *     (`homeDocumentProblem`, founder 29 Dec 2026), said in plain words.
  *   - every other kind passes: a url is any site, an app is resolved by the
  *     host.
  *   - `null` (back to the space's home) always passes.
@@ -31,7 +32,7 @@ import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { views } from "@synap/database/schema";
 import { listRenderables } from "./cells/renderables.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
-import { validateSurfaceLink } from "./surfaces/attach.js";
+import { homeDocumentProblem, validateSurfaceLink } from "./surfaces/attach.js";
 
 export async function assertPrimarySurfaceOpens(
   workspaceId: string,
@@ -68,7 +69,11 @@ export async function assertPrimarySurfaceOpens(
           userId
         )
       : null;
-    if (valid && "ok" in valid) return;
+    if (valid && "ok" in valid) {
+      const notAHome = await homeDocumentProblem(surface.documentId);
+      if (!notAHome) return;
+      throw new TRPCError({ code: "BAD_REQUEST", message: notAHome });
+    }
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:

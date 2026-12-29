@@ -99,6 +99,11 @@ export const UIPreferencesSchema = z
     /** Where to open entity detail: floating | side | modal */
     entityOpenMode: z.enum(["floating", "side", "modal"]).optional(),
     /**
+     * The setup offers the person declined (decision 6fa8eb11). Declared here
+     * because this object strips unknown keys: a later save would drop them.
+     */
+    declinedSetupOffers: z.array(z.string().max(300)).max(500).optional(),
+    /**
      * The view a person prefers per kind (onboarding §2.3). Declared here
      * because this object strips unknown keys.
      */

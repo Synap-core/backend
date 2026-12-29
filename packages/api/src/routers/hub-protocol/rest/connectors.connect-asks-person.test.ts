@@ -88,6 +88,18 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
   isSubTokenFeatureEnabled: () => false,
   resolveExternalUserMapping: vi.fn(),
 }));
+// The team's choice of tools reads the pod's settings (proven in
+// connectors/team-tools.pglite.test.ts): a pod that never chose.
+vi.mock("../../../connectors/team-tools.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  teamToolRefusal: async () => null,
+  readTeamTools: async () => ({
+    restricted: false,
+    offered: [],
+    changedBy: null,
+    changedAt: null,
+  }),
+}));
 vi.mock("../../../connectors/index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveBroker: (...a: unknown[]) => h.resolveBroker(...a),

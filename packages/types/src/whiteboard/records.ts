@@ -966,7 +966,12 @@ export function buildPlacementRecords(
   const centreOnEmpty = !callerPoint && !frameId && !ctx.bounds;
   let anchor: { x: number; y: number };
   if (callerPoint) {
-    anchor = { x: options.x as number, y: options.y as number };
+    // The caller gives the first shape's top-left corner, as `update` does and
+    // as the board reads back; `positionFor` works from its centre.
+    anchor = {
+      x: (options.x as number) + firstSize.w / 2,
+      y: (options.y as number) + firstSize.h / 2,
+    };
   } else if (frameId) {
     const bottom = sectionContentBottom(ctx, frameId, ownPrefix);
     anchor = {
@@ -1171,7 +1176,7 @@ export function buildPlacementRecords(
     if (resource.kind === "artboard-deck-materialized") {
       // N artboards left to right, each holding its slide's html cell
       // (same as the browser placer: the cell is the artboard's child at 0,0).
-      let cursorX = sideBySide ? cursorRight : anchor.x;
+      let cursorX = sideBySide ? cursorRight : anchor.x - firstSize.w / 2;
       resource.slides.forEach((slide, i) => {
         const props = artboardProps({
           presetId: resource.preset,
@@ -1188,7 +1193,7 @@ export function buildPlacementRecords(
             artboardId,
             BOARD_SHAPE_TYPES.artboard,
             cursorX,
-            anchor.y,
+            anchor.y - firstSize.h / 2,
             props,
             baseMeta()
           )

@@ -41,6 +41,8 @@ import {
   roomMeta,
   roomSchemaOutdates,
   ROOM_META_KEYS,
+  keepRoomEdited,
+  takeRoomEdited,
   trustedCacheRevision,
   trackRoomEdits,
   markRoomReplaced,
@@ -769,13 +771,21 @@ class DatabasePersistence {
       // the document's current content revision.
       const state = Y.encodeStateAsUpdate(ydoc);
       if (state.byteLength <= 2) return;
-      await db
-        .update(documents)
-        .set({
-          workingState: Buffer.from(state).toString("base64"),
-          workingStateUpdatedAt: new Date(),
-        })
-        .where(eq(documents.id, documentId));
+      // When it was last EDITED: a room somebody only opened keeps the date
+      // (a removal keeps a record whose body a person edited since it was asked).
+      const edited = takeRoomEdited(ydoc);
+      try {
+        await db
+          .update(documents)
+          .set({
+            workingState: Buffer.from(state).toString("base64"),
+            ...(edited ? { workingStateUpdatedAt: new Date() } : {}),
+          })
+          .where(eq(documents.id, documentId));
+      } catch (err) {
+        if (edited) keepRoomEdited(ydoc);
+        throw err;
+      }
       const trusted = trustedCacheRevision(ydoc, doc.contentRevision);
       if (trusted !== null) {
         await db

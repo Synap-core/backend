@@ -1548,6 +1548,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `personalities`). The person's roster, which no space holds: a PERSON door
   // on `agent`, the subject `personalities` reads under (grant-read.ts).
   [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
+  // The person's ONE "last seen" marker (`rest/users.ts`, `user_preferences`
+  // owner row): the person's own account-level row, which no space holds, so
+  // an app (always pinned to spaces) reads it with `preference.read`. Its write
+  // half, `PUT /users/me/seen`, names the gate itself (`preference.update`).
+  [/^\/users\/me\/seen\/?$/, PERSON("preference")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -1968,6 +1973,17 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // It writes (its thread and run): guarded by the write wrapper
   // (`GUARDED_FENCE_READ_ROUTES`).
   [route("/commands/:id/run"), NARROWED("chat", [], "stream")],
+  // POST /capabilities/:capabilityId/credentials/:id/check (decision
+  // 746c54ba): tests a saved key by running its package's ONE declared read
+  // (a GET or a GraphQL query, no parameters) with that key, and answers
+  // whether the service took it. It writes nothing and files nothing. Reads
+  // the capability's tool and skill through their `member_of` links and the
+  // caller's own (or pod-wide) credential row; none through a grant clause,
+  // so a pinned key is refused.
+  [
+    route("/capabilities/:id/credentials/:id/check"),
+    READS("tool", "skill", "link", "vault"),
+  ],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(
@@ -2862,6 +2878,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
     "signals.classify": GATED, // writes nothing
     "playbooks.promote": GATED,
     "playbooks.update": GATED,
+    "entities.deleteEntities": GATED,
     "entities.deleteEntity": GATED,
     "documents.createDocument": GATED,
     "documents.patchDocument": GATED,

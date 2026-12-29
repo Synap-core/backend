@@ -23,7 +23,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { ViewFiltersSchema, type ViewFilter } from "@synap-core/types";
+import type { ViewFilter } from "@synap-core/types";
 import {
   ProfileResolutionService,
   ViewFilterCompiler,
@@ -31,15 +31,13 @@ import {
   type StatusFilterSubject,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
+import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
+import { assertKnownProfileSlug } from "./assert-known-profile-slug.js";
 
-/** At most this many filter clauses per list request. */
-export const ENTITY_LIST_MAX_FILTERS = 10;
-
-/** The `filters` input of a list door: the view grammar, capped. */
-export const EntityListFiltersSchema = ViewFiltersSchema.max(
+export {
   ENTITY_LIST_MAX_FILTERS,
-  `At most ${ENTITY_LIST_MAX_FILTERS} filters per request`
-);
+  EntityListFiltersSchema,
+} from "./entity-list-filters-schema.js";
 
 const PROPERTY_PREFIX = "properties.";
 
@@ -58,6 +56,65 @@ export function filteredPropertySlugs(
 
 function badRequest(message: string): TRPCError {
   return new TRPCError({ code: "BAD_REQUEST", message });
+}
+
+/** Every value type each property slug is declared with, across these kind rows. */
+async function declaredValueTypes(
+  profileIds: readonly string[],
+  workspaceId: string | null | undefined
+): Promise<Map<string, Set<string>>> {
+  const resolver = new ProfileResolutionService(await getDb());
+  const declared = new Map<string, Set<string>>();
+  for (const profileId of profileIds) {
+    for (const prop of await resolver.getEffectiveProperties(
+      profileId,
+      workspaceId
+    )) {
+      const types = declared.get(prop.slug) ?? new Set<string>();
+      types.add(prop.valueType);
+      declared.set(prop.slug, types);
+    }
+  }
+  return declared;
+}
+
+/**
+ * `entities.aggregate`'s fields, checked as a filter's are: `field` is a
+ * NUMBER the kind declares, `dateField` (when given) a DATE it declares, and
+ * neither is a secret (an aggregate is an oracle over the value too). Throws
+ * BAD_REQUEST naming the fix; a role's properties live on its facet.
+ */
+export async function assertAggregateFields(args: {
+  profileSlug: string;
+  kindProfileIds: readonly string[];
+  workspaceId: string | null | undefined;
+  field: string;
+  dateField?: string;
+}): Promise<void> {
+  const { profileSlug, kindProfileIds, workspaceId, field, dateField } = args;
+  if (kindProfileIds.length === 0) {
+    throw badRequest(
+      `profileSlug "${profileSlug}" names a role, not a kind: a role's properties live on its facet, so they cannot be summed here`
+    );
+  }
+  const declared = await declaredValueTypes(kindProfileIds, workspaceId);
+  for (const [slug, wanted] of [
+    [field, "number"],
+    ...(dateField ? [[dateField, "date"] as const] : []),
+  ] as const) {
+    const types = declared.get(slug);
+    if (!types) {
+      throw badRequest(`Unknown property "${slug}" on kind "${profileSlug}"`);
+    }
+    if (types.has("secret")) {
+      throw badRequest(`Property "${slug}" is a secret and cannot be read`);
+    }
+    if ([...types].some((t) => t !== wanted)) {
+      throw badRequest(
+        `Property "${slug}" of kind "${profileSlug}" is a ${[...types].join(" or ")}, not a ${wanted}`
+      );
+    }
+  }
 }
 
 /**
@@ -107,18 +164,7 @@ export async function entityListFiltersWhere(args: {
 
     // Every value type each slug is declared with, across the kind's rows (a
     // slug declared secret on ANY of them is refused).
-    const resolver = new ProfileResolutionService(database);
-    const declared = new Map<string, Set<string>>();
-    for (const profileId of scopeProfileIds) {
-      for (const prop of await resolver.getEffectiveProperties(
-        profileId,
-        workspaceId
-      )) {
-        const types = declared.get(prop.slug) ?? new Set<string>();
-        types.add(prop.valueType);
-        declared.set(prop.slug, types);
-      }
-    }
+    const declared = await declaredValueTypes(scopeProfileIds, workspaceId);
     for (const slug of slugs) {
       const types = declared.get(slug);
       if (!types) {
@@ -137,7 +183,9 @@ export async function entityListFiltersWhere(args: {
       [...filters],
       scopeProfileIds,
       undefined,
-      workspaceId ?? null,
+      // The lens the checks above read: `undefined` (a goal's project across
+      // spaces) sees every space's fields, as they do.
+      workspaceId,
       statusSubject
     );
   } catch (error) {
@@ -147,4 +195,50 @@ export async function entityListFiltersWhere(args: {
       cause: error,
     });
   }
+}
+
+/** The KIND rows of a slug (none when it names only a role). */
+async function kindRowsOf(profileSlug: string): Promise<string[]> {
+  const rows = await assertKnownProfileSlug(await getDb(), profileSlug);
+  return rows.filter((r) => r.profileKind !== "role").map((r) => r.id);
+}
+
+/**
+ * `filters` on the records of ONE kind, outside a list read (a goal's check
+ * asking which records of its job are missing): the same door, the kind's
+ * rows resolved here, every space's declarations read (as the list does for
+ * a goal). `null` when there is no filter.
+ */
+export async function kindFiltersWhere(
+  filters: readonly ViewFilter[] | undefined,
+  profileSlug: string
+): Promise<SQL | null> {
+  if (!filters || filters.length === 0) return null;
+  return entityListFiltersWhere({
+    filters,
+    profileSlug,
+    kindProfileIds: await kindRowsOf(profileSlug),
+    workspaceId: undefined,
+  });
+}
+
+/**
+ * The labels a kind declares for these property slugs (`uiHints.label`), for
+ * the words of a grade. A slug with no label is left out: the caller puts it
+ * in words. Every space's declarations, as a goal's count reads them.
+ */
+export async function declaredLabels(
+  profileSlug: string,
+  slugs: readonly string[]
+): Promise<Record<string, string>> {
+  const resolver = new ProfileResolutionService(await getDb());
+  const out: Record<string, string> = {};
+  for (const profileId of await kindRowsOf(profileSlug)) {
+    for (const prop of await resolver.getEffectiveProperties(profileId)) {
+      const label = (prop.uiHints as { label?: unknown } | null)?.label;
+      if (slugs.includes(prop.slug) && typeof label === "string" && label)
+        out[prop.slug] ??= label;
+    }
+  }
+  return out;
 }
