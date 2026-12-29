@@ -1,7 +1,7 @@
 /**
  * The time panel, rendered (react-dom/server; pod-admin's vitest runs in
- * node) in every state the approved preview draws: the feed with its filters
- * and counts, loading, empty (the pod's words, with the way to fill it),
+ * node) in every state: the versions leading, the feed with its filter,
+ * loading, empty (one line),
  * failed (Try again), one source failed beside rows that answered, offline,
  * the cap with "Show all", and French ("vous"). A waiting change is a door
  * to its request page, never a second set of Approve and Refuse.
@@ -99,14 +99,12 @@ const full: TimeSources = {
   ]),
 };
 
-/** The Versions section's place, drawn as a marker (its own test draws it). */
-const VERSIONS = (capped: boolean) => (
-  <div data-versions-slot={capped ? "capped" : "full"} />
-);
+/** The version line's place, drawn as a marker (its own test draws it). */
+const VERSIONS = <div data-versions-slot="" />;
 
 const draw = (
   model: TimeModel,
-  over: { filter?: TimeFilter; online?: boolean; versions?: boolean } = {}
+  over: { filter?: TimeFilter; online?: boolean } = {}
 ) =>
   renderToStaticMarkup(
     <TimePanelView
@@ -115,7 +113,7 @@ const draw = (
       onFilter={() => undefined}
       online={over.online ?? true}
       now={NOW}
-      versions={over.versions === false ? undefined : VERSIONS}
+      versions={VERSIONS}
     />
   );
 
@@ -138,9 +136,54 @@ describe("the time panel, in every state", () => {
     expect(html).not.toMatch(/>Refuse</);
   });
 
-  it("the filter is ONE chip (page grammar 9), not a row of pressed buttons", () => {
-    const html = draw(timeModel(full, "u-1"));
-    expect(html).toContain("data-time-filter-chip");
+  it("the versions lead, in every state", () => {
+    const failed = { status: "failed", retry: () => undefined } as const;
+    const loading = { status: "loading" } as const;
+    for (const sources of [
+      full,
+      base,
+      { waiting: loading, acts: loading, comments: loading },
+      { waiting: failed, acts: failed, comments: failed },
+    ]) {
+      const html = draw(timeModel(sources, "u-1"));
+      expect(html.match(/data-versions-slot/g)).toHaveLength(1);
+      expect(html).toMatch(
+        /data-time-panel="\w+"[^>]*><div data-versions-slot/
+      );
+    }
+  });
+
+  it("nothing waits: nothing is said about it", () => {
+    const html = draw(timeModel({ ...full, waiting: ok([]) }, "u-1"));
+    expect(html).not.toContain(en["day.waiting"]);
+    expect(html).not.toContain('data-time-row="waiting"');
+  });
+
+  it("an act is one short row: its doors fold into one menu", () => {
+    const withSession: ActivityRow = {
+      ...act("p-1", 90),
+      session: { id: "s-1", title: "A very long session name" },
+    };
+    const html = draw(timeModel({ ...base, acts: ok([withSession]) }, "u-1"));
+    expect(html).toContain("Claude");
+    expect(html).toContain("data-time-row-more");
+    expect(html).not.toContain("A very long session name");
+    expect(html).not.toContain("Its request");
+  });
+
+  it("the filter is ONE chip, offered only when it would narrow the feed", () => {
+    expect(draw(timeModel(full, "u-1"))).toContain("data-time-filter-chip");
+    // Rules out "All 1" above a single row, and "All 0" above none.
+    for (const sources of [base, { ...base, acts: full.acts }])
+      expect(draw(timeModel(sources, "u-1"))).not.toContain(
+        "data-time-filter-chip"
+      );
+  });
+
+  it("nothing in the feed says so in one line", () => {
+    const html = draw(timeModel(base, null));
+    expect(html).toContain('data-time-part="empty"');
+    expect(html).toContain(en["empty.feed"]);
   });
 
   it("the chip names the filter chosen", () => {
@@ -153,35 +196,6 @@ describe("the time panel, in every state", () => {
     expect(html).toContain("Is 11 final?");
     expect(html).not.toContain(en["waiting.review"]);
     expect(html).not.toContain("data-history-act");
-  });
-
-  it("under All, the Versions section follows what waits on you, before the past", () => {
-    const html = draw(timeModel(full, "u-1"));
-    const waiting = html.indexOf(en["waiting.review"]);
-    const versions = html.indexOf('data-versions-slot="capped"');
-    const past = html.indexOf("Is 11 final?");
-    expect(waiting).toBeGreaterThan(-1);
-    expect(versions).toBeGreaterThan(waiting);
-    expect(past).toBeGreaterThan(versions);
-  });
-
-  it("the Versions filter is the Versions section alone, whole", () => {
-    const html = draw(timeModel(full, "u-1"), { filter: "versions" });
-    expect(html).toContain('data-versions-slot="full"');
-    expect(html).not.toContain("Is 11 final?");
-    expect(html).not.toContain(en["waiting.review"]);
-  });
-
-  it("an empty feed beside the Versions section says so in one line", () => {
-    const html = draw(timeModel(base, null));
-    expect(html).toContain('data-versions-slot="capped"');
-    expect(html).toContain('data-time-part="empty-feed"');
-    expect(html).not.toContain('data-time-part="empty"');
-  });
-
-  it("says nothing is waiting once every source answered", () => {
-    const html = draw(timeModel({ ...full, waiting: ok([]) }, "u-1"));
-    expect(html).toContain(en["head.clear"]);
   });
 
   it("loading keeps the panel's shape and says what it waits for", () => {
@@ -205,19 +219,6 @@ describe("the time panel, in every state", () => {
     );
     expect(html).toContain('data-time-panel="ok"');
     expect(html).toContain("data-history-act");
-  });
-
-  it("empty explains why and how to fill it", () => {
-    const html = draw(timeModel(base, null), { versions: false });
-    expect(html).toContain('data-time-part="empty"');
-    expect(html).toContain(en["empty.title"]);
-    expect(html).toContain(en["empty.body"]);
-  });
-
-  it("nothing in the feed: All carries no '0' above the versions (dogfood)", () => {
-    const html = draw(timeModel(base, null));
-    expect(html).toContain("data-time-filter-chip");
-    expect(html).not.toMatch(/All \(0\)|>0<\/span>/);
   });
 
   it("an empty filter says so in its own words, beside the others' counts", () => {
@@ -277,9 +278,9 @@ describe("the time panel, in every state", () => {
   it("speaks French with vous", () => {
     locale.current = "fr";
     setAmbientCatalogLocale("fr");
-    const html = draw(timeModel({ ...full, waiting: ok([]) }, "u-1"));
-    expect(html).toContain(fr["head.clear"]);
-    expect(fr["head.clear"]).toContain("votre");
-    expect(html).not.toContain(en["head.clear"]);
+    const html = draw(timeModel(full, "u-1"));
+    expect(html).toContain(fr["day.waiting"]);
+    expect(fr["day.waiting"]).toContain("vous");
+    expect(html).not.toContain(en["day.waiting"]);
   });
 });

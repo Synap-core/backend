@@ -11715,6 +11715,84 @@
         }
       }
     },
+    "/users/me/seen": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "When the person last looked",
+        "description": "The person's ONE \"last seen\" marker (`seenAt`, null = never stamped), the same stamp pod admin's Home reads, so \"what moved since you left\" follows the person across devices. A scoped key (an app signed in as you) needs `preference.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The marker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No hub-protocol.read, or no preference.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["Users"],
+        "summary": "Mark that the person has looked",
+        "description": "Sets the person's ONE \"last seen\" marker to `at` (default now), the stamp pod admin's Home shares. A time more than a few minutes in the future is refused (400), and the marker never moves backwards: the later of the stored and the given time is kept, and returned. A PERSON's act only: an agent key is refused `PERSON_ONLY` (an agent marking you as having looked would hide what moved from you). A scoped key (an app signed in as you) needs `preference.update`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The marker now stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or `at` in the future",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "PERSON_ONLY (agent key) or GRANT_DENIED (no preference.update)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/operations/{id}": {
       "get": {
         "tags": ["Operations"],
@@ -42410,6 +42488,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42447,6 +42526,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42484,6 +42564,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42521,6 +42602,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42558,6 +42640,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42595,6 +42678,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42632,6 +42716,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42669,6 +42754,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42706,6 +42792,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42772,6 +42859,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42809,6 +42897,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42846,6 +42935,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42883,6 +42973,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42920,6 +43011,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42957,6 +43049,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42994,6 +43087,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
