@@ -27,6 +27,11 @@ export const en = {
   "runsAs.none": "the account its runner uses (not named)",
   limit: "Time limit",
   "limit.value": "{seconds, plural, one {# second} other {# seconds}}",
+  logins: "Logins and files",
+  "logins.yes":
+    "This script can use your logins on this computer (GitHub, SSH, cloud tools) and read your files.",
+  "logins.no":
+    "This script runs in an empty private folder, without your logins.",
   program: "Runs with {interpreter}",
   keyName: "The key is given to the script as the variable {name}.",
   scriptTitle: "The script",
@@ -135,6 +140,10 @@ export const fr: Catalog<typeof en> = {
   "runsAs.none": "celui qu’utilise son exécuteur (non nommé)",
   limit: "Durée maximale",
   "limit.value": "{seconds, plural, one {# seconde} other {# secondes}}",
+  logins: "Connexions et fichiers",
+  "logins.yes":
+    "Ce script peut utiliser tes connexions sur cet ordinateur (GitHub, SSH, outils cloud) et lire tes fichiers.",
+  "logins.no": "Ce script tourne dans un dossier vide, sans tes connexions.",
   program: "Exécuté avec {interpreter}",
   keyName: "La clé est donnée au script dans la variable {name}.",
   scriptTitle: "Le script",

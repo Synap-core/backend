@@ -200,6 +200,12 @@ export const ScriptOnceRequestBodySchema = z
       .min(1)
       .max(SCRIPT_ONCE_MAX_TIMEOUT_SECONDS)
       .default(SCRIPT_ONCE_DEFAULT_TIMEOUT_SECONDS),
+    /**
+     * Does the script run with the person's own HOME (their `gh`, `ssh`,
+     * cloud-tool logins and their files in it)? Default false: a private,
+     * empty HOME. Part of the approval binding, and the card says which.
+     */
+    useMyLogins: z.boolean().default(false),
     /** What the key is for, in the person's words. */
     purpose: OneLine(300).refine((v) => v.length > 0, { message: "Say what the key is for." }),
     /** Where the person finds the key. */
@@ -231,6 +237,8 @@ export interface ScriptOnceJobSpec {
   scriptSha256: string;
   envName: string;
   timeoutSeconds: number;
+  /** true: the person's real HOME; false: a private empty one. In the binding. */
+  useMyLogins: boolean;
   purpose: string;
   whereToFind: string | null;
   touches: string[];
@@ -252,14 +260,16 @@ export function scriptOnceBindingInput(p: {
   machineUserId: string;
   envName: string;
   timeoutSeconds: number;
+  useMyLogins: boolean;
 }): string {
   return JSON.stringify([
-    "script_once/v2",
+    "script_once/v3",
     p.scriptSha256,
     p.interpreter,
     p.machineUserId,
     p.envName,
     p.timeoutSeconds,
+    p.useMyLogins === true,
   ]);
 }
 
@@ -320,6 +330,8 @@ export interface ScriptOnceStatusAnswer {
   exitCode: number | null;
   durationMs: number | null;
   reason: string | null;
+  /** What the agent chose and the person saw on the card. */
+  useMyLogins: boolean;
 }
 
 // ── Masking ────────────────────────────────────────────────────────────────

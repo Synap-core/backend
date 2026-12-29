@@ -232,6 +232,7 @@ export async function fileScriptOnce(args: {
     scriptSha256: sha256Hex(body.script),
     envName: body.envName,
     timeoutSeconds: body.timeoutSeconds ?? SCRIPT_ONCE_DEFAULT_TIMEOUT_SECONDS,
+    useMyLogins: body.useMyLogins === true,
     purpose: body.purpose,
     whereToFind: body.whereToFind ?? null,
     touches: body.touches ?? [],
@@ -267,6 +268,7 @@ export async function fileScriptOnce(args: {
       scriptSha256: spec.scriptSha256,
       interpreter: spec.interpreter,
       envName: spec.envName,
+      useMyLogins: spec.useMyLogins,
     },
   });
   const reviewUrl = scriptOnceReviewUrl(id);
@@ -305,6 +307,8 @@ export interface ScriptOnceCard {
   scriptSha256: string;
   envName: string;
   timeoutSeconds: number;
+  /** true: runs with the person's real HOME (logins, files); false: a private empty one. */
+  useMyLogins: boolean;
   touches: string[];
   /**
    * The computer: its id and the OS user its runner runs as, so two computers
@@ -354,6 +358,7 @@ export async function listScriptOnceAwaiting(
       scriptSha256: sha256Hex(spec.script),
       envName: spec.envName,
       timeoutSeconds: spec.timeoutSeconds,
+      useMyLogins: spec.useMyLogins === true,
       touches: spec.touches,
       computer: {
         id: row.machineUserId,
@@ -525,6 +530,7 @@ export async function approveScriptOnce(args: {
       kind: "script_once_approved",
       hostJobId: job.id,
       scriptSha256: spec.scriptSha256,
+      useMyLogins: spec.useMyLogins === true,
       binding,
     },
   });
@@ -741,6 +747,8 @@ export async function scriptOnceStatus(args: {
       state === "failed" || state === "expired" || state === "refused"
         ? (row.error ?? null)
         : null,
+    useMyLogins:
+      (row.spec as unknown as ScriptOnceJobSpec).useMyLogins === true,
   };
 }
 

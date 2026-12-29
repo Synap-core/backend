@@ -152,6 +152,7 @@ const request = (over: Record<string, unknown> = {}) => ({
   script: SCRIPT,
   envName: "CF_API_TOKEN",
   timeoutSeconds: 60,
+  useMyLogins: false,
   purpose: "Open a Cloudflare tunnel on the server",
   whereToFind: "Cloudflare dashboard, API tokens",
   touches: ["/etc/cloudflared/config.yml"],
@@ -342,6 +343,34 @@ describe("approval: bound to what the person was shown", () => {
         personId: PERSON,
         jobId: id,
         binding: "0".repeat(64),
+        value: KEY,
+      })
+    ).rejects.toMatchObject({ cause: { reasonCode: "changed_since_shown" } });
+    expect((await jobRow(id)).approved_at).toBeNull();
+    expect(await secretRows()).toHaveLength(0);
+    await refuseScriptOnce({ personId: PERSON, jobId: id });
+  });
+
+  it("useMyLogins is false unless asked, shown on the card, and changing it after the card was shown makes the approval fail", async () => {
+    const cardOf = async (id: string) =>
+      (await listScriptOnceAwaiting(PERSON)).find((c) => c.id === id)!;
+    const plain = await file({ useMyLogins: undefined });
+    expect((await cardOf(plain)).useMyLogins).toBe(false);
+    await refuseScriptOnce({ personId: PERSON, jobId: plain });
+
+    const id = await file({ useMyLogins: true });
+    const shown = await cardOf(id);
+    expect(shown.useMyLogins).toBe(true);
+    // The request changes after the card was shown: its binding no longer holds.
+    await q(
+      `UPDATE host_jobs SET spec = jsonb_set(spec, '{useMyLogins}', 'false') WHERE id = $1`,
+      [id]
+    );
+    await expect(
+      approveScriptOnce({
+        personId: PERSON,
+        jobId: id,
+        binding: shown.binding,
         value: KEY,
       })
     ).rejects.toMatchObject({ cause: { reasonCode: "changed_since_shown" } });
@@ -609,10 +638,11 @@ describe("the approval is bound to the script", () => {
     expect((await jobRow(id)).secret_id).toBeNull();
   });
 
-  it("a variable, limit or interpreter changed in place voids it as well", async () => {
+  it("a variable, limit, interpreter or HOME choice changed in place voids it as well", async () => {
     for (const patch of [
       `jsonb_set(spec, '{envName}', '"OTHER_NAME"')`,
       `jsonb_set(spec, '{timeoutSeconds}', '900')`,
+      `jsonb_set(spec, '{useMyLogins}', 'true')`,
       `jsonb_set(spec, '{interpreter}', '"bash"')`,
     ]) {
       const id = await file();
@@ -654,12 +684,13 @@ describe("the approval is bound to the script", () => {
     expect(await secretRows(secretId)).toHaveLength(0);
   });
 
-  it("the binding covers exactly script, interpreter, computer, variable and limit", () => {
+  it("the binding covers exactly script, interpreter, computer, variable, limit and HOME choice", () => {
     const base = {
       scriptSha256: sha256Hex("a"),
       interpreter: "sh",
       envName: "X",
       timeoutSeconds: 10,
+      useMyLogins: false,
     } as const;
     const b = scriptOnceBinding(base, "m1");
     expect(scriptOnceBinding(base, "m1")).toBe(b);
@@ -669,6 +700,7 @@ describe("the approval is bound to the script", () => {
       scriptOnceBinding(base, "m2"),
       scriptOnceBinding({ ...base, envName: "Y" }, "m1"),
       scriptOnceBinding({ ...base, timeoutSeconds: 11 }, "m1"),
+      scriptOnceBinding({ ...base, useMyLogins: true }, "m1"),
     ])
       expect(other).not.toBe(b);
   });

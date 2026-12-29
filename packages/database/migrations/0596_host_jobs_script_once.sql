@@ -11,7 +11,9 @@
 --   approved_by          who approved (the job's person)
 --   approved_binding     sha256 of what the approval covered (script,
 --                        interpreter, computer, variable, time limit,
---                        output flag); re-checked at lease and at the key
+--                        use-my-logins choice, which lives in
+--                        spec.useMyLogins: no column); re-checked at lease
+--                        and at the key
 --   secret_id            the DEDICATED vault secret made at approval (an id,
 --                        never the key); erased when the job ends
 --   secret_collected_at  when the computer collected the key: the one-time

@@ -505,6 +505,13 @@ export function ScriptOnceReview({
           <dd className="font-medium">
             {t("limit.value", { seconds: card.timeoutSeconds })}
           </dd>
+          <dt className="text-foreground/65">{t("logins")}</dt>
+          <dd
+            data-script-once-logins={card.useMyLogins ? "yes" : "no"}
+            className={`min-w-0 break-words ${card.useMyLogins ? "font-semibold" : "font-medium"}`}
+          >
+            {card.useMyLogins ? t("logins.yes") : t("logins.no")}
+          </dd>
           <dt className="text-foreground/65">
             {/* Which program runs it. */}
             {t("program", { interpreter: card.interpreter })}

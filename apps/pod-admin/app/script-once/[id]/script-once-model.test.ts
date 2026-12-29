@@ -30,6 +30,7 @@ const card = (
   scriptSha256: "a".repeat(64),
   envName: "CF_API_TOKEN",
   timeoutSeconds: 60,
+  useMyLogins: false,
   touches: [],
   computer: { id: "m1", name: "Devbox", seat: null },
   binding: "b".repeat(64),
@@ -51,6 +52,7 @@ const st = (
     exitCode: null,
     durationMs: null,
     reason: null,
+    useMyLogins: false,
     ...over,
   },
 });

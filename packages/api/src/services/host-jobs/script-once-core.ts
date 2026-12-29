@@ -44,10 +44,17 @@ export function scriptOnceBinding(
     | "interpreter"
     | "envName"
     | "timeoutSeconds"
+    | "useMyLogins"
   >,
   machineUserId: string
 ): string {
-  return sha256Hex(scriptOnceBindingInput({ ...spec, machineUserId }));
+  return sha256Hex(
+    scriptOnceBindingInput({
+      ...spec,
+      useMyLogins: spec.useMyLogins === true,
+      machineUserId,
+    })
+  );
 }
 
 /**

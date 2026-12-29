@@ -26,6 +26,7 @@ describe("the request an agent may file", () => {
     const r = ScriptOnceRequestBodySchema.parse(base);
     expect(r).toMatchObject({
       timeoutSeconds: 120,
+      useMyLogins: false,
       touches: [],
     });
   });
@@ -148,6 +149,34 @@ describe("the request an agent may file", () => {
   });
 });
 
+describe("the agent's choice of HOME", () => {
+  it("is a boolean the agent may set; anything else is refused", () => {
+    expect(
+      ScriptOnceRequestBodySchema.parse({ ...base, useMyLogins: true }).useMyLogins
+    ).toBe(true);
+    for (const bad of ["true", 1, null])
+      expect(
+        ScriptOnceRequestBodySchema.safeParse({ ...base, useMyLogins: bad }).success
+      ).toBe(false);
+  });
+  it("the binding is versioned v3 and reads the flag as strictly true", () => {
+    const p = {
+      scriptSha256: "a".repeat(64),
+      interpreter: "sh",
+      machineUserId: "m1",
+      envName: "X",
+      timeoutSeconds: 10,
+      useMyLogins: true,
+    };
+    expect(JSON.parse(scriptOnceBindingInput(p))).toEqual([
+      "script_once/v3", "a".repeat(64), "sh", "m1", "X", 10, true,
+    ]);
+    expect(scriptOnceBindingInput({ ...p, useMyLogins: undefined as unknown as boolean })).toBe(
+      scriptOnceBindingInput({ ...p, useMyLogins: false })
+    );
+  });
+});
+
 describe("what the approval is bound to", () => {
   const p = {
     scriptSha256: "a".repeat(64),
@@ -155,6 +184,7 @@ describe("what the approval is bound to", () => {
     machineUserId: "m1",
     envName: "X",
     timeoutSeconds: 10,
+    useMyLogins: false,
   };
   it("changes with every part it names", () => {
     const b = scriptOnceBindingInput(p);
@@ -164,6 +194,7 @@ describe("what the approval is bound to", () => {
       { ...p, machineUserId: "m2" },
       { ...p, envName: "Y" },
       { ...p, timeoutSeconds: 11 },
+      { ...p, useMyLogins: true },
     ])
       expect(scriptOnceBindingInput(other)).not.toBe(b);
   });

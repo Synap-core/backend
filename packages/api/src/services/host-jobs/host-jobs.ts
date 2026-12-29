@@ -903,7 +903,7 @@ export async function leaseHostJob(
   }
   // A script run once has no installation: its spec is what the person was
   // shown. The approval is checked AGAIN here, from the stored row: a job
-  // whose script, computer, variable, limit or output flag no longer match
+  // whose script, computer, variable, limit or HOME choice no longer match
   // what was approved never reaches a computer (and its key is erased).
   if (job.kind === "script_once") {
     if (!approvalStillHolds(job)) {

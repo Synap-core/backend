@@ -12,7 +12,8 @@ agent cannot get the key". See [The limit, in plain words](#the-limit-in-plain-w
 
 1. **File.** `POST /api/hub/script-once` (an agent key): script, interpreter
    (`sh`, `bash`, `zsh`, `node`, `python3`), the computer's exact id, the
-   variable's name, a time limit, a purpose. The body has no place for a key
+   variable's name, a time limit, `useMyLogins` (a boolean, default false: see
+   [Your logins](#your-logins-usemylogins)), a purpose. The body has no place for a key
    and refuses any extra field (so no `returnOutput` either: v1 returns no
    output). The script is printable ASCII, newline and tab, and nothing else
    (v1): any other character (a no-break or wide space, a zero-width, bidi or
@@ -66,7 +67,8 @@ agent cannot get the key". See [The limit, in plain words](#the-limit-in-plain-w
 ## What the approval binds
 
 `sha256` of the script, the interpreter, the exact computer, the variable's
-name and the time limit (`scriptOnceBindingInput`, `script_once/v2`). It is
+name, the time limit and `useMyLogins` (`scriptOnceBindingInput`,
+`script_once/v3`; the runner mirrors it). It is
 recomputed from the stored row at approval, at the lease and at the key's
 collection; the runner checks the script's fingerprint and the binding again
 before it asks for the key. Any change voids the approval and erases the key.
@@ -125,13 +127,33 @@ Homebrew leaves them writable by the person's own account, so a program there
 can be replaced by anything that runs as them (they are used only when no
 system folder has the interpreter, as is often so for `node`). `zsh -f` and
 `python3 -I`; a private, empty working folder that is also the script's `TMPDIR`
-and its `HOME` (the person's real home, with its keys and shell history, is not
-handed over, so a script that needs a file from it will not find it), removed
+and, unless `useMyLogins` is true, its `HOME` (see
+[Your logins](#your-logins-usemylogins)), removed
 afterwards (a folder that cannot be removed never loses the result); a short
 allow-list environment plus the one variable; stop and lease re-checked right before the spawn; after the
 process exits a short grace period, then its process group is ended, so a
 detached child cannot hang the runner. This reduces what a script can reach. It
 is not a sandbox.
+
+## Your logins (`useMyLogins`)
+
+The agent chooses `useMyLogins` when it files (default false) and the person
+sees it on the card, next to the computer and the time limit, before the script.
+It is part of the approval binding, so a change after the card was shown voids
+the approval.
+
+- **false**: `HOME` is the private, empty working folder. `gh`, `vercel`, `ssh`
+  and similar tools find no login there. The card says: "This script runs in an
+  empty private folder, without your logins." This is **not isolation**: the
+  script still runs under the person's own account, so it can read their files
+  by an absolute path, and the card does not claim otherwise.
+- **true**: `HOME` is the person's real home, so the script can use their
+  logins (GitHub, SSH, cloud tools) and read their files. The card says: "This
+  script can use your logins on this computer (GitHub, SSH, cloud tools) and
+  read your files." Everything else is unchanged: the private working folder
+  and `TMPDIR`, the fixed `PATH`, `zsh -f`, `python3 -I`, the one variable, the
+  removed folder. The script's own `HOME` is not removed: only the working
+  folder is.
 
 ## The limit, in plain words
 

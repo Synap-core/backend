@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SCRIPT_ONCE_HONEST_LIMIT } from "@synap-core/types/host-jobs";
+import { fr } from "./copy";
 
 const ID = "6f1c2a3b-0000-4000-8000-000000000001";
 const KEY = "cf-KEY_9Zq81xLmNo-never-shown-again";
@@ -133,6 +134,7 @@ const card = (over: Record<string, unknown> = {}) => ({
   scriptSha256: "a".repeat(64),
   envName: "CF_API_TOKEN",
   timeoutSeconds: 90,
+  useMyLogins: false,
   touches: ["/etc/cloudflared/config.yml", "network"],
   computer: { id: "m1", name: "Devbox", seat: "antoine" },
   binding: "b".repeat(64),
@@ -309,6 +311,47 @@ describe("the card", () => {
       expect(a.className).toContain(c);
       expect(r.className).toContain(c);
     }
+  });
+});
+
+describe("the person's logins", () => {
+  const logins = () =>
+    document.querySelector<HTMLElement>("[data-script-once-logins]")!;
+  it("false: says it runs in an empty private folder, without the logins, before the script", async () => {
+    pod("awaiting_approval", card({ useMyLogins: false }));
+    await mount();
+    expect(logins().getAttribute("data-script-once-logins")).toBe("no");
+    expect(logins().textContent).toBe(
+      "This script runs in an empty private folder, without your logins."
+    );
+    expect(text()).not.toContain("can use your logins");
+    expect(
+      logins().compareDocumentPosition(
+        document.querySelector("[data-script-once-script]")!
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+  it("true: says it can use the logins on this computer and read the files, before the script", async () => {
+    pod("awaiting_approval", card({ useMyLogins: true }));
+    await mount();
+    expect(logins().getAttribute("data-script-once-logins")).toBe("yes");
+    expect(logins().textContent).toBe(
+      "This script can use your logins on this computer (GitHub, SSH, cloud tools) and read your files."
+    );
+    expect(text()).not.toContain("without your logins");
+    expect(
+      logins().compareDocumentPosition(
+        document.querySelector("[data-script-once-script]")!
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+  it("the French catalog has both sentences, word for word", () => {
+    expect(fr["logins.yes"]).toBe(
+      "Ce script peut utiliser tes connexions sur cet ordinateur (GitHub, SSH, outils cloud) et lire tes fichiers."
+    );
+    expect(fr["logins.no"]).toBe(
+      "Ce script tourne dans un dossier vide, sans tes connexions."
+    );
   });
 });
 

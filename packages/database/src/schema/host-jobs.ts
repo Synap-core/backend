@@ -192,7 +192,7 @@ export const hostJobs = pgTable(
     /**
      * `script_once` (0596): the person's approval. Null = never leasable.
      * `approvedBinding` is the sha256 of what it covered (script, interpreter,
-     * computer, variable, time limit, output flag), re-checked at the lease
+     * computer, variable, time limit, useMyLogins), re-checked at the lease
      * and at the key's collection; any change voids the approval.
      */
     approvedAt: timestamp("approved_at", { mode: "date", withTimezone: true }),

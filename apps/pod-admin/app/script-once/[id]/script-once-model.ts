@@ -20,6 +20,8 @@ export interface ScriptOnceCardFacts {
   scriptSha256: string;
   envName: string;
   timeoutSeconds: number;
+  /** true: the script runs with the person's real HOME; false: a private empty one. */
+  useMyLogins: boolean;
   touches: string[];
   computer: { id: string; name: string | null; seat: string | null };
   /** Sent back, as the card gave it, with an approval. */
@@ -45,6 +47,7 @@ export interface ScriptOnceStatusFacts {
   exitCode: number | null;
   durationMs: number | null;
   reason: string | null;
+  useMyLogins: boolean;
 }
 
 /** A read of the pod: in flight, failed, or answered (null = nothing there). */
