@@ -356,7 +356,7 @@ function pageOf(
         section(
           part.id,
           [row([column(part.blocks(false))])],
-          template === "update" ? 16 : 12,
+          12,
           last ? 48 : 12,
           template === "update" && !part.opening
         )

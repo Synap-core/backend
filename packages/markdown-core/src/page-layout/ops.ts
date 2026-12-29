@@ -626,8 +626,8 @@ export function addSection(
     id,
     fill: "none",
     width: like?.width ?? "narrow",
-    top: 32,
-    bottom: 32,
+    top: 48,
+    bottom: 48,
     line: false,
     rows: [],
   });
