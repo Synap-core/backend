@@ -254,6 +254,13 @@ describe("the Sub-projects section", () => {
     expect(host.querySelectorAll("button").length).toBe(0);
   });
 
+  it("a read that does not say mayEdit (the apps' sample world) is a NO: no Add", async () => {
+    h.read = { data: { children: kids(1) } };
+    await render();
+    expect(host.querySelectorAll("a[data-sub-project]").length).toBe(1);
+    expect(button("Add a sub-project")).toBeUndefined();
+  });
+
   it("with none and no right to add, the section is left out", async () => {
     h.read = { data: { children: [], mayEdit: false } };
     await render();
