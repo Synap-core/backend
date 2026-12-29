@@ -94,7 +94,7 @@ export interface HeldTeamRole {
   seatRole: string;
 }
 
-type Seat = {
+export type SeatRow = {
   kind: TeamRolePlaceKind;
   role: string;
   teamRoleId: string | null;
@@ -136,7 +136,7 @@ async function nearestSeats(
   database: Database,
   personId: string,
   place: TeamRolePlace
-): Promise<Seat[]> {
+): Promise<SeatRow[]> {
   const holders = membershipHolderIds(personId);
   const projectIds = [
     ...new Set(
@@ -256,32 +256,88 @@ export async function systemTeamRole(
       };
 }
 
+/**
+ * The role a seat holds through its live pointer, or null when it holds none
+ * (no pointer, a role for keys, or a seat no longer at the role's base: see
+ * the head). THE test, for enforcement (`roleOfSeat`) and the access reading
+ * (`rolesOfSeats`).
+ */
+function pointedRoleOfSeat(
+  seat: SeatRow,
+  pointed: RoleRow | undefined
+): HeldTeamRole | null {
+  const base = pointed?.base as MemberRole | null | undefined;
+  if (
+    !pointed ||
+    !pointed.forPeople ||
+    !base ||
+    seatRoleOfBase(base, seat.kind) !== seat.role
+  )
+    return null;
+  return { role: view(pointed, base), seat: seat.kind, seatRole: seat.role };
+}
+
 /** The role a seat holds: its live pointer, else its role's default row. */
 async function roleOfSeat(
   database: Database,
-  seat: Seat
+  seat: SeatRow
 ): Promise<HeldTeamRole> {
-  if (seat.teamRoleId) {
-    const [row]: RoleRow[] = await database
-      .select(roleColumns)
-      .from(grantRoles)
-      .where(
-        and(eq(grantRoles.id, seat.teamRoleId), eq(grantRoles.forPeople, true))
-      )
-      .limit(1);
-    const base = row?.base as MemberRole | null | undefined;
-    // Honoured only while the seat's role is the role's base (see the head).
-    if (row && base && seatRoleOfBase(base, seat.kind) === seat.role)
-      return { role: view(row, base), seat: seat.kind, seatRole: seat.role };
+  const [pointed]: RoleRow[] = seat.teamRoleId
+    ? await database
+        .select(roleColumns)
+        .from(grantRoles)
+        .where(eq(grantRoles.id, seat.teamRoleId))
+        .limit(1)
+    : [];
+  return (
+    pointedRoleOfSeat(seat, pointed) ?? {
+      role: await systemTeamRole(
+        database,
+        systemKeyOfSeatRole(seat.role, seat.kind)
+      ),
+      seat: seat.kind,
+      seatRole: seat.role,
+    }
+  );
+}
+
+/**
+ * The role each of `seats` holds, as `roleOfSeat` answers it, in the order
+ * given, from ONE read of the roles they point at (and one per default row
+ * used). For a reading that lists many people.
+ */
+export async function rolesOfSeats(
+  database: Database,
+  seats: readonly SeatRow[]
+): Promise<HeldTeamRole[]> {
+  const ids = [
+    ...new Set(seats.flatMap((s) => (s.teamRoleId ? [s.teamRoleId] : []))),
+  ];
+  const rows: RoleRow[] = ids.length
+    ? await database
+        .select(roleColumns)
+        .from(grantRoles)
+        .where(inArray(grantRoles.id, ids))
+    : [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const systems = new Map<TeamRoleSystemKey, TeamRoleView>();
+  const held: HeldTeamRole[] = [];
+  for (const seat of seats) {
+    const pointed = seat.teamRoleId ? byId.get(seat.teamRoleId) : undefined;
+    const viaPointer = pointedRoleOfSeat(seat, pointed);
+    if (viaPointer) {
+      held.push(viaPointer);
+      continue;
+    }
+    const key = systemKeyOfSeatRole(seat.role, seat.kind);
+    let role = systems.get(key);
+    if (!role) {
+      role = await systemTeamRole(database, key);
+      systems.set(key, role);
+    }
+    held.push({ role, seat: seat.kind, seatRole: seat.role });
   }
-  return {
-    role: await systemTeamRole(
-      database,
-      systemKeyOfSeatRole(seat.role, seat.kind)
-    ),
-    seat: seat.kind,
-    seatRole: seat.role,
-  };
+  return held;
 }
 
 /**
