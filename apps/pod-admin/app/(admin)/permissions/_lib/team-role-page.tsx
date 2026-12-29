@@ -54,6 +54,8 @@ import {
   ANSWERED_ROLE_ACTS,
   ROLE_ANSWERS,
   answerWithin,
+  isTeamRoleSystemKey,
+  systemRolePermissions,
   isNoAskRoleAct,
   maxRoleAnswer,
   roleAnswer,
@@ -344,6 +346,11 @@ export function TeamRolePage({
           <KindsGrid
             kinds={kinds}
             permissions={permissions}
+            baseline={
+              systemKey !== null && isTeamRoleSystemKey(systemKey)
+                ? systemRolePermissions(systemKey)
+                : undefined
+            }
             editable={mayEditKinds}
             isSaving={update.isPending}
             onChange={(slug, action, on) =>
@@ -500,12 +507,15 @@ function RoleHolders({
 function KindsGrid({
   kinds,
   permissions,
+  baseline,
   editable,
   isSaving,
   onChange,
 }: {
   kinds: readonly { slug: string; name: string }[];
   permissions: readonly string[];
+  /** A default row's own permissions: its kinds at rest are the ones that differ. */
+  baseline?: readonly string[];
   editable: boolean;
   isSaving: boolean;
   onChange: (slug: string, action: KindAction, on: boolean) => void;
@@ -520,10 +530,15 @@ function KindsGrid({
     delete: resolveActionLabel("delete", "imperative", locale),
   };
   // At rest only the kinds the role touches (a line `entity.<kind>.…`, or a
-  // wider line with a cell on): by name. The rest are one rung away.
+  // wider line with a cell on): by name. A default row shows only the kinds
+  // whose cells differ from what the row ships with. The rest are one rung away.
   const { ordered, touchedKinds } = useMemo(() => {
     const touched = (slug: string) =>
-      KIND_ACTIONS.some((a) => kindCell(permissions, slug, a) !== "off");
+      KIND_ACTIONS.some((a) =>
+        baseline
+          ? kindCell(permissions, slug, a) !== kindCell(baseline, slug, a)
+          : kindCell(permissions, slug, a) !== "off"
+      );
     const sorted = [...kinds].sort(
       (a, b) =>
         Number(touched(b.slug)) - Number(touched(a.slug)) ||
@@ -533,10 +548,24 @@ function KindsGrid({
       ordered: sorted,
       touchedKinds: sorted.filter((k) => touched(k.slug)),
     };
-  }, [kinds, permissions]);
+  }, [kinds, permissions, baseline]);
   const shown = all ? ordered : touchedKinds.slice(0, KINDS_SHOWN);
   const cols =
     "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
+  if (baseline && !all && touchedKinds.length === 0)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+        <p className="type-meta text-foreground/65">{tr("team.kinds.same")}</p>
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          onPress={() => setAll(true)}
+        >
+          {tr("team.kinds.changeOne")}
+        </Button>
+      </div>
+    );
   return (
     <div className="flex flex-col rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
       <div

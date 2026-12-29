@@ -115,6 +115,7 @@ import {
   ProjectSeatPicker,
 } from "../../(admin)/members/_lib/person-may-do";
 import { SpaceSeatPicker } from "../../(admin)/members/_lib/person-spaces";
+import { systemRolePermissions } from "@synap-core/types/grants";
 import { TeamRolePicker } from "./team-role-picker";
 
 (
@@ -473,6 +474,31 @@ describe("a default row's permissions", () => {
     });
     // The name is fixed: no field to rename it.
     expect(document.querySelector('input[aria-label="Role name"]')).toBeNull();
+  });
+
+  it("shows an untouched Editor row no kind rows at rest, says so, and 'All kinds' reveals them", () => {
+    answerRoles();
+    h.answers.set(
+      "grantRoles.list",
+      (h.answers.get("grantRoles.list") as Array<Record<string, unknown>>).map(
+        (r) =>
+          r.id === ID.editor
+            ? {
+                ...r,
+                grant: {
+                  permissions: systemRolePermissions("editor"),
+                },
+              }
+            : r
+      )
+    );
+    h.params = { id: ID.editor };
+    h.answers.set("profiles.list", kinds);
+    mount(<RolePage />);
+    expect(box("Task: Create")).toBeNull();
+    expect(document.body.textContent).toContain("Same answer for every kind");
+    act(() => button("Change for one kind…")!.click());
+    expect(box("Task: Create")).toBeTruthy();
   });
 
   it("keeps the Owner row read-only", () => {
