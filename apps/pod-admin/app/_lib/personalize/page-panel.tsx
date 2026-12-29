@@ -92,7 +92,7 @@ function Shell({
     if (!holdsFocus) heading.current?.focus();
   }, [title, holdsFocus]);
   return (
-    <div className="flex max-h-[calc(100dvh-5rem)] w-full flex-col">
+    <div className="flex min-h-0 w-full flex-1 flex-col sm:max-h-[calc(100dvh-5rem)]">
       <div className="flex items-center gap-1 px-4 pb-2 pt-3">
         <h2
           ref={heading}
@@ -122,7 +122,7 @@ function Shell({
         {children}
       </div>
       {foot && (
-        <div className="flex items-center justify-between gap-2 border-t border-foreground/[0.06] px-4 py-3">
+        <div className="flex items-center justify-between gap-2 border-t border-foreground/[0.06] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
           {foot}
         </div>
       )}
@@ -270,6 +270,7 @@ function Choose({
   made,
   title,
   documentId,
+  workspaceId,
   onMove,
   onClose,
 }: PagePanelProps) {
@@ -320,7 +321,12 @@ function Choose({
       }
     >
       <TypeTabs type={state.type} onMove={onMove} />
-      <TemplateGallery recipe={recipe} onMove={onMove} />
+      <TemplateGallery
+        recipe={recipe}
+        documentId={documentId}
+        workspaceId={workspaceId}
+        onMove={onMove}
+      />
       <ExistsNote state={state} made={made} />
     </Shell>
   );

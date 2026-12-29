@@ -17,14 +17,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  Button,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Spinner,
-  addToast,
-} from "@heroui/react";
+import { addToast } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { exportT } from "../object/export/copy";
@@ -41,6 +34,7 @@ import {
   recipeFromAddress,
 } from "./page-address";
 import { PagePanel } from "./page-panel";
+import { PanelHost } from "./panel-host";
 import { PageStudio } from "./page-studio";
 import {
   currentRecipe,
@@ -230,42 +224,25 @@ export function PageDoor({
   const running = share.download?.state.running ?? false;
   return (
     <>
-      <Popover
-        placement="bottom-end"
+      <PanelHost
         isOpen={open && !full.isOpen}
         onOpenChange={onOpenChange}
+        label={t("panel.title")}
+        button={running ? exportT()("share.running") : t("type.page")}
+        running={running}
+        width="w-[560px]"
       >
-        <PopoverTrigger>
-          <Button
-            size="sm"
-            color="primary"
-            radius="md"
-            className="shrink-0"
-            startContent={
-              running ? (
-                <Spinner size="sm" color="current" aria-hidden />
-              ) : undefined
-            }
-          >
-            {running ? exportT()("share.running") : t("type.page")}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          aria-label={t("panel.title")}
-          className="w-[420px] max-w-[92vw] items-stretch p-0"
-        >
-          <PagePanel
-            {...document}
-            state={state}
-            onMove={move}
-            onSave={onSave}
-            onClose={() => setOpen(false)}
-            onFull={full.open}
-            documentShare={share}
-            made={made}
-          />
-        </PopoverContent>
-      </Popover>
+        <PagePanel
+          {...document}
+          state={state}
+          onMove={move}
+          onSave={onSave}
+          onClose={() => setOpen(false)}
+          onFull={full.open}
+          documentShare={share}
+          made={made}
+        />
+      </PanelHost>
       <PageStudio
         isOpen={full.isOpen}
         onClose={full.close}

@@ -2,11 +2,12 @@
 
 /**
  * A type's settings, drawn from what the type DECLARES
- * (`made-page/recipe.ts`): a choice is a select, an on/off a checkbox. A
+ * (`made-page/recipe.ts`): a choice is a select, an on/off a switch on
+ * the select's own line. A
  * setting added there shows here with no code; its words are the catalog's.
  */
 
-import { Checkbox, Select, SelectItem } from "@heroui/react";
+import { Select, SelectItem, Switch } from "@heroui/react";
 import {
   settingsOf,
   type PageRecipe,
@@ -46,19 +47,23 @@ export function Fields({
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   return (
-    <div className="grid grid-cols-2 items-center gap-x-3 gap-y-2">
+    <div className="grid grid-cols-2 items-end gap-x-4 gap-y-3">
       {fields.map((field) => {
         const value = values[field.key];
         const set = (next: string | boolean) => onSet(field.key, next);
         return field.type === "boolean" ? (
-          <Checkbox
+          <Switch
             key={field.key}
             size="sm"
             isSelected={value === true}
             onValueChange={set}
+            classNames={{
+              base: "h-8 w-full max-w-none flex-row-reverse justify-between",
+              label: "ms-0",
+            }}
           >
             {t(settingKey(field))}
-          </Checkbox>
+          </Switch>
         ) : (
           <Select
             key={field.key}

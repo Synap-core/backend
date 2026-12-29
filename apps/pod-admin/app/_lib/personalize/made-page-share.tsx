@@ -14,13 +14,6 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
-import {
-  Button,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Spinner,
-} from "@heroui/react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -34,6 +27,7 @@ import {
   type ShareState,
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
+import { PanelHost } from "./panel-host";
 import { PdfStep } from "./pdf-step";
 import type { MadePage } from "./personalize-model";
 import { WhoCanSee } from "./who-can-see";
@@ -82,8 +76,7 @@ export function MadePageShare({
   const named =
     recipe.settings.byline === true || recipe.settings.cover === "byline";
   return (
-    <Popover
-      placement="bottom-end"
+    <PanelHost
       isOpen={open}
       onOpenChange={(next) => {
         setOpen(next);
@@ -91,78 +84,61 @@ export function MadePageShare({
         // The sections ask the pod only once they show.
         if (next) openShare(share);
       }}
+      label={label}
+      button={running ? exportT()("share.running") : label}
+      running={running}
+      width="w-[420px]"
+      sheetTitle={label}
     >
-      <PopoverTrigger>
-        <Button
-          size="sm"
-          color="primary"
-          radius="md"
-          className="shrink-0"
-          startContent={
-            running ? (
-              <Spinner size="sm" color="current" aria-hidden />
-            ) : undefined
-          }
+      <div className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4 sm:max-h-[calc(100dvh-5rem)]">
+        {pdf && (
+          <PdfStep
+            pageId={pageId}
+            type={recipe.type}
+            workspaceId={workspaceId}
+            startsAs={paper}
+            onBack={leavePdf}
+            onMake={(on) => {
+              leavePdf();
+              share.download?.makePdf(on);
+            }}
+          />
+        )}
+        <div
+          ref={sections}
+          tabIndex={-1}
+          // Kept while the PDF is looked at: a link shown once stays.
+          className={pdf ? "hidden" : "flex flex-col gap-4 outline-none"}
         >
-          {running ? exportT()("share.running") : label}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        aria-label={label}
-        className="w-[420px] max-w-[92vw] items-stretch p-0"
-      >
-        <div className="flex max-h-[calc(100dvh-5rem)] w-full flex-col gap-4 overflow-y-auto p-4">
-          {pdf && (
-            <PdfStep
-              pageId={pageId}
-              type={recipe.type}
-              workspaceId={workspaceId}
-              startsAs={paper}
-              onBack={leavePdf}
-              onMake={(on) => {
-                leavePdf();
-                share.download?.makePdf(on);
-              }}
+          <WhoCanSee
+            share={share}
+            workspaceId={workspaceId}
+            spaceName={spaceName}
+          />
+          <ShareSections
+            link={currentShareLink(`/open/document/${pageId}`)}
+            audience="page"
+            share={share}
+            onPdf={() => setPdf(true)}
+            publicNote={
+              <p className="type-meta pt-2 text-foreground/65">
+                {t(named ? "share.named.on" : "share.named.off")}
+              </p>
+            }
+          />
+          {pages.isError && (
+            <ResourceRowError
+              compact
+              message={t("share.pages.failed")}
+              onRetry={() => void pages.refetch()}
             />
           )}
-          <div
-            ref={sections}
-            tabIndex={-1}
-            // Kept while the PDF is looked at: a link shown once stays.
-            className={pdf ? "hidden" : "flex flex-col gap-4 outline-none"}
-          >
-            <WhoCanSee
-              share={share}
-              workspaceId={workspaceId}
-              spaceName={spaceName}
-            />
-            <ShareSections
-              link={currentShareLink(`/open/document/${pageId}`)}
-              audience="page"
-              share={share}
-              onPdf={() => setPdf(true)}
-              publicNote={
-                <p className="type-meta pt-2 text-foreground/65">
-                  {t(named ? "share.named.on" : "share.named.off")}
-                </p>
-              }
-            />
-            {pages.isError && (
-              <ResourceRowError
-                compact
-                message={t("share.pages.failed")}
-                onRetry={() => void pages.refetch()}
-              />
-            )}
-            <OtherPublicPages
-              pages={(pages.data?.pages ?? []).filter(
-                (p) => p.pageId !== pageId
-              )}
-            />
-          </div>
+          <OtherPublicPages
+            pages={(pages.data?.pages ?? []).filter((p) => p.pageId !== pageId)}
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+      </div>
+    </PanelHost>
   );
 }
 

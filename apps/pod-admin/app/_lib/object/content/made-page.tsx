@@ -52,8 +52,15 @@ export {
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
 
-/** How small each type is drawn: a page's column (or a sheet's width), a whole slide. */
-const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3 };
+/** How small each type is drawn, in the panel and on a template's card. */
+const SCALE: Record<PageType, number> = { page: 0.6, slides: 0.4 };
+const CARD_SCALE: Record<PageType, number> = { page: 0.2, slides: 0.12 };
+/** A whole sheet's width. */
+const SHEET_SCALE = 0.46;
+
+/** A picture is not scrolled, and its slides follow each other. */
+const STILL =
+  "<style>html{overflow:hidden}section.slide{min-height:0}.stage{width:100%}</style>";
 
 /**
  * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
@@ -71,7 +78,9 @@ export function MadePagePreview({
   variables,
   recipe,
   lang,
-  label,
+  label = "",
+  card = false,
+  className,
   large,
 }: {
   /** The source document: its project's brand is the page's. */
@@ -83,8 +92,12 @@ export function MadePagePreview({
   variables: PageVariables;
   recipe: PageRecipe;
   lang: PageLanguage;
-  /** What the picture shows, in words. */
-  label: string;
+  /** What the picture shows, in words; a card's is its button's name. */
+  label?: string;
+  /** On a template's card. */
+  card?: boolean;
+  /** The picture's size. */
+  className?: string;
   /**
    * The full page's: its real size, scrolling in its box, beside the list of
    * its slides or sections. The words the list needs.
@@ -100,7 +113,7 @@ export function MadePagePreview({
   const { html, places } = useMemo(() => {
     const input = { title, markdown, recipe, variables, lang };
     const page = withoutLinks(renderPage(input));
-    if (!isLarge) return { html: page, places: [] };
+    if (!isLarge) return { html: page + STILL, places: [] };
     const list = pageOutline(input);
     return {
       html: withPlaces(page, list),
@@ -130,7 +143,12 @@ export function MadePagePreview({
     );
   }
   return (
-    <Picture type={recipe.type} label={label}>
+    <Picture
+      type={recipe.type}
+      scale={(card ? CARD_SCALE : SCALE)[recipe.type]}
+      label={label}
+      className={className}
+    >
       {frame}
     </Picture>
   );
@@ -139,21 +157,24 @@ export function MadePagePreview({
 /** A page drawn small: a picture, not focusable. */
 function Picture({
   type,
+  scale,
   label,
+  className = "",
   children,
 }: {
   type: PageType;
+  scale: number;
+  /** Empty: a decoration of what already names it. */
   label: string;
+  className?: string;
   children: ReactNode;
 }) {
-  const scale = SCALE[type];
   const size = `${100 / scale}%`;
   return (
     <div
-      role="img"
-      aria-label={label}
-      data-made-page-preview={type}
-      className="relative h-64 w-full shrink-0 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/10"
+      {...(label ? { role: "img", "aria-label": label } : {})}
+      data-made-page-preview={label ? type : undefined}
+      className={`relative overflow-hidden bg-background ${label ? "rounded-xl ring-1 ring-inset ring-foreground/10" : ""} ${className}`}
     >
       <div
         inert
@@ -189,11 +210,16 @@ export function StoredPagePreview({
 }) {
   const { resolvedTheme } = useTheme();
   const page = useMemo(
-    () => withoutLinks(paper ? forPaper(html, paper, title) : html),
+    () => withoutLinks(paper ? forPaper(html, paper, title) : html) + STILL,
     [html, paper, title]
   );
   return (
-    <Picture type={type} label={label}>
+    <Picture
+      type={type}
+      scale={paper ? SHEET_SCALE : SCALE[type]}
+      label={label}
+      className="h-[min(27rem,52dvh)] w-full shrink-0"
+    >
       <FillRegionContext.Provider value>
         <HtmlFrame
           key={`${resolvedTheme}${page}`}

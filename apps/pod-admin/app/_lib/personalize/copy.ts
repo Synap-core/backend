@@ -19,7 +19,7 @@ export const en = {
   "pdf.title": "Make a PDF",
   "pdf.preview": "Preview of the PDF",
   "pdf.sheet":
-    "The page on its sheet. Where it breaks into pages is decided when it is made.",
+    "This is the sheet it is printed on. The pages may break differently in the PDF.",
   "pdf.slides": "One slide a page.",
   "pdf.release": "Made from its release, not from the changes made since.",
   "pdf.make": "Make the PDF",
@@ -100,6 +100,9 @@ export const en = {
   "preview.notesLeftOut":
     "{n, plural, one {A paragraph that starts with “Notes:” is} other {{n} paragraphs that start with “Notes:” are}} left off the slides. Turn on Speaker notes to show them.",
   "variables.label": "From the document",
+  "variables.title": "Title",
+  "variables.owner": "Owner",
+  "variables.date": "Date",
   "mine.save": "Save as my template",
   "mine.name": "Template name",
   "mine.saved": "Saved as your template: {name}",
@@ -160,7 +163,7 @@ export const fr: Catalog<typeof en> = {
   "pdf.title": "Créer un PDF",
   "pdf.preview": "Aperçu du PDF",
   "pdf.sheet":
-    "La page sur sa feuille. Les sauts de page sont décidés à la création.",
+    "Voici la feuille imprimée. Les sauts de page peuvent être différents dans le PDF.",
   "pdf.slides": "Une diapositive par page.",
   "pdf.release":
     "Créé à partir de sa version publiée, sans les modifications faites depuis.",
@@ -244,6 +247,9 @@ export const fr: Catalog<typeof en> = {
   "preview.notesLeftOut":
     "{n, plural, one {Un paragraphe qui commence par « Notes : » n’est pas affiché} other {{n} paragraphes qui commencent par « Notes : » ne sont pas affichés}} sur les diapositives. Activez Notes de l’orateur pour les voir.",
   "variables.label": "Depuis le document",
+  "variables.title": "Titre",
+  "variables.owner": "Auteur",
+  "variables.date": "Date",
   "mine.save": "Enregistrer comme mon modèle",
   "mine.name": "Nom du modèle",
   "mine.saved": "Enregistré comme votre modèle : {name}",

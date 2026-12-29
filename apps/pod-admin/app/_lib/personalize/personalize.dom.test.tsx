@@ -55,6 +55,8 @@ const h = vi.hoisted(() => ({
   /** A PDF is being made (`exportPdf`), and what was asked of it. */
   pdfRunning: false,
   printed: [] as unknown[],
+  /** The window: `sm` and up, or a phone. */
+  wide: true,
   /** The body of the page's release; null when it has none. */
   released: null as string | null,
   body: "",
@@ -555,6 +557,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
     Select,
     SelectItem: () => null,
     Checkbox,
+    Switch: Checkbox,
     RadioGroup,
     Radio,
     Input,
@@ -630,7 +633,14 @@ const select = (label: string) =>
     .find((l) => l.textContent?.startsWith(label))!
     .querySelector("select")!;
 const preview = () =>
-  panel().querySelector("[data-frame]")?.getAttribute("data-frame") ?? null;
+  panel()
+    .querySelector("[data-made-page-preview] [data-frame]")
+    ?.getAttribute("data-frame") ?? null;
+/** The templates' small pictures, each the HTML it would run. */
+const cards = () =>
+  [...panel().querySelectorAll("[role=radiogroup] [data-frame]")].map((f) =>
+    f.getAttribute("data-frame")!
+  );
 
 /** Counted against the rule: at most 15, ONE filled. */
 const count = () => controls().length;
@@ -665,6 +675,12 @@ beforeEach(() => {
   h.people = [];
   h.pdfRunning = false;
   h.printed = [];
+  h.wide = true;
+  vi.stubGlobal("matchMedia", () => ({
+    matches: h.wide,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
   h.released = null;
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
   h.keepRefused = null;
@@ -929,6 +945,28 @@ describe("1, choose", () => {
     }
   );
 
+  it("each template is the document itself in it, still while settings change", async () => {
+    await open();
+    const drawn = cards();
+    expect(drawn).toHaveLength(6);
+    expect(new Set(drawn).size).toBe(6);
+    for (const card of drawn) expect(card).toContain("Launch plan");
+    await click(named("Preview"));
+    await type(select("Theme"), "ink");
+    await click(named("Back"));
+    expect(cards()).toEqual(drawn);
+  });
+
+  it("the document could not be read: a template is still chosen by name", async () => {
+    h.text = { isError: true };
+    await open();
+    expect(cards()).toEqual([]);
+    await click(named("Memo", panel()));
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Memo");
+  });
+
   it("with pages already, and templates of one's own: 13", async () => {
     h.pages.list = [held({ recipe: defaultRecipe("slides") })];
     h.templates.list = [
@@ -1043,19 +1081,23 @@ describe("2, preview", () => {
     ]);
   });
 
-  it("names the document's facts a text may use", async () => {
+  it("shows no code: the document's facts are the full page's", async () => {
     await openPreview();
-    // Each with the value it stands for, so nobody has to guess it.
-    expect(
-      [...panel().querySelectorAll("p > span[title]")].map((s) => [
-        s.textContent,
-        s.getAttribute("title"),
-      ])
-    ).toEqual([
-      ["{{title}}", "Launch plan"],
-      ["{{owner}}", "Camille Roy"],
-      ["{{date}}", "26 Dec 2026"],
-    ]);
+    expect(panel().textContent).not.toContain("{{");
+  });
+
+  it("on a phone: a sheet, with the same step and Save", async () => {
+    h.wide = false;
+    await openPreview();
+    // Not the popover beside the button.
+    expect(host.querySelector("[data-trigger]")).toBeNull();
+    expect(host.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(count()).toBe(9);
+    expect(filled()).toEqual(["Save"]);
+    await click(named("Close", panel()));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await click(named("Page"));
+    expect(panel().textContent).toContain("Step 2 of 2");
   });
 
   it("slides say what they leave out, until Speaker notes shows it", async () => {
@@ -1410,13 +1452,26 @@ describe("Share, on the page", () => {
     expect(filled()).toEqual(["Copy link"]);
   });
 
+  it("on a phone: a sheet with its own Close, and every section", async () => {
+    h.wide = false;
+    await openPageShare();
+    expect(named("Close", panel())).toBeTruthy();
+    expect(named("Copy link", panel())).toBeTruthy();
+    expect(filled()).toEqual(["Copy link"]);
+    await click(named("PDF", panel()));
+    expect(named("Make the PDF")).toBeTruthy();
+    await click(named("Close", panel()));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+  });
+
   it("PDF of slides: one a page, no paper to choose", async () => {
     h.body = STORED;
     await openPageShare(defaultRecipe("slides"));
     await click(named("PDF", panel()));
     expect(panel().querySelector("select")).toBeNull();
     expect(panel().textContent).toContain("One slide a page.");
-    expect(preview()).toBe(STORED);
+    expect(preview()).toContain(STORED);
+    expect(preview()).not.toContain("@page");
     await click(named("Make the PDF"));
     expect(h.printed).toEqual([{ documentId: PAGE }]);
   });
@@ -2063,15 +2118,14 @@ describe("the full page", () => {
     await openFull();
     const facts = panel().querySelector("dl")!;
     expect([...facts.children].map((c) => c.textContent)).toEqual([
-      "{{title}}",
+      "Title",
       "Launch plan",
-      "{{owner}}",
+      "Owner",
       "Camille Roy",
-      "{{date}}",
+      "Date",
       "26 Dec 2026",
     ]);
-    // Once, not under the preview too.
-    expect(panel().textContent!.split("{{owner}}")).toHaveLength(2);
+    expect(panel().textContent).not.toContain("{{");
   });
 
   it("naming a template: the rest waits, ONE filled", async () => {

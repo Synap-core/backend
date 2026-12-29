@@ -384,6 +384,9 @@ describe("content is drawn, never injected", () => {
         // The same page as its PDF will be, a step of its Share: ONE frame,
         // inert, reading nothing.
         join("app", "_lib", "personalize", "pdf-step.tsx"),
+        // The templates of a type (at most six), each the document in it:
+        // inert, reading nothing, still while settings change.
+        join("app", "_lib", "personalize", "template-gallery.tsx"),
         // The public copy page itself, ONE frame per page.
         join("app", "_lib", "public-copy", "public-copy-page.tsx"),
         // A page shared with one person (`/shared/<id>`): the same published

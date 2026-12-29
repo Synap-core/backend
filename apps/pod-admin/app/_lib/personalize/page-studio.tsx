@@ -187,7 +187,12 @@ function Studio({
             {/* A phone chose it one step before; naming one is its own step. */}
             {!naming && (
               <div className="max-lg:hidden">
-                <TemplateGallery recipe={recipe} onMove={onMove} />
+                <TemplateGallery
+                  recipe={recipe}
+                  documentId={documentId}
+                  workspaceId={workspaceId}
+                  onMove={onMove}
+                />
               </div>
             )}
             <SettingsFields recipe={recipe} onMove={onMove} />

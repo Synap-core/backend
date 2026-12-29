@@ -29,7 +29,11 @@ vi.mock("@heroui/react", async (importOriginal) => ({
   ),
   PopoverTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
   PopoverContent: (p: { children: ReactNode; className?: string }) => (
-    <Box>{p.children}</Box>
+    <Box className={p.className}>{p.children}</Box>
+  ),
+  Modal: (p: { children: ReactNode }) => <>{p.children}</>,
+  ModalContent: (p: { children: ReactNode }) => (
+    <div className="bg-content1">{p.children}</div>
   ),
 }));
 
@@ -47,8 +51,17 @@ import {
   type PanelMove,
 } from "./personalize-model";
 
-const Box = ({ children }: { children: ReactNode }) => (
-  <div className="w-[420px] max-w-[92vw] rounded-2xl bg-content1 shadow-medium">
+/** Beside its button on a wide window; the whole phone. */
+const Box = ({
+  children,
+  className = "w-[560px]",
+}: {
+  children: ReactNode;
+  className?: string;
+}) => (
+  <div
+    className={`flex bg-content1 max-sm:h-dvh max-sm:!w-full max-sm:flex-col sm:rounded-2xl sm:shadow-medium ${className}`}
+  >
     {children}
   </div>
 );
@@ -161,8 +174,8 @@ const PageShare = () => (
 
 /** The page as the pod stores it, on the paper chosen for its PDF. */
 const Pdf = () => (
-  <Box>
-    <div className="p-4">
+  <Box className="w-[420px]">
+    <div className="w-full p-4">
       <PdfStep
         pageId={PAGE}
         type="page"
@@ -189,6 +202,26 @@ const STEPS: {
     state: "choose",
     element: <Panel moves={[{ do: "choose" }]} pages={[]} />,
     shows: ["Step 1 of 2", "Preview", "Share the document as it is"],
+  },
+  {
+    state: "choose-slides",
+    element: (
+      <Panel
+        moves={[{ do: "choose" }, { do: "type", type: "slides" }]}
+        pages={[]}
+      />
+    ),
+    shows: ["Pitch", "Recap"],
+  },
+  {
+    state: "preview-slides",
+    element: (
+      <Panel
+        moves={[{ do: "preview" }, { do: "type", type: "slides" }]}
+        pages={[]}
+      />
+    ),
+    shows: ["Speaker notes", "Save"],
   },
   {
     state: "preview",
@@ -233,19 +266,25 @@ describe("the guided flow, drawn", () => {
 
   it.each(
     STEPS.flatMap((step) =>
-      ([460, 390] as const).flatMap((width) =>
+      ([720, 390] as const).flatMap((width) =>
         (["light", "dark"] as const).map((theme) => ({ ...step, width, theme }))
       )
     )
   )("$theme $state $width", async ({ state, element, shows, width, theme }) => {
     document.documentElement.className = theme;
+    window.matchMedia = ((media: string) => ({
+      matches: width >= 640,
+      media,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
     await renderShot({
       screen: "page-flow",
       state: `${theme}-${state}`,
       width,
-      height: 844,
+      height: width === 390 ? 844 : 900,
       reads: answers(),
-      element: <div className="p-4">{element}</div>,
+      element: <div className="sm:p-4">{element}</div>,
       shows,
     });
   });
