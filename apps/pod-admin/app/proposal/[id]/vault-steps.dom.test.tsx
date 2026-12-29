@@ -266,6 +266,103 @@ describe("an import's review: header, Approve count, why it changed", () => {
     expect(after.ticked).toBe(before.ticked - 1);
   });
 
+  /* A left-out passage filed as an item that starts out dropped. */
+  const withPassage = (dispositions: Record<string, unknown>) => {
+    const p = withImportData(dispositions);
+    const data = p.data as unknown as {
+      operations: unknown[];
+      quality: Record<string, unknown>;
+    };
+    data.operations.push({
+      op: "create_entity",
+      ref: "left-1",
+      profileSlug: "note",
+      title: "PASSAGE-ONE",
+    });
+    data.quality.foldedRecords = [
+      {
+        title: "PASSAGE-ONE",
+        file: "Bakery.md",
+        reason: "left out: a greeting",
+        unit: 2,
+        ref: "left-1",
+      },
+    ];
+    const graph = p.review.graph as unknown as {
+      entities: unknown[];
+      relations: unknown[];
+    };
+    graph.entities.push({
+      ref: "left-1",
+      profileSlug: "note",
+      title: "PASSAGE-ONE",
+    });
+    graph.relations.push({
+      type: "derived_from",
+      sourceLabel: "PASSAGE-ONE",
+      targetLabel: "NOTE-ONE",
+      sourceRef: "left-1",
+      targetRef: "e0",
+      itemRef: "$rel0",
+    });
+    return p;
+  };
+  const dropped = {
+    "left-1": { status: "reject", reasonCode: "import-left-out" },
+  };
+
+  it("a dropped passage is no record, and Approve's total has it", () => {
+    vaultState.proposal = withImportData({});
+    mount();
+    toRecords();
+    const without = counts();
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+
+    vaultState.proposal = withPassage(dropped);
+    mount();
+    toRecords();
+    // Neither a card nor a link while the list is closed.
+    expect(document.body.textContent).not.toContain("PASSAGE-ONE");
+    expect(counts()).toEqual({
+      ticked: without.ticked,
+      total: without.total + 1,
+    });
+  });
+
+  it("a passage made a record counts, and is left out from the list only", () => {
+    vaultState.proposal = withPassage({});
+    mount();
+    toRecords();
+    expect($('[data-proposed-record="left-1"]')).not.toBeNull();
+    expect(counts().ticked).toBe(counts().total);
+    expect($('[data-verb="leave-out"][data-item-ref="e0"]')).not.toBeNull();
+    expect($('[data-verb="leave-out"][data-item-ref="left-1"]')).toBeNull();
+  });
+
+  it("Make a record restores the passage's item; Leave out drops it again", () => {
+    vaultState.proposal = withPassage(dropped);
+    mount();
+    press($("[data-import-left-out-door]"));
+    press($('[data-verb="make-record"][data-item-ref="left-1"]'));
+    expect(vaultState.calls).toEqual([
+      {
+        door: "restoreItem",
+        input: { proposalId: VAULT_IDS.PROPOSAL, itemRef: "left-1" },
+      },
+    ]);
+    expect($("[data-left-out-taken]")?.textContent).toContain("Will be added");
+    press($('[data-import-left-out] [data-verb="leave-out"]'));
+    expect(vaultState.calls[1]).toEqual({
+      door: "rejectItem",
+      input: {
+        proposalId: VAULT_IDS.PROPOSAL,
+        itemRef: "left-1",
+        reasonCode: "import-left-out",
+      },
+    });
+  });
+
   it("a card the import changed carries its reason behind one disclosure", () => {
     vaultState.proposal = withImportData();
     mount();

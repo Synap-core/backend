@@ -28,7 +28,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { opRef } from "@synap-core/types/proposals";
+import { isImportLeftOutDrop, opRef } from "@synap-core/types/proposals";
 import {
   db,
   focusSessions,
@@ -75,6 +75,8 @@ export function accountImportItems(input: {
     const o = op as { op?: unknown; ref?: unknown };
     if (o.op !== "create_entity") continue;
     const key = typeof o.ref === "string" && o.ref ? o.ref : opRef(items);
+    // A passage the import left out, never taken back: not an item of it.
+    if (isImportLeftOutDrop(input, key)) continue;
     items++;
     if (byOp[key]?.op === "create_entity") built++;
     else if (input.dispositions?.[key]?.status === "reject") skipped++;

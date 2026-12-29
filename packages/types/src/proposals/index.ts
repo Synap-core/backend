@@ -144,6 +144,21 @@ export const PROPOSAL_ITEM_REJECTION_REASONS = [
  */
 export const PROPOSAL_ITEM_FILED_OFF = "not_confirmed" as const;
 
+/**
+ * The reason of a passage an import left out, filed as an item that starts
+ * out dropped (founder, 29 Dec 2026): "make a record" is `restoreItem`, and
+ * leaving it out again is `rejectItem` with this code. Nobody denied it.
+ */
+export const PROPOSAL_ITEM_LEFT_OUT = "import-left-out" as const;
+
+/** Is this item an import's left-out passage, still dropped? */
+export function isImportLeftOutDrop(data: unknown, ref: string): boolean {
+  const d = (data as { dispositions?: Record<string, unknown> } | null)
+    ?.dispositions?.[ref] as
+    { status?: unknown; reasonCode?: unknown } | undefined;
+  return d?.status === "reject" && d.reasonCode === PROPOSAL_ITEM_LEFT_OUT;
+}
+
 export type ProposalItemRejectionReasonCode =
   (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number];
 
@@ -2245,9 +2260,13 @@ export interface ProposalItemDisposition {
   /**
    * `accepted` ("keep it as it is") is item-only: see
    * PROPOSAL_ITEM_REJECTION_REASONS. `not_confirmed`: filed off by the
-   * producer (`PROPOSAL_ITEM_FILED_OFF`).
+   * producer (`PROPOSAL_ITEM_FILED_OFF`). `import-left-out`: a passage an
+   * import left out (`PROPOSAL_ITEM_LEFT_OUT`).
    */
-  reasonCode?: ProposalItemRejectionReasonCode | typeof PROPOSAL_ITEM_FILED_OFF;
+  reasonCode?:
+    | ProposalItemRejectionReasonCode
+    | typeof PROPOSAL_ITEM_FILED_OFF
+    | typeof PROPOSAL_ITEM_LEFT_OUT;
   reason?: string;
   /** Edited entity fields for an `edit`-status entity item. */
   edits?: Record<string, unknown>;
@@ -2298,7 +2317,9 @@ export function countRejectedDispositions(data: unknown): number {
       typeof value === "object" &&
       (value as { status?: unknown }).status === "reject" &&
       // Filed off by the producer: nobody denied it.
-      (value as { reasonCode?: unknown }).reasonCode !== PROPOSAL_ITEM_FILED_OFF
+      (value as { reasonCode?: unknown }).reasonCode !==
+        PROPOSAL_ITEM_FILED_OFF &&
+      (value as { reasonCode?: unknown }).reasonCode !== PROPOSAL_ITEM_LEFT_OUT
     ) {
       rejected += 1;
     }
