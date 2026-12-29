@@ -152,6 +152,70 @@ describe("a team role's base is derived on save", () => {
   });
 });
 
+describe("a role never answers looser than its base can carry", () => {
+  const rowOf = async (key: string) =>
+    (
+      await db
+        .select()
+        .from(schema.grantRoles)
+        .where(eq(schema.grantRoles.systemKey, key))
+    )[0];
+
+  it("setActs refuses a goes-ahead deletion on the Viewer and Member rows, accepts it on Editor; interaction acts go ahead on a viewer base", async () => {
+    const refused = (p: Promise<unknown>) =>
+      expect(p).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await refused(
+      repo.setActs((await rowOf("viewer")).id, {
+        "record.delete": "goes_ahead",
+      })
+    );
+    await refused(
+      repo.setActs((await rowOf("member")).id, {
+        "record.delete": "goes_ahead",
+      })
+    );
+    // Nothing was stored.
+    expect((await rowOf("viewer")).acts).toEqual({});
+    await expect(
+      repo.setActs((await rowOf("viewer")).id, {
+        "record.delete": "asks_first",
+        "comment.create": "goes_ahead",
+      })
+    ).resolves.toMatchObject({ acts: { "comment.create": "goes_ahead" } });
+    await expect(
+      repo.setActs((await rowOf("editor")).id, {
+        "record.delete": "goes_ahead",
+      })
+    ).resolves.toMatchObject({ acts: { "record.delete": "goes_ahead" } });
+  });
+
+  it("create and update refuse it by the base the permissions derive", async () => {
+    const reader = {
+      name: "Reader",
+      permissions: ["entity.job.read"],
+      forPeople: true,
+    };
+    await expect(
+      repo.create(ADMIN, { ...reader, acts: { "record.delete": "goes_ahead" } })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const made = await repo.create(ADMIN, reader);
+    await expect(
+      repo.update(ADMIN, made.id, {
+        ...reader,
+        acts: { "record.delete": "goes_ahead" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // The same answer on a role whose permissions sit it on Editor.
+    await expect(
+      repo.update(ADMIN, made.id, {
+        ...crewInput,
+        name: "Reader",
+        acts: { "record.delete": "goes_ahead" },
+      })
+    ).resolves.toMatchObject({ base: "editor" });
+  });
+});
+
 describe("teamRoleOf: the nearest seat wins", () => {
   it("project, then space, then pod; a seat that points nowhere holds its system row", async () => {
     const crew = await repo.create(ADMIN, crewInput);
@@ -377,6 +441,36 @@ describe("the write door keeps seats and roles together", () => {
     await expect(repo.archive(ADMIN, crew.id)).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+
+  it("a default row is given only where the seat reads as it: Editor or Viewer at the pod would be Member", async () => {
+    const rowOf = async (key: string) =>
+      (
+        await db
+          .select()
+          .from(schema.grantRoles)
+          .where(eq(schema.grantRoles.systemKey, key))
+      )[0];
+    await q(
+      `INSERT INTO pod_members (user_id, pod_role) VALUES ($1, 'member')`,
+      [BEN]
+    );
+    const atPod = { kind: "pod" as const, userId: BEN };
+    for (const key of ["editor", "viewer"])
+      await expect(
+        repo.assignToSeat(atPod, await rowOf(key))
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await repo.assignToSeat(atPod, await rowOf("member"))).toEqual({
+      seatRole: "member",
+    });
+    // A space seat reads Editor as Editor: allowed there.
+    await seat("workspace_members", SPACE, BEN, "viewer");
+    expect(
+      await repo.assignToSeat(
+        { kind: "space", workspaceId: SPACE, userId: BEN },
+        await rowOf("editor")
+      )
+    ).toEqual({ seatRole: "editor" });
   });
 
   it("refuses an owner's seat, a guest, the Owner row, and a change of pod admin", async () => {

@@ -25,12 +25,14 @@
 import {
   answerWithin,
   baseOfSystemKey,
+  isTeamRoleSystemKey,
   NO_SPACE_ID,
   permits,
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
   systemRoleActs,
+  systemRolePermissions,
   type MemberRole,
   type RoleAct,
   type RoleAnswer,
@@ -552,12 +554,54 @@ export async function projectSeatsOf(
 }
 
 /**
- * Does the person hold a role a person made or a template shipped on any
- * seat (pod, space or project)? ONE read, so a person whose seats all hold
- * system rows is asked nothing more (`teamRoleWriteRefusal`). Whether such a
- * pointer is honoured is `teamRoleOf`'s to say: this only spares the reads.
+ * Are a default row's stored permissions the seed's (`systemRolePermissions`)?
+ * An owner or admin edits a default row only within its seed (it can only
+ * narrow, `GrantRoleRepository.update`), so a row that differs narrows its
+ * holders. The Owner row is locked: never edited, never narrowing.
  */
-export async function holdsCustomTeamRole(
+export function isEditedDefault(role: {
+  systemKey: string | null;
+  permissions: readonly string[];
+}): boolean {
+  const key = role.systemKey;
+  if (!key || !isTeamRoleSystemKey(key) || key === "owner") return false;
+  const seed = new Set(systemRolePermissions(key));
+  const stored = new Set(role.permissions);
+  return seed.size !== stored.size || [...seed].some((p) => !stored.has(p));
+}
+
+/**
+ * The default rows an owner or admin has edited (`isEditedDefault`), by key,
+ * with their stored permissions. ONE read of the five rows: empty on a pod
+ * that never edited one, which is what spares every other read.
+ */
+async function editedDefaults(
+  database: Database
+): Promise<Map<TeamRoleSystemKey, string[]>> {
+  const rows: Array<{ systemKey: string | null; permissions: string[] }> =
+    await database
+      .select({
+        systemKey: grantRoles.systemKey,
+        permissions: grantRoles.permissions,
+      })
+      .from(grantRoles)
+      .where(isNotNull(grantRoles.systemKey));
+  return new Map(
+    rows
+      .filter(isEditedDefault)
+      .map((r) => [r.systemKey as TeamRoleSystemKey, r.permissions] as const)
+  );
+}
+
+/**
+ * May a role narrow what this person writes? True when they hold a role a
+ * person made or a template shipped on any seat (pod, space or project), or
+ * when any default row is edited (a seat that holds a default row points to
+ * none, so it cannot be told from here). ONE read each, so a pod with neither
+ * asks nothing more (`teamRoleWriteRefusal`). Whether a pointer is honoured is
+ * `teamRoleOf`'s to say: this only spares the reads.
+ */
+export async function mayHoldNarrowingRole(
   database: Database,
   personId: string
 ): Promise<boolean> {
@@ -575,7 +619,7 @@ export async function holdsCustomTeamRole(
       )
     )
     .limit(1);
-  return !!row;
+  return !!row || (await editedDefaults(database)).size > 0;
 }
 
 /** Does a role name this resource: `*`, or any permission on its subject? */
@@ -600,8 +644,9 @@ export interface TeamRoleWriteRefusal {
  * (its kind, its space, the projects it is filed in), exactly as a key's
  * grant is asked. Where it lands: each project it is filed in, else its
  * space, else the pod; the nearest seat the person holds there answers
- * (`teamRoleOf`). Only a role a person made or a template shipped is asked: a
- * system row answers as the seat's member role always has.
+ * (`teamRoleOf`). Only a role that can narrow is asked: one a person made or a
+ * template shipped, or a default row an owner or admin edited (bounded by its
+ * seed); an unedited default row answers as the seat's member role always has.
  *
  * A role narrows only along what it NAMES (founder, 29 Dec 2026): a role that
  * names a resource (any permission on its subject: `entity.job.update` names
@@ -627,7 +672,7 @@ export async function teamRoleWriteRefusal(
     actions?: readonly string[];
   }
 ): Promise<TeamRoleWriteRefusal | null> {
-  if (!(await holdsCustomTeamRole(database, args.personId))) return null;
+  if (!(await mayHoldNarrowingRole(database, args.personId))) return null;
   const requests =
     typeof args.requests === "function" ? await args.requests() : args.requests;
   for (const req of requests) {
@@ -638,8 +683,10 @@ export async function teamRoleWriteRefusal(
       : [space];
     for (const place of places) {
       const held = await teamRoleOf(database, args.personId, place);
-      if (!held || held.role.systemKey !== null || held.role.id === null)
-        continue;
+      if (!held || held.role.id === null) continue;
+      // A default row narrows only once edited: unedited, it answers as the
+      // seat's member role always has.
+      if (held.role.systemKey !== null && !isEditedDefault(held.role)) continue;
       // A resource the role does not name follows its base.
       if (!namesSubject(held.role.permissions, req.subject)) continue;
       const scope = { permissions: held.role.permissions };
@@ -709,7 +756,8 @@ export async function recordRoleRequest(
     .where(
       and(
         eq(relations.type, "belongs_to_project"),
-        eq(relations.sourceEntityId, entityId)
+        eq(relations.sourceEntityId, entityId),
+        liveRelationWhere()
       )
     );
   const projectIds = [
@@ -734,27 +782,38 @@ type PlacedSeat = {
 
 /**
  * The permissions a seat reads with: its honoured role's when that role is
- * one a person made or a template shipped, else null (a system row, or a
- * pointer the seat no longer honours: see the head). A system row narrows no
- * read: its permissions are its member role's, which the role checks enforce.
+ * one a person made or a template shipped, or the stored permissions of the
+ * default row it holds once an owner or admin edited it (`editedDefaults`;
+ * bounded by the seed, so it only narrows); else null (an unedited default
+ * row, or a pointer the seat no longer honours: see the head). An unedited
+ * default row narrows no read: its permissions are its member role's, which
+ * the role checks enforce.
  */
 function customPermissionsOf(
   seat: PlacedSeat,
-  rolesById: ReadonlyMap<string, RoleRow>
+  rolesById: ReadonlyMap<string, RoleRow>,
+  edited: ReadonlyMap<TeamRoleSystemKey, string[]>
 ): string[] | null {
-  if (!seat.teamRoleId) return null;
-  const row = rolesById.get(seat.teamRoleId);
+  const row = seat.teamRoleId ? rolesById.get(seat.teamRoleId) : undefined;
   const base = row?.base as MemberRole | null | undefined;
-  if (!row || !row.forPeople || row.systemKey || !base) return null;
-  if (seatRoleOfBase(base, seat.kind) !== seat.role) return null;
-  return row.permissions;
+  if (
+    row &&
+    row.forPeople &&
+    !row.systemKey &&
+    base &&
+    seatRoleOfBase(base, seat.kind) === seat.role
+  )
+    return row.permissions;
+  // No honoured pointer: the seat holds the default row of its role.
+  return edited.get(systemKeyOfSeatRole(seat.role, seat.kind)) ?? null;
 }
 
 /**
  * The grant a person READS under, from the team roles they hold (design: pod
  * document 0c7c93e2, step 3), or null when it narrows nothing:
- *  - every role they hold is a system row (no seat points to a role a person
- *    made): no behaviour change for a pod without team roles;
+ *  - every role they hold is an unedited default row (no seat points to a
+ *    role a person made, and no default row they hold was narrowed by an owner
+ *    or admin): no behaviour change for a pod without team roles;
  *  - they own the pod: an owner is never limited, so never locked out.
  *
  * One scope per place a role is held at, the nearest seat winning:
@@ -774,8 +833,10 @@ export async function personGrantOf(
   personId: string
 ): Promise<PersonGrant | null> {
   const holders = membershipHolderIds(personId);
-  // The common case first: no seat points to any role at all.
-  const pointed = await Promise.all([
+  // The common case first: no seat points to any role at all, and no default
+  // row is edited (the one read of the five rows).
+  const [edited, ...pointed] = await Promise.all([
+    editedDefaults(database),
     database
       .select({ id: workspaceMembers.teamRoleId })
       .from(workspaceMembers)
@@ -808,7 +869,11 @@ export async function personGrantOf(
       )
       .limit(1),
   ]);
-  if (pointed.every((rows: unknown[]) => rows.length === 0)) return null;
+  if (
+    edited.size === 0 &&
+    pointed.every((rows: unknown[]) => rows.length === 0)
+  )
+    return null;
 
   const [spaceRows, projectRows, podRows] = await Promise.all([
     database
@@ -839,16 +904,14 @@ export async function personGrantOf(
   const podSeat: PlacedSeat | null = podRows[0]
     ? { kind: "pod", placeId: null, ...podRows[0] }
     : null;
-  // An owner is never limited (the Owner row has nothing to narrow).
-  if (podSeat?.role === "owner") return null;
+  // An owner is never limited (the Owner row has nothing to narrow). The pod
+  // role's one reader says who owns the pod, as everywhere else.
+  const podRole = await podRoleOf(personId, database);
+  if (podRole === "owner") return null;
   // A copied admin seat is not a seat of its own: the role given at the pod
   // reads there, as it answers there (`nearestSeats`). Such a space counts as
   // one where the person holds no seat.
   type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
-  const podRole =
-    podSeat && spaceRows.some((r: SpaceRow) => mayBeCopiedSeat(r))
-      ? await podRoleOf(personId, database)
-      : null;
   const spaceSeats: PlacedSeat[] = spaceRows
     .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
     .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
@@ -876,7 +939,7 @@ export async function personGrantOf(
           .where(inArray(grantRoles.id, roleIds));
   const rolesById = new Map(roleRows.map((r) => [r.id, r]));
   const permissionsAt = new Map(
-    seats.map((s) => [s, customPermissionsOf(s, rolesById)] as const)
+    seats.map((s) => [s, customPermissionsOf(s, rolesById, edited)] as const)
   );
   if ([...permissionsAt.values()].every((p) => p === null)) return null;
   const readsWith = (s: PlacedSeat | null): readonly string[] =>

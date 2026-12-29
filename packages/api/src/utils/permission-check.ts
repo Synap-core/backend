@@ -2060,9 +2060,17 @@ async function evaluatePermission(
         : null;
       if (roleDenied) return { denied: true, reason: roleDenied };
 
+      // The answer decides a deletion the seat's member role may reach (an
+      // owner may let a role delete without asking). A viewer is never let
+      // delete: a role never goes beyond its base, whatever is stored on it.
       const result =
         deleteAnswer && !agentUserId && judged.action === "delete"
-          ? { ...checked, allowed: deleteAnswer.answer === "goes_ahead" }
+          ? {
+              ...checked,
+              allowed:
+                deleteAnswer.answer === "goes_ahead" &&
+                (checked.allowed || checked.role !== "viewer"),
+            }
           : checked;
 
       // A member whose role is not enough, replaying exactly what somebody who

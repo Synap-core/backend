@@ -1,8 +1,9 @@
 /**
  * THE DOORS OF A RECORD: every place that writes on one, the act it does, and
- * who guards it. A list to read, not a gate: nothing here is asked at run time
- * and nobody's rights come from it. `record-doors.test.ts` holds it to the
- * source, so a new write names its act and its guard here, or fails.
+ * who guards it. A list to read, not a gate: nobody's rights come from it (the
+ * one function the gate runs, {@link roleActOf}, only names an act).
+ * `record-doors.test.ts` holds it to the source, so a new write names its act
+ * and its guard here, or fails.
  *
  * It covers the rows of `entities`. A role is a row of `entity_facets`: its
  * acts are named below with the governed ones, its writers are not listed yet.

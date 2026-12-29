@@ -199,6 +199,18 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
   }
 }
 
+/**
+ * The loosest answer a role on `base` can give for an act: a role never
+ * widens past its base member role (founder, 29 Dec 2026). An owner, admin
+ * and editor base carry anything (the owner may let such a role delete without
+ * asking). A viewer base carries at most "asks_first" for a record act, but may
+ * go ahead for an interaction act: the Member row sits on Viewer and interacts.
+ */
+export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
+  if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
+  return "goes_ahead";
+}
+
 /** A role as the answer reads it. */
 export interface AnsweringTeamRole {
   base: MemberRole;
@@ -210,13 +222,17 @@ export interface AnsweringTeamRole {
  * What a role answers for an act: its own answer, else its base's default. An
  * Owner row is never limited, whatever is stored on it. A stored word that is
  * no answer reads as the strictest ("never"): a word nobody knows is no right.
+ * A stored answer looser than its base can carry reads as the base's loosest
+ * (`maxRoleAnswer`): stored data never widens a role past its base.
  */
 export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
   if (role.systemKey === "owner" || role.base === "owner") return "goes_ahead";
   const said = role.acts?.[act];
   if (said === undefined || said === null)
     return defaultRoleAnswer(role.base, act);
-  return isRoleAnswer(said) ? said : "never";
+  if (!isRoleAnswer(said)) return "never";
+  const max = maxRoleAnswer(role.base, act);
+  return answerWithin(said, max) ? said : max;
 }
 
 /** Is answer `inner` no looser than `outer`? */

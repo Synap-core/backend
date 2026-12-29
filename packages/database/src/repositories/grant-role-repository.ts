@@ -46,15 +46,22 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
 import {
   ROLE_ANSWERS,
+  answerWithin,
   isAnsweredRoleAct,
   isInteractionRoleAct,
+  baseOfSystemKey,
+  maxRoleAnswer,
+  systemKeyOfSeatRole,
   systemRolePermissions,
   permissionWithin,
   seatRoleOfBase,
   teamRoleBase,
   type MemberRole,
+  type RoleAct,
+  type RoleAnswer,
   type TeamRoleActs,
   type TeamRolePlaceKind,
+  type TeamRoleSystemKey,
 } from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
 import { grantRoles, type GrantRoleRecord } from "../schema/grant-roles.js";
@@ -100,8 +107,15 @@ export interface GrantRoleInput {
   acts?: TeamRoleActs;
 }
 
-/** Acts as stored: only acts a check reads, each with a known answer. */
-export function validTeamRoleActs(acts: TeamRoleActs): TeamRoleActs {
+/**
+ * Acts as stored: only acts a check reads, each with a known answer, none
+ * looser than the role's base can carry (`maxRoleAnswer`: a role never widens
+ * past its base member role).
+ */
+export function validTeamRoleActs(
+  acts: TeamRoleActs,
+  base: MemberRole
+): TeamRoleActs {
   const out: TeamRoleActs = {};
   for (const [act, answer] of Object.entries(acts)) {
     if (!isAnsweredRoleAct(act))
@@ -118,6 +132,13 @@ export function validTeamRoleActs(acts: TeamRoleActs): TeamRoleActs {
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `"${act}" is allowed or not: a role may say never or goes_ahead, there is no asking first for it.`
+      );
+    if (
+      !answerWithin(answer as RoleAnswer, maxRoleAnswer(base, act as RoleAct))
+    )
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        `A role on the ${base} base cannot say "${String(answer)}" for "${act}": a role never goes beyond its base. Give it permissions that reach a wider base first.`
       );
     out[act] = answer;
   }
@@ -200,6 +221,7 @@ export class GrantRoleRepository {
     input: GrantRoleInput
   ): Promise<GrantRoleRecord> {
     const people = input.forPeople === true;
+    const base = people ? teamRoleBase(input.permissions) : null;
     const [row] = await this.db
       .insert(grantRoles)
       .values({
@@ -208,8 +230,8 @@ export class GrantRoleRepository {
         createdBy,
         ...columns(input),
         forPeople: people,
-        base: people ? teamRoleBase(input.permissions) : null,
-        acts: people ? validTeamRoleActs(input.acts ?? {}) : {},
+        base,
+        acts: people ? validTeamRoleActs(input.acts ?? {}, base!) : {},
         cameFrom: people ? "person" : null,
       })
       .returning();
@@ -240,7 +262,9 @@ export class GrantRoleRepository {
     if (!people) return this.write(id, { ...content, updatedAt: new Date() });
     const base = teamRoleBase(input.permissions);
     const acts =
-      input.acts === undefined ? current.acts : validTeamRoleActs(input.acts);
+      input.acts === undefined
+        ? current.acts
+        : validTeamRoleActs(input.acts, base);
     return this.db.transaction(async (tx: PostgresJsDatabase<any>) => {
       if (base !== current.base) await rewriteHolders(tx, id, base);
       const [row] = await tx
@@ -292,7 +316,12 @@ export class GrantRoleRepository {
       permissions: content.permissions,
       ...(input.acts === undefined
         ? {}
-        : { acts: validTeamRoleActs(input.acts) }),
+        : {
+            acts: validTeamRoleActs(
+              input.acts,
+              baseOfSystemKey(key as TeamRoleSystemKey)
+            ),
+          }),
       updatedAt: new Date(),
     });
   }
@@ -306,7 +335,7 @@ export class GrantRoleRepository {
     acts: TeamRoleActs
   ): Promise<GrantRoleRecord | null> {
     const [current] = await this.db
-      .select({ systemKey: grantRoles.systemKey })
+      .select({ systemKey: grantRoles.systemKey, base: grantRoles.base })
       .from(grantRoles)
       .where(
         and(
@@ -322,8 +351,13 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         "An owner is never limited: the Owner role has nothing to change."
       );
+    const base: MemberRole | null = current.systemKey
+      ? baseOfSystemKey(current.systemKey as TeamRoleSystemKey)
+      : (current.base as MemberRole | null);
+    if (!base)
+      throw new TeamRoleRefusal("BAD_REQUEST", "This role has no base.");
     return this.write(id, {
-      acts: validTeamRoleActs(acts),
+      acts: validTeamRoleActs(acts, base),
       updatedAt: new Date(),
     });
   }
@@ -397,6 +431,15 @@ export class GrantRoleRepository {
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         "This would make or unmake a pod admin. Only the pod's owner does that, in Members."
+      );
+    // A system row is given as the seat's role with no pointer, so it can only
+    // be the row that seat role reads as: Editor or Viewer given at the pod
+    // would silently give Member.
+    const reads = systemKeyOfSeatRole(seatRole, seat.kind);
+    if (role.systemKey && role.systemKey !== reads)
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        `Given at the ${seat.kind}, the ${role.systemKey} role would read as ${reads}. Give the ${reads} role, or a role made for this place.`
       );
     const teamRoleId = role.systemKey ? null : role.id;
     const rows = await writeSeat(this.db, seat, seatRole, teamRoleId);

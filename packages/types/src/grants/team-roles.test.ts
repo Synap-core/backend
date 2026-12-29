@@ -7,6 +7,7 @@ import {
   answerWithin,
   baseOfSystemKey,
   defaultRoleAnswer,
+  maxRoleAnswer,
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
@@ -159,6 +160,41 @@ describe("what a role answers", () => {
         "record.delete"
       )
     ).toBe("never");
+  });
+
+  it("a role never answers looser than its base can carry: stored data is clamped", () => {
+    // A viewer base asks first for a record act at most, goes ahead for interaction.
+    expect(maxRoleAnswer("viewer", "record.delete")).toBe("asks_first");
+    expect(maxRoleAnswer("viewer", "message.post")).toBe("goes_ahead");
+    for (const base of ["owner", "admin", "editor"] as const)
+      for (const act of ROLE_ACTS)
+        expect(maxRoleAnswer(base, act)).toBe("goes_ahead");
+    expect(
+      roleAnswer(
+        { base: "viewer", acts: { "record.delete": "goes_ahead" } },
+        "record.delete"
+      )
+    ).toBe("asks_first");
+    // Below the max it is the role's own; the interaction acts keep their go-ahead.
+    expect(
+      roleAnswer(
+        { base: "viewer", acts: { "record.delete": "never" } },
+        "record.delete"
+      )
+    ).toBe("never");
+    expect(
+      roleAnswer(
+        { base: "viewer", acts: { "comment.create": "goes_ahead" } },
+        "comment.create"
+      )
+    ).toBe("goes_ahead");
+    // An editor base may be let delete without asking (the owner's choice).
+    expect(
+      roleAnswer(
+        { base: "editor", acts: { "record.delete": "goes_ahead" } },
+        "record.delete"
+      )
+    ).toBe("goes_ahead");
   });
 
   it("answers order from the strictest", () => {
