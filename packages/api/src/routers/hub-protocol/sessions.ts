@@ -28,6 +28,7 @@ import { sessions, channels, SessionStatus } from "@synap/database/schema";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { sessionVisibilityWhere } from "../../utils/session-visibility.js";
 import { assertChannelWrite } from "../../utils/assert-channel-write.js";
+import { isOwnerOrSpaceWriter } from "../../utils/owner-or-space-writer.js";
 
 /**
  * Floor a channel-scoped procedure: the caller must be able to SEE the channel
@@ -48,18 +49,31 @@ async function assertChannelVisible(channelId: string, userId: string) {
 
 /**
  * The WRITE floor for a session: visible to the caller (NOT_FOUND otherwise),
- * then the key's grant must allow changing its channel, in the channel's own
- * workspace (S7) — a session is that channel's internal state.
+ * then the caller must own its channel or write in the channel's space
+ * (seeing a channel is not changing it), then the key's grant must allow
+ * changing its channel, in the channel's own workspace (S7) — a session is
+ * that channel's internal state.
  */
 async function assertSessionWritable(sessionId: string, userId: string) {
   const row = await db
-    .select({ id: channels.id, workspaceId: channels.workspaceId })
+    .select({
+      id: channels.id,
+      workspaceId: channels.workspaceId,
+      ownerId: channels.userId,
+    })
     .from(sessions)
     .innerJoin(channels, eq(channels.id, sessions.channelId))
     .where(and(eq(sessions.id, sessionId), sessionVisibilityWhere(userId)))
     .limit(1);
   if (!row[0]) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Session not found" });
+  }
+  if (!(await isOwnerOrSpaceWriter(userId, row[0]))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Changing a session needs to own its conversation, or write access in its space. Nothing was changed.",
+    });
   }
   await assertChannelWrite(row[0], "channel", "update");
 }

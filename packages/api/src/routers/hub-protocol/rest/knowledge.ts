@@ -61,6 +61,11 @@ import {
   proposedMessageFor,
 } from "../../../utils/permission-check.js";
 import { jsonGoverned } from "../proposal-response.js";
+import {
+  actingPerson,
+  isOwnerOrSpaceWriter,
+} from "../../../utils/owner-or-space-writer.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 
 const ArchiveKnowledgeResponseSchema = z
   .object({ success: z.boolean() })
@@ -69,6 +74,25 @@ const ArchiveKnowledgeResponseSchema = z
 const GraphTraverseResponseSchema = z
   .array(z.record(z.string(), z.unknown()))
   .openapi("GraphTraverseResponse");
+
+/**
+ * May `userId` change (update or archive) the STORED key `row`? Its author, or
+ * a writer in its space; a pod-wide key (no space) also takes a pod admin, the
+ * pod's own writer. Reading a key is not enough to change it.
+ */
+async function mayChangeKnowledgeKey(
+  userId: string,
+  row: { author: string | null; workspaceId: string | null }
+): Promise<boolean> {
+  if (
+    await isOwnerOrSpaceWriter(userId, {
+      ownerId: row.author,
+      workspaceId: row.workspaceId,
+    })
+  )
+    return true;
+  return !row.workspaceId && (await isPodAdmin(await actingPerson(userId)));
+}
 
 export function registerKnowledgeRoutes(app: HubHono): void {
   // ── GET /knowledge — list ───────────────────────────────────────────────
@@ -496,11 +520,27 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         author: body.author ?? authUserId,
       });
 
+      // An existing key is changed only by its author or a writer in its
+      // space (`mayChangeKnowledgeKey`); a new key is created as before.
+      const existing = await knowledgeKeysRepository.getByKey(decodedKey);
+      if (existing && !(await mayChangeKnowledgeKey(authUserId, existing))) {
+        return c.json(
+          {
+            error:
+              "Updating a knowledge key needs write access in its space, or to be its author. Nothing was changed.",
+          },
+          403
+        );
+      }
+
       const record = await knowledgeKeysRepository.upsert(decodedKey, {
         key: decodedKey,
         value: parsed.value ?? "",
         status: parsed.status,
-        workspaceId: parsed.workspaceId || undefined,
+        // An update keeps the key in its space: the check above was made there.
+        workspaceId: existing
+          ? existing.workspaceId
+          : parsed.workspaceId || undefined,
         author: parsed.author || undefined,
       });
       return c.json(record, 200);
@@ -553,10 +593,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       );
     }
 
+    const authUserId = c.get("userId") as string;
     const { key } = c.req.valid("param");
     const decodedKey = decodeURIComponent(key);
 
     try {
+      const existing = await knowledgeKeysRepository.getByKey(decodedKey);
+      if (existing && !(await mayChangeKnowledgeKey(authUserId, existing))) {
+        return c.json(
+          {
+            error:
+              "Archiving a knowledge key needs write access in its space, or to be its author. Nothing was changed.",
+          },
+          403
+        );
+      }
       const result = await knowledgeKeysRepository.archive(decodedKey);
       return c.json({ success: result }, 200);
     } catch (err) {

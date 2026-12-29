@@ -73,6 +73,7 @@ import {
   uuidPathParam,
 } from "./_shared.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { isOwnerOrSpaceWriter } from "../../../utils/owner-or-space-writer.js";
 import {
   proposeChannelBind,
   derivePodWideBindWorkspace,
@@ -91,6 +92,7 @@ import {
  *   2. Channel lookup by (externalSource=discord, externalId) → 404
  *   3. channel.workspaceId present → 403
  *   4. resolveActingContext on the loaded workspace → 400/403
+ *   5. write access in that workspace (`isOwnerOrSpaceWriter`) → 403
  *
  * Returns `{ ok: true, workspaceId }` when all gates pass, or
  * `{ ok: false, status, body }` to return directly to the caller. The routes
@@ -147,6 +149,22 @@ async function resolveDiscordChannelForWrite(
   });
   if (!acting.ok) {
     return { ok: false, status: acting.status, body: { error: acting.error } };
+  }
+  // Membership is not enough: changing the channel needs write access in its
+  // space (a reader may still post there; that is a different door).
+  if (
+    !(await isOwnerOrSpaceWriter(acting.userId, {
+      ownerId: null,
+      workspaceId: channel.workspaceId,
+    }))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: `A channel ${action} needs write access in its space. Nothing was changed.`,
+      },
+    };
   }
 
   return { ok: true, workspaceId: channel.workspaceId };

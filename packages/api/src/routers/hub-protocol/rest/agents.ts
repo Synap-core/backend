@@ -63,6 +63,7 @@ import {
 import { setOrchestrator } from "../../../services/agent-dispatch/orchestrator.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { hubActingAgent } from "../utils.js";
 import {
   AgentRosterQuerySchema,
@@ -354,6 +355,26 @@ export function registerAgentsRoutes(app: HubHono): void {
     if (stale) return stale;
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
       return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    // The roster is pod-wide: it is synced by the pod's AI service (its
+    // `is_internal` key, or a pod-admin-minted `system` key) or by a pod
+    // admin's own key, the same callers that may register an AI service.
+    {
+      const keyType = c.get("keyType") as string | undefined;
+      const userId = c.get("userId") as string | undefined;
+      const allowed =
+        keyType === "is_internal" ||
+        keyType === "system" ||
+        (!!userId && !c.get("agentUserId") && (await isPodAdmin(userId)));
+      if (!allowed) {
+        return c.json(
+          {
+            error:
+              "Syncing the agent roster is for the pod's AI service or a pod admin. Nothing was changed.",
+          },
+          403
+        );
+      }
     }
 
     const body = SyncAgentsPayload.safeParse(await c.req.json());
