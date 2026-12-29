@@ -674,6 +674,8 @@ function bodyPage(o: Outline, facts: Facts): string {
   return `<main>${head}${settings.contents ? contents(o, facts) : ""}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}</main>`;
 }
 
+const RUNNING = '<div class="running">';
+
 /**
  * A page as its PDF is made from: the page AS IT IS STORED, so what somebody
  * changed by hand is in it, laid out for `paper` (`PAGE_PAPER`). On screen it
@@ -691,16 +693,27 @@ export function forPaper(
   const running =
     paper.header === "none"
       ? ""
-      : `<div class="running"><span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
-  // Its place is ours alone: first in the page.
-  const bare = html.replace(
-    /(<main\b[^>]*>)<div class="running">.*?<\/div>/s,
-    "$1"
-  );
-  const styled = bare.includes("</head>")
-    ? bare.replace("</head>", () => `${style}</head>`)
-    : bare + style;
-  return styled.replace(/<main\b[^>]*>/, (main) => main + running);
+      : `${RUNNING}<span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
+  // A stored page is anybody's HTML, up to 2 MB: found by plain searches, each
+  // reading it once, never by a pattern that could try again from every `<`.
+  const tag = html.indexOf("<main");
+  const end = tag < 0 ? -1 : html.indexOf(">", tag);
+  let page = html;
+  if (end >= 0) {
+    // Its place is ours alone: first in the page.
+    const from = end + 1;
+    const close = html.startsWith(RUNNING, from)
+      ? html.indexOf("</div>", from)
+      : -1;
+    page =
+      html.slice(0, from) +
+      running +
+      html.slice(close < 0 ? from : close + "</div>".length);
+  }
+  const head = page.indexOf("</head>");
+  return head < 0
+    ? page + style
+    : page.slice(0, head) + style + page.slice(head);
 }
 
 const NOTE = /^\s*notes\s?:/i;

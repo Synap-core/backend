@@ -148,6 +148,32 @@ describe("the person's page templates", () => {
     expect(await stored()).toContainEqual(later);
   });
 
+  it("a PDF template of before is offered as a page, its paper never lost", async () => {
+    const old = {
+      id: randomUUID(),
+      name: "Old PDF",
+      recipe: { type: "pdf", template: "memo", settings: { paper: "letter" } },
+    };
+    await h.client!.query(
+      `update user_preferences set ui_preferences = jsonb_set(ui_preferences, '{pageTemplates}', ui_preferences->'pageTemplates' || $2::jsonb) where user_id = $1`,
+      [U, JSON.stringify([old])]
+    );
+    const { templates } = await as(U).savePageTemplate({
+      name: "Beside it",
+      type: "page",
+      template: "blank",
+    });
+    expect(templates.find((t) => t.id === old.id)?.recipe).toMatchObject({
+      type: "page",
+      template: "memo",
+    });
+    const { rows } = await h.client!.query<{ t: unknown[] }>(
+      `select ui_preferences->'pageTemplates' as t from user_preferences where user_id = $1`,
+      [U]
+    );
+    expect(rows[0]!.t).toContainEqual(old);
+  });
+
   it("keeps 24, then refuses one more; the same name still replaces", async () => {
     const third = randomUUID();
     await h.client!.query(

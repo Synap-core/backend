@@ -85,6 +85,7 @@ const PAGES: MadePage[] = [
     mine: true,
     public: "live",
     pdf: false,
+    changedAt: new Date("2026-12-26T10:00:00Z"),
   },
   {
     pageId: "p2",
@@ -92,6 +93,7 @@ const PAGES: MadePage[] = [
     mine: true,
     public: "off",
     pdf: false,
+    changedAt: new Date("2026-12-26T10:00:00Z"),
   },
   {
     pageId: "p3",
@@ -99,6 +101,7 @@ const PAGES: MadePage[] = [
     mine: false,
     public: "off",
     pdf: true,
+    changedAt: new Date("2026-12-26T10:00:00Z"),
   },
 ];
 
@@ -232,7 +235,10 @@ const STEPS: {
     state: "changed-by-hand",
     element: (
       <Panel
-        moves={[{ do: "save" }, { do: "notSaved", why: "edited" }]}
+        moves={[
+          { do: "save", pageId: PAGE },
+          { do: "notSaved", why: "edited" },
+        ]}
         pages={PAGES}
       />
     ),

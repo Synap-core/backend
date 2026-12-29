@@ -41,10 +41,18 @@ describe("a recipe in the address", () => {
     ["page.pitch", "page"],
     ["page.update.width_huge", "page"],
     ["slides.recap.colour_red", "slides"],
-    ["pdf.memo", "page"],
+    ["pdf.poster", "page"],
     ["slides.<script>", "slides"],
   ] as const)("%s cannot be read: the defaults of %s", (raw, type) => {
     expect(recipeFromAddress(raw)).toEqual(defaultRecipe(type));
+  });
+
+  it("an address of a PDF of before opens the page of its template", () => {
+    expect(recipeFromAddress("pdf.memo.byline_true.paper_letter")).toEqual({
+      ...defaultRecipe("page"),
+      template: "memo",
+      settings: { ...defaultRecipe("page").settings, cover: "byline" },
+    });
   });
 
   it("no address at all opens no full page", () => {

@@ -38,10 +38,10 @@ export const en = {
   back: "Back",
   "act.update": "Update the page",
   "saved.closed": "The page is saved. It is in the document’s pages.",
-  "problem.gone":
-    "Nothing was saved: that page is no longer there. Save makes a new one.",
+  "saved.failed": "The page wasn’t saved. Open Page to see why.",
+  "problem.gone": "Nothing was saved: that page is no longer there.",
   "problem.moved":
-    "Nothing was saved: that page was changed by hand, and the settings have changed since.",
+    "Nothing was saved: that page was changed by hand, and what is on screen has changed since.",
   "panel.more": "More",
   "panel.redo": "Redo",
   "full.back": "Back to document",
@@ -137,8 +137,7 @@ export const en = {
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
   "share.named.on": "A public copy shows the writer’s name and the date.",
-  "share.named.off":
-    "The writer’s name and the date are left out. The settings can show them.",
+  "share.named.off": "The writer’s name and the date are left out.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
   "share.others.more": "and {n} more",
@@ -185,10 +184,11 @@ export const fr: Catalog<typeof en> = {
   "act.update": "Mettre à jour la page",
   "saved.closed":
     "La page est enregistrée. Elle est dans les pages du document.",
-  "problem.gone":
-    "Rien n’a été enregistré : cette page n’existe plus. Enregistrer en crée une nouvelle.",
+  "saved.failed":
+    "La page n’a pas été enregistrée. Ouvrez Page pour savoir pourquoi.",
+  "problem.gone": "Rien n’a été enregistré : cette page n’existe plus.",
   "problem.moved":
-    "Rien n’a été enregistré : cette page a été modifiée à la main, et les réglages ont changé depuis.",
+    "Rien n’a été enregistré : cette page a été modifiée à la main, et ce qui est à l’écran a changé depuis.",
   "panel.more": "Plus",
   "panel.redo": "Rétablir",
   "full.back": "Retour au document",
@@ -286,8 +286,7 @@ export const fr: Catalog<typeof en> = {
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
   "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
-  "share.named.off":
-    "Le nom de l’auteur et la date ne sont pas affichés. Les réglages permettent de les montrer.",
+  "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
   "share.pages.failed":
     "Impossible de vérifier les pages créées à partir de ce document.",
   "share.others": "Aussi ouvert à toute personne qui a le lien",

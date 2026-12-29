@@ -31678,6 +31678,8 @@ export interface MadePage {
 	public: "live" | "off" | "unknown";
 	/** Made while a PDF was a type: laid out for paper until it is updated. */
 	pdf: boolean;
+	/** When it last changed: what tells two of one template apart. */
+	changedAt: Date;
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {

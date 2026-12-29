@@ -24,6 +24,8 @@ export interface MadePage {
   public: "live" | "off" | "unknown";
   /** Made while a PDF was a type: laid out for paper until it is updated. */
   pdf: boolean;
+  /** When it last changed: what tells two of one template apart. */
+  changedAt: Date;
 }
 
 /** Ten templates; more than this many pages of one document is several people's. */
@@ -35,12 +37,17 @@ export async function madePagesOf(
 ): Promise<{ pages: MadePage[]; truncated: boolean }> {
   const rows = await scopedDb(
     AccessContext.operator({ userId: actor.userId })
-  ).findMany<{ id: string; userId: string; metadata: unknown }>(documents, {
+  ).findMany<{
+    id: string;
+    userId: string;
+    metadata: unknown;
+    updatedAt: Date;
+  }>(documents, {
     where: and(
       eq(documents.type, "html"),
       drizzleSql`${documents.metadata}->'madeFrom'->>'documentId' = ${documentId}`
     ),
-    columns: { id: true, userId: true, metadata: true },
+    columns: { id: true, userId: true, metadata: true, updatedAt: true },
     // Newest first, as the maker picks the page it renews.
     orderBy: desc(documents.createdAt),
     limit: MADE_PAGES_MAX + 1,
@@ -59,6 +66,7 @@ export async function madePagesOf(
           recipe: madeFrom.recipe,
           mine: row.userId === actor.userId,
           pdf: wasMadeAsPdf(row.metadata),
+          changedAt: row.updatedAt,
           public: copy.publication?.live
             ? "live"
             : copy.refusal === "not_allowed"

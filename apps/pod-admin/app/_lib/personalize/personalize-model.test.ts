@@ -17,7 +17,7 @@ import {
   pageToUpdate,
   panelMove,
   panelStart,
-  saveProblem,
+  saveProblem as problemOf,
   whoSees,
   type MadePage,
   type NotSaved,
@@ -87,7 +87,10 @@ describe("undo and redo", () => {
 });
 
 describe("a save that saved nothing", () => {
-  const save: PanelMove = { do: "save" };
+  const save: PanelMove = { do: "save", pageId: null };
+  /** No page of its own yet, unless given. */
+  const saveProblem = (s: PanelState, pages: MadePage[] = []) =>
+    problemOf(s, pages);
   const refused = (why: NotSaved): PanelMove => ({ do: "notSaved", why });
   const wide: PanelMove = { do: "setting", key: "width", value: "wide" };
 
@@ -112,6 +115,41 @@ describe("a save that saved nothing", () => {
     expect(saveProblem(run([save, wide, refused("edited")]))).toBe("moved");
   });
 
+  it("the yes is for the page it was about, never another of the same settings", () => {
+    const recipe = defaultRecipe("page");
+    const page = (pageId: string): MadePage => ({
+      pageId,
+      recipe,
+      mine: true,
+      public: "off",
+      pdf: false,
+      changedAt: new Date(0),
+    });
+    const pages = [page("a"), page("b")];
+    // A is being saved; the person goes to B before the answer.
+    const s = run([
+      { do: "update", pageId: "a", recipe },
+      { do: "save", pageId: "a" },
+      { do: "start" },
+      { do: "update", pageId: "b", recipe },
+      refused("edited"),
+    ]);
+    expect(pageToUpdate(s, pages)?.pageId).toBe("b");
+    expect(saveProblem(s, pages)).toBe("moved");
+    const onA = run([
+      { do: "update", pageId: "a", recipe },
+      { do: "save", pageId: "a" },
+      refused("edited"),
+    ]);
+    expect(saveProblem(onA, pages)).toBe("replace");
+  });
+
+  it("reopened after it: the preview and its reason, before the pages", () => {
+    const s = run([save, refused("failed"), { do: "reopen", pages: true }]);
+    expect(s.step).toBe("preview");
+    expect(saveProblem(s)).toBe("failed");
+  });
+
   it("the page already picked keeps what was changed since", () => {
     const pick = {
       do: "update",
@@ -121,6 +159,9 @@ describe("a save that saved nothing", () => {
     const s = run([pick, wide, { do: "reopen", pages: true }, pick]);
     expect(s.step).toBe("preview");
     expect(currentRecipe(s).settings.width).toBe("wide");
+    // Slides looked at meanwhile.
+    const back = run([{ do: "type", type: "slides" }, pick], s);
+    expect(currentRecipe(back)).toEqual(currentRecipe(s));
     // Another one, or another template since: that page's own recipe.
     const other = run([{ ...pick, pageId: "p2" }], s);
     expect(currentRecipe(other).settings.width).toBe("narrow");
@@ -152,7 +193,9 @@ describe("where the panel opens", () => {
     const reopen = (pages: boolean): PanelMove => ({ do: "reopen", pages });
     expect(run([reopen(false)], at).step).toBe("preview");
     expect(run([reopen(true)], at).step).toBe("start");
-    expect(run([{ do: "save" }, reopen(true)], at).step).toBe("preview");
+    expect(run([{ do: "save", pageId: null }, reopen(true)], at).step).toBe(
+      "preview"
+    );
     // Sharing the document as it is was a visit.
     expect(run([{ do: "document" }, reopen(false)]).step).toBe("start");
   });
@@ -166,6 +209,7 @@ describe("the page a save would update", () => {
     mine: true,
     public: "live",
     pdf: false,
+    changedAt: new Date(0),
     ...over,
   });
 

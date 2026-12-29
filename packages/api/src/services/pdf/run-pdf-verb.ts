@@ -288,7 +288,7 @@ export async function runPdfFromDocument(
   await assertMayKeepIn(ctx.userId, source.home);
   const route = toPdfRouteFor(source.mimeType)!;
   const bytes = Buffer.from(
-    paper && source.mimeType === "text/html"
+    paper && source.mimeType === "text/html" && !source.slides
       ? forPaper(source.content, paper, source.title)
       : source.content,
     "utf8"
@@ -508,6 +508,8 @@ interface SourceDocument {
   /** What the engine is sent: the readable Markdown, or the page's HTML. */
   content: string;
   mimeType: "text/markdown" | "text/html";
+  /** A made page of slides: each is its own sheet, whatever paper is asked. */
+  slides: boolean;
   /** The document's entity (the `derived_from` target), when it has one. */
   entityId: string | null;
   /** Where its readers are decided (`sourceHomeOf`). */
@@ -551,6 +553,17 @@ async function releaseBodyOf(
     content: read.content,
     release: { versionId, releaseNumber: release.number },
   };
+}
+
+/** A page this pod made as slides (`metadata.madeFrom`). */
+function isMadeSlides(metadata: unknown): boolean {
+  const from = (
+    metadata as {
+      madeFrom?: { recipe?: { type?: unknown }; look?: unknown };
+    } | null
+  )?.madeFrom;
+  // (`look`: a page made before recipes.)
+  return from?.recipe?.type === "slides" || from?.look === "slides";
 }
 
 /**
@@ -611,6 +624,7 @@ async function loadSourceDocument(
     title,
     content: isPage ? content : printableMarkdown(content),
     mimeType: isPage ? "text/html" : "text/markdown",
+    slides: isPage && isMadeSlides(doc.metadata),
     ...(released ? { release: released.release } : {}),
     ...(await documentHolder(documentId, doc)),
   };

@@ -55,6 +55,8 @@ const h = vi.hoisted(() => ({
   /** A PDF is being made (`exportPdf`), and what was asked of it. */
   pdfRunning: false,
   printed: [] as unknown[],
+  /** `documents.getAt` reads said to be out of date. */
+  stale: [] as unknown[],
   /** The window: `sm` and up, or a phone. */
   wide: true,
   /** The body of the page's release; null when it has none. */
@@ -97,6 +99,7 @@ vi.mock("../../../lib/trpc", async () => {
           get: { ...nothing, fetch: async () => ({}) },
           pageSource: nothing,
           madePages: nothing,
+          getAt: { invalidate: async (i: unknown) => void h.stale.push(i) },
           list: nothing,
         },
         shares: { publicCopy: nothing, listPageShares: nothing },
@@ -675,6 +678,7 @@ beforeEach(() => {
   h.people = [];
   h.pdfRunning = false;
   h.printed = [];
+  h.stale = [];
   h.wide = true;
   vi.stubGlobal("matchMedia", () => ({
     matches: h.wide,
@@ -716,6 +720,7 @@ const held = (over: Record<string, unknown> = {}) => ({
   mine: true,
   public: "off",
   pdf: false,
+  changedAt: new Date("2026-12-26T10:00:00Z"),
   ...over,
 });
 
@@ -783,12 +788,15 @@ describe("its pages first, when the document has some", () => {
         r.textContent,
       ])
     ).toEqual([
-      ["/open/document/" + PAGE, "Page · ReportAnyone with the linkUpdate"],
+      [
+        "/open/document/" + PAGE,
+        "Page · Report26 Dec 2026 · Anyone with the linkUpdate",
+      ],
       // Somebody else's: a save of yours would not renew it.
-      ["/open/document/p2", "Slides · PitchMade by someone else"],
+      ["/open/document/p2", "Slides · Pitch26 Dec 2026 · Made by someone else"],
       [
         "/open/document/p3",
-        "Page · ReportLaid out as a PDF · Not checked: whether it is publicUpdate",
+        "Page · Report26 Dec 2026 · Laid out as a PDF · Not checked: whether it is publicUpdate",
       ],
     ]);
     // Three rows (one is not yours), Show all, as it is, another, Close.
@@ -1267,6 +1275,8 @@ describe("Save", () => {
     expect(count()).toBe(9);
     await act(async () => h.answer("ok"));
     expect(h.went).toHaveLength(1);
+    // The PDF step reads the page there: not the one of before.
+    expect(h.stale).toEqual([{ documentId: PAGE }]);
   });
 
   it("the panel closed meanwhile: said, and nobody is taken anywhere", async () => {
@@ -1277,6 +1287,43 @@ describe("Save", () => {
     await act(async () => h.answer("ok"));
     expect(h.went).toEqual([]);
     expect(h.toasts[0]).toContain("The page is saved");
+  });
+
+  it("another page picked before the answer: its yes is never for that one", async () => {
+    h.make = "waits";
+    h.pages.list = [held({ pageId: "a" }), held({ pageId: "b" })];
+    await open();
+    const update = (row: number) =>
+      click(panel().querySelectorAll("[data-its-pages] li button")[row]);
+    await update(0);
+    await click(named("Update the page"));
+    await click(named("Back"));
+    await click(named("Back"));
+    await update(1);
+    await act(async () => h.answer("CONFLICT"));
+    // Page a's edits: nothing here offers to replace page b's.
+    expect(named("Replace the changes")).toBeUndefined();
+    expect(filled()).toEqual(["Update the page"]);
+    h.make = "ok";
+    await click(named("Update the page"));
+    expect(h.sent.map((m) => [m.pageId, m.replaceEdits])).toEqual([
+      ["a", false],
+      ["b", false],
+    ]);
+  });
+
+  it("it failed meanwhile: said, and the panel reopens on the reason", async () => {
+    h.make = "waits";
+    h.pages.list = [held()];
+    await open();
+    await click(named("Update", panel()));
+    await click(named("Update the page"));
+    await click(named("Close", panel()));
+    await act(async () => h.answer("FORBIDDEN"));
+    expect(h.toasts).toEqual(["The page wasn’t saved. Open Page to see why."]);
+    await click(named("Page"));
+    expect(panel().textContent).toContain("Step 2 of 2");
+    expect(panel().querySelector("[role=alert]")).toBeTruthy();
   });
 
   it("waits until the pod said which pages exist: none is overwritten unsaid", async () => {

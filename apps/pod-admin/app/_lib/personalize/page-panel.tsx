@@ -28,6 +28,7 @@ import {
   openShare,
   type ShareState,
 } from "../object/share/share-menu";
+import { pageDate } from "../object/content/made-page";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
 import { Preview } from "./page-preview";
@@ -43,7 +44,7 @@ import { TemplateGallery } from "./template-gallery";
 import { TypeTabs } from "./type-tabs";
 import { useMyTemplates } from "./use-my-templates";
 import { WhoCanSee } from "./who-can-see";
-import { templateWord, typeWord } from "./words";
+import { templateWord, typeWord, usePageLanguage } from "./words";
 
 export interface PagePanelProps {
   state: PanelState;
@@ -183,6 +184,7 @@ function ItsPages({
   onClose,
 }: PagePanelProps & { pages: readonly MadePage[] }) {
   const t = useT(PERSONALIZE_CATALOGS);
+  const lang = usePageLanguage();
   const [all, setAll] = useState(false);
   const shown = all ? pages : pages.slice(0, PAGES_SHOWN);
   const said = (p: MadePage): string | null =>
@@ -224,6 +226,7 @@ function ItsPages({
               </span>
               <span className="type-meta block text-foreground/65">
                 {[
+                  pageDate(p.changedAt.toISOString(), lang),
                   p.pdf ? t("start.pdf") : null,
                   p.mine ? null : t("start.others"),
                   said(p),

@@ -35,6 +35,12 @@ export type PanelStep = "start" | "choose" | "preview" | "document";
 /** Why a save saved nothing: `edited` = its page was changed by hand. */
 export type NotSaved = "failed" | "notAllowed" | "gone" | "edited";
 
+/** A save: of what, and over which page (null: a new one). */
+interface Attempt {
+  recipe: PageRecipe;
+  pageId: string | null;
+}
+
 export interface PanelState {
   step: PanelStep;
   type: PageType;
@@ -42,9 +48,9 @@ export interface PanelState {
   /** The page picked to update; a save renews it while its type and template stay. */
   updating: string | null;
   /** The pod is making this one. */
-  saving: PageRecipe | null;
+  saving: Attempt | null;
   /** The last save saved nothing: what it was for, and why. */
-  notSaved: { recipe: PageRecipe; why: NotSaved } | null;
+  notSaved: (Attempt & { why: NotSaved }) | null;
   /** The recipes before each change, the last one nearest; and those undone. */
   past: readonly PageRecipe[];
   future: readonly PageRecipe[];
@@ -64,7 +70,7 @@ export type PanelMove =
   | { do: "reopen"; pages: boolean }
   /** A page the document has: its own recipe, to change. */
   | { do: "update"; pageId: string; recipe: PageRecipe }
-  | { do: "save" }
+  | { do: "save"; pageId: string | null }
   | { do: "saved" }
   | { do: "notSaved"; why: NotSaved };
 
@@ -133,11 +139,16 @@ export type SaveProblem =
   /** The same, but the settings have moved since: that yes is not on offer. */
   | "moved";
 
-export function saveProblem(state: PanelState): SaveProblem | null {
+export function saveProblem(
+  state: PanelState,
+  pages: readonly MadePage[]
+): SaveProblem | null {
   if (!state.notSaved) return null;
-  const { why, recipe } = state.notSaved;
+  const { why, recipe, pageId } = state.notSaved;
   if (why !== "edited") return why;
-  return recipeKey(recipe) === recipeKey(currentRecipe(state))
+  // The yes is for that page and those settings, and no other.
+  return recipeKey(recipe) === recipeKey(currentRecipe(state)) &&
+    pageId === (pageToUpdate(state, pages)?.pageId ?? null)
     ? "replace"
     : "moved";
 }
@@ -184,7 +195,9 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
     case "document":
       return { ...state, step: move.do };
     case "reopen":
-      // Its pages first, when it has some; else where the person was.
+      // A save that failed meanwhile first, with its reason; then its pages,
+      // when it has some; else where the person was.
+      if (state.notSaved) return { ...state, step: "preview" };
       return !state.saving && (move.pages || state.step === "document")
         ? { ...state, step: "start" }
         : state;
@@ -192,10 +205,9 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
       // The one already picked, with what was changed since.
       if (
         state.updating === move.pageId &&
-        recipe.type === move.recipe.type &&
-        recipe.template === move.recipe.template
+        state.recipes[move.recipe.type].template === move.recipe.template
       )
-        return { ...state, step: "preview" };
+        return { ...state, type: move.recipe.type, step: "preview" };
       return {
         ...changed(state, move.recipe),
         step: "preview",
@@ -203,7 +215,11 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
         notSaved: null,
       };
     case "save":
-      return { ...state, saving: recipe, notSaved: null };
+      return {
+        ...state,
+        saving: { recipe, pageId: move.pageId },
+        notSaved: null,
+      };
     case "saved":
       return { ...state, saving: null };
     case "notSaved":
@@ -211,7 +227,10 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
         ...state,
         step: "preview",
         saving: null,
-        notSaved: { recipe: state.saving ?? recipe, why: move.why },
+        notSaved: {
+          ...(state.saving ?? { recipe, pageId: state.updating }),
+          why: move.why,
+        },
       };
   }
 }

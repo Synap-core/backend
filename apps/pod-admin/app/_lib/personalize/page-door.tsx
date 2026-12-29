@@ -15,7 +15,14 @@
  * state, at the document's own address with `?make=` (`page-address.ts`).
  */
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addToast } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
@@ -175,12 +182,13 @@ export function PageDoor({
     failed: pages.isError,
     retry: () => void pages.refetch(),
   };
+  const [opening, startOpening] = useTransition();
   // Closed while it was saved: the person is elsewhere, so it is only said.
   const looking = useRef(false);
   looking.current = open || full.isOpen;
   const onSave = (replaceEdits: boolean) => {
-    move({ do: "save" });
     const renews = pageToUpdate(state, made.pages ?? []);
+    move({ do: "save", pageId: renews?.pageId ?? null });
     make.mutate(
       {
         documentId,
@@ -194,13 +202,15 @@ export function PageDoor({
           move({ do: "saved" });
           if (looking.current) {
             setOpen(false);
-            full.goTo(`/open/document/${pageId}`);
+            startOpening(() => full.goTo(`/open/document/${pageId}`));
           } else addToast({ title: t("saved.closed"), color: "success" });
         },
         onError: (err) => {
           const code = err.data?.code;
           // The page it would update is gone: the next save makes one.
           if (code === "NOT_FOUND") void pages.refetch();
+          if (!looking.current)
+            addToast({ title: t("saved.failed"), color: "danger" });
           move({
             do: "notSaved",
             why:
@@ -247,6 +257,7 @@ export function PageDoor({
         isOpen={full.isOpen}
         onClose={full.close}
         onSave={onSave}
+        opening={opening}
         made={made}
         state={state}
         onMove={move}

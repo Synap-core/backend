@@ -40,6 +40,8 @@ export interface PageStudioProps {
   /** Back to the document, where the panel is open. */
   onClose: () => void;
   onSave: (replaceEdits: boolean) => void;
+  /** The page just saved is opening in this one's place. */
+  opening: boolean;
   made: MadePagesRead;
   documentId: string;
   /** The document's name. */
@@ -74,6 +76,7 @@ function Studio({
   onMove,
   onClose,
   onSave,
+  opening,
   made,
   documentId,
   title,
@@ -152,7 +155,12 @@ function Studio({
               onSave={() => setNaming(true)}
               onMove={onMove}
             />
-            <SaveButton state={state} made={made} onSave={onSave} />
+            <SaveButton
+              state={state}
+              made={made}
+              onSave={onSave}
+              opening={opening}
+            />
           </>
         )}
       </header>

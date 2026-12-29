@@ -37,10 +37,18 @@ export interface SaveProps {
   onSave: (replaceEdits: boolean) => void;
 }
 
-export function SaveButton({ state, made, onSave }: SaveProps) {
+export function SaveButton({
+  state,
+  made,
+  onSave,
+  opening = false,
+}: SaveProps & {
+  /** The page just saved is on its way: once is enough. */
+  opening?: boolean;
+}) {
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
-  const replace = saveProblem(state) === "replace";
+  const replace = saveProblem(state, made.pages ?? []) === "replace";
   const updates = pageToUpdate(state, made.pages ?? []) !== null;
   return (
     <Button
@@ -48,8 +56,10 @@ export function SaveButton({ state, made, onSave }: SaveProps) {
       color="primary"
       radius="md"
       className="shrink-0"
-      isLoading={state.saving !== null}
-      isDisabled={state.saving !== null || (!made.pages && !made.failed)}
+      isLoading={state.saving !== null || opening}
+      isDisabled={
+        state.saving !== null || opening || (!made.pages && !made.failed)
+      }
       onPress={() => onSave(replace)}
     >
       {replace
@@ -96,12 +106,12 @@ export function SaveNote({
         <Spinner size="sm" aria-hidden />
         {t("making.line", {
           title,
-          template: templateWord(t, state.saving.template),
+          template: templateWord(t, state.saving.recipe.template),
         })}
       </p>
     );
   }
-  const problem = saveProblem(state);
+  const problem = saveProblem(state, made.pages ?? []);
   switch (problem) {
     case "failed":
       return <ErrorNote message={t("failed.line")} />;

@@ -648,6 +648,21 @@ describe("pdf.from_document prints an HTML page", () => {
     expect(engine.converts).toHaveLength(1);
   });
 
+  it("slides go as stored, whatever paper is asked", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    await q(`update documents set metadata = $2::jsonb where id = $1`, [
+      documentId,
+      JSON.stringify({ madeFrom: { recipe: { type: "slides" } } }),
+    ]);
+    await runPdfFromDocument(
+      { documentId, paper: { paper: "letter" } },
+      ctx({ workspaceId: null }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    expect(engine.converts[0]!.body).toContain(PAGE);
+  });
+
   it("goes as stored, as a .html, to the HTML route; the PDF is kept in the page's space with nothing to link to", async () => {
     const documentId = await bareDocument("html", "text/html", PAGE);
     const out = await runPdfFromDocument(

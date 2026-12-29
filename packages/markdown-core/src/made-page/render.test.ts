@@ -331,6 +331,20 @@ describe("a page on paper", () => {
     expect(forPaper(own, paper(), "T")).toContain("My line");
   });
 
+  it.each([
+    ["<main ", "a tag that never ends"],
+    ['<main><div class="running">', "a header that never ends"],
+    ["</head", "a head that never ends"],
+    ["<main>", "many mains"],
+  ])("2 MB of %j is laid out at once", (piece) => {
+    const hostile = piece.repeat(Math.ceil(2_000_000 / piece.length));
+    const start = performance.now();
+    expect(forPaper(hostile, paper(), "T")).toContain("@page");
+    // Read a few times over it takes milliseconds; tried again from every
+    // piece, minutes.
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("a page with no head and no main still gets its paper", () => {
     expect(forPaper("<p>x</p>", paper(), "T")).toContain("<p>x</p><style>");
   });
