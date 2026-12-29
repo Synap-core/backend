@@ -161,7 +161,7 @@ export function DocumentFacts({ documentId }: { documentId: string }) {
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
         {values.map(([name, value]) => (
           <Fragment key={name}>
-            <dt className={FACT}>{`{{${name}}}`}</dt>
+            <dt className={`justify-self-start ${FACT}`}>{`{{${name}}}`}</dt>
             <dd title={value} className="truncate text-right text-foreground">
               {value}
             </dd>
