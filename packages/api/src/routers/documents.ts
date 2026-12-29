@@ -66,6 +66,7 @@ import { documentExportProcedures } from "./document-export.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import {
   canEditDocument,
   isReleasedOnlyReader,
@@ -316,7 +317,11 @@ export const documentsRouter = router({
       // podProcedure dropped workspaceProcedure's membership gate — re-assert the
       // write on the RESOLVED workspace (editor+ for a workspace row; the owner
       // for a pod-wide row), never a request-supplied id.
-      await assertWorkspaceWrite(db, userId, { workspaceId, ownerId: userId });
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId,
+        ownerId: userId,
+        asks: { subjectType: "document", action: "create" },
+      });
       // Lineage only to a document the caller may read (NOT_FOUND otherwise),
       // so a copy can never point at someone else's hidden document.
       const duplicatedFrom = input.duplicatedFrom
@@ -408,7 +413,11 @@ export const documentsRouter = router({
       const workspaceId = placement.workspaceId;
       // podProcedure dropped workspaceProcedure's membership gate — re-assert the
       // write on the RESOLVED workspace, never a request-supplied id.
-      await assertWorkspaceWrite(db, userId, { workspaceId, ownerId: userId });
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId,
+        ownerId: userId,
+        asks: { subjectType: "document", action: "create" },
+      });
       const docType = normalizeDocumentType(input.type, "markdown");
       // The ONE create door: fresh-key upload + row + v1 checkpoint; an html
       // page (by type or mime type) through the HTML page door.
@@ -510,6 +519,7 @@ export const documentsRouter = router({
       await assertWorkspaceWrite(db, userId, {
         workspaceId: source.workspaceId,
         ownerId: userId,
+        asks: { subjectType: "document", action: "create" },
       });
       const body = await readCurrentDocumentBody(source);
       if (body.omitted || !readsAsMarkdown(source, body.content)) {
@@ -937,6 +947,12 @@ export const documentsRouter = router({
       if (document.userId !== userId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized" });
       }
+      await assertTeamRoleMayWrite(userId, {
+        subjectType: "document",
+        action: "delete",
+        workspaceId: document.workspaceId,
+        data: { id: document.id },
+      });
 
       const versions = await db.query.documentVersions.findMany({
         where: eq(documentVersions.documentId, input.documentId),

@@ -58,7 +58,15 @@ import { auditLog } from "../utils/audit-log.js";
 export type TeamRoleGivenAt =
   | { kind: "pod" }
   | { kind: "space"; workspaceId: string }
-  | { kind: "project"; projectId: string };
+  | {
+      kind: "project";
+      projectId: string;
+      /**
+       * The project's space, which the checks read the actor's seat at when
+       * they hold none on the project itself (project, else space, else pod).
+       */
+      workspaceId?: string | null;
+    };
 
 /** A refusal of the write door, in the words of tRPC. */
 export function asTrpcError(err: unknown): unknown {
@@ -168,7 +176,10 @@ function placeOf(at: TeamRoleGivenAt): TeamRolePlace {
   return at.kind === "space"
     ? { workspaceId: at.workspaceId }
     : at.kind === "project"
-      ? { projectId: at.projectId }
+      ? {
+          projectId: at.projectId,
+          ...(at.workspaceId ? { workspaceId: at.workspaceId } : {}),
+        }
       : {};
 }
 
@@ -207,6 +218,9 @@ export async function giveTeamRole(args: {
         "An AI holds no seat: it acts through its person's role. Give the role to the person.",
     });
   let seat: TeamRoleSeat;
+  // Where the role lands, for the width check: a project's actor is read at
+  // the project, else in its space (never their pod seat by default).
+  let wherePlaced: TeamRoleGivenAt = at;
   if (at.kind === "space") {
     const [space] = await db
       .select({ id: workspaces.id })
@@ -235,12 +249,13 @@ export async function giveTeamRole(args: {
       .limit(1);
     if (!project) throw new TRPCError({ code: "NOT_FOUND" });
     await assertAnchorAdmin(db, actorId, project);
+    wherePlaced = { ...at, workspaceId: project.workspaceId };
     seat = { kind: "project", projectId: at.projectId, userId };
   } else {
     await assertPodAdmin(actorId);
     seat = { kind: "pod", userId };
   }
-  await assertNotWider(actorId, at, {
+  await assertNotWider(actorId, wherePlaced, {
     permissions: role.permissions,
     base,
     acts: role.acts ?? {},
@@ -259,8 +274,7 @@ export async function giveTeamRole(args: {
         "This person has no seat here. Add them first, then give them a role.",
     });
   // A seat in a space or a project: the same fact as a change of its role.
-  // (A pod seat has no catalogued fact yet; its event comes with pod admin's
-  // Roles page.)
+  // (A pod seat has no catalogued fact yet.)
   if (at.kind !== "pod")
     auditLog({
       subjectType: at.kind === "space" ? "workspaceMembers" : "projectMembers",

@@ -61,6 +61,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { verifyPermission, getWorkspaceMembership } from "@synap/database";
@@ -98,6 +99,16 @@ function viewVisibleWhere(userId: string) {
   return viewReadableWhere(userId, undefined);
 }
 
+type ViewAccessRow = {
+  id?: string;
+  workspaceId: string | null;
+  userId: string;
+  projectId?: string | null;
+  exposedAt?: Date | null;
+  type?: string;
+  metadata?: unknown;
+};
+
 /**
  * The ONE row-level access predicate for a single, already-loaded view — the
  * imperative twin of `viewVisibleWhere` above, and now the only place any
@@ -134,16 +145,28 @@ function viewVisibleWhere(userId: string) {
  * is never widened.
  */
 export async function assertViewAccess(
-  view: {
-    workspaceId: string | null;
-    userId: string;
-    projectId?: string | null;
-    exposedAt?: Date | null;
-    type?: string;
-    metadata?: unknown;
-  },
+  view: ViewAccessRow,
   callerUserId: string,
-  requiredPermission: "read" | "write" | "write-content"
+  requiredPermission: "read" | "write" | "write-content" | "delete"
+): Promise<void> {
+  await assertViewFloor(view, callerUserId, requiredPermission);
+  if (requiredPermission === "read") return;
+  // The person's TEAM ROLE answers a write too, as it does for records: a
+  // role that names views lists `view.update` / `view.delete`; one that
+  // names none follows its base, which the floor above enforced.
+  await assertTeamRoleMayWrite(callerUserId, {
+    subjectType: "view",
+    action: requiredPermission === "delete" ? "delete" : "update",
+    workspaceId: view.workspaceId,
+    ...(view.id ? { data: { id: view.id } } : {}),
+  });
+}
+
+/** The membership floor of a view (see `assertViewAccess`). */
+async function assertViewFloor(
+  view: ViewAccessRow,
+  callerUserId: string,
+  requiredPermission: "read" | "write" | "write-content" | "delete"
 ): Promise<void> {
   if (
     requiredPermission === "write-content" &&
@@ -668,6 +691,13 @@ export const viewsRouter = router({
       // pod scope, so a key pinned to a space fails closed (S7).
       if (!effectiveWorkspaceId && !pinnedProjectId) {
         await assertKeyMayWrite({
+          subjectType: "view",
+          action: "create",
+          workspaceId: null,
+          data: { id: reservedViewId },
+        });
+        // A pod-wide view passes no gate: the team role answers here.
+        await assertTeamRoleMayWrite(ctx.userId, {
           subjectType: "view",
           action: "create",
           workspaceId: null,
@@ -2139,8 +2169,14 @@ export const viewsRouter = router({
             message: "Only the project's owner or an admin deletes its board",
           });
         }
+        await assertTeamRoleMayWrite(ctx.userId, {
+          subjectType: "view",
+          action: "delete",
+          workspaceId: view.workspaceId,
+          data: { id: view.id },
+        });
       } else {
-        await assertViewAccess(view, ctx.userId, "write");
+        await assertViewAccess(view, ctx.userId, "delete");
       }
 
       // Delete view via ViewRepository

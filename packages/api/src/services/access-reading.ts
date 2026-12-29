@@ -41,7 +41,9 @@ import {
   inArray,
   isNull,
   membershipHolderIds,
+  rolesOfSeats,
   type KeyReach,
+  type TeamRoleView,
 } from "@synap/database";
 import {
   apiKeys,
@@ -408,20 +410,54 @@ async function memberGrants(userId: string): Promise<{
     .select({
       workspaceId: workspaceMembers.workspaceId,
       role: workspaceMembers.role,
+      teamRoleId: workspaceMembers.teamRoleId,
     })
     .from(workspaceMembers)
     .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
-  return memberGrantsOf(null, rows);
+  return memberGrantsOf(null, await withHeldRoles(rows));
 }
 
+/** A member's space seats with the team role each holds (`rolesOfSeats`). */
+async function withHeldRoles(
+  rows: readonly {
+    workspaceId: string;
+    role: string;
+    teamRoleId: string | null;
+  }[]
+): Promise<MemberSeat[]> {
+  const held = await rolesOfSeats(
+    db,
+    rows.map((r) => ({
+      kind: "space" as const,
+      role: r.role,
+      teamRoleId: r.teamRoleId,
+    }))
+  );
+  return rows.map((r, i) => ({
+    workspaceId: r.workspaceId,
+    role: r.role,
+    held: held[i]!.role,
+  }));
+}
+
+type MemberSeat = {
+  workspaceId: string;
+  role: string;
+  /** The team role the seat holds (`rolesOfSeats`, as enforcement reads it). */
+  held: TeamRoleView;
+};
+
 /**
- * A member's grants from their pod-admin role (Full everywhere) or their
- * space roles (`memberRolePermissions`: viewer → See, editor → Change,
- * admin/owner → Full; every area but Secrets below Full). Pure.
+ * A member's grants from their pod-admin role (Full everywhere) or the team
+ * role each space seat holds: a role a person made or a template shipped
+ * reads as what it lists (the grant enforcement reads, `personGrantOf`); a
+ * default row as its member role (`memberRolePermissions`: viewer → See,
+ * editor → Change, admin/owner → Full; every area but Secrets below Full).
+ * Pure.
  */
 function memberGrantsOf(
   podRole: string | null,
-  rows: readonly { workspaceId: string; role: string }[]
+  rows: readonly MemberSeat[]
 ): { grants: KeyAccessGrant[]; source: AccessSource } {
   if (podRole)
     return {
@@ -431,8 +467,11 @@ function memberGrantsOf(
   const grants: KeyAccessGrant[] = [];
   for (const r of rows) {
     grants.push({
-      // The one rule, shared with pod admin's Roles page (`member-roles.ts`).
-      permissions: memberRolePermissions(r.role),
+      // A default row reads as its member role, the one rule shared with pod
+      // admin's Roles page (`member-roles.ts`).
+      permissions: r.held.systemKey
+        ? memberRolePermissions(r.role)
+        : r.held.permissions,
       workspaceIds: [r.workspaceId],
       expiresAt: null,
     });
@@ -911,6 +950,7 @@ export async function listHolderAccess(
         userId: workspaceMembers.userId,
         workspaceId: workspaceMembers.workspaceId,
         role: workspaceMembers.role,
+        teamRoleId: workspaceMembers.teamRoleId,
       })
       .from(workspaceMembers),
     podAdminRolesOf(),
@@ -1119,9 +1159,11 @@ export async function listHolderAccess(
 
   const spaceNames = Object.fromEntries(spaceRows.map((w) => [w.id, w.name]));
   if (want("member")) {
-    const rolesOf = new Map<string, { workspaceId: string; role: string }[]>();
-    for (const m of memberRows)
-      rolesOf.set(m.userId, [...(rolesOf.get(m.userId) ?? []), m]);
+    const rolesOf = new Map<string, MemberSeat[]>();
+    const seatsHeld = await withHeldRoles(memberRows);
+    memberRows.forEach((m, i) =>
+      rolesOf.set(m.userId, [...(rolesOf.get(m.userId) ?? []), seatsHeld[i]!])
+    );
     for (const { userId } of people) {
       const person = userOf.get(userId);
       if (!person || person.userType === "agent") continue;

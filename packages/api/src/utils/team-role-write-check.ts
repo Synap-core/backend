@@ -31,6 +31,7 @@
  *    admins, never widened by asking.
  *  - A failed read THROWS; the gate then refuses.
  */
+import { TRPCError } from "@trpc/server";
 import {
   db,
   teamRoleRefusalSentence,
@@ -87,6 +88,22 @@ export async function teamRoleWriteDenial(
     ),
   });
   return refused ? roleRefusal(refused.role, refused.key) : null;
+}
+
+/**
+ * The same ask for a human door that throws: FORBIDDEN in the refusal's
+ * words when the person's team role does not allow `write` where it lands.
+ * The ONE shape of "this door asks the team role" for documents and views
+ * (`assertWorkspaceWrite`'s `asks`, `loadEditableDocument`,
+ * `assertViewAccess`); `personId` is the acting person, or an agent (its
+ * person's seats answer).
+ */
+export async function assertTeamRoleMayWrite(
+  personId: string,
+  write: GrantWriteInput
+): Promise<void> {
+  const denied = await teamRoleWriteDenial(personId, write);
+  if (denied) throw new TRPCError({ code: "FORBIDDEN", message: denied });
 }
 
 /**
