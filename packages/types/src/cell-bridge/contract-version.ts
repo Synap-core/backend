@@ -544,5 +544,10 @@
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
  *      the default, so it holds the bundle.
+ *  67  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 67; a pod on 66
+ *      refuses the fn, so it holds the bundle. From 67 the shape also holds
+ *      the aggregate's fns.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 66;
+export const CELL_BRIDGE_CONTRACT_VERSION = 67;
