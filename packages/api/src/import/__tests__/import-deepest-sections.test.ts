@@ -24,7 +24,7 @@ import type { ImportItem } from "../import-items.js";
 const SLUGS = new Set(["note", "knowledge", "question"]);
 
 const FILLER =
-  "A long paragraph about storage keys, wallets and their rotation, so the note is past every short-note rule. ".repeat(
+  "A long paragraph about locker numbers, memberships and their rotation, so the note is past every short-note rule. ".repeat(
     6
   );
 
@@ -101,7 +101,7 @@ const GRAINS = [
   "### Drifter",
   "",
   "### Other grains:",
-  "Nature made 2 other sets of grains, acting like the first 4:",
+  "The mill sells 2 other sets of grains, packed like the first 4:",
   "- Ember < Flare < Blaze",
   "",
   "But the other 2 sets are unstable, and quickly turn into the first set.",

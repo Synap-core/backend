@@ -29,6 +29,7 @@ import {
   desc,
   drizzleSql,
   eq,
+  getBoundingKey,
   getNamedSessionId,
   getRequestApiKeyId,
   gt,
@@ -128,8 +129,13 @@ async function blockSession(r: SessionRefusal): Promise<void> {
 }
 
 export interface AccessRefusalInput {
-  /** The refused key; absent = the calling key (`getRequestApiKeyId`); none = nothing recorded. */
+  /**
+   * The refused key; absent = the calling key (`getRequestApiKeyId`), else the
+   * key bounding a delegated turn (`getBoundingKey`); none = nothing recorded.
+   */
   readonly keyId: string | null | undefined;
+  /** The session it was made in, when the door knows it before the context does. */
+  readonly sessionId?: string | null;
   /** The missing grant-grammar permissions (`agent.read`). */
   readonly permissions: readonly string[];
   /** The door or tool that refused (`synap_list_agents`, `write`). */
@@ -150,14 +156,20 @@ export function noteAccessRefusal(
   input: AccessRefusalInput
 ): Promise<string | null> {
   try {
-    const keyId = input.keyId ?? getRequestApiKeyId();
-    const permissions = normalizeRequestPermissions(input.permissions);
+    const own = input.keyId ?? getRequestApiKeyId();
+    const bounding = own ? undefined : getBoundingKey();
+    const keyId = own ?? bounding?.keyId;
+    const asked = normalizeRequestPermissions(input.permissions);
+    // On the bounding key, only what ITS OWN grant lacks.
+    const permissions = bounding
+      ? missingPermissions(asked, bounding.permissions)
+      : asked;
     if (!keyId || permissions.length === 0) return Promise.resolve(null);
     const now = input.now ?? Date.now();
     const slot = `${keyId}|${requestPermissionsKey(permissions)}`;
     // The session it was made in, read HERE, inside the request: a run's
     // turn end reads the refusals of its own session (0484).
-    const named = getNamedSessionId();
+    const named = input.sessionId ?? getNamedSessionId();
     const sessionId = named && isUuid(named) ? named : null;
     const seen = windowByKeySet.get(slot);
     if (seen && now - seen.at < REFUSAL_WINDOW_MS) {
@@ -207,7 +219,9 @@ export function noteAccessRefusal(
         permissions,
         door: input.door.slice(0, 120) || "unknown",
         count,
-        fileRequest: !input.app,
+        // The bounding key is the person's Synap AI: never an app's, though
+        // its grant names a client.
+        fileRequest: !!bounding || !input.app,
         now,
         sessionId,
       })

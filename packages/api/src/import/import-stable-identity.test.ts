@@ -704,7 +704,7 @@ describe("settling a run against what the pod holds around its notes", () => {
       op: "create_entity",
       ref: "e0",
       profileSlug: "knowledge",
-      title: "Gravity has no quantum equation",
+      title: "Hydration has no cold formula",
     },
     edge("derived_from", "e0", "src0"),
     edge("references", "src0", "src1"),
@@ -723,7 +723,7 @@ describe("settling a run against what the pod holds around its notes", () => {
         {
           id: OLDER,
           kind: "question",
-          title: "Why gravity has no quantum equation",
+          title: "Why hydration has no cold formula",
           properties: {},
         },
       ],
@@ -745,7 +745,7 @@ describe("settling a run against what the pod holds around its notes", () => {
         op: "create_entity",
         ref: "e0",
         profileSlug: "question",
-        title: "Why gravity has no quantum equation",
+        title: "Why hydration has no cold formula",
         existingEntityId: OLDER,
       },
       // Another type between the same two ends is another link.
@@ -776,37 +776,37 @@ describe("an older copy of the note is not the record an idea repeats", () => {
   const NOTE = "00000000-0000-4000-8000-00000000000a";
   const COPY = "00000000-0000-4000-8000-00000000000b";
   const note = [
-    "### Other fermions:",
-    "Nature made 2 other set of Fermions, acting like the other 4:",
-    "- Electron < Muon < Tau",
-    "- Down quark < Strange < Bottom",
-    "But the other 2 generations of particles are unstable, and rapidly transform to the first generation. And we don't know why 2nd and 3rd generation exists.",
-    "## Bosons: force => 4",
-    ">Each force as is own boson",
-    "- Photons, responsible of electromagnetism",
-    "- Gluon, responsible of the strong force",
+    "### Other flours:",
+    "The mill makes 2 other set of Flours, acting like the other 4:",
+    "- Rye < Spelt < Emmer",
+    "- Oat grain < Barley < Maize",
+    "But the other 2 batches of ingredients are unstable, and rapidly transform to the first batch. And we don't know why 2nd and 3rd batch exists.",
+    "## Starters: levain => 4",
+    ">Each dough as is own starter",
+    "- Poolish, responsible of fermentation",
+    "- Biga, responsible of the stiff dough",
   ].join("\n");
   // An earlier import's rewording of the whole note.
   const rewording = [
-    "Other fermions: two other generations act like the first four: Electron < Muon < Tau; Down < Strange < Bottom quark. The other 2 generations of particles are unstable and rapidly transform to the first generation. Why the 2nd and 3rd generations exist is unknown, we don't know.",
-    "Bosons: force => 4. Each force has its own boson: Photons (responsible of electromagnetism); Gluon (responsible of the strong force). Nature made 2 other set of Fermions.",
+    "Other flours: two other batches act like the first four: Rye < Spelt < Emmer; Oat < Barley < Maize grain. The other 2 batches of ingredients are unstable and rapidly transform to the first batch. Why the 2nd and 3rd batches exist is unknown, we don't know.",
+    "Starters: levain => 4. Each dough has its own starter: Poolish (responsible of fermentation); Biga (responsible of the stiff dough). The mill makes 2 other set of Flours.",
   ].join("\n");
   const copy = (kind: string, content: string) => ({
     id: COPY,
     kind,
-    title: "Standard Model particles: fermions and bosons overview",
+    title: "Country Loaf ingredients: flours and starters overview",
     properties: {},
     body: { content },
   });
   const run = (
     profileSlug: string,
-    title = "Heavier generations decay into the first one"
+    title = "Heavier batches decay into the first one"
   ): CompositeProposalOperation[] => [
     {
       op: "create_entity",
       ref: "src0",
       profileSlug: "note",
-      title: "The standard model",
+      title: "The country loaf",
       content: note,
       existingEntityId: NOTE,
     },
@@ -816,13 +816,13 @@ describe("an older copy of the note is not the record an idea repeats", () => {
       profileSlug,
       title,
       content:
-        "But the other 2 generations of particles are unstable, and rapidly transform to the first generation.",
+        "But the other 2 batches of ingredients are unstable, and rapidly transform to the first batch.",
     },
     {
       op: "create_entity",
       ref: "p0",
       profileSlug: "person",
-      title: "Paul Dirac",
+      title: "Paul Calvel",
     },
     {
       op: "create_relation",
@@ -859,13 +859,13 @@ describe("an older copy of the note is not the record an idea repeats", () => {
   });
 
   it("an idea titled as the note folds into it, its links with it", () => {
-    const ops = run("knowledge", "The Standard Model");
+    const ops = run("knowledge", "The Country Loaf");
     const out = settle(
       "knowledge",
       copy("note", rewording),
-      "The Standard Model"
+      "The Country Loaf"
     );
-    expect([...out.folded]).toEqual([["e0", "The Standard Model"]]);
+    expect([...out.folded]).toEqual([["e0", "The Country Loaf"]]);
     expect(out.linkedRefs.size).toBe(0);
     expect(out.operations).toEqual([
       ops[0],
@@ -901,7 +901,7 @@ describe("an older copy of the note is not the record an idea repeats", () => {
 
   it("an older record about one part of the note is still linked", () => {
     const part =
-      "The 2nd and 3rd generations of particles are unstable and rapidly transform to the first generation.";
+      "The 2nd and 3rd batches of ingredients are unstable and rapidly transform to the first batch.";
     const out = settle("knowledge", copy("knowledge", part));
     expect([...out.linkedRefs]).toEqual(["e0"]);
     expect(out.folded.size).toBe(0);

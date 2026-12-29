@@ -25,7 +25,9 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
+import { podOwner } from "../utils/owner-person.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
+import { users } from "../schema/index.js";
 
 export type PodUserAccess = {
   podRole: "owner" | "admin" | "member";
@@ -222,4 +224,24 @@ export function hasActivePodAccess(access: PodUserAccess): boolean {
     access.podRole === "owner" ||
     access.podRole === "admin"
   );
+}
+
+/**
+ * The pod's current owner as the Control Plane records one: their email and
+ * the SAME projection `readPodUserAccess` gives every other door (the ownership
+ * notice sent after "Change the owner" uses it too), so a pull and a push carry
+ * one shape. `null` when the pod has no live human owner. A failed read throws.
+ */
+export async function readPodOwnerAccess(
+  conn: Pick<typeof db, "select"> = db
+): Promise<{ email: string; access: PodUserAccess } | null> {
+  const ownerId = await podOwner(conn);
+  if (!ownerId) return null;
+  const [row] = await conn
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, ownerId))
+    .limit(1);
+  if (!row?.email) return null;
+  return { email: row.email, access: await readPodUserAccess(ownerId, conn) };
 }

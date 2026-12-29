@@ -25,7 +25,7 @@ const ops = (): CompositeProposalOperation[] => [
     op: "create_entity",
     ref: "src0",
     profileSlug: "note",
-    title: "WineSafe",
+    title: "TrailMate",
     projectRef: "vproject0",
   },
   {
@@ -38,19 +38,19 @@ const ops = (): CompositeProposalOperation[] => [
   {
     op: "create_project",
     ref: "vproject0",
-    name: "WineSafe",
+    name: "TrailMate",
     subjectRef: "src0",
     resilient: true,
   },
   {
     op: "create_view",
     ref: "vview0",
-    name: "WineSafe",
+    name: "TrailMate",
     viewType: "list",
     workspaceId: "ws-1",
     scopeProfileSlugs: ["note"],
     projectRef: "vproject0",
-    stableKey: "import-view:project:winesafe",
+    stableKey: "import-view:project:trailmate",
   },
   {
     op: "create_view",
@@ -128,7 +128,7 @@ describe("materializeCompositeGraph — an import's projects and views", () => {
     const calls = vi.mocked(viewCaller.create).mock.calls.map((c) => c[0]);
     expect(calls[0]).toMatchObject({
       projectId: "proj-1",
-      stableKey: "import-view:project:winesafe",
+      stableKey: "import-view:project:trailmate",
       entityIds: [],
     });
     expect(calls[1]).toMatchObject({

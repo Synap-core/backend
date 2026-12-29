@@ -172,6 +172,10 @@ export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
     "perf.report": PERF_READ_PERMISSION,
   });
 
+/** The permission an intent's run needs (`capability.<intent>.run`). */
+export const intentRunPermission = (intent: string) =>
+  `capability.${intent}.run`;
+
 /** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
 export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
   FENCED_RAW_VERB_PERMISSIONS

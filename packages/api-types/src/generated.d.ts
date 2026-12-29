@@ -30805,6 +30805,12 @@ export interface PodConsentView {
 	decision: "consent" | "silent";
 	/** Why the person decides on the screen; null when it is silent. */
 	reason: PodConsentReason | null;
+	/**
+	 * When silent, why: `pod` = a pod admin approved the app for everyone;
+	 * `remembered` = this person already accepted it and signs in on a new
+	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
+	 */
+	source?: "pod" | "remembered";
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -40594,6 +40600,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+	text?: string;
 	title: string;
 	/** Units engine: the unit left out, by its place in its note. */
 	unit?: number;
@@ -41096,11 +41104,13 @@ export interface SetupOffer {
 	/** The catalog kind of an installable offer (what the install door takes). */
 	catalogKind?: string;
 	/**
-	 * TRUE only when every verb it is known to call is one of THIS tool's verbs
-	 * declared `kind: "read"`, and nothing in it is unclassifiable. False for
-	 * anything that calls another tool's verb, an unknown verb, or a step this
-	 * reader cannot classify; false for every catalog package (its body is not
-	 * read here). Never a guess: false is the safe answer.
+	 * TRUE only when every verb it is known to call is PROVABLY a read by the
+	 * capability gate's own rule (a builtin in `READ_ONLY_BUILTIN_VERBS`, or a
+	 * verb whose authored declaration is a read that sends no body of its own),
+	 * and nothing in it is unclassifiable. False for an unknown verb, a step this
+	 * reader cannot classify, and every playbook (an agent run: its pod writes
+	 * are not bounded by its tools list); false for every catalog package (its
+	 * body is not read here). Never a guess: false is the safe answer.
 	 */
 	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */

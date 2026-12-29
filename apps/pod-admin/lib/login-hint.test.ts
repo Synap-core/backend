@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   loginHintFor,
+  signInHintFor,
   signInAgainReason,
   withLoginHint,
   withoutFederatedSignIn,
@@ -88,5 +89,28 @@ describe("withoutFederatedSignIn", () => {
     expect(out.ui.nodes.map((n) => n.group)).toEqual(["default", "password"]);
     expect(out.id).toBe("f");
     expect(flow.ui.nodes).toHaveLength(3);
+  });
+});
+
+describe("signInHintFor", () => {
+  it("reads `cloud` from the consent the sign-in returns to", () => {
+    expect(
+      signInHintFor(
+        undefined,
+        "/oauth/consent?client_id=app&synap_sign_in=cloud"
+      )
+    ).toBe("cloud");
+  });
+  it("reads /login's own `synap_sign_in`", () => {
+    expect(signInHintFor("cloud", "/")).toBe("cloud");
+  });
+  it("keeps only that value, and only on the consent", () => {
+    expect(signInHintFor("password", "/")).toBeNull();
+    expect(signInHintFor("Cloud", "/")).toBeNull();
+    expect(
+      signInHintFor(undefined, "/oauth/consent?synap_sign_in=password")
+    ).toBeNull();
+    expect(signInHintFor(undefined, "/review?synap_sign_in=cloud")).toBeNull();
+    expect(signInHintFor(undefined, "/oauth/consent?client_id=app")).toBeNull();
   });
 });

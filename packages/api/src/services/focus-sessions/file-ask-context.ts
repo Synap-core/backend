@@ -37,7 +37,7 @@ import {
   notInArray,
   or,
   drizzleSql,
-  getRequestApiKeyId,
+  getAskingApiKeyId,
 } from "@synap/database";
 import { accessRefusals, accessRequests } from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
@@ -284,10 +284,11 @@ const logger = createLogger({ module: "file-ask-context" });
  * and the key lacks it (`fileRequestForPermissionQuestions`: the pod files
  * the request itself, then the question joins it). A question that names a
  * permission never joins a request that does not ask it. The key is the request's
- * own (`getRequestApiKeyId`): a session login reads nothing. A failed read
+ * own, or the one bounding a delegated turn (`getAskingApiKeyId`): a session
+ * login reads nothing. A failed read
  * files the question as asked (logged), never stops the write.
  */
-async function readOpenAccessRequestFor(
+export async function readOpenAccessRequestFor(
   sessionId: string | null | undefined,
   slots: readonly ExpectedOutput[]
 ): Promise<string | undefined> {
@@ -295,7 +296,7 @@ async function readOpenAccessRequestFor(
     !slots.some((s) => s.owner === "human" && s.blockedReason === "permission")
   )
     return undefined;
-  const keyId = getRequestApiKeyId();
+  const keyId = getAskingApiKeyId();
   if (!keyId) return undefined;
   const refused = sessionId
     ? await readRefusedRequest(sessionId, keyId)

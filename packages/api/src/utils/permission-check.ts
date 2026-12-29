@@ -50,6 +50,7 @@ import {
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
+  runWithoutBoundingKey,
   callingKeyAttribution,
   computeProposalDedupHash,
   podGovernanceModeOf,
@@ -1591,7 +1592,10 @@ export async function checkPermissionOrPropose(
 export async function previewPermissionDecision(
   opts: PermissionCheckOpts
 ): Promise<PermissionDecisionPreview> {
-  const result = await evaluatePermission(withNamedSession(opts), true);
+  // A dry run records no refusal on a delegated turn's bounding key.
+  const result = await runWithoutBoundingKey(() =>
+    evaluatePermission(withNamedSession(opts), true)
+  );
   if ("__dryRunPropose" in result) return { decision: "propose" };
   if ("denied" in result) return { decision: "deny", reason: result.reason };
   if (result.granted === true) return { decision: "execute" };
