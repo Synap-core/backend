@@ -23,8 +23,9 @@
  *
  * COST: the audience asks the accounts the realtime server says are listening
  * (`listeningUserIds`), people and agents alike: a push to a room with no
- * socket reaches nobody. When that set cannot be read, it asks every account
- * of the pod. Runs and slots move often (the run reaper's bulk sweeps), so
+ * socket reaches nobody. The set is read again after the checks, and the
+ * accounts that connected during them are asked too. When it cannot be read,
+ * the audience asks every account of the pod. Runs and slots move often (the run reaper's bulk sweeps), so
  * each account's answer about a run or a slot is MEMOISED for a few seconds
  * ({@link AUDIENCE_TTL_MS}): a burst of moves of one subject asks the floor
  * once per account. The listening set itself is never memoised, so a reader
@@ -204,12 +205,36 @@ const audienceMemo = new Map<
 /** A slower answer than this is no answer: every account is asked. */
 const LISTENERS_TIMEOUT_MS = 1_000;
 
+/** The listeners request on the wire, and the one that will follow it. */
+let inFlight: Promise<string[] | null> | null = null;
+let following: Promise<string[] | null> | null = null;
+
+/**
+ * {@link readListeningUserIds}, one request at a time. A caller never gets the
+ * answer of a request that started before it asked (it could miss an account
+ * connected since): callers arriving while one is on the wire share the next.
+ */
+export function listeningUserIds(): Promise<string[] | null> {
+  if (following) return following;
+  if (inFlight) {
+    following = inFlight.then(() => {
+      following = null;
+      return listeningUserIds();
+    });
+    return following;
+  }
+  inFlight = readListeningUserIds().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
 /**
  * The accounts a push to `user:<id>` can reach now (realtime
  * `GET /bridge/listeners`), or null when that cannot be read: realtime down,
  * older than the route, slow, or refusing. Null is "unknown", never "nobody".
  */
-async function listeningUserIds(): Promise<string[] | null> {
+async function readListeningUserIds(): Promise<string[] | null> {
   try {
     const url = process.env.REALTIME_URL || "http://localhost:4001";
     const res = await fetch(`${url}/bridge/listeners`, {
@@ -238,16 +263,25 @@ function readersOf(
   mayRead: (userId: string) => Promise<boolean>
 ): Promise<string[]> {
   return runOutsideRequestContext(async () => {
-    const ids =
-      (await listeningUserIds()) ??
+    const everyone = async () =>
       (await db.select({ id: users.id }).from(users)).map((u) => u.id);
     const readers: string[] = [];
-    for (let i = 0; i < ids.length; i += AUDIENCE_CONCURRENCY) {
-      const part = ids.slice(i, i + AUDIENCE_CONCURRENCY);
-      const ok = await Promise.all(part.map(mayRead));
-      part.forEach((id, j) => {
-        if (ok[j]) readers.push(id);
-      });
+    const ask = async (ids: string[]) => {
+      for (let i = 0; i < ids.length; i += AUDIENCE_CONCURRENCY) {
+        const part = ids.slice(i, i + AUDIENCE_CONCURRENCY);
+        const ok = await Promise.all(part.map(mayRead));
+        part.forEach((id, j) => {
+          if (ok[j]) readers.push(id);
+        });
+      }
+    };
+    const listening = await listeningUserIds();
+    await ask(listening ?? (await everyone()));
+    if (listening) {
+      // Again: an account that connected during the checks is owed the push.
+      const asked = new Set(listening);
+      const now = (await listeningUserIds()) ?? (await everyone());
+      await ask(now.filter((id) => !asked.has(id)));
     }
     return readers;
   });

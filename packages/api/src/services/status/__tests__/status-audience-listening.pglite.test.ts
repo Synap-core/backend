@@ -33,7 +33,11 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { entityAudience, statusAudience } from "../status-floor.js";
+import {
+  entityAudience,
+  listeningUserIds,
+  statusAudience,
+} from "../status-floor.js";
 
 const PERSON = "user-person";
 const AGENT = "user-agent";
@@ -174,6 +178,55 @@ describe("the live-update audience asks the listening accounts", () => {
     listeners = answer;
     expect((await entityAudience(LIVE)).sort()).toEqual([AGENT, PERSON].sort());
     expect(bound).toContain(STRANGER);
+  });
+
+  const askedAbout = (id: string) => bound.filter((v) => v === id).length;
+
+  it("an account that connects during the checks is asked, and nobody twice", async () => {
+    listening(STRANGER);
+    await entityAudience(LIVE);
+    const once = askedAbout(STRANGER);
+    bound = [];
+    listeners = async () => {
+      listening(STRANGER, PERSON);
+      return { ok: true, json: async () => ({ userIds: [STRANGER] }) };
+    };
+    expect(await entityAudience(LIVE)).toEqual([PERSON]);
+    expect(askedAbout(STRANGER)).toBe(once);
+  });
+
+  it("the list turning unreadable after the checks: the others are asked", async () => {
+    listeners = async () => {
+      listeners = async () => Promise.reject(new Error("refused"));
+      return { ok: true, json: async () => ({ userIds: [STRANGER] }) };
+    };
+    expect((await entityAudience(LIVE)).sort()).toEqual([AGENT, PERSON].sort());
+  });
+
+  it("concurrent callers share the next request, never one already sent", async () => {
+    const answers: Array<(userId: string) => void> = [];
+    listeners = () =>
+      new Promise((resolve) => {
+        answers.push((userId) =>
+          resolve({ ok: true, json: async () => ({ userIds: [userId] }) })
+        );
+      });
+    const first = listeningUserIds();
+    const second = listeningUserIds();
+    const third = listeningUserIds();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    answers[0]!("before");
+    expect(await first).toEqual(["before"]);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    // Asked while the second request is on the wire: the third's answer.
+    const late = listeningUserIds();
+    answers[1]!("after");
+    expect(await second).toEqual(["after"]);
+    expect(await third).toEqual(["after"]);
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    answers[2]!("later");
+    expect(await late).toEqual(["later"]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("a reader who connects within the memo's lifetime is heard", async () => {

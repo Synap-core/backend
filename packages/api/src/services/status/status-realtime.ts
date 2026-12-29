@@ -152,9 +152,14 @@ export function statusSignalPush(
   };
 }
 
+/** The latest push of each subject still on its way. */
+const lastOfSubject = new Map<string, Promise<void>>();
+
 /**
- * Send one status event to each reader's room. Resolves once every POST is
- * handed to the bridge; never throws.
+ * Send one status event to each reader's room, after the pushes of the same
+ * subject that were emitted before it: a slow audience read must not let an
+ * older state arrive last. Resolves once every POST is handed to the bridge;
+ * never throws.
  */
 export async function sendStatusPush<P>(push: StatusPush<P>): Promise<void> {
   const ctx = {
@@ -171,26 +176,37 @@ export async function sendStatusPush<P>(push: StatusPush<P>): Promise<void> {
     );
     return;
   }
-  let readers: string[];
-  try {
-    readers = await statusAudience(push.subject);
-  } catch (err) {
-    logger.warn(
-      { ...ctx, err },
-      "status event not sent: its readers could not be read"
-    );
-    return;
-  }
-  try {
-    for (const userId of readers) {
-      postToBridge(
-        JSON.stringify({ event: push.event, data: push.payload, userId }),
-        ctx
+  const key = `${push.subject.type}:${push.subject.id}`;
+  const before = lastOfSubject.get(key);
+  // Asked now, posted in turn.
+  const audience = statusAudience(push.subject).then(
+    (readers) => ({ readers, err: undefined }),
+    (err: unknown) => ({ readers: null, err })
+  );
+  const sent = (async () => {
+    await before;
+    const { readers, err } = await audience;
+    if (!readers) {
+      logger.warn(
+        { ...ctx, err },
+        "status event not sent: its readers could not be read"
       );
+      return;
     }
-  } catch (err) {
-    logger.warn({ ...ctx, err }, "status event not sent to every reader");
-  }
+    try {
+      for (const userId of readers) {
+        postToBridge(
+          JSON.stringify({ event: push.event, data: push.payload, userId }),
+          ctx
+        );
+      }
+    } catch (err) {
+      logger.warn({ ...ctx, err }, "status event not sent to every reader");
+    }
+  })();
+  lastOfSubject.set(key, sent);
+  await sent;
+  if (lastOfSubject.get(key) === sent) lastOfSubject.delete(key);
 }
 
 /** Push a transition log row to its readers (a no-op for any other row). */
