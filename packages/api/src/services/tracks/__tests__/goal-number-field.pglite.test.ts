@@ -445,6 +445,32 @@ describe("the door: entities.aggregate", () => {
     await refused({ dateField: "amount" }, /is a number, not a date/);
   });
 
+  it("space × project (a frame's project filter): only what is in both", async () => {
+    const { projectId } = await work(() => []);
+    await invoice(projectId, B, "paid", { amount: 100 });
+    await invoice(projectId, A, "paid", { amount: 20 });
+    // In the space, filed in no project.
+    const loose = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at, updated_at)
+       values ($1, $2, $3, 'invoice', $4, 'Invoice', 'paid', '{"amount": 3}'::jsonb, now(), now())`,
+      [loose, OWNER, B, INVOICE]
+    );
+    const read = (more: Record<string, unknown>) =>
+      door().aggregate({
+        profileSlug: "invoice",
+        field: "amount",
+        fn: "sum",
+        workspaceId: B,
+        ...more,
+      });
+    expect(
+      (await read({ projectId, projectWithinWorkspace: true })).value
+    ).toBe(100);
+    // CONTROL: the space alone holds the loose one too.
+    expect((await read({})).value).toBeGreaterThanOrEqual(103);
+  });
+
   it("a record of a space the reader may not read is not in it", async () => {
     const { projectId } = await work(() => []);
     await invoice(projectId, B, "paid", { amount: 100 });
