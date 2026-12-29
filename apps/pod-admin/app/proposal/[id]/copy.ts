@@ -421,9 +421,11 @@ export const en = {
   "vault.lists.project": "Lists the project {project}",
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
-  // An import's review: its quality line, the count on Approve, and why a
-  // card was changed.
-  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  // An import's review: what it adds and what to check, the count on Approve,
+  // and why a card was changed.
+  "import.adds": "Adds {list}",
+  "import.quality.check":
+    "{n, plural, one {# thing to check} other {# things to check}}",
   "import.changedBy": "Why the import changed this",
   "import.quality.blocker": "Blocker",
   "import.leftOut.count":
@@ -848,7 +850,9 @@ export const fr: Catalog<typeof en> = {
   "vault.lists.project": "Liste le projet {project}",
   "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
   "vault.projectLeftOut": "Son projet est laissé de côté.",
-  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.adds": "Ajoute {list}",
+  "import.quality.check":
+    "{n, plural, one {# point à vérifier} other {# points à vérifier}}",
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
   "import.quality.blocker": "Bloquant",
   "import.leftOut.count":

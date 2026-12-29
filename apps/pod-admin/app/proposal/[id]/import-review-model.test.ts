@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  cleanLeftOutReason,
+  importAdditions,
   importApproveCount,
   importChangesOf,
   readImportLeftOut,
@@ -95,6 +97,62 @@ describe("import review model", () => {
     expect(
       readImportLeftOut({ quality: { foldedRecords: [null] } })
     ).toBeNull();
+  });
+
+  it("a left-out reason loses markdown marks and unit numbers", () => {
+    expect(cleanLeftOutReason("left out: beyond unit 1 context")).toBe("");
+    expect(
+      cleanLeftOutReason("left out: only a heading, already in units 2, 3")
+    ).toBe("only a heading");
+    expect(
+      cleanLeftOutReason('left out: the title "Bike rides\n=====" alone')
+    ).toBe('the title "Bike rides " alone');
+    expect(cleanLeftOutReason("## A list\n---\nof  errands")).toBe(
+      "A list of errands"
+    );
+    expect(
+      cleanLeftOutReason("the import's checks left it out (no-own-content)")
+    ).toBe("the import's checks left it out");
+  });
+
+  it("a passage opens only when it says more than its title", () => {
+    const row = (title: string, text: string) =>
+      readImportLeftOut({
+        quality: {
+          foldedRecords: [{ title, text, file: "R.md", reason: "x", unit: 1 }],
+        },
+      })?.items[0];
+    expect(row("Saturday ride", "Saturday ride\n=====")?.text).toBeNull();
+    expect(row("Saturday ride", "## Saturday ride.")?.text).toBeNull();
+    expect(row("## Saturday ride", "## Saturday ride")?.title).toBe(
+      "Saturday ride"
+    );
+    expect(row("Saturday ride…", "Saturday ride along the river")?.text).toBe(
+      "Saturday ride along the river"
+    );
+  });
+
+  it("additions count by kind what is created and not left out", () => {
+    const records = [
+      { ref: "p1", kind: "project", op: "create" },
+      { ref: "v1", kind: "view", op: "create" },
+      { ref: "e1", kind: "note", op: "create" },
+      { ref: "e2", kind: "note", op: "create" },
+      { ref: "e3", kind: "note", op: "update" },
+    ];
+    expect(importAdditions({ records, dispositions: {}, structure })).toEqual([
+      { kind: "note", n: 2 },
+      { kind: "project", n: 1 },
+      { kind: "view", n: 1 },
+    ]);
+    // A project left out takes its view with it.
+    expect(
+      importAdditions({
+        records,
+        dispositions: { p1: { status: "reject" } },
+        structure,
+      })
+    ).toEqual([{ kind: "note", n: 2 }]);
   });
 
   it("what the import changed is read per ref", () => {
