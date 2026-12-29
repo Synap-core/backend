@@ -289,7 +289,10 @@ function personReadsWholeStreamOf(
 /**
  * A room is `<prefix>:<id>`, a live stream of its subject: it is read as one
  * read of that subject. `user:` carries the pod-wide events of one person, which
- * no grant can bound: a person joins their own, a key its own user's only. A
+ * no grant can bound: a person joins their own, a key its own user's only. It
+ * is NOT narrowed by a team role: the realtime server joins it unasked
+ * (`selfRoomsOf`, and the presence sweep skips it), needs-you and conversation
+ * events ride on it, so a narrowing here would never be consulted. A
  * `channel:` / `view:` room of a bound key must live in the key's space: a
  * stream is judged on its subject's own workspace, so a pod-wide one is out.
  */
@@ -300,10 +303,7 @@ async function readsRoom(p: Principal, roomId: string): Promise<boolean> {
   if (!id) return false;
   switch (prefix) {
     case "user":
-      return (
-        id === (p.key?.userId ?? p.userId) &&
-        (await personReadsWholeStreamOf(p, null))
-      );
+      return id === (p.key?.userId ?? p.userId);
     case "workspace":
       // A space's room streams every record of it: a team role that reads
       // less there (0597) is refused the ROOM, never streamed what it cannot

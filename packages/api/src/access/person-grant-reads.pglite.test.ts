@@ -21,12 +21,23 @@
  * embeddings), the graph signal and rank strategy of `retrieve`, event
  * appends, audit log, the job queue.
  *
+ * THE ROLE IS MADE AS POD ADMIN MAKES IT, not hand-built: `grantRoles.create`
+ * with `["entity.*.read"]` (what "New role" sends), then `grantRoles.update`
+ * with what the kinds grid leaves when every kind but the engagement is
+ * turned off (`setKindCell`: `entity.engagement.*` lines only). Such a role
+ * names records ONLY, so the second half of this file pins that it narrows
+ * along records alone: the holder still reads documents, views, channels and
+ * events in the space (a role narrows only what it names, as for writes).
+ *
  * NOT COVERED HERE: the timeline (its read runs on a raw pg client; the seam
  * `timelineEventsWhere` ANDs the person clause), realtime room joins (a
  * separate process: no person grant is entered there).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -90,6 +101,7 @@ vi.mock("../services/retrieval/rank-strategy.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { grantRolesRouter } from "../routers/grant-roles.js";
 import { getRequestPersonGrant } from "@synap/database";
 import { markServedRequest } from "./guest-containment.js";
 import { runWithPersonGrantOf } from "./person-grant.js";
@@ -111,8 +123,18 @@ import {
   executeRelatedEntitiesStep,
 } from "@synap/jobs/workers/steps/entity-lookup.js";
 import { eq } from "drizzle-orm";
-import { entities } from "@synap/database/schema";
+import {
+  channels,
+  documents,
+  entities,
+  events,
+  focusSessions,
+  notifications,
+  personalities,
+  views,
+} from "@synap/database/schema";
 import { runForPerson } from "./person-grant.js";
+import { personGrantReadPredicate } from "./grant-read.js";
 import { canJoinRoom, userPrincipal } from "./door.js";
 import { AccessContext, scopedDb } from "./index.js";
 
@@ -122,7 +144,12 @@ const ED = "pg-editor"; // the control: the same seat, a system row
 const W = randomUUID();
 const ENGAGEMENT = randomUUID();
 const DEAL = randomUUID();
-const FIELD_ROLE = randomUUID();
+const POD_ADMIN_SPACE = randomUUID();
+const PODW = "pg-pod-field-worker"; // the same role, held at the POD seat
+let FIELD_ROLE = "";
+const PLAIN_DOC = randomUUID(); // a document that is no record's body
+const FW_CHANNEL = randomUUID(); // the Field worker's own conversation in W
+const NOTE_EVENT = randomUUID(); // an event about no record
 const ENG = randomUUID();
 const DEAL1 = randomUUID();
 const DEAL_BODY = randomUUID(); // the deal's body document
@@ -134,22 +161,24 @@ const OWN_DEAL: Record<string, string> = {
 };
 const SECRET = "Big deal secret";
 
-/** What a Field worker may do: engagements, and the plumbing around them. */
+/**
+ * What a Field worker may do, as the kinds grid leaves it: it started as
+ * `entity.*.read`, and every kind but the engagement was turned off.
+ */
 const FIELD_PERMISSIONS = [
   "entity.engagement.read",
   "entity.engagement.create",
   "entity.engagement.update",
-  "view.read",
-  "relation.read",
-  "event.read",
-  "document.read",
-  "facet.read",
-  "profile.read",
-  "property_def.read",
-  "project.read",
-  "session.read",
-  "channel.read",
 ];
+
+const migration = (file: string) =>
+  readFileSync(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      `../../../database/migrations/${file}`
+    ),
+    "utf8"
+  );
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -182,7 +211,9 @@ async function answer(read: () => Promise<unknown>): Promise<unknown> {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const id of [OWNER, FW, ED])
+  await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
+  await h.client!.exec(migration("0597_team_roles.sql"));
+  for (const id of [OWNER, FW, ED, PODW])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `${id}@example.test`]
@@ -191,19 +222,45 @@ beforeAll(async () => {
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Field',$2,'{}'::jsonb)`,
     [W, OWNER]
   );
+  // Pod admin is a real space with the owner seated, as the gate reads it.
   await q(
-    `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
-     values ($1,'pod','Field worker','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
-    [FIELD_ROLE, FIELD_PERMISSIONS]
+    `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1,'Pod admin','pod-admin',$2,'{}'::jsonb)`,
+    [POD_ADMIN_SPACE, OWNER]
   );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), POD_ADMIN_SPACE, OWNER]
+  );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$4,'owner'), ($2,$5,'member'), ($3,$6,'member')`,
+    [randomUUID(), randomUUID(), randomUUID(), OWNER, FW, ED]
+  );
+  // The role, through the door pod admin uses: made from "New role"'s
+  // `entity.*.read`, then edited to the engagement kind only.
+  const admin = grantRolesRouter.createCaller({
+    authenticated: true,
+    userId: OWNER,
+  } as never);
+  const made = await admin.create({
+    name: "Field worker",
+    grant: { permissions: ["entity.*.read"] },
+    forPeople: true,
+  });
+  FIELD_ROLE = made.id;
+  await admin.update({
+    id: made.id,
+    name: "Field worker",
+    grant: { permissions: FIELD_PERMISSIONS },
+    forPeople: true,
+  });
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values
        ($1,$4,$5,'owner',null), ($2,$4,$6,'editor',$8), ($3,$4,$7,'editor',null)`,
     [randomUUID(), randomUUID(), randomUUID(), W, OWNER, FW, ED, FIELD_ROLE]
   );
   await q(
-    `insert into pod_members (id, user_id, pod_role) values ($1,$4,'owner'), ($2,$5,'member'), ($3,$6,'member')`,
-    [randomUUID(), randomUUID(), randomUUID(), OWNER, FW, ED]
+    `insert into pod_members (id, user_id, pod_role, team_role_id) values ($1,$2,'member',$3)`,
+    [randomUUID(), PODW, FIELD_ROLE]
   );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id, origin) values
@@ -250,6 +307,19 @@ beforeAll(async () => {
     `insert into views (id, user_id, workspace_id, type, name, scope_profile_ids, query, config)
      values ($1,$2,$3,'table','Deals',ARRAY[$4]::uuid[],'{}'::jsonb,'{}'::jsonb)`,
     [VDEAL, OWNER, W, DEAL]
+  );
+  await q(
+    `insert into documents (id, user_id, workspace_id, title) values ($1,$2,$3,'Site notes')`,
+    [PLAIN_DOC, OWNER, W]
+  );
+  await q(
+    `insert into channels (id, user_id, workspace_id, title) values ($1,$2,$3,'My conversation')`,
+    [FW_CHANNEL, FW, W]
+  );
+  await q(
+    `insert into events (id, type, subject_id, subject_type, user_id, workspace_id, data, source)
+     values ($1,'documents.create.completed',$2,'document',$3,$4,'{}'::jsonb,'api')`,
+    [NOTE_EVENT, PLAIN_DOC, OWNER, W]
   );
 }, 120_000);
 
@@ -386,6 +456,14 @@ describe("a team role narrows what its holder reads", () => {
     expect(await canJoinRoom(userPrincipal(FW), `user:${FW}`)).toBe(true);
   });
 
+  it("realtime: a role held at the POD seat keeps its person's own room (the realtime server joins it unasked)", async () => {
+    // The door must say what the server does: `user:<id>` is not narrowed by
+    // a team role (needs-you and conversation events ride on it).
+    expect(await canJoinRoom(userPrincipal(PODW), `user:${PODW}`)).toBe(true);
+    // Never somebody else's.
+    expect(await canJoinRoom(userPrincipal(PODW), `user:${FW}`)).toBe(false);
+  });
+
   it("realtime: the deal's body opens no document room for the Field worker", async () => {
     expect(await resolveDocumentRoomAccess(ED, DEAL_BODY)).not.toBe("none");
     expect(await resolveDocumentRoomAccess(FW, DEAL_BODY)).toBe("none");
@@ -394,5 +472,58 @@ describe("a team role narrows what its holder reads", () => {
   it("the Field worker still reads the engagement (narrowed, not blinded)", async () => {
     const list = await caller(entitiesRouter, FW).list!({ limit: 50 });
     expect(text(list)).toContain(ENG);
+  });
+
+  it("a role that names only records narrows only records: documents, views, channels and events in the space still read", async () => {
+    // Through the real doors, as the Field worker.
+    expect(
+      await runWithPersonGrantOf(FW, () => loadReadableDocument(FW, PLAIN_DOC))
+    ).toBeTruthy();
+    const view = await caller(viewsRouter, FW).get!({ id: VDEAL });
+    expect(text(view)).toContain(VDEAL);
+    const seen = await runWithPersonGrantOf(FW, async () => {
+      const read = scopedDb(AccessContext.operator({ userId: FW }));
+      return {
+        channel: (
+          await read.findMany(channels, { where: eq(channels.id, FW_CHANNEL) })
+        ).length,
+        event: (
+          await read.findMany(events, { where: eq(events.id, NOTE_EVENT) })
+        ).length,
+      };
+    });
+    expect(seen).toEqual({ channel: 1, event: 1 });
+    // The same role still narrows the records: not the deal.
+    const list = await caller(entitiesRouter, FW).list!({ limit: 50 });
+    expect(carriesDeal(list)).toBe(false);
+  });
+
+  it("no clause comes from a subject the role does not name; the one it names narrows", async () => {
+    const clauseOf = (userId: string, table: object) =>
+      runWithPersonGrantOf(userId, async () =>
+        personGrantReadPredicate(table, userId)
+      );
+    for (const table of [
+      channels,
+      views,
+      focusSessions,
+      notifications,
+      personalities,
+    ])
+      expect(await clauseOf(FW, table)).toBeUndefined();
+    expect(await clauseOf(FW, entities)).toBeDefined();
+  });
+
+  it("held at the POD seat: the pod place (no space) reads its own rows too", async () => {
+    // Personalities have no place column: the pod seat's permissions decide
+    // them. A role naming records only must not cut them off.
+    const pod = await runWithPersonGrantOf(PODW, async () =>
+      personGrantReadPredicate(personalities, PODW)
+    );
+    expect(pod).toBeUndefined();
+    const docs = await runWithPersonGrantOf(PODW, async () =>
+      personGrantReadPredicate(documents, PODW)
+    );
+    expect(docs).toBeDefined(); // the record-body rule still applies
   });
 });

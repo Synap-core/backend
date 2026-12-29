@@ -26,7 +26,10 @@ import {
   runWithPersonGrant,
   type PersonGrant,
 } from "@synap/database";
-import { NO_SPACE_ID } from "@synap/governance-policy/grants";
+import {
+  NO_SPACE_ID,
+  QUALIFIED_GRANT_SUBJECTS,
+} from "@synap/governance-policy/grants";
 import "./index.js"; // populates the registry
 import { registeredTables } from "./visibility.js";
 import { GRANT_READ_SPECS, grantReadPredicate } from "./grant-read.js";
@@ -35,13 +38,40 @@ const name = (t: object) => getTableConfig(t as PgTable).name;
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const PERSON = "coverage-person";
 
+/**
+ * A role narrows reads only along what it NAMES (as it does writes): this one
+ * names every subject the registry reads, engagements for the qualified one,
+ * so each table has a clause to lose. What it does not name is pinned below.
+ */
+const NAMED = [
+  ...new Set(
+    [...GRANT_READ_SPECS.values()].map((s) =>
+      (QUALIFIED_GRANT_SUBJECTS as readonly string[]).includes(s.subject)
+        ? `${s.subject}.engagement.read`
+        : `${s.subject}.read`
+    )
+  ),
+];
+
 /** A Field worker: engagements in one space, the same at the pod. */
 const FIELD: PersonGrant = {
   personId: PERSON,
   grant: {
     scopes: [
+      { permissions: NAMED, workspaceIds: [SPACE] },
+      { permissions: NAMED, workspaceIds: [NO_SPACE_ID] },
+    ],
+    clientId: null,
+  },
+  podPermissions: NAMED,
+};
+
+/** A role the pod admin UI makes: it names records only. */
+const RECORDS_ONLY: PersonGrant = {
+  personId: PERSON,
+  grant: {
+    scopes: [
       { permissions: ["entity.engagement.read"], workspaceIds: [SPACE] },
-      { permissions: ["entity.engagement.read"], workspaceIds: [NO_SPACE_ID] },
     ],
     clientId: null,
   },
@@ -49,6 +79,13 @@ const FIELD: PersonGrant = {
 };
 
 const tables = () => registeredTables();
+/**
+ * The tables a person's role can NARROW: those with a place column. A table
+ * with none (preferences, personalities…) reads by the pod seat's permissions
+ * alone, so a role that names it restricts nothing there.
+ */
+const placed = () =>
+  tables().filter((t) => GRANT_READ_SPECS.get(t)!.workspaceColumn);
 
 describe("person grant read coverage", () => {
   it("scans the real registry, every table with a grant subject (non-vacuity)", () => {
@@ -57,7 +94,7 @@ describe("person grant read coverage", () => {
   });
 
   it("every scoped table narrows under a person grant", () => {
-    const open = tables()
+    const open = placed()
       .filter(
         (t) =>
           runWithPersonGrant(PERSON, FIELD, () =>
@@ -70,7 +107,7 @@ describe("person grant read coverage", () => {
   });
 
   it("an unlimited `*` key never lifts the person's role (key AND person)", () => {
-    const lifted = tables()
+    const lifted = placed()
       .filter(
         (t) =>
           runWithGrant(grantOfScope({ permissions: ["*"] }), () =>
@@ -82,6 +119,22 @@ describe("person grant read coverage", () => {
       .map(name)
       .sort();
     expect(lifted).toEqual([]);
+  });
+
+  it("a role that names records only adds no clause to a table of another subject", () => {
+    const narrowed = placed()
+      .filter(
+        (t) =>
+          GRANT_READ_SPECS.get(t)!.subject !== "entity" &&
+          runWithPersonGrant(PERSON, RECORDS_ONLY, () =>
+            grantReadPredicate(t, PERSON)
+          ) !== undefined
+      )
+      .map(name)
+      .sort();
+    // The record-following reads keep their own clause: a record's events,
+    // and a record's body document, read as the record does.
+    expect(narrowed).toEqual(["documents", "events"]);
   });
 
   it("only system roles (no person grant): no clause on any table", () => {
@@ -184,11 +237,15 @@ describe("every key-grant entry also enters the person grant", () => {
     expect(hub.slice(auth, person)).not.toMatch(/\nregister\w+Routes\(app\)/);
   });
 
-  it("an automation run (jobs) reads under its owner's team roles", () => {
+  it("an automation run (jobs) and its dry run read under their owner's team roles", () => {
     const jobs = join(root, "..", "..", "jobs", "src", "workers");
     const executor = readFileSync(join(jobs, "automation-executor.ts"), "utf8");
     expect(executor).toMatch(
       /runInsideAutomationRun\(\(\) =>[\s\S]{0,200}withPersonGrantOf\(db, automation\.createdBy/
+    );
+    // The dry run previews as that same owner, not as its caller.
+    expect(executor).toMatch(
+      /export async function previewAutomationRun[\s\S]*?withPersonGrantOf\(db, input\.automation\.createdBy, \(\) =>\s*executeAutomationFlow/
     );
     const query = readFileSync(join(jobs, "steps", "query.ts"), "utf8");
     expect(query).toContain("grantReadClauseFor(entities.id, ownerId)");

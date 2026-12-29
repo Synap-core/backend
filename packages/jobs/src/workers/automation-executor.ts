@@ -2712,28 +2712,32 @@ export async function previewAutomationRun(input: {
     return report;
   }
   try {
-    await executeAutomationFlow({
-      automationId: input.automation.id,
-      runId,
-      workspaceId: input.workspaceId,
-      ownerId: input.automation.createdBy,
-      payload: input.triggerPayload,
-      automationContext: runChainContextOf({
-        runId,
+    // It reads as the live run does, as its OWNER (their team roles narrow
+    // it, 0597): a preview that read as the caller would differ from the run.
+    await withPersonGrantOf(db, input.automation.createdBy, () =>
+      executeAutomationFlow({
         automationId: input.automation.id,
+        runId,
         workspaceId: input.workspaceId,
-      } as ExecutionPayload),
-      producerAgentUserId: input.producerAgentUserId ?? null,
-      dryRun: {
-        automation: input.automation,
-        run: {
-          triggerPayload: input.triggerPayload,
-          subjectEntityId: input.subjectEntityId,
-          triggeredBy: input.triggeredBy,
+        ownerId: input.automation.createdBy,
+        payload: input.triggerPayload,
+        automationContext: runChainContextOf({
+          runId,
+          automationId: input.automation.id,
+          workspaceId: input.workspaceId,
+        } as ExecutionPayload),
+        producerAgentUserId: input.producerAgentUserId ?? null,
+        dryRun: {
+          automation: input.automation,
+          run: {
+            triggerPayload: input.triggerPayload,
+            subjectEntityId: input.subjectEntityId,
+            triggeredBy: input.triggeredBy,
+          },
+          report,
         },
-        report,
-      },
-    });
+      })
+    );
   } catch (err) {
     report.outcome = "failed";
     report.reason = describeLedgerError(err);
