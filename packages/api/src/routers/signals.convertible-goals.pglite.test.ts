@@ -20,6 +20,7 @@
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -108,29 +109,6 @@ const E = {
   foreign: randomUUID(),
 };
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def = [
-      "created_at",
-      "updated_at",
-      "timestamp",
-      "started_at",
-    ].includes(c.name)
-      ? " default now()"
-      : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  const schema = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -168,7 +146,12 @@ beforeAll(async () => {
     const cfg = getTableConfig(t as PgTable);
     if (cfg.schema)
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(
+      pgliteTableDdl(t as PgTable).replace(
+        "create table",
+        "create table if not exists"
+      )
+    );
   }
   await q(
     `insert into users (id, name, email, user_type) values ($1,'Me','me@x.io','human'), ($2,'Other','o@x.io','human'), ($3,'Nobody','n@x.io','human')`,
