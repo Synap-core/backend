@@ -96,7 +96,7 @@ export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
 export const EDITOR_ASKS_FIRST_PERMISSIONS = ["entity.*.delete"] as const;
 
 /**
- * A system row's permissions (seeded by 0595): its member role's
+ * A system row's permissions (seeded by 0597): its member role's
  * (`memberRolePermissions`), and for Editor the deletion it asks first for.
  */
 export function systemRolePermissions(key: TeamRoleSystemKey): string[] {

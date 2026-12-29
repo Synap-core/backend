@@ -1,10 +1,10 @@
 /**
  * An automation runs as its owner, so it writes no more than the owner's TEAM
- * ROLE lets them write (0595, design 0c7c93e2 step 4), by the gate's own check
+ * ROLE lets them write (0597, design 0c7c93e2 step 4), by the gate's own check
  * (`teamRoleWriteRefusal`).
  *
  * Real, on PGlite: `decideAutomationWrite`, RBAC (`verifyPermission`), the
- * team role reads and the real 0595 migration. Stubbed: the agent ladder (the
+ * team role reads and the real 0597 migration. Stubbed: the agent ladder (the
  * owner is a person, so their RBAC decides alone) and side effects.
  *
  * Rows, each ruling out a wrong outcome:
@@ -58,10 +58,10 @@ const EDITOR = randomUUID();
 const SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
-const MIGRATION_0595 = readFileSync(
+const MIGRATION_0597 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../../../database/migrations/0595_team_roles.sql"
+    "../../../../database/migrations/0597_team_roles.sql"
   ),
   "utf8"
 );
@@ -111,7 +111,7 @@ const refused = (key: string) => ({
 beforeAll(async () => {
   for (const value of Object.values(schema))
     if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value));
-  await h.client!.exec(MIGRATION_0595);
+  await h.client!.exec(MIGRATION_0597);
   const { rows } = await q<{ id: string }>(
     `insert into grant_roles (name, permissions, for_people, base, came_from)
      values ('Field worker', array['entity.engagement.read','entity.engagement.update','entity.invoice.read','document.read'], true, 'editor', 'person')

@@ -1,8 +1,8 @@
 /**
- * What a person's TEAM ROLE lets them write (0595, design step 4),
+ * What a person's TEAM ROLE lets them write (0597, design step 4),
  * through the REAL gate (`checkPermissionOrPropose`) and the REAL record
  * doors (`entities.create` / `entities.update`). On PGlite with every
- * @synap/database table and the real 0595 migration (its five default rows);
+ * @synap/database table and the real 0597 migration (its five default rows);
  * only the event append and side effects are stubbed.
  *
  * Rows, each ruling out a wrong outcome:
@@ -130,10 +130,10 @@ const PROJECT = randomUUID();
 const OTHER_SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
-const MIGRATION_0595 = readFileSync(
+const MIGRATION_0597 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../../database/migrations/0595_team_roles.sql"
+    "../../../database/migrations/0597_team_roles.sql"
   ),
   "utf8"
 );
@@ -240,7 +240,7 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
-  await h.client!.exec(MIGRATION_0595);
+  await h.client!.exec(MIGRATION_0597);
   const role = async (name: string, permissions: string[]) =>
     (
       await q<{ id: string }>(

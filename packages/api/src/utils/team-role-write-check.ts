@@ -1,5 +1,5 @@
 /**
- * What a person's TEAM ROLE lets them write (0595; founder, 29 Dec 2026;
+ * What a person's TEAM ROLE lets them write (0597; founder, 29 Dec 2026;
  * design: pod document 0c7c93e2, step 4 "write rules per role"), at the gate.
  *
  * A role's permissions are the key grammar (`entity.<kind>.create`,

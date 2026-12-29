@@ -72,7 +72,7 @@ export function useRolesData(
   }, [stored.error, held.error, members.error]);
 
   // The custom KEY roles as `GrantRole`s (the wire adds dates and scope).
-  // A role for people (team role, 0595) is another list: `team`.
+  // A role for people (team role, 0597) is another list: `team`.
   const custom: GrantRole[] = useMemo(
     () => (stored.data ?? []).filter((r) => !r.forPeople).map(toGrantRole),
     [stored.data]
