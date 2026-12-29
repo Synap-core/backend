@@ -148,7 +148,10 @@ export function updateBlocks(
 }
 
 /** `change`'s fields on `thing`, or `thing` itself when it has them already. */
-export function withFields<T extends object>(thing: T, change: Partial<T>): T {
+export function withFields<T extends object>(
+  thing: T,
+  change: Partial<NoInfer<T>>
+): T {
   return (Object.keys(change) as (keyof T)[]).every(
     (k) => JSON.stringify(thing[k]) === JSON.stringify(change[k])
   )
