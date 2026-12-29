@@ -26,7 +26,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { areaLevelsOfPermissions } from "@synap-core/types/grants";
 import type { GrantRole } from "@synap-core/types/grants";
-import { navHref, personHref } from "../../../../lib/console-nav";
+import { personHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";

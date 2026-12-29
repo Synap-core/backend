@@ -10,6 +10,8 @@
  */
 
 import { useEffect, useMemo } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import type { GrantRole } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -19,9 +21,7 @@ import {
   podRoleViews,
 } from "../../../_lib/access/roles";
 
-type StoredRole = NonNullable<
-  ReturnType<typeof trpc.grantRoles.list.useQuery>["data"]
->[number];
+type StoredRole = inferRouterOutputs<AppRouter>["grantRoles"]["list"][number];
 
 function toGrantRole(r: StoredRole): GrantRole {
   return {
@@ -74,8 +74,7 @@ export function useRolesData(
   // The custom KEY roles as `GrantRole`s (the wire adds dates and scope).
   // A role for people (team role, 0595) is another list: `team`.
   const custom: GrantRole[] = useMemo(
-    () =>
-      (stored.data ?? []).filter((r) => !r.forPeople).map(toGrantRole),
+    () => (stored.data ?? []).filter((r) => !r.forPeople).map(toGrantRole),
     [stored.data]
   );
   // The roles for people: the five default rows (`systemKey`), then custom
