@@ -216,5 +216,7 @@ describe("what the `documents` index reads", () => {
     });
     const sql = await render(h.documentWheres[0]);
     expect(sql).toContain("entities.document_id");
+    // A late upsert never brings a deleted document back.
+    expect(sql).toMatch(/deleted_at.*is null/i);
   });
 });

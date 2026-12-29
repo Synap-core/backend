@@ -13,6 +13,12 @@ const loading = () => ({
 });
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
+// The ⋯ menu has its own test (`document-more-menu.dom.test.tsx`).
+vi.mock("../../_lib/object/document-delete/document-more-menu", () => ({
+  DocumentMoreMenu: ({ documentId }: { documentId: string }) => (
+    <i data-more-menu={documentId} />
+  ),
+}));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
     shares: (
