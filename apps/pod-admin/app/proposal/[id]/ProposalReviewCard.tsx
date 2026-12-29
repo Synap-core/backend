@@ -202,6 +202,7 @@ import {
 } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
+import { KnowledgeKeyRequest } from "./KnowledgeKeyRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
 import { personalityRequestRecord } from "./personality-request-model";
 import {
@@ -1004,6 +1005,9 @@ export function ProposalReviewBody({
   // An agent's ask to make, edit or archive a personality, from the reading.
   const personality =
     reading.body.kind === "personality" ? reading.body.personality : null;
+  // An ask about a runbook kept by name: its key, space and words.
+  const knowledgeKey =
+    reading.body.kind === "knowledgeKey" ? reading.body.knowledgeKey : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   // An agent's ask to move a goal: the preview its mover would read.
@@ -1019,7 +1023,8 @@ export function ProposalReviewBody({
     move ||
     outbound ||
     releaseAsk ||
-    personality
+    personality ||
+    knowledgeKey
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1606,6 +1611,7 @@ export function ProposalReviewBody({
     !!outbound ||
     !!releaseAsk ||
     !!personality ||
+    !!knowledgeKey ||
     !!goalMove ||
     !!removal ||
     records.length > 0;
@@ -1623,6 +1629,7 @@ export function ProposalReviewBody({
         inFrame(
           <PersonalityRequest request={personality} framed={!!docLayer} />
         )}
+      {knowledgeKey && <KnowledgeKeyRequest request={knowledgeKey} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession

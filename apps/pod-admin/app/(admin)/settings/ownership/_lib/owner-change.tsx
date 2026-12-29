@@ -6,7 +6,7 @@
  * their setup and accept, and only then does the pod change hands. The owner
  * stays as an admin. Two pieces, both the owner's, on Settings › Ownership:
  *   - `ChangeOwnerModal`: the email, the consequence in plain words, and the
- *     link when no email went (a pod with no Control Plane sends none);
+ *     link when no email is known to have gone, with what is known of it;
  *   - `PendingOwnerChange`: the waiting change, with a new link to copy and
  *     a way to cancel it.
  * The pod is the rule (`workspaces.changeOwner`, owner only); this only asks.
@@ -30,6 +30,7 @@ import { CopyButton } from "../../../../_lib/copy-button";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { ResourceRow } from "../../../components/resource-row";
 import { en, fr } from "./copy";
+import type { InviteMailIssue } from "../../../../_lib/object/share/page-people-model";
 import { inviteExpiry } from "../../../members/_lib/helpers";
 import { personError } from "../../../../_lib/person-error";
 
@@ -55,6 +56,7 @@ export function ChangeOwnerModal({
     token: string;
     emailSent: boolean;
     emailError: string | null;
+    emailIssue: InviteMailIssue;
   } | null>(null);
 
   const change = trpc.workspaces.changeOwner.useMutation({
@@ -64,6 +66,7 @@ export function ChangeOwnerModal({
         token: data.token,
         emailSent: data.emailSent,
         emailError: data.emailError,
+        emailIssue: data.emailIssue ?? "not_sent",
       });
       void utils.workspaces.ownerChange.invalidate();
     },
@@ -107,9 +110,11 @@ export function ChangeOwnerModal({
             ) : (
               <div className="flex flex-col gap-2">
                 <p className="type-meta text-foreground/80">
-                  {t("owner.dialog.noEmail", {
-                    reason: result.emailError ?? "",
-                  })}
+                  {result.emailIssue === "not_sent"
+                    ? t("owner.dialog.mail.not_sent", {
+                        reason: result.emailError ?? "",
+                      })
+                    : t(`owner.dialog.mail.${result.emailIssue}`)}
                 </p>
                 <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
                   <span className="flex-1 truncate font-mono type-label text-foreground/65">

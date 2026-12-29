@@ -30296,6 +30296,15 @@ export interface AskAiAboutProposalResult {
 	triggered: boolean;
 }
 /**
+ * Why no email is known to have gone:
+ *  - `no_mailer`: this pod has nothing to send WITH (no Control Plane, or none
+ *    that knows this pod), so no retry can help;
+ *  - `no_answer`: it was asked and did not answer in time. The email may STILL
+ *    arrive: never say it was not sent;
+ *  - `not_sent`: it did not go.
+ */
+export type InviteEmailIssue = "no_answer" | "no_mailer" | "not_sent";
+/**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
  * WHY THIS EXISTS: `{ success: true }` is authored by the same optimistic code
@@ -30380,6 +30389,18 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/**
+	 * An approved share that made a NEW invitation: did its email go, and why
+	 * not. The approver holds no link to send instead, so a failed email is
+	 * theirs to know. Omitted when no invitation was made.
+	 */
+	invitation?: {
+		emailError: string | null;
+		emailIssue: InviteEmailIssue | null;
+		emailSent: boolean;
+		/** What it invites to: how to get a link instead differs. */
+		on: "page" | "project";
+	};
 	/** The guides an approved install left off: for the approver, never stored. */
 	guidesOff?: GuidesOff;
 	/**
@@ -32005,6 +32026,8 @@ export interface PersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
 	emailError: string | null;
+	/** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+	emailIssue: InviteEmailIssue | null;
 	/**
 	 * The invite link's token — present ONCE, on a signed-in person's fresh
 	 * invite only (never for an agent's approved share or an API key), so the
@@ -39040,6 +39063,11 @@ export interface PagePersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; the link is then copied. */
 	emailError: string | null;
+	/**
+	 * `emailError` as a key: this pod cannot send, nobody answered in time (the
+	 * email may still arrive), or it did not go. Null when it went or none was due.
+	 */
+	emailIssue: InviteEmailIssue | null;
 	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
 	token?: string;
 }
@@ -78100,6 +78128,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78126,6 +78160,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78152,6 +78192,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78175,6 +78221,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78245,6 +78297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78351,6 +78404,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -86688,6 +86742,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;
@@ -87809,6 +87864,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;

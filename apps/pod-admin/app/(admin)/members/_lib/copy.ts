@@ -16,6 +16,12 @@ export const en = {
   description:
     "The people who can sign in, what they can do, and the invitations still open.",
   add: "Add people",
+  "add.mail.sent": "Email sent. The link is a backup.",
+  "add.mail.no_mailer":
+    "Email can’t be sent from here. Share this link directly.",
+  "add.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it. Share this link to be sure.",
+  "add.mail.not_sent": "The email didn’t go. Share this link directly.",
   "owner.change": "Change the owner",
   "owner.waiting": "See the waiting change of owner",
   "owner.failed": "That didn’t work",
@@ -82,6 +88,13 @@ export const fr: Catalog<typeof en> = {
   description:
     "Les personnes qui peuvent se connecter, ce qu’elles peuvent faire, et les invitations en cours.",
   add: "Ajouter des personnes",
+  "add.mail.sent": "E-mail envoyé. Le lien sert de secours.",
+  "add.mail.no_mailer":
+    "L’envoi d’e-mails n’est pas possible ici. Partagez ce lien directement.",
+  "add.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, partagez ce lien.",
+  "add.mail.not_sent":
+    "L’e-mail n’est pas parti. Partagez ce lien directement.",
   "owner.change": "Changer de propriétaire",
   "owner.waiting": "Voir le changement de propriétaire en attente",
   "owner.failed": "Cela n’a pas fonctionné",

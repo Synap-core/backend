@@ -24,7 +24,11 @@ export const en = {
   "owner.dialog.cancel": "Cancel",
   "owner.dialog.done": "Done",
   "owner.dialog.sent": "Invitation sent to {email}.",
-  "owner.dialog.noEmail":
+  "owner.dialog.mail.no_mailer":
+    "Email can’t be sent from here. Send them this link yourself:",
+  "owner.dialog.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it. To be sure, send them this link yourself:",
+  "owner.dialog.mail.not_sent":
     "No email went out ({reason}). Send them this link yourself:",
   "owner.dialog.copy": "Copy the link",
   "owner.pending": "Invited to own this pod · {expiry}",
@@ -54,7 +58,11 @@ export const fr: Catalog<typeof en> = {
   "owner.dialog.cancel": "Annuler",
   "owner.dialog.done": "Terminé",
   "owner.dialog.sent": "Invitation envoyée à {email}.",
-  "owner.dialog.noEmail":
+  "owner.dialog.mail.no_mailer":
+    "L’envoi d’e-mails n’est pas possible ici. Envoyez-lui ce lien vous-même :",
+  "owner.dialog.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, envoyez-lui ce lien vous-même :",
+  "owner.dialog.mail.not_sent":
     "Aucun e-mail n’est parti ({reason}). Envoyez-lui ce lien vous-même :",
   "owner.dialog.copy": "Copier le lien",
   "owner.pending": "Invité à devenir propriétaire du pod · {expiry}",
