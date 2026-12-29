@@ -173,6 +173,12 @@ export function NameTemplate({
   return (
     <form
       className="flex w-full items-center gap-2"
+      // Esc drops the name being typed, not the panel around it.
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onDone();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (name.trim()) void save();

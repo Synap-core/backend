@@ -42,6 +42,8 @@ export interface PanelState {
   made: { pageId: string; recipe: PageRecipe } | null;
   /** Where a page that was just made leads. */
   then: "made" | "share";
+  /** What the pod was last asked to make: its answer is about this alone. */
+  asked: PageRecipe | null;
   sharing: Sharing;
   /** The recipes before each change, the last one nearest; and those undone. */
   past: readonly PageRecipe[];
@@ -72,6 +74,7 @@ export const PANEL_START: PanelState = {
   ) as Record<PageType, PageRecipe>,
   made: null,
   then: "made",
+  asked: null,
   sharing: "page",
   past: [],
   future: [],
@@ -90,9 +93,15 @@ export function currentRecipe(state: PanelState): PageRecipe {
   return state.recipes[state.type];
 }
 
+/**
+ * Another recipe on screen. "Saved", "It wasn't made" and "changed by hand"
+ * were said of the one before, so they are over; what is being made, or
+ * shared, goes on.
+ */
 function withRecipe(state: PanelState, recipe: PageRecipe): PanelState {
   return {
     ...state,
+    step: ["making", "share"].includes(state.step) ? state.step : "personalize",
     type: recipe.type,
     recipes: { ...state.recipes, [recipe.type]: recipe },
   };
@@ -114,7 +123,7 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
   const recipe = currentRecipe(state);
   switch (move.do) {
     case "type":
-      return { ...state, type: move.type };
+      return withRecipe(state, state.recipes[move.type]);
     case "template":
       return changed(state, { ...recipe, template: move.template });
     case "setting":
@@ -143,20 +152,38 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
       };
     }
     case "make":
-      return { ...state, step: "making", then: move.then };
+      return { ...state, step: "making", then: move.then, asked: recipe };
     case "madeIt":
       return {
         ...state,
-        step: state.then,
+        // The full page may have moved the settings while it was made: they
+        // are not saved. Share says that itself.
+        step:
+          state.then === "made" && recipeKey(move.recipe) !== recipeKey(recipe)
+            ? "personalize"
+            : state.then,
         made: { pageId: move.pageId, recipe: move.recipe },
       };
     case "failed":
+      return { ...state, step: "failed" };
     case "edited":
-      return { ...state, step: move.do };
+      // The yes this asks for replaces ONE page: never asked over another recipe.
+      return {
+        ...state,
+        step:
+          state.asked && recipeKey(state.asked) === recipeKey(recipe)
+            ? "edited"
+            : "personalize",
+      };
     case "personalize":
-      return { ...state, step: "personalize" };
+      // From the full page, opened again while a page is being made: it still is.
+      return state.step === "making"
+        ? state
+        : { ...state, step: "personalize" };
     case "share":
-      return { ...state, step: "share" };
+      return state.step === "making"
+        ? { ...state, then: "share" }
+        : { ...state, step: "share" };
     case "sharing":
       return { ...state, sharing: move.sharing };
   }

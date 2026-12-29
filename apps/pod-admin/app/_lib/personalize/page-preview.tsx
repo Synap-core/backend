@@ -57,12 +57,13 @@ export function Preview({
   documentId,
   workspaceId,
   recipe,
-  large = false,
+  large,
 }: {
   documentId: string;
   workspaceId: string | null;
   recipe: PageRecipe;
-  large?: boolean;
+  /** `onEscape`: Esc was pressed inside the preview's frame. */
+  large?: { onEscape: () => void };
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const { text, facts, lang, values } = useSource(documentId);
@@ -105,7 +106,11 @@ export function Preview({
                 listLabel: t(
                   recipe.type === "slides" ? "full.slides" : "full.sections"
                 ),
-                unnamed: (n) => t("full.slide", { n }),
+                unnamed: (n) =>
+                  t(recipe.type === "slides" ? "full.slide" : "full.section", {
+                    n,
+                  }),
+                onEscape: large.onEscape,
               }
             : undefined
         }

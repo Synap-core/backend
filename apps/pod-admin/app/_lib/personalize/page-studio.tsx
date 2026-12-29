@@ -15,7 +15,7 @@
  * settings open under it, behind one button.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Modal, ModalContent } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -80,8 +80,23 @@ function Studio({
   // A narrow window only: a wide one always shows them.
   const [setting, setSetting] = useState(false);
   const settingsId = useId();
+  // The name's field goes with the naming: the title takes the focus back, so
+  // Esc and Tab go on from the page.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!naming) heading.current?.focus();
+  }, [naming]);
+  const leave = () => (naming ? setNaming(false) : onClose());
   return (
-    <div className="flex h-dvh min-h-0 w-full flex-col">
+    <div
+      className="flex h-dvh min-h-0 w-full flex-col"
+      // While a template is named, Esc ends that; the page stays.
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !naming) return;
+        e.stopPropagation();
+        setNaming(false);
+      }}
+    >
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-foreground/[0.06] px-3 py-2 sm:px-4">
         <Button
           size="sm"
@@ -94,8 +109,10 @@ function Studio({
           <span className="max-sm:sr-only">{t("full.back")}</span>
         </Button>
         <h1
+          ref={heading}
+          tabIndex={-1}
           title={title}
-          className="type-row-title min-w-0 flex-1 truncate font-medium text-foreground"
+          className="type-row-title min-w-0 flex-1 truncate font-medium text-foreground outline-none"
         >
           {title}
         </h1>
@@ -150,7 +167,7 @@ function Studio({
             documentId={documentId}
             workspaceId={workspaceId}
             recipe={recipe}
-            large
+            large={{ onEscape: leave }}
           />
         </section>
         <section

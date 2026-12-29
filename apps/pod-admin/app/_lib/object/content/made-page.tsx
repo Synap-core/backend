@@ -15,6 +15,7 @@
  */
 
 import { useMemo } from "react";
+import { useTheme } from "next-themes";
 import {
   pageOutline,
   renderPage,
@@ -49,8 +50,13 @@ export {
 /** How small each type is drawn: a page's column, a whole slide, a sheet's width. */
 const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3, pdf: 0.42 };
 
-/** A preview's links lead nowhere, small or large. */
-const NO_LINKS = "<style>a{pointer-events:none}</style>";
+/**
+ * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
+ * address is no link. Every tag in the page is the renderer's own (the
+ * document's text is escaped), so this meets no other `<a href`.
+ */
+const withoutLinks = (page: string): string =>
+  page.replace(/<a href="[^"]*"/g, '<a style="text-decoration:underline"');
 
 export function MadePagePreview({
   documentId,
@@ -78,25 +84,31 @@ export function MadePagePreview({
    * The full page's: its real size, scrolling in its box, beside the list of
    * its slides or sections. The words the list needs.
    */
-  large?: { listLabel: string; unnamed: (n: number) => string };
+  large?: {
+    listLabel: string;
+    unnamed: (n: number) => string;
+    onEscape: () => void;
+  };
 }) {
+  const { resolvedTheme } = useTheme();
   const isLarge = Boolean(large);
   const { html, places } = useMemo(() => {
     const input = { title, markdown, recipe, variables, lang };
-    const page = renderPage(input);
+    const page = withoutLinks(renderPage(input));
     if (!isLarge) return { html: page, places: [] };
     const list = pageOutline(input);
     return {
-      html: withPlaces(page.replace("</head>", `${NO_LINKS}</head>`), list),
+      html: withPlaces(page, list),
       places: list,
     };
   }, [title, markdown, recipe, variables, lang, isLarge]);
   const frame = (
     <FillRegionContext.Provider value>
       <HtmlFrame
-        // Another page is another frame: a frame handed new HTML may add an
-        // entry to the browser's history, and Back would step through settings.
-        key={html}
+        // Another page, or another theme, is another frame: a frame handed new
+        // HTML may add an entry to the browser's history, and Back would step
+        // through settings.
+        key={`${resolvedTheme}${html}`}
         html={html}
         workspaceId={workspaceId}
         title={label}

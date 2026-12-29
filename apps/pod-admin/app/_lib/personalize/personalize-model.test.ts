@@ -114,6 +114,50 @@ describe("making", () => {
   });
 });
 
+describe("while the full page is open over what the panel says", () => {
+  const recipe = currentRecipe(PANEL_START);
+  const wide: PanelMove = { do: "setting", key: "width", value: "wide" };
+
+  it("what was said of one recipe is over with the next: type, setting, undo", () => {
+    for (const said of ["failed", "edited"] as const) {
+      const s = run([wide, { do: "make", then: "made" }, { do: said }]);
+      expect(s.step).toBe(said);
+      for (const next of [
+        { do: "type", type: "pdf" },
+        { do: "template", template: "update" },
+        { do: "undo" },
+      ] as PanelMove[])
+        expect(run([next], s).step).toBe("personalize");
+    }
+  });
+
+  it("a page being made goes on, whatever is opened or pressed meanwhile", () => {
+    const making = run([{ do: "make", then: "made" }]);
+    expect(run([{ do: "personalize" }], making).step).toBe("making");
+    expect(run([wide], making).step).toBe("making");
+    const share = run([{ do: "share" }], making);
+    expect(share).toMatchObject({ step: "making", then: "share" });
+    const done = { do: "madeIt", pageId: "p1", recipe } as const;
+    expect(run([done], share).step).toBe("share");
+  });
+
+  it("settings moved while it was made: it is kept, and they are not called saved", () => {
+    const s = run([
+      { do: "make", then: "made" },
+      wide,
+      { do: "madeIt", pageId: "p1", recipe },
+    ]);
+    expect(s.step).toBe("personalize");
+    expect(s.made).toEqual({ pageId: "p1", recipe });
+  });
+
+  it("changed by hand is asked only over the recipe it was about", () => {
+    const asked = run([{ do: "make", then: "made" }]);
+    expect(run([{ do: "edited" }], asked).step).toBe("edited");
+    expect(run([wide, { do: "edited" }], asked).step).toBe("personalize");
+  });
+});
+
 describe("the page on screen", () => {
   const recipe = defaultRecipe("page");
   const older = {

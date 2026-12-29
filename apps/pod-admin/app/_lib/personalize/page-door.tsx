@@ -61,37 +61,46 @@ export interface PageDoorProps {
   spaceName: string | null;
 }
 
+/**
+ * On the history entry the full page opened as its own, so the one before it
+ * is the document. It is on the entry, not in this component: a reload and
+ * Forward keep it (Next keeps an entry's own state).
+ */
+const OWN_ENTRY = "synapFullPage";
+const ownEntry = (): boolean =>
+  Boolean(
+    (window.history.state as Record<string, unknown> | null)?.[OWN_ENTRY]
+  );
+
 /** The full page, open while the address says so. */
 function useFullPage(state: PanelState) {
   const asked = useSearchParams()?.get(MAKE_PARAM) ?? null;
   const isOpen = recipeFromAddress(asked) !== null;
   const recipe = currentRecipe(state);
   const shown = recipeAddress(recipe);
-  // Opened here, so the entry before it is the document.
-  const pushed = useRef(false);
   // The address follows the settings, in place: Back leaves the full page, it
-  // does not step through them. The state is always `null` (`beside-host.tsx`).
+  // does not step through them. The state is never the entry's own, only our
+  // mark: with Next's `__NA` in it, Next would not see the change
+  // (`beside-host.tsx`).
   const latest = useRef(recipe);
   latest.current = recipe;
   useEffect(() => {
     if (isOpen && asked !== shown)
       window.history.replaceState(
-        null,
+        ownEntry() ? { [OWN_ENTRY]: true } : null,
         "",
         makeHref(window.location.href, latest.current)
       );
   }, [isOpen, asked, shown]);
   const open = useCallback(() => {
-    pushed.current = true;
     window.history.pushState(
-      null,
+      { [OWN_ENTRY]: true },
       "",
       makeHref(window.location.href, latest.current)
     );
   }, []);
   const close = useCallback(() => {
-    if (pushed.current) {
-      pushed.current = false;
+    if (ownEntry()) {
       window.history.back();
     } else {
       window.history.replaceState(
@@ -118,8 +127,15 @@ export function PageDoor({
     panelStart
   );
   const full = useFullPage(state);
-  // Under the full page the panel waits, open: every way back leads to it.
+  // Under the full page the panel waits, open and on its settings: every way
+  // back leads to them. Forward opens the full page too, over whatever the
+  // panel was left at, so this follows the page and not the button.
   const [open, setOpen] = useState(full.isOpen);
+  useEffect(() => {
+    if (!full.isOpen) return;
+    setOpen(true);
+    move({ do: "personalize" });
+  }, [full.isOpen]);
   const make = useMakePage();
   // Asked again each time the panel opens: somebody may have published since.
   const pages = trpc.documents.madePages.useQuery(

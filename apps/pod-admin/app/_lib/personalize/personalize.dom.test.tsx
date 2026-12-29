@@ -351,8 +351,19 @@ vi.mock("@heroui/react", async (importOriginal) => {
       </span>
     );
   };
-  const PopoverContent = (p: P) =>
-    useContext(Pop).open ? <div role="dialog">{p.children}</div> : null;
+  const PopoverContent = (p: P) => {
+    const { open, set } = useContext(Pop);
+    return open ? (
+      <div
+        role="dialog"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") set(false);
+        }}
+      >
+        {p.children}
+      </div>
+    ) : null;
+  };
   /** `Modal`: drawn only while open; Esc asks it to close. */
   const Modal = (p: P) =>
     p.isOpen ? (
@@ -1342,8 +1353,85 @@ describe("the full page", () => {
     expect(
       panel().querySelector("[role=tab][aria-selected=true]")?.textContent
     ).toBe("Slides");
-    await settled(() => window.history.forward());
+  });
+
+  const forward = () => settled(() => window.history.forward());
+
+  it("Forward over Saved: settings moved there are never said to be saved", async () => {
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    expect(named("Edit settings")).toBeTruthy();
+    await forward();
     expect(full()).toBeTruthy();
+    await type(select("Width"), "wide");
+    await settled(() => window.history.back());
+    expect(named("Edit settings")).toBeUndefined();
+    expect(panel().textContent).not.toContain("Saved");
+    expect(select("Width").value).toBe("wide");
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("Forward over changed by hand: the yes is for that page alone", async () => {
+    h.make = "CONFLICT";
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    expect(named("Replace the changes")).toBeTruthy();
+    await forward();
+    await click(named("Update", panel()));
+    await settled(() => window.history.back());
+    expect(named("Replace the changes")).toBeUndefined();
+    // The other page is asked about by itself, before anything is replaced.
+    await click(named("Just save"));
+    expect(h.sent.map((m) => [m.template, m.replaceEdits])).toEqual([
+      ["report", false],
+      ["update", false],
+    ]);
+    expect(named("Replace the changes")).toBeTruthy();
+  });
+
+  it("Forward over a closed panel: Share… still leads to its step", async () => {
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Close", panel()));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await forward();
+    expect(full()).toBeTruthy();
+    await press("Share…");
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Who can see it now");
+  });
+
+  it("after a reload, Back to document leaves no second entry of it", async () => {
+    await openFull();
+    const entries = window.history.length;
+    await type(select("Width"), "wide");
+    // The page is gone and comes back; its history entry is the browser's.
+    act(() => root.unmount());
+    root = createRoot(host);
+    mountDoor();
+    expect(full()).toBeTruthy();
+    const went = vi.spyOn(window.history, "back");
+    await press("Back to document");
+    expect(went).toHaveBeenCalledTimes(1);
+    went.mockRestore();
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("nothing in the preview is a link, in the full page or the panel", async () => {
+    h.body =
+      "See [the plan](https://example.com/plan).\n\n## Goals\n\nA.\n\n## Next\n\nB.\n";
+    await open();
+    expect(preview()).toContain("the plan</a>");
+    expect(preview()).not.toMatch(/<a [^>]*href/);
+    await click(named("Open as full page"));
+    await click(named("PDF", panel()));
+    // A PDF report lists its own contents, as links in the made page.
+    expect(preview()).toContain("Goals</a>");
+    expect(preview()).not.toMatch(/<a [^>]*href/);
   });
 
   it("a reload opens it as it was, and Back to document still leaves it", async () => {
@@ -1405,17 +1493,23 @@ describe("the full page", () => {
     const asked: unknown[] = [];
     frame.contentWindow!.postMessage = ((m: unknown) =>
       void asked.push(m)) as typeof window.postMessage;
-    const says = (id: string, origin = "null") =>
+    const posts = (
+      data: unknown,
+      over: { origin?: string; source?: Window } = {}
+    ) =>
       act(async () => {
         window.dispatchEvent(
           new MessageEvent("message", {
             source: frame.contentWindow,
-            origin,
-            data: { type: "synap:preview:at", id },
+            origin: "null",
+            data,
+            ...over,
           })
         );
       });
-    return { frame, asked, says };
+    const says = (id: string, first = false, origin = "null") =>
+      posts({ type: "synap:preview:at", id, first }, { origin });
+    return { frame, asked, says, posts };
   };
 
   it("lists the slides: a press shows one, and the list follows the page", async () => {
@@ -1429,23 +1523,47 @@ describe("the full page", () => {
     ]);
     expect(place()).toBe("1Launch plan");
     const { frame, asked, says } = fakeFrame();
-    await says("slide-1");
+    const seen: (string | null)[] = [];
+    for (const o of places())
+      o.scrollIntoView = () => void seen.push(o.textContent);
     await click(places()[2]);
     expect(asked).toEqual([{ type: "synap:preview:show", id: "slide-3" }]);
+    // The marked row stays in sight in a long list.
+    expect(seen).toEqual(["3Numbers"]);
     expect(place()).toBe("3Numbers");
     await says("slide-2");
     expect(place()).toBe("2Goals");
     // Only its own frame, and only a place of this page.
-    await says("slide-3", "https://evil.example");
+    await says("slide-3", false, "https://evil.example");
     await says("slide-99");
     expect(place()).toBe("2Goals");
-    frame.remove();
-    // Drawn again with a new setting, it goes back to where the reader was.
-    const next = fakeFrame();
-    await next.says("slide-1");
-    expect(next.asked).toEqual([{ type: "synap:preview:show", id: "slide-2" }]);
+    // Drawn again, by a setting or the theme, it goes back to where the reader
+    // was; scrolled there, it stays.
+    asked.length = 0;
+    await says("slide-1", true);
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "slide-2" }]);
     expect(place()).toBe("2Goals");
-    next.frame.remove();
+    await says("slide-1");
+    expect(asked).toHaveLength(1);
+    expect(place()).toBe("1Launch plan");
+    frame.remove();
+  });
+
+  it("a heading with no words is numbered as what it is", async () => {
+    // A picture is not drawn, so its heading says nothing.
+    h.body = "## Goals\n\nA.\n\n## ![](x.png)\n\nB.\n";
+    await openFull();
+    expect(places().map((o) => o.textContent)).toEqual([
+      "Launch plan",
+      "Goals",
+      "Section 2",
+    ]);
+    await click(named("Slides", panel()));
+    expect(places().map((o) => o.textContent)).toEqual([
+      "1Launch plan",
+      "2Goals",
+      "3Slide 3",
+    ]);
   });
 
   it("lists a page's sections, one tab stop, the arrows move", async () => {
@@ -1490,6 +1608,55 @@ describe("the full page", () => {
     expect(h.sent).toEqual([]);
   });
 
+  it("Esc inside the preview's frame leaves too, asked by that frame alone", async () => {
+    await openFull();
+    const { frame, posts } = fakeFrame();
+    const leave = { type: "synap:preview:leave" };
+    await posts(leave, { origin: "https://evil.example" });
+    await posts(leave, { source: window });
+    await settled(() => {});
+    expect(full()).toBeTruthy();
+    await posts(leave);
+    await settled(() => {});
+    expect(full()).toBeNull();
+    frame.remove();
+  });
+
+  it("Esc while naming a template ends the naming only, in both places", async () => {
+    const esc = (el: Element) =>
+      settled(
+        () =>
+          void el.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+          )
+      );
+    const name = () =>
+      panel().querySelector("input[aria-label='Template name']");
+    await openFull();
+    await click(named("Save as my template"));
+    await esc(name()!);
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    // The field is gone: the focus goes to the title, inside the page.
+    expect(document.activeElement?.tagName).toBe("H1");
+    // From another control, and from the frame.
+    await click(named("Save as my template"));
+    await esc(select("Width"));
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    await click(named("Save as my template"));
+    const { frame, posts } = fakeFrame();
+    await posts({ type: "synap:preview:leave" });
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    frame.remove();
+    await press("Back to document");
+    await click(named("Save as my template"));
+    await esc(name()!);
+    expect(name()).toBeNull();
+    expect(panel().textContent).toContain("Make a page");
+  });
+
   it("says the document's facts beside the settings, each with its value", async () => {
     await openFull();
     const facts = panel().querySelector("dl")!;
@@ -1522,27 +1689,6 @@ describe("the full page", () => {
     expect(select("Width").value).toBe("narrow");
     await click(named("Redo"));
     expect(select("Width").value).toBe("wide");
-  });
-
-  it("a click in the preview gives the keys back, Tab goes in", async () => {
-    await openFull();
-    const box = panel().querySelector<HTMLElement>("[data-made-page-preview]")!;
-    const frame = document.createElement("iframe");
-    box.append(frame);
-    const enter = async () => {
-      frame.focus();
-      expect(document.activeElement).toBe(frame);
-      window.dispatchEvent(new Event("blur"));
-      await new Promise((r) => setTimeout(r, 5));
-      return document.activeElement;
-    };
-    expect(await enter()).toBe(box);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
-    expect(await enter()).toBe(frame);
-    // The pointer moved after that Tab: a click again.
-    window.dispatchEvent(new Event("pointermove"));
-    expect(await enter()).toBe(box);
-    frame.remove();
   });
 });
 
