@@ -279,11 +279,14 @@ async function judgeAutomationWrite(
   // skipped). Filed for the agent whose ladder granted it, else the owner.
   // Absent stamp: the ladder's verdict, unchanged.
   if (opts.asksFirstWrites === true && decision.verdict === "granted") {
+    // The subject is the automation's owner, exactly as the ladder's own two
+    // proposal branches stamp it (the column contract in schema/proposals.ts).
+    const { ownerId } = opts;
     return {
       verdict: "propose",
       propose: {
-        agentUserId: decision.receiptAgentUserId ?? opts.ownerId,
-        subjectUserId: opts.ownerId,
+        agentUserId: decision.receiptAgentUserId ?? ownerId,
+        subjectUserId: ownerId,
         policyReason:
           opts.policyReason ?? "This automation asks you before it writes.",
       },
