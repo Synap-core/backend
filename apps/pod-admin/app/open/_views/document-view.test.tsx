@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
@@ -13,6 +13,12 @@ const loading = () => ({
 });
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
+// The ⋯ menu has its own test (`document-more-menu.dom.test.tsx`).
+vi.mock("../../_lib/object/document-delete/document-more-menu", () => ({
+  DocumentMoreMenu: ({ documentId }: { documentId: string }) => (
+    <i data-more-menu={documentId} />
+  ),
+}));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
     shares: (
@@ -117,6 +123,11 @@ let forcedMode: string | null = null;
 /** `documents.pageSource`'s `madeFrom`: a test may open a made page. */
 let pageMadeFrom: unknown = null;
 const modeAsks: unknown[] = [];
+// The Page button goes on to the page it saved: no router is mounted here.
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRouter: () => ({ push() {}, replace() {} }),
+}));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return {
@@ -137,6 +148,8 @@ vi.mock("react", async (importOriginal) => {
 
 import type { ReactElement, ReactNode } from "react";
 import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
+import { addLeaveHold } from "../../_lib/object/content/leave-holds";
+import { ProposedChangesDoor } from "../../_lib/object/proposed/proposed-changes";
 import { DocumentView } from "./document-view";
 import { OpenObject } from "../open-shell";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
@@ -266,9 +279,17 @@ describe("/open/document: the header", () => {
         }
       ).shareMadePage;
     expect(asMade()).toBe(false);
-    pageMadeFrom = { documentId: "d0", revision: 1 };
+    pageMadeFrom = {
+      documentId: "d0",
+      revision: 1,
+      recipe: { type: "page", template: "report", settings: {} },
+    };
     try {
       expect(asMade()).toBe(true);
+      // Its one Share stands in the bar at every width, never folded in ⋯.
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
+      expect(out).toMatch(/bg-primary[^>]*>Share<\/button>/);
     } finally {
       pageMadeFrom = null;
     }
@@ -504,6 +525,117 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     const reading = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(reading).toContain('<div data-document-read="">');
     expect(reading).not.toContain("data-document-source");
+  });
+
+  describe("slides edited by hand (frame contract 66)", () => {
+    const SLIDES_PACK = {
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
+      defaults: { slides: "slides" },
+      installed: [
+        {
+          key: "cell:synap:slides",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    const modesOf = () =>
+      (
+        documentTree() as ReactElement<{
+          modes?: { options: { key: string }[] } | null;
+        }>
+      ).props.modes?.options.map((o) => o.key);
+    const made = (type: string) => ({
+      documentId: "d0",
+      revision: 1,
+      recipe: { type, template: "blank", settings: {} },
+    });
+    beforeEach(() => {
+      answer = { ...page(PAGE), canEdit: true };
+      renderers = SLIDES_PACK;
+      pageMadeFrom = made("slides");
+    });
+    afterEach(() => {
+      pageMadeFrom = null;
+    });
+
+    it("offers Edit between Read and Source, and reads until it is pressed", () => {
+      expect(modesOf()).toEqual(["read", "edit", "source"]);
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(out).toContain('<div data-document-read="">');
+      expect(out).not.toContain("data-slides-edit");
+    });
+
+    it("offers no Edit without the pack's cell, without the right to edit, nor on another page", () => {
+      renderers = { bundle: null, defaults: {}, installed: [] };
+      expect(modesOf()).toEqual(["read", "source"]);
+      renderers = SLIDES_PACK;
+      answer = { ...page(PAGE), canEdit: false };
+      expect(modesOf()).toEqual(["read", "source"]);
+      answer = { ...page(PAGE), canEdit: true };
+      pageMadeFrom = made("page");
+      expect(modesOf()).toEqual(["read", "source"]);
+    });
+
+    const press = (key: string) =>
+      (
+        documentTree() as ReactElement<{
+          modes: { onSelect: (k: string) => void };
+        }>
+      ).props.modes.onSelect(key);
+
+    it("nothing unsaved: Edit to Read goes at once", () => {
+      forcedMode = "edit";
+      press("read");
+      expect(modeAsks).toEqual(["read"]);
+    });
+
+    describe("with changes that are not saved", () => {
+      /** Who was held, and how they go on. */
+      let held: (() => void)[];
+      let letGo: () => void;
+      beforeEach(() => {
+        held = [];
+        letGo = addLeaveHold((go) => {
+          held.push(go);
+          return true;
+        });
+      });
+      afterEach(() => letGo());
+
+      it.each(["read", "source"])(
+        "Edit to %s waits for the hold, then goes on",
+        (key) => {
+          forcedMode = "edit";
+          press(key);
+          expect(held).toHaveLength(1);
+          expect(modeAsks).toEqual([]);
+          held[0]!();
+          expect(modeAsks).toEqual([key]);
+        }
+      );
+
+      it("only leaving Edit is held: into it, and between Read and Source, is not", () => {
+        press("source");
+        press("edit");
+        expect(held).toEqual([]);
+        expect(modeAsks).toEqual(["source", "edit"]);
+      });
+
+      it("a waiting change opened in place of the slides is held too", () => {
+        const { changes } = findElement(documentTree(), ProposedChangesDoor)!
+          .props as Parameters<typeof ProposedChangesDoor>[0];
+        changes.toggle();
+        changes.pick("p1");
+        expect(held).toHaveLength(2);
+      });
+    });
   });
 
   it("the bar's switch asks for the mode it names", () => {

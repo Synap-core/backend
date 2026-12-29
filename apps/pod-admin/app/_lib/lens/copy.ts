@@ -27,6 +27,7 @@ export const en = {
   "lens.about.spaces": "{n, plural, one {# space} other {# spaces}}",
   "lens.about.created": "Created {date}",
   "lens.signedIn": "Signed in to {host}",
+  "lens.parent": "Inside {name}",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -53,6 +54,7 @@ export const fr: Catalog<typeof en> = {
   "lens.about.spaces": "{n, plural, one {# espace} other {# espaces}}",
   "lens.about.created": "Créé le {date}",
   "lens.signedIn": "Connecté à {host}",
+  "lens.parent": "Dans {name}",
 };
 
 export const LENS_CATALOGS = { en, fr };

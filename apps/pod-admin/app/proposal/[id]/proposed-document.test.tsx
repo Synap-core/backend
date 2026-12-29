@@ -470,6 +470,8 @@ function documentUpdate(
     targetType?: string;
     action?: string;
     preview?: unknown[];
+    /** The document revision the edit was drafted on. */
+    baseRevision?: number;
   } = {}
 ) {
   const data = {
@@ -486,6 +488,9 @@ function documentUpdate(
       },
     ],
     baseVersion: 1,
+    ...(over.baseRevision === undefined
+      ? {}
+      : { baseRevision: over.baseRevision }),
   };
   const action = over.action ?? "update";
   const targetType = over.targetType ?? "document";
@@ -672,7 +677,10 @@ describe("the door to the object an update changes", () => {
     state.proposal = documentUpdate("pending");
     state.document = liveDocument("html", PAGE_BEFORE);
     const door = doorOf(render());
-    expect(door).toContain(`href="/open/document/${ids.DOC}"`);
+    // The page opens in review, on this very change.
+    expect(door).toContain(
+      `href="/open/document/${ids.DOC}?change=${ids.PROPOSAL}"`
+    );
     expect(text(door)).toContain("Open document");
     // The change's title is the heading's, said once there — not here.
     expect(text(door)).not.toContain("Lean report");
@@ -933,6 +941,37 @@ describe("an Update document request on a Markdown document: the whole document,
     expect(text(html)).toContain("Changed since asked");
     const drifted = html.slice(html.indexOf("data-region-drift"));
     expect(drifted).toMatch(/<del[^>]*>.*phone/);
+  });
+
+  it("the document was written to since the draft: said once, over the current text", () => {
+    const edit = (preview: unknown[], baseRevision: number) =>
+      documentUpdate("pending", {
+        ops: [{ op: "replace_section", sectionId: "s1", content: "x" }],
+        preview,
+        baseRevision,
+      });
+    state.document = () => ({
+      data: {
+        document: { type: "markdown", workspaceId: null, contentRevision: 5 },
+        content: GUIDE,
+      },
+      isLoading: false,
+      error: null,
+    });
+    const line = "The page changed since this draft";
+    state.proposal = edit([REGION], 5);
+    expect(text(render())).not.toContain(line);
+    state.proposal = edit([REGION], 4);
+    expect(text(render())).toContain(line);
+    // A part that moved too: the same one line, never two.
+    state.proposal = edit(
+      [{ ...REGION, before: "Invite your team by phone." }],
+      4
+    );
+    const html = render();
+    expect(text(html)).toContain(line);
+    expect(html).not.toContain("data-drift-mark");
+    expect(html).toContain("data-region-drift");
   });
 
   it("a viewer who cannot open the document is told so, and sees only the changed parts", () => {

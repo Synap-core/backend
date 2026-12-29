@@ -34,9 +34,9 @@ vi.mock("next/dynamic", async () => {
 });
 
 const page = {
-  versions: [],
+  versions: [] as unknown[],
   nextCursor: null,
-  currentReleaseId: null,
+  currentReleaseId: null as string | null,
 };
 
 vi.mock("../../../../lib/trpc", () => ({
@@ -129,6 +129,8 @@ beforeEach(() => {
   state.answers = {};
   state.errors = {};
   state.asked = [];
+  page.versions = [];
+  page.currentReleaseId = null;
 });
 
 describe("reading a past version", () => {
@@ -150,6 +152,37 @@ describe("reading a past version", () => {
     // A release is not made again here; nothing offers an edit.
     expect(html).not.toContain("data-make-release");
     expect(html).not.toMatch(/contenteditable/i);
+  });
+
+  it("says a newer release exists, with its door, only on an older one", () => {
+    const released = (id: string, n: number) => ({
+      id,
+      kind: "release",
+      releaseNumber: n,
+      label: null,
+      releasedBy: "u-1",
+      releasedByName: "Antoine",
+      releasedAt: "2026-12-02T10:00:00.000Z",
+      isCurrentRelease: n === 3,
+      authorKind: "user",
+      authorId: "u-1",
+      authorName: "Antoine",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      message: null,
+    });
+    page.versions = [released("r-3", 3), released("r-2", 2)];
+    page.currentReleaseId = "r-3";
+    for (const n of [2, 3])
+      state.answers[`r-${n}`] = answer("Text", {
+        versionId: `r-${n}`,
+        release: { number: n, label: null },
+      });
+    const older = draw({ at: "r-2", compare: null });
+    expect(older).toContain("A newer release exists: v3.");
+    expect(older).toContain('data-version-newer="r-3"');
+    expect(draw({ at: "r-3", compare: null })).not.toContain(
+      "A newer release exists"
+    );
   });
 
   it("a draft offers Make release to whoever may edit, and only to them", () => {

@@ -125,6 +125,30 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  // Many records to delete, as a list row carries it: counts, no records.
+  removal: {
+    targetType: "entity",
+    targetId: "00000000-0000-4000-8000-0000000000b1",
+    proposalType: "delete_pack",
+    data: {
+      changeType: "delete_pack",
+      data: {
+        schema: "delete_pack/1",
+        batchId: "00000000-0000-4000-8000-0000000000b1",
+        total: 3,
+        kinds: [{ kind: "note", count: 3 }],
+      },
+    },
+  },
+  // A runbook kept by name, as the pod's one write of a key files it.
+  knowledgeKey: {
+    targetType: "knowledgeKey",
+    proposalType: "create",
+    data: {
+      changeType: "create",
+      data: { key: "deploy:backend", value: "Run the release script." },
+    },
+  },
   credentialUpdate: {
     targetType: "capability",
     targetId: "00000000-0000-4000-8000-0000000000c1",
@@ -158,6 +182,26 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
 
 /** A kind read under several keys: one real-shaped row per extra key. */
 const KEYED: Record<string, ProposalReadingRow> = {
+  "knowledgeKey/update": {
+    targetType: "knowledgeKey",
+    proposalType: "update",
+    data: {
+      changeType: "update",
+      data: {
+        key: "deploy:backend",
+        value: "Run the release script, then the smoke test.",
+        before: "Run the release script.",
+      },
+    },
+  },
+  "knowledgeKey/archive": {
+    targetType: "knowledgeKey",
+    proposalType: "archive",
+    data: {
+      changeType: "archive",
+      data: { key: "deploy:backend", before: "Run the release script." },
+    },
+  },
   // An edit carries what it held when filed; an archive what it takes away.
   "personality/update": {
     ...FIXTURES.personality,

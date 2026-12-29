@@ -1,4 +1,3 @@
-import { SPACE_MANAGE_ROLES } from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -6,12 +5,15 @@ import {
   eq,
   inArray,
   ne,
+  or,
   personOfOwner,
   runWithApprovedAct,
   verifyPermission,
 } from "@synap/database";
-import { users, workspaceMembers } from "@synap/database/schema";
+import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 import { requiredPermissionFor } from "@synap/governance-policy";
+import { podAdminRolesOf } from "../../utils/workspace-role.js";
+import { approvalPolicyOf, approverSeatRoles } from "./who-may-approve.js";
 
 /** The acts on a record: approving one replays its door as the approver. */
 const RECORD_TARGETS = ["entity", "facet", "relation"];
@@ -42,22 +44,49 @@ async function askedBy(proposal: AskedAct, userId: string): Promise<boolean> {
 }
 
 /**
- * Who else can really decide this request, by name: the owners and admins of
- * the space the review ladder admits. Null when it admits none of them. Four
- * are asked at most; with more there, nobody is named.
+ * Who else can really decide this request, by name. The candidates are the
+ * people THE RULE (`who-may-approve.ts`) can admit: a seat of the space its
+ * policy or space-manage rung names (`approverSeatRoles`), and every pod
+ * admin; the review ladder then says which of them really may. Null when it
+ * admits none of them. Four are asked at most; with more there, nobody is
+ * named.
  */
 async function othersWhoDecide(
   proposal: AskedAct & { workspaceId: string },
   userId: string
 ): Promise<string | null> {
-  const people = await db
-    .select({ id: users.id, name: users.name })
+  const [space] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, proposal.workspaceId))
+    .limit(1);
+  const policy = approvalPolicyOf(
+    space?.settings as Parameters<typeof approvalPolicyOf>[0]
+  );
+  const seatRoles = [
+    ...new Set([
+      ...approverSeatRoles({ rung: "policy", policy }),
+      ...approverSeatRoles({ rung: "space-manage", policy }),
+    ]),
+  ];
+  const podAdmins = [...(await podAdminRolesOf()).keys()];
+  const seated = db
+    .select({ id: workspaceMembers.userId })
     .from(workspaceMembers)
-    .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(
       and(
         eq(workspaceMembers.workspaceId, proposal.workspaceId),
-        inArray(workspaceMembers.role, [...SPACE_MANAGE_ROLES]),
+        inArray(workspaceMembers.role, seatRoles)
+      )
+    );
+  const people = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(
+      and(
+        podAdmins.length > 0
+          ? or(inArray(users.id, seated), inArray(users.id, podAdmins))
+          : inArray(users.id, seated),
         ne(users.id, userId),
         eq(users.userType, "human")
       )
@@ -80,7 +109,7 @@ async function othersWhoDecide(
   const names = may.flatMap((p) => (p.name?.trim() ? [p.name.trim()] : []));
   return may.length > 0 && names.length === may.length && people.length < 4
     ? names.join(" or ")
-    : "another owner or admin of this space";
+    : "somebody else who may decide it in this space";
 }
 
 /**

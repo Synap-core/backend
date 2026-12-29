@@ -37,7 +37,14 @@ dispatchOwed                  → events table: {subjectType}.{action}.completed
   reactor. A failure is logged, and thrown only with `throwOnError`.
   Repositories that extend `BaseRepository` also append a `.completed` row
   (`emitCompleted`, `packages/database/src/repositories/base-repository.ts`);
-  its hooks drive realtime, SSE and peer sync, never a reactor.
+  its hooks drive realtime, SSE and peer sync, never a reactor. When the same
+  write owes a fact, that row takes the owed id (`echoAs`, `echoAsRow` in
+  `packages/api/src/services/entities/entity-fact.ts`): one change, one row.
+- **An event with no space** starts only its person's automations that cover all
+  spaces (`noSpaceEventReachesEverySpace` in
+  `packages/jobs/src/workers/automation-trigger-matcher.ts` names the
+  exceptions). What such a run reads, and where it saves:
+  `packages/jobs/src/utils/run-space.ts`.
 - The reactors registered by hand (`packages/events/src/reactors.ts`) are
   plumbing, each named with its reason in the tripwire
   `hand-wired-reactors-ratchet.test.ts`. A product reaction ("when X happens,

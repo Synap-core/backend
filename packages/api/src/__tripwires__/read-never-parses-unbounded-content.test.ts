@@ -117,6 +117,13 @@ const BOUNDED: Record<string, string> = {
     "segmentPassages / markdownToPlainText on loadDocumentBodyTexts text: at most 64,000 bytes (TEXT_PREVIEW_LIMIT)",
   "packages/api/src/services/knowledge/synthesize.ts#buildSynthesisContext":
     "bodyExcerpt segments rec.content, retrieve.ts's loadDocumentBodyTexts text: at most 64,000 bytes (TEXT_PREVIEW_LIMIT)",
+  // `readDeckOf` (services/make-page/deck.ts) calls `renderPage` with
+  // `markdown: ""` to read the template's style. The page's own body goes to
+  // `deckFromMade`, which reads it once and parses no markdown.
+  "packages/api/src/routers/document-slides.ts#documentSlidesProcedures.slides":
+    'renderPage on markdown: "" (0 characters), for the template\'s style alone',
+  "packages/api/src/routers/document-slides.ts#documentSlidesProcedures.saveSlides":
+    'renderPage on markdown: "" (0 characters), for the template\'s style alone',
   // The CPU pool's worker thread: reached by `new Worker(url)`, an edge this
   // scan cannot follow, so its entry is a door. It is OFF the pod's event
   // loop by construction, and bounded there: every task runs under a

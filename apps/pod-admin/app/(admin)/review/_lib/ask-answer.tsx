@@ -139,6 +139,7 @@ import {
 } from "./provide-connect";
 import { useStartSignIn } from "../../../_lib/connect/provider-connect";
 import { AskContext } from "./ask-context";
+import { AskDrafts } from "./ask-draft";
 import {
   RADIO_CARD,
   SECTION_LABEL,
@@ -206,6 +207,11 @@ export interface AskAnswerProps {
    * Default on.
    */
   showTalk?: boolean;
+  /**
+   * The waiting document change the question is about (`AskDrafts`) starts
+   * closed: the card sits inside a document. Default off (drawn open).
+   */
+  foldDraft?: boolean;
   /**
    * The session's room (its channel id), where the page knows it: the
    * conversation door then opens the room BESIDE the page first, else its
@@ -283,6 +289,7 @@ function AskAnswerCard({
   showContext = true,
   quietReceipt = false,
   showTalk = true,
+  foldDraft = false,
   roomId = null,
   story,
   barClassName = "",
@@ -799,6 +806,7 @@ function AskAnswerCard({
                 )}
               </div>
             )}
+            <AskDrafts slot={seen} folded={foldDraft} />
             {handedOverBlock ?? decisionBlock}
             {askedReceipt}
           </RequestStoryView>
@@ -812,6 +820,7 @@ function AskAnswerCard({
   return (
     <div className="flex flex-col gap-4 pb-4">
       {headBlock}
+      <AskDrafts slot={seen} folded={foldDraft} />
       {handedOverBlock ?? decisionBlock}
       {askedReceipt}
       {depthBlock}

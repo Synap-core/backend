@@ -96,6 +96,10 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import {
+  ordinaryPassHolds,
+  type OrdinaryApprovalPass,
+} from "../../services/proposals/ordinary-pass.js";
 import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
@@ -134,6 +138,7 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
+import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
@@ -660,6 +665,11 @@ export async function applyProposalApproval(args: {
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
+   * The pass of an ordinary approval inside a trusted app (`ordinary-pass.ts`),
+   * issued only by `approve-in-app.ts`. Nothing else may pass it.
+   */
+  ordinary?: OrdinaryApprovalPass;
+  /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
@@ -677,16 +687,22 @@ export async function applyProposalApproval(args: {
   // Approval is the human step — an agent caller (agent key, the IS internal
   // key, or an acting agent in the ALS) never applies one, whichever door.
   refuseAgentProposalApprover(args.ctx);
-  assertMayDecideProposal("approve");
-  // D3: this door has the proposal, so it NAMES it — a key bounded to some
-  // spaces / projects / objects approves only there (a person's app sign-in
-  // token "cannot approve outside these spaces"). A signed-in session holds
-  // no grant and is unaffected.
-  assertMayDecideProposalAt(
-    "approve",
-    "approve",
-    await withProposalTargetPlace(args.proposal)
-  );
+  // An ORDINARY approval inside a trusted pod app (`approve-in-app.ts`) already
+  // asked the narrower `proposal.approve_ordinary` right on this proposal's own
+  // space; its pass is the only way past `proposal.approve`, and is bound to
+  // this one proposal (`ordinary-pass.ts`).
+  if (!ordinaryPassHolds(args.ordinary, args.proposal.id)) {
+    assertMayDecideProposal("approve");
+    // D3: this door has the proposal, so it NAMES it — a key bounded to some
+    // spaces / projects / objects approves only there (a person's app sign-in
+    // token "cannot approve outside these spaces"). A signed-in session holds
+    // no grant and is unaffected.
+    assertMayDecideProposalAt(
+      "approve",
+      "approve",
+      await withProposalTargetPlace(args.proposal)
+    );
+  }
   // A person signed in to an app may approve its OWN AI's proposals unless
   // the app's owner turned that off (PR #29 M2, app-sign-in-policy.ts).
   const viaApp = await assertAppSignInMayApprove(args.proposal);
@@ -720,14 +736,15 @@ export async function applyProposalApproval(args: {
   // approval keeps this one, and nothing else in `data` can pose as it.
   args = await withoutKeptApproval(args);
 
-  // A LARGE graph, or a run of a verb that declares itself async (report
+  // A LARGE graph, a removal of many records, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
   // One being applied right now is joined (background caller) or refused
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
+    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
@@ -2771,6 +2788,10 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(ordinaryPassHolds(args.ordinary, proposal.id)
+        ? { thisRunOnly: true as const }
+        : {}),
+      ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {
       // Guard against a concurrent winner: if another approval attempt already
@@ -2807,11 +2828,13 @@ async function applyProposalApprovalInner(
       //
       // No receipt here: a graph (the only payload with a plan of ops) returned
       // or threw in the composite branch above and never reaches this dispatch.
+      //
+      // Merged into the row as it is NOW, never the copy this approval read:
+      // an item pack wrote what it applied (`data.outcomes`) while it ran, and
+      // writing the old copy back lost it, so neither a second approval nor an
+      // undo knew what the first had done.
       const nextData = failure
-        ? {
-            ...((proposal.data as Record<string, unknown> | null) ?? {}),
-            failure: failureRecord({ ...failure, errorId }),
-          }
+        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

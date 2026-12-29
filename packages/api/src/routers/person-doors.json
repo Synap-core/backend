@@ -1,6 +1,9 @@
 {
   "$note": "Every coreRouter MUTATION either has a person's door (a browser, relay-app, app-bases or pod-admin surface that calls it) or is written down here. agentOnly: { path: reason } for a mutation no person should reach. noPersonDoorYet: a mutation a person should reach and no surface does yet; this list is the founder's list of doors owed a UI. Measured 2026-11-13 against browser 8e8d1219, relay-app 8872d848, app-bases 432976ce, backend 90b509a3: 623 mutations, 490 with a person's door. Checked by scripts/ci/person-doors.mjs in the 'Dependent repos typecheck' job (a new mutation with no door and no row fails, so does a row removed while the door is still missing); rows that name no live mutation fail packages/api/src/__tripwires__/person-doors-scanned-set.test.ts. When a surface gains the door, remove the row (the job warns).",
-  "agentOnly": {},
+  "agentOnly": {
+    "proposals.approveInApp": "Called by a trusted pod app (an app's person token, via POST /proposals/:id/approve-in-app), never by a Synap surface: the pod's own screens approve through proposals.approve.",
+    "proposals.rejectInApp": "Called by a trusted pod app (an app's person token, via POST /proposals/:id/reject), never by a Synap surface: the pod's own screens reject through proposals.reject."
+  },
   "noPersonDoorYet": [
     "agentUsers.remove",
     "agentUsers.setOrchestrator",
@@ -15,6 +18,7 @@
     "capabilities.retireShadows",
     "capture.analyzeBulkMapping",
     "capture.executeWithSchema",
+    "capture.submit",
     "capture.thought",
     "cellInstances.duplicate",
     "cells.versions.approve",
@@ -51,6 +55,9 @@
     "governanceRules.setPodSetting",
     "graph.addDependency",
     "graph.removeDependency",
+    "handsOffWindows.end",
+    "handsOffWindows.extend",
+    "handsOffWindows.open",
     "hub.generateAccessToken",
     "hub.submitInsight",
     "import.applyImport",

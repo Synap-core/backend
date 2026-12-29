@@ -35,6 +35,7 @@ import { TRPCError } from "@trpc/server";
 import type { ProposalExecutorKey } from "@synap/governance-policy";
 import { createLogger } from "@synap-core/core";
 import type { Context } from "../../context.js";
+import type { InviteEmailIssue } from "../workspaces/helpers.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
 import type {
   StoredProposalData,
@@ -42,6 +43,7 @@ import type {
 } from "@synap-core/types";
 import type { PropertyDecisionMap } from "@synap/database";
 import type {
+  MaterializeProgress,
   MaterializeRelationFailure,
   MaterializeSkippedTwin,
 } from "../../utils/materialize-composite.js";
@@ -71,6 +73,7 @@ export {
 import {
   classifyThrownFailure,
   leavesRowToOtherAttempt,
+  keepRowAsRecorded,
   keepsRowAsRecorded,
   safeApprovalError,
   safeFailureSentence,
@@ -180,6 +183,14 @@ export interface ProposalExecutorArgs {
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
+  /**
+   * The approval is a tap inside a trusted app (`ordinary-pass.ts`): it allows
+   * this one act and renews no standing right. Read by `playbook/run`, which
+   * then leaves the pin of the rule that asked as it was.
+   */
+  thisRunOnly?: true;
+  /** A background approval's progress writer (`approval-runs.ts`); absent in a request. */
+  onProgress?: (progress: MaterializeProgress) => Promise<void> | void;
 }
 
 /**
@@ -271,6 +282,18 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /**
+   * An approved share that made a NEW invitation: did its email go, and why
+   * not. The approver holds no link to send instead, so a failed email is
+   * theirs to know. Omitted when no invitation was made.
+   */
+  invitation?: {
+    /** What it invites to: how to get a link instead differs. */
+    on: "page" | "project";
+    emailSent: boolean;
+    emailError: string | null;
+    emailIssue: InviteEmailIssue | null;
+  };
   /** The guides an approved install left off: for the approver, never stored. */
   guidesOff?: GuidesOff;
   /**
@@ -338,7 +361,7 @@ export interface ProposalExecutor {
    */
   widensCredential?: true;
   /**
-   * An ITEM PACK approval (`entity/update_pack`, `pod_hygiene/cleanup_pack`,
+   * An ITEM PACK approval (`entity/update_pack`, `entity/delete_pack`, `pod_hygiene/cleanup_pack`,
    * `agent/held_writes`): it reads the reviewer's per-item dispositions and
    * then applies the kept items. `dispatchProposalApproval` runs it under the
    * proposal's apply lock (`withProposalApplyLock`), the one a per-item door
@@ -443,8 +466,11 @@ async function executeUnderApplyLock(
   executor: ProposalExecutor,
   args: ProposalExecutorArgs
 ): Promise<ProposalExecutorResult> {
-  const { withProposalApplyLock, readCurrentDispositions } =
-    await import("../../services/proposals/item-pack.js");
+  const {
+    withProposalApplyLock,
+    readCurrentDispositions,
+    stillClaimedByThePod,
+  } = await import("../../services/proposals/item-pack.js");
   return withProposalApplyLock(args.input.proposalId, async (tx) => {
     const dispositions = await readCurrentDispositions(
       args.input.proposalId,
@@ -453,6 +479,22 @@ async function executeUnderApplyLock(
     const data = args.proposal.data;
     const isObject =
       data !== null && typeof data === "object" && !Array.isArray(data);
+    // Only the pod's own retry carries a claim: a person's approval drops it.
+    const claimed = isObject
+      ? (data as { autoApply?: { claimed?: unknown } }).autoApply?.claimed
+      : undefined;
+    if (
+      typeof claimed === "string" &&
+      !(await stillClaimedByThePod(args.input.proposalId, claimed, tx))
+    ) {
+      throw keepRowAsRecorded(
+        new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This request was undone or decided before the pod tried it again, so nothing was applied.",
+        })
+      );
+    }
     const proposal =
       isObject && dispositions !== undefined
         ? { ...args.proposal, data: { ...data, dispositions } }

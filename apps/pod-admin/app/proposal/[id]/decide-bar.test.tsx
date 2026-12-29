@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 const { state, menuProps } = vi.hoisted(() => ({
   state: {
     proposal: null as unknown,
+    spaceName: "Sales",
     approving: false,
     rejecting: false,
   },
@@ -138,7 +139,12 @@ vi.mock("../../../lib/trpc", async () => ({
       get: { useQuery: () => ({ data: undefined }) },
       list: {
         useQuery: () => ({
-          data: [{ id: "99999999-9999-4999-8999-999999999999", name: "Sales" }],
+          data: [
+            {
+              id: "99999999-9999-4999-8999-999999999999",
+              name: state.spaceName,
+            },
+          ],
         }),
       },
     },
@@ -232,6 +238,7 @@ const render = () =>
   );
 
 beforeEach(() => {
+  state.spaceName = "Sales";
   state.approving = false;
   state.rejecting = false;
   menuProps.always = null;
@@ -649,13 +656,13 @@ describe("a request this person may not decide: why, in place of every button", 
       "filed in a session, an admin is not enough: in it too",
       "not-authorized: requires admin",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${IN_JOB} An admin of Sales who is in it can.`,
+      `${CANNOT} An admin of Sales who is in the job it belongs to can.`,
     ],
     [
       "filed in a session, an editor is not enough: in it too",
       "not-authorized: requires editor",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${IN_JOB} An editor of Sales who is in it can.`,
+      `${CANNOT} An editor of Sales who is in the job it belongs to can.`,
     ],
     ["only the people of its session", "session-only", {}, IN_JOB],
     [
@@ -695,6 +702,16 @@ describe("a request this person may not decide: why, in place of every button", 
     expect(sentence(html)).toBe(says);
     expect(verbs(html)).toEqual([]);
     expect(text(html)).not.toContain("If you approve");
+  });
+
+  it("the space is linked where the sentence names it, even when its name is a word of the sentence", () => {
+    state.spaceName = "this";
+    state.proposal = refused("not-authorized: requires admin");
+    const p = /<p data-cannot-decide=""[\s\S]*?<\/p>/.exec(render())![0];
+    expect(text(p).trim()).toBe(`${CANNOT} An admin of this can.`);
+    // The link holds the last "this", the space; the first stays plain text.
+    expect(p).toMatch(/An admin of <a [^>]*>this<\/a> can\./);
+    expect(p.match(/<a /g)).toHaveLength(1);
   });
 
   it("CONTROL: one they may decide has its buttons and no such sentence", () => {
@@ -747,14 +764,21 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   it.each([
-    ["admin", "Un admin de Sales qui y participe le peut."],
-    ["editor", "Un éditeur de Sales qui y participe le peut."],
+    [
+      "admin",
+      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
+    [
+      "editor",
+      "Un éditeur de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
   ])("speaks French, filed in a session: %s", (role, who) => {
     setAmbientCatalogLocale("fr");
     state.proposal = refused(`not-authorized: requires ${role}`, {
       sessionId: "77777777-7777-4777-8777-777777777777",
     });
-    expect(sentence(render())).toBe(`${IN_JOB_FR} ${who}`);
+    // The role is what they lack: never "you are not in the job".
+    expect(sentence(render())).toBe(`${NON} ${who}`);
   });
 
   it("already decided: nothing about deciding it", () => {

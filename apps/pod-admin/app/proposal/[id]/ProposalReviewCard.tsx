@@ -44,6 +44,7 @@
 
 import Link from "next/link";
 import {
+  useCallback,
   Fragment,
   useEffect,
   useState,
@@ -55,6 +56,7 @@ import {
   deriveDuplicateReview,
   isItemPackProposal,
   needsIdentityChoice,
+  proposalOpenTarget,
   proposalRequesterParts,
   readPlaceDoubles,
   type ProposalPrincipalView,
@@ -116,6 +118,7 @@ import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { CleanupPackReview } from "./CleanupPackReview";
 import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
+import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
@@ -186,6 +189,7 @@ import {
 } from "./vault-steps-model";
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
+  importAdditions,
   importApproveCount,
   importChangesOf,
   readImportLeftOut,
@@ -194,10 +198,11 @@ import {
 import {
   ChangedByNote,
   ImportLeftOut,
-  ImportQualityLine,
+  ImportReviewHeader,
 } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
+import { KnowledgeKeyRequest } from "./KnowledgeKeyRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
 import { personalityRequestRecord } from "./personality-request-model";
 import {
@@ -855,13 +860,16 @@ export function ProposalReviewBody({
      decision written through the pod's per-item doors, its outcome and Undo
      once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
      the decision bar's. An update pack (a batch update's items) is reviewed
-     the same way; its target is the pack's own id, no object to read. */
+     the same way, and so are many records to delete; its target is the
+     pack's own id, no object to read. */
   const itemPack = !appConnect && isItemPackProposal(p);
   const cleanupPack = !itemPack
     ? null
     : isCleanupPack(p)
       ? deriveCleanupPackReview({ status, data: p.data }, new Date())
-      : deriveUpdatePackReview({ status, data: p.data });
+      : isDeletePack(p)
+        ? deriveDeletePackReview({ status, data: p.data })
+        : deriveUpdatePackReview({ status, data: p.data });
   const deferredWrites =
     appConnect || cleanupPack
       ? null
@@ -994,6 +1002,9 @@ export function ProposalReviewBody({
   // An agent's ask to make, edit or archive a personality, from the reading.
   const personality =
     reading.body.kind === "personality" ? reading.body.personality : null;
+  // An ask about a runbook kept by name: its key, space and words.
+  const knowledgeKey =
+    reading.body.kind === "knowledgeKey" ? reading.body.knowledgeKey : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   // An agent's ask to move a goal: the preview its mover would read.
@@ -1009,7 +1020,8 @@ export function ProposalReviewBody({
     move ||
     outbound ||
     releaseAsk ||
-    personality
+    personality ||
+    knowledgeKey
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1117,6 +1129,10 @@ export function ProposalReviewBody({
   >({});
   // The step a vault import's review stands on, once the person moved.
   const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
+  // An import's left-out list: open or not, and whether its door was pressed.
+  const [leftOutOpen, setLeftOutOpen] = useState(false);
+  const [leftOutAsked, setLeftOutAsked] = useState(false);
+  const leftOutShown = useCallback(() => setLeftOutAsked(false), []);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1466,6 +1482,12 @@ export function ProposalReviewBody({
     <UpdatedDoor
       updated={objectDoor}
       kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+      // A waiting document edit: the page opens in review, on this change.
+      changeId={
+        status === "pending" && docChanges
+          ? (proposalOpenTarget({ ...boardRequest, status })?.change ?? null)
+          : null
+      }
     />
   ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */
@@ -1586,6 +1608,7 @@ export function ProposalReviewBody({
     !!outbound ||
     !!releaseAsk ||
     !!personality ||
+    !!knowledgeKey ||
     !!goalMove ||
     !!removal ||
     records.length > 0;
@@ -1603,6 +1626,7 @@ export function ProposalReviewBody({
         inFrame(
           <PersonalityRequest request={personality} framed={!!docLayer} />
         )}
+      {knowledgeKey && <KnowledgeKeyRequest request={knowledgeKey} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1930,6 +1954,14 @@ export function ProposalReviewBody({
           structure: vault?.structure ?? null,
         })
       : null;
+  const importAdds = importCount
+    ? importAdditions({
+        records,
+        dispositions: (p.data as { dispositions?: unknown } | null)
+          ?.dispositions,
+        structure: vault?.structure ?? null,
+      })
+    : [];
   const importVerbs = importCount
     ? {
         approve: pt("import.approveCount", {
@@ -2271,7 +2303,19 @@ export function ProposalReviewBody({
           )
         }
       >
-        {importQuality && <ImportQualityLine quality={importQuality} />}
+        {importQuality && (
+          <ImportReviewHeader
+            quality={importQuality}
+            additions={importAdds}
+            leftOutCount={importLeftOut?.count ?? 0}
+            onShowLeftOut={() => {
+              // The list stands with the records: a vault step moves there.
+              if (vault) setVaultChosen("records");
+              setLeftOutOpen(true);
+              setLeftOutAsked(true);
+            }}
+          />
+        )}
         {vaultIndicator}
         {vault && vaultBefore ? (
           <VaultStepBody
@@ -2333,7 +2377,15 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
-            {importLeftOut && <ImportLeftOut leftOut={importLeftOut} />}
+            {importLeftOut && (
+              <ImportLeftOut
+                leftOut={importLeftOut}
+                open={leftOutOpen}
+                onOpenChange={setLeftOutOpen}
+                reveal={leftOutAsked}
+                onRevealed={leftOutShown}
+              />
+            )}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}

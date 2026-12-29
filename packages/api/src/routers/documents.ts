@@ -9,7 +9,11 @@
  */
 
 import { z } from "zod";
-import { archiveObjectChannels } from "../services/comments/object-channel.js";
+import {
+  DocumentDeleteRefusedError,
+  requestDocumentDelete,
+} from "../services/document-delete/delete-document.js";
+import { restoreDocument } from "../services/document-delete/restore-document.js";
 import {
   podAdminProcedure,
   podProcedure,
@@ -40,7 +44,6 @@ import {
   claimDocumentRevision,
   createDocumentWithContent,
   createHtmlPage,
-  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -53,15 +56,18 @@ import {
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
+  PageNotFoundError,
   pageVariables,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
 import { madePagesOf } from "../services/make-page/made-pages.js";
-import { parseRecipe } from "@synap-core/markdown-core/made-page";
+import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
+import { readPagePicture } from "../services/pages/page-preview-read.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentSlidesProcedures } from "./document-slides.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -472,6 +478,8 @@ export const documentsRouter = router({
          * it they answer CONFLICT and nothing is written.
          */
         replaceEdits: z.boolean().default(false),
+        /** Renew this very page, whatever type and template it had. */
+        pageId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -488,6 +496,15 @@ export const documentsRouter = router({
         });
       }
       const userId = requireUserId(ctx.userId);
+      // A tab opened while a PDF was a type means its PDF, and cannot say
+      // which page that is: read as a page, it could renew another one.
+      if (isPdfRecipe(input)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A PDF is now made from a page, on its Share. Reload to go on.",
+        });
+      }
       const parsed = parseRecipe(input);
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
@@ -520,10 +537,13 @@ export const documentsRouter = router({
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
+        ...(input.pageId ? { pageId: input.pageId } : {}),
       }).catch((error: unknown) => {
-        throw error instanceof PageEditedError
-          ? new TRPCError({ code: "CONFLICT", message: error.message })
-          : error;
+        if (error instanceof PageEditedError)
+          throw new TRPCError({ code: "CONFLICT", message: error.message });
+        if (error instanceof PageNotFoundError)
+          throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+        throw error;
       });
       return result;
     }),
@@ -593,13 +613,33 @@ export const documentsRouter = router({
           revision: madeFrom.revision,
           recipe: madeFrom.recipe,
           lang: madeFrom.lang,
+          /** The paper to offer first for its PDF; null for the usual one. */
+          paper: madeFrom.paper ?? null,
         },
         source,
+        /** Only the person whose page it is can make it again. */
+        mine: page.userId === userId,
         changed: source
           ? isSourceChanged(madeFrom.revision, source.revision)
           : false,
       };
     }),
+
+  /**
+   * The picture of an html page, for the version the caller reads now
+   * (`readPagePicture`): `ready`, `pending` (the pod is drawing it) or `none`
+   * with why. The read floor is `get`'s.
+   */
+  picture: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        theme: z.enum(["light", "dark"]).default("dark"),
+      })
+    )
+    .query(({ ctx, input }) =>
+      readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
+    ),
 
   /**
    * Get document by ID
@@ -892,88 +932,44 @@ export const documentsRouter = router({
     }),
 
   /**
-   * Delete document (Synchronous: Direct DB + Storage delete)
+   * Delete a document: the governed SOFT delete (`document/delete`), the same
+   * door as the agents' `synap_delete_document`. It applies at once for a
+   * person who may decide on the document and whom the pod's rule lets, and is
+   * a proposal otherwise. Nothing is removed: `restore` brings it back. A
+   * refusal carries its code as `data.reasonCode`
+   * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
-    .input(
-      z.object({
-        documentId: z.string(),
-      })
-    )
+    .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const userId = requireUserId(ctx.userId);
-
-      const document = await db.query.documents.findFirst({
-        columns: { workingState: false },
-        where: eq(documents.id, input.documentId),
-      });
-
-      if (!document) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Document not found",
-        });
-      }
-
-      if (document.userId !== userId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized" });
-      }
-
-      const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
-      });
-
-      // 1. Delete from DB, the fact owed in the same transaction (durable
-      //    events E-gamma): the row and `document.delete.completed` commit
-      //    together or not at all. Pod-wide, as the older emit was.
-      const owed = await db.transaction(async (tx) => {
-        await tx.delete(documents).where(eq(documents.id, input.documentId));
-        return oweEvent(tx, {
-          subjectType: "document",
-          action: "delete",
-          subjectId: input.documentId,
-          userId,
-          workspaceId: null,
-          // The session the write belongs to (the verified header).
+      try {
+        return await requestDocumentDelete({
+          userId: requireUserId(ctx.userId),
+          documentId: input.documentId,
           sessionId: ctx.sessionId ?? null,
-          data: { id: input.documentId },
-          delivery: "full",
         });
-      });
-
-      // 2. The fact's one `events` row: the audit row under the owed id (the
-      //    delivery adopts it); then the delivery (search de-index, webhooks).
-      //    A throw before it leaves the fact owed: the sweeper delivers it.
-      await auditLog({
-        subjectType: "document",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.documentId,
-        userId,
-        sessionId: ctx.sessionId ?? null,
-        data: { id: input.documentId },
-        id: owed.id,
-        timestamp: owed.at,
-      });
-      await dispatchOwed(owed);
-
-      // 3. Its conversation outlives it, archived (Documents v2).
-      await archiveObjectChannels("document", [input.documentId]);
-
-      // 4. Delete from storage (after the commit: no slow work in the write).
-      if (document.storageKey) {
-        await storage.delete(document.storageKey);
+      } catch (err) {
+        if (err instanceof DocumentDeleteRefusedError) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: err.message,
+            cause: { reasonCode: err.code },
+          });
+        }
+        throw err;
       }
-      await Promise.allSettled(
-        versions
-          .map((version) => version.storageKey)
-          .concat(pagePreviewKeys(document.metadata))
-          .filter((key): key is string => !!key)
-          .map((key) => storage.delete(key))
-      );
-
-      return { success: true };
     }),
+
+  /** Bring a deleted document back, with its versions and releases. */
+  restore: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .mutation(({ input, ctx }) =>
+      restoreDocument({
+        userId: requireUserId(ctx.userId),
+        documentId: input.documentId,
+        sessionId: ctx.sessionId ?? null,
+      })
+    ),
 
   // ============================================================================
   // VERSION MANAGEMENT (Same pattern as whiteboards)
@@ -1595,6 +1591,9 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.
   versions: documentVersionsRouter,

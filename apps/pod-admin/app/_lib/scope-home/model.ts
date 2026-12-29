@@ -477,6 +477,8 @@ export function preselectedCandidate(input: {
   unbound: boolean;
   declared: HomeChoice | null;
   viewIds: readonly string[];
+  /** The pages and documents the picker lists (`homePageChoices`), by id. */
+  pageIds?: readonly string[];
   /** The map's cell key when the bundle carries it, else null. */
   mapCellKey: string | null;
   /** The current Home's row (`currentHomeKey`), when it has one. */
@@ -497,8 +499,13 @@ export function preselectedCandidate(input: {
   if (d.kind === "view") {
     return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
   }
-  // A template cannot declare a document (its id means nothing on this pod).
-  if (d.kind === "document") return null;
+  // A page the template ships (founder, 29 Dec 2026): the pod resolved its
+  // slug to this space's document; pre-selected when the picker lists it.
+  if (d.kind === "document") {
+    return (input.pageIds ?? []).includes(d.documentId)
+      ? pageKey(d.documentId)
+      : null;
+  }
   if (input.mapCellKey !== null && d.cellKey === input.mapCellKey)
     return MAP_KEY;
   return input.declaredCellKey && d.cellKey === input.declaredCellKey

@@ -136,8 +136,10 @@ describe("ProposedDocumentEditRendered", () => {
   });
 
   it("the document moved since the request was drafted, its text still there: whole, in the editor", () => {
+    expect(draw()).not.toContain("data-moved-since-draft");
+    hoisted.frames.length = 0;
     hoisted.read.current = read({ revision: 5 });
-    draw({ hunks: null });
+    expect(draw({ hunks: null })).toContain("data-moved-since-draft");
     const content = (
       hoisted.frames[0]!.proposed as { content: Record<string, unknown> }
     ).content;

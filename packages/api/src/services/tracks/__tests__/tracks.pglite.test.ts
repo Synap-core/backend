@@ -1596,6 +1596,81 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     ]);
     await setTemplate({});
   });
+
+  describe("a check's window comes from the goal's own setting", () => {
+    const withWindow = (days: Record<string, unknown>) =>
+      setTemplate({
+        params: [...OFFER, { name: "days", type: "number", ...days }],
+        criteria: [
+          CHECKS[0],
+          {
+            ...CHECKS[1],
+            check: {
+              ...CHECKS[1]!.check,
+              params: {
+                op: "lifecycle.board",
+                params: {
+                  profileSlug: "post",
+                  column: "published",
+                  windowDays: { param: "days" },
+                },
+                threshold: 1,
+              },
+            },
+          },
+        ],
+      });
+    const windowOf = (res: Awaited<ReturnType<typeof start>>) => {
+      if (res.status === "proposed") throw new Error("unreachable");
+      return (res.track.criteria as Array<Record<string, any>>)[1]!.check.params
+        .params.windowDays;
+    };
+
+    it("copies the answer as the check's window, and the default when none is given", async () => {
+      await withWindow({ default: 90 });
+      expect(
+        windowOf(
+          await start({ name: "Win 30", params: { offer: "Synap", days: 30 } })
+        )
+      ).toBe(30);
+      expect(windowOf(await start({ name: "Win default" }))).toBe(90);
+      await setTemplate({});
+    });
+
+    it("refuses a window out of range or not whole, and a required one left out, and starts nothing", async () => {
+      await withWindow({ default: 90 });
+      const before = (await trackRows(HOME)).length;
+      for (const days of [0, 3651, 1.5, "soon"])
+        await expect(
+          start({ name: `Bad ${days}`, params: { offer: "Synap", days } })
+        ).rejects.toThrow(/days.*whole number of days from 1 to 3650|"days"/);
+      await withWindow({ required: true });
+      await expect(start({ name: "Left out" })).rejects.toThrow(/days/);
+      expect((await trackRows(HOME)).length).toBe(before);
+      await setTemplate({});
+    });
+
+    it("a literal number keeps working", async () => {
+      await setTemplate({
+        criteria: [
+          CHECKS[0],
+          {
+            ...CHECKS[1],
+            check: {
+              ...CHECKS[1]!.check,
+              params: {
+                op: "lifecycle.board",
+                params: { profileSlug: "post", windowDays: 45 },
+                threshold: 1,
+              },
+            },
+          },
+        ],
+      });
+      expect(windowOf(await start({ name: "Literal" }))).toBe(45);
+      await setTemplate({});
+    });
+  });
 });
 
 describe("a live track's identity is its NAME (0317) — a method can run twice", () => {

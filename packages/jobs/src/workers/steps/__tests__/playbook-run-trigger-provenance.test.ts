@@ -102,6 +102,9 @@ vi.mock("../../entity-query-scope.js", () => ({
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
+    // The owner's pin on the playbook is not this suite's subject
+    // (`automations.playbook-pin.pglite.test.ts` runs the real one).
+    playbookPinHolds: async () => true,
     // The pod-wide branch answers to the event's PERSON (decision 782c862e):
     // the event actor alone here, no person lookup consuming select results.
     actorsOfSamePerson: async (_db: unknown, id: string) => [id],

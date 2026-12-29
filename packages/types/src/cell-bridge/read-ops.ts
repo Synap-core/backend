@@ -40,6 +40,24 @@ export const CELL_BRIDGE_READ_OPS = {
     "statuses",
     "statusCategories",
   ],
+  // ONE NUMBER over a kind's records (frame contract 65): the count door's
+  // WHERE (`entities.aggregate`, beside `entities.count`), one SQL aggregate
+  // (`fn`: `ENTITY_AGGREGATE_FNS`) of a number `field` the kind declares,
+  // only values stored as numbers counted. `dateField` (a date field of the
+  // kind; left out: when the record was made) is what `windowDays` and
+  // `latest` read. `trackId` reads the goal's project across every space the
+  // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
+  // the records it reads that hold no number (or, where the date is read, no
+  // date).
+  "entities.aggregate": [
+    "profileSlug",
+    "field",
+    "fn",
+    "statuses",
+    "dateField",
+    "windowDays",
+    "trackId",
+  ],
   // `ids` (frame contract 30): several records in ONE read, answered per id
   // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
   "entities.get": ["id", "ids"],
@@ -444,6 +462,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
   "source.live": ["provider", "kind", "parentId", "cursor"],
   "source.image": ["provider", "kind", "parentId", "id"],
+  // A deck a person edits by hand (frame contract 66; `documents.slides`):
+  // `{ state: "ready", deck, revision }`, or why it only reads as a page.
+  // Answered to who may EDIT the document alone: it holds the notes its page
+  // does not print. `revision` goes back in `save_slides`.
+  "slides.get": ["documentId"],
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -487,6 +515,29 @@ export function cellInstanceAnswer(row: {
 export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
+
+/**
+ * What `entities.aggregate` makes of the numbers it reads (frame contract
+ * 65): their sum, their mean, the least, the most, or the one of the record
+ * dated last (`dateField`, else when it was made).
+ */
+export const ENTITY_AGGREGATE_FNS = [
+  "sum",
+  "avg",
+  "min",
+  "max",
+  "latest",
+] as const;
+export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
+
+/** `entities.aggregate`'s answer: `value` is null when nothing was counted. */
+export interface EntityAggregateAnswer {
+  value: number | null;
+  /** The records whose number went into `value`. */
+  counted: number;
+  /** The records read that hold no number in the field (or no date read). */
+  skipped: number;
+}
 
 /** Every allowed read op, in table order. */
 export const CELL_BRIDGE_READ_OP_NAMES = Object.freeze(
@@ -554,6 +605,8 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 63: the questions waiting on the person are their work,
     // listed only by Synap's own cells (each drawn by the ask card).
     "sessions.openAsks",
+    // Frame contract 66: a deck's structure and its notes, for the editor.
+    "slides.get",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -652,6 +705,10 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // spaces the caller reads, what is filed in the project, read once.
     "data.spaces",
     "entities.count",
+    // One number over what is filed in the project (frame contract 65): read
+    // once over the caller's floor; a per-space sum, mean or latest would be
+    // another number, and count a pod-wide thing once per space.
+    "entities.aggregate",
     "engine.map",
     "graph.skeleton",
     "work.graph",
@@ -771,6 +828,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.list": "filters",
   // The list's own WHERE, counted (frame contract 29): narrows as it does.
   "entities.count": "filters",
+  // The count door's WHERE, aggregated (frame contract 65): narrows as it does.
+  "entities.aggregate": "filters",
   // A KIND's board; a ROLE's board reads the project across spaces
   // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
   "lifecycle.board": "filters",
@@ -901,6 +960,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's own service, live (frame contract 62): no pod record.
   "source.live": "unaffected",
   "source.image": "unaffected",
+  // One deck by its document's id.
+  "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

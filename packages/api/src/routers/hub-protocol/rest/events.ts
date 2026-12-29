@@ -27,6 +27,7 @@ import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
 import {
   getUserAccessibleWorkspaceIds,
   hasScope,
@@ -559,6 +560,27 @@ export function registerEventsRoutes(app: HubHono): void {
       );
     }
     const b = parsed.data;
+
+    // A run stamped with a space lands in that space's log and alerts its
+    // members on failure: the acting person (an agent's own person) must be
+    // able to write there.
+    if (
+      b.workspaceId &&
+      !(await mayWriteStoredRow(userId, {
+        ownerId: null,
+        workspaceId: b.workspaceId,
+      }))
+    ) {
+      return c.json(
+        {
+          error:
+            "Recording an agent run in a space needs write access in that space. Nothing was recorded.",
+          // Named for the AI service's log (its run recorder never throws).
+          code: "SPACE_WRITE_REQUIRED",
+        },
+        403
+      );
+    }
 
     // THE SENDER'S KEY (E-δ1): a satellite that retries a run report (a
     // timeout, a restart) sends the same key, and the run is owed ONCE: the

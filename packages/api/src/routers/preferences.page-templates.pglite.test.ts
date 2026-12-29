@@ -111,10 +111,10 @@ describe("the person's page templates", () => {
     // Their first save makes their preferences row.
     await as(OTHER).savePageTemplate({
       name: "Mine",
-      type: "pdf",
-      template: "memo",
+      type: "slides",
+      template: "recap",
     });
-    expect(await names(OTHER)).toEqual(["pdf:Mine"]);
+    expect(await names(OTHER)).toEqual(["slides:Mine"]);
     const [first] = (await as(U).pageTemplates()).templates;
     await as(OTHER).removePageTemplate({ id: first!.id });
     expect(await names()).toHaveLength(2);
@@ -146,6 +146,32 @@ describe("the person's page templates", () => {
     const now = templates.find((t) => t.name === "Now")!;
     await as(U).removePageTemplate({ id: now.id });
     expect(await stored()).toContainEqual(later);
+  });
+
+  it("a PDF template of before is offered as a page, its paper never lost", async () => {
+    const old = {
+      id: randomUUID(),
+      name: "Old PDF",
+      recipe: { type: "pdf", template: "memo", settings: { paper: "letter" } },
+    };
+    await h.client!.query(
+      `update user_preferences set ui_preferences = jsonb_set(ui_preferences, '{pageTemplates}', ui_preferences->'pageTemplates' || $2::jsonb) where user_id = $1`,
+      [U, JSON.stringify([old])]
+    );
+    const { templates } = await as(U).savePageTemplate({
+      name: "Beside it",
+      type: "page",
+      template: "blank",
+    });
+    expect(templates.find((t) => t.id === old.id)?.recipe).toMatchObject({
+      type: "page",
+      template: "memo",
+    });
+    const { rows } = await h.client!.query<{ t: unknown[] }>(
+      `select ui_preferences->'pageTemplates' as t from user_preferences where user_id = $1`,
+      [U]
+    );
+    expect(rows[0]!.t).toContainEqual(old);
   });
 
   it("keeps 24, then refuses one more; the same name still replaces", async () => {

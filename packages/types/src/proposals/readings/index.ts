@@ -27,6 +27,7 @@ import {
 import { captureView, type CaptureView } from "./capture.js";
 import { dutyRequestView, type DutyRequestView } from "./duty.js";
 import { outboundFlowView, type OutboundFlow } from "./outbound.js";
+import { readDeletePack, type DeletePackKindCount } from "../item-pack.js";
 import { releaseRequestView, type ReleaseRequestView } from "./release.js";
 import {
   personalityRequestView,
@@ -36,6 +37,10 @@ import {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+import {
+  knowledgeKeyRequestView,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -46,6 +51,7 @@ export {
   type ReadingKind,
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
+export { deletePackTitle } from "./delete-pack.js";
 export {
   IMPORT_GRAPH_PROPOSAL_TYPES,
   importFileCount,
@@ -78,6 +84,12 @@ export {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+export {
+  KNOWLEDGE_KEY_EXCERPT_CHARS,
+  knowledgeKeyRequestView,
+  type KnowledgeKeyExcerpt,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 export { releaseRequestView, type ReleaseRequestView } from "./release.js";
 export {
   personalityRequestView,
@@ -211,8 +223,11 @@ export type ProposalReadingBody =
   | { kind: "duty"; duty: DutyRequestView }
   | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "release"; release: ReleaseRequestView }
+  /** Many records removed at once: how many, and by kind, most first. */
+  | { kind: "removal"; total: number; kinds: DeletePackKindCount[] }
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
+  | { kind: "knowledgeKey"; knowledgeKey: KnowledgeKeyRequestView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -288,6 +303,12 @@ function bodyOf(
       const flow = outboundFlowView(row, payload);
       return flow ? { kind: "outbound", flow } : { kind: "generic" };
     }
+    case "removal": {
+      const pack = readDeletePack(payload) ?? readDeletePack(row.data);
+      return pack
+        ? { kind: "removal", total: pack.total, kinds: pack.kinds }
+        : { kind: "generic" };
+    }
     case "release": {
       const release = releaseRequestView(payload);
       return release ? { kind: "release", release } : { kind: "generic" };
@@ -302,6 +323,12 @@ function bodyOf(
       const credential = credentialUpdateView(payload);
       return credential
         ? { kind: "credentialUpdate", credential }
+        : { kind: "generic" };
+    }
+    case "knowledgeKey": {
+      const knowledgeKey = knowledgeKeyRequestView(payload, row.proposalType);
+      return knowledgeKey
+        ? { kind: "knowledgeKey", knowledgeKey }
         : { kind: "generic" };
     }
     default:

@@ -71,6 +71,7 @@ import {
   vaultSecretIdOf,
 } from "@synap-core/types/vault";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+import { keyCheckSkillOf } from "./key-check-skill.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
 import {
   approvedPlainToolsAdoptedBy,
@@ -189,16 +190,23 @@ const MCP_EXEC_COLUMNS = Object.fromEntries(
  * the reconcile's stamp, so a template that starts declaring `fills` (its
  * content hash changes) reaches every installed container on the next
  * reconcile.
+ *
+ * And the key check it declares (`keyCheck`, decision 746c54ba) under
+ * `keyCheck`: the one read `credentials.check` runs to prove a saved key.
  */
 export function declaredContainerMetadata(
-  def: Pick<CapabilityDefinition, "metadata" | "fills">
+  def: Pick<CapabilityDefinition, "metadata" | "fills" | "keyCheck">
 ): Record<string, unknown> {
   const computer = pickComputerSpec(def as Record<string, unknown>);
   const fills = declaredNeedFills(def.fills);
+  const keyCheck = keyCheckSkillOf(def);
   return {
     ...(def.metadata ?? {}),
     ...(computer ? { computer } : {}),
     ...(fills !== undefined ? { fills } : {}),
+    // The cheap read that proves a saved key (decision 746c54ba), read by
+    // `credential-key-check.ts`, so the pod knows it without the catalog.
+    ...(keyCheck ? { keyCheck: { skill: keyCheck } } : {}),
   };
 }
 

@@ -50,6 +50,7 @@ const versionAtColumns = {
   label: documentVersions.label,
   releasedBy: documentVersions.releasedBy,
   releasedAt: documentVersions.releasedAt,
+  checksum: documentVersions.checksum,
 };
 
 type VersionAtRow = {
@@ -64,6 +65,7 @@ type VersionAtRow = {
   label: string | null;
   releasedBy: string | null;
   releasedAt: Date | null;
+  checksum: string | null;
 };
 
 const INT4_MAX = 2_147_483_647;
@@ -157,6 +159,16 @@ async function resolveVersionRow(
       }
       return rows[0];
   }
+}
+
+/** The document's current release: its row id and its content's checksum. NO_RELEASE when it has none. */
+export async function currentReleaseOf(
+  document: Pick<DocumentRow, "id" | "releasedVersionId">
+): Promise<{ id: string; checksum: string | null }> {
+  const { id, checksum } = await resolveVersionRow(document, {
+    kind: "released",
+  });
+  return { id, checksum };
 }
 
 /**

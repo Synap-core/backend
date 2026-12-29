@@ -47,6 +47,11 @@ vi.mock("../tracks/goal-job-records.js", () => ({
     unseen: [],
   }),
 }));
+// The kind's field labels: read on a real database in the PGlite suites.
+vi.mock("../../utils/entity-list-filters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  declaredLabels: async () => ({}),
+}));
 vi.mock("../../routers/entities.js", () => ({
   entitiesRouter: stubRouter("entities"),
 }));
@@ -60,8 +65,11 @@ vi.mock("../../routers/signals.js", () => ({
 import {
   compareMeasure,
   describeMeasure,
+  filterValueParam,
   isMeasureDetail,
+  measureSpecSchema,
   measureValue,
+  templateMeasureSpecSchema,
   moreCouldChange,
 } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
@@ -133,6 +141,275 @@ describe("measure.check — pure half", () => {
     expect(isMeasureDetail(d)).toBe(true);
     expect(isMeasureDetail({ ...d, op: "entities.get" })).toBe(false);
     expect(isMeasureDetail("7 of 10")).toBe(false);
+  });
+});
+
+describe("measure.check — filters narrow what is counted", () => {
+  const board = {
+    op: "lifecycle.board",
+    params: { profileSlug: "practice-log", column: "done" },
+    threshold: 2,
+  };
+  const run = { field: "title", operator: "equals", value: "Run" };
+  const paths = (spec: object) => {
+    const r = measureSpecSchema.safeParse(spec);
+    return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+  };
+
+  it("the board, the list and the aggregate take the list's filters; the others take none", () => {
+    expect(paths({ ...board, filters: [run] })).toEqual([]);
+    expect(
+      paths({
+        op: "entities.aggregate",
+        params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+        filters: [
+          { field: "properties.client", operator: "equals", value: "c1" },
+        ],
+        threshold: 1,
+      })
+    ).toEqual([]);
+    expect(
+      paths({
+        op: "lifecycle.throughput",
+        params: { profileSlug: "practice-log" },
+        filters: [run],
+        threshold: 1,
+      })
+    ).toEqual(["filters"]);
+    expect(
+      paths({ op: "attention.count", filters: [run], threshold: 1 })
+    ).toContain("filters");
+  });
+
+  it("refuses a misspelled operator, a board's status filter, and more than 10", () => {
+    expect(
+      paths({ ...board, filters: [{ ...run, operator: "bogus" }] })
+    ).toContain("filters.0.operator");
+    expect(
+      paths({
+        ...board,
+        filters: [{ field: "status", operator: "equals", value: "done" }],
+      })
+    ).toEqual(["filters.0.field"]);
+    expect(paths({ ...board, filters: Array(11).fill(run) })).toContain(
+      "filters"
+    );
+  });
+
+  it("a goal TEMPLATE's one-value filter may name a param; a session's or a goal's own check, and the verb, never take one", async () => {
+    const named = {
+      ...board,
+      filters: [{ ...run, value: { param: "practice" } }],
+    };
+    const template = (spec: object) => {
+      const r = templateMeasureSpecSchema.safeParse(spec);
+      return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+    };
+    expect(template(named)).toEqual([]);
+    expect(
+      template({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual([]);
+    // Outside a template nothing fills it: an accepted check never measured.
+    expect(paths(named)).toEqual(["filters.0.value"]);
+    expect(
+      paths({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual(["params.windowDays"]);
+    expect(
+      template({
+        ...board,
+        filters: [{ ...run, operator: "in", value: { param: "practice" } }],
+      })
+    ).toEqual(["filters.0.value"]);
+    // Only a filter's value and windowDays: a param elsewhere is still refused.
+    expect(
+      template({ ...board, params: { profileSlug: { param: "kind" } } })
+    ).toContain("params.profileSlug");
+    expect(filterValueParam(named.filters[0])).toBe("practice");
+    expect(filterValueParam(run)).toBeNull();
+    // A start writes the answer in its place: unwritten, it is never measured.
+    await expect(
+      runMeasureCheck(named, { userId: OWNER, workspaceId: null })
+    ).rejects.toThrow(/cannot be read: filters\.0\.value/);
+  });
+});
+
+describe("measure.check — one number of a number field (entities.aggregate)", () => {
+  const sum = {
+    op: "entities.aggregate",
+    params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+    threshold: 10_000,
+  };
+
+  it("the spec refuses a check without its field or its fn, or with an fn it does not know", () => {
+    expect(measureSpecSchema.safeParse(sum).success).toBe(true);
+    const without = (name: string) => {
+      const params: Record<string, unknown> = { ...sum.params };
+      delete params[name];
+      return measureSpecSchema.safeParse({ ...sum, params });
+    };
+    for (const name of ["field", "fn", "profileSlug"]) {
+      const parsed = without(name);
+      expect(parsed.success, name).toBe(false);
+      expect(
+        parsed.error!.issues.map((i) => i.path.join(".")),
+        name
+      ).toContain(`params.${name}`);
+    }
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, fn: "median" },
+      }).success
+    ).toBe(false);
+    // A list that is not one is refused, never read as "every status".
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, statuses: "," },
+      }).success
+    ).toBe(false);
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, statuses: "paid,sent", dateField: "issuedOn" },
+      }).success
+    ).toBe(true);
+  });
+
+  it("its number is the value; a record with no number, or no reading at all, is no number", () => {
+    const p = { field: "amount", fn: "avg" };
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 0 },
+        p
+      )
+    ).toEqual({ value: 250 });
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 2 },
+        p
+      )
+    ).toEqual({
+      reason: expect.stringContaining(
+        '2 of the records it reads have no number in "amount"'
+      ),
+    });
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { ...p, dateField: "issuedOn" }
+      )
+    ).toEqual({
+      reason: expect.stringContaining(
+        'has no number in "amount" (or no date in "issued on")'
+      ),
+    });
+    // The kind's own labels, and a noun for the fn: never a slug or a token.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { field: "amount_eur", fn: "avg" },
+        { field: "Amount (EUR)" }
+      )
+    ).toEqual({
+      reason:
+        '1 of the records it reads has no number in "amount (EUR)", so the average cannot be told.',
+    });
+    for (const fn of ["avg", "min", "max", "latest"]) {
+      expect(
+        measureValue(
+          "entities.aggregate",
+          { value: null, counted: 0, skipped: 0 },
+          { field: "amount", fn }
+        ),
+        fn
+      ).toEqual({ reason: expect.stringMatching(/^No reading yet/) });
+    }
+    // Nothing adds up to 0.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: null, counted: 0, skipped: 0 },
+        { field: "amount", fn: "sum" }
+      )
+    ).toEqual({ value: 0 });
+    expect(measureValue("entities.aggregate", { value: 3 }, p)).toHaveProperty(
+      "reason"
+    );
+  });
+
+  it("says what it made of the field", () => {
+    const d = {
+      value: 12_000,
+      threshold: 10_000,
+      comparator: "gte" as const,
+      op: "entities.aggregate" as const,
+      fn: "sum" as const,
+      field: "amount",
+    };
+    expect(describeMeasure(d)).toBe(
+      "The total of amount is 12000; the bar is at least 10000."
+    );
+    expect(
+      describeMeasure({
+        ...d,
+        fn: "latest",
+        field: "amount_eur",
+        fieldLabel: "Amount (EUR)",
+      })
+    ).toBe(
+      "The latest value of amount (EUR) is 12000; the bar is at least 10000."
+    );
+    expect(describeMeasure({ ...d, fn: "avg", field: "amount_eur" })).toBe(
+      "The average of amount eur is 12000; the bar is at least 10000."
+    );
+    expect(isMeasureDetail(d)).toBe(true);
+  });
+
+  it("reads through the aggregate door, in the run's space, or across the goal's project", async () => {
+    h.answers["entities.aggregate"] = { value: 12_000, counted: 3, skipped: 0 };
+    const done = await runMeasureCheck(
+      {
+        ...sum,
+        params: { ...sum.params, statuses: "paid", windowDays: 30 },
+      },
+      { userId: OWNER, workspaceId: SPACE }
+    );
+    expect(done).toEqual({
+      passed: true,
+      detail: {
+        value: 12_000,
+        threshold: 10_000,
+        comparator: "gte",
+        op: "entities.aggregate",
+        fn: "sum",
+        field: "amount",
+      },
+    });
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]).toMatchObject({
+      router: "entities",
+      proc: "aggregate",
+      ctx: { userId: OWNER, agentUserId: null },
+      input: {
+        profileSlug: "invoice",
+        field: "amount",
+        fn: "sum",
+        statuses: ["paid"],
+        windowDays: 30,
+        workspaceId: SPACE,
+      },
+    });
   });
 });
 

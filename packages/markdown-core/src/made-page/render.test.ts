@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   PAGE_TYPES,
   defaultRecipe,
+  parsePaper,
   parseRecipe,
   recipeOfLook,
   settingsOf,
@@ -12,7 +13,10 @@ import {
 import {
   countSpeakerNotes,
   esc,
+  forPaper,
+  PAGE_TOP,
   pageDate,
+  pageOutline,
   renderPage,
   safeHref,
 } from "./render.js";
@@ -265,27 +269,95 @@ describe("the settings", () => {
     );
   });
 
-  it("the PDF's page rule holds its paper, margin, header and numbers", () => {
-    const html = render(
-      recipe("pdf", "memo", { paper: "letter-landscape", margins: "wide" })
+  it("a memo opens with who and when, once asked; a brief flows in columns", () => {
+    const memo = render(recipe("page", "memo", { cover: "byline" }));
+    expect(memo).toContain("<dt>From</dt><dd>Camille Roy</dd>");
+    expect(render(recipe("page", "memo"))).not.toContain("<dt>");
+    expect(render(recipe("page", "memo", { cover: "none" }))).not.toContain(
+      '<header class="memo">'
     );
-    expect(styleOf(html)).toContain(
+    expect(render(recipe("page", "brief"))).toContain('<div class="columns">');
+  });
+});
+
+describe("a page on paper", () => {
+  const paper = (over: Record<string, string> = {}) => parsePaper(over)!;
+  /** Only what `forPaper` adds: the last style sheet. */
+  const added = (html: string) => html.split("<style>").at(-1)!;
+  const page = render(recipe("page", "report", { contents: true }));
+
+  it("holds its paper, margin, header and numbers, after the page's own style", () => {
+    const html = forPaper(
+      page,
+      paper({ paper: "letter-landscape", margins: "wide" }),
+      "Launch plan"
+    );
+    expect(added(html)).toContain(
       '@page{size:letter landscape;margin:32mm;@top-left{content:"Launch plan"}@top-right{content:counter(page)}}'
     );
-    const bare = render(recipe("pdf", "memo", { header: "none" }));
-    expect(bare).not.toContain("@top-");
-    expect(bare).not.toContain('class="running"');
+    expect(html.match(/<style>/g)).toHaveLength(2);
+    expect(html.indexOf("size:letter")).toBeLessThan(html.indexOf("</head>"));
+    expect(html).toContain('<main><div class="running">');
   });
 
-  it("a title cannot leave the style sheet it is printed from", () => {
-    const html = render(
-      recipe("pdf", "blank"),
-      "text",
-      '"}</style><script>alert(1)</script>\\'
+  it("keeps every word of the page as it is stored, changed by hand or not", () => {
+    const edited = page.replace("Opening words", "My own words");
+    const html = forPaper(edited, paper(), "Launch plan");
+    expect(html).toContain("My own words");
+    expect(
+      html
+        .replace(/<style>(?:(?!<style>)[\s\S])*?<\/style><\/head>/, "</head>")
+        .replace(/<div class="running">.*?<\/div>/, "")
+    ).toBe(edited);
+  });
+
+  it("one already on paper takes the new paper, and puts out the header it had", () => {
+    const old = forPaper(page, paper(), "Old title");
+    const html = forPaper(old, paper({ header: "none" }), "Launch plan");
+    expect(html).not.toContain('class="running"');
+    expect(added(html)).toContain(
+      "@top-left{content:none}@top-right{content:none}"
+    );
+    expect(
+      forPaper(old, paper(), "Launch plan").match(/class="running"/g)
+    ).toHaveLength(1);
+  });
+
+  it("a line of the page's own that looks like the header stays", () => {
+    const own = page.replace(
+      "</main>",
+      '<div class="running">My line</div></main>'
+    );
+    expect(forPaper(own, paper(), "T")).toContain("My line");
+  });
+
+  it.each([
+    ["<main ", "a tag that never ends"],
+    ['<main><div class="running">', "a header that never ends"],
+    ["</head", "a head that never ends"],
+    ["<main>", "many mains"],
+  ])("2 MB of %j is laid out at once", (piece) => {
+    const hostile = piece.repeat(Math.ceil(2_000_000 / piece.length));
+    const start = performance.now();
+    expect(forPaper(hostile, paper(), "T")).toContain("@page");
+    // Read a few times over it takes milliseconds; tried again from every
+    // piece, minutes.
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it("a page with no head and no main still gets its paper", () => {
+    expect(forPaper("<p>x</p>", paper(), "T")).toContain("<p>x</p><style>");
+  });
+
+  it("a title cannot leave the style sheet, or the page, it is printed from", () => {
+    const html = forPaper(
+      page,
+      paper(),
+      '"}</style><script>alert(1)</script>\\$&'
     );
     expect(html).not.toMatch(/<script/i);
-    expect(html.match(/<\/style>/g)).toHaveLength(1);
-    expect(styleOf(html)).toContain('content:"\\22 \\7d \\3c ');
+    expect(html.match(/<\/style>/g)).toHaveLength(2);
+    expect(added(html)).toContain('content:"\\22 \\7d \\3c ');
   });
 });
 
@@ -410,4 +482,36 @@ describe("the language", () => {
     expect(html).toContain("26 déc. 2026");
     expect(html).not.toMatch(/Report|Contents/);
   });
+});
+
+describe("where a reader can go", () => {
+  const input = (recipe: PageRecipe, markdown: string) => ({
+    title: "Launch plan",
+    markdown,
+    recipe,
+    variables: VARIABLES,
+  });
+  const BODY =
+    'Lead.\n\n## The {{title}} **goals**\n\nShip.\n\n::::synap-section{id="s1"}\n## Risks\n\nFew.\n::::\n\nAfter it.\n\n## Next\n\nGo.\n';
+
+  it.each(RECIPES)(
+    "%s: every place is in the page, in its order",
+    (_, recipe) => {
+      const html = renderPage(input(recipe, BODY));
+      const places = pageOutline(input(recipe, BODY));
+      const drawn = [...html.matchAll(/data-block-id="([^"]+)"/g)].map(
+        (m) => m[1]
+      );
+      const ids = places.map((p) => p.id).filter((id) => id !== PAGE_TOP);
+      expect(ids.length).toBeGreaterThan(2);
+      expect(drawn.filter((id) => ids.includes(id!))).toEqual(ids);
+      expect(places[0]!.title).toBe("Launch plan");
+      expect(places.map((p) => p.title)).toEqual(
+        expect.arrayContaining(["The Launch plan goals", "Risks", "Next"])
+      );
+      // Every slide, a nameless one too; of a page, the named sections.
+      if (recipe.type === "slides") expect(ids).toEqual(drawn);
+      else expect(places.every((p) => p.title !== "")).toBe(true);
+    }
+  );
 });

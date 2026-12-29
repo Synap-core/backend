@@ -101,8 +101,7 @@ governance.
 | `ecosystem`          | Ecosystem          | Market actors, segments, trends, relationships |
 | `brand-library`      | Brand Library      | A library: voice, assets, rules                |
 | `crm`                | CRM                | Clients                                        |
-| `content-os`         | Content OS         | Posts                                          |
-| `marketing-campaign` | Marketing          | Campaigns, leads, channels                     |
+| `content-os`         | Content OS         | Posts, campaigns                               |
 | `project-management` | Project Management | OKRs, projects, sprints, tasks                 |
 | `builder-workspace`  | Dev                | Software                                       |
 | `finance`            | Finance            | Invoices                                       |
