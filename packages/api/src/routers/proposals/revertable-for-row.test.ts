@@ -110,13 +110,18 @@ describe("a LIVE row answers 'would revert succeed once applied?'", () => {
     ).toBe(false);
   });
 
-  it("a pending entity DELETE is revertable (soft delete); a non-entity delete is not", () => {
+  it("a pending entity or document DELETE is revertable (soft delete); a relation's is not", () => {
     expect(revertableForRow(row("pending", { proposalType: "delete" }))).toBe(
       true
     );
     expect(
       revertableForRow(
         row("pending", { proposalType: "delete", targetType: "document" })
+      )
+    ).toBe(true);
+    expect(
+      revertableForRow(
+        row("pending", { proposalType: "delete", targetType: "relation" })
       )
     ).toBe(false);
   });

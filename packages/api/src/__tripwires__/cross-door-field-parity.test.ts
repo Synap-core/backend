@@ -1155,20 +1155,6 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
       "DELIBERATE, EVIDENCE NOT A FIELD — `failure` is the IS envelope behind `failureClass`, kept so a door can hand it to `describeAiFailure` (the payer action closes the sentence). This door publishes no sentence, only `failureClass`; the app reads the viewer's action from its own billing read. The MCP and Hub doors read it into their message and publish it as no field either.",
   },
   {
-    service: "submit-capture-graph",
-    field: "plan",
-    door: "routers/hub-protocol/rest/capture.ts:/capture/structure",
-    reason:
-      "STRUCTURALLY ABSENT — `/capture/structure` builds its graph from the AI structurer's entities + relations and never forwards a `plan` input (no sessions / documents / projects / links on that door), so `submitCaptureGraph` returns no `plan` block there. A connected plan is filed through `/capture/graph` or MCP `synap_capture`, which forward the whole result. If `/capture/structure` ever accepts plan steps, it must forward `plan` and this entry must go.",
-  },
-  {
-    service: "submit-capture-graph",
-    field: "documentHomes",
-    door: "routers/hub-protocol/rest/capture.ts:/capture/structure",
-    reason:
-      "STRUCTURALLY ABSENT, as `plan` above: it says where each document of a plan goes, and this door files no plan steps. `/capture/graph` and MCP `synap_capture` forward the whole result. It goes when the `plan` entry goes.",
-  },
-  {
     service: "ask",
     field: "intent",
     door: "routers/knowledge.ts:answer",

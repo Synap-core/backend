@@ -13,6 +13,12 @@ const loading = () => ({
 });
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
+// The ⋯ menu has its own test (`document-more-menu.dom.test.tsx`).
+vi.mock("../../_lib/object/document-delete/document-more-menu", () => ({
+  DocumentMoreMenu: ({ documentId }: { documentId: string }) => (
+    <i data-more-menu={documentId} />
+  ),
+}));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
     shares: (
@@ -142,6 +148,8 @@ vi.mock("react", async (importOriginal) => {
 
 import type { ReactElement, ReactNode } from "react";
 import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
+import { addLeaveHold } from "../../_lib/object/content/leave-holds";
+import { ProposedChangesDoor } from "../../_lib/object/proposed/proposed-changes";
 import { DocumentView } from "./document-view";
 import { OpenObject } from "../open-shell";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
@@ -573,6 +581,60 @@ describe("/open/document: full size by default, Read · Source on the bar (found
       answer = { ...page(PAGE), canEdit: true };
       pageMadeFrom = made("page");
       expect(modesOf()).toEqual(["read", "source"]);
+    });
+
+    const press = (key: string) =>
+      (
+        documentTree() as ReactElement<{
+          modes: { onSelect: (k: string) => void };
+        }>
+      ).props.modes.onSelect(key);
+
+    it("nothing unsaved: Edit to Read goes at once", () => {
+      forcedMode = "edit";
+      press("read");
+      expect(modeAsks).toEqual(["read"]);
+    });
+
+    describe("with changes that are not saved", () => {
+      /** Who was held, and how they go on. */
+      let held: (() => void)[];
+      let letGo: () => void;
+      beforeEach(() => {
+        held = [];
+        letGo = addLeaveHold((go) => {
+          held.push(go);
+          return true;
+        });
+      });
+      afterEach(() => letGo());
+
+      it.each(["read", "source"])(
+        "Edit to %s waits for the hold, then goes on",
+        (key) => {
+          forcedMode = "edit";
+          press(key);
+          expect(held).toHaveLength(1);
+          expect(modeAsks).toEqual([]);
+          held[0]!();
+          expect(modeAsks).toEqual([key]);
+        }
+      );
+
+      it("only leaving Edit is held: into it, and between Read and Source, is not", () => {
+        press("source");
+        press("edit");
+        expect(held).toEqual([]);
+        expect(modeAsks).toEqual(["source", "edit"]);
+      });
+
+      it("a waiting change opened in place of the slides is held too", () => {
+        const { changes } = findElement(documentTree(), ProposedChangesDoor)!
+          .props as Parameters<typeof ProposedChangesDoor>[0];
+        changes.toggle();
+        changes.pick("p1");
+        expect(held).toHaveLength(2);
+      });
     });
   });
 

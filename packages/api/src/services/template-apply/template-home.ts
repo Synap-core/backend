@@ -30,6 +30,7 @@ import {
   db,
   and,
   eq,
+  isNull,
   readTemplateState,
   liveLinkWhere,
   overriddenByPacks,
@@ -180,7 +181,9 @@ async function declaredHere(
   const [page] = await db
     .select({ title: documents.title })
     .from(documents)
-    .where(eq(documents.id, choice.documentId))
+    .where(
+      and(eq(documents.id, choice.documentId), isNull(documents.deletedAt))
+    )
     .limit(1);
   return page ? { choice, name: choice.title || page.title || "" } : null;
 }
