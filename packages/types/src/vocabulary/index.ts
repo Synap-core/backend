@@ -1011,6 +1011,7 @@ const OBJECT_NOUN_ROWS = {
   // An AI service registered on the pod (`intelligenceRegistry`), and a
   // vault secret: named by the presence words (`SENSITIVE_ACTION_TOKENS`).
   intelligence_service: "AI service",
+  hands_off_window: "Hands-off window",
   secret: "Secret",
   env_variable: "Environment variable",
   url: "Page",
@@ -1163,6 +1164,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   api_key: "API keys",
   ssh_key: "SSH keys",
   intelligence_service: "AI services",
+  hands_off_window: "Hands-off windows",
   secret: "Secrets",
   env_variable: "Environment variables",
   url: "Pages",
