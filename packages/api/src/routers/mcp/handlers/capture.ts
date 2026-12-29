@@ -26,7 +26,6 @@ import {
 import { titleSourceFromProperties } from "../../hub-protocol/write-receipt.js";
 import {
   db,
-  knowledgeKeysRepository,
   entities,
   eq,
   and,
@@ -39,7 +38,7 @@ import {
 import { resolveCaptureProjectRef } from "../../../services/capture-agent/resolve-capture-project.js";
 import { logger } from "../../hub-protocol/rest/_shared.js";
 import { toolError } from "../tool-errors.js";
-import { mayChangeKnowledgeKey } from "../../../services/knowledge/may-change-knowledge-key.js";
+import { upsertKnowledgeKey } from "../../../services/knowledge/write-knowledge-key.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
 import { describeDegradedCapture } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -1218,27 +1217,49 @@ const captureHandler = async (
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")}`;
-    // An existing key is rewritten only by its author or a writer in its
-    // space, as on `PUT /knowledge/{key}` (`mayChangeKnowledgeKey`).
-    const existingKey = await knowledgeKeysRepository.getByKey(key);
-    if (existingKey && !(await mayChangeKnowledgeKey(userId, existingKey))) {
-      return toolError(
-        `Tool '${toolName}': the knowledge key '${key}' already exists, and updating it needs write access in its space, or to be its author. Nothing was changed. Capture under another \`key\`, or ask its author.`
-      );
-    }
-    const record = await knowledgeKeysRepository.upsert(key, {
+    // The one write of a knowledge key (`write-knowledge-key.ts`), as on
+    // `PUT /knowledge/{key}`: a NEW key is a governed create (NULL = pod-wide,
+    // see the note above); an existing one is changed only by its author or a
+    // writer in its space, and keeps its space and author.
+    const written = await upsertKnowledgeKey({
+      userId,
+      agentUserId: agentUserId ?? null,
       key,
       value: text,
       status: "active",
-      // NULL = pod-wide. See the note above: a stamped workspace makes the row
-      // unreachable from the default recall lens.
       workspaceId: null,
-      author: userId,
     });
+    if (written.status === "refused" || written.status === "not_found") {
+      return toolError(
+        `Tool '${toolName}': ${
+          written.status === "refused"
+            ? written.reason
+            : `the knowledge key '${key}' was not found.`
+        } Capture under another \`key\`, or ask its author.`
+      );
+    }
+    if (written.status === "proposed") {
+      const { perm } = written;
+      return ok({
+        status: "proposed",
+        lane: "global",
+        scope: globalScope,
+        proposalId: perm.proposalId,
+        ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
+        ...(perm.reviewPath ? { reviewPath: perm.reviewPath } : {}),
+        ...(perm.summary ? { summary: perm.summary } : {}),
+        key,
+      });
+    }
+    const record = written.record;
+    // Honest echo: where the row IS (an existing key keeps its space).
+    const rowScope: CaptureScope = {
+      ...globalScope,
+      workspaceId: record.workspaceId ?? null,
+    };
     const globalReceipt: CaptureWriteReceipt = {
       state: "applied",
-      // Honest echo: this row is pod-wide, not placed in a workspace.
-      effectiveWorkspaceId: null,
+      effectiveWorkspaceId: record.workspaceId ?? null,
       // No `projectId`: a `knowledge_keys` row has no project column (see
       // `globalScope`).
       source: "agent",
@@ -1246,7 +1267,7 @@ const captureHandler = async (
     return ok({
       status: "applied",
       lane: "global",
-      scope: globalScope,
+      scope: rowScope,
       writeReceipt: globalReceipt,
       knowledgeKey: record,
       // No `link`: no page opens a runbook row (see `primaryObjectId`).

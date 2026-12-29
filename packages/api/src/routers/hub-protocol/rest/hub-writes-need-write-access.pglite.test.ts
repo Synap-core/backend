@@ -70,6 +70,20 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
     createForWorkspace: vi.fn(async () => ["n"]),
   },
 }));
+// The governance gate: an agent's create is proposed, a person's is granted.
+// What the gate decides is its own tests'; here, that a new key goes through it.
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: vi.fn(async (o: { agentUserId?: string }) =>
+    o.agentUserId
+      ? {
+          proposalId: "proposal-1",
+          proposalType: "create",
+          reviewUrl: "https://pod.test/proposal/proposal-1",
+        }
+      : { granted: true }
+  ),
+}));
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),
@@ -163,7 +177,7 @@ beforeEach(async () => {
   );
 });
 
-type Principal = { userId: string; keyType?: string };
+type Principal = { userId: string; keyType?: string; agentUserId?: string };
 const person = (userId: string): Principal => ({ userId, keyType: "user_pat" });
 
 function call(
@@ -178,6 +192,7 @@ function call(
     c.set("userId", who.userId);
     c.set("apiKeyId", "key-test");
     if (who.keyType) c.set("keyType", who.keyType as never);
+    if (who.agentUserId) c.set("agentUserId", who.agentUserId);
     await next();
   });
   registerKnowledgeRoutes(app);
@@ -198,10 +213,12 @@ async function knowledgeRow(key: string) {
     value: string;
     status: string;
     workspace_id: string | null;
-  }>(`select value, status, workspace_id from knowledge_keys where key = $1`, [
-    key,
-  ]);
-  return rows[0]!;
+    author: string | null;
+  }>(
+    `select value, status, workspace_id, author from knowledge_keys where key = $1`,
+    [key]
+  );
+  return rows[0];
 }
 
 describe("PUT /knowledge/{key}", () => {
@@ -213,7 +230,7 @@ describe("PUT /knowledge/{key}", () => {
       { value: "viewer text" }
     );
     expect(denied.status, await denied.clone().text()).toBe(403);
-    expect((await knowledgeRow("ops:space")).value).toBe("space v1");
+    expect((await knowledgeRow("ops:space"))?.value).toBe("space v1");
 
     const ok = await call(
       person(EDITOR),
@@ -222,9 +239,12 @@ describe("PUT /knowledge/{key}", () => {
       { value: "editor text" }
     );
     expect(ok.status, await ok.clone().text()).toBe(200);
-    const row = await knowledgeRow("ops:space");
-    expect(row.value).toBe("editor text");
-    expect(row.workspace_id).toBe(WS);
+    // Updated in place: its space and its author are kept.
+    expect(await knowledgeRow("ops:space")).toMatchObject({
+      value: "editor text",
+      workspace_id: WS,
+      author: OWNER,
+    });
   });
 
   it("a pod-wide key: someone who is not its author is refused; its author updates it", async () => {
@@ -235,7 +255,7 @@ describe("PUT /knowledge/{key}", () => {
       { value: "not mine" }
     );
     expect(denied.status, await denied.clone().text()).toBe(403);
-    expect((await knowledgeRow("ops:pod")).value).toBe("pod v1");
+    expect((await knowledgeRow("ops:pod"))?.value).toBe("pod v1");
 
     const ok = await call(
       person(OWNER),
@@ -244,7 +264,7 @@ describe("PUT /knowledge/{key}", () => {
       { value: "pod v2" }
     );
     expect(ok.status, await ok.clone().text()).toBe(200);
-    expect((await knowledgeRow("ops:pod")).value).toBe("pod v2");
+    expect((await knowledgeRow("ops:pod"))?.value).toBe("pod v2");
   });
 });
 
@@ -270,16 +290,59 @@ describe("MCP synap_capture global: true (the same knowledge key row)", () => {
       "Runbook: rotate the deploy key every month (viewer)"
     );
     expect(denied.isError, JSON.stringify(denied.content)).toBe(true);
-    expect((await knowledgeRow("ops:space")).value).toBe("space v1");
+    expect(await knowledgeRow("ops:space")).toMatchObject({
+      value: "space v1",
+      workspace_id: WS,
+    });
 
     const ok = await capture(
       EDITOR,
       "Runbook: rotate the deploy key every week (editor)"
     );
     expect(ok.isError, JSON.stringify(ok.content)).toBeFalsy();
-    expect((await knowledgeRow("ops:space")).value).toBe(
-      "Runbook: rotate the deploy key every week (editor)"
+    expect(await knowledgeRow("ops:space")).toMatchObject({
+      value: "Runbook: rotate the deploy key every week (editor)",
+      workspace_id: WS,
+      author: OWNER,
+    });
+  });
+});
+
+describe("an agent's knowledge-key writes (one write for every door)", () => {
+  const agentOf = (userId: string): Principal => ({
+    userId,
+    keyType: "hub_inbound",
+    agentUserId: randomUUID(),
+  });
+
+  it("PUT of a NEW key is a governed create: proposed, nothing written", async () => {
+    const res = await call(
+      agentOf(EDITOR),
+      "PUT",
+      `/knowledge/${encodeURIComponent("ops:new")}`,
+      { value: "agent text" }
     );
+    expect(res.status, await res.clone().text()).toBe(202);
+    expect(await res.json()).toMatchObject({
+      status: "proposed",
+      proposalId: "proposal-1",
+      key: "ops:new",
+    });
+    expect(await knowledgeRow("ops:new")).toBeUndefined();
+  });
+
+  it("PUT and DELETE of an EXISTING key are a person's act: refused, unchanged", async () => {
+    const path = `/knowledge/${encodeURIComponent("ops:space")}`;
+    const put = await call(agentOf(EDITOR), "PUT", path, {
+      value: "agent text",
+    });
+    expect(put.status, await put.clone().text()).toBe(403);
+    const del = await call(agentOf(EDITOR), "DELETE", path);
+    expect(del.status, await del.clone().text()).toBe(403);
+    expect(await knowledgeRow("ops:space")).toMatchObject({
+      value: "space v1",
+      status: "active",
+    });
   });
 });
 
@@ -288,11 +351,11 @@ describe("DELETE /knowledge/{key}", () => {
     const path = `/knowledge/${encodeURIComponent("ops:space")}`;
     const denied = await call(person(VIEWER), "DELETE", path);
     expect(denied.status, await denied.clone().text()).toBe(403);
-    expect((await knowledgeRow("ops:space")).status).toBe("active");
+    expect((await knowledgeRow("ops:space"))?.status).toBe("active");
 
     const ok = await call(person(EDITOR), "DELETE", path);
     expect(ok.status, await ok.clone().text()).toBe(200);
-    expect((await knowledgeRow("ops:space")).status).toBe("archived");
+    expect((await knowledgeRow("ops:space"))?.status).toBe("archived");
   });
 });
 

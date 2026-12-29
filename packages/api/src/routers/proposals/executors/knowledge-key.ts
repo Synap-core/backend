@@ -11,9 +11,10 @@ import {
 export function registerKnowledgeKeyExecutors(): void {
   // ── knowledgeKey / create ────────────────────────────────────────────────
   // The approval half of `POST /knowledge` (S6, 2026-10-20). NO PROCEDURE TO
-  // REPLAY: the direct path is `knowledgeKeysRepository.create` in the REST
-  // handler (`hub-protocol/rest/knowledge.ts`), so this mirrors it with the
-  // payload the gate stored — the same fields, the same defaults.
+  // REPLAY: the direct path is `knowledgeKeysRepository.create` in the one
+  // write of a key (`services/knowledge/write-knowledge-key.ts`), so this
+  // mirrors it with the payload the gate stored — the same fields, the same
+  // defaults.
   registerProposalExecutor({
     key: "knowledgeKey/create",
     async execute({ proposal, userId, input, deps }) {

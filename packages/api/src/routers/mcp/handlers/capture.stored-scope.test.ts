@@ -84,6 +84,8 @@ vi.mock("../../../services/intake/ensure-intake-session.js", () => ({
 // capture handler only needs its answer.
 vi.mock("../../../utils/permission-check.js", () => ({
   resolveAgentRunReceipt: vi.fn(async () => "S-RUN-RECEIPT"),
+  // The global lane's new-key create is governed; granted here.
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
 }));
 vi.mock("../../../services/intake/record-structure-intake.js", () => ({
   recordStructureIntake: vi.fn(async () => null),
@@ -450,12 +452,13 @@ describe("text lane — applied", () => {
 describe("global lane", () => {
   it("reports no session and no project for a knowledge_keys row", async () => {
     const { knowledgeKeysRepository } = await import("@synap/database");
-    vi.spyOn(knowledgeKeysRepository, "upsert").mockResolvedValue({
+    // A new key: created (the governed create), nothing to change.
+    vi.spyOn(knowledgeKeysRepository, "getByKey").mockResolvedValue(null);
+    vi.spyOn(knowledgeKeysRepository, "create").mockResolvedValue({
       id: "kk-1",
       key: "k",
+      workspaceId: null,
     } as never);
-    // A new key: the existing-key write check has nothing to judge.
-    vi.spyOn(knowledgeKeysRepository, "getByKey").mockResolvedValue(null);
 
     const out = await call({ text: "Runbook: rotate the key", global: true });
 

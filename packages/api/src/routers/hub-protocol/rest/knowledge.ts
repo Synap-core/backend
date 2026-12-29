@@ -56,12 +56,14 @@ import {
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
 import { describeAiFailure } from "../../../utils/ai-failure.js";
-import {
-  checkPermissionOrPropose,
-  proposedMessageFor,
-} from "../../../utils/permission-check.js";
+import { proposedMessageFor } from "../../../utils/permission-check.js";
 import { jsonGoverned } from "../proposal-response.js";
-import { mayChangeKnowledgeKey } from "../../../services/knowledge/may-change-knowledge-key.js";
+import {
+  archiveKnowledgeKey,
+  createKnowledgeKey,
+  upsertKnowledgeKey,
+  type KnowledgeKeyWrite,
+} from "../../../services/knowledge/write-knowledge-key.js";
 
 const ArchiveKnowledgeResponseSchema = z
   .object({ success: z.boolean() })
@@ -70,6 +72,38 @@ const ArchiveKnowledgeResponseSchema = z
 const GraphTraverseResponseSchema = z
   .array(z.record(z.string(), z.unknown()))
   .openapi("GraphTraverseResponse");
+
+/** One answer for a knowledge-key write, from any of the three routes. */
+function knowledgeWriteResponse(
+  c: Parameters<typeof jsonGoverned>[0],
+  result: KnowledgeKeyWrite,
+  key: string
+) {
+  switch (result.status) {
+    case "written":
+      return c.json(result.record, 200);
+    case "not_found":
+      return c.json({ success: false }, 200);
+    case "refused":
+      return c.json({ error: result.reason }, 403);
+    case "proposed": {
+      const { perm } = result;
+      return jsonGoverned(c, {
+        status: "proposed",
+        message: proposedMessageFor(
+          perm.proposalType,
+          "Knowledge entry proposed for review"
+        ),
+        proposalId: perm.proposalId,
+        summary: perm.summary,
+        reasoning: perm.reasoning,
+        reviewPath: perm.reviewPath,
+        reviewUrl: perm.reviewUrl,
+        key,
+      });
+    }
+  }
+}
 
 export function registerKnowledgeRoutes(app: HubHono): void {
   // ── GET /knowledge — list ───────────────────────────────────────────────
@@ -380,51 +414,25 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         slug: body.slug,
         status: body.status ?? "active",
         workspaceId: workspaceId ?? undefined,
-        author: body.author ?? authUserId,
       });
 
       // GOVERNED (S6, 2026-10-20). A runbook is pod-wide and recalled by every
-      // agent, and this used to insert with no check: any hub key wrote one.
-      // Now the gate decides — a key's grant bounds it (rung 0; `knowledgeKey`
+      // agent: the gate decides — a key's grant bounds it (rung 0; `knowledgeKey`
       // folds to `document` on the grant), an agent's create follows its
       // review rules (proposed is success), a person writes directly. The
-      // approval half is `executors/knowledge-key.ts`.
-      const fields = {
+      // approval half is `executors/knowledge-key.ts`. The one write of a key:
+      // `services/knowledge/write-knowledge-key.ts`.
+      const result = await createKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
         key: parsed.key,
         value: parsed.value ?? "",
         status: parsed.status,
-        workspaceId: parsed.workspaceId || undefined,
-        author: parsed.author || undefined,
-      };
-      const perm = await checkPermissionOrPropose({
-        userId: authUserId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        workspaceId: fields.workspaceId ?? null,
-        subjectType: "knowledgeKey",
-        action: "create",
-        data: { ...fields, namespace: body.namespace, slug: body.slug },
+        workspaceId: parsed.workspaceId || null,
+        namespace: body.namespace,
+        slug: body.slug,
       });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
-      }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed",
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Knowledge entry proposed for review"
-          ),
-          proposalId: perm.proposalId,
-          summary: perm.summary,
-          reasoning: perm.reasoning,
-          reviewPath: perm.reviewPath,
-          reviewUrl: perm.reviewUrl,
-          key: fields.key,
-        }) as never;
-      }
-
-      const record = await knowledgeKeysRepository.create(fields);
-      return c.json(record, 200);
+      return knowledgeWriteResponse(c, result, parsed.key) as never;
     } catch (err) {
       if (err instanceof zodCore.ZodError) {
         return c.json(
@@ -460,6 +468,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       200: {
         description: "Upserted",
         content: { "application/json": { schema: KnowledgeEntrySchema } },
+      },
+      202: {
+        // A NEW key is a governed create: an agent's may become a proposal.
+        description:
+          "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+        content: {
+          "application/json": {
+            schema: z.object({
+              status: z.literal("proposed"),
+              proposalId: z.string(),
+              reviewUrl: z.string().optional(),
+              key: z.string(),
+            }),
+          },
+        },
       },
       400: {
         description: "Validation failed",
@@ -500,33 +523,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         slug: sep === -1 ? "" : decodedKey.slice(sep + 1),
         value: body.value,
         status: body.status ?? "active",
-        author: body.author ?? authUserId,
       });
 
-      // An existing key is changed only by its author or a writer in its
-      // space (`mayChangeKnowledgeKey`); a new key is created as before.
-      const existing = await knowledgeKeysRepository.getByKey(decodedKey);
-      if (existing && !(await mayChangeKnowledgeKey(authUserId, existing))) {
-        return c.json(
-          {
-            error:
-              "Updating a knowledge key needs write access in its space, or to be its author. Nothing was changed.",
-          },
-          403
-        );
-      }
-
-      const record = await knowledgeKeysRepository.upsert(decodedKey, {
+      // A new key is a governed create; an existing one is changed only by
+      // its author or a writer in its space, and keeps its space and author.
+      const result = await upsertKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
         key: decodedKey,
         value: parsed.value ?? "",
         status: parsed.status,
-        // An update keeps the key in its space: the check above was made there.
-        workspaceId: existing
-          ? existing.workspaceId
-          : parsed.workspaceId || undefined,
-        author: parsed.author || undefined,
+        workspaceId: null,
+        namespace: parsed.namespace,
+        slug: parsed.slug,
       });
-      return c.json(record, 200);
+      return knowledgeWriteResponse(c, result, decodedKey) as never;
     } catch (err) {
       if (err instanceof zodCore.ZodError) {
         return c.json(
@@ -581,18 +592,14 @@ export function registerKnowledgeRoutes(app: HubHono): void {
     const decodedKey = decodeURIComponent(key);
 
     try {
-      const existing = await knowledgeKeysRepository.getByKey(decodedKey);
-      if (existing && !(await mayChangeKnowledgeKey(authUserId, existing))) {
-        return c.json(
-          {
-            error:
-              "Archiving a knowledge key needs write access in its space, or to be its author. Nothing was changed.",
-          },
-          403
-        );
-      }
-      const result = await knowledgeKeysRepository.archive(decodedKey);
-      return c.json({ success: result }, 200);
+      const result = await archiveKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        key: decodedKey,
+      });
+      return result.status === "written"
+        ? c.json({ success: true }, 200)
+        : (knowledgeWriteResponse(c, result, decodedKey) as never);
     } catch (err) {
       logger.error({ err }, "archive knowledge key failed");
       return c.json(
