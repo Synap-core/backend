@@ -59,6 +59,7 @@ import type { NeedsYouFold } from "../needs-you/rule.js";
 import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
+import type { CalendarPeriod } from "../time/zone.js";
 import type { CliUpdateRefusal } from "../host-jobs/index.js";
 import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
@@ -2906,6 +2907,22 @@ export const DEVICE_STATUS_LABELS = {
 export type DeviceStatusLabelRows = typeof DEVICE_STATUS_LABELS;
 
 /**
+ * A CALENDAR PERIOD (`CalendarPeriod`, `@synap-core/types/time`): what a
+ * goal's check counts over ("this month") and a choice the New goal form
+ * offers when a template asks for one. Keyed by EVERY period.
+ */
+export const CALENDAR_PERIOD_LABELS = {
+  day: "Day",
+  week: "Week",
+  month: "Month",
+  quarter: "Quarter",
+  year: "Year",
+} as const satisfies Readonly<Record<CalendarPeriod, string>>;
+
+/** The calendar period rows, exactly typed: the keys of the `calendarPeriod.*` catalog. */
+export type CalendarPeriodLabelRows = typeof CALENDAR_PERIOD_LABELS;
+
+/**
  * A NEED's name (0426, `NEEDS` in `@synap-core/types/needs`): what a process
  * read, the need picker and a run's "missing" line call it. Keyed by EVERY
  * need slug; `needs-labels.test.ts` pins each English word to `NEEDS`' own
@@ -3101,6 +3118,24 @@ export function resolveStepFieldLabel(
   return (
     translatedWord(`stepField.${field}`, catalogLocaleOf(opts?.locale)) ??
     STEP_FIELD_LABELS[field as keyof StepFieldLabelRows]
+  );
+}
+
+/**
+ * A calendar period's name (`month` → "Month"), in `opts.locale` (else the
+ * ambient catalog locale), through `calendarPeriod.<period>`. An unknown
+ * token humanizes; none is "".
+ */
+export function resolveCalendarPeriodLabel(
+  period: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!period) return "";
+  const key = period.trim().toLowerCase();
+  if (!Object.hasOwn(CALENDAR_PERIOD_LABELS, key)) return humanizeToken(period);
+  return (
+    translatedWord(`calendarPeriod.${key}`, catalogLocaleOf(opts?.locale)) ??
+    CALENDAR_PERIOD_LABELS[key as keyof CalendarPeriodLabelRows]
   );
 }
 
@@ -5214,6 +5249,7 @@ export const vocabularyEn = buildVocabularyEn({
   stepRunners: STEP_RUNNER_KIND_LABELS,
   stepFields: STEP_FIELD_LABELS,
   deviceStatuses: DEVICE_STATUS_LABELS,
+  calendarPeriods: CALENDAR_PERIOD_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,
   agentWakeStates: AGENT_WAKE_STATE_LABELS,

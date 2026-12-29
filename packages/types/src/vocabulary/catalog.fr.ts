@@ -804,6 +804,12 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "deviceStatus.degraded": "Dégradé",
   "deviceStatus.unknown": "Pas encore signalé",
   "deviceStatus.retired": "Retiré",
+  // ── Calendar periods: `calendarPeriod.<period>` (a goal's "this month") ──
+  "calendarPeriod.day": "Jour",
+  "calendarPeriod.week": "Semaine",
+  "calendarPeriod.month": "Mois",
+  "calendarPeriod.quarter": "Trimestre",
+  "calendarPeriod.year": "Année",
   // ── Needs (0426): `need.<slug>` (a need's name) ──
   "need.code-host": "Hébergement du code",
   "need.deploy-target": "Cible de déploiement",

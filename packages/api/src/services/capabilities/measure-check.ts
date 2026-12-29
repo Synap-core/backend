@@ -52,7 +52,8 @@ export const MEASURE_CHECK_VERB = "measure.check";
  *                          week reached N");
  *   attention.count      — `needsYou`: what waits on the person;
  *   entities.aggregate   — `value`: the sum, mean, least, most or latest of a
- *                          number field (`field`, `fn`) of the kind's records.
+ *                          number field (`field`, `fn`) of the kind's records,
+ *                          or with `fn: "count"` how many match (no field).
  */
 export const MEASURE_OPS = [
   "entities.list",
@@ -345,7 +346,8 @@ function refineMeasure(
   }
   if (m.op === "entities.aggregate") {
     // Without them it would read SOME number: refuse it at the write door.
-    if (typeof m.params?.field !== "string") {
+    // A count reads no number.
+    if (typeof m.params?.field !== "string" && m.params?.fn !== "count") {
       ctx.addIssue({
         code: "custom",
         path: ["params", "field"],
@@ -541,13 +543,18 @@ export function measureValue(
       const field = words.field;
       // A record with no number is not a 0: the number cannot be told.
       if (skipped > 0) {
+        // A count with no field skips only the records with no date.
+        const missing =
+          params.fn === "count" && typeof params.field !== "string"
+            ? `no date in "${words.dateField ?? "date"}"`
+            : `no number in "${field}"${words.dateField ? ` (or no date in "${words.dateField}")` : ""}`;
         return {
-          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} no number in "${field}"${words.dateField ? ` (or no date in "${words.dateField}")` : ""}, so the ${words.fn} cannot be told.`,
+          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} ${missing}, so the ${words.fn} cannot be told.`,
         };
       }
       if (counted === 0) {
         // Nothing adds up to 0; nothing has no mean, least, most or latest.
-        if (params.fn === "sum") {
+        if (params.fn === "sum" || params.fn === "count") {
           value = 0;
           break;
         }
@@ -579,6 +586,7 @@ const AGGREGATE_NOUNS: Record<EntityAggregateFn, string> = {
   min: "lowest value",
   max: "highest value",
   latest: "latest value",
+  count: "number",
 };
 
 /** The labels of the fields an aggregate names, as the kind declares them. */
@@ -616,6 +624,8 @@ export function measureWords(
 export function describeMeasure(d: MeasureDetail): string {
   const bar = `the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
   const over = d.period ? ` this ${d.period}` : "";
+  if (d.op === "entities.aggregate" && d.fn === "count" && !d.field)
+    return `It counted ${d.value} records${over}; ${bar}`;
   if (d.op === "entities.aggregate" && d.fn) {
     const words = measureWords(
       { field: d.field, fn: d.fn },

@@ -25,6 +25,7 @@ import { FilePlus2, LayoutTemplate } from "lucide-react";
 import { useState } from "react";
 import {
   resolveActionLabel,
+  resolveCalendarPeriodLabel,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -273,6 +274,12 @@ function GoalStartBody({
                           yes={t("start.yes")}
                           no={t("start.no")}
                           onChange={(v) => setAnswer(p.name, v)}
+                          // A check's calendar period: each option in words.
+                          optionLabel={
+                            template.periodParams.includes(p.name)
+                              ? (o) => resolveCalendarPeriodLabel(o, { locale })
+                              : undefined
+                          }
                         />
                       ))}
                     </>
@@ -327,6 +334,7 @@ function ParamField({
   yes,
   no,
   onChange,
+  optionLabel,
 }: {
   param: PlaybookParam;
   value: string | boolean | undefined;
@@ -334,6 +342,8 @@ function ParamField({
   yes: string;
   no: string;
   onChange: (v: string | boolean) => void;
+  /** A choice's words for each option; the option itself when absent. */
+  optionLabel?: (option: string) => string;
 }) {
   const label = paramLabel(param);
   if (param.type === "boolean") {
@@ -357,7 +367,7 @@ function ParamField({
         description={param.required ? undefined : optional}
       >
         {param.options.map((o) => (
-          <SelectItem key={o}>{o}</SelectItem>
+          <SelectItem key={o}>{optionLabel ? optionLabel(o) : o}</SelectItem>
         ))}
       </Select>
     );

@@ -36,7 +36,9 @@
  *      calendar period in the goal owner's time zone, and over N periods
  *      in a row" (`period: week | month | quarter | year`, `reduce: min`
  *      over `lifecycle.throughput`'s buckets, which take `filters` too; each
- *      may name a choice param). A new period starts at 0, untold. A pod
+ *      may name a choice param), and `entities.aggregate` may count the
+ *      records it reads (`fn: count`, no field). A new period starts at 0,
+ *      untold, and a yes given in an earlier one is asked again. A pod
  *      below refuses such a check, so a template that uses one says
  *      `minPodLevel: 6`.
  * The catalog sends templates that count on it, so each protection a level

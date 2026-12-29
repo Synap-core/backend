@@ -38,6 +38,19 @@ vi.mock("@heroui/react", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   addToast: (t: { title: string }) => h.toasts.push(t.title),
 }));
+// The console's language: English unless a case sets it.
+const loc = vi.hoisted(() => ({ value: "en" as "en" | "fr" }));
+vi.mock("../../../lib/i18n/locale-provider", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../lib/i18n/locale-provider")>();
+  const { createT } = await import("@synap-core/types/i18n");
+  return {
+    ...actual,
+    useConsoleLocale: () => loc.value,
+    useT: (catalogs: Parameters<typeof createT>[1]) =>
+      createT(loc.value, catalogs),
+  };
+});
 vi.mock("../../../lib/trpc", () => {
   const ask = async (path: string, input: unknown) => {
     h.calls.push([path, input]);
@@ -77,6 +90,7 @@ const GROW = {
     { name: "days", label: "Window in days", type: "number", default: 30 },
   ],
   opensHome: true,
+  periodParams: [],
 };
 const PAID = {
   id: "t-paid",
@@ -84,6 +98,25 @@ const PAID = {
   counts: [],
   params: [],
   opensHome: false,
+  periodParams: [],
+};
+/** A template whose check counts over a period the person picks. */
+const READ = {
+  id: "t-read",
+  name: "Read books",
+  counts: ["{books} books this {per}"],
+  params: [
+    { name: "books", label: "Books", type: "number", required: true },
+    {
+      name: "per",
+      label: "Counted per",
+      type: "choice",
+      options: ["month", "year"],
+      default: "year",
+    },
+  ],
+  opensHome: false,
+  periodParams: ["per"],
 };
 
 let root: Root;
@@ -150,6 +183,7 @@ const sheet = async () => {
 };
 
 beforeEach(() => {
+  loc.value = "en";
   h.answers = {
     "tracks.readyTemplates": () => ({ templates: [GROW, PAID] }),
     "tracks.start": () => ({
@@ -254,6 +288,33 @@ describe("the param form", () => {
     await press("Start");
     expect(h.toasts).toEqual(["Sent for review."]);
     expect(started).not.toHaveBeenCalled();
+  });
+});
+
+describe("a check counted over a period", () => {
+  it("offers the template's periods in the person's words, and sends the period itself", async () => {
+    h.answers["tracks.readyTemplates"] = () => ({ templates: [READ] });
+    await sheet();
+    await choose("Read books");
+    // The default, named as a period: "Year", never the token "year".
+    expect(text()).toContain("Year");
+    await type("Books", "12");
+    await press("Start");
+    expect(called("tracks.start")).toEqual([
+      {
+        projectId: "p1",
+        playbookId: "t-read",
+        params: { books: 12, per: "year" },
+      },
+    ]);
+  });
+
+  it("speaks French when the console does", async () => {
+    loc.value = "fr";
+    h.answers["tracks.readyTemplates"] = () => ({ templates: [READ] });
+    await sheet();
+    await choose("Read books");
+    expect(text()).toContain("Année");
   });
 });
 

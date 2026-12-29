@@ -294,6 +294,13 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
         params: { ...sum.params, fn: "median" },
       }).success
     ).toBe(false);
+    // A count reads no number: it needs no field.
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { profileSlug: "invoice", fn: "count", statuses: "paid" },
+      }).success
+    ).toBe(true);
     // A list that is not one is refused, never read as "every status".
     expect(
       measureSpecSchema.safeParse({

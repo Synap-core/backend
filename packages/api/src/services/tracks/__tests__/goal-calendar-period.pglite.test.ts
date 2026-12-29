@@ -125,6 +125,7 @@ const OWNER = "11111111-1111-4111-8111-111111111111";
 const TOKYO = "Asia/Tokyo";
 const A = randomUUID();
 const LOG = randomUUID();
+const POST = randomUUID();
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -284,6 +285,30 @@ beforeAll(async () => {
       [LOG, await field(slug, type)]
     );
   }
+  // A post: drafted, published, then measured once its numbers are in.
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope, workspace_id) values ($1, 'post', 'Post', 'kind', 'workspace', $2)`,
+    [POST, A]
+  );
+  const postStatus = await field(
+    "postStatus",
+    "string",
+    buildStoredConstraints({
+      enumOptions: [
+        { key: "draft", category: "open" },
+        { key: "published", category: "done" },
+        { key: "measured", category: "done" },
+      ],
+    })
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+    [POST, postStatus]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id) values ($1, $2)`,
+    [POST, await field("publishedOn", "date")]
+  );
 }, 180_000);
 
 beforeEach(async () => {
@@ -344,6 +369,65 @@ describe("a check over a calendar period, in the owner's zone", () => {
     ).rows;
     // Nothing owed: no "taken back" line, no notice.
     expect(goal?.recounted ?? null).toBeNull();
+  });
+
+  it("a yes given in December is asked again on 1 January; a check with no period keeps its rule", async () => {
+    const t1 = "2026-12-20T03:00:00.000Z";
+    // The judge's yes, on the goal, given on the 20th.
+    const yes = (trackId: string) =>
+      q(
+        `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+        [trackId, JSON.stringify({ decision: "accepted", by: OWNER, at: t1 })]
+      );
+    at(t1);
+    const monthly = await work((t) => [minutesThisMonth(t, 60)]);
+    await log(monthly.projectId, "2026-12-15T03:00:00.000Z", {
+      minutes: 70,
+    });
+    const { period: _period, ...ever } = minutesThisMonth("", 60).check.params;
+    const lasting = await work((t) => [
+      {
+        ...minutesThisMonth(t, 60),
+        check: {
+          ...minutesThisMonth(t, 60).check,
+          params: { ...ever, params: { ...ever.params, trackId: t } },
+        },
+      },
+    ]);
+    const lastingLog = await log(
+      lasting.projectId,
+      "2026-12-15T03:00:00.000Z",
+      { minutes: 70 }
+    );
+    for (const w of [monthly, lasting])
+      await countUngradedChecks(100, w.trackId);
+    await q(`update session_evaluations set created_at = $1`, [t1]);
+    await yes(monthly.trackId);
+    await yes(lasting.trackId);
+
+    // 1 January in Tokyo. The monthly check starts again at 0 and asks again;
+    // the one with no period falls only if its work does (here it does).
+    at("2026-12-31T17:00:00.000Z");
+    await q(`update entities set properties = $2::jsonb where id = $1`, [
+      lastingLog,
+      JSON.stringify({ practice: "Run", minutes: 10 }),
+    ]);
+    await recheckGoal(monthly.trackId);
+    await recheckGoal(lasting.trackId);
+    expect(await verdictsOf(monthly.sessionId)).toEqual(["pass", "fail"]);
+    const recounted = async (trackId: string) =>
+      (
+        await q<{ recounted: unknown }>(
+          `select metadata->'recounted' as recounted from project_tracks where id = $1`,
+          [trackId]
+        )
+      ).rows[0]?.recounted ?? null;
+    // A new period is no news: nobody is told.
+    expect(await recounted(monthly.trackId)).toBeNull();
+    // CONTROL, a check with no period: its yes stood on the count that fell,
+    // so it is taken back and the owner is told, as before.
+    expect(await verdictsOf(lasting.sessionId)).toEqual(["pass", "fail"]);
+    expect(await recounted(lasting.trackId)).not.toBeNull();
   });
 });
 
@@ -444,5 +528,62 @@ describe("a goal template's period as a param", () => {
       threshold: 12,
     });
     expect(criteria?.[0]?.statement).toBe("12 books were read this month.");
+  });
+});
+
+describe('a count of records (`fn: "count"`)', () => {
+  /** A post filed in the project, with its status and the day it went out. */
+  async function post(projectId: string, status: string, publishedOn: string) {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at, updated_at)
+       values ($1, $2, $3, 'post', $4, 'Post', $5, $6::jsonb, now(), now())`,
+      [id, OWNER, A, POST, status, JSON.stringify({ publishedOn })]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values ($1, $2, $3, $4, $5, 'belongs_to_project')`,
+      [randomUUID(), OWNER, A, id, projectId]
+    );
+    return id;
+  }
+
+  it("a post moved from Published to Measured still counts once in its week", async () => {
+    // Wednesday 20 January 2027 in Tokyo: the week began on Monday the 18th.
+    at("2027-01-20T03:00:00.000Z");
+    const w = await work(() => []);
+    await post(w.projectId, "published", "2027-01-19");
+    const moved = await post(w.projectId, "published", "2027-01-18");
+    // A draft, and last week's post: neither is this week's published one.
+    await post(w.projectId, "draft", "2027-01-19");
+    await post(w.projectId, "published", "2027-01-12");
+    const weekly = {
+      op: "entities.aggregate",
+      params: {
+        profileSlug: "post",
+        fn: "count",
+        statuses: "published,measured",
+        dateField: "publishedOn",
+        trackId: w.trackId,
+      },
+      period: "week",
+      threshold: 2,
+      comparator: "gte",
+    };
+    const reader = { userId: OWNER, workspaceId: null };
+    await expect(runMeasureCheck(weekly, reader)).resolves.toMatchObject({
+      passed: true,
+      detail: { value: 2, fn: "count", period: "week" },
+    });
+    await q(`update entities set status = 'measured' where id = $1`, [moved]);
+    await expect(runMeasureCheck(weekly, reader)).resolves.toMatchObject({
+      passed: true,
+      detail: { value: 2 },
+    });
+    // CONTROL: without the statuses list the draft counts too.
+    const { statuses: _statuses, ...anyStatus } = weekly.params;
+    await expect(
+      runMeasureCheck({ ...weekly, params: anyStatus }, reader)
+    ).resolves.toMatchObject({ detail: { value: 3 } });
   });
 });

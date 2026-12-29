@@ -854,11 +854,12 @@ const GOAL_CALENDAR: Proven = [
     ],
   ],
   [
-    "a period counts from its first instant in the goal owner's zone; a new one starts at 0, untold",
+    "a period counts from its first instant in the goal owner's zone; a new one starts at 0, untold, and asks a yes again",
     "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
     [
       '"this month" on the 1st reads only this month in the owner\'s zone',
       "a goal met in December is not taken back on 1 January, and nobody is told",
+      "a yes given in December is asked again on 1 January; a check with no period keeps its rule",
       "the start writes the person's choice into the check's period",
     ],
   ],
@@ -868,6 +869,11 @@ const GOAL_CALENDAR: Proven = [
     [
       "3, 3, 2 with min and at least 3 is unmet; the running week and another practice are left out",
     ],
+  ],
+  [
+    "a count of records: each matching record once, in its period",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    ["a post moved from Published to Measured still counts once in its week"],
   ],
 ];
 

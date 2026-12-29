@@ -456,10 +456,10 @@ export async function runMeasureCheck(
       statuses: cellBridgeListKeys(params.statuses ?? "") ?? null,
       filters,
       // A missing record may move an average, a least, a most or a latest
-      // either way; it can only add to a total, which an "at least" that holds
-      // keeps.
+      // either way; it can only add to a total or a count, which an "at
+      // least" that holds keeps.
       turns:
-        params.fn !== "sum" ||
+        (params.fn !== "sum" && params.fn !== "count") ||
         !["gte", "gt"].includes(comparator) ||
         moreCouldChange(measured.value, comparator, spec.threshold),
     });
