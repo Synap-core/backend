@@ -106,6 +106,7 @@ describe("the request an agent may file", () => {
         "a\u00A0b",
         "a\u2800b",
         "a\uFE0Fb",
+        "a\u{E0100}b",
         "a\u0007b",
         "a\u2028b",
       ])

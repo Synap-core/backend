@@ -148,12 +148,30 @@ export function scriptOnceScriptProblem(
  * and plain spaces. No newline, control, bidi, zero-width or other invisible
  * character, no no-break or wide space, no variation selector, no filler.
  */
-const SCRIPT_ONCE_LINE_TEXT =
-  /^(?:(?![\u034F\u115F\u1160\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0])[\p{L}\p{N}\p{P}\p{S}\p{M} ])*$/u;
+const SCRIPT_ONCE_LINE_TEXT = /^[\p{L}\p{N}\p{P}\p{S}\p{M} ]*$/u;
+/** Letters, marks and symbols by class, yet drawn as nothing or as a blank. */
+const SCRIPT_ONCE_LINE_BLANKS: readonly (readonly [number, number])[] = [
+  [0x034f, 0x034f], // combining grapheme joiner
+  [0x115f, 0x1160], // Hangul fillers
+  [0x180b, 0x180f], // Mongolian variation selectors
+  [0x2800, 0x2800], // blank Braille pattern
+  [0x3164, 0x3164], // Hangul filler
+  [0xfe00, 0xfe0f], // variation selectors
+  [0xffa0, 0xffa0], // halfwidth Hangul filler
+  [0xe0100, 0xe01ef], // variation selectors supplement
+];
 
 /** Is `text` one visible line of ordinary text? */
 export function isScriptOnceLineText(text: string): boolean {
-  return SCRIPT_ONCE_LINE_TEXT.test(text);
+  return (
+    SCRIPT_ONCE_LINE_TEXT.test(text) &&
+    ![...text].some((ch) => {
+      const point = ch.codePointAt(0)!;
+      return SCRIPT_ONCE_LINE_BLANKS.some(
+        ([from, to]) => point >= from && point <= to
+      );
+    })
+  );
 }
 
 const OneLine = (max: number) =>
