@@ -330,6 +330,8 @@ export const PackageApplySchema = z.object({
   // Sibling field of bentoViewBlocks, one drop away — parity guarded in
   // workspace-templates/scripts/check-converters.mjs (converter half).
   bentoViewName: z.string().optional(),
+  // Names the template gave the Home bento before (a rename, README "Renaming").
+  formerBentoNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
   bentoLayout: z.array(z.record(z.string(), z.unknown())).optional(),
   // The bento union splits into TWO wire fields (widgets → bentoLayout,
   // views → bentoViewBlocks). This is a plain z.object, so an undeclared field

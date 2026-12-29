@@ -375,6 +375,8 @@ export interface WorkspaceDefinitionInput {
   }>;
   /** Override the default "Home" name for the workspace home bento view */
   bentoViewName?: string;
+  /** Names this template gave the Home bento before (see `formerWorkspaceNames`). */
+  formerBentoNames?: string[];
   suggestedEntities?: Array<{
     profileSlug: string;
     title: string;
