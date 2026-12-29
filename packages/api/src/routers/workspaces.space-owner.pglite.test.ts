@@ -73,7 +73,10 @@ import {
 import { canArchiveWorkspace } from "../utils/workspace-archive.js";
 import { getUserWorkspaceIds } from "../utils/workspace-membership.js";
 import { mayWorkOnRecord } from "../utils/record-write-rule.js";
-import { materializePodAdminsIntoWorkspace } from "../utils/workspace-role.js";
+import {
+  isLastOwner,
+  materializePodAdminsIntoWorkspace,
+} from "../utils/workspace-role.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { workspacesRouter } from "./workspaces.js";
 
@@ -340,6 +343,30 @@ describe("who owns a space", () => {
       [t.ws]
     );
     expect(kept!.owner_id).toBe(alone);
+  });
+
+  it("an agent's owner seat never keeps a person from being the last owner", async () => {
+    const [named, agent, second] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, name, user_type)
+       values ($1, $1 || '@x', 'Agent', 'agent')`,
+      [agent]
+    );
+    const s = await space(named, [
+      [named, "owner"],
+      [agent, "owner"],
+    ]);
+    const last = () =>
+      isLastOwner({ workspaceId: s.ws, userId: named, role: "owner" });
+    expect(await last()).toBe(true);
+    // A person seated as owner beside them: they are not the last any more.
+    await person(second);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'owner')`,
+      [s.ws, second]
+    );
+    expect(await last()).toBe(false);
   });
 
   it("never an agent by its own seat", async () => {

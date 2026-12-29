@@ -23,13 +23,14 @@ import {
   db,
   eq,
   and,
+  ne,
   inArray,
   getWorkspaceMembership,
   podAdmins,
   podRoleOf,
   seatNamedOwner,
 } from "@synap/database";
-import { workspaceMembers, workspaces } from "@synap/database/schema";
+import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 
 /** The caller's role in a workspace, or undefined if not a member. */
 export async function getWorkspaceRole(userId: string, workspaceId: string) {
@@ -271,18 +272,26 @@ async function isNamedOwnerRaw(
   return space?.ownerId === userId;
 }
 
-/** Is somebody other than `userId` seated as owner of the space? */
+/**
+ * Is another PERSON seated as owner of the space? An agent's seat says nothing
+ * about who owns a space (`space-owner.ts`), so it never keeps the last person
+ * from being the last owner.
+ */
 async function hasAnotherOwner(
   workspaceId: string,
   userId: string
 ): Promise<boolean> {
-  const owners = await db.query.workspaceMembers.findMany({
-    where: and(
-      eq(workspaceMembers.workspaceId, workspaceId),
-      eq(workspaceMembers.role, "owner")
-    ),
-    columns: { userId: true },
-  });
+  const owners = await db
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.role, "owner"),
+        ne(users.userType, "agent")
+      )
+    );
   return owners.some((o) => o.userId !== userId);
 }
 
