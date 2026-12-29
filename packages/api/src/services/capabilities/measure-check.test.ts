@@ -47,6 +47,11 @@ vi.mock("../tracks/goal-job-records.js", () => ({
     unseen: [],
   }),
 }));
+// The kind's field labels: read on a real database in the PGlite suites.
+vi.mock("../../utils/entity-list-filters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  declaredLabels: async () => ({}),
+}));
 vi.mock("../../routers/entities.js", () => ({
   entitiesRouter: stubRouter("entities"),
 }));
@@ -64,6 +69,7 @@ import {
   isMeasureDetail,
   measureSpecSchema,
   measureValue,
+  templateMeasureSpecSchema,
   moreCouldChange,
 } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
@@ -190,21 +196,39 @@ describe("measure.check — filters narrow what is counted", () => {
     );
   });
 
-  it("a one-value filter may name a goal param where it is written; the verb's own parse never takes one", async () => {
+  it("a goal TEMPLATE's one-value filter may name a param; a session's or a goal's own check, and the verb, never take one", async () => {
     const named = {
       ...board,
       filters: [{ ...run, value: { param: "practice" } }],
     };
-    expect(paths(named)).toEqual([]);
+    const template = (spec: object) => {
+      const r = templateMeasureSpecSchema.safeParse(spec);
+      return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+    };
+    expect(template(named)).toEqual([]);
+    expect(
+      template({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual([]);
+    // Outside a template nothing fills it: an accepted check never measured.
+    expect(paths(named)).toEqual(["filters.0.value"]);
     expect(
       paths({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual(["params.windowDays"]);
+    expect(
+      template({
         ...board,
         filters: [{ ...run, operator: "in", value: { param: "practice" } }],
       })
     ).toEqual(["filters.0.value"]);
-    // Only a filter's value: a param elsewhere is still refused.
+    // Only a filter's value and windowDays: a param elsewhere is still refused.
     expect(
-      paths({ ...board, params: { profileSlug: { param: "kind" } } })
+      template({ ...board, params: { profileSlug: { param: "kind" } } })
     ).toContain("params.profileSlug");
     expect(filterValueParam(named.filters[0])).toBe("practice");
     expect(filterValueParam(run)).toBeNull();
@@ -286,8 +310,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       )
     ).toEqual({
       reason: expect.stringContaining(
-        'has no number in "amount" (or no date in "issuedOn")'
+        'has no number in "amount" (or no date in "issued on")'
       ),
+    });
+    // The kind's own labels, and a noun for the fn: never a slug or a token.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { field: "amount_eur", fn: "avg" },
+        { field: "Amount (EUR)" }
+      )
+    ).toEqual({
+      reason:
+        '1 of the records it reads has no number in "amount (EUR)", so the average cannot be told.',
     });
     for (const fn of ["avg", "min", "max", "latest"]) {
       expect(
@@ -322,10 +358,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       field: "amount",
     };
     expect(describeMeasure(d)).toBe(
-      "entities.aggregate summed amount: 12000; the bar is at least 10000."
+      "The total of amount is 12000; the bar is at least 10000."
     );
-    expect(describeMeasure({ ...d, fn: "latest" })).toBe(
-      "entities.aggregate read the latest amount: 12000; the bar is at least 10000."
+    expect(
+      describeMeasure({
+        ...d,
+        fn: "latest",
+        field: "amount_eur",
+        fieldLabel: "Amount (EUR)",
+      })
+    ).toBe(
+      "The latest value of amount (EUR) is 12000; the bar is at least 10000."
+    );
+    expect(describeMeasure({ ...d, fn: "avg", field: "amount_eur" })).toBe(
+      "The average of amount eur is 12000; the bar is at least 10000."
     );
     expect(isMeasureDetail(d)).toBe(true);
   });

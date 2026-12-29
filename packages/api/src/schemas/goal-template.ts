@@ -272,6 +272,36 @@ export function goalTemplateStartProblems(
 }
 
 /**
+ * Where a playbook that is NO goal template names a param in a check: nothing
+ * would ever fill it (only a goal's start does), so the check could never be
+ * measured. A goal template has none of these.
+ */
+export function criteriaParamProblems(
+  pb: GoalTemplateInput
+): GoalTemplateProblem[] {
+  if (
+    (pb.metadata as { goal?: unknown } | null | undefined)?.goal !== undefined
+  )
+    return [];
+  const message =
+    "names a param, which only a goal template (metadata.goal) fills: write the value itself";
+  const problems: GoalTemplateProblem[] = [];
+  checksOf(pb).forEach((c, i) => {
+    const at = ["criteria", i, "check", "params"];
+    const measure = c.check?.params as
+      { params?: { windowDays?: unknown }; filters?: unknown } | undefined;
+    if (windowDaysParam(measure?.params?.windowDays) !== null)
+      problems.push({ path: [...at, "params", "windowDays"], message });
+    if (Array.isArray(measure?.filters))
+      measure.filters.forEach((f, j) => {
+        if (filterValueParam(f) !== null)
+          problems.push({ path: [...at, "filters", j, "value"], message });
+      });
+  });
+  return problems;
+}
+
+/**
  * Why a playbook declaring `metadata.goal` cannot be PUBLISHED as a goal
  * template: what a start would refuse, and its shape. A playbook that
  * declares none has no problem here.

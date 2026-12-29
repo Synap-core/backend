@@ -32,6 +32,7 @@ import {
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
+import { assertKnownProfileSlug } from "./assert-known-profile-slug.js";
 
 export {
   ENTITY_LIST_MAX_FILTERS,
@@ -192,4 +193,50 @@ export async function entityListFiltersWhere(args: {
       cause: error,
     });
   }
+}
+
+/** The KIND rows of a slug (none when it names only a role). */
+async function kindRowsOf(profileSlug: string): Promise<string[]> {
+  const rows = await assertKnownProfileSlug(await getDb(), profileSlug);
+  return rows.filter((r) => r.profileKind !== "role").map((r) => r.id);
+}
+
+/**
+ * `filters` on the records of ONE kind, outside a list read (a goal's check
+ * asking which records of its job are missing): the same door, the kind's
+ * rows resolved here, every space's declarations read (as the list does for
+ * a goal). `null` when there is no filter.
+ */
+export async function kindFiltersWhere(
+  filters: readonly ViewFilter[] | undefined,
+  profileSlug: string
+): Promise<SQL | null> {
+  if (!filters || filters.length === 0) return null;
+  return entityListFiltersWhere({
+    filters,
+    profileSlug,
+    kindProfileIds: await kindRowsOf(profileSlug),
+    workspaceId: undefined,
+  });
+}
+
+/**
+ * The labels a kind declares for these property slugs (`uiHints.label`), for
+ * the words of a grade. A slug with no label is left out: the caller puts it
+ * in words. Every space's declarations, as a goal's count reads them.
+ */
+export async function declaredLabels(
+  profileSlug: string,
+  slugs: readonly string[]
+): Promise<Record<string, string>> {
+  const resolver = new ProfileResolutionService(await getDb());
+  const out: Record<string, string> = {};
+  for (const profileId of await kindRowsOf(profileSlug)) {
+    for (const prop of await resolver.getEffectiveProperties(profileId)) {
+      const label = (prop.uiHints as { label?: unknown } | null)?.label;
+      if (slugs.includes(prop.slug) && typeof label === "string" && label)
+        out[prop.slug] ??= label;
+    }
+  }
+  return out;
 }

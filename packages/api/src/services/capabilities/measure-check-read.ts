@@ -23,7 +23,8 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db } from "@synap/database";
+import { db, eq } from "@synap/database";
+import { projectTracks } from "@synap/database/schema";
 import {
   TIME_READ_CAPS,
   cellBridgeListKeys,
@@ -45,6 +46,7 @@ import {
   measureValue,
   moreCouldChange,
   type MeasureDetail,
+  type MeasureLabels,
   type MeasureOp,
 } from "./measure-check.js";
 
@@ -76,6 +78,35 @@ export class NotAllFiled extends NotAllSeen {}
 /** What a goal's check says while its project holds nothing of that kind. */
 export const nothingToCountYet = (profileSlug: string): string =>
   `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
+
+/** The same of a check narrowed by its own period, statuses or filters. */
+export const nothingMatchesYet = (profileSlug: string): string =>
+  `Nothing to count yet: no ${nounInSentence(resolveObjectNoun(profileSlug))} in this goal's project matches this check.`;
+
+/** When the goal began; `undefined` for one that is not there (the read says so). */
+async function goalBeganAt(trackId: string): Promise<Date | undefined> {
+  const [row] = await db
+    .select({ createdAt: projectTracks.createdAt })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, trackId))
+    .limit(1);
+  return row?.createdAt ?? undefined;
+}
+
+/** The labels the kind declares for the fields an aggregate reads. */
+async function aggregateLabels(p: Params): Promise<MeasureLabels> {
+  const field = str(p.field);
+  const dateField = str(p.dateField);
+  const { declaredLabels } = await import("../../utils/entity-list-filters.js");
+  const labels = await declaredLabels(
+    str(p.profileSlug)!,
+    [field, dateField].filter((s): s is string => !!s)
+  );
+  return {
+    ...(field && labels[field] ? { field: labels[field] } : {}),
+    ...(dateField && labels[dateField] ? { dateField: labels[dateField] } : {}),
+  };
+}
 
 /** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
 const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
@@ -268,6 +299,17 @@ export async function runMeasureCheck(
   const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
+  const filters =
+    spec.filters && spec.filters.length > 0 ? spec.filters : undefined;
+  const trackId = str(params.trackId);
+  // A goal's number reads only what is dated since the goal began, on every
+  // count (a run's, the pod's first, the hourly one): an average met on the
+  // goal's own records never falls on records from before it.
+  const notBefore =
+    opts.notBefore ??
+    (trackId && spec.op === "entities.aggregate"
+      ? await goalBeganAt(trackId)
+      : undefined);
   const answer = await readOp(
     spec.op,
     params,
@@ -275,12 +317,16 @@ export async function runMeasureCheck(
       userId: ctx.userId,
       workspaceId: ctx.workspaceId,
     },
-    opts,
-    spec.filters && spec.filters.length > 0 ? spec.filters : undefined
+    { ...opts, notBefore },
+    filters
   );
-  const measured = measureValue(spec.op, answer, params);
+  // A grade's words name a field by the kind's label, never its slug.
+  const labels =
+    spec.op === "entities.aggregate"
+      ? await aggregateLabels(params)
+      : undefined;
+  const measured = measureValue(spec.op, answer, params, labels);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);
-  const trackId = str(params.trackId);
   if (
     trackId &&
     // What waits on the person is theirs alone: nothing of it is hidden.
@@ -318,6 +364,26 @@ export async function runMeasureCheck(
         comparator,
         spec.threshold
       ),
+      filters,
+    });
+    if (why) throw new NotAllFiled(why);
+  }
+  if (trackId && spec.op === "entities.aggregate") {
+    const { whyNumberNotCountedYet } =
+      await import("../tracks/goal-not-filed.js");
+    const why = await whyNumberNotCountedYet({
+      goalId: trackId,
+      profileSlug: str(params.profileSlug)!,
+      readerUserId: ctx.userId,
+      statuses: cellBridgeListKeys(params.statuses ?? "") ?? null,
+      filters,
+      // A missing record may move an average, a least, a most or a latest
+      // either way; it can only add to a total, which an "at least" that holds
+      // keeps.
+      turns:
+        params.fn !== "sum" ||
+        !["gte", "gt"].includes(comparator) ||
+        moreCouldChange(measured.value, comparator, spec.threshold),
     });
     if (why) throw new NotAllFiled(why);
   }
@@ -333,7 +399,17 @@ export async function runMeasureCheck(
         (answer as { counted?: unknown }).counted === 0)) &&
     compareMeasure(measured.value, comparator, spec.threshold)
   ) {
-    throw new NotMeasurable(nothingToCountYet(str(params.profileSlug)!));
+    // Narrowed (its own period, statuses or filters), it read none of what
+    // the project may well hold: never say the project holds none.
+    const narrowed =
+      filters !== undefined ||
+      (spec.op === "entities.aggregate" &&
+        (params.windowDays !== undefined || params.statuses !== undefined));
+    throw new NotMeasurable(
+      (narrowed ? nothingMatchesYet : nothingToCountYet)(
+        str(params.profileSlug)!
+      )
+    );
   }
   return {
     passed: compareMeasure(measured.value, comparator, spec.threshold),
@@ -343,7 +419,11 @@ export async function runMeasureCheck(
       comparator,
       op: spec.op,
       ...(spec.op === "entities.aggregate"
-        ? { fn: str(params.fn) as EntityAggregateFn, field: str(params.field) }
+        ? {
+            fn: str(params.fn) as EntityAggregateFn,
+            field: str(params.field),
+            ...(labels?.field ? { fieldLabel: labels.field } : {}),
+          }
         : {}),
       ...(trackId ? { scope: "project" as const } : {}),
     },

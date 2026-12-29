@@ -151,10 +151,13 @@ export async function readBoard(
           profileSlug: input.profileSlug,
           // A role's properties live on its facet: none to filter here.
           kindProfileIds: subject.kind === "kind" ? subject.profileIds : [],
+          // No space (a goal's project across spaces): every space's
+          // declarations, as the list reads them; `null` would see the
+          // kind's base fields only.
           workspaceId:
             input.workspaceId !== undefined
               ? input.workspaceId
-              : (ctx.workspaceId ?? null),
+              : (ctx.workspaceId ?? undefined),
         })
       : null;
   const conditions = [

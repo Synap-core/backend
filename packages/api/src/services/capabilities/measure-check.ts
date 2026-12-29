@@ -33,6 +33,7 @@ import {
   type CellBridgeReadOp,
   type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
+import { humanizeToken, nounInSentence } from "@synap-core/types/vocabulary";
 import {
   ENTITY_LIST_MAX_FILTERS,
   EntityListFiltersSchema,
@@ -87,14 +88,15 @@ const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
 
 /**
  * A goal template's check names the param its window reads: `windowDays:
- * { param: "days" }`. Only the WRITE schema takes it (a template's criteria);
- * the start writes a number in its place, and the verb's own parse refuses it.
+ * { param: "days" }`. Only a goal TEMPLATE's criteria take it
+ * ({@link templateMeasureSpecSchema}): the start writes a number in its
+ * place. A session's or a goal's own criteria, and the verb, refuse it.
  */
 const windowParam = z.strictObject({ param: z.string().trim().min(1).max(80) });
 
 /**
  * The param a filter's value reads: `{ field, operator, value: { param:
- * "practice" } }`. Like `windowDays`, only the WRITE schema takes it; the
+ * "practice" } }`. Like `windowDays`, only a goal template takes it; the
  * goal's start writes the answer in its place. `null` for anything else.
  */
 export function filterValueParam(filter: unknown): string | null {
@@ -166,7 +168,35 @@ type MeasureSpecShape = {
   filters?: readonly unknown[] | undefined;
 };
 
-function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
+/** Why a value that names a param is refused outside a goal template. */
+export const NAMES_A_PARAM =
+  "names a goal template's param, which only a goal template's check may: write the value itself";
+
+/**
+ * Where a measure's arguments name a goal template's param: `windowDays:
+ * { param }` and a filter's `value: { param }`. Paths from the arguments.
+ */
+export function measureParamPaths(
+  spec: unknown
+): Array<Array<string | number>> {
+  const m = spec as
+    { params?: { windowDays?: unknown }; filters?: unknown } | null | undefined;
+  const out: Array<Array<string | number>> = [];
+  if (windowParam.safeParse(m?.params?.windowDays).success)
+    out.push(["params", "windowDays"]);
+  if (Array.isArray(m?.filters))
+    m.filters.forEach((f, i) => {
+      if (filterValueParam(f) !== null) out.push(["filters", i, "value"]);
+    });
+  return out;
+}
+
+function refineMeasure(
+  m: MeasureSpecShape,
+  ctx: z.RefinementCtx,
+  /** A goal template's check: `windowDays` and a filter's value may name a param. */
+  template = false
+): void {
   const allowed = CELL_BRIDGE_READ_OPS[m.op] as readonly string[];
   for (const [name, value] of Object.entries(m.params ?? {})) {
     if (typeof value === "object" && name !== "windowDays") {
@@ -185,6 +215,9 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
       });
     }
   }
+  if (!template)
+    for (const path of measureParamPaths(m))
+      ctx.addIssue({ code: "custom", path, message: NAMES_A_PARAM });
   if (m.filters !== undefined && m.filters.length > 0) {
     if (!(MEASURE_FILTER_OPS as readonly string[]).includes(m.op)) {
       ctx.addIssue({
@@ -239,28 +272,35 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
   }
 }
 
+const writtenShape = z.strictObject({
+  ...measureShape,
+  params: z
+    .record(
+      z.string(),
+      z.union([
+        z.string().min(1).max(200),
+        z.number(),
+        z.boolean(),
+        windowParam,
+      ])
+    )
+    .optional(),
+  filters: writtenFilters.optional(),
+});
+
 /**
  * The arguments as a criterion stores them (`check.params`): strict, so a
  * misspelled `comparator` is refused at the write door rather than read as
- * the default.
+ * the default. A session's and a goal's own: no value names a param.
  */
-export const measureSpecSchema = z
-  .strictObject({
-    ...measureShape,
-    params: z
-      .record(
-        z.string(),
-        z.union([
-          z.string().min(1).max(200),
-          z.number(),
-          z.boolean(),
-          windowParam,
-        ])
-      )
-      .optional(),
-    filters: writtenFilters.optional(),
-  })
-  .superRefine(refineMeasure);
+export const measureSpecSchema = writtenShape.superRefine((m, ctx) =>
+  refineMeasure(m, ctx)
+);
+
+/** The same, for a goal TEMPLATE's check: a param may stand for a value. */
+export const templateMeasureSpecSchema = writtenShape.superRefine((m, ctx) =>
+  refineMeasure(m, ctx, true)
+);
 
 /**
  * The verb's own parse: the same fields, other keys stripped (the evaluator
@@ -268,7 +308,7 @@ export const measureSpecSchema = z
  */
 export const measureCheckParams = z
   .object(measureShape)
-  .superRefine(refineMeasure);
+  .superRefine((m, ctx) => refineMeasure(m, ctx));
 
 export type MeasureSpec = z.infer<typeof measureSpecSchema>;
 
@@ -281,6 +321,8 @@ export interface MeasureDetail {
   /** `entities.aggregate`: what it made of the field's numbers, and which field. */
   fn?: EntityAggregateFn;
   field?: string;
+  /** The field's label as the kind declares it ({@link measureWords}). */
+  fieldLabel?: string;
   /**
    * `project` = a goal's count, over its project across spaces. Absent on a
    * check that names no goal, and on a goal's grade made before the count left
@@ -343,7 +385,9 @@ const num = (v: unknown): number | null =>
 export function measureValue(
   op: MeasureOp,
   answer: unknown,
-  params: Readonly<Record<string, unknown>>
+  params: Readonly<Record<string, unknown>>,
+  /** The labels of the fields it names; a slug in words where none is given. */
+  labels: MeasureLabels = {}
 ): { value: number } | { reason: string } {
   if (!isRecord(answer)) return { reason: `"${op}" answered nothing` };
   let value: number | null = null;
@@ -385,11 +429,12 @@ export function measureValue(
       const counted = num(answer.counted);
       const skipped = num(answer.skipped);
       if (counted === null || skipped === null) break;
-      const field = String(params.field);
+      const words = measureWords(params, labels);
+      const field = words.field;
       // A record with no number is not a 0: the number cannot be told.
       if (skipped > 0) {
         return {
-          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} no number in "${field}"${typeof params.dateField === "string" ? ` (or no date in "${params.dateField}")` : ""}, so the ${String(params.fn)} cannot be told.`,
+          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} no number in "${field}"${words.dateField ? ` (or no date in "${words.dateField}")` : ""}, so the ${words.fn} cannot be told.`,
         };
       }
       if (counted === 0) {
@@ -419,24 +464,57 @@ const COMPARATOR_WORDS: Record<MeasureComparator, string> = {
   lt: "less than",
 };
 
-const AGGREGATE_WORDS: Record<EntityAggregateFn, string> = {
-  sum: "summed",
-  avg: "averaged",
-  min: "read the least",
-  max: "read the most",
-  latest: "read the latest",
+/** What `entities.aggregate` makes of a field's numbers, as a noun. */
+const AGGREGATE_NOUNS: Record<EntityAggregateFn, string> = {
+  sum: "total",
+  avg: "average",
+  min: "lowest value",
+  max: "highest value",
+  latest: "latest value",
 };
+
+/** The labels of the fields an aggregate names, as the kind declares them. */
+export interface MeasureLabels {
+  field?: string;
+  dateField?: string;
+}
+
+/**
+ * An aggregate's fields and fn in words: the kind's label of each field (a
+ * slug in words when it declares none), and a noun for the fn. Never a slug
+ * or a token in a grade's sentence.
+ */
+export function measureWords(
+  params: Readonly<Record<string, unknown>>,
+  labels: MeasureLabels = {}
+): { field: string; dateField: string | null; fn: string } {
+  const word = (slug: unknown, label: string | undefined) =>
+    nounInSentence(label ?? humanizeToken(String(slug ?? "")));
+  const fn = params.fn as EntityAggregateFn;
+  return {
+    field: word(params.field, labels.field),
+    dateField:
+      typeof params.dateField === "string"
+        ? word(params.dateField, labels.dateField)
+        : null,
+    fn: AGGREGATE_NOUNS[fn] ?? "number",
+  };
+}
 
 /**
  * The grade's one line: "entities.list counted 12; the bar is at least 10.",
- * or for a number field "entities.aggregate summed amount: 12000; …".
+ * or for a number field "The total of amount is 12000; …".
  */
 export function describeMeasure(d: MeasureDetail): string {
-  const did =
-    d.op === "entities.aggregate" && d.fn
-      ? `${AGGREGATE_WORDS[d.fn]} ${d.field ?? "field"}:`
-      : "counted";
-  return `${d.op} ${did} ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  const bar = `the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  if (d.op === "entities.aggregate" && d.fn) {
+    const words = measureWords(
+      { field: d.field, fn: d.fn },
+      { field: d.fieldLabel }
+    );
+    return `The ${words.fn} of ${words.field} is ${d.value}; ${bar}`;
+  }
+  return `${d.op} counted ${d.value}; ${bar}`;
 }
 
 /** A check that was right and is not any more, in the goal's words. */

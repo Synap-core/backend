@@ -256,7 +256,12 @@ async function evaluate(w: { sessionId: string; userId: string }) {
 const counted = (
   trackId: string,
   filters: unknown[],
-  o: { threshold?: number; op?: string; params?: Record<string, unknown> } = {}
+  o: {
+    threshold?: number;
+    comparator?: string;
+    op?: string;
+    params?: Record<string, unknown>;
+  } = {}
 ) => ({
   key: "counted",
   statement: "Counted",
@@ -273,6 +278,7 @@ const counted = (
       },
       filters,
       threshold: o.threshold ?? 1,
+      ...(o.comparator ? { comparator: o.comparator } : {}),
     },
   },
 });
@@ -466,6 +472,63 @@ describe("a filter never reads more than the reader may", () => {
         { userId: OWNER, workspaceId: null }
       )
     ).rejects.toThrow(/Unknown property "nope"/);
+  });
+
+  it("narrowed by a filter and nothing matches: it says so, never that the project holds none", async () => {
+    const w = await work((t) => [
+      counted(t, [{ field: "title", operator: "equals", value: "Yoga" }], {
+        threshold: 0,
+        comparator: "lte",
+      }),
+    ]);
+    await log(w.projectId, "Run");
+    const g = (await evaluate(w)).counted!;
+    expect(g.verdict).toBe("unmeasured");
+    expect(g.rationale).toContain(
+      "no practice log in this goal's project matches this check"
+    );
+    expect(g.rationale).not.toContain("holds no");
+  });
+
+  it("a field one space adds to the kind filters a goal's board as it filters the list", async () => {
+    // Declared in B alone (a space overlay), not on the kind's base.
+    const coach = randomUUID();
+    await q(
+      `insert into property_defs (id, slug, value_type, constraints, profile_id, workspace_id) values ($1, 'coach', 'string', '{}'::jsonb, $2, $3)`,
+      [coach, LOG, B]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id) values ($1, $2)`,
+      [LOG, coach]
+    );
+    const w = await work(() => []);
+    const withAna = await log(w.projectId, "Run");
+    await log(w.projectId, "Run");
+    await q(
+      `update entities set properties = properties || '{"coach": "Ana"}'::jsonb where id = $1`,
+      [withAna]
+    );
+    const ana = [
+      { field: "properties.coach", operator: "equals", value: "Ana" },
+    ];
+    await expect(
+      runMeasureCheck(counted(w.trackId, ana).check.params, {
+        userId: OWNER,
+        workspaceId: null,
+      })
+    ).resolves.toMatchObject({ detail: { value: 1 } });
+    // CONTROL: the list reads it the same way.
+    await expect(
+      runMeasureCheck(
+        {
+          op: "entities.list",
+          params: { profileSlug: "practice-log" },
+          filters: ana,
+          threshold: 1,
+        },
+        { userId: OWNER, workspaceId: B }
+      )
+    ).resolves.toMatchObject({ detail: { value: 1 } });
   });
 
   it("a record the owner may not read still refuses a filtered check: unmeasured, never failed", async () => {
