@@ -4317,12 +4317,6 @@ export const automationsRouter = router({
       // UI/CLI "run now" to a proposal. RBAC for the operator path is unchanged
       // (assertWorkspaceWrite above); the agent path additionally runs the gate,
       // which owns the agent's own RBAC + propose/execute decision.
-      // A hand-started run reads as the owner: its input is the owner's to
-      // give (`assertRunInputAllowed`).
-      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
-        subjectEntityId: input.subjectEntityId,
-        payload: input.payload,
-      });
       const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
       await assertKeyMayActAsFlowOwner({ ...ctx, agentUserId });
       await assertKeyMayWrite({
@@ -4374,6 +4368,13 @@ export const automationsRouter = router({
           }
         }
       }
+
+      // A hand-started run reads as the owner: its input is the owner's to
+      // give (`assertRunInputAllowed`).
+      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
+        subjectEntityId: input.subjectEntityId,
+        payload: input.payload,
+      });
 
       if (agentUserId) {
         const perm = await checkPermissionOrPropose({
