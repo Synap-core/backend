@@ -20193,6 +20193,27 @@ export type GrantableKind = "command" | "skill" | "tool";
  *   - `dry-run` — preview only (stub external writes/sends, keep reads + checks).
  */
 export type ExecMode = "auto" | "dry-run" | "propose";
+export type PlaybookParamType = "boolean" | "choice" | "entity" | "number" | "text";
+export interface PlaybookParam {
+	name: string;
+	label?: string;
+	type: PlaybookParamType;
+	options?: string[];
+	default?: unknown;
+	required?: boolean;
+	/**
+	 * Where the value comes from when the caller gives none, as a reference:
+	 * `subject.<field>` (the subject entity's `title`, `preview` or a property)
+	 * or, on an entity param, `subject` (the subject itself). Read by the doors
+	 * that know a subject: `snippet.render`, and every playbook run (the run
+	 * funnel fills it through `fillParamsFromSubject` before validating, so a
+	 * run an activator starts on a post answers `platform` from the post's
+	 * `post-platform`). A field with no usable value fills nothing: a required
+	 * param then stays missing and the run is refused, naming it. Absent on
+	 * every param that does not declare one.
+	 */
+	from?: string;
+}
 declare const BLOCKED_REASONS: readonly [
 	"credential",
 	"permission",
@@ -45091,6 +45112,21 @@ export interface CriterionPlaybooks {
 	 * their own, placed in the goal's space only where they may write.
 	 */
 	subjectId: string | null;
+}
+export interface StartableRow {
+	id: string;
+	name: string;
+	/** What it is for: the first sentence of its author's description. */
+	for?: string;
+}
+/** A goal template as a person's start form reads it. */
+export interface StartableGoalRow extends StartableRow {
+	/** What its checks count, one statement each (placeholders unfilled). */
+	counts: string[];
+	/** The questions it asks, with their defaults. */
+	params: PlaybookParam[];
+	/** True when starting it opens a sub-project of its own. */
+	opensHome: boolean;
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -83733,6 +83769,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SessionGoalFiling;
+		}>;
+		readyTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				projectId: string;
+			};
+			meta: object;
+			output: {
+				templates: StartableGoalRow[];
+			};
 		}>;
 		rebuildWorkers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
