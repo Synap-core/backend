@@ -1,0 +1,492 @@
+"use client";
+
+/**
+ * A role FOR PEOPLE's page (team roles, 29 Dec 2026; design: pod document
+ * 0c7c93e2). One object, one job: this page renders ONE role so its maker can
+ * say what a person who holds it sees, creates, changes and deletes.
+ *
+ *   header    its name and line (a custom role edits in place; a default row
+ *             keeps both), the one line on who follows an edit (people live,
+ *             keys keep their copy), Delete for a custom role
+ *   Kinds     kinds × See · Create · Change · Delete, each cell one permission
+ *             of the grant grammar (`role-kinds.ts`); a cell a wider line holds
+ *             is drawn on and locked, never a control that does nothing
+ *   Hidden    "coming next" until the masking step lands: never a fake control
+ *   Acts      what the role answers for deleting a record (`setActs`); the
+ *             Owner row is never limited
+ *   Holders   "coming next": the pod has no read of who holds a team role yet
+ *
+ * The pod refuses a role wider than the editor's own, in words (`update`);
+ * the refusal is shown, never swallowed. A failed read is said, never drawn
+ * as an empty grid.
+ */
+
+import { addToast, Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
+import { ArrowLeft, Check, Lock, Minus } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ROLE_ANSWERS,
+  roleAnswer,
+  type MemberRole,
+  type RoleAnswer,
+  type TeamRoleActs,
+} from "@synap-core/types/grants";
+import {
+  resolveAccessLevelLabel,
+  resolveActionLabel,
+  resolveActionRunModeLabel,
+} from "@synap-core/types/vocabulary";
+import { navHref } from "../../../../lib/console-nav";
+import { readableError } from "../../../../lib/format";
+import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { trpc } from "../../../../lib/trpc";
+import {
+  KIND_ACTIONS,
+  kindCell,
+  setKindCell,
+  type KindAction,
+} from "../../../_lib/access/role-kinds";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
+import { podRoleName } from "../../../_lib/access/roles";
+import { ConfirmModal } from "../../components/confirm-modal";
+import { PageHeader, PageShell } from "../../components/page-header";
+import { ResourceRowError, ResourceRowSkeleton } from "../../components/resource-row";
+import { SectionTitle } from "../../components/section-title";
+import { PERMISSIONS_CATALOGS } from "./copy";
+import type { useRolesData } from "./use-roles";
+
+/** Kinds drawn before "Show all N kinds" (lists are capped). */
+const KINDS_SHOWN = 8;
+
+type TeamEntry = ReturnType<typeof useRolesData>["team"][number];
+
+/** A run mode word for each answer a role gives. */
+const MODE_OF_ANSWER: Record<RoleAnswer, "never" | "ask" | "auto"> = {
+  never: "never",
+  asks_first: "ask",
+  goes_ahead: "auto",
+};
+
+export function TeamRolePage({
+  entry,
+  canManage,
+  allNames,
+}: {
+  entry: TeamEntry;
+  canManage: boolean;
+  /** Every role's name: a rename never meets one that exists. */
+  allNames: readonly string[];
+}) {
+  const t = useT(PERMISSIONS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const role = entry.row;
+  const systemKey = role.systemKey;
+  const system = systemKey !== null;
+  const base = (role.base ?? "viewer") as MemberRole;
+  const shownName = system ? podRoleName(tr, systemKey, locale) : role.name;
+  // A default row keeps its name and what it allows; a custom one edits.
+  const editable = canManage && !system;
+
+  const profiles = trpc.profiles.list.useQuery(undefined, {
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    if (profiles.error) redirectToLoginIfUnauthorized(profiles.error);
+  }, [profiles.error]);
+  const kinds = useMemo(
+    () =>
+      (profiles.data?.profiles ?? [])
+        .filter((p) => p.profileKind !== "role")
+        .map((p) => ({ slug: p.slug, name: p.displayName || p.slug })),
+    [profiles.data]
+  );
+
+  const [name, setName] = useState(role.name);
+  const [description, setDescription] = useState(role.description ?? "");
+  useEffect(() => setName(role.name), [role.name]);
+  useEffect(() => setDescription(role.description ?? ""), [role.description]);
+
+  const failed = (e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
+    message?: string;
+  }) => {
+    if (redirectToLoginIfUnauthorized(e)) return;
+    addToast({
+      title: tr("team.saveFailed"),
+      description: readableError(e?.message),
+      color: "danger",
+    });
+    setName(role.name);
+    setDescription(role.description ?? "");
+  };
+  const update = trpc.grantRoles.update.useMutation({
+    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onError: failed,
+  });
+  const setActs = trpc.grantRoles.setActs.useMutation({
+    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onError: failed,
+  });
+  const archive = trpc.grantRoles.archive.useMutation({
+    onSuccess: () => {
+      addToast({ title: tr("team.deleted"), color: "default" });
+      void utils.grantRoles.list.invalidate();
+      router.push(navHref("permRoles"));
+    },
+    onError: (e) => {
+      setDeleting(false);
+      failed(e);
+    },
+  });
+  const [deleting, setDeleting] = useState(false);
+
+  const permissions = entry.grant.permissions;
+  const save = (next: {
+    name?: string;
+    description?: string;
+    permissions?: string[];
+  }) => {
+    const perms = next.permissions ?? [...permissions];
+    if (perms.length === 0) {
+      addToast({ title: t("role.atLeastOne"), color: "warning" });
+      return;
+    }
+    update.mutate({
+      id: role.id,
+      name: (next.name ?? name).trim() || role.name,
+      description: next.description ?? description,
+      grant: { permissions: perms },
+    });
+  };
+
+  return (
+    <PageShell>
+      <Link
+        href={navHref("permRoles")}
+        className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        {t("roles.title")}
+      </Link>
+      {editable ? (
+        <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Input
+              aria-label={t("role.name")}
+              value={name}
+              onValueChange={setName}
+              onBlur={() => {
+                const next = name.trim();
+                if (next && next !== role.name && !allNames.includes(next))
+                  save({ name });
+                else setName(role.name);
+              }}
+              variant="underlined"
+              classNames={{
+                input:
+                  "font-heading type-title font-medium tracking-tight text-foreground",
+              }}
+            />
+            <Input
+              aria-label={t("role.description")}
+              placeholder={t("role.description.placeholder")}
+              value={description}
+              onValueChange={setDescription}
+              onBlur={() => {
+                if (description.trim() !== (role.description ?? "").trim())
+                  save({ description });
+              }}
+              variant="underlined"
+              size="sm"
+              classNames={{ input: "type-caption text-foreground/70" }}
+            />
+            <span className="type-meta text-foreground/55">
+              {tr("team.live")}
+            </span>
+          </div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            color="danger"
+            onPress={() => setDeleting(true)}
+          >
+            {tr("team.delete")}
+          </Button>
+        </header>
+      ) : (
+        <PageHeader
+          title={shownName}
+          description={
+            <>
+              {role.description?.trim() || tr("team.default.line")}
+              <span className="mt-1 block type-meta text-foreground/55">
+                {tr("team.live")}
+              </span>
+            </>
+          }
+        />
+      )}
+
+      <section
+        aria-label={tr("team.kinds.title")}
+        className="mb-8 flex flex-col gap-3"
+      >
+        <SectionTitle as="h2" title={tr("team.kinds.title")} />
+        {profiles.isLoading ? (
+          <ResourceRowSkeleton count={4} />
+        ) : profiles.isError ? (
+          <ResourceRowError
+            message={tr("team.kinds.failed")}
+            onRetry={() => void profiles.refetch()}
+          />
+        ) : kinds.length === 0 ? (
+          <p className="type-meta text-foreground/65">{tr("team.kinds.none")}</p>
+        ) : (
+          <KindsGrid
+            kinds={kinds}
+            permissions={permissions}
+            editable={editable}
+            isSaving={update.isPending}
+            onChange={(slug, action, on) =>
+              save({
+                permissions: setKindCell(
+                  permissions,
+                  kinds.map((k) => k.slug),
+                  slug,
+                  action,
+                  on
+                ),
+              })
+            }
+          />
+        )}
+      </section>
+
+      <section
+        aria-label={tr("team.hidden.title")}
+        className="mb-8 flex flex-col gap-2"
+      >
+        <SectionTitle as="h2" title={tr("team.hidden.title")} />
+        <p className="type-meta text-foreground/65">{tr("team.hidden.soon")}</p>
+      </section>
+
+      <section
+        aria-label={tr("team.acts.title")}
+        className="mb-8 flex flex-col gap-3"
+      >
+        <SectionTitle as="h2" title={tr("team.acts.title")} />
+        <ActRow
+          label={tr("team.act.record.delete")}
+          ariaLabel={tr("team.acts.aria", {
+            act: tr("team.act.record.delete"),
+            role: shownName,
+          })}
+          answer={roleAnswer(
+            { base, acts: role.acts as TeamRoleActs, systemKey },
+            "record.delete"
+          )}
+          limited={systemKey !== "owner"}
+          ownerNote={tr("team.acts.owner")}
+          editable={canManage}
+          isSaving={setActs.isPending}
+          onChange={(answer) =>
+            setActs.mutate({
+              id: role.id,
+              acts: { ...(role.acts as TeamRoleActs), "record.delete": answer },
+            })
+          }
+        />
+      </section>
+
+      <section
+        aria-label={tr("team.holders.title")}
+        className="mb-8 flex flex-col gap-2"
+      >
+        <SectionTitle as="h2" title={tr("team.holders.title")} />
+        <p className="type-meta text-foreground/65">{tr("team.holders.soon")}</p>
+      </section>
+
+      <ConfirmModal
+        isOpen={deleting}
+        onClose={() => setDeleting(false)}
+        onConfirm={() => archive.mutate({ id: role.id })}
+        title={tr("team.delete.title", { name: shownName })}
+        consequence={tr("team.delete.body")}
+        confirmLabel={tr("team.delete")}
+        isPending={archive.isPending}
+      />
+    </PageShell>
+  );
+}
+
+/** One kind per row, four cells; the first rows are the kinds the role touches. */
+function KindsGrid({
+  kinds,
+  permissions,
+  editable,
+  isSaving,
+  onChange,
+}: {
+  kinds: readonly { slug: string; name: string }[];
+  permissions: readonly string[];
+  editable: boolean;
+  isSaving: boolean;
+  onChange: (slug: string, action: KindAction, on: boolean) => void;
+}) {
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
+  const [all, setAll] = useState(false);
+  const heads: Record<KindAction, string> = {
+    read: resolveAccessLevelLabel("see", locale),
+    create: resolveActionLabel("create", "imperative", locale),
+    update: resolveAccessLevelLabel("change", locale),
+    delete: resolveActionLabel("delete", "imperative", locale),
+  };
+  // Kinds the role touches first, then the rest by name.
+  const ordered = useMemo(() => {
+    const touched = (slug: string) =>
+      KIND_ACTIONS.some((a) => kindCell(permissions, slug, a) !== "off");
+    return [...kinds].sort(
+      (a, b) =>
+        Number(touched(b.slug)) - Number(touched(a.slug)) ||
+        a.name.localeCompare(b.name)
+    );
+  }, [kinds, permissions]);
+  const shown = all ? ordered : ordered.slice(0, KINDS_SHOWN);
+  const cols = "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
+  return (
+    <div className="flex flex-col rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
+      <div
+        className={`${cols} items-center gap-2 border-b border-foreground/[0.06] px-4 py-2 type-meta text-foreground/65`}
+      >
+        <span>{tr("team.kinds.kind")}</span>
+        {KIND_ACTIONS.map((a) => (
+          <span key={a} className="text-center">
+            {heads[a]}
+          </span>
+        ))}
+      </div>
+      <div className="divide-y divide-foreground/[0.06]">
+        {shown.map((k) => (
+          <div
+            key={k.slug}
+            className={`${cols} min-h-11 items-center gap-2 px-4 py-1.5`}
+          >
+            <span className="truncate type-caption text-foreground">
+              {k.name}
+            </span>
+            {KIND_ACTIONS.map((a) => {
+              const cell = kindCell(permissions, k.slug, a);
+              const label = tr("team.kinds.cell", {
+                action: heads[a],
+                kind: k.name,
+              });
+              return (
+                <span key={a} className="flex justify-center">
+                  {editable && cell !== "locked" ? (
+                    <Checkbox
+                      aria-label={label}
+                      isSelected={cell === "on"}
+                      isDisabled={isSaving}
+                      onValueChange={(on) => onChange(k.slug, a, on)}
+                    />
+                  ) : (
+                    <span
+                      role="img"
+                      aria-label={`${label}: ${cell === "off" ? "–" : "✓"}`}
+                      title={
+                        cell === "locked" ? tr("team.kinds.locked") : undefined
+                      }
+                      className="inline-flex h-6 w-6 items-center justify-center text-foreground/60"
+                    >
+                      {cell === "off" ? (
+                        <Minus aria-hidden className="h-3.5 w-3.5 text-foreground/30" />
+                      ) : cell === "locked" ? (
+                        <Lock aria-hidden className="h-3.5 w-3.5" />
+                      ) : (
+                        <Check aria-hidden className="h-4 w-4" />
+                      )}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {!all && ordered.length > KINDS_SHOWN ? (
+        <div className="border-t border-foreground/[0.06] px-2 py-1.5">
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll(true)}
+          >
+            {tr("team.kinds.showAll", { n: ordered.length })}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** One act and what the role answers: a choice for a role that is limited, words for Owner. */
+function ActRow({
+  label,
+  ariaLabel,
+  answer,
+  limited,
+  ownerNote,
+  editable,
+  isSaving,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  answer: RoleAnswer;
+  limited: boolean;
+  ownerNote: string;
+  editable: boolean;
+  isSaving: boolean;
+  onChange: (answer: RoleAnswer) => void;
+}) {
+  const locale = useConsoleLocale();
+  const word = (a: RoleAnswer) =>
+    resolveActionRunModeLabel(MODE_OF_ANSWER[a], locale);
+  return (
+    <div className="flex min-h-12 flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2 ring-1 ring-inset ring-foreground/10">
+      <span className="min-w-[9rem] flex-1 type-caption text-foreground">
+        {label}
+      </span>
+      {!limited ? (
+        <span className="type-meta text-foreground/65">{ownerNote}</span>
+      ) : editable ? (
+        <Select
+          size="sm"
+          radius="md"
+          className="w-40"
+          aria-label={ariaLabel}
+          selectedKeys={[answer]}
+          disallowEmptySelection
+          isDisabled={isSaving}
+          onSelectionChange={(keys) => {
+            const next = [...keys][0] as RoleAnswer | undefined;
+            if (next && next !== answer) onChange(next);
+          }}
+        >
+          {ROLE_ANSWERS.map((a) => (
+            <SelectItem key={a}>{word(a)}</SelectItem>
+          ))}
+        </Select>
+      ) : (
+        <span className="type-caption text-foreground">{word(answer)}</span>
+      )}
+    </div>
+  );
+}

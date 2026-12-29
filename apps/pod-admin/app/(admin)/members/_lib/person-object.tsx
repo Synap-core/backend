@@ -150,6 +150,7 @@ export function PersonObject({
             podRole={podRole}
             isSelf={isSelf}
             viewerIsOwner={viewerIsPodAdmin && roles.viewerIsOwner}
+            viewerIsAdmin={viewerIsPodAdmin}
           />
         ),
       },

@@ -21,7 +21,7 @@ import { nextRoleName, roleHref, roleName } from "../../../_lib/access/roles";
 import { PERMISSIONS_CATALOGS } from "./copy";
 
 /** "New role": create it with the least a role may hold, then open it. */
-export function useCreateRole(roles: readonly GrantRole[]) {
+export function useCreateRole(roles: readonly Pick<GrantRole, "name">[]) {
   const t = useT(PERMISSIONS_CATALOGS);
   const tr = useT(ROLES_CATALOGS);
   const router = useRouter();
@@ -43,6 +43,19 @@ export function useCreateRole(roles: readonly GrantRole[]) {
   const pending = create.isPending;
   return {
     isPending: pending,
+    /**
+     * A new role for people (a team role: it sees Records, and is given to a
+     * person at the pod, a space or a project), or for agents and keys.
+     */
+    runFor: (who: "people" | "keys") =>
+      create.mutate({
+        name: nextRoleName(
+          tr,
+          roles.map((r) => r.name)
+        ),
+        grant: { permissions: ["entity.*.read"] },
+        ...(who === "people" ? { forPeople: true } : {}),
+      }),
     /** A new role, or a copy of `from` (Duplicate). */
     run: (from?: GrantRole) =>
       create.mutate(
@@ -71,7 +84,10 @@ export function useCreateRole(roles: readonly GrantRole[]) {
 }
 
 /** "Standard (copy)", else "Standard (copy) 2"… the first name not taken. */
-function nextCopyName(base: string, roles: readonly GrantRole[]): string {
+function nextCopyName(
+  base: string,
+  roles: readonly Pick<GrantRole, "name">[]
+): string {
   const taken = new Set(roles.map((r) => r.name.trim()));
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;

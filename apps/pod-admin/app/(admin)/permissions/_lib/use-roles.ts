@@ -19,6 +19,36 @@ import {
   podRoleViews,
 } from "../../../_lib/access/roles";
 
+type StoredRole = NonNullable<
+  ReturnType<typeof trpc.grantRoles.list.useQuery>["data"]
+>[number];
+
+function toGrantRole(r: StoredRole): GrantRole {
+  return {
+    id: r.id,
+    name: r.name,
+    description: r.description ?? "",
+    grant: r.grant,
+    stored: true,
+    ...(r.uses ? { uses: r.uses } : {}),
+  };
+}
+
+const TEAM_SYSTEM_ORDER = ["owner", "admin", "editor", "viewer", "member"];
+
+/** The default rows first, in the order of a seat's rank; then custom by name. */
+function byTeamOrder(
+  a: { name: string; row: StoredRole },
+  b: { name: string; row: StoredRole }
+): number {
+  const ia = a.row.systemKey ? TEAM_SYSTEM_ORDER.indexOf(a.row.systemKey) : -1;
+  const ib = b.row.systemKey ? TEAM_SYSTEM_ORDER.indexOf(b.row.systemKey) : -1;
+  if (ia >= 0 && ib >= 0) return ia - ib;
+  if (ia >= 0) return -1;
+  if (ib >= 0) return 1;
+  return a.name.localeCompare(b.name);
+}
+
 export function useRolesData(
   opts: { people?: boolean; enabled?: boolean } = {}
 ) {
@@ -41,17 +71,21 @@ export function useRolesData(
     if (err) redirectToLoginIfUnauthorized(err);
   }, [stored.error, held.error, members.error]);
 
-  // The custom roles as `GrantRole`s (the wire adds dates and scope).
+  // The custom KEY roles as `GrantRole`s (the wire adds dates and scope).
+  // A role for people (team role, 0595) is another list: `team`.
   const custom: GrantRole[] = useMemo(
     () =>
-      (stored.data ?? []).map((r) => ({
-        id: r.id,
-        name: r.name,
-        description: r.description ?? "",
-        grant: r.grant,
-        stored: true,
-        ...(r.uses ? { uses: r.uses } : {}),
-      })),
+      (stored.data ?? []).filter((r) => !r.forPeople).map(toGrantRole),
+    [stored.data]
+  );
+  // The roles for people: the five default rows (`systemKey`), then custom
+  // ones. The wire row keeps what a team role adds (base, acts, systemKey).
+  const team = useMemo(
+    () =>
+      (stored.data ?? [])
+        .filter((r) => r.forPeople)
+        .map((r) => ({ ...toGrantRole(r), row: r }))
+        .sort(byTeamOrder),
     [stored.data]
   );
   // Where a custom role is seen (the pod, or only its maker) and who made it.
@@ -82,6 +116,7 @@ export function useRolesData(
     held,
     members,
     custom,
+    team,
     roles,
     holders,
     canManage,

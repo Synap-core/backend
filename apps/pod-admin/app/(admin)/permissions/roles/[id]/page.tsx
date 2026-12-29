@@ -77,6 +77,7 @@ import {
 import { ResourceRowError } from "../../../components/resource-row";
 import { useReapplyRole } from "../../../../_lib/presence/use-sensitive-actions";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
+import { TeamRolePage } from "../../_lib/team-role-page";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
 import { SectionTitle } from "../../../components/section-title";
@@ -90,9 +91,20 @@ export default function RolePage() {
   const id = decodeURIComponent(params.id ?? "");
   const data = useRolesData({ people: false });
   const preset = builtInRoles().find((r) => r.id === id) ?? null;
+  // A role for people has its own page: kinds, acts, who follows it.
+  const team = data.team.find((r) => r.id === id) ?? null;
   const role: GrantRole | null =
     preset ?? data.custom.find((r) => r.id === id) ?? null;
 
+  if (team)
+    return (
+      <TeamRolePage
+        key={team.id}
+        entry={team}
+        canManage={data.canManage}
+        allNames={[...data.roles, ...data.team].map((r) => r.name)}
+      />
+    );
   if (!role) {
     if (data.stored.isLoading)
       return (
