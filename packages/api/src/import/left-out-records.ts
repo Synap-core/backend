@@ -9,7 +9,7 @@
 
 import { createHash } from "node:crypto";
 import {
-  PROPOSAL_ITEM_LEFT_OUT,
+  PROPOSAL_ITEM_FILED_OFF,
   type CompositeProposalOperation,
 } from "@synap-core/types/proposals";
 import { DRAWN_FROM_NOTE_RELATION } from "./extracted-records.js";
@@ -38,7 +38,7 @@ const passageKey = (f: { file: string; unit?: number; title: string }) =>
 /**
  * Each left-out passage that has its text and is listed in the quality report
  * becomes a note holding it, placed and linked to its source note as a record
- * drawn from that note is, and rejected as `import-left-out`. The report's
+ * drawn from that note is, and filed off (`PROPOSAL_ITEM_FILED_OFF`). The report's
  * entry names the item (`ref`). A passage without text stays list-only.
  */
 export function fileLeftOutPassages(input: {
@@ -115,7 +115,7 @@ export function fileLeftOutPassages(input: {
       });
     dispositions[ref] = {
       status: "reject",
-      reasonCode: PROPOSAL_ITEM_LEFT_OUT,
+      reasonCode: PROPOSAL_ITEM_FILED_OFF,
       reason: listed.reason,
     };
     return { ...listed, ref };

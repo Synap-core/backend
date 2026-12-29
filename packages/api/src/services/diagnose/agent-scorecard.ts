@@ -650,7 +650,7 @@ export async function allAgentsScorecard(params: {
   // instead of the `cannot deconstruct` error `jsonb_each` would raise. It
   // answers the SAME question as `isPartiallyApprovedData` (the JS door used by
   // `computeAgentScorecard`) — any item disposition whose status is "reject".
-  const isPartial = drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "import-left-out"))'), false)`;
+  const isPartial = drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "not_confirmed"))'), false)`;
 
   // The window is inlined as a SQL literal, never a bind parameter: this
   // expression is both SELECTed and GROUPed BY, and Postgres treats `$1` and `$5`

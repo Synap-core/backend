@@ -308,7 +308,7 @@ describe("an import's review: header, Approve count, why it changed", () => {
     return p;
   };
   const dropped = {
-    "left-1": { status: "reject", reasonCode: "import-left-out" },
+    "left-1": { status: "reject", reasonCode: "not_confirmed" },
   };
 
   it("a dropped passage is no record, and Approve's total has it", () => {
@@ -358,7 +358,7 @@ describe("an import's review: header, Approve count, why it changed", () => {
       input: {
         proposalId: VAULT_IDS.PROPOSAL,
         itemRef: "left-1",
-        reasonCode: "import-left-out",
+        reasonCode: "not_confirmed",
       },
     });
   });

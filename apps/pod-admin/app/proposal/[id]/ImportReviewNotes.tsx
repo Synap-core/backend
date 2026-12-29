@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Accordion, AccordionItem, Button } from "@heroui/react";
 import { Check, ShieldAlert } from "lucide-react";
 import type { ImportChange } from "@synap-core/types/imports";
-import { PROPOSAL_ITEM_LEFT_OUT } from "@synap-core/types/proposals";
+import { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import {
   resolveObjectNoun,
   resolveObjectNounPlural,
@@ -169,7 +169,7 @@ function MakeRecord({
   const t = proposalPageT();
   const { ticks, set, failed, pending } = useVaultTicks(
     proposalId,
-    PROPOSAL_ITEM_LEFT_OUT
+    PROPOSAL_ITEM_FILED_OFF
   );
   const taken = ticks[itemRef] ?? !dropped;
   return (

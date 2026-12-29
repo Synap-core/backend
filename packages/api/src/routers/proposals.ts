@@ -81,7 +81,7 @@ import {
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
   PROPOSAL_ITEM_REJECTION_REASONS,
-  PROPOSAL_ITEM_LEFT_OUT,
+  PROPOSAL_ITEM_FILED_OFF,
   pageOnlyReasonActs,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -3382,7 +3382,7 @@ export const proposalsRouter = router({
          * item pack never proposes an accepted item again.
          */
         reasonCode: z
-          .enum([...PROPOSAL_ITEM_REJECTION_REASONS, PROPOSAL_ITEM_LEFT_OUT])
+          .enum([...PROPOSAL_ITEM_REJECTION_REASONS, PROPOSAL_ITEM_FILED_OFF])
           .optional(),
         /**
          * The `revisionHistory.length` the person saw, as on `reject`. An
@@ -3455,7 +3455,7 @@ export const proposalsRouter = router({
 
       // Leaving an import's passage out again is no denial (never counted), so
       // only a passage the import left out may be written with it.
-      const leftOutAgain = input.reasonCode === PROPOSAL_ITEM_LEFT_OUT;
+      const leftOutAgain = input.reasonCode === PROPOSAL_ITEM_FILED_OFF;
       const passages = (
         proposal.data as {
           quality?: { foldedRecords?: Array<{ ref?: string }> };
@@ -3464,7 +3464,7 @@ export const proposalsRouter = router({
       if (leftOutAgain && !passages?.some((p) => p.ref === input.itemRef)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `"${PROPOSAL_ITEM_LEFT_OUT}" is for a passage an import left out.`,
+          message: `"${PROPOSAL_ITEM_FILED_OFF}" is for a passage an import left out.`,
         });
       }
 

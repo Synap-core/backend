@@ -1,7 +1,7 @@
 /**
  * A passage an import left out is filed as an item of its proposal that starts
  * out dropped (founder, 29 Dec 2026): a note holding the passage, linked to
- * the note of its file, rejected as `import-left-out`. Nothing the run says
+ * the note of its file, filed off as `not_confirmed`. Nothing the run says
  * about itself counts it.
  *
  * Driven through `ImportOrchestrator.analyze` / `analyzeLarge` to the data
@@ -221,7 +221,7 @@ describe.each(["analyze", "analyzeLarge"] as const)(
       const ref = item!.ref!;
       expect(out.data.dispositions?.[ref]).toMatchObject({
         status: "reject",
-        reasonCode: "import-left-out",
+        reasonCode: "not_confirmed",
       });
       expect(out.data.quality.foldedRecords[0]!.ref).toBe(ref);
       const link = out.data.operations.find(
@@ -251,8 +251,18 @@ describe.each(["analyze", "analyzeLarge"] as const)(
           operations: f.data.operations,
           materialized: null,
           dispositions: f.data.dispositions,
+          quality: f.data.quality,
         });
       expect(account(out)).toEqual(account(without));
+      // Filed off for another reason (an unticked vault item): still an item,
+      // skipped in review, as before.
+      expect(
+        accountImportItems({
+          operations: out.data.operations,
+          materialized: null,
+          dispositions: out.data.dispositions,
+        }).skipped
+      ).toBe(account(out).skipped + 1);
     });
 
     it("without its text, the passage is only listed", async () => {

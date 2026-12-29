@@ -21,7 +21,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
 import { Check } from "lucide-react";
-import type { PROPOSAL_ITEM_LEFT_OUT } from "@synap-core/types/proposals";
+import type { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import {
   humanizeToken,
   resolveObjectNounPlural,
@@ -156,7 +156,7 @@ export function VaultNext({ onNext }: { onNext: () => void }) {
 export function useVaultTicks(
   proposalId: string,
   /** What an untick is filed with, when it is not the person's denial. */
-  reasonCode?: typeof PROPOSAL_ITEM_LEFT_OUT
+  reasonCode?: typeof PROPOSAL_ITEM_FILED_OFF
 ) {
   const utils = trpc.useUtils();
   const reject = trpc.proposals.rejectItem.useMutation();

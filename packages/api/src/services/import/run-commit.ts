@@ -61,6 +61,8 @@ export function accountImportItems(input: {
   operations: unknown;
   materialized: unknown;
   dispositions?: Record<string, { status?: string }> | null;
+  /** `data.quality`: which items are passages the import left out. */
+  quality?: unknown;
   filesFailed?: number | null;
 }): ImportItemAccount {
   const ops = Array.isArray(input.operations) ? input.operations : [];
@@ -124,6 +126,7 @@ export interface ImportRunGraph {
   operations: unknown;
   materialized: unknown;
   dispositions?: Record<string, { status?: string }> | null;
+  quality?: unknown;
   filesFailed?: number | null;
 }
 
@@ -145,6 +148,7 @@ export function accountImportRun(
       operations: g.operations,
       materialized: applied ? g.materialized : null,
       dispositions: g.dispositions ?? null,
+      quality: g.quality,
       filesFailed: g.filesFailed ?? null,
     });
     sum.items += a.items;
@@ -204,6 +208,7 @@ export async function commitImportRun(args: {
             { status?: string }
           > | null>`${proposals.data} -> 'dispositions'`,
           filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+          quality: drizzleSql<unknown>`jsonb_build_object('foldedRecords', ${proposals.data} #> '{quality,foldedRecords}')`,
         })
         .from(proposals)
         .where(
@@ -233,6 +238,7 @@ export async function commitImportRun(args: {
           isCurrent && current?.dispositions
             ? { ...(g.dispositions ?? {}), ...current.dispositions }
             : g.dispositions,
+        quality: g.quality,
         filesFailed: typeof g.filesFailed === "number" ? g.filesFailed : null,
       };
     });
