@@ -12,8 +12,11 @@
  *  - the checks refuse a sixth system key, a team role with no base, a key
  *    role with one; a seat's pointer is a real role (FK) and falls back to
  *    NULL when the row goes;
- *  - the Drizzle schema declares every column, the fresh-DB baseline block
- *    has them, and the boot coherence list names them.
+ *  - the WHOLE table (this is its latest migration, so this test owns what
+ *    0505's test pinned before): the Drizzle schema declares exactly the live
+ *    columns; the fresh-DB baseline block, then 0505 and 0595 over it, builds
+ *    the same columns, constraints and indexes as 0307 → 0505 → 0595; the
+ *    boot coherence list names the new columns.
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -82,20 +85,23 @@ const rows = async () =>
     )
   ).rows;
 
+/** The tables 0595 touches besides grant_roles, as they stand before it. */
+const SEAT_DDL = `
+  CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+  CREATE TABLE workspace_members (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL);
+  CREATE TABLE project_members (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer');
+  CREATE TABLE pod_members (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL, pod_role text NOT NULL, removed_at timestamptz);
+`;
+
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(`
-    CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
-    CREATE TABLE workspace_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL);
-    CREATE TABLE project_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer');
-    CREATE TABLE pod_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id text NOT NULL, pod_role text NOT NULL, removed_at timestamptz);
-  `);
+  await pg.exec(SEAT_DDL);
   await pg.exec(read("0307_grant_roles.sql"));
   await pg.exec(
     `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`
@@ -214,6 +220,58 @@ describe("0595 — team roles", () => {
       );
       expect(seats.map((s) => s.team_role_id)).toEqual([null]);
     }
+  });
+
+  it("the drizzle schema declares exactly the live columns", async () => {
+    const live = await pg.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'grant_roles'`
+    );
+    expect(live.rows.map((r) => r.column_name).sort()).toEqual(
+      getTableConfig(grantRoles)
+        .columns.map((c) => c.name)
+        .sort()
+    );
+  });
+
+  it("the fresh-DB baseline block builds the same table, constraints and indexes", async () => {
+    const start = BASELINE.indexOf(`CREATE TABLE IF NOT EXISTS "grant_roles"`);
+    const end = BASELINE.indexOf(
+      `ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id"`
+    );
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const fresh = new PGlite();
+    await fresh.exec(SEAT_DDL);
+    await fresh.exec(BASELINE.slice(start, end));
+    await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
+    await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it
+    await fresh.exec(MIGRATION); // and so does 0595
+    const shape = async (db: PGlite) => ({
+      columns: (
+        await db.query<{ c: string }>(
+          `SELECT column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '') AS c
+             FROM information_schema.columns WHERE table_name = 'grant_roles' ORDER BY column_name`
+        )
+      ).rows.map((r) => r.c),
+      constraints: (
+        await db.query<{ c: string }>(
+          `SELECT conname || ':' || pg_get_constraintdef(oid) AS c FROM pg_constraint
+            WHERE conrelid = 'grant_roles'::regclass AND contype = 'c' ORDER BY conname`
+        )
+      ).rows.map((r) => r.c),
+      indexes: (
+        await db.query<{ c: string }>(
+          `SELECT indexname || ':' || indexdef AS c FROM pg_indexes
+            WHERE tablename = 'grant_roles' ORDER BY indexname`
+        )
+      ).rows.map((r) => r.c),
+    });
+    const migrated = await shape(pg);
+    expect(migrated.constraints).toHaveLength(5);
+    expect(
+      migrated.indexes.some((i) => i.startsWith("grant_roles_system_key_uniq:"))
+    ).toBe(true);
+    expect(await shape(fresh)).toEqual(migrated);
   });
 
   it("the schema, the baseline and the boot check all name the columns", () => {

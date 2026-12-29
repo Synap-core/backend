@@ -62,8 +62,9 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'grant_roles_base_check'
   ) THEN
     ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_base_check"
-      CHECK (("base" IS NULL AND NOT "for_people") OR
-             ("base" IN ('owner', 'admin', 'editor', 'viewer') AND "for_people"));
+      CHECK (("for_people" AND "base" IS NOT NULL
+              AND "base" IN ('owner', 'admin', 'editor', 'viewer'))
+             OR (NOT "for_people" AND "base" IS NULL));
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'grant_roles_came_from_check'

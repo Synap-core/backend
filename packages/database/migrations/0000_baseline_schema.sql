@@ -5919,8 +5919,9 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 DO $$ BEGIN
   ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_base_check"
-    CHECK (("base" IS NULL AND NOT "for_people") OR
-           ("base" IN ('owner', 'admin', 'editor', 'viewer') AND "for_people"));
+    CHECK (("for_people" AND "base" IS NOT NULL
+              AND "base" IN ('owner', 'admin', 'editor', 'viewer'))
+             OR (NOT "for_people" AND "base" IS NULL));
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 DO $$ BEGIN
@@ -5928,6 +5929,19 @@ DO $$ BEGIN
     CHECK ("came_from" IS NULL OR "came_from" IN ('system', 'template', 'person'));
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
+  REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+-- 0561: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
+-- role_id / preset_id.
+ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "preset_id" text;
+DO $$ BEGIN
+  ALTER TABLE "grants" ADD CONSTRAINT "grants_one_lineage_check"
+    CHECK ("role_id" IS NULL OR "preset_id" IS NULL);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+-- 0595: a seat points to the live team role it holds (NULL = the system row
+-- of its role).
 ALTER TABLE "workspace_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
 ALTER TABLE "project_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
@@ -5940,17 +5954,6 @@ CREATE INDEX IF NOT EXISTS "project_members_team_role_idx"
   ON "project_members" ("team_role_id") WHERE "team_role_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "pod_members_team_role_idx"
   ON "pod_members" ("team_role_id") WHERE "team_role_id" IS NOT NULL;
-
-ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
-  REFERENCES "grant_roles"("id") ON DELETE SET NULL;
--- 0561: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
--- role_id / preset_id.
-ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "preset_id" text;
-DO $$ BEGIN
-  ALTER TABLE "grants" ADD CONSTRAINT "grants_one_lineage_check"
-    CHECK ("role_id" IS NULL OR "preset_id" IS NULL);
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
 
 -- apps (0309) — a developer's application identity (App Connect v1). `public_id`
 -- is the app id AND the `client_id` its grant carries; `approved_requests` is

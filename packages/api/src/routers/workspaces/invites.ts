@@ -430,6 +430,9 @@ export const inviteProcedures = {
           joinedAt: true,
           // An id; the shared hooks' member type requires it.
           invitedBy: true,
+          // The team role the seat holds (0595); null = its role's default
+          // row. An id; the shared hooks' member type requires it.
+          teamRoleId: true,
         },
         with: {
           user: {

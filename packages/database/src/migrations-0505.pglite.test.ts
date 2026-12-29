@@ -11,16 +11,15 @@
  *  - idempotent (applied twice: nothing renamed again);
  *  - the checks refuse an unknown scope and an owner that does not fit it;
  *    the unique index refuses a second active pod role of the same name;
- *  - the Drizzle schema declares the columns, the fresh-DB baseline block
- *    builds the same table, and the boot coherence list names both columns.
+ *  - the boot coherence list names both columns. (The whole table's shape
+ *    against the Drizzle schema and the baseline: the latest migration's
+ *    test, `migrations-0595.pglite.test.ts`.)
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { getTableConfig } from "drizzle-orm/pg-core";
-import { grantRoles } from "./schema/grant-roles.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,7 +27,6 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
 const FILE = "0505_grant_roles_pod_wide.sql";
 const MIGRATION = read(FILE);
-const BASELINE = read("0000_baseline_schema.sql");
 
 let pg: PGlite;
 
@@ -165,55 +163,10 @@ describe("0505 grant roles are pod-wide", () => {
     ).toBeNull(); // a person role may share a pod role's name
   });
 
-  it("the drizzle schema declares exactly the live columns", async () => {
-    const live = await pg.query<{ column_name: string }>(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = 'grant_roles'`
-    );
-    expect(live.rows.map((r) => r.column_name).sort()).toEqual(
-      getTableConfig(grantRoles)
-        .columns.map((c) => c.name)
-        .sort()
-    );
-  });
-
-  it("the fresh-DB baseline block builds the same table, constraints and index", async () => {
-    const start = BASELINE.indexOf(`CREATE TABLE IF NOT EXISTS "grant_roles"`);
-    const end = BASELINE.indexOf(
-      `ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id"`
-    );
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
-    const fresh = new PGlite();
-    await fresh.exec(BASELINE.slice(start, end));
-    await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
-    await fresh.exec(MIGRATION); // and 0505 runs clean over it
-    const shape = async (db: PGlite) => ({
-      columns: (
-        await db.query<{ c: string }>(
-          `SELECT column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '') AS c
-             FROM information_schema.columns WHERE table_name = 'grant_roles' ORDER BY column_name`
-        )
-      ).rows.map((r) => r.c),
-      constraints: (
-        await db.query<{ c: string }>(
-          `SELECT conname || ':' || pg_get_constraintdef(oid) AS c FROM pg_constraint
-            WHERE conrelid = 'grant_roles'::regclass AND contype = 'c' ORDER BY conname`
-        )
-      ).rows.map((r) => r.c),
-      indexes: (
-        await db.query<{ c: string }>(
-          `SELECT indexname || ':' || indexdef AS c FROM pg_indexes
-            WHERE tablename = 'grant_roles' ORDER BY indexname`
-        )
-      ).rows.map((r) => r.c),
-    });
-    const migrated = await shape(pg);
-    expect(migrated.constraints).toHaveLength(2);
-    expect(
-      migrated.indexes.some((i) => i.startsWith("grant_roles_pod_name_uniq:"))
-    ).toBe(true);
-    expect(await shape(fresh)).toEqual(migrated);
-  });
+  // The whole table's shape (the Drizzle schema declares exactly the live
+  // columns; the fresh-DB baseline block builds the same table, constraints
+  // and indexes) is pinned by the LATEST migration of the table, which runs
+  // this one too: `migrations-0595.pglite.test.ts`.
 
   it("the boot coherence check names both columns, attributed to 0505", () => {
     const mine = REQUIRED_COLUMNS.filter((c) => c.addedBy === FILE);
