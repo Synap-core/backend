@@ -51,6 +51,7 @@ export function roleActOf(write: {
     case "entity/transition":
       return "record.status";
     case "entity/delete":
+    case "entity/delete_pack":
     case "entity/purge":
       return "record.delete";
     case "entity/restore":
@@ -91,6 +92,8 @@ export const GATED_RECORD_ACTS: Readonly<
   "entity/update_pack": ["record.change", "record.status"],
   "entity/transition": ["record.status"],
   "entity/delete": ["record.delete"],
+  // Many records removed under one request, always proposed.
+  "entity/delete_pack": ["record.delete"],
   "entity/restore": ["record.restore"],
   "entity/purge": ["record.purge", "record.delete"],
   "entity/renderer.set": ["record.look"],
@@ -288,6 +291,12 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
     writes: 1,
     acts: ["record.purge"],
     guards: ["caller"],
+  },
+  "packages/api/src/services/entities/delete-pack.ts": {
+    writes: 2,
+    acts: ["record.delete", "record.undo"],
+    guards: ["approval"],
+    note: "Files its own request after asking the gate's delete answer per record; the executor removes what was approved, and undo puts it back.",
   },
   "packages/api/src/services/entities/entity-merge.ts": {
     writes: 2,

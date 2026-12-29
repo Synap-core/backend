@@ -27,6 +27,14 @@ const WS = "33333333-3333-4333-8333-333333333333";
 const createSpy = vi.fn();
 const completeSpy = vi.fn();
 
+// A person's team role (interaction acts) is not under test here: nobody's
+// role says anything. Pinned in role-interaction.pglite.test.ts.
+vi.mock("../utils/role-interaction.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertRoleMayInteract: async () => undefined,
+  assertRoleMayPostToChannel: async () => undefined,
+  assertRoleMayAnswerSession: async () => undefined,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

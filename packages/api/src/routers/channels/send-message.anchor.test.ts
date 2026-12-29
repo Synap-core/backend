@@ -74,6 +74,14 @@ function selectChain(): any {
   return chain;
 }
 
+// A person's team role (interaction acts) is not under test here: nobody's
+// role says anything. Pinned in role-interaction.pglite.test.ts.
+vi.mock("../../utils/role-interaction.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertRoleMayInteract: async () => undefined,
+  assertRoleMayPostToChannel: async () => undefined,
+  assertRoleMayAnswerSession: async () => undefined,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
