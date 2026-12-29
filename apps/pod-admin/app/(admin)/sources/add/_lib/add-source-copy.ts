@@ -231,6 +231,13 @@ export const en = {
   "synced.ran":
     "Read for the first time at {time}. What’s new comes in from now on.",
   "synced.failed": "The first read failed.",
+  "synced.failedForNow": "The first read didn’t go through.",
+  "synced.retries": "The pod tries again at its next read.",
+  "synced.why.rateLimited": "The feed asked the pod to slow down.",
+  "synced.why.notFound": "Nothing is at that address any more.",
+  "synced.why.refused": "The feed refused the pod: it may need a sign-in.",
+  "synced.why.serverError": "The feed’s server had a problem.",
+  "synced.why.unreachable": "The feed couldn’t be reached.",
   "synced.late":
     "The first read hasn’t started. It will run at the next scheduled check.",
   "synced.paused": "This source is paused: nothing is read.",
@@ -474,6 +481,14 @@ export const fr: Catalog<typeof en> = {
   "synced.ran":
     "Lue une première fois à {time}. Ce qui est nouveau entre désormais.",
   "synced.failed": "La première lecture a échoué.",
+  "synced.failedForNow": "La première lecture n’a pas abouti.",
+  "synced.retries": "Le pod réessaie à sa prochaine lecture.",
+  "synced.why.rateLimited": "Le flux a demandé au pod de ralentir.",
+  "synced.why.notFound": "Il n’y a plus rien à cette adresse.",
+  "synced.why.refused":
+    "Le flux a refusé le pod : il demande peut-être une connexion.",
+  "synced.why.serverError": "Le serveur du flux a eu un problème.",
+  "synced.why.unreachable": "Le flux n’a pas pu être joint.",
   "synced.late":
     "La première lecture n’a pas démarré. Elle aura lieu à la prochaine vérification planifiée.",
   "synced.paused": "Cette source est en pause : rien n’est lu.",

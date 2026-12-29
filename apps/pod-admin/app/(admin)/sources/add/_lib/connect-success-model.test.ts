@@ -254,7 +254,7 @@ describe("feedMarkOf", () => {
       expect(feedMarkOf({ state })).toBe("waiting");
     }
     for (const sync of [
-      { state: "failed", detail: null },
+      { state: "failed", detail: null, retrying: false },
       { state: "paused" },
       { state: "notFollowed" },
       { state: "readFailed" },
