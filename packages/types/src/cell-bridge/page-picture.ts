@@ -1,6 +1,6 @@
 /**
  * The picture of an HTML page in a frame (`documents.picture`, frame contract
- * 64): the small JPEG the pod draws of each version, so a card shows the page
+ * 67): the small JPEG the pod draws of each version, so a card shows the page
  * without running it. The answer is for the version the viewer reads now (a
  * project guest: the released one), never an older one passed off as it.
  */

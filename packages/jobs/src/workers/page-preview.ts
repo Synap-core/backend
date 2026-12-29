@@ -42,6 +42,7 @@ import {
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import {
+  frameNetworkCodeRefusal,
   frameUsesTokens,
   wrapHtmlForFrame,
 } from "@synap-core/types/cell-bridge";
@@ -277,10 +278,14 @@ export async function handlePagePreview(
   if (content.length > HTML_PAGE_MAX_BYTES) {
     return recordFailure(documentId, drawn, "the page is too large");
   }
+  const page = content.toString("utf-8");
+  // Such a page does not run for a reader either: its picture would be a blank.
+  const refusal = frameNetworkCodeRefusal(page);
+  if (refusal) return recordFailure(documentId, drawn, refusal);
 
   let pictures: Awaited<ReturnType<typeof renderPage>>;
   try {
-    pictures = await renderPage(renderUrl, content.toString("utf-8"));
+    pictures = await renderPage(renderUrl, page);
   } catch (error) {
     return recordFailure(
       documentId,

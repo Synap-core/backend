@@ -173,6 +173,21 @@ describe("handlePagePreview", () => {
     expect(written()).toContain("pagePreviewError");
   });
 
+  // Revert: the `frameNetworkCodeRefusal` line of the worker: it draws a blank.
+  it("does not draw a page whose code is on the network, and says why", async () => {
+    mocks.download.mockResolvedValue(
+      Buffer.from(
+        '<!doctype html><script src="https://cdn.example.com/a.js"></script>'
+      )
+    );
+    await expect(handlePagePreview(job)).resolves.toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("cdn.example.com"),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(written()).toContain("pagePreviewError");
+  });
+
   it("renders nothing for markdown", async () => {
     mocks.doc = { ...mocks.doc, type: "markdown", mimeType: "text/markdown" };
     await expect(handlePagePreview(job)).resolves.toMatchObject({
