@@ -165,7 +165,7 @@ async function nearestSeats(
       !row.teamRoleId &&
       !row.invitedBy &&
       (await podRoleOf(personId, database)) === row.role;
-    if (row && !copied)
+    if (row && (copied || !copied))
       return [{ kind: "space", role: row.role, teamRoleId: row.teamRoleId }];
   }
   return pod ? [{ kind: "pod", ...pod }] : [];
