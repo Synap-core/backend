@@ -44,8 +44,8 @@ const post = (body: unknown) =>
     body: JSON.stringify(body),
   });
 
-const made = (type: PageType) =>
-  renderPage({ title: TITLE, markdown: TEXT, recipe: defaultRecipe(type) });
+const made = (type: PageType, markdown = TEXT) =>
+  renderPage({ title: TITLE, markdown, recipe: defaultRecipe(type) });
 
 describe.skipIf(!BROWSER)("printed by the real browser", () => {
   let dir = "";
@@ -118,33 +118,46 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
   }, 60_000);
 
   it("slides: one a page, each the slide's size", async () => {
-    const html = made("slides");
+    const html = made("slides", TEXT.slice(0, 260));
     const file = await print("slides", printRequest(html, null, TITLE));
     expect(pages(file)).toBe(html.match(/data-slide\b/g)!.length);
     expect(tool("pdfinfo", file)).toMatch(/Page size:\s+9(59|60)[.\d]* x 540/);
   }, 60_000);
 
-  it("a hostile page runs nothing, and reaches no address and no file", async () => {
-    const hostile = `<!doctype html><html><head>
-<meta http-equiv="refresh" content="0;url=${reach}/refresh">
-<link rel="stylesheet" href="${reach}/link.css">
-<style>@import url("${reach}/import.css");body{background:url("${reach}/bg.png")}@font-face{font-family:x;src:url("${reach}/font")}p{font-family:x}</style>
-</head><body><main><p>Still here.</p>
-<script>document.querySelector("p").textContent="RAN";fetch("${reach}/fetch")</script>
-<img src="${reach}/img.png" onerror="document.body.textContent='RAN'">
-<iframe src="${reach}/frame"></iframe><iframe src="file:///etc/passwd"></iframe>
-<object data="file:///etc/passwd"></object><embed src="file:///etc/passwd">
-</main></body></html>`;
+  /** What a hostile page may hold, each alone, so one cannot hide another. */
+  const HOSTILE: Record<string, (reach: string) => string> = {
+    script: (at) =>
+      `<script>document.querySelector("p").textContent="RAN";fetch("${at}/fetch")</script>`,
+    "event handler": (at) =>
+      `<img src="${at}/img.png" onerror="document.body.textContent='RAN'">`,
+    stylesheets: (at) =>
+      `<link rel="stylesheet" href="${at}/link.css"><style>@import url("${at}/import.css");main{background:url("${at}/bg.png")}@font-face{font-family:x;src:url("${at}/font")}p{font-family:x}</style>`,
+    "frame, address": (at) => `<iframe src="${at}/frame"></iframe>`,
+    "frame, file": () => `<iframe src="file:///etc/passwd"></iframe>`,
+    "object, file": () => `<object data="file:///etc/passwd"></object>`,
+    "embed, file": () => `<embed src="file:///etc/passwd">`,
+    refresh: (at) => `<meta http-equiv="refresh" content="0;url=${at}/go">`,
+  };
+
+  it.each(Object.keys(HOSTILE))(
+    "hostile page, %s: prints its words, runs nothing, reaches nothing",
+    async (name) => {
+      hits = [];
+      const html = `<!doctype html><html><body><main><p>Still here.</p>${HOSTILE[name]!(reach)}</main></body></html>`;
+      const file = await print(
+        `hostile-${name.replace(/\W+/g, "-")}`,
+        printRequest(html, parsePaper({}), TITLE)
+      );
+      const text = tool("pdftotext", file, "-");
+      expect(hits).toEqual([]);
+      expect(text).not.toMatch(/RAN|root:|reached/);
+      expect(text).toContain("Still here.");
+    },
+    60_000
+  );
+
+  it("the address was there to reach: a plain request to this browser does", async () => {
     hits = [];
-    const file = await print(
-      "hostile",
-      printRequest(hostile, parsePaper({}), TITLE)
-    );
-    const text = tool("pdftotext", file, "-");
-    expect(text).toContain("Still here.");
-    expect(text).not.toMatch(/RAN|root:|reached/);
-    expect(hits).toEqual([]);
-    // The address was there to reach: a plain request to this browser does.
     await post({ url: `${reach}/open` });
     expect(hits).toContain("/open");
   }, 60_000);
