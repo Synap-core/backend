@@ -17,7 +17,8 @@ export const en = {
     "The people who can sign in, what they can do, and the invitations still open.",
   add: "Add people",
   "add.mail.sent": "Email sent. The link is a backup.",
-  "add.mail.no_mailer": "Email can’t be sent from here. Share this link directly.",
+  "add.mail.no_mailer":
+    "Email can’t be sent from here. Share this link directly.",
   "add.mail.no_answer":
     "The email may still arrive, but nothing confirmed it. Share this link to be sure.",
   "add.mail.not_sent": "The email didn’t go. Share this link directly.",

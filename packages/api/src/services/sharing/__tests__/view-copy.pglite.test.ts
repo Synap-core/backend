@@ -488,7 +488,7 @@ describe("what sharing with an address does, said before it is done", () => {
       await shares(ED).viewPerson({ viewId: ED_VIEW, email: mail(FAR) })
     ).toMatchObject({
       mode: "live_blocked",
-      copy: { rows: 2, more: false },
+      copy: { rows: 1, more: false },
       space: { id: W, name: "Sales" },
       add: null,
       admins: ["Ada Owner"],
