@@ -539,6 +539,27 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
     ]);
   });
 
+  it("a page's words, as deep as they stand, are let through; a trap is not", () => {
+    const runs = [{ text: "Hi", bold: true }];
+    const blocks = [
+      { kind: "text", lines: [{ kind: "p", runs }] },
+      { kind: "table", rows: [[runs]] },
+    ];
+    const page = {
+      sections: [{ rows: [{ columns: [{ blocks }] }] }],
+    };
+    const base = { documentId: ID, baseRevision: 3 };
+    expect(pickBridgeWritePayload("save_page", { ...base, page })).toEqual({
+      ok: true,
+      payload: { ...base, page },
+    });
+    let deep: Record<string, unknown> = {};
+    for (let i = 0; i < 40; i += 1) deep = { deep };
+    expect(
+      pickBridgeWritePayload("save_page", { ...base, page: deep })
+    ).toMatchObject({ ok: false, error: expect.stringContaining("nested") });
+  });
+
   it("a page is saved under the same rules (save_page, frame contract 67)", () => {
     const page = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
     const base = { documentId: ID, baseRevision: 3 };
