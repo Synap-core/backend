@@ -246,6 +246,7 @@ export const vocabularySentencesEn = {
   // `resolveGrantPermissionSentence`: a permission the person reads as its
   // act, not as a verb and a subject.
   "vocabulary.grant.packageInstall": "Add packs and templates to your pod",
+  "vocabulary.grant.libraryCreate": "Add to your Library",
   // `resolveNeedsYouItemCount` for a kind no table names: its words are a
   // humanized token, counted with English plural rules.
   "vocabulary.needsYou.count.uncurated":
