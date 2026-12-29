@@ -2,7 +2,7 @@
  * A project seat writes or manages by the BASE of the team role it holds
  * (`teamRoleOf`), not by a list of seat roles in code (team roles, step 8).
  *
- * Real Postgres (PGlite) with the Drizzle tables. A custom role is a
+ * Real Postgres (PGlite) with every Drizzle table (`pgliteAllTablesDdl`). A custom role is a
  * `grant_roles` row (`for_people`, with a base), given on a seat the way the
  * one write door does: the seat's `role` is the base in the words of a
  * project seat, `team_role_id` points to the row.
@@ -34,8 +34,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client, { schema }) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { holdsProjectRole, isProjectBoardEditor } from "./project-board.js";
 
 const PROJECT = randomUUID();
@@ -56,17 +55,6 @@ const VIEWER_AGENT = "agent-of-custom-viewer";
 const SPACE_ONLY = "space-editor-not-in-project";
 const POD_ONLY = "pod-admin-not-in-project";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const board = {
@@ -78,14 +66,7 @@ const board = {
 };
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of new Map(
-    tables.map((t) => [getTableConfig(t).name, t])
-  ).values())
-    await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   await q(`insert into projects (id, user_id) values ($1, $2)`, [
     PROJECT,
