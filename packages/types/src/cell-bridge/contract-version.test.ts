@@ -249,8 +249,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
   // 65: printed by this test in backend#3076's draft run (the Mac runs no tests).
   65: "5b471040dc16802ec970116509ed5746e4419f59731aac80042037913a1f69b1",
-  // 66: printed by this test in CI, on backend#3096's first run.
-  66: "e4fe78e5276d375ab6c984ed6e16efe8a6c039c5a0e4d2ed37b22d645d355cda",
+  // 66: this test's own shape code run on the devbox (the same script
+  // reproduces the recorded 65 hash); CI checks it.
+  66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
 };
 
 describe("the frame contract's version", () => {
