@@ -106,6 +106,7 @@ import {
   countUngradedChecks,
   resetGoalFirstCountForTests,
 } from "../goal-first-count.js";
+import { recheckGoal } from "../goal-recheck.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -419,6 +420,41 @@ describe("the door: entities.aggregate", () => {
     expect(await read({})).toEqual({ value: 100, counted: 2, skipped: 0 });
   });
 
+  it("a date that does not exist (31 February) is undated, never a failed read", async () => {
+    const { projectId } = await work(() => []);
+    await invoice(projectId, B, "paid", { amount: 70, issuedOn: ago(3) });
+    await invoice(projectId, B, "paid", { amount: 30, issuedOn: "2026-02-31" });
+    await invoice(projectId, B, "paid", {
+      amount: 5,
+      issuedOn: "2026-12-01T25:00",
+    });
+    expect(
+      await door().aggregate({
+        profileSlug: "invoice",
+        field: "amount",
+        fn: "sum",
+        projectId,
+        windowDays: 7,
+        dateField: "issuedOn",
+      })
+    ).toEqual({ value: 70, counted: 1, skipped: 2 });
+    // CONTROL: a real one on the last day of February is dated.
+    const leap = await work(() => []);
+    await invoice(leap.projectId, B, "paid", {
+      amount: 9,
+      issuedOn: "2028-02-29",
+    });
+    expect(
+      await door().aggregate({
+        profileSlug: "invoice",
+        field: "amount",
+        fn: "latest",
+        projectId: leap.projectId,
+        dateField: "issuedOn",
+      })
+    ).toEqual({ value: 9, counted: 1, skipped: 0 });
+  });
+
   it("a field that is no number, an unknown one, a secret, and a dateField that is no date: BAD_REQUEST", async () => {
     const { projectId } = await work(() => []);
     await invoice(projectId, B, "paid", { amount: 1 });
@@ -500,7 +536,7 @@ describe("a goal's check that reads a number", () => {
         result: { value: 11_000, scope: "project", fn: "sum" },
       },
     });
-    expect(g.rationale).toContain("summed amount: 11000");
+    expect(g.rationale).toContain("The total of amount is 11000");
   });
 
   it("NEGATIVE CONTROL: one record the owner may not read refuses a passing 'at least': unmeasured, never met", async () => {
@@ -563,6 +599,37 @@ describe("a goal's check that reads a number", () => {
     await expect(
       runMeasureCheck(check, { userId: OWNER, workspaceId: null })
     ).resolves.toMatchObject({ passed: true, detail: { value: 500 } });
+  });
+
+  it("an average met on the goal's own records stays met when counted again: records from before the goal never pull it down", async () => {
+    const w = await work(
+      (t) => [billed(t, 4, { fn: "avg", params: { dateField: "issuedOn" } })],
+      "closed"
+    );
+    await q(`update project_tracks set created_at = $2 where id = $1`, [
+      w.trackId,
+      ago(50),
+    ]);
+    // Before the goal: low. Since: met.
+    await invoice(w.projectId, B, "paid", { amount: 1, issuedOn: ago(60) });
+    await invoice(w.projectId, B, "paid", { amount: 5, issuedOn: ago(10) });
+    // CONTROL: over all time the average is 3, under the bar.
+    expect(
+      (
+        await door().aggregate({
+          profileSlug: "invoice",
+          field: "amount",
+          fn: "avg",
+          statuses: ["paid"],
+          trackId: w.trackId,
+        })
+      ).value
+    ).toBe(3);
+    await countUngradedChecks(100, w.trackId);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    // The hour counts it again, on the goal's own records: nothing changed.
+    await recheckGoal(w.trackId);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
   });
 
   it("the pod's first count sums only what is dated since the goal began", async () => {

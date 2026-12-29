@@ -176,6 +176,7 @@ import { readTemplateState, writeTemplateState } from "./template-state.js";
 import {
   KIND_PACKAGE_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
+  decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
@@ -209,8 +210,10 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
+import { resolvePropertyLabel } from "./property-presentation.js";
 import {
   mergeTemplateStates,
+  requirementsGained,
   statePartValue,
   statePartsOf,
   type StatePart,
@@ -505,6 +508,29 @@ export interface ReconcileReport {
       profile: string;
       slug: string;
       added: Array<{ key: string; label: string }>;
+      /**
+       * States the field already had that gain a requirement
+       * (`requirementsGained`): each `option` as it is after, with only what
+       * it gains. Absent when none does.
+       */
+      requiresAdded?: Array<{
+        key: string;
+        option: StoredEnumOption;
+        blockerKeys: string[];
+      }>;
+    }>;
+    /**
+     * Fields whose name the template changed (`decideTemplateName`):
+     * `follows` = this pass writes the template's name (it still held one the
+     * template gave before), `kept` = the person's own name stays. Absent when
+     * none.
+     */
+    labelsChanged?: Array<{
+      profile: string;
+      slug: string;
+      from: string;
+      to: string;
+      outcome: "follows" | "kept";
     }>;
     /**
      * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
@@ -2410,6 +2436,51 @@ export async function reconcileWorkspaceFromDefinition(
             templateType: String(prop.valueType),
           });
         } else {
+          // Its name follows the template by the one naming rule
+          // (`decideTemplateName`): renamed only while it still holds a name
+          // the template says it gave before (`formerNames`); a person's own
+          // name (`displayName`, or a label no former name explains) stays.
+          if (!takesAll && (isOurs || live.workspaceId === workspaceId)) {
+            const hints = (live.uiHints ?? {}) as Record<string, unknown>;
+            const shown = resolvePropertyLabel(live);
+            const declared = prop.label?.trim();
+            const decision = declared
+              ? decideTemplateName({
+                  live: shown,
+                  declared,
+                  formerNames: readFormerNames(prop.formerNames),
+                })
+              : "same";
+            const theirs =
+              typeof hints.displayName === "string" &&
+              !!hints.displayName.trim();
+            const change = {
+              profile: profile.slug,
+              slug: prop.slug,
+              from: shown,
+              to: declared ?? shown,
+            };
+            if (decision === "yours" || (decision === "rename" && theirs))
+              (report.properties.labelsChanged ??= []).push({
+                ...change,
+                outcome: "kept",
+              });
+            else if (decision === "rename") {
+              const line = `Field "${shown}" (${profile.displayName}) becomes "${declared}"`;
+              if (sharedKind && live.workspaceId !== workspaceId)
+                forAdmin.push({ what: "value", profile: sharedKind, line });
+              else if (mayChange(line, true)) {
+                if (!dryRun)
+                  await propDefRepo.update(live.id, {
+                    uiHints: { ...(live.uiHints ?? {}), label: declared },
+                  });
+                (report.properties.labelsChanged ??= []).push({
+                  ...change,
+                  outcome: "follows",
+                });
+              }
+            }
+          }
           // Same slug + same type → the property EXISTS. Its options take what
           // the template changed and keep what the person did
           // (`mergeTemplateStates`). An install takes a plain UNION: template
@@ -2579,10 +2650,17 @@ export async function reconcileWorkspaceFromDefinition(
                 });
               }
               if (weighed) holdStates(prop, weighed.states);
+              // What a state the records already stand in now requires: the
+              // preview counts who it makes wait (`requirementsAdded`).
+              const gained = requirementsGained(
+                liveOptions ?? [],
+                mergedOptions ?? []
+              );
               report.properties.enumsUpdated.push({
                 profile: profile.slug,
                 slug: prop.slug,
                 added,
+                ...(gained.length > 0 ? { requiresAdded: gained } : {}),
               });
             } else {
               report.properties.skipped.push({

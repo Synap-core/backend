@@ -25,7 +25,9 @@ import { checkCriterionMeaning } from "@synap-core/types/units";
 import { DECLARED_SLOT_KEY_RE } from "../services/focus-sessions/slot-keys.js";
 import {
   MEASURE_CHECK_VERB,
-  measureSpecSchema,
+  NAMES_A_PARAM,
+  measureParamPaths,
+  templateMeasureSpecSchema,
 } from "../services/capabilities/measure-check.js";
 import {
   SESSION_FACTS_VERB,
@@ -35,7 +37,8 @@ import {
 /** The longest a criterion's `check.params` may be, as JSON. */
 const CHECK_PARAMS_MAX_CHARS = 2000;
 
-export const sessionCriterionSchema = z
+/** ONE criterion, a goal template's measure naming its params included. */
+const anyCriterionSchema = z
   .strictObject({
     key: z
       .string()
@@ -139,7 +142,7 @@ export const sessionCriterionSchema = z
     // A measure is checked here, at the write: a misspelled op or param would
     // be a criterion that measures something else, or nothing.
     if (c.check.capability === MEASURE_CHECK_VERB) {
-      const measure = measureSpecSchema.safeParse(c.check.params ?? {});
+      const measure = templateMeasureSpecSchema.safeParse(c.check.params ?? {});
       if (!measure.success) {
         for (const issue of measure.error.issues) {
           ctx.addIssue({
@@ -184,10 +187,30 @@ export const sessionCriterionSchema = z
       : c
   );
 
+/**
+ * ONE criterion of a session, a stage or a goal: values only. A param is a
+ * goal TEMPLATE's (`playbookCriteriaSchema`), filled at the goal's start;
+ * here nothing would ever fill it, and the check would never be measured.
+ */
+export const sessionCriterionSchema = anyCriterionSchema.superRefine(
+  (c, ctx) => {
+    if (c.check.capability !== MEASURE_CHECK_VERB) return;
+    for (const path of measureParamPaths(c.check.params))
+      ctx.addIssue({
+        code: "custom",
+        message: `measure.check: ${NAMES_A_PARAM}`,
+        path: ["check", "params", ...path],
+      });
+  }
+);
+
 /** A criteria list of at most `max`, keys unique. */
-const criteriaListSchema = (max: number) =>
+const criteriaListSchema = <T extends z.ZodType<{ key: string }>>(
+  max: number,
+  item: T
+) =>
   z
-    .array(sessionCriterionSchema)
+    .array(item)
     .max(max)
     .superRefine((list, ctx) => {
       const seen = new Set<string>();
@@ -207,7 +230,21 @@ const criteriaListSchema = (max: number) =>
  * ONE declared list: a playbook's, a stage's, or a session's own at its start
  * — at most `MAX_SESSION_CRITERIA`.
  */
-export const sessionCriteriaSchema = criteriaListSchema(MAX_SESSION_CRITERIA);
+export const sessionCriteriaSchema = criteriaListSchema(
+  MAX_SESSION_CRITERIA,
+  sessionCriterionSchema
+);
+
+/**
+ * A PLAYBOOK's own criteria: a goal template's checks may name its params
+ * (`windowDays: { param }`, a filter's `value: { param }`), which the goal's
+ * start fills (`goalContentFromTemplate`). A playbook that is no goal
+ * template is refused them (`criteriaParamProblems`).
+ */
+export const playbookCriteriaSchema = criteriaListSchema(
+  MAX_SESSION_CRITERIA,
+  anyCriterionSchema
+);
 
 /**
  * `goalCriterionKeys` on every start and update door: which of the goal's
@@ -223,7 +260,8 @@ export const goalCriterionKeysSchema = z
  * built-in criteria never use up the session's own room.
  */
 export const storedSessionCriteriaSchema = criteriaListSchema(
-  MAX_STORED_SESSION_CRITERIA
+  MAX_STORED_SESSION_CRITERIA,
+  sessionCriterionSchema
 );
 
 /**

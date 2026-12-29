@@ -24,6 +24,7 @@ import { SectionCard } from "../components/section-card";
 import { useConsoleRole } from "../components/side-nav-role";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
 import { SourcesList } from "./_lib/sources-list";
+import { TeamToolsSection } from "./_lib/team-tools-section";
 
 export default function SourcesPage() {
   // "Where the pod may call" reads admin doors (`govConfig.*`): a member's
@@ -34,7 +35,14 @@ export default function SourcesPage() {
   return (
     <Suspense fallback={<PageFallback />}>
       <SourcesList
-        footer={isAdmin ? <WhereThePodMayCallSection /> : undefined}
+        footer={
+          isAdmin ? (
+            <div className="flex flex-col gap-8">
+              <TeamToolsSection />
+              <WhereThePodMayCallSection />
+            </div>
+          ) : undefined
+        }
       />
     </Suspense>
   );

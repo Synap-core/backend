@@ -418,13 +418,9 @@ export async function sweepGoalLoops(
   let proposed = 0;
   let failed = 0;
   const pageSize = opts.pageSize ?? GOAL_LOOP_SWEEP_PAGE;
-  // THE COUNTS COME FIRST: a goal whose check was met since the last tick is
-  // graded before its loop decides, or the loop would propose a run for work
-  // the count is about to find done.
-  // What was counted right may be wrong an hour later: open goals' counted
-  // checks are measured again, and only a change is written. Its failure never
-  // costs the loops below their report. The recount after it tells the owners
-  // of both, in one notice.
+  // THE COUNTS COME FIRST, or a loop proposes work a count is about to find
+  // done. Open goals' counted checks are measured again, only a change written;
+  // a failure never stops the loops. The recount below tells owners of both.
   try {
     const { recheckGoalCounts } = await import("./goal-recheck.js");
     failed += (await recheckGoalCounts(undefined, false)).failed;

@@ -543,7 +543,14 @@ export interface ImportUnitLabel {
   claim?: string;
   properties?: Record<string, unknown>;
   names?: Array<{ name: string; kind: string }>;
-  /** What the IS changed in the label (e.g. "claim_dropped"). */
+  /**
+   * The `n` of an earlier kept unit of the note, under the same headings,
+   * whose idea this unit only continues: it joins that unit's record instead
+   * of being one of its own (one record per idea). The pod checks it again.
+   * An older IS sends none.
+   */
+  joins?: number | null;
+  /** What the IS changed in the label (e.g. "claim_dropped", "join_dropped"). */
   flags?: string[];
 }
 

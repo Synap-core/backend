@@ -865,7 +865,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // capability criterion (INTENTIONALLY_UNROUTABLE in the
       // intent-reachability tripwire).
       description:
-        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person) | entities.aggregate (one number of a kind's number field: params.field and params.fn sum, avg, min, max or latest; a record with no number makes it unmeasured). params: the op's own (profileSlug, column, windowDays, bucket, count, field, fn, statuses, dateField, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
+        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person) | entities.aggregate (one number of a kind's number field: params.field and params.fn sum, avg, min, max or latest; a record with no number makes it unmeasured). params: the op's own (profileSlug, column, windowDays, bucket, count, field, fn, statuses, dateField, trackId...). filters (entities.list, lifecycle.board, entities.aggregate): only the records that match, the entity list's filters ([{ field: 'properties.client', operator: 'equals', value }]); a secret field is refused. Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
       parameters: {
         type: "object",
         required: ["op", "threshold"],
@@ -884,6 +884,13 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
             type: "object",
             description:
               "The op's own params (never the space), e.g. { profileSlug: 'deal', column: 'won' }.",
+          },
+          filters: {
+            type: "array",
+            maxItems: 10,
+            items: { type: "object" },
+            description:
+              "entities.list, lifecycle.board and entities.aggregate: count only the records that match, the entity list's filters, e.g. [{ field: 'properties.practice', operator: 'equals', value: 'Run' }]. ANDed under the reader's floor; a secret field is refused; a board takes no status filter (use params.column).",
           },
           threshold: { type: "number" },
           comparator: {

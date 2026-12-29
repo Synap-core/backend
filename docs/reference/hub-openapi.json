@@ -7248,15 +7248,20 @@
           "providers": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "provider": { "type": "string" },
-                "displayName": { "type": "string" },
-                "connected": { "type": "boolean" },
-                "connectionId": { "type": "string" }
-              },
-              "required": ["id", "provider", "connected"]
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "provider": { "type": "string" },
+                    "displayName": { "type": "string" },
+                    "connected": { "type": "boolean" },
+                    "connectionId": { "type": "string" }
+                  },
+                  "required": ["id", "provider", "connected"]
+                },
+                { "$ref": "#/components/schemas/ConnectorAppTool" }
+              ]
             }
           },
           "nangoStatus": { "type": "string", "enum": ["ok", "error"] },
@@ -7283,6 +7288,19 @@
           }
         },
         "required": ["providers", "nangoStatus"]
+      },
+      "ConnectorAppTool": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "state": {
+            "type": "string",
+            "enum": ["connected", "not_connected", "expired"]
+          },
+          "connectUrl": { "type": ["string", "null"] }
+        },
+        "required": ["id", "name", "state", "connectUrl"]
       },
       "BrokerTrustDiagnostics": {
         "type": "object",
@@ -48069,6 +48087,15 @@
       "get": {
         "tags": ["Connectors"],
         "summary": "List available connector providers and connection status",
+        "description": "For an app's person token (`tool.read`) the answer is the tools the team offers, as `{ id, name, state, connectUrl }`: nothing of anyone else's, no connection id. `?return=` (an https address of the app, whose origin is one of its registered redirect URIs) is where pod admin sends the person back after they connect.",
+        "parameters": [
+          {
+            "schema": { "type": "string", "maxLength": 2000 },
+            "required": false,
+            "name": "return",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Provider list",
@@ -48077,6 +48104,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/ConnectorProviderList"
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "`return` is not an address this app registered",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },

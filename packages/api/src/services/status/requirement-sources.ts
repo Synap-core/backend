@@ -80,10 +80,21 @@ function propertyMet(value: unknown, allowed?: readonly string[]): boolean {
   );
 }
 
+/**
+ * What a thing's step requires instead of what its lifecycle says: the update
+ * preview asks what a template update WOULD make wait (`requirement-waits.ts`),
+ * judged by this same derivation. Undefined = the step requires nothing.
+ */
+export type RequiresOf = (thing: {
+  profileId: string;
+  status: string;
+}) => readonly LifecycleOptionRequirement[] | undefined;
+
 /** Each asked thing's unmet requirements, keyed by {@link requirementAskKey}. THROWS. */
 export async function readRequirementSources(
   userId: string,
-  asks: readonly RequirementAsk[]
+  asks: readonly RequirementAsk[],
+  opts: { requiresOf?: RequiresOf } = {}
 ): Promise<Map<string, WaitingOnSource[]>> {
   const out = new Map<string, WaitingOnSource[]>();
   const unique = [
@@ -167,13 +178,17 @@ export async function readRequirementSources(
     const profileId = facet ? facet.profileId : thing.profileId;
     const status = facet ? facet.status : thing.status;
     if (!profileId || !status) continue;
-    const lifecycle = await lifecycleOf(
-      profileId,
-      facet ? (facet.workspaceId ?? thing.workspaceId) : thing.workspaceId
-    );
-    const requires = lifecycle
-      ? findLifecycleOption(lifecycle, status)?.requires
-      : undefined;
+    const lifecycle = opts.requiresOf
+      ? null
+      : await lifecycleOf(
+          profileId,
+          facet ? (facet.workspaceId ?? thing.workspaceId) : thing.workspaceId
+        );
+    const requires = opts.requiresOf
+      ? opts.requiresOf({ profileId, status })
+      : lifecycle
+        ? findLifecycleOption(lifecycle, status)?.requires
+        : undefined;
     if (!requires?.length) continue;
     const own = (thing.properties ?? {}) as Record<string, unknown>;
     const worn = (facet?.properties ?? {}) as Record<string, unknown>;
