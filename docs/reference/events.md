@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 207 event types its doors emit or log. 113 reach reactions and webhooks, 105 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 208 event types its doors emit or log. 114 reach reactions and webhooks, 106 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -107,6 +107,7 @@ The pod's fact catalog: the 207 event types its doors emit or log. 113 reach rea
 | `document.update.completed`  | Document updated          | Fires after a document is updated.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
 | `document.release.completed` | Document version released | A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed. | `document`: the document | fan-out | yes      | `id`, `label`, `newRelease`, `releaseNumber`, `releasedBy`, `title`, `versionId` |
 | `document.delete.completed`  | Document deleted          | Fires after a document is deleted.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
+| `document.restore.completed` | Document restored         | Fires when a deleted document comes back.                                                                                                                     | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
 
 ### Capture
 
