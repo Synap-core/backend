@@ -28,12 +28,7 @@
  * reads it from the package (`workspace-declared-home.ts`).
  */
 
-import {
-  getDb,
-  WorkspaceRepository,
-  eventRepository,
-  type WorkspacePrimarySurface,
-} from "@synap/database";
+import { getDb, WorkspaceRepository, eventRepository } from "@synap/database";
 
 import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
 import type { SurfaceRow } from "@synap-core/types/surfaces";
@@ -143,7 +138,7 @@ export async function applyWorkspaceStartPage(input: {
  */
 export async function applyDeclaredStartPage(input: {
   workspaceId: string;
-  startPage: WorkspacePrimarySurface | null | undefined;
+  startPage: WorkspaceStartPage | null | undefined;
   userId: string;
 }): Promise<void> {
   if (!input.startPage) return;

@@ -10,9 +10,13 @@
  * popover: closing it loses no setting, no running PDF and no public link
  * (shown once). The page's own Share state comes from whoever draws the
  * header, with its one live region.
+ *
+ * The panel has a wider host, the full page (`page-studio.tsx`): the same
+ * state, at the document's own address with `?make=` (`page-address.ts`).
  */
 
-import { useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Button,
   Popover,
@@ -29,12 +33,20 @@ import {
   type ShareState,
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
-import { PagePanel } from "./page-panel";
 import {
-  PANEL_START,
+  MAKE_PARAM,
+  makeHref,
+  recipeAddress,
+  recipeFromAddress,
+} from "./page-address";
+import { PagePanel } from "./page-panel";
+import { PageStudio } from "./page-studio";
+import {
   currentRecipe,
   pageOnScreen,
   panelMove,
+  panelStart,
+  type PanelState,
 } from "./personalize-model";
 import type { MadePagesRead } from "./share-step";
 import { useMakePage } from "./use-make-page";
@@ -49,6 +61,66 @@ export interface PageDoorProps {
   spaceName: string | null;
 }
 
+/**
+ * On the history entry the full page opened as its own, so the one before it
+ * is the document. It is on the entry, not in this component: a reload and
+ * Forward keep it (Next keeps an entry's own state).
+ */
+const OWN_ENTRY = "synapFullPage";
+const ownEntry = (): boolean =>
+  Boolean(
+    (window.history.state as Record<string, unknown> | null)?.[OWN_ENTRY]
+  );
+
+/** The full page, open while the address says so. */
+function useFullPage(state: PanelState) {
+  const asked = useSearchParams()?.get(MAKE_PARAM) ?? null;
+  const isOpen = recipeFromAddress(asked) !== null;
+  const recipe = currentRecipe(state);
+  const shown = recipeAddress(recipe);
+  // The address follows the settings, in place: Back leaves the full page, it
+  // does not step through them. The state is never the entry's own, only our
+  // mark: with Next's `__NA` in it, Next would not see the change
+  // (`beside-host.tsx`).
+  const latest = useRef(recipe);
+  latest.current = recipe;
+  useEffect(() => {
+    if (isOpen && asked !== shown)
+      window.history.replaceState(
+        ownEntry() ? { [OWN_ENTRY]: true } : null,
+        "",
+        makeHref(window.location.href, latest.current)
+      );
+  }, [isOpen, asked, shown]);
+  const open = useCallback(() => {
+    window.history.pushState(
+      { [OWN_ENTRY]: true },
+      "",
+      makeHref(window.location.href, latest.current)
+    );
+  }, []);
+  // Going back takes a moment, and the page is still there: a second Esc then
+  // would go back once more, out of the document.
+  const leaving = useRef(false);
+  useEffect(() => {
+    leaving.current = false;
+  }, [isOpen]);
+  const close = useCallback(() => {
+    if (leaving.current) return;
+    if (ownEntry()) {
+      leaving.current = true;
+      window.history.back();
+    } else {
+      window.history.replaceState(
+        null,
+        "",
+        makeHref(window.location.href, null)
+      );
+    }
+  }, []);
+  return { isOpen, open, close };
+}
+
 export function PageDoor({
   share,
   ...document
@@ -56,8 +128,22 @@ export function PageDoor({
   const t = useT(PERSONALIZE_CATALOGS);
   const lang = usePageLanguage();
   const { documentId } = document;
-  const [open, setOpen] = useState(false);
-  const [state, move] = useReducer(panelMove, PANEL_START);
+  const params = useSearchParams();
+  const [state, move] = useReducer(
+    panelMove,
+    recipeFromAddress(params?.get(MAKE_PARAM)),
+    panelStart
+  );
+  const full = useFullPage(state);
+  // Under the full page the panel waits, open and on its settings: every way
+  // back leads to them. Forward opens the full page too, over whatever the
+  // panel was left at, so this follows the page and not the button.
+  const [open, setOpen] = useState(full.isOpen);
+  useEffect(() => {
+    if (!full.isOpen) return;
+    setOpen(true);
+    move({ do: "personalize" });
+  }, [full.isOpen]);
   const make = useMakePage();
   // Asked again each time the panel opens: somebody may have published since.
   const pages = trpc.documents.madePages.useQuery(
@@ -91,40 +177,56 @@ export function PageDoor({
           (s) => s.download?.state.running
         );
         return (
-          <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
-            <PopoverTrigger>
-              <Button
-                size="sm"
-                color="primary"
-                radius="md"
-                className="shrink-0"
-                startContent={
-                  running ? (
-                    <Spinner size="sm" color="current" aria-hidden />
-                  ) : undefined
-                }
-              >
-                {running ? exportT()("share.running") : t("type.page")}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              aria-label={t("panel.title")}
-              className="w-[420px] max-w-[92vw] items-stretch p-0"
+          <>
+            <Popover
+              placement="bottom-end"
+              isOpen={open && !full.isOpen}
+              onOpenChange={setOpen}
             >
-              <PagePanel
-                {...document}
-                state={state}
-                onMove={move}
-                onMake={onMake}
-                onClose={() => setOpen(false)}
-                refused={make.error?.data?.code === "FORBIDDEN"}
-                documentShare={share}
-                page={page}
-                pageShare={pageShare}
-                made={made}
-              />
-            </PopoverContent>
-          </Popover>
+              <PopoverTrigger>
+                <Button
+                  size="sm"
+                  color="primary"
+                  radius="md"
+                  className="shrink-0"
+                  startContent={
+                    running ? (
+                      <Spinner size="sm" color="current" aria-hidden />
+                    ) : undefined
+                  }
+                >
+                  {running ? exportT()("share.running") : t("type.page")}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                aria-label={t("panel.title")}
+                className="w-[420px] max-w-[92vw] items-stretch p-0"
+              >
+                <PagePanel
+                  {...document}
+                  state={state}
+                  onMove={move}
+                  onMake={onMake}
+                  onClose={() => setOpen(false)}
+                  onFull={full.open}
+                  refused={make.error?.data?.code === "FORBIDDEN"}
+                  documentShare={share}
+                  page={page}
+                  pageShare={pageShare}
+                  made={made}
+                />
+              </PopoverContent>
+            </Popover>
+            <PageStudio
+              isOpen={full.isOpen}
+              onClose={full.close}
+              state={state}
+              onMove={move}
+              documentId={documentId}
+              title={document.title}
+              workspaceId={document.workspaceId}
+            />
+          </>
         );
       }}
     </WithShare>

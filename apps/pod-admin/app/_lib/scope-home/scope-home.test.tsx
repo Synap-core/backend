@@ -1458,6 +1458,64 @@ const doc = (id: string, title: string, type: string, workspaceId = SPACE) => ({
   workspaceId,
 });
 
+// Founder, 29 Dec 2026: typed views stay drawn only by the renderer bundles;
+// a Home that is a page (or a markdown document) pod admin draws itself, on
+// every pod, a self-hosted one with no bundle included.
+describe("with no renderer bundle (a self-hosted pod)", () => {
+  const NO_BUNDLE = { ...NO_PACKS, bundle: null, defaults: {}, installed: [] };
+
+  it("a page Home still draws, in pod admin's own isolated frame", () => {
+    h.status = ok(NO_BUNDLE);
+    h.effective = attachedHome({
+      surface: { type: "document", id: DOC_HTML },
+      body: "html",
+      title: "Money",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain("data-home-document");
+    expect(h.sections).toHaveLength(1);
+    expect(h.sections[0]).toMatchObject({ frameTitle: "Money" });
+    expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
+  });
+
+  it("negative control: a view Home is not drawn without a bundle, only its door", () => {
+    h.status = ok(NO_BUNDLE);
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain(`/open/view/${HOME_VIEW}`);
+    expect(out).not.toContain("data-home-document");
+    expect(h.sections).toHaveLength(0);
+  });
+
+  it("a page the template declared is pre-selected in the picker of a space with no Home", () => {
+    expect(
+      preselectedCandidate({
+        of: "workspace",
+        unbound: true,
+        declared: { kind: "document", documentId: DOC_HTML },
+        viewIds: [HOME_VIEW],
+        pageIds: [DOC_HTML],
+        mapCellKey: null,
+      })
+    ).toBe(pageKey(DOC_HTML));
+    // Not listed (another space's, or the person deleted it): nothing.
+    expect(
+      preselectedCandidate({
+        of: "workspace",
+        unbound: true,
+        declared: { kind: "document", documentId: DOC_HTML },
+        viewIds: [HOME_VIEW],
+        pageIds: [],
+        mapCellKey: null,
+      })
+    ).toBeNull();
+  });
+});
+
 describe("a page or a document is a Home too", () => {
   it("an attached document draws BARE and filling: no section title, its own title only names the frame", () => {
     h.effective = attachedHome({

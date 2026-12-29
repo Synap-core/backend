@@ -38348,6 +38348,9 @@ export type DeclaredHome = {
 } | {
 	cellKey: string;
 	kind: "cell";
+} | {
+	documentId: string;
+	kind: "document";
 } | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -77476,6 +77479,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		approveInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				comment?: string | undefined;
+				expectedRevision: number;
+				proposalId: string;
+			};
+			meta: object;
+			output: ProposalExecutorResult;
+		}>;
 		approveSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				comment?: string | undefined;
@@ -77716,6 +77728,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				createdBy: string | null;
 				data: unknown;
+				decidableHere?: true | undefined;
 				dedupHash: string | null;
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;
@@ -85788,9 +85801,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					views?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoLayout?: Record<string, unknown>[] | undefined;
 					bentoViewBlocks?: Record<string, unknown>[] | undefined;
@@ -86061,9 +86076,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoViewName?: string | undefined;
 					bentoLayout?: {
@@ -87385,9 +87402,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					capabilities?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					entityLinks?: {
 						label?: string | undefined;

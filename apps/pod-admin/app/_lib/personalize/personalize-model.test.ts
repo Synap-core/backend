@@ -52,6 +52,37 @@ describe("the recipe on screen", () => {
   });
 });
 
+describe("undo and redo", () => {
+  it("walk the settings back and forward, each type's own", () => {
+    const s = run([
+      { do: "template", template: "update" },
+      { do: "type", type: "slides" },
+      { do: "setting", key: "theme", value: "ink" },
+      // Picked again as it is: nothing to undo.
+      { do: "setting", key: "theme", value: "ink" },
+    ]);
+    const once = run([{ do: "undo" }], s);
+    expect(once.recipes.slides).toEqual(defaultRecipe("slides"));
+    expect(once.recipes.page.template).toBe("update");
+    const twice = run([{ do: "undo" }], once);
+    // The page's own change, shown on the page.
+    expect(currentRecipe(twice)).toEqual(defaultRecipe("page"));
+    expect(run([{ do: "undo" }], twice)).toBe(twice);
+    const again = run([{ do: "redo" }, { do: "redo" }], twice);
+    expect(again.recipes).toEqual(s.recipes);
+    expect(again.type).toBe("slides");
+  });
+
+  it("a new change forgets what was undone", () => {
+    const s = run([
+      { do: "template", template: "update" },
+      { do: "undo" },
+      { do: "template", template: "blank" },
+    ]);
+    expect(run([{ do: "redo" }], s)).toBe(s);
+  });
+});
+
 describe("making", () => {
   const recipe = currentRecipe(PANEL_START);
 
@@ -80,6 +111,65 @@ describe("making", () => {
   it("a page changed by hand asks first, and keeps where the make leads", () => {
     const s = run([{ do: "make", then: "share" }, { do: "edited" }]);
     expect(s).toMatchObject({ step: "edited", then: "share" });
+  });
+});
+
+describe("while the full page is open over what the panel says", () => {
+  const recipe = currentRecipe(PANEL_START);
+  const wide: PanelMove = { do: "setting", key: "width", value: "wide" };
+
+  it("what was said of one recipe is over with the next: type, setting, undo", () => {
+    for (const said of ["failed", "edited"] as const) {
+      const s = run([wide, { do: "make", then: "made" }, { do: said }]);
+      expect(s.step).toBe(said);
+      for (const next of [
+        { do: "type", type: "pdf" },
+        { do: "template", template: "update" },
+        { do: "undo" },
+      ] as PanelMove[])
+        expect(run([next], s).step).toBe("personalize");
+    }
+  });
+
+  it("a page being made goes on, whatever is opened or pressed meanwhile", () => {
+    const making = run([{ do: "make", then: "made" }]);
+    expect(run([{ do: "personalize" }], making).step).toBe("making");
+    expect(run([wide], making).step).toBe("making");
+    const share = run([{ do: "share" }], making);
+    expect(share).toMatchObject({ step: "making", then: "share" });
+    const done = { do: "madeIt", pageId: "p1", recipe } as const;
+    expect(run([done], share).step).toBe("share");
+  });
+
+  it("settings moved while it was made: it is kept, and they are not called saved", () => {
+    const s = run([
+      { do: "make", then: "made" },
+      wide,
+      { do: "madeIt", pageId: "p1", recipe },
+    ]);
+    expect(s.step).toBe("personalize");
+    expect(s.made).toEqual({ pageId: "p1", recipe });
+  });
+
+  it("changed by hand is asked only over the recipe it was about", () => {
+    const asked = run([{ do: "make", then: "made" }]);
+    expect(run([{ do: "edited" }], asked).step).toBe("edited");
+    expect(run([wide, { do: "edited" }], asked).step).toBe("personalize");
+  });
+
+  it("nothing saved, and never read: kept to be said, until the next try", () => {
+    const making = run([{ do: "make", then: "made" }]);
+    const said = (moves: PanelMove[]) => run(moves, making).notSaved;
+    // The answer came after the settings moved, or before.
+    expect(said([wide, { do: "edited" }])).toBe(true);
+    expect(said([{ do: "edited" }, wide])).toBe(true);
+    expect(said([wide, { do: "failed" }, { do: "undo" }])).toBe(true);
+    // Read in the panel, where Back to settings leads on.
+    expect(said([{ do: "failed" }, { do: "personalize" }, wide])).toBe(false);
+    expect(said([wide, { do: "edited" }, { do: "make", then: "made" }])).toBe(
+      false
+    );
+    expect(said([wide, { do: "madeIt", pageId: "p1", recipe }])).toBe(false);
   });
 });
 

@@ -1035,6 +1035,9 @@ const OBJECT_NOUN_ROWS = {
   // its tool, a submission as the proposal / record it became.
   form: "Form",
   submission: "Submission",
+  // A project sitting inside another (founder model, 22 Dec 2026): not a
+  // registry kind, so a person never reads "Project" for it.
+  sub_project: "Sub-project",
   // A property DEFINITION (`property_def` → `property` in OBJECT_KIND_ALIASES)
   // is a "Field" to the person — `retire_field`, "the new field in
   // `properties[]`" (skills/synap). Without this row it humanized to
@@ -1170,6 +1173,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   guest: "Guests",
   form: "Forms",
   submission: "Submissions",
+  sub_project: "Sub-projects",
   property: "Fields",
   "ui-design": "UI designs",
   okr: "OKRs",

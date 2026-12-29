@@ -96,6 +96,10 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import {
+  ordinaryPassHolds,
+  type OrdinaryApprovalPass,
+} from "../../services/proposals/ordinary-pass.js";
 import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
@@ -661,6 +665,11 @@ export async function applyProposalApproval(args: {
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
+   * The pass of an ordinary approval inside a trusted app (`ordinary-pass.ts`),
+   * issued only by `approve-in-app.ts`. Nothing else may pass it.
+   */
+  ordinary?: OrdinaryApprovalPass;
+  /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
@@ -678,16 +687,22 @@ export async function applyProposalApproval(args: {
   // Approval is the human step — an agent caller (agent key, the IS internal
   // key, or an acting agent in the ALS) never applies one, whichever door.
   refuseAgentProposalApprover(args.ctx);
-  assertMayDecideProposal("approve");
-  // D3: this door has the proposal, so it NAMES it — a key bounded to some
-  // spaces / projects / objects approves only there (a person's app sign-in
-  // token "cannot approve outside these spaces"). A signed-in session holds
-  // no grant and is unaffected.
-  assertMayDecideProposalAt(
-    "approve",
-    "approve",
-    await withProposalTargetPlace(args.proposal)
-  );
+  // An ORDINARY approval inside a trusted pod app (`approve-in-app.ts`) already
+  // asked the narrower `proposal.approve_ordinary` right on this proposal's own
+  // space; its pass is the only way past `proposal.approve`, and is bound to
+  // this one proposal (`ordinary-pass.ts`).
+  if (!ordinaryPassHolds(args.ordinary, args.proposal.id)) {
+    assertMayDecideProposal("approve");
+    // D3: this door has the proposal, so it NAMES it — a key bounded to some
+    // spaces / projects / objects approves only there (a person's app sign-in
+    // token "cannot approve outside these spaces"). A signed-in session holds
+    // no grant and is unaffected.
+    assertMayDecideProposalAt(
+      "approve",
+      "approve",
+      await withProposalTargetPlace(args.proposal)
+    );
+  }
   // A person signed in to an app may approve its OWN AI's proposals unless
   // the app's owner turned that off (PR #29 M2, app-sign-in-policy.ts).
   const viaApp = await assertAppSignInMayApprove(args.proposal);

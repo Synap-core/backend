@@ -783,6 +783,10 @@ const GRANT_CHECKED_DEEPER: Readonly<
     chain: [{ name: "approve", file: "routers/proposals.ts" }],
     why: "proposals.approve asks the key's proposal.approve right on the proposal's own space, project and object first (assertMayDecideProposal); applyProposalApproval names the space to the grant again",
   },
+  "POST /proposals/:id/approve-in-app": {
+    chain: [{ name: "approveInApp", file: "routers/proposals.ts" }],
+    why: "proposals.approveInApp asks the key's proposal.approve_ordinary right first (assertMayDecideProposal), then ordinaryApprovalVerdict names the proposal's own space to the grant again",
+  },
   "POST /surfaces/attach": {
     chain: [
       { name: "attachSurface", file: "services/surfaces/attach.ts" },
@@ -1206,6 +1210,7 @@ describe("Hub REST non-GET routes name their gate (closed by default)", () => {
    */
   const T0_APPROVE_TIER = [
     "POST /proposals/:id/approve",
+    "POST /proposals/:id/approve-in-app",
     "POST /proposals/:id/reject",
     "POST /proposals/:id/revert",
     "POST /proposals/dev-approval",

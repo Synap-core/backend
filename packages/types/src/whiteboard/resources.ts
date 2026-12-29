@@ -401,7 +401,7 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
     {
       path: ["options"],
       message:
-        "options.x and options.y go together: the anchor is a point (the CENTRE of the first shape). Send both, or neither to place to the right of what the board holds.",
+        "options.x and options.y go together: the anchor is a point (the top-left corner of the first shape). Send both, or neither to place to the right of what the board holds.",
     }
   )
   .refine(
