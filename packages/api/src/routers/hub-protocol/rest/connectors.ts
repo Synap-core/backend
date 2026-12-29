@@ -27,6 +27,11 @@ import {
   resolveBroker,
 } from "../../../connectors/index.js";
 import { readBrokerTrustDiagnostics } from "../../../connectors/broker-trust-diagnostics.js";
+import {
+  readTeamTools,
+  teamToolRefusal,
+  visibleProviders,
+} from "../../../connectors/team-tools.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { AccessContext } from "../../../access/index.js";
 import {
@@ -113,6 +118,22 @@ function asksPerson(c: { get: (k: string) => unknown }): boolean {
     keyType: (c.get("keyType") as string | undefined) ?? null,
     grant: getRequestGrant() ?? null,
   });
+}
+
+/**
+ * The team's choice of tools (`connectors/team-tools.ts`) for a caller who
+ * asks the person to connect (an app's or a person's limited token): the same
+ * refusal the person would meet at the connect page, said here so no link to
+ * a refused page is handed out. An agent or the AI service only ASKS, for a
+ * person it does not stand for here: it is not refused (the person's own
+ * connect door is).
+ */
+async function toolNotOfferedFor(
+  c: { get: (k: string) => unknown },
+  service: string
+) {
+  if (c.get("agentUserId") || c.get("keyType") === "is_internal") return null;
+  return teamToolRefusal(c.get("userId") as string, service);
 }
 
 export function registerConnectorsRoutes(app: HubHono): void {
@@ -718,6 +739,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
       if (asksPerson(c)) {
         const service = connectServiceOf(c.req.valid("json").provider);
         if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        const notOffered = await toolNotOfferedFor(c, service);
+        if (notOffered) return c.json(notOffered, 403);
         return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
@@ -855,12 +878,18 @@ export function registerConnectorsRoutes(app: HubHono): void {
           return c.json(
             {
               status: "provider_required" as const,
-              providers: integrations.map((i) => ({
-                id: i.uniqueKey,
-                provider: i.provider,
-                displayName: i.displayName,
-                connected: connSet.has(i.uniqueKey),
-              })),
+              // The team's choice of tools: a member is shown the offered
+              // ones and the accounts they already hold.
+              providers: visibleProviders(
+                integrations.map((i) => ({
+                  id: i.uniqueKey,
+                  provider: i.provider,
+                  displayName: i.displayName,
+                  connected: connSet.has(i.uniqueKey),
+                })),
+                await readTeamTools(),
+                await isPodAdmin(userId)
+              ),
             },
             200
           );
@@ -930,6 +959,13 @@ export function registerConnectorsRoutes(app: HubHono): void {
         // Nango can LIST an integration and still REJECT it at session time (a
         // declared-but-incomplete config), which pre-validation cannot catch —
         // so the throw is mapped here rather than escaping as a vendor 500.
+        // The team's choice of tools: a member starts a NEW connection only
+        // to an offered tool. Replacing an account they already hold, and an
+        // owner or admin, are never refused.
+        if (!reconnecting) {
+          const notOffered = await teamToolRefusal(userId, match.uniqueKey);
+          if (notOffered) return c.json(notOffered, 403);
+        }
         let session;
         try {
           session = await connector.createSession(
@@ -1061,6 +1097,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
       if (asksPerson(c)) {
         const service = connectServiceOf(c.req.valid("json").providerId);
         if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        const notOffered = await toolNotOfferedFor(c, service);
+        if (notOffered) return c.json(notOffered, 403);
         return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
@@ -1142,6 +1180,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
           if (!exists) effectiveProvider = "*";
         }
       }
+
+      // The team's choice of tools (see POST /connectors/connect).
+      const notOffered = await teamToolRefusal(userId, effectiveProvider);
+      if (notOffered) return c.json(notOffered, 403);
 
       let session;
       try {

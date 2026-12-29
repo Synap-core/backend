@@ -48,6 +48,7 @@ import {
   updateTeamTools,
   TEAM_TOOLS_MAX,
   TEAM_TOOL_KEY_MAX,
+  teamToolRefusal,
 } from "../connectors/team-tools.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -807,6 +808,20 @@ export const connectorsRouter = router({
         }
         effectiveProvider = own.provider;
         replacing = listed.connections;
+      }
+
+      // The team's choice of tools (`connectors/team-tools.ts`): a member
+      // starts a NEW connection only to an offered tool. A reconnect of an
+      // account they hold, and an owner or admin, are never refused.
+      if (!replacing) {
+        const notOffered = await teamToolRefusal(ctx.userId, effectiveProvider);
+        if (notOffered) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: notOffered.error,
+            cause: { reasonCode: notOffered.code },
+          });
+        }
       }
 
       let session: Awaited<ReturnType<ConnectionBroker["createSession"]>>;
