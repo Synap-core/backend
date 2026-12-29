@@ -230,6 +230,7 @@ registerCleanupAction<"merge_entities">({
       winnerId: item.params.winnerId,
       loserId: item.subject.id,
       ownerUserId: ctx.ownerUserId,
+      deciderId: ctx.approverUserId,
     });
     return { materialized: applied };
   },

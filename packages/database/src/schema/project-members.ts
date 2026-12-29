@@ -42,6 +42,10 @@ export const projectMembers = pgTable(
     // import cycle.
     grantedViaShareId: uuid("granted_via_share_id"),
 
+    // The team role the seat holds (0595); NULL = the system row of `role`.
+    // FK in SQL only (schema import cycle). Written only by `assignTeamRole`.
+    teamRoleId: uuid("team_role_id"),
+
     // Metadata
     invitedBy: text("invited_by"), // Who added them to this project
     invitedAt: timestamp("invited_at", { mode: "date", withTimezone: true })

@@ -17,6 +17,16 @@
  *    (`services/grant-role-reapply.ts`); a sensitive action, like
  *    `access.change`.
  *  - `holders`: who holds each role (`services/grant-role-holders.ts`).
+ *
+ * TEAM ROLES (0595; founder, 29 Dec 2026): a role `forPeople` is given to
+ * people, and a person's seat points to the LIVE row (a key still gets a
+ * copy). One Roles list: `list` returns both kinds, the five default rows
+ * (`systemKey`) included. The checks are `services/team-roles.ts`:
+ *  - `create` / `update` of a team role: a pod admin, never wider than their
+ *    own role at the pod;
+ *  - `setActs`: a team role's answers (a default row's too; never Owner's);
+ *  - `give`: a team role on a person's seat in a space, a project or the pod,
+ *    by whoever manages that place, never wider than their own role there.
  */
 
 import { z } from "zod";
@@ -28,7 +38,13 @@ import {
   isUniqueViolation,
 } from "@synap/database";
 import { users, type GrantRoleRecord } from "@synap/database/schema";
-import { isKeyUseId } from "@synap-core/types/grants";
+import {
+  ROLE_ANSWERS,
+  isKeyUseId,
+  teamRoleBase,
+  type MemberRole,
+  type TeamRoleActs,
+} from "@synap-core/types/grants";
 import {
   router,
   protectedProcedure,
@@ -49,6 +65,20 @@ import {
   KeyUsesSchema,
   assertGrantInput,
 } from "../services/key-grant.js";
+import {
+  asTrpcError,
+  assertNotWider,
+  assertPersonActs,
+  giveTeamRole,
+} from "../services/team-roles.js";
+
+/**
+ * A team role's answers per act. Which acts may be answered is the write
+ * door's rule (`ANSWERED_ROLE_ACTS`, refused there in words).
+ */
+const ActsSchema = z
+  .record(z.string(), z.enum(ROLE_ANSWERS))
+  .transform((acts) => acts as TeamRoleActs);
 
 const RoleInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -66,7 +96,40 @@ const RoleInputSchema = z.object({
    * TEMPLATE). Omitted = the role sets no door.
    */
   uses: KeyUsesSchema.optional(),
+  /** A role given to people (a team role). Set at creation; kept on update. */
+  forPeople: z.boolean().optional(),
+  /** A team role's answers per act; omitted on an update keeps them. */
+  acts: ActsSchema.optional(),
 });
+
+type RoleInput = z.infer<typeof RoleInputSchema>;
+
+/**
+ * A team role says WHAT, never where, for how long or through which door: it
+ * is given at a place. A key template's other parts are refused on it.
+ */
+function assertTeamRoleShape(input: RoleInput): void {
+  const g = input.grant;
+  const placed =
+    (g.workspaceIds?.length ?? 0) > 0 ||
+    (g.projectIds?.length ?? 0) > 0 ||
+    (g.entityIds?.length ?? 0) > 0;
+  if (placed || g.expiresInDays !== undefined || (input.uses?.length ?? 0) > 0)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "A role for people says what they may do, not where or for how long: it is given in a space, a project or the pod.",
+    });
+}
+
+/** Run a write of the one write door, its refusals in tRPC's words. */
+async function door<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    throw asTrpcError(err);
+  }
+}
 
 type Maker = { id: string; name: string | null };
 
@@ -94,6 +157,16 @@ function toRole(row: GrantRoleRecord, makers: ReadonlyMap<string, Maker>) {
     ...(uses.length > 0 ? { uses } : {}),
     /** `pod`: everyone sees it, pod admins edit it; `person`: only its owner sees it. */
     scope: row.scope,
+    /** A role given to people (a team role, 0595). */
+    forPeople: row.forPeople,
+    /** One of the five default rows (`owner` … `member`), or null. */
+    systemKey: row.systemKey ?? null,
+    /** The member role a team role sits on; null for a key role. */
+    base: row.base ?? null,
+    /** A team role's own answers per act (an act not named takes its base's). */
+    acts: (row.acts ?? {}) as TeamRoleActs,
+    /** `system`, `template` or `person`; null for a key role. */
+    cameFrom: row.cameFrom ?? null,
     /** Who made it (null when unknown). */
     createdBy: row.createdBy
       ? (makers.get(row.createdBy) ?? { id: row.createdBy, name: null })
@@ -162,15 +235,31 @@ export const grantRolesRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
       assertGrantInput(input.grant);
+      if (input.forPeople) {
+        assertTeamRoleShape(input);
+        await assertNotWider(
+          ctx.userId,
+          { kind: "pod" },
+          {
+            permissions: input.grant.permissions,
+            base: teamRoleBase(input.grant.permissions),
+            acts: input.acts ?? {},
+          }
+        );
+      }
       const { expiresInDays, ...grant } = input.grant;
       const row = await sameNameIsConflict(() =>
-        repo().create(ctx.userId, {
-          name: input.name,
-          description: input.description,
-          ...grant,
-          expiresInDays,
-          uses: input.uses ?? null,
-        })
+        door(() =>
+          repo().create(ctx.userId, {
+            name: input.name,
+            description: input.description,
+            ...grant,
+            expiresInDays,
+            uses: input.uses ?? null,
+            forPeople: input.forPeople ?? false,
+            acts: input.acts,
+          })
+        )
       );
       return (await toRoles([row]))[0]!;
     }),
@@ -185,17 +274,34 @@ export const grantRolesRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
       assertGrantInput(input.grant);
+      const current = await repo().findUsable(ctx.userId, input.id);
+      if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+      if (current.forPeople) {
+        assertTeamRoleShape(input);
+        await assertNotWider(
+          ctx.userId,
+          { kind: "pod" },
+          {
+            permissions: input.grant.permissions,
+            base: teamRoleBase(input.grant.permissions),
+            acts: input.acts ?? current.acts ?? {},
+          }
+        );
+      }
       const { expiresInDays, ...grant } = input.grant;
       // Read BEFORE the write: afterwards every holder differs from the role.
       const before = await agentHoldersOfRole(ctx.userId, input.id);
       const row = await sameNameIsConflict(() =>
-        repo().update(ctx.userId, input.id, {
-          name: input.name,
-          description: input.description,
-          ...grant,
-          expiresInDays,
-          uses: input.uses ?? null,
-        })
+        door(() =>
+          repo().update(ctx.userId, input.id, {
+            name: input.name,
+            description: input.description,
+            ...grant,
+            expiresInDays,
+            uses: input.uses ?? null,
+            acts: input.acts,
+          })
+        )
       );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
       const count = (state: string) =>
@@ -208,6 +314,72 @@ export const grantRolesRouter = router({
           narrowed: count("narrowed"),
         },
       };
+    }),
+
+  /**
+   * A team role's answers, replaced whole (a default row's too; the Owner
+   * row's never: an owner is never limited). A pod admin, signed in as
+   * themself, never answering more loosely than their own role does.
+   */
+  setActs: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), acts: ActsSchema }))
+    .mutation(async ({ ctx, input }) => {
+      await assertManager(ctx);
+      const current = await repo().findUsable(ctx.userId, input.id);
+      if (!current?.forPeople || !current.base)
+        throw new TRPCError({ code: "NOT_FOUND" });
+      await assertNotWider(
+        ctx.userId,
+        { kind: "pod" },
+        {
+          permissions: [],
+          base: current.base as MemberRole,
+          acts: input.acts,
+          systemKey: current.systemKey,
+        }
+      );
+      const row = await door(() => repo().setActs(input.id, input.acts));
+      if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      return (await toRoles([row]))[0]!;
+    }),
+
+  /**
+   * Give a team role to a person on the seat they hold in a space, a project
+   * or the pod: the seat points to the live role and its member role becomes
+   * the role's base. A default row is given as that member role. Whoever
+   * manages the place, signed in as themself, never giving a role wider than
+   * their own there (`services/team-roles.ts`).
+   */
+  give: protectedProcedure
+    .input(
+      z.object({
+        roleId: z.string().uuid(),
+        userId: z.string().min(1),
+        at: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("pod") }),
+          z.object({
+            kind: z.literal("space"),
+            workspaceId: z.string().uuid(),
+          }),
+          z.object({
+            kind: z.literal("project"),
+            projectId: z.string().uuid(),
+          }),
+        ]),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertPersonActs(ctx);
+      const role = await repo().findUsable(ctx.userId, input.roleId);
+      if (!role) throw new TRPCError({ code: "NOT_FOUND" });
+      const given = await giveTeamRole({
+        actorId: ctx.userId,
+        agentUserId: ctx.agentUserId,
+        role,
+        userId: input.userId,
+        at: input.at,
+      });
+      return { given: true as const, seatRole: given.seatRole };
     }),
 
   /**
@@ -246,7 +418,7 @@ export const grantRolesRouter = router({
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
-      if (!(await repo().archive(ctx.userId, input.id)))
+      if (!(await door(() => repo().archive(ctx.userId, input.id))))
         throw new TRPCError({ code: "NOT_FOUND" });
       return { archived: true as const };
     }),

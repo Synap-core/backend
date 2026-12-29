@@ -1,0 +1,200 @@
+/**
+ * TEAM ROLES: a role given to people (founder, 29 Dec 2026: "we just give
+ * roles, and anyone can create its own role"). A team role is a row of the
+ * one Roles list (`grant_roles`, `for_people`) that a person's seat points to.
+ * Design: pod document 0c7c93e2 ("Team roles that anyone can make and
+ * templates can ship").
+ *
+ *  - Its PERMISSIONS are the same grammar as a key's (`grammar.ts`).
+ *  - Its BASE is the member role it sits on (`teamRoleBase`): the lowest of
+ *    Viewer, Editor, Admin whose permissions cover it. Giving the role writes
+ *    the base into the seat's `role`, so every role check reads the seat as it
+ *    did before team roles.
+ *  - Its ACTS are its answers ("may it delete a record?"): never, asks first,
+ *    goes ahead. An act it does not name takes its base's default
+ *    (`defaultRoleAnswer`), which is what the role checks did before. A role
+ *    means the same everywhere: there are no per-place answers; a place is only
+ *    where a role is GIVEN (pod, space or project; the nearest seat wins).
+ *  - An OWNER is never limited: the Owner row has no answers to change.
+ *
+ * The vocabulary of acts and answers comes from the role settings of PR #2968
+ * (`place-answers`), which this replaces.
+ *
+ * Pure: safe in the pod, the browser, relay and the CLI.
+ */
+
+import { permissionWithin } from "./algebra.js";
+import { memberRolePermissions, type MemberRole } from "./member-roles.js";
+
+/** The five rows every pod has (seeded by migration 0595). */
+export const TEAM_ROLE_SYSTEM_KEYS = [
+  "owner",
+  "admin",
+  "editor",
+  "viewer",
+  "member",
+] as const;
+export type TeamRoleSystemKey = (typeof TEAM_ROLE_SYSTEM_KEYS)[number];
+
+export function isTeamRoleSystemKey(key: string): key is TeamRoleSystemKey {
+  return (TEAM_ROLE_SYSTEM_KEYS as readonly string[]).includes(key);
+}
+
+/** Where a team role came from. */
+export const TEAM_ROLE_ORIGINS = ["system", "template", "person"] as const;
+export type TeamRoleOrigin = (typeof TEAM_ROLE_ORIGINS)[number];
+
+/** What a role says about an act, from the strictest to the loosest. */
+export const ROLE_ANSWERS = ["never", "asks_first", "goes_ahead"] as const;
+export type RoleAnswer = (typeof ROLE_ANSWERS)[number];
+
+export function isRoleAnswer(word: string): word is RoleAnswer {
+  return (ROLE_ANSWERS as readonly string[]).includes(word);
+}
+
+/** Every act a role may one day answer for. */
+export const ROLE_ACTS = [
+  "record.create",
+  "record.change",
+  "record.delete",
+  "record.restore",
+  "record.move",
+  "record.status",
+  "record.look",
+  "record.merge",
+  "role.add",
+  "role.change",
+  "role.remove",
+] as const;
+export type RoleAct = (typeof ROLE_ACTS)[number];
+
+/**
+ * The acts a check reads today. Only these may be stored on a role: an answer
+ * nothing reads would change nothing. A tripwire pins that each one has a
+ * reader (`answered-acts-have-a-check.test.ts`); an act joins the list with
+ * its check.
+ */
+export const ANSWERED_ROLE_ACTS = [
+  "record.delete",
+] as const satisfies readonly RoleAct[];
+export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
+
+export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
+  return (ANSWERED_ROLE_ACTS as readonly string[]).includes(act);
+}
+
+/** A role's answers, by act. An act it does not name takes its base's. */
+export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
+
+/** Member roles from the lowest, the order a base is looked for in. */
+const BASES_LOWEST_FIRST = ["viewer", "editor", "admin"] as const;
+
+/**
+ * The member role a team role sits on: the lowest of Viewer, Editor, Admin
+ * whose permissions cover every one of `permissions`. Never Owner: a role a
+ * person makes does not make an owner (Admin's permissions cover everything).
+ * No permissions at all sits on Viewer.
+ */
+export function teamRoleBase(
+  permissions: readonly string[]
+): Exclude<MemberRole, "owner"> {
+  for (const base of BASES_LOWEST_FIRST) {
+    const covered = memberRolePermissions(base);
+    if (permissions.every((p) => permissionWithin(p, covered))) return base;
+  }
+  return "admin";
+}
+
+/**
+ * What a base answers for an act when the role says nothing: what the role
+ * checks did before team roles (and the defaults of #2968). An owner goes
+ * ahead. An admin and an editor go ahead, but deleting asks first (only an
+ * owner deletes without asking; founder decision c941f5e8 keeps that the last
+ * switch). A viewer asks first for everything.
+ *
+ * Pinned by `team-roles.test.ts`: a default never becomes looser by a release,
+ * since a default changed here changes what people may do on every pod.
+ */
+export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
+  switch (base) {
+    case "owner":
+      return "goes_ahead";
+    case "admin":
+    case "editor":
+      return act === "record.delete" ? "asks_first" : "goes_ahead";
+    case "viewer":
+      return "asks_first";
+  }
+}
+
+/** A role as the answer reads it. */
+export interface AnsweringTeamRole {
+  base: MemberRole;
+  acts: TeamRoleActs | null | undefined;
+  systemKey?: string | null;
+}
+
+/**
+ * What a role answers for an act: its own answer, else its base's default. An
+ * Owner row is never limited, whatever is stored on it. A stored word that is
+ * no answer reads as the strictest ("never"): a word nobody knows is no right.
+ */
+export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
+  if (role.systemKey === "owner" || role.base === "owner") return "goes_ahead";
+  const said = role.acts?.[act];
+  if (said === undefined || said === null)
+    return defaultRoleAnswer(role.base, act);
+  return isRoleAnswer(said) ? said : "never";
+}
+
+/** Is answer `inner` no looser than `outer`? */
+export function answerWithin(inner: RoleAnswer, outer: RoleAnswer): boolean {
+  return ROLE_ANSWERS.indexOf(inner) <= ROLE_ANSWERS.indexOf(outer);
+}
+
+/**
+ * Where a role is given: the pod, a space or a project. The seat's `role`
+ * column speaks a different list at each place.
+ */
+export type TeamRolePlaceKind = "pod" | "space" | "project";
+
+/**
+ * The seat role that carries a base at a place, or null when that place has
+ * no seat for it:
+ *  - a space seat holds owner, admin, editor or viewer: the base itself;
+ *  - a project seat holds owner, editor or viewer: no admin;
+ *  - a pod seat holds owner, admin or member: Editor and Viewer are member.
+ */
+export function seatRoleOfBase(
+  base: MemberRole,
+  place: TeamRolePlaceKind
+): string | null {
+  if (place === "space") return base;
+  if (place === "project") return base === "admin" ? null : base;
+  return base === "owner" || base === "admin" ? base : "member";
+}
+
+/**
+ * The system row a seat holds when it points to none: the seat's role, read
+ * at its place. A pod seat's `member` is the Member row; a project `guest`, or
+ * any role the pod does not know, is the Viewer row (it never widens).
+ */
+export function systemKeyOfSeatRole(
+  seatRole: string,
+  place: TeamRolePlaceKind
+): TeamRoleSystemKey {
+  if (place === "pod" && seatRole === "member") return "member";
+  if (
+    seatRole === "owner" ||
+    seatRole === "admin" ||
+    seatRole === "editor" ||
+    seatRole === "viewer"
+  )
+    return seatRole;
+  return "viewer";
+}
+
+/** The base of a system row. */
+export function baseOfSystemKey(key: TeamRoleSystemKey): MemberRole {
+  return key === "member" ? "viewer" : key;
+}

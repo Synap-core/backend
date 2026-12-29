@@ -20,6 +20,7 @@ import {
   type MergeMaterializedStamp,
 } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { assertRoleMayRemove } from "../../utils/record-delete-answer.js";
 import { commitEntityWrite } from "./entity-fact.js";
 
 /** The projection fields `unmergeEntities` restores, as stored for undo. */
@@ -71,6 +72,8 @@ export async function applyEntityMerge(input: {
   winnerId: string;
   loserId: string;
   ownerUserId: string;
+  /** The person who decides the merge: their role must not forbid deleting. */
+  deciderId: string;
   /** The space the facts name, when it is not the pair's own. */
   factWorkspaceId?: string | null;
 }): Promise<AppliedEntityMerge> {
@@ -79,6 +82,9 @@ export async function applyEntityMerge(input: {
     .from(entities)
     .leftJoin(profiles, eq(profiles.id, entities.profileId))
     .where(eq(entities.id, input.winnerId));
+  // A merge removes the loser: where the person's role may never delete, it
+  // may not merge either (the door refuses a pair across two spaces).
+  await assertRoleMayRemove(input.deciderId, [kind?.workspaceId ?? null]);
   const profileSlug = kind?.slug ?? null;
   const workspaceId = kind?.workspaceId ?? null;
   // The moved roles are announced by the merge door itself: held until the

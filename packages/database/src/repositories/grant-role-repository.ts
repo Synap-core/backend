@@ -10,14 +10,61 @@
  * agent); this door only says WHICH rows a person can see and change: every
  * `pod` role, plus their own `person` role (the pre-0505 shape).
  *
- * A role is a template, never a live binding — see `schema/grant-roles.ts`.
+ * A role is a template for a key, never a live binding — see
+ * `schema/grant-roles.ts`. A TEAM role (`for_people`, 0595) is also the live
+ * row a person's seat points to: this door is the one writer of the pointer
+ * (`team_role_id` on workspace_members, project_members, pod_members) and of
+ * what giving a role writes into the seat's `role` (the role's base, in the
+ * words of the place: `seatRoleOfBase`). WHO may give one is the caller's
+ * check (`services/team-roles.ts`).
+ *
+ * Team role rules held HERE, for every caller:
+ *  - its base is derived from its permissions on every save (`teamRoleBase`);
+ *  - its acts name only acts a check reads (`ANSWERED_ROLE_ACTS`), each with a
+ *    known answer;
+ *  - a system row (`system_key`) keeps its member role's permissions and
+ *    name: only its acts change, and the Owner row's never (an owner is never
+ *    limited); it is never archived;
+ *  - a team role someone holds is not archived;
+ *  - a change of base rewrites every seat that holds the role, in the same
+ *    transaction, and is refused where a seat cannot carry the new base (a
+ *    project has no admin seat; making or unmaking a pod admin is the pod
+ *    owner's own door).
  */
 
-import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, isNull, or, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
+import {
+  ROLE_ANSWERS,
+  isAnsweredRoleAct,
+  seatRoleOfBase,
+  teamRoleBase,
+  type MemberRole,
+  type TeamRoleActs,
+  type TeamRolePlaceKind,
+} from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
 import { grantRoles, type GrantRoleRecord } from "../schema/grant-roles.js";
+import { projectMembers } from "../schema/project-members.js";
+import { podMembers, workspaceMembers } from "../schema/workspaces.js";
+
+/** A team role rule refused the write; nothing was stored. */
+export class TeamRoleRefusal extends Error {
+  constructor(
+    readonly code: "BAD_REQUEST" | "CONFLICT" | "NOT_FOUND",
+    message: string
+  ) {
+    super(message);
+    this.name = "TeamRoleRefusal";
+  }
+}
+
+/** A seat a team role can be given on. */
+export type TeamRoleSeat =
+  | { kind: "space"; workspaceId: string; userId: string }
+  | { kind: "project"; projectId: string; userId: string }
+  | { kind: "pod"; userId: string };
 
 export interface GrantRoleInput {
   name: string;
@@ -33,6 +80,29 @@ export interface GrantRoleInput {
    * null/undefined/[] = the role sets no door.
    */
   uses?: string[] | null;
+  /** A role given to people (a team role). Set at creation only. */
+  forPeople?: boolean;
+  /** A team role's answers per act; undefined on an update keeps them. */
+  acts?: TeamRoleActs;
+}
+
+/** Acts as stored: only acts a check reads, each with a known answer. */
+export function validTeamRoleActs(acts: TeamRoleActs): TeamRoleActs {
+  const out: TeamRoleActs = {};
+  for (const [act, answer] of Object.entries(acts)) {
+    if (!isAnsweredRoleAct(act))
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        `A role cannot answer for "${act}": nothing reads that answer yet.`
+      );
+    if (!(ROLE_ANSWERS as readonly string[]).includes(String(answer)))
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        `"${String(answer)}" is not an answer. Use never, asks_first or goes_ahead.`
+      );
+    out[act] = answer;
+  }
+  return out;
 }
 
 const emptyToNull = (v?: string[] | null) =>
@@ -40,6 +110,11 @@ const emptyToNull = (v?: string[] | null) =>
 
 function columns(input: GrantRoleInput) {
   assertPermissions(input.permissions);
+  if (!input.forPeople && input.acts && Object.keys(input.acts).length > 0)
+    throw new TeamRoleRefusal(
+      "BAD_REQUEST",
+      "Only a role given to people answers for acts."
+    );
   return {
     name: input.name.trim(),
     description: input.description?.trim() ?? "",
@@ -105,33 +180,192 @@ export class GrantRoleRepository {
     createdBy: string,
     input: GrantRoleInput
   ): Promise<GrantRoleRecord> {
+    const people = input.forPeople === true;
     const [row] = await this.db
       .insert(grantRoles)
-      .values({ scope: "pod", userId: null, createdBy, ...columns(input) })
+      .values({
+        scope: "pod",
+        userId: null,
+        createdBy,
+        ...columns(input),
+        forPeople: people,
+        base: people ? teamRoleBase(input.permissions) : null,
+        acts: people ? validTeamRoleActs(input.acts ?? {}) : {},
+        cameFrom: people ? "person" : null,
+      })
       .returning();
     return row;
   }
 
   /**
    * Replace a role's content: a pod role, or `actorId`'s own person role;
-   * null otherwise. Only the role changes: a key minted from it keeps the
-   * copy it was minted with.
+   * null otherwise. A key minted from it keeps the copy it was minted with.
+   * A team role's seats hold the LIVE row: a change of base rewrites them, in
+   * the same transaction (see the head for what is refused). A system row is
+   * not replaced: only its acts change (`setActs`).
    */
   async update(
     actorId: string,
     id: string,
     input: GrantRoleInput
   ): Promise<GrantRoleRecord | null> {
+    const [current] = await this.db
+      .select()
+      .from(grantRoles)
+      .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
+      .limit(1);
+    if (!current) return null;
+    if (current.systemKey)
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "A default role keeps its permissions and its name. Change what it may do instead, or make a new role."
+      );
+    const people = current.forPeople;
+    const content = columns({ ...input, forPeople: people });
+    if (!people) return this.write(id, { ...content, updatedAt: new Date() });
+    const base = teamRoleBase(input.permissions);
+    const acts =
+      input.acts === undefined ? current.acts : validTeamRoleActs(input.acts);
+    return this.db.transaction(async (tx: PostgresJsDatabase<any>) => {
+      if (base !== current.base) await rewriteHolders(tx, id, base);
+      const [row] = await tx
+        .update(grantRoles)
+        .set({ ...content, base, acts, updatedAt: new Date() })
+        .where(eq(grantRoles.id, id))
+        .returning();
+      return row ?? null;
+    });
+  }
+
+  /**
+   * A team role's answers (system rows included, the Owner row never: an
+   * owner is never limited). Replaces them whole; null = no such team role.
+   */
+  async setActs(
+    id: string,
+    acts: TeamRoleActs
+  ): Promise<GrantRoleRecord | null> {
+    const [current] = await this.db
+      .select({ systemKey: grantRoles.systemKey })
+      .from(grantRoles)
+      .where(
+        and(
+          eq(grantRoles.id, id),
+          eq(grantRoles.forPeople, true),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .limit(1);
+    if (!current) return null;
+    if (current.systemKey === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "An owner is never limited: the Owner role has nothing to change."
+      );
+    return this.write(id, {
+      acts: validTeamRoleActs(acts),
+      updatedAt: new Date(),
+    });
+  }
+
+  private async write(
+    id: string,
+    set: Partial<typeof grantRoles.$inferInsert>
+  ): Promise<GrantRoleRecord | null> {
     const [row] = await this.db
       .update(grantRoles)
-      .set({ ...columns(input), updatedAt: new Date() })
-      .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
+      .set(set)
+      .where(eq(grantRoles.id, id))
       .returning();
     return row ?? null;
   }
 
-  /** Archive a pod role, or `actorId`'s own person role; false otherwise. */
+  /** How many seats hold a team role (pod, spaces and projects together). */
+  async holderCount(id: string): Promise<number> {
+    const counted = await Promise.all(
+      [workspaceMembers, projectMembers, podMembers].map(async (table) => {
+        const [row] = await this.db
+          .select({ n: count() })
+          .from(table)
+          .where(eq(table.teamRoleId, id));
+        return Number(row?.n ?? 0);
+      })
+    );
+    return counted.reduce((a, b) => a + b, 0);
+  }
+
+  /**
+   * Give a team role on a seat the person already holds: the seat points to
+   * the live row and its `role` becomes the role's base in the words of the
+   * place. A SYSTEM row is given as the seat's role with no pointer (the seat
+   * then holds that row). Returns the seat's new role, or null when the
+   * person holds no such seat. WHO may is the caller's check.
+   */
+  async assignToSeat(
+    seat: TeamRoleSeat,
+    role: Pick<
+      GrantRoleRecord,
+      "id" | "base" | "forPeople" | "systemKey" | "archivedAt"
+    >
+  ): Promise<{ seatRole: string } | null> {
+    if (!role.forPeople || !role.base || role.archivedAt)
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "Only an active role for people can be given to a person."
+      );
+    if (role.systemKey === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "Making someone an owner has its own door: Change the owner, or add an owner in Members."
+      );
+    const current = await seatRoleOf(this.db, seat);
+    if (current === null) return null;
+    if (current === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "An owner is never limited: an owner's seat holds no other role."
+      );
+    if (current === "guest")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "A guest sees only what is shared with them. Make them a member of the project first."
+      );
+    const seatRole = seatRoleOfBase(role.base as MemberRole, seat.kind);
+    if (!seatRole)
+      throw new TeamRoleRefusal("BAD_REQUEST", noSeatFor(seat.kind));
+    if (seat.kind === "pod" && (current === "admin") !== (seatRole === "admin"))
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "This would make or unmake a pod admin. Only the pod's owner does that, in Members."
+      );
+    const teamRoleId = role.systemKey ? null : role.id;
+    const rows = await writeSeat(this.db, seat, seatRole, teamRoleId);
+    return rows > 0 ? { seatRole } : null;
+  }
+  /**
+   * Archive a pod role, or `actorId`'s own person role; false otherwise. A
+   * system row is never archived, nor a team role somebody holds.
+   */
   async archive(actorId: string, id: string): Promise<boolean> {
+    const [current] = await this.db
+      .select({
+        systemKey: grantRoles.systemKey,
+        forPeople: grantRoles.forPeople,
+      })
+      .from(grantRoles)
+      .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
+      .limit(1);
+    if (!current) return false;
+    if (current.systemKey)
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "A default role cannot be deleted."
+      );
+    if (current.forPeople && (await this.holderCount(id)) > 0)
+      throw new TeamRoleRefusal(
+        "CONFLICT",
+        "People hold this role. Give them another role first."
+      );
     const rows = await this.db
       .update(grantRoles)
       .set({ archivedAt: new Date(), updatedAt: new Date() })
@@ -139,4 +373,137 @@ export class GrantRoleRepository {
       .returning({ id: grantRoles.id });
     return rows.length > 0;
   }
+}
+
+function noSeatFor(kind: TeamRolePlaceKind): string {
+  return kind === "project"
+    ? "A project has no admin seat: give this role on the space instead."
+    : "This role cannot be given here.";
+}
+
+/** The role a seat holds as stored, or null when the person holds none. */
+async function seatRoleOf(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  seat: TeamRoleSeat
+): Promise<string | null> {
+  const rows: Array<{ role: string }> =
+    seat.kind === "space"
+      ? await database
+          .select({ role: workspaceMembers.role })
+          .from(workspaceMembers)
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, seat.workspaceId),
+              eq(workspaceMembers.userId, seat.userId)
+            )
+          )
+      : seat.kind === "project"
+        ? await database
+            .select({ role: projectMembers.role })
+            .from(projectMembers)
+            .where(
+              and(
+                eq(projectMembers.projectId, seat.projectId),
+                eq(projectMembers.userId, seat.userId)
+              )
+            )
+        : await database
+            .select({ role: podMembers.podRole })
+            .from(podMembers)
+            .where(
+              and(
+                eq(podMembers.userId, seat.userId),
+                isNull(podMembers.removedAt)
+              )
+            );
+  return rows[0]?.role ?? null;
+}
+
+/** Write a seat's role and pointer; the number of rows written. */
+async function writeSeat(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  seat: TeamRoleSeat,
+  seatRole: string,
+  teamRoleId: string | null
+): Promise<number> {
+  if (seat.kind === "space")
+    return (
+      await database
+        .update(workspaceMembers)
+        .set({ role: seatRole, teamRoleId })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, seat.workspaceId),
+            eq(workspaceMembers.userId, seat.userId)
+          )
+        )
+        .returning({ id: workspaceMembers.id })
+    ).length;
+  if (seat.kind === "project")
+    return (
+      await database
+        .update(projectMembers)
+        .set({ role: seatRole, teamRoleId })
+        .where(
+          and(
+            eq(projectMembers.projectId, seat.projectId),
+            eq(projectMembers.userId, seat.userId)
+          )
+        )
+        .returning({ id: projectMembers.id })
+    ).length;
+  return (
+    await database
+      .update(podMembers)
+      .set({ podRole: seatRole, teamRoleId })
+      .where(
+        and(eq(podMembers.userId, seat.userId), isNull(podMembers.removedAt))
+      )
+      .returning({ id: podMembers.id })
+  ).length;
+}
+
+/**
+ * A held team role's base changed: every seat holding it gets the new base
+ * in the words of its place. Refused, nothing written, where a seat cannot
+ * carry it: a project seat as admin, a pod seat that would become or stop
+ * being a pod admin (the pod owner's own door).
+ */
+async function rewriteHolders(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  tx: any,
+  id: string,
+  base: MemberRole
+): Promise<void> {
+  const onProjects = await tx
+    .select({ id: projectMembers.id })
+    .from(projectMembers)
+    .where(eq(projectMembers.teamRoleId, id))
+    .limit(1);
+  if (onProjects.length > 0 && !seatRoleOfBase(base, "project"))
+    throw new TeamRoleRefusal(
+      "BAD_REQUEST",
+      "This role is given on a project, which has no admin seat. Keep it below admin, or give it on the space."
+    );
+  const podSeats: Array<{ podRole: string }> = await tx
+    .select({ podRole: podMembers.podRole })
+    .from(podMembers)
+    .where(eq(podMembers.teamRoleId, id));
+  const podRole = seatRoleOfBase(base, "pod");
+  if (podSeats.some((seat) => seat.podRole !== podRole))
+    throw new TeamRoleRefusal(
+      "BAD_REQUEST",
+      "This change would make or unmake a pod admin. Only the pod's owner does that, in Members."
+    );
+  await tx
+    .update(workspaceMembers)
+    .set({ role: seatRoleOfBase(base, "space")! })
+    .where(eq(workspaceMembers.teamRoleId, id));
+  if (onProjects.length > 0)
+    await tx
+      .update(projectMembers)
+      .set({ role: seatRoleOfBase(base, "project")! })
+      .where(eq(projectMembers.teamRoleId, id));
 }

@@ -5896,6 +5896,50 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
   ON "grant_roles" (lower(btrim("name")))
   WHERE "scope" = 'pod' AND "archived_at" IS NULL;
+-- 0595: team roles. A role `for_people` is given to people: a seat points to
+-- the live row (`team_role_id`; NULL = the system row of the seat's role).
+-- `system_key` = one of the five rows every pod has (seeded by 0595 itself);
+-- `base` = the member role it sits on; `acts` = its answers per act.
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "for_people" boolean NOT NULL DEFAULT false;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "system_key" text;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "base" text;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "acts" jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "cannot_see" text[];
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_slug" text;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_key" text;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "came_from" text;
+CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_system_key_uniq"
+  ON "grant_roles" ("system_key");
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_system_key_check"
+    CHECK ("system_key" IS NULL OR (
+      "system_key" IN ('owner', 'admin', 'editor', 'viewer', 'member')
+      AND "for_people" AND "scope" = 'pod'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_base_check"
+    CHECK (("base" IS NULL AND NOT "for_people") OR
+           ("base" IN ('owner', 'admin', 'editor', 'viewer') AND "for_people"));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_came_from_check"
+    CHECK ("came_from" IS NULL OR "came_from" IN ('system', 'template', 'person'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+ALTER TABLE "workspace_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
+  REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+ALTER TABLE "project_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
+  REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+ALTER TABLE "pod_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
+  REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS "workspace_members_team_role_idx"
+  ON "workspace_members" ("team_role_id") WHERE "team_role_id" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "project_members_team_role_idx"
+  ON "project_members" ("team_role_id") WHERE "team_role_id" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "pod_members_team_role_idx"
+  ON "pod_members" ("team_role_id") WHERE "team_role_id" IS NOT NULL;
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;

@@ -1,0 +1,244 @@
+/**
+ * REAL-POSTGRES (PGlite) test for migration 0595 — team roles, on a pre-0595
+ * schema (0307 + 0363 + 0505, and the three seat tables) with real rows:
+ *  - the five default rows (Owner, Admin, Editor, Viewer, Member) exist, for
+ *    people, with permissions = `memberRolePermissions(key)` TODAY (a change
+ *    of the access areas fails here until a migration refreshes them), their
+ *    base, no answers, `came_from` system;
+ *  - an existing active role already named like one of them keeps its
+ *    content under " (2)" (or the next free suffix); an archived one and a
+ *    person role keep their name;
+ *  - idempotent: applied twice, still five rows and nothing renamed again;
+ *  - the checks refuse a sixth system key, a team role with no base, a key
+ *    role with one; a seat's pointer is a real role (FK) and falls back to
+ *    NULL when the row goes;
+ *  - the Drizzle schema declares every column, the fresh-DB baseline block
+ *    has them, and the boot coherence list names them.
+ */
+import { describe, it, expect, beforeAll } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import {
+  memberRolePermissions,
+  TEAM_ROLE_SYSTEM_KEYS,
+} from "@synap-core/types/grants";
+import { grantRoles } from "./schema/grant-roles.js";
+import { projectMembers } from "./schema/project-members.js";
+import { podMembers, workspaceMembers } from "./schema/workspaces.js";
+import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (f: string) =>
+  readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
+const FILE = "0595_team_roles.sql";
+const MIGRATION = read(FILE);
+const BASELINE = read("0000_baseline_schema.sql");
+
+const NEW_ROLE_COLUMNS = [
+  "for_people",
+  "system_key",
+  "base",
+  "acts",
+  "cannot_see",
+  "template_slug",
+  "template_key",
+  "came_from",
+];
+const SEAT_TABLES = ["workspace_members", "project_members", "pod_members"];
+
+let pg: PGlite;
+
+const sqlState = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return null;
+  } catch (err) {
+    return (err as { code?: string }).code ?? "unknown";
+  }
+};
+
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+type Row = {
+  id: string;
+  name: string;
+  permissions: string[];
+  for_people: boolean;
+  system_key: string | null;
+  base: string | null;
+  acts: Record<string, string>;
+  came_from: string | null;
+  archived_at: string | null;
+};
+const rows = async () =>
+  (
+    await pg.query<Row>(
+      `SELECT id, name, permissions, for_people, system_key, base, acts, came_from, archived_at
+         FROM grant_roles ORDER BY created_at, id`
+    )
+  ).rows;
+
+beforeAll(async () => {
+  pg = new PGlite();
+  await pg.exec(`
+    CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    CREATE TABLE workspace_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL);
+    CREATE TABLE project_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer');
+    CREATE TABLE pod_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL, pod_role text NOT NULL, removed_at timestamptz);
+  `);
+  await pg.exec(read("0307_grant_roles.sql"));
+  await pg.exec(
+    `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`
+  );
+  await pg.exec(read("0505_grant_roles_pod_wide.sql"));
+  await pg.exec(`
+    INSERT INTO grant_roles (id, scope, user_id, name, created_at, archived_at) VALUES
+      ('${id(1)}', 'pod',    NULL,    'Editor ',     '2026-01-01', NULL),
+      ('${id(2)}', 'pod',    NULL,    'Editor (2)',  '2026-01-02', NULL),
+      ('${id(3)}', 'pod',    NULL,    'viewer',      '2026-01-03', '2026-02-01'),
+      ('${id(4)}', 'person', 'alice', 'Admin',       '2026-01-04', NULL),
+      ('${id(5)}', 'pod',    NULL,    'Field crew',  '2026-01-05', NULL);
+  `);
+  await pg.exec(MIGRATION);
+}, 60_000);
+
+describe("0595 — team roles", () => {
+  it("seeds the five default rows with today's member-role permissions", async () => {
+    const seeded = (await rows()).filter((r) => r.system_key);
+    expect(seeded.map((r) => r.system_key).sort()).toEqual(
+      [...TEAM_ROLE_SYSTEM_KEYS].sort()
+    );
+    for (const r of seeded) {
+      expect(r.permissions).toEqual(memberRolePermissions(r.system_key!));
+      expect(r.for_people).toBe(true);
+      expect(r.acts).toEqual({});
+      expect(r.came_from).toBe("system");
+      expect(r.base).toBe(r.system_key === "member" ? "viewer" : r.system_key);
+    }
+    expect(seeded.map((r) => r.name).sort()).toEqual([
+      "Admin",
+      "Editor",
+      "Member",
+      "Owner",
+      "Viewer",
+    ]);
+  });
+
+  it("an active pod role named like a default keeps its content under a free name", async () => {
+    const byId = new Map((await rows()).map((r) => [r.id, r]));
+    expect(byId.get(id(1))!.name).toBe("Editor (3)");
+    expect(byId.get(id(2))!.name).toBe("Editor (2)");
+    // Archived, and a person's own role: not in the pod's list of names.
+    expect(byId.get(id(3))!.name).toBe("viewer");
+    expect(byId.get(id(4))!.name).toBe("Admin");
+    expect(byId.get(id(5))!.name).toBe("Field crew");
+    // Every role made before stays a key role.
+    for (const n of [1, 2, 3, 4, 5]) {
+      expect(byId.get(id(n))!.for_people).toBe(false);
+      expect(byId.get(id(n))!.base).toBeNull();
+    }
+  });
+
+  it("is idempotent", async () => {
+    const before = await rows();
+    await pg.exec(MIGRATION);
+    expect(await rows()).toEqual(before);
+  });
+
+  it("the checks hold the shape of a team role", async () => {
+    expect(
+      await sqlState(
+        pg.query(
+          `INSERT INTO grant_roles (name, for_people, base, system_key) VALUES ('X', true, 'viewer', 'boss')`
+        )
+      )
+    ).toBe("23514");
+    expect(
+      await sqlState(
+        pg.query(
+          `INSERT INTO grant_roles (name, for_people) VALUES ('No base', true)`
+        )
+      )
+    ).toBe("23514");
+    expect(
+      await sqlState(
+        pg.query(
+          `INSERT INTO grant_roles (name, base) VALUES ('Key with base', 'editor')`
+        )
+      )
+    ).toBe("23514");
+    expect(
+      await sqlState(
+        pg.query(
+          `INSERT INTO grant_roles (name, for_people, base) VALUES ('Owner', true, 'viewer')`
+        )
+      )
+    ).toBe("23505");
+  });
+
+  it("a seat points to a real role, and back to its system row when it goes", async () => {
+    expect(
+      await sqlState(
+        pg.query(
+          `INSERT INTO workspace_members (workspace_id, user_id, role, team_role_id) VALUES ($1, 'u', 'editor', $2)`,
+          [id(90), id(91)]
+        )
+      )
+    ).toBe("23503");
+    const { rows: made } = await pg.query<{ id: string }>(
+      `INSERT INTO grant_roles (name, for_people, base) VALUES ('Crew', true, 'editor') RETURNING id`
+    );
+    for (const table of SEAT_TABLES) {
+      const cols =
+        table === "workspace_members"
+          ? `(workspace_id, user_id, role, team_role_id) VALUES ('${id(90)}', 'u', 'editor', $1)`
+          : table === "project_members"
+            ? `(project_id, user_id, role, team_role_id) VALUES ('${id(90)}', 'u', 'editor', $1)`
+            : `(user_id, pod_role, team_role_id) VALUES ('u', 'member', $1)`;
+      await pg.query(`INSERT INTO ${table} ${cols}`, [made[0]!.id]);
+    }
+    await pg.query(`DELETE FROM grant_roles WHERE id = $1`, [made[0]!.id]);
+    for (const table of SEAT_TABLES) {
+      const { rows: seats } = await pg.query<{ team_role_id: string | null }>(
+        `SELECT team_role_id FROM ${table}`
+      );
+      expect(seats.map((s) => s.team_role_id)).toEqual([null]);
+    }
+  });
+
+  it("the schema, the baseline and the boot check all name the columns", () => {
+    const roleCols = getTableConfig(grantRoles).columns.map((c) => c.name);
+    for (const c of NEW_ROLE_COLUMNS) expect(roleCols).toContain(c);
+    for (const table of [workspaceMembers, projectMembers, podMembers])
+      expect(getTableConfig(table).columns.map((c) => c.name)).toContain(
+        "team_role_id"
+      );
+    for (const c of NEW_ROLE_COLUMNS)
+      expect(BASELINE).toContain(
+        `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "${c}"`
+      );
+    for (const table of SEAT_TABLES)
+      expect(BASELINE).toContain(
+        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "team_role_id" uuid`
+      );
+    const required = REQUIRED_COLUMNS.filter((c) => c.addedBy === FILE).map(
+      (c) => `${c.table}.${c.column}`
+    );
+    expect(required.sort()).toEqual(
+      [
+        ...NEW_ROLE_COLUMNS.map((c) => `grant_roles.${c}`),
+        ...SEAT_TABLES.map((t) => `${t}.team_role_id`),
+      ].sort()
+    );
+  });
+});

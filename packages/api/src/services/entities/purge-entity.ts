@@ -8,13 +8,15 @@
  *    to delete something for good (`requestEntityPurge`), and the person's
  *    approval runs this, as them (`routers/proposals/executors/entity.ts`).
  *
- * Who may run it is each door's question (both: a pod admin). Nothing here
- * checks, so nothing here may be reached from a request without one of them.
+ * Who may run it is each door's question (both: a pod admin). Here only the
+ * decider's role in the record's space is asked: one that may never delete
+ * may not delete for good either (`record-delete-answer.ts`).
  */
 import { eq, getDb, eventRepository, EntityBodyService } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { archiveObjectChannels } from "../comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
+import { assertRoleMayRemove } from "../../utils/record-delete-answer.js";
 
 export interface PurgedEntity {
   id: string;
@@ -26,9 +28,16 @@ export interface PurgedEntity {
  * (already gone): the caller says "not found".
  */
 export async function purgeEntityForGood(
-  entityId: string
+  entityId: string,
+  /** The person who decides it: their role must not forbid deleting. */
+  deciderId: string
 ): Promise<PurgedEntity | null> {
   const database = await getDb();
+  const [kept] = await database
+    .select({ workspaceId: entities.workspaceId })
+    .from(entities)
+    .where(eq(entities.id, entityId));
+  if (kept) await assertRoleMayRemove(deciderId, [kept.workspaceId]);
   const [deleted] = await database
     .delete(entities)
     .where(eq(entities.id, entityId))

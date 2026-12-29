@@ -28,6 +28,7 @@
  *  - `access-request` — a refusal as ONE request that widens the existing key:
  *                 its permissions, its lines per area, Allow's grants.
  *  - `member-roles` — a person's role (Owner, Admin, Editor, Viewer) as access.
+ *  - `team-roles` — a role given to people: its base, its acts and answers.
  *
  * Pure and dependency-free: browser, Electron, landing, Node and CLI.
  */
@@ -56,3 +57,4 @@ export * from "./access-matrix.js";
 export * from "./permission-label.js";
 export * from "./access-request.js";
 export * from "./member-roles.js";
+export * from "./team-roles.js";

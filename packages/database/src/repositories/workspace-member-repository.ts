@@ -126,7 +126,9 @@ export class WorkspaceMemberRepository {
       async (tx: any) => {
         const [row] = await tx
           .update(workspaceMembers)
-          .set({ role: input.newRole })
+          // Giving a member role is giving its system row: the seat points
+          // to no team role any more (0595, `utils/team-roles.ts`).
+          .set({ role: input.newRole, teamRoleId: null })
           .where(
             and(
               eq(workspaceMembers.workspaceId, input.workspaceId),

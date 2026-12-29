@@ -56,6 +56,13 @@ const {
   mockPodAdminMemberFindFirst: vi.fn().mockResolvedValue(undefined),
 }));
 
+// The deletion answer reads the person's team role; this file pins other
+// rungs, so its people's roles say nothing (the role check decides, as before
+// team roles). The answer itself: record-delete-answer.real-gate.pglite.test.ts.
+vi.mock("./record-delete-answer.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDeleteAnswer: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const { randomUUID } = await import("crypto");
   mockDbInsert.mockImplementation(() => ({

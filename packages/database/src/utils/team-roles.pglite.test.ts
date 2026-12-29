@@ -1,0 +1,353 @@
+/**
+ * Team roles on real Postgres (PGlite, the real 0307 + 0505 + 0595
+ * migrations): the read (`teamRoleOf`, `roleAnswerOf`) and the one write door
+ * (`GrantRoleRepository`). Reachability, not shape: every assertion is what
+ * the read answers for a person at a place after a real write.
+ *
+ *  - nearest seat wins: project, then space, then pod; a seat that points
+ *    nowhere holds the system row of its role;
+ *  - a pointer whose role no longer matches the seat's role (another door
+ *    changed the seat) is not honoured: the seat holds its system row;
+ *  - a role's base is derived on save;
+ *  - a custom role's answer reaches only the people who hold it (NEGATIVE
+ *    CONTROL below: key the answer by the seat's member role instead of the
+ *    role's id and the Editor case goes red);
+ *  - a default row's answer reaches everyone on it; the Owner row has none;
+ *  - a change of base rewrites the holders' seats, and is refused where a
+ *    seat cannot carry it;
+ *  - giving a role: refused for an owner seat, a guest, the Owner row, and a
+ *    change of who is a pod admin; a held role is not archived.
+ */
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { eq } from "drizzle-orm";
+import * as schema from "../schema/index.js";
+import {
+  GrantRoleRepository,
+  TeamRoleRefusal,
+} from "../repositories/grant-role-repository.js";
+import { roleAnswerOf, teamRoleOf } from "./team-roles.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (f: string) =>
+  readFileSync(resolve(HERE, `../../migrations/${f}`), "utf8");
+
+let pg: PGlite;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a PGlite drizzle handle
+let db: any;
+let repo: GrantRoleRepository;
+
+const ADMIN = "admin-person";
+const ANA = "ana-holds-crew"; // holds the custom role
+const BEN = "ben-plain-editor"; // an editor with no team role
+const OLA = "ola-owner";
+const GIL = "gil-guest";
+const SPACE = "00000000-0000-4000-8000-0000000000a1";
+const OTHER = "00000000-0000-4000-8000-0000000000a2";
+const PROJECT = "00000000-0000-4000-8000-0000000000b1";
+
+const q = (sql: string, params?: unknown[]) => pg.query(sql, params);
+
+async function seat(
+  table: "workspace_members" | "project_members",
+  place: string,
+  userId: string,
+  role: string,
+  teamRoleId: string | null = null
+) {
+  const col = table === "workspace_members" ? "workspace_id" : "project_id";
+  await q(
+    `INSERT INTO ${table} (${col}, user_id, role, team_role_id) VALUES ($1, $2, $3, $4)`,
+    [place, userId, role, teamRoleId]
+  );
+}
+
+const crewInput = {
+  name: "Crew",
+  permissions: ["entity.job.read", "entity.job.create", "entity.job.update"],
+  forPeople: true,
+  acts: { "record.delete": "never" as const },
+};
+
+beforeAll(async () => {
+  pg = new PGlite();
+  await pg.exec(`
+    CREATE TABLE users (id text PRIMARY KEY, user_type text NOT NULL DEFAULT 'human', created_by_user_id text);
+    CREATE TABLE api_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id text, linked_user_id text, is_active boolean DEFAULT true, revoked_at timestamptz);
+    CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    CREATE TABLE workspace_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL,
+      joined_at timestamptz NOT NULL DEFAULT now(), invited_by text);
+    CREATE TABLE project_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer',
+      granted_via_share_id uuid, invited_by text,
+      invited_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE pod_members (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL, pod_role text NOT NULL, invited_by text,
+      created_at timestamptz NOT NULL DEFAULT now(), removed_at timestamptz);
+  `);
+  await pg.exec(read("0307_grant_roles.sql"));
+  await pg.exec(
+    `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`
+  );
+  await pg.exec(read("0505_grant_roles_pod_wide.sql"));
+  await pg.exec(read("0595_team_roles.sql"));
+  for (const u of [ADMIN, ANA, BEN, OLA, GIL])
+    await q(`INSERT INTO users (id) VALUES ($1)`, [u]);
+  db = drizzle(pg, { schema });
+  repo = new GrantRoleRepository(db);
+}, 60_000);
+
+beforeEach(async () => {
+  await pg.exec(`
+    DELETE FROM workspace_members; DELETE FROM project_members; DELETE FROM pod_members;
+    DELETE FROM grant_roles WHERE system_key IS NULL;
+    UPDATE grant_roles SET acts = '{}'::jsonb;
+  `);
+});
+
+describe("a team role's base is derived on save", () => {
+  it("a role that changes jobs sits on Editor; one that only reads, on Viewer", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    expect(crew.base).toBe("editor");
+    expect(crew.forPeople).toBe(true);
+    expect(crew.cameFrom).toBe("person");
+    const reader = await repo.create(ADMIN, {
+      name: "Reader",
+      permissions: ["entity.job.read"],
+      forPeople: true,
+    });
+    expect(reader.base).toBe("viewer");
+    const key = await repo.create(ADMIN, {
+      name: "Key role",
+      permissions: ["entity.job.read"],
+    });
+    expect(key.forPeople).toBe(false);
+    expect(key.base).toBeNull();
+  });
+
+  it("acts name only an act a check reads, with a known answer; a key role has none", async () => {
+    await expect(
+      repo.create(ADMIN, {
+        ...crewInput,
+        name: "Bad act",
+        acts: { "record.merge": "never" },
+      })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    await expect(
+      repo.create(ADMIN, {
+        ...crewInput,
+        name: "Bad answer",
+        acts: { "record.delete": "maybe" as never },
+      })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    await expect(
+      repo.create(ADMIN, {
+        name: "Key with acts",
+        permissions: ["entity.job.read"],
+        acts: { "record.delete": "never" },
+      })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+  });
+});
+
+describe("teamRoleOf: the nearest seat wins", () => {
+  it("project, then space, then pod; a seat that points nowhere holds its system row", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("project_members", PROJECT, ANA, "editor", crew.id);
+    await seat("workspace_members", SPACE, ANA, "viewer");
+    await q(
+      `INSERT INTO pod_members (user_id, pod_role) VALUES ($1, 'member')`,
+      [ANA]
+    );
+
+    const inProject = await teamRoleOf(db, ANA, {
+      workspaceId: SPACE,
+      projectId: PROJECT,
+    });
+    expect(inProject).toMatchObject({ seat: "project", role: { id: crew.id } });
+    const inSpace = await teamRoleOf(db, ANA, { workspaceId: SPACE });
+    expect(inSpace).toMatchObject({
+      seat: "space",
+      seatRole: "viewer",
+      role: { systemKey: "viewer", base: "viewer" },
+    });
+    const elsewhere = await teamRoleOf(db, ANA, { workspaceId: OTHER });
+    expect(elsewhere).toMatchObject({
+      seat: "pod",
+      role: { systemKey: "member", base: "viewer" },
+    });
+    expect(await teamRoleOf(db, BEN, { workspaceId: SPACE })).toBeNull();
+  });
+
+  it("a pointer the seat's role no longer matches is not honoured", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    // Another door made the seat a viewer and left the pointer.
+    await seat("workspace_members", SPACE, ANA, "viewer", crew.id);
+    expect(await teamRoleOf(db, ANA, { workspaceId: SPACE })).toMatchObject({
+      role: { systemKey: "viewer" },
+    });
+  });
+});
+
+describe("what a role answers reaches only who holds it", () => {
+  it("a custom role's never reaches its holder, never a plain Editor", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, ANA, "editor", crew.id);
+    await seat("workspace_members", SPACE, BEN, "editor");
+
+    expect(
+      (await roleAnswerOf(db, "record.delete", ANA, { workspaceId: SPACE }))
+        ?.answer
+    ).toBe("never");
+    // NEGATIVE CONTROL: Ben's seat says editor, like Ana's. Keyed by the
+    // role's id he gets the Editor row's default; keyed by the member role he
+    // would get Crew's "never".
+    expect(
+      await roleAnswerOf(db, "record.delete", BEN, { workspaceId: SPACE })
+    ).toMatchObject({ answer: "asks_first", role: { systemKey: "editor" } });
+  });
+
+  it("a default row's answer reaches everyone on it; the Owner row has none to change", async () => {
+    await seat("workspace_members", SPACE, BEN, "editor");
+    await seat("workspace_members", SPACE, OLA, "owner");
+    const [editor] = await db
+      .select()
+      .from(schema.grantRoles)
+      .where(eq(schema.grantRoles.systemKey, "editor"));
+    await repo.setActs(editor.id, { "record.delete": "goes_ahead" });
+    expect(
+      (await roleAnswerOf(db, "record.delete", BEN, { workspaceId: SPACE }))
+        ?.answer
+    ).toBe("goes_ahead");
+
+    const [owner] = await db
+      .select()
+      .from(schema.grantRoles)
+      .where(eq(schema.grantRoles.systemKey, "owner"));
+    await expect(
+      repo.setActs(owner.id, { "record.delete": "never" })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    // Even a stored "never" on the Owner row does not limit an owner.
+    await q(
+      `UPDATE grant_roles SET acts = '{"record.delete":"never"}' WHERE system_key = 'owner'`
+    );
+    expect(
+      (await roleAnswerOf(db, "record.delete", OLA, { workspaceId: SPACE }))
+        ?.answer
+    ).toBe("goes_ahead");
+  });
+
+  it("a default row keeps its permissions and is never archived", async () => {
+    const [viewer] = await db
+      .select()
+      .from(schema.grantRoles)
+      .where(eq(schema.grantRoles.systemKey, "viewer"));
+    await expect(
+      repo.update(ADMIN, viewer.id, { name: "Viewer", permissions: ["*"] })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    await expect(repo.archive(ADMIN, viewer.id)).rejects.toBeInstanceOf(
+      TeamRoleRefusal
+    );
+  });
+});
+
+describe("the write door keeps seats and roles together", () => {
+  it("a change of base rewrites every seat that holds the role", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, ANA, "editor", crew.id);
+    await repo.update(ADMIN, crew.id, {
+      name: "Crew",
+      permissions: ["entity.job.read"],
+    });
+    const { rows } = await q(
+      `SELECT role, team_role_id FROM workspace_members WHERE user_id = $1`,
+      [ANA]
+    );
+    expect(rows).toEqual([{ role: "viewer", team_role_id: crew.id }]);
+    expect(await teamRoleOf(db, ANA, { workspaceId: SPACE })).toMatchObject({
+      role: { id: crew.id, base: "viewer" },
+    });
+  });
+
+  it("refuses a base a holder's seat cannot carry, and writes nothing", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("project_members", PROJECT, ANA, "editor", crew.id);
+    await expect(
+      repo.update(ADMIN, crew.id, { name: "Crew", permissions: ["*"] })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    const { rows } = await q(`SELECT base FROM grant_roles WHERE id = $1`, [
+      crew.id,
+    ]);
+    expect(rows).toEqual([{ base: "editor" }]);
+  });
+
+  it("giving a role points the seat to it and writes its base", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, ANA, "viewer");
+    expect(
+      await repo.assignToSeat(
+        { kind: "space", workspaceId: SPACE, userId: ANA },
+        crew
+      )
+    ).toEqual({ seatRole: "editor" });
+    expect(await teamRoleOf(db, ANA, { workspaceId: SPACE })).toMatchObject({
+      role: { id: crew.id },
+      seatRole: "editor",
+    });
+    // No seat: nothing given.
+    expect(
+      await repo.assignToSeat(
+        { kind: "space", workspaceId: OTHER, userId: ANA },
+        crew
+      )
+    ).toBeNull();
+    // A held role is not archived.
+    await expect(repo.archive(ADMIN, crew.id)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+
+  it("refuses an owner's seat, a guest, the Owner row, and a change of pod admin", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, OLA, "owner");
+    await seat("project_members", PROJECT, GIL, "guest");
+    await q(
+      `INSERT INTO pod_members (user_id, pod_role) VALUES ($1, 'admin')`,
+      [ADMIN]
+    );
+    const refused = (p: Promise<unknown>) =>
+      expect(p).rejects.toBeInstanceOf(TeamRoleRefusal);
+    await refused(
+      repo.assignToSeat(
+        { kind: "space", workspaceId: SPACE, userId: OLA },
+        crew
+      )
+    );
+    await refused(
+      repo.assignToSeat(
+        { kind: "project", projectId: PROJECT, userId: GIL },
+        crew
+      )
+    );
+    await refused(repo.assignToSeat({ kind: "pod", userId: ADMIN }, crew));
+    const [owner] = await db
+      .select()
+      .from(schema.grantRoles)
+      .where(eq(schema.grantRoles.systemKey, "owner"));
+    await seat("workspace_members", SPACE, BEN, "editor");
+    await refused(
+      repo.assignToSeat(
+        { kind: "space", workspaceId: SPACE, userId: BEN },
+        owner
+      )
+    );
+  });
+});

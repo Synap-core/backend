@@ -1639,6 +1639,31 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_by",
     addedBy: "0505_grant_roles_pod_wide.sql",
   },
+  // Team roles (0595): every role read selects them, and every seat read of
+  // a person's team role names `team_role_id`.
+  ...(
+    [
+      "for_people",
+      "system_key",
+      "base",
+      "acts",
+      "cannot_see",
+      "template_slug",
+      "template_key",
+      "came_from",
+    ] as const
+  ).map((column) => ({
+    table: "grant_roles",
+    column,
+    addedBy: "0595_team_roles.sql",
+  })),
+  ...(["workspace_members", "project_members", "pod_members"] as const).map(
+    (table) => ({
+      table,
+      column: "team_role_id",
+      addedBy: "0595_team_roles.sql",
+    })
+  ),
 
   // apps — a developer's application identity (0309, App Connect v1). `public_id`
   // is the app id AND the `client_id` a grant carries; a missing column means a
