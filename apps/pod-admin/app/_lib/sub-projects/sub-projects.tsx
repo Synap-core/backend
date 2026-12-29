@@ -114,12 +114,14 @@ export function SubProjects({ projectId }: { projectId: string }) {
         parentProjectId: projectId,
       });
       if (out.status === "proposed") {
-        setProposalId(out.proposalId ?? "");
+        setProposalId("proposalId" in out ? out.proposalId : "");
         close();
         return;
       }
       void utils.projects.get.invalidate({ id: projectId });
-      if (out.status === "deduped") {
+      // The generated output types `status` as a string on every branch but
+      // this one: the deduped branch is the one carrying `reusedProjectId`.
+      if ("reusedProjectId" in out) {
         // Already a sub-project here: that one opens, and the person is told.
         addToast({
           title: t("sub.deduped", { name: out.name, noun }),

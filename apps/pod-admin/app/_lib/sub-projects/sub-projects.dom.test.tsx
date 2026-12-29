@@ -141,7 +141,9 @@ describe("the Sub-projects section", () => {
     const doors = [
       ...host.querySelectorAll<HTMLAnchorElement>("a[data-sub-project]"),
     ];
-    expect(doors.map((a) => a.textContent)).toEqual(["Kid 0", "Kid 1"]);
+    expect(doors.map((a) => a.querySelector(".truncate")?.textContent)).toEqual(
+      ["Kid 0", "Kid 1"]
+    );
     expect(doors[0]!.getAttribute("href")).toBe(
       "/projects/00000000-0000-4000-8000-000000000000"
     );
