@@ -306,6 +306,7 @@ describe("words", () => {
     const missing = [
       ...PAGE_TYPES.flatMap((type) => [
         ...templatesOf(type).map((template) => `template.${template}`),
+        ...templatesOf(type).map((template) => `template.${template}.for`),
         ...settingsOf(type).flatMap(words),
       ]),
       ...PAGE_PAPER.flatMap(words),

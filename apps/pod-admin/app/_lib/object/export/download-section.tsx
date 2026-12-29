@@ -143,6 +143,8 @@ export function DownloadSection({
                 key={item.key}
                 description={t(item.description)}
                 textValue={t(item.label)}
+                // Its line says who can read the PDF: never cut.
+                classNames={{ description: "whitespace-normal" }}
                 data-download-item={item.key}
                 data-disabled={item.disabled ? "" : undefined}
               >

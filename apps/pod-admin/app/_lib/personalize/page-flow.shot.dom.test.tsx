@@ -108,7 +108,7 @@ const PAGES: MadePage[] = [
 ];
 
 /** The page as the pod holds it. */
-const STORED = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:0;font-family:var(--synap-font-body);line-height:1.6}h1,h2{font-family:var(--synap-font-heading)}</style></head><body><main><header class="cover"><p class="eyebrow">Report</p><h1>Harbour repair review</h1></header><section><p>The harbour repair is on time. This note says where it stands.</p></section><section><h2>Where we are</h2><p>The north pier is closed and the new beams are in.</p></section><section><h2>What comes next</h2><p>Finish the deck before the autumn storms, then open the pier to boats.</p></section></main></body></html>`;
+const STORED = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font-family:var(--synap-font-body);line-height:1.6}h1,h2{font-family:var(--synap-font-heading)}</style></head><body><main><header class="cover"><p class="eyebrow">Report</p><h1>Harbour repair review</h1></header><section><p>The harbour repair is on time. This note says where it stands.</p></section><section><h2>Where we are</h2><p>The north pier is closed and the new beams are in.</p></section><section><h2>What comes next</h2><p>Finish the deck before the autumn storms, then open the pier to boats.</p></section></main></body></html>`;
 
 const answers = () =>
   reads()
@@ -180,7 +180,7 @@ const PageShare = () => (
 /** The page as the pod stores it, on the paper chosen for its PDF. */
 const Pdf = () => (
   <Box className="w-[420px]">
-    <div className="w-full p-4">
+    <div className="flex w-full flex-1 flex-col">
       <PdfStep
         pageId={PAGE}
         type="page"

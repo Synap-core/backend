@@ -90,11 +90,12 @@ export function MadePageShare({
       width="w-[420px]"
       sheetTitle={label}
     >
-      <div className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <>
         {pdf && (
           <PdfStep
             pageId={pageId}
             type={recipe.type}
+            slideSize={recipe.settings.size}
             workspaceId={workspaceId}
             startsAs={paper}
             onBack={leavePdf}
@@ -108,7 +109,11 @@ export function MadePageShare({
           ref={sections}
           tabIndex={-1}
           // Kept while the PDF is looked at: a link shown once stays.
-          className={pdf ? "hidden" : "flex flex-col gap-4 outline-none"}
+          className={
+            pdf
+              ? "hidden"
+              : "flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4 outline-none"
+          }
         >
           <WhoCanSee
             share={share}
@@ -137,7 +142,7 @@ export function MadePageShare({
             pages={(pages.data?.pages ?? []).filter((p) => p.pageId !== pageId)}
           />
         </div>
-      </div>
+      </>
     </PanelHost>
   );
 }

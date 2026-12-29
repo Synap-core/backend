@@ -167,6 +167,8 @@ function AsItIs({ onMove }: Pick<PagePanelProps, "onMove">) {
     <Button
       size="sm"
       variant="light"
+      // Its words on the content's edge.
+      className="-ms-3"
       onPress={() => onMove({ do: "document" })}
     >
       {t("asItIs")}
@@ -332,6 +334,7 @@ function Choose({
         recipe={recipe}
         documentId={documentId}
         workspaceId={workspaceId}
+        wide
         onMove={onMove}
       />
       <ExistsNote state={state} made={made} />
@@ -376,6 +379,7 @@ function PreviewStep(props: PagePanelProps) {
             <Button
               size="sm"
               variant="light"
+              className="-ms-3"
               onPress={() => onMove({ do: "choose" })}
             >
               {t("back")}

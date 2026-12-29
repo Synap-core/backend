@@ -1529,10 +1529,11 @@ describe("Share, on the page", () => {
       )!;
       const scale = Number(/scale\(([\d.]+)\)/.exec(box.innerHTML)![1]);
       const sheet = sheetSize({ ...DEFAULT_PAPER, paper: size });
-      expect(parseFloat(box.style.height) / scale).toBeGreaterThanOrEqual(
-        sheet.height
-      );
-      expect(328 / scale).toBeGreaterThan(sheet.width - 1);
+      const drawn = box.firstElementChild as HTMLElement;
+      // The whole sheet, and room for it beside its ground.
+      expect(parseFloat(drawn.style.height) / scale).toBeCloseTo(sheet.height);
+      expect(parseFloat(drawn.style.width) / scale).toBeCloseTo(sheet.width);
+      expect(parseFloat(drawn.style.width)).toBeLessThanOrEqual(304);
     }
   );
 

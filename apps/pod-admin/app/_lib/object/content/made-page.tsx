@@ -54,25 +54,29 @@ export {
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
 
-/** How small each type is drawn, in the panel and on a template's card. */
+/** How small each type is drawn in the panel. */
 const SCALE: Record<PageType, number> = { page: 0.6, slides: 0.4 };
-const CARD_SCALE: Record<PageType, number> = { page: 0.2, slides: 0.12 };
-/** The narrowest place a sheet is shown in: a 360 px phone's Share. */
-const NARROWEST = 328;
-/** The ground around a sheet, above and below it (`paperCss`). */
-const GROUND = 32;
+/** On a template's card: a variable, so a wide window can draw it larger. */
+const CARD_SCALE = "var(--card-scale)";
+/** The room for a sheet of paper: a 360 px phone's Share, its ground off. */
+const ROOM = { width: 304, height: 400 };
 
-/** The size that shows a whole sheet, upright or lying, on every window. */
-function sheetPicture(paper: PageSettings) {
+/** The sheet that shows whole, upright or lying, on every window. */
+function paperSheet(paper: PageSettings) {
   const { width, height } = sheetSize(paper);
-  // Lying, its width decides; upright, a height the popover has room for.
-  const scale = Math.min(NARROWEST / width, 420 / (height + GROUND));
-  return { scale, height: Math.ceil((height + GROUND) * scale) };
+  const scale = Math.min(ROOM.width / width, ROOM.height / height);
+  return { scale, width: width * scale, height: height * scale };
 }
 
-/** A picture is not scrolled, and its slides follow each other. */
+/**
+ * What a picture adds to the page, never a colour: it is not scrolled, a deck
+ * shows its first slide whole, and paper has no ground of its own (the
+ * picture draws it).
+ */
 const STILL =
-  "<style>html{overflow:hidden}section.slide{min-height:0}.stage{width:100%}</style>";
+  "<style>html{overflow:hidden}section.slide{min-height:0;padding:0;gap:0}section.slide~section.slide{display:none}.stage{width:100%;border:0;border-radius:0}</style>";
+const STILL_PAPER =
+  "<style>main{width:100%;min-height:100vh;margin:0;border:0}</style>";
 
 /**
  * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
@@ -157,7 +161,8 @@ export function MadePagePreview({
   return (
     <Picture
       type={recipe.type}
-      scale={(card ? CARD_SCALE : SCALE)[recipe.type]}
+      scale={card ? CARD_SCALE : SCALE[recipe.type]}
+      slide={recipe.type === "slides" ? recipe.settings.size : undefined}
       label={label}
       className={className}
     >
@@ -166,31 +171,54 @@ export function MadePagePreview({
   );
 }
 
-/** A page drawn small: a picture, not focusable. */
+/**
+ * A page drawn small: a picture, not focusable. A sheet in the page's own
+ * colours, on a tinted ground: a page runs off the foot, a slide and a sheet
+ * of paper are whole.
+ */
 function Picture({
   type,
   scale,
   label,
   className = "",
-  height,
+  slide,
+  paper,
   children,
 }: {
   type: PageType;
-  scale: number;
+  /** A number, or a CSS variable's. */
+  scale: number | string;
   /** Empty: a decoration of what already names it. */
   label: string;
   className?: string;
-  /** In pixels, when what it shows decides it. */
-  height?: number;
+  /** Slides: their size, "16:9" or "4:3". */
+  slide?: string | boolean;
+  /** The paper's size on screen, in pixels. */
+  paper?: { width: number; height: number };
   children: ReactNode;
 }) {
-  const size = `${100 / scale}%`;
-  return (
+  const size = `calc(100% / ${scale})`;
+  const ratio = slide === "4:3" ? 4 / 3 : 16 / 9;
+  const edge = label ? "inset-3 sm:inset-5" : "inset-2";
+  const top = label
+    ? "inset-x-3 bottom-0 top-3 rounded-t-md sm:inset-x-8 sm:top-6"
+    : "inset-x-2 bottom-0 top-2 rounded-t";
+  const sheet = (
     <div
-      {...(label ? { role: "img", "aria-label": label } : {})}
-      data-made-page-preview={label ? type : undefined}
-      className={`relative overflow-hidden bg-background ${label ? "rounded-xl ring-1 ring-inset ring-foreground/10" : ""} ${className}`}
-      style={{ height }}
+      className={`overflow-hidden bg-background shadow-medium ring-1 ring-foreground/20 ${
+        paper || slide ? "relative shrink-0 rounded-sm" : `absolute ${top}`
+      }`}
+      style={
+        paper
+          ? { width: paper.width, height: paper.height }
+          : slide
+            ? {
+                // As large as fits both ways.
+                width: `min(100cqw, calc(100cqh * ${ratio}))`,
+                aspectRatio: ratio,
+              }
+            : undefined
+      }
     >
       <div
         inert
@@ -199,6 +227,24 @@ function Picture({
       >
         {children}
       </div>
+    </div>
+  );
+  return (
+    <div
+      {...(label ? { role: "img", "aria-label": label } : {})}
+      data-made-page-preview={label ? type : undefined}
+      className={`relative overflow-hidden bg-foreground/10 ${label ? "rounded-xl" : ""} ${paper ? "flex justify-center py-3" : ""} ${className}`}
+    >
+      {slide ? (
+        <div
+          className={`absolute flex items-center justify-center ${edge}`}
+          style={{ containerType: "size" }}
+        >
+          {sheet}
+        </div>
+      ) : (
+        sheet
+      )}
     </div>
   );
 }
@@ -214,6 +260,7 @@ export function StoredPagePreview({
   title,
   html,
   paper,
+  slide,
   label,
 }: {
   pageId: string;
@@ -222,22 +269,28 @@ export function StoredPagePreview({
   title: string;
   html: string;
   paper?: PageSettings;
+  /** Slides: the size they were made in. */
+  slide?: string | boolean;
   label: string;
 }) {
   const { resolvedTheme } = useTheme();
   const page = useMemo(
-    () => withoutLinks(paper ? forPaper(html, paper, title) : html) + STILL,
+    () =>
+      withoutLinks(paper ? forPaper(html, paper, title) : html) +
+      STILL +
+      (paper ? STILL_PAPER : ""),
     [html, paper, title]
   );
+  const sheet = paper && paperSheet(paper);
   return (
     <Picture
       type={type}
-      {...(paper
-        ? { ...sheetPicture(paper), className: "w-full shrink-0" }
-        : {
-            scale: SCALE[type],
-            className: "h-[min(27rem,52dvh)] w-full shrink-0",
-          })}
+      scale={sheet ? sheet.scale : SCALE[type]}
+      paper={sheet}
+      slide={slide}
+      className={
+        sheet ? "w-full shrink-0" : "h-[min(20rem,40dvh)] w-full shrink-0"
+      }
       label={label}
     >
       <FillRegionContext.Provider value>

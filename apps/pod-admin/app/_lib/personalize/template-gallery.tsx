@@ -7,7 +7,7 @@
  * their number. A picture is the person's own document in that template.
  */
 
-import { useMemo, useRef, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, type KeyboardEvent } from "react";
 import { radioKeyTarget } from "../../(admin)/components/segmented-choice";
 import {
   MadePagePreview,
@@ -36,18 +36,20 @@ function Miniature({
   workspaceId,
   type,
   template,
+  shape,
 }: {
   source: ReturnType<typeof useSource>;
   documentId: string;
   workspaceId: string | null;
   type: PageType;
   template: PageTemplate;
+  /** The card's proportions, as a class. */
+  shape: string;
 }) {
   const recipe = useMemo(
     () => ({ ...defaultRecipe(type), template }),
     [type, template]
   );
-  const shape = type === "slides" ? "aspect-[8/9]" : "aspect-[4/5]";
   if (!text.data || !facts.data) {
     // Not read: the template can still be chosen by its name.
     return (
@@ -75,17 +77,28 @@ export function TemplateGallery({
   recipe,
   documentId,
   workspaceId,
+  wide = false,
   onMove,
 }: {
   recipe: PageRecipe;
   documentId: string;
   workspaceId: string | null;
+  /** In the panel, which is wide from `sm` up: larger, flatter cards. */
+  wide?: boolean;
   onMove: (move: PanelMove) => void;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const source = useSource(documentId);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const { type } = recipe;
+  const forId = useId();
+  // Never so large that a page falls under the width its columns need.
+  const scale =
+    type === "slides"
+      ? "[--card-scale:0.2]"
+      : wide
+        ? "[--card-scale:0.23] sm:[--card-scale:0.34]"
+        : "[--card-scale:0.23]";
   const options = templatesOf(type);
   const pick = (template: PageTemplate) => onMove({ do: "template", template });
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -99,16 +112,16 @@ export function TemplateGallery({
     <div
       role="radiogroup"
       aria-label={t("template.label")}
-      className={`grid gap-3 ${options.length > 4 ? "grid-cols-3" : "grid-cols-4"}`}
+      className="grid grid-cols-2 gap-x-3 gap-y-4"
     >
       {options.map((template, i) => {
         const chosen = recipe.template === template;
         const label = templateWord(t, template);
         return (
-          <div key={template} className="group relative min-w-0 pb-6">
+          <div key={template} className="group relative min-w-0">
             <div
               aria-hidden
-              className={`overflow-hidden rounded-lg ${chosen ? "ring-2 ring-primary ring-offset-2 ring-offset-content1" : "ring-1 ring-foreground/15 group-hover:ring-foreground/40"}`}
+              className={`overflow-hidden rounded-lg ${scale} ${chosen ? "ring-2 ring-primary ring-offset-2 ring-offset-content1" : "ring-1 ring-foreground/15 group-hover:ring-foreground/40"}`}
             >
               <Miniature
                 source={source}
@@ -116,9 +129,15 @@ export function TemplateGallery({
                 workspaceId={workspaceId}
                 type={type}
                 template={template}
+                shape={
+                  wide
+                    ? "aspect-[4/3] w-full sm:aspect-[2/1]"
+                    : "aspect-[4/3] w-full"
+                }
               />
             </div>
-            {/* Over the picture, not around it: a frame is no button's child. */}
+            {/* The button is its name; its pressable area is the whole card,
+                laid over the picture: a frame is no button's child. */}
             <button
               ref={(el) => {
                 buttons.current[i] = el;
@@ -126,18 +145,21 @@ export function TemplateGallery({
               type="button"
               role="radio"
               aria-checked={chosen}
+              aria-describedby={`${forId}${template}`}
               tabIndex={chosen ? 0 : -1}
               title={label}
               onClick={() => pick(template)}
               onKeyDown={(e) => onKeyDown(e, i)}
-              className="absolute inset-0 flex min-w-0 items-end justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus"
+              className={`type-meta mt-2 block w-full truncate text-left font-medium outline-none before:absolute before:inset-0 before:rounded-lg before:content-[''] focus-visible:before:outline focus-visible:before:outline-2 focus-visible:before:outline-offset-4 focus-visible:before:outline-focus ${chosen ? "text-foreground" : "text-foreground/80"}`}
             >
-              <span
-                className={`type-meta truncate ${chosen ? "font-medium text-foreground" : "text-foreground/65"}`}
-              >
-                {label}
-              </span>
+              {label}
             </button>
+            <p
+              id={`${forId}${template}`}
+              className="type-meta text-foreground/65"
+            >
+              {t(`template.${template}.for`)}
+            </p>
           </div>
         );
       })}

@@ -25,6 +25,7 @@ import { Fields } from "./settings-fields";
 export function PdfStep({
   pageId,
   type,
+  slideSize,
   workspaceId,
   startsAs,
   onMake,
@@ -32,6 +33,8 @@ export function PdfStep({
 }: {
   pageId: string;
   type: PageType;
+  /** Slides: the size they were made in. */
+  slideSize?: string | boolean;
   workspaceId: string | null;
   /** The paper it was once laid out for; null for the usual one. */
   startsAs: PageSettings | null;
@@ -56,50 +59,54 @@ export function PdfStep({
   const page = release ? released : latest;
   const onPaper = type === "slides" ? undefined : paper;
   return (
-    <div className="flex flex-col gap-4" data-pdf-step="">
-      <h2
-        ref={heading}
-        tabIndex={-1}
-        className="type-row-title font-medium text-foreground outline-none"
-      >
-        {t("pdf.title")}
-      </h2>
-      {page.isError ? (
-        <ResourceRowError
-          compact
-          message={t("preview.failed")}
-          onRetry={() => void page.refetch()}
-        />
-      ) : page.data ? (
-        <StoredPagePreview
-          pageId={pageId}
-          workspaceId={workspaceId}
-          type={type}
-          title={page.data.document.title}
-          html={page.data.content}
-          paper={onPaper}
-          label={t("pdf.preview")}
-        />
-      ) : (
-        <div
-          role="status"
-          aria-label={t("preview.loading")}
-          className="h-64 w-full shrink-0 animate-pulse rounded-xl bg-foreground/[0.04]"
-        />
-      )}
-      <p className="type-meta text-foreground/65">
-        {t(type === "slides" ? "pdf.slides" : "pdf.sheet")}
-        {release && ` ${t("pdf.release")}`}
-      </p>
-      {onPaper && (
-        <Fields
-          fields={PAGE_PAPER}
-          values={paper}
-          onSet={(key, value) => setPaper({ ...paper, [key]: value })}
-        />
-      )}
-      <div className="flex items-center justify-between gap-2">
-        <Button size="sm" variant="light" onPress={onBack}>
+    <div className="flex min-h-0 w-full flex-1 flex-col" data-pdf-step="">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="type-row-title font-medium text-foreground outline-none"
+        >
+          {t("pdf.title")}
+        </h2>
+        {page.isError ? (
+          <ResourceRowError
+            compact
+            message={t("preview.failed")}
+            onRetry={() => void page.refetch()}
+          />
+        ) : page.data ? (
+          <StoredPagePreview
+            pageId={pageId}
+            workspaceId={workspaceId}
+            type={type}
+            title={page.data.document.title}
+            html={page.data.content}
+            paper={onPaper}
+            slide={type === "slides" ? (slideSize ?? true) : undefined}
+            label={t("pdf.preview")}
+          />
+        ) : (
+          <div
+            role="status"
+            aria-label={t("preview.loading")}
+            className="h-64 w-full shrink-0 animate-pulse rounded-xl bg-foreground/[0.04]"
+          />
+        )}
+        <p className="type-meta text-foreground/65">
+          {t(type === "slides" ? "pdf.slides" : "pdf.sheet")}
+          {release && ` ${t("pdf.release")}`}
+        </p>
+        {onPaper && (
+          <Fields
+            fields={PAGE_PAPER}
+            values={paper}
+            onSet={(key, value) => setPaper({ ...paper, [key]: value })}
+          />
+        )}
+      </div>
+      {/* In reach, however far the rest scrolls. */}
+      <div className="flex items-center justify-between gap-2 border-t border-foreground/[0.06] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <Button size="sm" variant="light" className="-ms-3" onPress={onBack}>
           {t("back")}
         </Button>
         <Button size="sm" color="primary" onPress={() => onMake(onPaper)}>

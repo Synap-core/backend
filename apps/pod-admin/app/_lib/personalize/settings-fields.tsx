@@ -48,7 +48,7 @@ export function Fields({
   const t = useT(PERSONALIZE_CATALOGS);
   return (
     <div className="grid grid-cols-2 items-end gap-x-4 gap-y-3">
-      {fields.map((field) => {
+      {fields.map((field, i) => {
         const value = values[field.key];
         const set = (next: string | boolean) => onSet(field.key, next);
         return field.type === "boolean" ? (
@@ -67,6 +67,10 @@ export function Fields({
         ) : (
           <Select
             key={field.key}
+            // The last one alone takes its row.
+            className={
+              i === fields.length - 1 && i % 2 === 0 ? "col-span-2" : undefined
+            }
             size="sm"
             label={t(settingKey(field))}
             selectedKeys={[String(value)]}
