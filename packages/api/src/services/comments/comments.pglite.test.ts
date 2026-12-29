@@ -6,7 +6,7 @@
  * `documents` VisibilityRule) and the REAL message door, on PGlite.
  *
  * Pinned:
- *   - the write floor is READ access (V2): a viewer comments, a stranger gets
+ *   - the write floor is READ access (V2): a viewer whose role may comment comments, a stranger gets
  *     NOT_FOUND and no room is minted for them;
  *   - another member OPENS the thread (the old owner-private THREAD answered
  *     NOT_FOUND): room visible, messages readable through the channel door;
@@ -205,6 +205,22 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor'),($6,$2,$7,'viewer')`,
     [randomUUID(), WS, OWNER, randomUUID(), EDITOR, randomUUID(), VIEWER]
+  );
+  // A plain space viewer may no longer comment (founder, 29 Dec 2026: "viewer
+  // can only view, member can interact"; `role-interaction.pglite.test.ts`
+  // pins the refusal). This file's VIEWER stands for a read-only person whose
+  // role says they may comment: a role on the Viewer base with the act
+  // `comment.create` going ahead, held on their seat.
+  const [{ id: commenterRole }] = (
+    await q<{ id: string }>(
+      `insert into grant_roles (scope, name, permissions, for_people, base, acts, came_from)
+       values ('pod', 'Commenter', ARRAY['entity.*.read']::text[], true, 'viewer', '{"comment.create":"goes_ahead"}'::jsonb, 'person')
+       returning id`
+    )
+  ).rows;
+  await q(
+    `update workspace_members set team_role_id = $1 where workspace_id = $2 and user_id = $3`,
+    [commenterRole, WS, VIEWER]
   );
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner'),($3,$4,'member')`,

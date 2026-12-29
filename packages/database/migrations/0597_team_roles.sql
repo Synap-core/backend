@@ -31,9 +31,12 @@
 -- ACTIVE pod role named like one of them (case and outer spaces ignored) is
 -- renamed first, as 0505 did: " (2)", " (3)"… skipping a taken name.
 --
--- NO BEHAVIOUR CHANGE: no seat points anywhere yet, and a system row's acts
--- are empty, so every answer is its base's default, which is what the role
--- checks already do. Fresh installs also get the columns from
+-- Acts of the system rows: Editor asks first for deleting; Member goes ahead
+-- for the four interaction acts (message.post, comment.create, session.start,
+-- ask.answer; `systemRoleActs`), which its base Viewer never does (founder,
+-- 29 Dec 2026: viewer can only view, member can interact). That is a
+-- behaviour change for a space viewer, who could post and comment on read
+-- access alone. No seat points anywhere yet. Fresh installs also get the columns from
 -- 0000_baseline_schema.sql. Re-runnable: IF NOT EXISTS, ON CONFLICT.
 
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "for_people" boolean NOT NULL DEFAULT false;
@@ -132,7 +135,8 @@ VALUES
   ('pod', NULL, 'Viewer', 'Sees everything but secrets, changes nothing.',
    ARRAY['entity.*.read','document.read','view.read','relation.read','project.read','session.read','proposal.read','channel.read','automation.read','playbook.read','event.read','agent.read','skill.read','tool.read','installation.read','preference.read','facet.read','track.read','artifact.read','cell.read','library.read','feed.read','link.read','notification.read','inbox.read','command.read','source.read','messaging.read','relation_def.read','renderer.read','role.read','share.read','profile.read','property_def.read']::text[],
    true, 'viewer', 'viewer', '{}'::jsonb, 'system'),
-  ('pod', NULL, 'Member', 'On the pod with no role of their own: sees, changes nothing.',
+  ('pod', NULL, 'Member', 'On the pod with no role of their own: sees, and takes part (posts, comments, starts sessions, answers), changes no record.',
    ARRAY['entity.*.read','document.read','view.read','relation.read','project.read','session.read','proposal.read','channel.read','automation.read','playbook.read','event.read','agent.read','skill.read','tool.read','installation.read','preference.read','facet.read','track.read','artifact.read','cell.read','library.read','feed.read','link.read','notification.read','inbox.read','command.read','source.read','messaging.read','relation_def.read','renderer.read','role.read','share.read','profile.read','property_def.read']::text[],
-   true, 'member', 'viewer', '{}'::jsonb, 'system')
+   true, 'member', 'viewer',
+   '{"message.post": "goes_ahead", "comment.create": "goes_ahead", "session.start": "goes_ahead", "ask.answer": "goes_ahead"}'::jsonb, 'system')
 ON CONFLICT ("system_key") DO NOTHING;

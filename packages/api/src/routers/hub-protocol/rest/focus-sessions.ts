@@ -303,6 +303,10 @@ import { revertSession } from "../../../services/focus-sessions/revert-session.j
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
 import {
+  assertRoleMayAnswerSession,
+  assertRoleMayInteract,
+} from "../../../utils/role-interaction.js";
+import {
   completeRunBodySchema,
   settleRunTurnEnd,
 } from "../../../services/runs/run-turn-end.js";
@@ -2796,6 +2800,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         body.agentUserId !== undefined
           ? resolvedAgentUserId
           : await resolveCaptureActorUserId(c, resolvedAgentUserId);
+      // The role's act `session.start`, for the person this key acts for: asked
+      // at the space and project this door was GIVEN.
+      await assertRoleMayInteract(userId, "session.start", {
+        workspaceId,
+        projectId: body.projectId ?? null,
+      });
       const result = await createFocusSession({
         userId,
         workspaceId,
@@ -5611,6 +5621,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The role's act `ask.answer`, at the session's own space and project.
+      await assertRoleMayAnswerSession(acting.userId, id);
       const label = parsed.data.expectedLabel ?? "";
       if (parsed.data.rejectRelayed) {
         const corrected = await correctRelayedAnswer({

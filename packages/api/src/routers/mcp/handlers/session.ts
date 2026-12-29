@@ -41,6 +41,7 @@ import {
   personTimeZone,
 } from "@synap/database";
 import { proposedMessageFor } from "../../../utils/permission-check.js";
+import { assertRoleMayInteract } from "../../../utils/role-interaction.js";
 import {
   withParentSessionId,
   attachParentSessionIds,
@@ -734,6 +735,12 @@ export const sessionHandlers = {
           criteria: args.criteria as SessionCriterion[] | undefined,
         };
     let result: Awaited<ReturnType<typeof createFocusSession>>;
+    // The role's act `session.start`: asked at the space and project this
+    // door was GIVEN (a space the service resolves itself is not known here).
+    await assertRoleMayInteract(userId, "session.start", {
+      workspaceId: confinedWorkspaceId,
+      projectId: args.projectId,
+    });
     try {
       result = await createFocusSession({
         userId,

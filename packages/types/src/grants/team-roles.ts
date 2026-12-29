@@ -20,6 +20,11 @@
  * The vocabulary of acts and answers comes from the role settings of PR #2968
  * (`place-answers`), which this replaces.
  *
+ * INTERACTION acts (post, comment, start a session, answer): the Viewer base
+ * never interacts, the Member row (on the Viewer base) goes ahead. Behaviour
+ * change of 29 Dec 2026: a space viewer could post and comment with read
+ * access only.
+ *
  * Pure: safe in the pod, the browser, relay and the CLI.
  */
 
@@ -65,6 +70,10 @@ export const ROLE_ACTS = [
   "role.add",
   "role.change",
   "role.remove",
+  "message.post",
+  "comment.create",
+  "session.start",
+  "ask.answer",
 ] as const;
 export type RoleAct = (typeof ROLE_ACTS)[number];
 
@@ -76,7 +85,30 @@ export type RoleAct = (typeof ROLE_ACTS)[number];
  */
 export const ANSWERED_ROLE_ACTS = [
   "record.delete",
+  "message.post",
+  "comment.create",
+  "session.start",
+  "ask.answer",
 ] as const satisfies readonly RoleAct[];
+
+/**
+ * The INTERACTION acts (founder, 29 Dec 2026: "viewer can only view, member
+ * can interact"): posting a message, commenting, starting a session, answering
+ * a session's question. An interaction is allowed or not: "asks first" is no
+ * answer for it (no ask flow exists), so a role may only say never or goes
+ * ahead. A viewer never interacts; the Member row goes ahead.
+ */
+export const INTERACTION_ROLE_ACTS = [
+  "message.post",
+  "comment.create",
+  "session.start",
+  "ask.answer",
+] as const satisfies readonly RoleAct[];
+export type InteractionRoleAct = (typeof INTERACTION_ROLE_ACTS)[number];
+
+export function isInteractionRoleAct(act: string): act is InteractionRoleAct {
+  return (INTERACTION_ROLE_ACTS as readonly string[]).includes(act);
+}
 export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
 
 export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
@@ -94,6 +126,20 @@ export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
  * deletion, a missing permission refuses only a role that really lacks it.
  */
 export const EDITOR_ASKS_FIRST_PERMISSIONS = ["entity.*.delete"] as const;
+
+/**
+ * What a system row says in its acts (seeded by 0597): Editor asks first for
+ * deleting a record; Member goes ahead for every interaction act (its base,
+ * Viewer, never interacts); the others say nothing and take their base's.
+ */
+export function systemRoleActs(key: TeamRoleSystemKey): TeamRoleActs {
+  if (key === "editor") return { "record.delete": "asks_first" };
+  if (key === "member")
+    return Object.fromEntries(
+      INTERACTION_ROLE_ACTS.map((act) => [act, "goes_ahead" as const])
+    );
+  return {};
+}
 
 /**
  * A system row's permissions (seeded by 0597): its member role's
@@ -133,7 +179,10 @@ export function teamRoleBase(
  * checks did before team roles (and the defaults of #2968). An owner goes
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
- * switch). A viewer asks first for everything.
+ * switch). A viewer asks first for everything, except that it never
+ * interacts (an interaction act: posting, commenting, starting a session,
+ * answering): "viewer can only view" (founder, 29 Dec 2026). Admin and editor
+ * go ahead for interaction acts.
  *
  * Pinned by `team-roles.test.ts`: a default never becomes looser by a release,
  * since a default changed here changes what people may do on every pod.
@@ -146,7 +195,7 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
     case "editor":
       return act === "record.delete" ? "asks_first" : "goes_ahead";
     case "viewer":
-      return "asks_first";
+      return isInteractionRoleAct(act) ? "never" : "asks_first";
   }
 }
 

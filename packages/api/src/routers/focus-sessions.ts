@@ -198,6 +198,10 @@ import {
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import { canUserSeeChannel } from "../utils/channel-visibility.js";
 import {
+  assertRoleMayAnswerSession,
+  assertRoleMayInteract,
+} from "../utils/role-interaction.js";
+import {
   attachNextMove,
   type SessionUnitCounts,
 } from "../services/focus-sessions/session-path-sections.js";
@@ -2371,6 +2375,12 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // The role's act `session.start`: asked at the space and project this
+      // door was GIVEN (a space the service resolves itself is not known here).
+      await assertRoleMayInteract(ctx.userId, "session.start", {
+        workspaceId: input.workspaceId ?? null,
+        projectId: input.projectId ?? null,
+      });
       // A framed view's start: its trust from the pod's own rows.
       const issuer = input.viewContext
         ? await (
@@ -3944,6 +3954,11 @@ export const focusSessionsRouter = router({
       }
       // The session's own space + project name the key's reach (D3).
       await assertKeyMayWrite(await answerGrantWrite(input.sessionId));
+      // The role's act `ask.answer`, at the session's own space and project.
+      await assertRoleMayAnswerSession(
+        requireUserId(ctx.userId),
+        input.sessionId
+      );
       const label = input.expectedLabel ?? "";
       if (input.rejectRelayed) {
         const corrected = await correctRelayedAnswer({

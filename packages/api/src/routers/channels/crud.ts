@@ -80,6 +80,7 @@ import {
   resolveContextItemNames,
 } from "./helpers.js";
 import { createLogger } from "@synap-core/core";
+import { assertRoleMayPostToChannel } from "../../utils/role-interaction.js";
 import { withoutServerOwnedMessageMeta } from "@synap-core/types/agents";
 
 const logger = createLogger({ module: "channels" });
@@ -735,6 +736,10 @@ export const crudProcedures = {
           message: "narrate is only valid on run channels",
         });
       }
+
+      // A person's line is the role's act `message.post`.
+      if (input.role === "user")
+        await assertRoleMayPostToChannel(ctx.userId, input.channelId);
 
       if (input.role === "user" && input.triggerAI) {
         const { postChannelMessage } =

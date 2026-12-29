@@ -103,6 +103,7 @@ import { getConfinedWorkspace } from "../confine-workspace.js";
 import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
+import { assertRoleMayPostToChannel } from "../../../utils/role-interaction.js";
 import {
   assertMessageAnchorAllowed,
   MessageAnchorSchema,
@@ -1337,6 +1338,10 @@ export function registerThreadsRoutes(app: HubHono): void {
       // may only read a session's room cannot talk in it.
       const denial = await grantWriteDenial(await roomPostGrantWrite(room));
       if (denial) return c.json({ error: denial }, 403);
+
+      // The role's act `message.post`, for the person this key acts for (an
+      // AI for a viewer is refused too). Before anything is written.
+      await assertRoleMayPostToChannel(userId, threadId);
 
       const anchorGate = await gateMessageAnchor(
         body.metadata,

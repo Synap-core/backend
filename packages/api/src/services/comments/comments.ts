@@ -121,6 +121,10 @@ import {
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
 import { zodIssuesSentence } from "../../utils/zod-field-errors.js";
 import {
+  assertRoleMayAnswerSession,
+  assertRoleMayInteract,
+} from "../../utils/role-interaction.js";
+import {
   grantWriteDenial,
   type GrantWriteInput,
 } from "../../utils/grant-write-check.js";
@@ -415,6 +419,9 @@ async function openAnchoredRoom(userId: string, anchor: unknown) {
   const object = anchorObjectRef(parsed.data);
   // Write floor = READ access to the object (V2); mints the room if absent.
   const room = await ensureObjectChannelFor(userId, object);
+  await assertRoleMayInteract(userId, "comment.create", {
+    workspaceId: room.workspaceId ?? null,
+  });
   await assertMayComment(object, room.workspaceId ?? null);
   return { anchor: parsed.data, object, room };
 }
@@ -550,6 +557,8 @@ async function answerFromThread(p: {
     if (await grantWriteDenial(await answerGrantWrite(ref.sessionId))) {
       return undefined;
     }
+    // The role's act `ask.answer`: a refusal leaves the question open.
+    await assertRoleMayAnswerSession(p.userId, ref.sessionId);
     // The door floors on the session's owner: anyone else is `not_found`.
     const result = await answerSessionSlot({
       sessionId: ref.sessionId,
@@ -648,6 +657,12 @@ export async function postComment(
       roomWorkspaceId = current.workspaceId ?? null;
     }
   }
+
+  // The role's act `comment.create` (a viewer only views), for the person this
+  // comment is by, an AI for them included. Before anything is written.
+  await assertRoleMayInteract(params.userId, "comment.create", {
+    workspaceId: roomWorkspaceId,
+  });
 
   // A scoped key (a person's app token, an agent's key) takes part in an
   // object's conversation only as its grant allows (`objectCommentGrant`). A

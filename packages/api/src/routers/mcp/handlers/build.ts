@@ -119,6 +119,7 @@ import {
   type PlaybookDoorIdentity,
   type PlaybookDoorOutcome,
 } from "../../hub-protocol/playbook-doors.js";
+import { assertRoleMayPostToChannel } from "../../../utils/role-interaction.js";
 import {
   compactScorecard,
   computePlaybookScorecards,
@@ -1853,6 +1854,8 @@ export const buildHandlers = {
         refs: args.refs,
         cause: args.cause,
       });
+      // The role's act `message.post`, before the post is written.
+      await assertRoleMayPostToChannel(userId, resolved.channelId);
       const { postChannelMessage } =
         await import("../../../services/messaging/post-message.js");
       const posted = await postChannelMessage({
@@ -1949,6 +1952,9 @@ export const buildHandlers = {
         if (life.derived) derivedNote = derivedResolvesWhenNote(resolvesWhen);
       }
     }
+    // The role's act `message.post`, before the post is written.
+    if (typeof args.channelId === "string")
+      await assertRoleMayPostToChannel(userId, args.channelId);
     const { postChannelMessage } =
       await import("../../../services/messaging/post-message.js");
     const result = await postChannelMessage({

@@ -65,6 +65,7 @@
 
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { findSlotIndex, slotKeyAt, slotRefAt } from "./slot-keys.js";
 import { askRevised } from "./ask-version.js";
 import {
@@ -212,6 +213,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { shortenTitle } from "@synap-core/types/titles";
 import { clip } from "../../utils/section-excerpt.js";
 import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
+import { assertRoleMayAnswerSession } from "../../utils/role-interaction.js";
 import {
   NO_POD_STAKES_FACTS,
   podForcesCommitment,
@@ -2793,6 +2795,15 @@ export async function relaySessionAnswer(p: {
   if (!p.messageId && !wantedLabel) return { status: "address_required" };
   const denial = await grantWriteDenial(await answerGrantWrite(p.sessionId));
   if (denial) return { status: "forbidden", reason: denial };
+  // The role's act `ask.answer` for the person the agent relays for (an
+  // answer relayed for a viewer is refused too), at the session's own place.
+  try {
+    await assertRoleMayAnswerSession(p.userId, p.sessionId);
+  } catch (err) {
+    if (err instanceof TRPCError)
+      return { status: "forbidden", reason: err.message };
+    throw err;
+  }
   const session = await db.query.focusSessions.findFirst({
     where: and(
       eq(focusSessions.id, p.sessionId),

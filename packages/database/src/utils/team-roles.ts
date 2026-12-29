@@ -30,6 +30,7 @@ import {
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
+  systemRoleActs,
   type MemberRole,
   type RoleAct,
   type RoleAnswer,
@@ -241,11 +242,18 @@ export async function systemTeamRole(
     .where(eq(grantRoles.systemKey, key))
     .limit(1);
   const base = baseOfSystemKey(key);
-  // A pod that has not run 0597 has no row: its answers are the defaults,
-  // which are what the role checks already do.
+  // A pod that has not run 0597 has no row: its answers are the defaults and
+  // what the seed would say (`systemRoleActs`).
   return row
     ? view(row, base)
-    : { id: null, name: key, base, acts: {}, systemKey: key, permissions: [] };
+    : {
+        id: null,
+        name: key,
+        base,
+        acts: systemRoleActs(key),
+        systemKey: key,
+        permissions: [],
+      };
 }
 
 /** The role a seat holds: its live pointer, else its role's default row. */

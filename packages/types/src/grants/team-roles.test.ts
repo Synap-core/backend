@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { memberRolePermissions } from "./member-roles.js";
 import {
   ANSWERED_ROLE_ACTS,
+  INTERACTION_ROLE_ACTS,
   ROLE_ACTS,
   answerWithin,
   baseOfSystemKey,
@@ -9,6 +10,7 @@ import {
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
+  systemRoleActs,
   systemRolePermissions,
   teamRoleBase,
 } from "./team-roles.js";
@@ -70,9 +72,59 @@ describe("what a role answers", () => {
     expect(table.editor!["record.delete"]).toBe("asks_first");
     expect(table.viewer!["record.delete"]).toBe("asks_first");
     expect(table.editor!["record.change"]).toBe("goes_ahead");
-    expect(new Set(Object.values(table.viewer!))).toEqual(
-      new Set(["asks_first"])
-    );
+    // A viewer asks first for everything it may not do outright, except that
+    // it never interacts; every other base goes ahead for an interaction.
+    for (const act of ROLE_ACTS)
+      expect(table.viewer![act]).toBe(
+        (INTERACTION_ROLE_ACTS as readonly string[]).includes(act)
+          ? "never"
+          : "asks_first"
+      );
+    for (const base of ["owner", "admin", "editor"] as const)
+      for (const act of INTERACTION_ROLE_ACTS)
+        expect(table[base]![act]).toBe("goes_ahead");
+  });
+
+  it("a viewer never interacts, the Member row (on the Viewer base) goes ahead; a default never loosens", () => {
+    expect(INTERACTION_ROLE_ACTS).toEqual([
+      "message.post",
+      "comment.create",
+      "session.start",
+      "ask.answer",
+    ]);
+    for (const act of INTERACTION_ROLE_ACTS) {
+      expect(roleAnswer({ base: "viewer", acts: {} }, act)).toBe("never");
+      const viewerRow = { base: "viewer" as const, systemKey: "viewer" };
+      expect(
+        roleAnswer({ ...viewerRow, acts: systemRoleActs("viewer") }, act)
+      ).toBe("never");
+      expect(
+        roleAnswer(
+          {
+            base: baseOfSystemKey("member"),
+            systemKey: "member",
+            acts: systemRoleActs("member"),
+          },
+          act
+        )
+      ).toBe("goes_ahead");
+    }
+    expect(systemRoleActs("member")).toEqual({
+      "message.post": "goes_ahead",
+      "comment.create": "goes_ahead",
+      "session.start": "goes_ahead",
+      "ask.answer": "goes_ahead",
+    });
+    expect(systemRoleActs("editor")).toEqual({ "record.delete": "asks_first" });
+    for (const key of ["owner", "admin", "viewer"] as const)
+      expect(systemRoleActs(key)).toEqual({});
+    // Member changes no record: its base still asks first for those.
+    expect(
+      roleAnswer(
+        { base: "viewer", acts: systemRoleActs("member") },
+        "record.delete"
+      )
+    ).toBe("asks_first");
   });
 
   it("a role's own answer wins over its base's; an act it does not name takes the base's", () => {
@@ -116,7 +168,13 @@ describe("what a role answers", () => {
   });
 
   it("only acts a check reads may be answered today", () => {
-    expect(ANSWERED_ROLE_ACTS).toEqual(["record.delete"]);
+    expect(ANSWERED_ROLE_ACTS).toEqual([
+      "record.delete",
+      "message.post",
+      "comment.create",
+      "session.start",
+      "ask.answer",
+    ]);
   });
 });
 
@@ -135,6 +193,11 @@ describe("seats and system rows", () => {
     expect(systemKeyOfSeatRole("editor", "space")).toBe("editor");
     expect(systemKeyOfSeatRole("guest", "project")).toBe("viewer");
     expect(systemKeyOfSeatRole("superuser", "space")).toBe("viewer");
+    // The nearest seat wins, each read in the words of its place: a pod
+    // member is the Member row, a space viewer the Viewer row.
+    expect(systemKeyOfSeatRole("viewer", "space")).toBe("viewer");
+    expect(systemKeyOfSeatRole("viewer", "project")).toBe("viewer");
+    expect(systemKeyOfSeatRole("member", "space")).toBe("viewer");
     expect(baseOfSystemKey("member")).toBe("viewer");
     expect(baseOfSystemKey("owner")).toBe("owner");
   });

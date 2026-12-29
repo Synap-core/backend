@@ -147,6 +147,7 @@ import {
 } from "../../services/chat-turns/chat-turn-runtime.js";
 import { withTurnStreamSignal } from "../../utils/channel-turn-transport.js";
 import { currentTurnTimer } from "../../services/chat-turns/chat-turn-timing.js";
+import { assertRoleMayInteract } from "../../utils/role-interaction.js";
 import {
   channelSendMessageInputSchema,
   redactTurnContext,
@@ -398,6 +399,10 @@ export const sendMessageProcedure = protectedProcedure
         message: "Channel not found or access denied",
       });
     }
+    // A person's post (or an AI's for them) is the role's act `message.post`:
+    // a role that only views may not talk here. Before anything is written
+    // to this channel.
+    await assertRoleMayInteract(userId, "message.post", channel);
 
     // An anchored comment may only name a proposal the caller can see — and, on
     // a session channel, one of that session's proposals. Before any write.

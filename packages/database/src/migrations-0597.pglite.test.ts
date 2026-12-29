@@ -4,8 +4,9 @@
  *  - the five default rows (Owner, Admin, Editor, Viewer, Member) exist, for
  *    people, with permissions = `systemRolePermissions(key)` TODAY (a change
  *    of the access areas fails here until a migration refreshes them), their
- *    base, no answers but Editor's "asks first" before deleting (so a role
- *    copied from Editor asks too), `came_from` system;
+ *    base, their acts (`systemRoleActs`: Editor "asks first" before deleting,
+ *    so a role copied from Editor asks too; Member goes ahead for the four
+ *    interaction acts), `came_from` system;
  *  - an existing active role already named like one of them keeps its
  *    content under " (2)" (or the next free suffix); an archived one and a
  *    person role keep their name;
@@ -26,6 +27,8 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
+  INTERACTION_ROLE_ACTS,
+  systemRoleActs,
   systemRolePermissions,
   TEAM_ROLE_SYSTEM_KEYS,
 } from "@synap-core/types/grants";
@@ -132,9 +135,7 @@ describe("0597 — team roles", () => {
     for (const r of seeded) {
       expect(r.permissions).toEqual(systemRolePermissions(r.system_key!));
       expect(r.for_people).toBe(true);
-      expect(r.acts).toEqual(
-        r.system_key === "editor" ? { "record.delete": "asks_first" } : {}
-      );
+      expect(r.acts).toEqual(systemRoleActs(r.system_key!));
       expect(r.came_from).toBe("system");
       expect(r.base).toBe(r.system_key === "member" ? "viewer" : r.system_key);
     }
@@ -145,6 +146,19 @@ describe("0597 — team roles", () => {
       "Owner",
       "Viewer",
     ]);
+  });
+
+  it("the Member row goes ahead for the four interaction acts; no other row does (a viewer only views)", async () => {
+    const seeded = (await rows()).filter((r) => r.system_key);
+    const member = seeded.find((r) => r.system_key === "member")!;
+    expect(Object.keys(member.acts).sort()).toEqual(
+      [...INTERACTION_ROLE_ACTS].sort()
+    );
+    for (const act of INTERACTION_ROLE_ACTS)
+      expect(member.acts[act]).toBe("goes_ahead");
+    for (const r of seeded.filter((r) => r.system_key !== "member"))
+      for (const act of INTERACTION_ROLE_ACTS)
+        expect(r.acts[act]).toBeUndefined();
   });
 
   it("an active pod role named like a default keeps its content under a free name", async () => {
