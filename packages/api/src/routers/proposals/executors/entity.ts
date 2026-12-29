@@ -1086,11 +1086,11 @@ export function registerEntityExecutors(): void {
       );
       const refusals = [
         kept.changed > 0
-          ? `${kept.changed} kept: changed by a person after this was asked.`
+          ? `Kept, changed by a person after this was asked: ${kept.changed}.`
           : null,
-        kept.gone > 0 ? `${kept.gone} were already gone.` : null,
+        kept.gone > 0 ? `Already gone: ${kept.gone}.` : null,
         kept.not_allowed > 0
-          ? `${kept.not_allowed} kept: you may not remove them.`
+          ? `Kept, not yours to remove: ${kept.not_allowed}.`
           : null,
       ].filter((line): line is string => line !== null);
       return {

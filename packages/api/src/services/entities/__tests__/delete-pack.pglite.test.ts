@@ -465,7 +465,7 @@ describe("approving", () => {
       gone: "refused:gone",
     });
     expect(await removedOf([at.plain, at.out])).toEqual([at.plain]);
-    expect(result.refusals).toEqual(["1 were already gone."]);
+    expect(result.refusals).toEqual(["Already gone: 1."]);
   });
 
   it("is ONE act: no fact and no history line per record; the search index follows", async () => {
