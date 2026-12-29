@@ -24,6 +24,12 @@ import {
   isFencedGrant,
   READS,
 } from "../../access/grant-door-fence.js";
+import {
+  readCriteria,
+  readPlaybookParams,
+  type PlaybookParam,
+} from "@synap/playbooks";
+import { readGoalTemplate } from "../../schemas/goal-template.js";
 import { isGoalTemplate } from "../tracks/goal-template.js";
 import { rankRouteCandidates } from "../routing/suggest-routes.js";
 import { dedicatedSubjectId } from "./pinned-subject.js";
@@ -42,6 +48,16 @@ export interface StartableRow {
   name: string;
   /** What it is for: the first sentence of its author's description. */
   for?: string;
+}
+
+/** A goal template as a person's start form reads it. */
+export interface StartableGoalRow extends StartableRow {
+  /** What its checks count, one statement each (placeholders unfilled). */
+  counts: string[];
+  /** The questions it asks, with their defaults. */
+  params: PlaybookParam[];
+  /** True when starting it opens a sub-project of its own. */
+  opensHome: boolean;
 }
 
 export interface Startables {
@@ -69,6 +85,17 @@ export function startableLine(
 export function startableRow(p: Playbook, cap?: number): StartableRow {
   const line = startableLine(p.description, cap);
   return { id: p.id, name: p.name, ...(line ? { for: line } : {}) };
+}
+
+/** A goal template with what a person's start form needs: checks, params. */
+export function startableGoalRow(p: Playbook): StartableGoalRow {
+  const read = readGoalTemplate(p.metadata);
+  return {
+    ...startableRow(p),
+    counts: readCriteria(p.criteria).map((c) => c.statement),
+    params: readPlaybookParams(p.params),
+    opensHome: "goal" in read && !!read.goal?.subProject,
+  };
 }
 
 /**
