@@ -297,7 +297,6 @@ function OfferResult({
 }
 
 function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
   const locale = useConsoleLocale();
   const result = offers.results[row.key];
   // A catalog row sits under the "From the catalog" heading: its caption is its

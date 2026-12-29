@@ -754,8 +754,13 @@ describe("Try again respects the switches", () => {
 
   it("Turn on does not expand the list as a side effect", async () => {
     h.reads[OFFERS] = read(
-      level([offer({ id: ID1 }), offer({ id: ID2 })]),
-      level([pkg("p1"), pkg("p2")])
+      level([
+        offer({ id: ID1 }),
+        offer({ id: ID2 }),
+        offer({ id: ID3 }),
+        offer({ id: ID4 }),
+      ]),
+      level([])
     );
     h.mutations[APPLY] = {
       results: [
@@ -869,6 +874,7 @@ describe("results are doors, announced, and a partial failure is said", () => {
     open("gmail");
     const region = () => host.querySelector("[data-offers-announcement]")!;
     expect(text(region())).toBe("");
+    flip("package:p1");
     await act(async () => button("Turn on 3")!.click());
     expect(region().getAttribute("role")).toBe("status");
     expect(text(region())).toBe(
