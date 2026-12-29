@@ -189,7 +189,11 @@ describe("capture_text → capture.submit", () => {
     const { client } = recording(forbidden);
     expect(
       await writeForFrame(client, req("capture_text", { text: "x" }))
-    ).toEqual({ status: "denied", error: "This view is not trusted." });
+    ).toEqual({
+      status: "denied",
+      error: "This view is not trusted.",
+      code: "FORBIDDEN",
+    });
   });
 });
 
@@ -243,13 +247,21 @@ describe("keep_link → library.add", () => {
         staged: [],
         refused: [{ index: 0, reason: "invalid_url" }],
       })
-    ).toEqual({ status: "denied", error: KEEP_LINK_NOT_WEB });
+    ).toEqual({
+      status: "denied",
+      error: KEEP_LINK_NOT_WEB,
+      code: "BAD_REQUEST",
+    });
     expect(
       readKeepLinkAnswer({
         staged: [],
         refused: [{ index: 0, reason: "page_too_large" }],
       })
-    ).toEqual({ status: "denied", error: KEEP_LINK_REFUSED });
+    ).toEqual({
+      status: "denied",
+      error: KEEP_LINK_REFUSED,
+      code: "BAD_REQUEST",
+    });
   });
 
   it("an answer naming no item and no refusal did not say", () => {
@@ -263,6 +275,27 @@ describe("keep_link → library.add", () => {
     const { client } = recording(forbidden);
     expect(
       await writeForFrame(client, req("keep_link", { url: URL_IN }))
-    ).toEqual({ status: "denied", error: "This view is not trusted." });
+    ).toEqual({
+      status: "denied",
+      error: "This view is not trusted.",
+      code: "FORBIDDEN",
+    });
+  });
+});
+
+describe("a failure that is not a refusal", () => {
+  it("is thrown on with no refusal code: the words may be stored, so the bar never offers to send them again", async () => {
+    const failed = Object.assign(new Error("Internal error"), {
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    });
+    for (const request of [
+      req("capture_text", { text: "x" }),
+      req("keep_link", { url: URL_IN }),
+    ]) {
+      const { client } = recording(() => {
+        throw failed;
+      });
+      await expect(writeForFrame(client, request)).rejects.toBe(failed);
+    }
   });
 });

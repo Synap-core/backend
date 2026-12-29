@@ -474,6 +474,8 @@ export function readKeepLinkAnswer(answer: unknown): CellBridgeMutateResult {
         refused.reason === "invalid_url"
           ? KEEP_LINK_NOT_WEB
           : KEEP_LINK_REFUSED,
+      // The Library refused the link itself: nothing was stored.
+      code: "BAD_REQUEST",
     };
   }
   return { status: "denied", error: UNREAD_WRITE_ANSWER };
@@ -493,6 +495,17 @@ function deniedOrThrow(err: unknown): CellBridgeMutateResult {
       : { status: "denied", error: REFUSED_WRITE_ANSWER };
   }
   throw err;
+}
+
+/**
+ * A keep's thrown refusal (`capture_text`, `keep_link`), WITH its code: the
+ * bar offers "try again" only for a code that proves nothing was stored. Both
+ * doors refuse (FORBIDDEN, BAD_REQUEST) before they store. Anything else is
+ * thrown on and reaches the frame with no such code.
+ */
+function keepRefusal(err: unknown): CellBridgeMutateResult {
+  const denied = deniedOrThrow(err);
+  return { ...denied, code: "FORBIDDEN" };
 }
 
 /** The header lens for a call the pod reads its space from. */
@@ -1158,28 +1171,36 @@ export async function writeForFrame(
       }
       case "capture_text": {
         const p = request.payload;
-        return readCaptureTextAnswer(
-          await client.capture.submit.mutate(
-            { text: p.text, viewContext },
-            lensContext(request)
-          )
-        );
+        try {
+          return readCaptureTextAnswer(
+            await client.capture.submit.mutate(
+              { text: p.text, viewContext },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
       }
       case "keep_link": {
         const p = request.payload;
         const { projectId } = request.lens;
-        return readKeepLinkAnswer(
-          await client.library.add.mutate(
-            {
-              items: [{ kind: "url", url: p.url }],
-              // The page's project, never the frame's; its space rides the
-              // header (`lensContext`).
-              ...(projectId ? { projectId } : {}),
-              viewContext,
-            },
-            lensContext(request)
-          )
-        );
+        try {
+          return readKeepLinkAnswer(
+            await client.library.add.mutate(
+              {
+                items: [{ kind: "url", url: p.url }],
+                // The page's project, never the frame's; its space rides the
+                // header (`lensContext`).
+                ...(projectId ? { projectId } : {}),
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
       }
       case "act":
         return await actForFrame(client, request.payload, doors, request.lens);
