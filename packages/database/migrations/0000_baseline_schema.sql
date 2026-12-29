@@ -7110,7 +7110,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
   ON "host_jobs" ("machine_user_id")
   WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
--- 0596: a script run once with a key the person pastes (`script_once`) is a
+-- 0600: a script run once with a key the person pastes (`script_once`) is a
 -- host job with no installation, never leasable before the person approves.
 ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "approved_at" timestamptz;
 ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "approved_by" text;

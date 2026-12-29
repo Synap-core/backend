@@ -3084,17 +3084,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "collected_key_id",
     addedBy: "0498_host_jobs_agent_add.sql",
   },
-  // A script run once with a key the person pastes (0596). Absence means
+  // A script run once with a key the person pastes (0600). Absence means
   // every host-job lease and finish would throw (42703).
   {
     table: "host_jobs",
     column: "approved_at",
-    addedBy: "0596_host_jobs_script_once.sql",
+    addedBy: "0600_host_jobs_script_once.sql",
   },
   {
     table: "host_jobs",
     column: "secret_id",
-    addedBy: "0596_host_jobs_script_once.sql",
+    addedBy: "0600_host_jobs_script_once.sql",
   },
   // An installation's settings (0478). Absence means every installation
   // read, request and host-job lease would throw (42703).
