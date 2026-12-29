@@ -6,7 +6,7 @@
  * say what a person who holds it sees, creates, changes and deletes.
  *
  *   header    its name and line (a custom role edits in place; a default row
- *             keeps both), the one line on who follows an edit (people live,
+ *             keeps both; its permissions edit on every default row but Owner), the one line on who follows an edit (people live,
  *             keys keep their copy), Delete for a custom role
  *   Kinds     kinds × See · Create · Change · Delete, each cell one permission
  *             of the grant grammar (`role-kinds.ts`); a cell a wider line holds
@@ -14,14 +14,23 @@
  *   Hidden    "coming next" until the masking step lands: never a fake control
  *   Acts      what the role answers for deleting a record (`setActs`); the
  *             Owner row is never limited
- *   Holders   "coming next": the pod has no read of who holds a team role yet
+ *   Holders   the seats that point to a custom role (`teamRoleHolders`), each
+ *             a door to the person; a default row lists none (its seats point
+ *             to no role)
  *
  * The pod refuses a role wider than the editor's own, in words (`update`);
  * the refusal is shown, never swallowed. A failed read is said, never drawn
  * as an empty grid.
  */
 
-import { addToast, Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
+import {
+  addToast,
+  Button,
+  Checkbox,
+  Input,
+  Select,
+  SelectItem,
+} from "@heroui/react";
 import { ArrowLeft, Check, Lock, Minus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -38,7 +47,7 @@ import {
   resolveActionLabel,
   resolveActionRunModeLabel,
 } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
@@ -53,13 +62,18 @@ import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { podRoleName } from "../../../_lib/access/roles";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { PageHeader, PageShell } from "../../components/page-header";
-import { ResourceRowError, ResourceRowSkeleton } from "../../components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../components/resource-row";
 import { SectionTitle } from "../../components/section-title";
 import { PERMISSIONS_CATALOGS } from "./copy";
 import type { useRolesData } from "./use-roles";
 
 /** Kinds drawn before "Show all N kinds" (lists are capped). */
 const KINDS_SHOWN = 8;
+/** Holders drawn before "Show all N". */
+const HOLDERS_SHOWN = 5;
 
 type TeamEntry = ReturnType<typeof useRolesData>["team"][number];
 
@@ -90,8 +104,10 @@ export function TeamRolePage({
   const system = systemKey !== null;
   const base = (role.base ?? "viewer") as MemberRole;
   const shownName = system ? podRoleName(tr, systemKey, locale) : role.name;
-  // A default row keeps its name and what it allows; a custom one edits.
+  // A default row keeps its name; a custom one edits its name too. What a
+  // row allows is editable on every row but Owner's (a pod admin, as themself).
   const editable = canManage && !system;
+  const mayEditKinds = canManage && systemKey !== "owner";
 
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -112,9 +128,11 @@ export function TeamRolePage({
   useEffect(() => setName(role.name), [role.name]);
   useEffect(() => setDescription(role.description ?? ""), [role.description]);
 
-  const failed = (e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
-    message?: string;
-  }) => {
+  const failed = (
+    e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
+      message?: string;
+    }
+  ) => {
     if (redirectToLoginIfUnauthorized(e)) return;
     addToast({
       title: tr("team.saveFailed"),
@@ -238,6 +256,11 @@ export function TeamRolePage({
         className="mb-8 flex flex-col gap-3"
       >
         <SectionTitle as="h2" title={tr("team.kinds.title")} />
+        {systemKey === "owner" ? (
+          <p className="type-meta text-foreground/65">
+            {tr("team.kinds.ownerFixed")}
+          </p>
+        ) : null}
         {profiles.isLoading ? (
           <ResourceRowSkeleton count={4} />
         ) : profiles.isError ? (
@@ -246,12 +269,14 @@ export function TeamRolePage({
             onRetry={() => void profiles.refetch()}
           />
         ) : kinds.length === 0 ? (
-          <p className="type-meta text-foreground/65">{tr("team.kinds.none")}</p>
+          <p className="type-meta text-foreground/65">
+            {tr("team.kinds.none")}
+          </p>
         ) : (
           <KindsGrid
             kinds={kinds}
             permissions={permissions}
-            editable={editable}
+            editable={mayEditKinds}
             isSaving={update.isPending}
             onChange={(slug, action, on) =>
               save({
@@ -304,13 +329,9 @@ export function TeamRolePage({
         />
       </section>
 
-      <section
-        aria-label={tr("team.holders.title")}
-        className="mb-8 flex flex-col gap-2"
-      >
-        <SectionTitle as="h2" title={tr("team.holders.title")} />
-        <p className="type-meta text-foreground/65">{tr("team.holders.soon")}</p>
-      </section>
+      {/* A seat on a default row points to no role, so it is not listed:
+          the section is for a custom role only. */}
+      {system ? null : <RoleHolders roleId={role.id} />}
 
       <ConfirmModal
         isOpen={deleting}
@@ -322,6 +343,80 @@ export function TeamRolePage({
         isPending={archive.isPending}
       />
     </PageShell>
+  );
+}
+
+/** Who holds a custom role: the seats that point to it, each a door to the person. */
+function RoleHolders({ roleId }: { roleId: string }) {
+  const tr = useT(ROLES_CATALOGS);
+  const [all, setAll] = useState(false);
+  const held = trpc.grantRoles.teamRoleHolders.useQuery(
+    { roleId },
+    { staleTime: 30_000 }
+  );
+  useEffect(() => {
+    if (held.error) redirectToLoginIfUnauthorized(held.error);
+  }, [held.error]);
+  const seats = held.data ?? [];
+  const shown = all ? seats : seats.slice(0, HOLDERS_SHOWN);
+  const placeOf = (at: (typeof seats)[number]["at"]) =>
+    at.kind === "pod" ? tr("pick.pod") : (at.name ?? "");
+  return (
+    <section
+      aria-label={tr("team.holders.title")}
+      className="mb-8 flex flex-col gap-2"
+    >
+      <SectionTitle as="h2" title={tr("team.holders.title")} />
+      {held.isLoading ? (
+        <ResourceRowSkeleton count={2} />
+      ) : held.isError ? (
+        <ResourceRowError
+          message={tr("team.holders.failed")}
+          onRetry={() => void held.refetch()}
+        />
+      ) : seats.length === 0 ? (
+        <p className="type-meta text-foreground/65">
+          {tr("team.holders.none")}
+        </p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
+          {shown.map((s) => (
+            <li
+              key={`${s.userId}:${s.at.kind}:${
+                s.at.kind === "space"
+                  ? s.at.workspaceId
+                  : s.at.kind === "project"
+                    ? s.at.projectId
+                    : ""
+              }`}
+              className="flex min-h-11 items-center justify-between gap-3 px-4 py-1.5"
+            >
+              <Link
+                href={personHref(s.userId)}
+                className="truncate type-caption text-foreground underline-offset-2 hover:underline"
+              >
+                {s.userName ?? s.userId}
+              </Link>
+              <span className="truncate type-meta text-foreground/65">
+                {placeOf(s.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!all && seats.length > HOLDERS_SHOWN ? (
+        <div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll(true)}
+          >
+            {tr("team.holders.showAll", { n: seats.length })}
+          </Button>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -359,7 +454,8 @@ function KindsGrid({
     );
   }, [kinds, permissions]);
   const shown = all ? ordered : ordered.slice(0, KINDS_SHOWN);
-  const cols = "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
+  const cols =
+    "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
   return (
     <div className="flex flex-col rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
       <div
@@ -406,7 +502,10 @@ function KindsGrid({
                       className="inline-flex h-6 w-6 items-center justify-center text-foreground/60"
                     >
                       {cell === "off" ? (
-                        <Minus aria-hidden className="h-3.5 w-3.5 text-foreground/30" />
+                        <Minus
+                          aria-hidden
+                          className="h-3.5 w-3.5 text-foreground/30"
+                        />
                       ) : cell === "locked" ? (
                         <Lock aria-hidden className="h-3.5 w-3.5" />
                       ) : (

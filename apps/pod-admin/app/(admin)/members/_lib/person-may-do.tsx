@@ -8,7 +8,14 @@
  * Under it, the AI that acts for them: it can do no more than they can.
  */
 
-import { addToast, Button, useDisclosure } from "@heroui/react";
+import {
+  addToast,
+  Button,
+  Select,
+  SelectItem,
+  useDisclosure,
+} from "@heroui/react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { agentHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -66,6 +73,7 @@ export function PersonMayDo({
         ) : undefined
       }
     >
+      {viewerIsAdmin ? <ProjectSeatPicker userId={userId} /> : null}
       <TheirAi userId={userId} />
     </AccessPanel>
   );
@@ -142,23 +150,96 @@ function PodRoleLead({
         </span>
       </div>
       {/* A pod member is given a role for the whole pod here; an owner and
-          admins are made by the owner's doors. The pod cannot say which role
-          the pod seat holds yet, so this gives, it does not show. */}
+          admins are made by the owner's doors. */}
       {viewerIsAdmin && podRole === "member" ? (
-        <TeamRolePicker
-          userId={userId}
-          at={{ kind: "pod" }}
-          placeName={tr("pick.pod")}
-          seatRole="member"
-          teamRoleId={null}
-          known={false}
-        />
+        <PodSeatPicker userId={userId} />
       ) : null}
       {change}
       {changeOwner.isOpen ? (
         <ChangeOwnerModal isOpen onClose={changeOwner.onClose} />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The role picker of the POD seat: what the seat holds is read
+ * (`grantRoles.seatTeamRole`). A failed read leaves the picker a GIVE: it
+ * never claims "as their seat" for a pointer it could not read.
+ */
+export function PodSeatPicker({ userId }: { userId: string }) {
+  const tr = useT(ROLES_CATALOGS);
+  const seat = trpc.grantRoles.seatTeamRole.useQuery(
+    { userId, at: { kind: "pod" } },
+    { staleTime: 30_000 }
+  );
+  return (
+    <TeamRolePicker
+      userId={userId}
+      at={{ kind: "pod" }}
+      placeName={tr("pick.pod")}
+      seatRole={seat.data?.seatRole ?? "member"}
+      teamRoleId={seat.data?.teamRoleId ?? null}
+      known={Boolean(seat.data)}
+      isDisabled={seat.isLoading}
+    />
+  );
+}
+
+/**
+ * A role on a PROJECT seat: the person's project seats are read
+ * (`grantRoles.projectSeats`); one is chosen, then the role picker of that
+ * seat shows what it holds. No project seat, nothing is drawn; a failed read
+ * is said where it is drawn.
+ */
+export function ProjectSeatPicker({ userId }: { userId: string }) {
+  const tr = useT(ROLES_CATALOGS);
+  const seats = trpc.grantRoles.projectSeats.useQuery(
+    { userId },
+    { staleTime: 30_000 }
+  );
+  const [projectId, setProjectId] = useState<string | null>(null);
+  if (seats.isError)
+    return (
+      <ResourceRowError
+        message={tr("pick.listFailed")}
+        onRetry={() => void seats.refetch()}
+      />
+    );
+  const list = seats.data ?? [];
+  if (list.length === 0) return null;
+  const seat = list.find((p) => p.projectId === projectId) ?? null;
+  return (
+    <section className="flex flex-col gap-2 pt-2">
+      <Select
+        size="sm"
+        radius="md"
+        className="w-56"
+        aria-label={tr("pick.project.aria")}
+        placeholder={tr("pick.project.placeholder")}
+        selectedKeys={projectId ? [projectId] : []}
+        onSelectionChange={(keys) => {
+          const next = [...keys][0];
+          if (typeof next === "string") setProjectId(next);
+        }}
+      >
+        {list.map((p) => (
+          <SelectItem key={p.projectId}>
+            {p.projectName ?? p.projectId}
+          </SelectItem>
+        ))}
+      </Select>
+      {seat ? (
+        <TeamRolePicker
+          key={seat.projectId}
+          userId={userId}
+          at={{ kind: "project", projectId: seat.projectId }}
+          placeName={seat.projectName ?? ""}
+          seatRole={seat.seatRole}
+          teamRoleId={seat.teamRoleId}
+        />
+      ) : null}
+    </section>
   );
 }
 

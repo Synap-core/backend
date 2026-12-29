@@ -97,8 +97,12 @@ export const en = {
   "team.new.keys": "Agents and keys",
   "team.new.keys.line": "Copied to each agent or key it is given to.",
   "team.new.create": "Create role",
-  "team.live": "People follow this role as you edit it. Keys keep the copy they were given.",
-  "team.default.line": "A default role keeps its name and what it allows. You can change its answers.",
+  "team.live":
+    "People follow this role as you edit it. Keys keep the copy they were given.",
+  "team.default.line":
+    "A default role keeps its name. You can change what it allows and its answers.",
+  "team.kinds.ownerFixed":
+    "The Owner role is fixed: an owner is never limited.",
   "team.kinds.title": "What it does, by kind",
   "team.kinds.kind": "Kind",
   "team.kinds.cell": "{action} {kind}",
@@ -107,16 +111,20 @@ export const en = {
   "team.kinds.none": "No kinds yet.",
   "team.kinds.showAll": "Show all {n} kinds",
   "team.hidden.title": "Hidden fields",
-  "team.hidden.soon": "Coming next: choose the fields this role never sees, such as prices.",
+  "team.hidden.soon":
+    "Coming next: choose the fields this role never sees, such as prices.",
   "team.acts.title": "Acts",
   "team.act.record.delete": "Deleting a record",
   "team.acts.owner": "An owner is never limited.",
   "team.acts.aria": "{act}, for {role}",
   "team.holders.title": "Who holds it",
-  "team.holders.soon": "Coming next: the people who hold this role.",
+  "team.holders.none": "No one yet.",
+  "team.holders.failed": "Couldn’t read who holds this role.",
+  "team.holders.showAll": "Show all {n}",
   "team.delete": "Delete role",
   "team.delete.title": "Delete {name}?",
-  "team.delete.body": "People who hold it keep their seat. A role people hold cannot be deleted: give them another role first.",
+  "team.delete.body":
+    "People who hold it keep their seat. A role people hold cannot be deleted: give them another role first.",
   "team.deleted": "Role deleted.",
   "team.saveFailed": "Couldn’t save the role.",
 
@@ -125,6 +133,8 @@ export const en = {
   "pick.asSeat": "As their seat · {role}",
   "pick.placeholder": "Give a role",
   "pick.pod": "the pod",
+  "pick.project.aria": "Project",
+  "pick.project.placeholder": "On a project",
   "pick.failed": "Couldn’t give the role.",
   "pick.saved": "Role given.",
   "pick.proposed": "Waiting for approval.",
@@ -203,8 +213,12 @@ export const fr: Catalog<typeof en> = {
   "team.new.keys": "Agents et clés",
   "team.new.keys.line": "Copié sur chaque agent ou clé à qui il est donné.",
   "team.new.create": "Créer le rôle",
-  "team.live": "Les personnes suivent ce rôle au fil de vos modifications. Les clés gardent la copie reçue.",
-  "team.default.line": "Un rôle par défaut garde son nom et ce qu’il permet. Vous pouvez changer ses réponses.",
+  "team.live":
+    "Les personnes suivent ce rôle au fil de vos modifications. Les clés gardent la copie reçue.",
+  "team.default.line":
+    "Un rôle par défaut garde son nom. Vous pouvez changer ce qu’il permet et ses réponses.",
+  "team.kinds.ownerFixed":
+    "Le rôle Propriétaire est fixe : un propriétaire n’est jamais limité.",
   "team.kinds.title": "Ce qu’il fait, par type",
   "team.kinds.kind": "Type",
   "team.kinds.cell": "{action} {kind}",
@@ -213,16 +227,20 @@ export const fr: Catalog<typeof en> = {
   "team.kinds.none": "Aucun type pour l’instant.",
   "team.kinds.showAll": "Voir les {n} types",
   "team.hidden.title": "Champs masqués",
-  "team.hidden.soon": "Bientôt : choisir les champs que ce rôle ne voit jamais, comme les prix.",
+  "team.hidden.soon":
+    "Bientôt : choisir les champs que ce rôle ne voit jamais, comme les prix.",
   "team.acts.title": "Actes",
   "team.act.record.delete": "Supprimer une fiche",
   "team.acts.owner": "Un propriétaire n’est jamais limité.",
   "team.acts.aria": "{act}, pour {role}",
   "team.holders.title": "Qui l’a",
-  "team.holders.soon": "Bientôt : les personnes qui ont ce rôle.",
+  "team.holders.none": "Personne pour l’instant.",
+  "team.holders.failed": "Impossible de lire qui a ce rôle.",
+  "team.holders.showAll": "Voir les {n}",
   "team.delete": "Supprimer le rôle",
   "team.delete.title": "Supprimer {name} ?",
-  "team.delete.body": "Les personnes qui l’ont gardent leur place. Un rôle qu’une personne a ne peut pas être supprimé : donnez-leur d’abord un autre rôle.",
+  "team.delete.body":
+    "Les personnes qui l’ont gardent leur place. Un rôle qu’une personne a ne peut pas être supprimé : donnez-leur d’abord un autre rôle.",
   "team.deleted": "Rôle supprimé.",
   "team.saveFailed": "Impossible d’enregistrer le rôle.",
 
@@ -230,10 +248,13 @@ export const fr: Catalog<typeof en> = {
   "pick.asSeat": "Selon sa place · {role}",
   "pick.placeholder": "Donner un rôle",
   "pick.pod": "le pod",
+  "pick.project.aria": "Projet",
+  "pick.project.placeholder": "Sur un projet",
   "pick.failed": "Impossible de donner le rôle.",
   "pick.saved": "Rôle donné.",
   "pick.proposed": "En attente d’approbation.",
-  "pick.wider": "Ce rôle permet plus que le vôtre : vous ne pouvez pas le donner.",
+  "pick.wider":
+    "Ce rôle permet plus que le vôtre : vous ne pouvez pas le donner.",
   "pick.wider.door": "Voir ce qu’il permet",
   "pick.listFailed": "Impossible de lire les rôles.",
 };

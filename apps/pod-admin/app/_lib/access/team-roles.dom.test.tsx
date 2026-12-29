@@ -5,6 +5,13 @@
  * the people's role picker gives a custom role through `grantRoles.give` and
  * a default row through the seat's own door; a role wider than the giver's
  * own is refused by the pod and the picker says why, with a door to the role.
+ * A role's page lists who holds it and edits a default row's permissions
+ * (Owner's is fixed); the person's pod seat shows its role and a project seat
+ * is chosen, then given a role.
+ * The role picker's `Select` is a native select here: HeroUI's hidden select
+ * hands `setSelectedKeys` the option's value as a STRING (read as one key per
+ * character), so a change on it never reaches `onSelectionChange`; a person
+ * chooses through the popover, which this stand-in stands for.
  * Not covered: the look, the pod's own checks (those are the API's tests).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +23,39 @@ const h = vi.hoisted(() => ({
   sent: [] as Array<{ path: string; input: unknown }>,
   /** A write that the pod refuses: path → the error it answers. */
   refuse: new Map<string, { message: string; data: { code: string } }>(),
+  params: {} as Record<string, string>,
 }));
+
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  type Item = { key: string | null; props: { children: unknown } };
+  return {
+    ...real,
+    SelectItem: () => null,
+    Select: (props: {
+      "aria-label"?: string;
+      placeholder?: string;
+      children: Item | Item[];
+      selectedKeys?: string[];
+      isDisabled?: boolean;
+      onSelectionChange?: (keys: Set<string>) => void;
+    }) => (
+      <select
+        aria-label={props["aria-label"]}
+        value={props.selectedKeys?.[0] ?? ""}
+        disabled={props.isDisabled}
+        onChange={(e) => props.onSelectionChange?.(new Set([e.target.value]))}
+      >
+        <option value="">{props.placeholder ?? ""}</option>
+        {([] as Item[]).concat(props.children).map((c) => (
+          <option key={c.key} value={c.key ?? ""}>
+            {c.props.children as string}
+          </option>
+        ))}
+      </select>
+    ),
+  };
+});
 
 vi.mock("../../../lib/trpc", () => {
   const leaf = (path: string): unknown =>
@@ -57,13 +96,18 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("next/navigation", () => ({
-  useParams: () => ({}),
+  useParams: () => h.params,
   usePathname: () => "/permissions/roles",
   useRouter: () => ({ push() {}, replace() {} }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
 import RolesPage from "../../(admin)/permissions/roles/page";
+import RolePage from "../../(admin)/permissions/roles/[id]/page";
+import {
+  PodSeatPicker,
+  ProjectSeatPicker,
+} from "../../(admin)/members/_lib/person-may-do";
 import { TeamRolePicker } from "./team-role-picker";
 
 (
@@ -162,6 +206,7 @@ afterEach(() => {
   h.answers.clear();
   h.sent.length = 0;
   h.refuse.clear();
+  h.params = {};
 });
 
 const button = (label: string) =>
@@ -170,8 +215,10 @@ const button = (label: string) =>
   ) ?? null;
 
 /** Choose an option of the picker through its native select (what a form posts). */
-function choose(id: string) {
-  const select = document.querySelector("select");
+function choose(id: string, label?: string) {
+  const select = document.querySelector(
+    label ? `select[aria-label="${label}"]` : "select"
+  );
   expect(select).toBeTruthy();
   act(() => {
     const set = Object.getOwnPropertyDescriptor(
@@ -288,5 +335,137 @@ describe("the people's role picker", () => {
       "allows more than yours does, so you can’t give it"
     );
     expect(alert?.querySelector("a")?.getAttribute("href")).toContain(ID.field);
+  });
+});
+
+const PROJECT = "d0000000-0000-4000-8000-000000000001";
+
+describe("a role's page: who holds it", () => {
+  it("lists the seats that point to a custom role, each a door to the person", () => {
+    answerRoles();
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", { profiles: [] });
+    h.answers.set("grantRoles.teamRoleHolders", [
+      {
+        roleId: ID.field,
+        userId: "u-2",
+        userName: "Ada",
+        at: { kind: "space", name: "Brand", workspaceId: SPACE },
+        seatRole: "viewer",
+      },
+      {
+        roleId: ID.field,
+        userId: "u-3",
+        userName: "Bo",
+        at: { kind: "pod" },
+        seatRole: "member",
+      },
+    ]);
+    mount(<RolePage />);
+    const links = [...document.querySelectorAll("a")].filter((a) =>
+      a.getAttribute("href")?.includes("u-")
+    );
+    expect(links.map((a) => a.textContent)).toEqual(["Ada", "Bo"]);
+    expect(links[0]!.getAttribute("href")).toContain("u-2");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Brand");
+    expect(text).toContain("the pod");
+  });
+
+  it("says no one yet for a custom role nobody holds, and lists nothing for a default row", () => {
+    answerRoles();
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", { profiles: [] });
+    h.answers.set("grantRoles.teamRoleHolders", []);
+    mount(<RolePage />);
+    expect(document.body.textContent).toContain("No one yet.");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    h.params = { id: ID.viewer };
+    mount(<RolePage />);
+    expect(document.body.textContent).not.toContain("Who holds it");
+  });
+});
+
+describe("a default row's permissions", () => {
+  const kinds = {
+    profiles: [{ slug: "task", displayName: "Task", profileKind: "kind" }],
+  };
+  const box = (label: string) =>
+    document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+
+  it("edits on a default row through grantRoles.update, name and description kept", async () => {
+    answerRoles();
+    h.params = { id: ID.editor };
+    h.answers.set("profiles.list", kinds);
+    mount(<RolePage />);
+    // Editor's own grant is `entity.*.read`: Create is a cell it can switch on.
+    await act(async () => box("Create Task")!.click());
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
+    expect(h.sent[0]!.input).toMatchObject({
+      id: ID.editor,
+      name: "editor",
+      grant: { permissions: expect.arrayContaining(["entity.task.create"]) },
+    });
+    // The name is fixed: no field to rename it.
+    expect(document.querySelector('input[aria-label="Role name"]')).toBeNull();
+  });
+
+  it("keeps the Owner row read-only", () => {
+    answerRoles();
+    h.params = { id: ID.owner };
+    h.answers.set("profiles.list", kinds);
+    mount(<RolePage />);
+    expect(document.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect(document.body.textContent).toContain("The Owner role is fixed");
+  });
+});
+
+describe("a person's seats", () => {
+  it("shows the role the POD seat holds", () => {
+    answerRoles();
+    h.answers.set("grantRoles.seatTeamRole", {
+      seatRole: "member",
+      teamRoleId: ID.field,
+      role: { id: ID.field, name: "Field worker" },
+    });
+    mount(<PodSeatPicker userId={USER} />);
+    expect(document.querySelector("select")!.value).toBe(ID.field);
+  });
+
+  it("gives a role on a project seat, after choosing the project", () => {
+    answerRoles();
+    h.answers.set("grantRoles.projectSeats", [
+      {
+        projectId: PROJECT,
+        projectName: "Launch",
+        workspaceId: SPACE,
+        seatRole: "editor",
+        teamRoleId: null,
+      },
+    ]);
+    mount(<ProjectSeatPicker userId={USER} />);
+    // One choice at rest: the project. The role picker follows the choice.
+    expect(document.querySelectorAll("select").length).toBe(1);
+    choose(PROJECT, "Project");
+    expect(document.querySelectorAll("select").length).toBe(2);
+    choose(ID.field, "Role in Launch");
+    expect(h.sent).toEqual([
+      {
+        path: "grantRoles.give",
+        input: {
+          roleId: ID.field,
+          userId: USER,
+          at: { kind: "project", projectId: PROJECT },
+        },
+      },
+    ]);
+  });
+
+  it("draws nothing for a person with no project seat", () => {
+    answerRoles();
+    h.answers.set("grantRoles.projectSeats", []);
+    mount(<ProjectSeatPicker userId={USER} />);
+    expect(document.querySelector("select")).toBeNull();
   });
 });

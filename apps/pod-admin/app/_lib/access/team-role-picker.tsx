@@ -89,6 +89,7 @@ export function TeamRolePicker({
         : o.role.name;
 
   const done = (proposed: boolean) => {
+    void utils.grantRoles.invalidate();
     void utils.workspaces.listPodMembers.invalidate();
     void utils.workspaces.listMembers.invalidate();
     void utils.access.invalidate();
