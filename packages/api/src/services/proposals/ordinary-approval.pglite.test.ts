@@ -18,7 +18,6 @@
  *  - the executors of `entity/create` and `entity/update` are probes that
  *    stamp the record the undo planner reads (`materialized`), as the real
  *    ones do; no entity table is involved.
- *  - the event store records into an array (no postgres-js client here).
  *
  * NOT covered: the real executors' writes, an approval of a composite graph
  * (verdict only), the consent screen offering the permission.
@@ -32,7 +31,6 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  events: [] as Array<{ type: string; data?: Record<string, unknown> }>,
   ran: [] as string[],
   trusted: true,
   canReview: true,
@@ -49,18 +47,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema: schema as never });
   h.db = db;
-  class RecordingEventRepository {
-    constructor(_sql?: unknown) {}
-    async append(event: unknown) {
-      h.events.push(event as { type: string });
-      return event;
-    }
-  }
   return {
     ...actual,
     db,
     getDb: async () => db,
-    EventRepository: RecordingEventRepository,
   };
 });
 // The access layer's visibility floor (workspace membership) has its own
@@ -89,10 +79,9 @@ vi.mock(
   })
 );
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
 import { runWithGrant, type KeyGrant } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { approveOrdinaryInApp } from "../../routers/proposals/approve-in-app.js";
 import { registerProposalExecutor } from "../../routers/proposals/execution-registry.js";
 import {
@@ -107,17 +96,6 @@ import {
 } from "./ordinary-approval.js";
 import { issueOrdinaryPass, ordinaryPassHolds } from "./ordinary-pass.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -222,17 +200,12 @@ const opensSheet = async (p: Promise<unknown>, id: string) => {
 };
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 }, 60_000);
 
 beforeEach(async () => {
   PERSON = randomUUID();
   h.ran.length = 0;
-  h.events.length = 0;
   h.trusted = true;
   h.canReview = true;
   h.app = {
@@ -268,11 +241,6 @@ describe("one ordinary approval: applies, names the app, can be undone", () => {
       publicId: APP,
       name: "Menteo",
     });
-    // The audit line names the app.
-    expect(h.events.map((e) => e.type)).toContain("proposal.approved_in_app");
-    expect(
-      h.events.find((e) => e.type === "proposal.approved_in_app")!.data
-    ).toMatchObject({ app: "Menteo", clientId: CLIENT, proposalId: id });
     // The pod's own undo plans an inverse for what it landed.
     const plan = planProposalRevert({
       status: "approved",

@@ -14,8 +14,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { randomUUID } from "node:crypto";
-import { eq, EventRepository, sql } from "@synap/database";
+import { eq } from "@synap/database";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { proposals } from "@synap/database/schema";
 import {
@@ -107,24 +106,9 @@ export async function approveOrdinaryInApp(args: {
         appName: verdict.caller.appName,
       }),
     });
-    // The audit line names the app (the proposal also carries `approvedInApp`).
-    await new EventRepository(sql).append({
-      id: randomUUID(),
-      version: "v1",
-      type: "proposal.approved_in_app",
-      subjectType: "proposal",
-      subjectId: proposal.id,
-      userId: args.userId,
-      source: "api",
-      timestamp: new Date(),
-      data: {
-        proposalId: proposal.id,
-        app: verdict.caller.appName,
-        clientId: verdict.caller.clientId,
-        revision: args.expectedRevision,
-        applied: result.success === true,
-      },
-    });
+    // The audit line names the app: the approval stamped `approvedInApp`
+    // (id and name) on the proposal itself, in its own write
+    // (`completeProposalApproval`), next to who approved and when.
     return result;
   } finally {
     release();
