@@ -307,6 +307,9 @@ export async function makePageFromDocument(input: {
       { authorKind: "user", authorId: userId },
       {
         content,
+        // Made anew, it is the template's page: slides edited by hand are in
+        // the version this checkpoint keeps, and `replaceEdits` said so.
+        structure: null,
         checkpoint: {
           message: `Made again from the document (revision ${source.contentRevision})`,
         },

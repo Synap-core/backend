@@ -43,6 +43,8 @@ export interface RendererBundleDefaultsRow {
   views?: Record<string, string>;
   /** The cell that draws a text document (frame contract v6). */
   document?: string;
+  /** The cell slides are edited in (frame contract 66). */
+  slides?: string;
 }
 
 export const rendererBundles = pgTable("renderer_bundles", {

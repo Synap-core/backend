@@ -1519,6 +1519,13 @@ app.post("/receive-supplementary", async (c) => {
 
 // ─── File Sync Endpoints ───────────────────────────────────────────────────
 
+/**
+ * What a body was written from (0600: a deck edited by hand). It goes with
+ * its body: a sender that predates it sends none, and none is what the body
+ * it replaces leaves here, never the structure of another body.
+ */
+const structureSchema = z.record(z.string(), z.unknown()).nullable().optional();
+
 const filePayloadSchema = z.object({
   documentId: z.string().uuid(),
   storageKey: z.string(),
@@ -1532,6 +1539,7 @@ const filePayloadSchema = z.object({
   // The document's current release (0533): a version ROW id, no FK. Absent =
   // a sender that predates releases: the pointer here is left as it is.
   releasedVersionId: z.string().uuid().nullable().optional(),
+  structure: structureSchema,
 });
 
 /**
@@ -1567,6 +1575,7 @@ const fileVersionPayloadSchema = z.object({
   authorId: z.string().nullable().optional(),
   message: z.string().nullable().optional(),
   createdAt: z.string().optional(),
+  structure: structureSchema,
   ...releaseFieldsSchema,
 });
 
@@ -1653,12 +1662,14 @@ app.post("/receive-file", async (c) => {
       ...(body.releasedVersionId !== undefined
         ? { releasedVersionId: body.releasedVersionId }
         : {}),
+      structure: body.structure ?? null,
     };
     const docUpdateSet: Partial<typeof documents.$inferInsert> = {
       storageKey: docValues.storageKey,
       mimeType: docValues.mimeType,
       size: docValues.size,
       currentVersion: docValues.currentVersion,
+      structure: docValues.structure,
       ...(body.releasedVersionId !== undefined
         ? { releasedVersionId: body.releasedVersionId }
         : {}),
@@ -1776,6 +1787,7 @@ app.post("/receive-file-version", async (c) => {
       author: body.author ?? "system",
       authorId: body.authorId ?? "sync",
       message: body.message,
+      structure: body.structure ?? null,
       createdAt: body.createdAt ? new Date(body.createdAt) : new Date(),
       ...(release ?? {}),
     };

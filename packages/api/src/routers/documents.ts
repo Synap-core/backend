@@ -63,6 +63,7 @@ import { takeOverEditedSections } from "../services/document-patch/take-over-edi
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentSlidesProcedures } from "./document-slides.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -1630,6 +1631,9 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.
   versions: documentVersionsRouter,

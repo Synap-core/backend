@@ -69,6 +69,12 @@
  *                     45), answered `{ entityId, fileName, mimeType, size }`.
  *                     A person-gesture op: only a frame its host lets act.
  *
+ *   save_slides     → documents.saveSlides (frame contract 66), as the person,
+ *                     only for the document THIS frame was opened on
+ *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
+ *                     a deck changed since is denied with
+ *                     `data.result: "conflict"`.
+ *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
  * `source: "user"` and the host's lens. The pod decides
@@ -784,7 +790,12 @@ export interface FrameWriteDoors {
     fileName: string;
     workspaceId: string;
   }) => Promise<SentFile>;
+  /** The document the frame was opened on: the only one it may save. */
+  documentId?: string | null;
 }
+
+/** What a frame reads when it saves slides of another document than its own. */
+export const NOT_THIS_DECK = "These are not the slides this page opened.";
 
 /** What a frame reads when it attaches a file on a page that is in no space. */
 export const ATTACH_NEEDS_SPACE =
@@ -846,6 +857,31 @@ async function attachForFrame(
       size: bytes.length,
     },
   };
+}
+
+/**
+ * A deck → its document's one save door. A deck changed since it was read is
+ * an answer the editor acts on, not a failure: `data.result: "conflict"`.
+ */
+async function saveSlidesForFrame(
+  client: BridgeClient,
+  payload: Extract<CellFrameWriteRequest, { op: "save_slides" }>["payload"],
+  doors: FrameWriteDoors
+): Promise<CellBridgeMutateResult> {
+  if (!doors.documentId || payload.documentId !== doors.documentId)
+    return { status: "denied", error: NOT_THIS_DECK, code: "FORBIDDEN" };
+  try {
+    const { revision } = await client.documents.saveSlides.mutate(payload);
+    return { status: "approved", data: { revision } };
+  } catch (err) {
+    const e = err as WriteError;
+    if (e?.data?.code !== "CONFLICT") throw err;
+    return {
+      status: "denied",
+      error: readableError(e.message) ?? REFUSED_WRITE_ANSWER,
+      data: { result: "conflict" },
+    };
+  }
 }
 
 /** One checked, stamped write → the pod's governed door → its answer. */
@@ -1008,6 +1044,8 @@ export async function writeForFrame(
       }
       case "act":
         return await actForFrame(client, request.payload, doors, request.lens);
+      case "save_slides":
+        return await saveSlidesForFrame(client, request.payload, doors);
       case "attach_file":
         return await attachForFrame(request.payload, request.lens, doors);
       default: {

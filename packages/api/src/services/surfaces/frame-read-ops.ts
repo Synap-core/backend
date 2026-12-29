@@ -1845,6 +1845,14 @@ export async function runFrameReadOp(
         params: pageReadParams(str(p.params)),
       });
     }
+    // A deck edited by hand (frame contract 66): its own door, which answers
+    // only who may edit the document.
+    case "slides.get": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).slides({
+        documentId: required(op, "a documentId", str(p.documentId)),
+      });
+    }
     // The viewer's own live source (frame contract 62): the door let only a
     // signed-in person through.
     case "source.live":

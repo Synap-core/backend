@@ -3903,6 +3903,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "working_state_revision",
     addedBy: "0275_document_content_revision.sql",
   },
+  // 0600 — a deck's structure, written and kept with every body.
+  {
+    table: "documents",
+    column: "structure",
+    addedBy: "0600_document_structure.sql",
+  },
+  {
+    table: "document_versions",
+    column: "structure",
+    addedBy: "0600_document_structure.sql",
+  },
   // 0276 — exposure substrate. Every share read and write names the audience,
   // state, anchor and workspace of a `resource_shares` row, so without them
   // every sharing door 500s.

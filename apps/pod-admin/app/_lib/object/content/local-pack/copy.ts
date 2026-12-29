@@ -33,6 +33,7 @@ export const en = {
     "Off: local document renderers open read-only. On: they edit the live document, in this tab only.",
   "localPack.onlyHere": "Only in this browser",
   "localPack.type.document": "Documents",
+  "localPack.type.slides": "Slides",
   "localPack.type.entityCard": "Record cards",
   "localPack.type.entityDetail": "Record pages",
   "localPack.type.playbook": "Playbook pages",
@@ -101,6 +102,7 @@ export const fr: Catalog<typeof en> = {
     "Désactivé : les renderers de documents locaux s’ouvrent en lecture seule. Activé : ils modifient le document en direct, dans cet onglet seulement.",
   "localPack.onlyHere": "Seulement dans ce navigateur",
   "localPack.type.document": "Documents",
+  "localPack.type.slides": "Slides",
   "localPack.type.entityCard": "Cartes de fiche",
   "localPack.type.entityDetail": "Pages de fiche",
   "localPack.type.playbook": "Pages de playbook",
@@ -162,6 +164,8 @@ export function contentTypeKey(
   switch (type) {
     case "document":
       return { key: "localPack.type.document" };
+    case "slides":
+      return { key: "localPack.type.slides" };
     case "entity-card":
       return { key: "localPack.type.entityCard" };
     case "entity-detail":

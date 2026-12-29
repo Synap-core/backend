@@ -109,8 +109,11 @@ import {
  */
 const POD_WRITE_ROLES = ["owner", "admin", "member"];
 
-/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc; `scopedDb` leaves it out). */
-export type DocumentRow = Omit<typeof documents.$inferSelect, "workingState">;
+/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc) nor `structure` (`scopedDb` leaves them out). */
+export type DocumentRow = Omit<
+  typeof documents.$inferSelect,
+  "workingState" | "structure"
+>;
 type ViewRow = typeof views.$inferSelect;
 
 /**
@@ -165,7 +168,7 @@ export async function loadReadableDocument(
   ).findFirst<ViewRow>(views, { where: eq(views.documentId, documentId) });
   const owned = view
     ? await db.query.documents.findFirst({
-        columns: { workingState: false },
+        columns: { workingState: false, structure: false },
         // A deleted document is no one's: the scoped read above hides it, and
         // so does this widening.
         where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
@@ -174,7 +177,7 @@ export async function loadReadableDocument(
   if (owned) return owned;
   // A session's report opens at its own link for whoever reads the session.
   const report = await db.query.documents.findFirst({
-    columns: { workingState: false },
+    columns: { workingState: false, structure: false },
     where: and(
       eq(documents.id, documentId),
       isNull(documents.deletedAt),
