@@ -1144,11 +1144,16 @@ const captureHandler = async (
         : null;
     return ok({
       status: captureStatusForReceiptState(graphResult.writeReceipt.state),
-      ...withSimilarWarning(
-        graphResult,
-        siblings.similar,
-        "synap_delete_entity"
-      ),
+      ...graphResult,
+      ...(siblings.similar.length > 0
+        ? {
+            warnings: withSimilarWarning(
+              graphResult,
+              siblings.similar,
+              "synap_delete_entity"
+            ).warnings,
+          }
+        : {}),
       // Where the graph was STORED, read off the proposal row by the submit
       // core — not `graphScope` (this call's inputs) and not `graphSessionId`
       // (the run room). On a re-submit they differ: the prior proposal stays
