@@ -4704,8 +4704,11 @@ export interface StatusOfStageEntered {
 	stageKey: string;
 	/** The stage left; `null` when the session stood on none. */
 	fromStage: string | null;
-	/** Which writer recorded it: the stage door, or a re-applied approval. */
-	via: "advance" | "approval";
+	/**
+	 * Which writer recorded it: the stage door, a re-applied approval, or the
+	 * person's hands-off window (0595).
+	 */
+	via: "advance" | "approval" | "hands_off_window";
 }
 /**
  * A stretch of time a thing, goal or session waited on one thing, read from
@@ -9744,7 +9747,15 @@ declare const propertyDefs: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	name: "property_defs";
 	schema: undefined;
 }>;
-export type PropertyDef = typeof propertyDefs.$inferSelect;
+/**
+ * A property def row. `targetProfileIds` (0598) is OPTIONAL here although the
+ * column is always selected: the type is shared with the apps (sample world,
+ * fixtures), which build rows by hand, and an additive column must not make
+ * every hand-built row a type error. Read it through `targetsOf`.
+ */
+export type PropertyDef = Omit<typeof propertyDefs.$inferSelect, "targetProfileIds"> & {
+	targetProfileIds?: string[] | null;
+};
 declare enum ProfileScope {
 	SYSTEM = "system",// Available to all users (pod-wide)
 	SHARED = "shared",// Explicitly shared with specific workspaces via space_access
@@ -10747,8 +10758,12 @@ export interface SessionStageHistoryEntry {
 	actor: string;
 	/** The human the move is attributed to (the reviewer, on an approval). */
 	userId: string;
-	/** Which writer recorded it: the stage door, or a re-applied approval. */
-	via: "advance" | "approval";
+	/**
+	 * Which writer recorded it: the stage door, a re-applied approval, or a
+	 * deploy approval answered by the person's hands-off window (0595), which
+	 * nobody clicked.
+	 */
+	via: "advance" | "approval" | "hands_off_window";
 	/**
 	 * The step advanced by itself (W6), nobody moved it: `transitionId` is the
 	 * fact that did, null for a grade. Absent on every other move.
@@ -38410,6 +38425,9 @@ export type DeclaredHome = {
 } | {
 	cellKey: string;
 	kind: "cell";
+} | {
+	documentId: string;
+	kind: "document";
 } | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -62048,6 +62066,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				detail: "deploys";
 				sessionId: string;
 				status: "ok";
+				windowDeploys: PacketDeployApproval[];
 			} | {
 				detail: "deploys";
 				reason: string;
@@ -65806,6 +65825,150 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					version: number;
 					workspaceId: string | null;
 				};
+			};
+		}>;
+	}>>;
+	handsOffWindows: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		current: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
+			} | null;
+		}>;
+		end: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				ended: true;
+			};
+		}>;
+		extend: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expiresAt: string;
+				id: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
+			};
+		}>;
+		open: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				actions: ("deploy" | "merge" | "publish")[];
+				expiresAt: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				repos: string[];
+			};
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
 			};
 		}>;
 	}>>;
@@ -74889,7 +75052,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "handsOffWindows.extend" | "handsOffWindows.open" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -77186,36 +77349,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				existing: boolean;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					targetProfileIds: string[] | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			} | {
 				existing?: undefined;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					targetProfileIds: string[] | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -77235,20 +77372,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					targetProfileIds: string[] | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -77257,20 +77381,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				propertyDefs: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					targetProfileIds: string[] | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				}[];
+				propertyDefs: PropertyDef[];
 			};
 		}>;
 		proposeRetire: import("@trpc/server").TRPCMutationProcedure<{
@@ -77300,20 +77411,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					targetProfileIds: string[] | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
@@ -85863,9 +85961,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					views?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoLayout?: Record<string, unknown>[] | undefined;
 					bentoViewBlocks?: Record<string, unknown>[] | undefined;
@@ -86137,9 +86237,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoViewName?: string | undefined;
 					bentoLayout?: {
@@ -87461,9 +87563,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					capabilities?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					entityLinks?: {
 						label?: string | undefined;
