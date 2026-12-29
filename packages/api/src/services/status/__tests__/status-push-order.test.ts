@@ -16,7 +16,7 @@ import { sendStatusPush, statusSignalPush } from "../status-realtime.js";
 
 const push = (subjectId: string, year: number) =>
   statusSignalPush({
-    signal: "stale",
+    signal: "stuck",
     subjectType: "playbook_run",
     subjectId,
     facetId: null,
