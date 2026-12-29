@@ -35,6 +35,7 @@ import { TRPCError } from "@trpc/server";
 import type { ProposalExecutorKey } from "@synap/governance-policy";
 import { createLogger } from "@synap-core/core";
 import type { Context } from "../../context.js";
+import type { InviteEmailIssue } from "../workspaces/helpers.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
 import type {
   StoredProposalData,
@@ -281,6 +282,18 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /**
+   * An approved share that made a NEW invitation: did its email go, and why
+   * not. The approver holds no link to send instead, so a failed email is
+   * theirs to know. Omitted when no invitation was made.
+   */
+  invitation?: {
+    /** What it invites to: how to get a link instead differs. */
+    on: "page" | "project";
+    emailSent: boolean;
+    emailError: string | null;
+    emailIssue: InviteEmailIssue | null;
+  };
   /** The guides an approved install left off: for the approver, never stored. */
   guidesOff?: GuidesOff;
   /**
