@@ -1981,7 +1981,7 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // caller's own (or pod-wide) credential row; none through a grant clause,
   // so a pinned key is refused.
   [
-    route("/capabilities/:capabilityId/credentials/:id/check"),
+    route("/capabilities/:id/credentials/:id/check"),
     READS("tool", "skill", "link", "vault"),
   ],
   [
