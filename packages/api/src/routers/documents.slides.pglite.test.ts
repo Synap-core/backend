@@ -458,9 +458,7 @@ describe("an edit of the words of slides edited by hand", () => {
     const edit = {
       userId: USER,
       documentId: pageId,
-      ops: [
-        { op: "replace_text" as const, old: "Hire two", new: "Hire six" },
-      ],
+      ops: [{ op: "replace_text" as const, old: "Hire two", new: "Hire six" }],
     };
     await caller().saveSlides({
       documentId: pageId,

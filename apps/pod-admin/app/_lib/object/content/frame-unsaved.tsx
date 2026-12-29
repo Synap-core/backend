@@ -99,9 +99,7 @@ export function FrameUnsavedGuard({
       if (!a) return;
       e.preventDefault();
       e.stopPropagation();
-      hold(() =>
-        a.isConnected ? a.click() : window.location.assign(a.href)
-      );
+      hold(() => (a.isConnected ? a.click() : window.location.assign(a.href)));
     };
     const onClose = (e: BeforeUnloadEvent) => {
       if (state === "saved" || passing) return;

@@ -456,8 +456,7 @@ describe("deckFromMade", () => {
   const BIG = 1_900_000;
   const slideWith = (inner: string) =>
     `<html><head></head><body><section class="slide" data-slide=""><div class="stage">${inner}</div></section></body></html>`;
-  const many = (piece: string) =>
-    piece.repeat(Math.floor(BIG / piece.length));
+  const many = (piece: string) => piece.repeat(Math.floor(BIG / piece.length));
   it.each([
     ["spaces", slideWith(`<p>a${many(" ")}b</p>`)],
     ["spaces, then a break", slideWith(`<p>${many(" ")}\n</p>`)],

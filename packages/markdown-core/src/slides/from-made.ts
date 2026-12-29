@@ -390,10 +390,7 @@ export function deckFromMade(input: MadeDeckInput): Deck | null {
       if (aside !== undefined && (!isTag(aside) || aside.tag !== "aside"))
         return notOurs();
       const named = node.attrs["data-block-id"] ?? "";
-      const id =
-        isId(named) && !ids.has(named)
-          ? named
-          : freshId("slide", ids);
+      const id = isId(named) && !ids.has(named) ? named : freshId("slide", ids);
       ids.add(id);
       return slideOf({
         id,
