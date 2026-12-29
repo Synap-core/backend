@@ -764,14 +764,21 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   it.each([
-    ["admin", "Un admin de Sales qui y participe le peut."],
-    ["editor", "Un éditeur de Sales qui y participe le peut."],
+    [
+      "admin",
+      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
+    [
+      "editor",
+      "Un éditeur de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
   ])("speaks French, filed in a session: %s", (role, who) => {
     setAmbientCatalogLocale("fr");
     state.proposal = refused(`not-authorized: requires ${role}`, {
       sessionId: "77777777-7777-4777-8777-777777777777",
     });
-    expect(sentence(render())).toBe(`${IN_JOB_FR} ${who}`);
+    // The role is what they lack: never "you are not in the job".
+    expect(sentence(render())).toBe(`${NON} ${who}`);
   });
 
   it("already decided: nothing about deciding it", () => {

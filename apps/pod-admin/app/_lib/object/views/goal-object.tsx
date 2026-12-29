@@ -761,7 +761,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               }
               onRetry={sits.retryPillars}
             />
-            <WhoIsOnIt view={view} />
+            <WhoIsOnIt
+              view={view}
+              onRetry={() => void query.refetch()}
+              retrying={query.isFetching}
+            />
             <GoalRollup standing={sits.standing} onRetry={sits.retry} />
           </>
         ),
@@ -1302,20 +1306,36 @@ function CriterionItem({
 
 // ── Who's on it ─────────────────────────────────────────────────────────────
 
-function WhoIsOnIt({ view }: { view: GoalView }) {
+function WhoIsOnIt({
+  view,
+  onRetry,
+  retrying,
+}: {
+  view: GoalView;
+  /** Reads the goal again: who is on it comes with it. */
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
   const rows = view.participants;
-  // Not read: say so. The owner alone: the header already names them (OMIT).
+  // Not read: say so, with Retry. The owner alone: the header already names
+  // them (OMIT).
   if (rows === null) {
     return (
-      <p className="type-meta text-foreground/65">
-        Who’s on it couldn’t be read.
-      </p>
+      <ResourceRowError
+        compact
+        message={t("goal.who.failed")}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
     );
   }
   if (rows.length <= 1) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="type-caption font-medium text-foreground">Who’s on it</h2>
+      <h2 className="type-caption font-medium text-foreground">
+        {t("goal.who.title")}
+      </h2>
       <ul className="flex flex-col gap-2">
         {rows.map((p) => (
           <li

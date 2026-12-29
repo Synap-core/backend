@@ -183,7 +183,9 @@ export async function entityListFiltersWhere(args: {
       [...filters],
       scopeProfileIds,
       undefined,
-      workspaceId ?? null,
+      // The lens the checks above read: `undefined` (a goal's project across
+      // spaces) sees every space's fields, as they do.
+      workspaceId,
       statusSubject
     );
   } catch (error) {
