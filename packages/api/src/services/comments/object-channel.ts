@@ -21,6 +21,7 @@ import {
   and,
   desc,
   eq,
+  gte,
   inArray,
   ChannelRepository,
   objectRoomLensIs,
@@ -126,6 +127,30 @@ export async function archiveObjectChannels(
         eq(channels.status, ChannelStatus.ACTIVE),
         eq(channels.contextObjectType, type),
         inArray(channels.contextObjectId, [...ids])
+      )
+    );
+}
+
+/**
+ * Open an object's rooms again when the object is RESTORED: the inverse of
+ * {@link archiveObjectChannels}. Only the rooms its delete archived (at or
+ * after `since`, when it was deleted): one a person had archived before stays.
+ */
+export async function reopenObjectChannels(
+  type: ObjectRef["type"],
+  id: string,
+  since: Date
+): Promise<void> {
+  await db
+    .update(channels)
+    .set({ status: ChannelStatus.ACTIVE, updatedAt: new Date() })
+    .where(
+      and(
+        eq(channels.channelType, ChannelType.GROUP),
+        eq(channels.status, ChannelStatus.ARCHIVED),
+        eq(channels.contextObjectType, type),
+        eq(channels.contextObjectId, id),
+        gte(channels.updatedAt, since)
       )
     );
 }

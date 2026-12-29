@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 208,
+  "eventCount": 209,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3033,6 +3033,28 @@
       "label": "Document deleted",
       "domain": "Documents",
       "description": "Fires after a document is deleted.",
+      "subject": { "type": "document", "id": "the document" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["id", "title"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" }
+        },
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "DOCUMENT_RESTORED",
+      "type": "document.restore.completed",
+      "label": "Document restored",
+      "domain": "Documents",
+      "description": "Fires when a deleted document comes back.",
       "subject": { "type": "document", "id": "the document" },
       "source": "pod",
       "class": "fact",

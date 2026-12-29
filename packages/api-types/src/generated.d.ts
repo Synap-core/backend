@@ -22396,6 +22396,24 @@ declare const OperationalEventTypes: {
 		readonly type: "document.release.completed";
 		readonly waitable: true;
 	};
+	readonly DOCUMENT_RESTORED: {
+		readonly class: "fact";
+		readonly description: "Fires when a deleted document comes back.";
+		readonly domain: "Documents";
+		readonly label: "Document restored";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
+		readonly type: "document.restore.completed";
+		readonly waitable: true;
+	};
 	readonly DOCUMENT_UPDATED: {
 		readonly class: "fact";
 		readonly description: "Fires after a document is updated.";
@@ -32033,6 +32051,26 @@ export interface DocumentAtResolution {
 	createdAt: Date | null;
 	/** The release that row is, or null for a draft and for `latest`. */
 	release: DocumentAtRelease | null;
+}
+export type RequestDocumentDeleteResult = {
+	documentId: string;
+	message: string;
+	proposalId: string;
+	proposalType: string;
+	reviewUrl: string | undefined;
+	status: "proposed";
+	title: string | null;
+} | {
+	documentId: string;
+	message: string;
+	status: "deleted";
+	title: string | null;
+};
+export interface RestoreDocumentResult {
+	documentId: string;
+	title: string | null;
+	/** False when it was already back (a restore that raced this one). */
+	restored: boolean;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -58440,9 +58478,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 			};
 			meta: object;
-			output: {
-				success: boolean;
-			};
+			output: RequestDocumentDeleteResult;
 		}>;
 		endSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -58778,6 +58814,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PageVariables;
+		}>;
+		restore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: RestoreDocumentResult;
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

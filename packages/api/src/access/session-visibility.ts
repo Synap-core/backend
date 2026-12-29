@@ -54,6 +54,7 @@ import {
   exists,
   inArray,
   isNotNull,
+  isNull,
   notExists,
   or,
   sql,
@@ -409,7 +410,7 @@ type ReportRow = Record<
   "refId" | "userId" | "actorId" | "kind" | "props",
   AnyColumn
 >;
-type ReportDocument = Record<"id" | "userId", AnyColumn>;
+type ReportDocument = Record<"id" | "userId" | "deletedAt", AnyColumn>;
 
 /** The document a ledger row points at (`ref_id` is text; not every one is a uuid). */
 export function isDocumentOfRef(
@@ -429,6 +430,9 @@ export function isDocumentOfRef(
  * A row's owner may also stand in `actor_id`: migration 0445 moved an agent's
  * rows to a person and noted the agent there. It moved no document. Not found:
  * a moved row that already named another agent as its actor.
+ *
+ * A DELETED document is no report: the session writes a new one, and a restore
+ * makes the older one the report again (it is the earliest).
  */
 export function sessionReportRowWhere(
   row: ReportRow,
@@ -436,6 +440,7 @@ export function sessionReportRowWhere(
 ): SQL {
   return and(
     eq(row.kind, "document"),
+    isNull(doc.deletedAt),
     sql`${row.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
     eq(doc.userId, focusSessions.userId),
     or(

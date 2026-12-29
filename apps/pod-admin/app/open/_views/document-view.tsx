@@ -118,6 +118,7 @@ import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
 import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
+import { DocumentMoreMenu } from "../../_lib/object/document-delete/document-more-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
@@ -526,6 +527,10 @@ export function DocumentView({
                   : null
               }
             />
+            {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
+            {query.data?.canEdit === true && (
+              <DocumentMoreMenu documentId={id} />
+            )}
           </>
         ),
       }}

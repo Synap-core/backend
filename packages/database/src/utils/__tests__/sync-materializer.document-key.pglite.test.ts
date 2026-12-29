@@ -111,3 +111,26 @@ describe("sync materializer — a document's storage pointer is the peer's names
     expect(await keyOf(id)).toBe(`sync/${PEER}/users/u1/ok.pdf`);
   });
 });
+
+describe("sync materializer: a document deleted on the peer", () => {
+  it("is kept, deleted, and comes back when the peer restores it", async () => {
+    const id = crypto.randomUUID();
+    const send = (action: string) =>
+      materializeEvent(docEvent(id, "users/u1/f.pdf", action) as never, {
+        syncPeerId: PEER,
+        checkConflicts: false,
+      });
+    const deleted = async () =>
+      (
+        await q().query<{ deleted: boolean }>(
+          `select deleted_at is not null as deleted from documents where id = $1`,
+          [id]
+        )
+      ).rows;
+    await send("create");
+    expect(await send("delete")).toBe("applied");
+    expect(await deleted()).toEqual([{ deleted: true }]);
+    expect(await send("restore")).toBe("applied");
+    expect(await deleted()).toEqual([{ deleted: false }]);
+  });
+});

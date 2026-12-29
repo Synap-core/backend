@@ -9,7 +9,11 @@
  */
 
 import { z } from "zod";
-import { archiveObjectChannels } from "../services/comments/object-channel.js";
+import {
+  DocumentDeleteRefusedError,
+  requestDocumentDelete,
+} from "../services/document-delete/delete-document.js";
+import { restoreDocument } from "../services/document-delete/restore-document.js";
 import {
   podAdminProcedure,
   podProcedure,
@@ -40,7 +44,6 @@ import {
   claimDocumentRevision,
   createDocumentWithContent,
   createHtmlPage,
-  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -912,88 +915,44 @@ export const documentsRouter = router({
     }),
 
   /**
-   * Delete document (Synchronous: Direct DB + Storage delete)
+   * Delete a document: the governed SOFT delete (`document/delete`), the same
+   * door as the agents' `synap_delete_document`. It applies at once for a
+   * person who may decide on the document and whom the pod's rule lets, and is
+   * a proposal otherwise. Nothing is removed: `restore` brings it back. A
+   * refusal carries its code as `data.reasonCode`
+   * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
-    .input(
-      z.object({
-        documentId: z.string(),
-      })
-    )
+    .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const userId = requireUserId(ctx.userId);
-
-      const document = await db.query.documents.findFirst({
-        columns: { workingState: false },
-        where: eq(documents.id, input.documentId),
-      });
-
-      if (!document) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Document not found",
-        });
-      }
-
-      if (document.userId !== userId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized" });
-      }
-
-      const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
-      });
-
-      // 1. Delete from DB, the fact owed in the same transaction (durable
-      //    events E-gamma): the row and `document.delete.completed` commit
-      //    together or not at all. Pod-wide, as the older emit was.
-      const owed = await db.transaction(async (tx) => {
-        await tx.delete(documents).where(eq(documents.id, input.documentId));
-        return oweEvent(tx, {
-          subjectType: "document",
-          action: "delete",
-          subjectId: input.documentId,
-          userId,
-          workspaceId: null,
-          // The session the write belongs to (the verified header).
+      try {
+        return await requestDocumentDelete({
+          userId: requireUserId(ctx.userId),
+          documentId: input.documentId,
           sessionId: ctx.sessionId ?? null,
-          data: { id: input.documentId },
-          delivery: "full",
         });
-      });
-
-      // 2. The fact's one `events` row: the audit row under the owed id (the
-      //    delivery adopts it); then the delivery (search de-index, webhooks).
-      //    A throw before it leaves the fact owed: the sweeper delivers it.
-      await auditLog({
-        subjectType: "document",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.documentId,
-        userId,
-        sessionId: ctx.sessionId ?? null,
-        data: { id: input.documentId },
-        id: owed.id,
-        timestamp: owed.at,
-      });
-      await dispatchOwed(owed);
-
-      // 3. Its conversation outlives it, archived (Documents v2).
-      await archiveObjectChannels("document", [input.documentId]);
-
-      // 4. Delete from storage (after the commit: no slow work in the write).
-      if (document.storageKey) {
-        await storage.delete(document.storageKey);
+      } catch (err) {
+        if (err instanceof DocumentDeleteRefusedError) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: err.message,
+            cause: { reasonCode: err.code },
+          });
+        }
+        throw err;
       }
-      await Promise.allSettled(
-        versions
-          .map((version) => version.storageKey)
-          .concat(pagePreviewKeys(document.metadata))
-          .filter((key): key is string => !!key)
-          .map((key) => storage.delete(key))
-      );
-
-      return { success: true };
     }),
+
+  /** Bring a deleted document back, with its versions and releases. */
+  restore: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .mutation(({ input, ctx }) =>
+      restoreDocument({
+        userId: requireUserId(ctx.userId),
+        documentId: input.documentId,
+        sessionId: ctx.sessionId ?? null,
+      })
+    ),
 
   // ============================================================================
   // VERSION MANAGEMENT (Same pattern as whiteboards)
