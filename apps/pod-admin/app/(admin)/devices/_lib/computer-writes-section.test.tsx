@@ -107,7 +107,7 @@ describe("ComputerWrites", () => {
     expect(t).toContain("What agents on this computer may do");
     // The computer's current mode is shown without opening anything.
     expect(t).toContain("Checks with you");
-    expect(t).toContain("Goes ahead (recommended)");
+    expect(t).toContain("Acts, with Undo (recommended)");
     expect(t).toContain(
       "Every agent on MacBook does at most this, whatever its own setting allows."
     );

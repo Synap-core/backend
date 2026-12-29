@@ -30,7 +30,7 @@ describe("the agent inside its computer", () => {
     });
   });
 
-  it("a new agent: the choice starts at Goes ahead and is sent", () => {
+  it("a new agent: the choice starts at Acts, with Undo and is sent", () => {
     const v = viewAgentInComputer({ ...CRM, isNewAgent: true })!;
     expect(shownWriteMode(v, null)).toBe("pod-default");
     expect(approveWriteMode(v, null)).toBe("pod-default");

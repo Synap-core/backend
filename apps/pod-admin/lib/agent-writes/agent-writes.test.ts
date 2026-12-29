@@ -94,8 +94,8 @@ describe("a row's summary", () => {
     });
   });
 
-  // Finding 168956d8: Claude Code set to Goes ahead on an ask-first Mac. Its own
-  // choice is Goes ahead; every create asks, because the Mac does.
+  // Finding 168956d8: Claude Code set to "Acts, with Undo" on an ask-first Mac. Its own
+  // choice is Acts, with Undo; every create asks, because the Mac does.
   const onAskFirstComputer = read({
     writeMode: "pod-default",
     line: AGENT_WRITE_MODE_LINE["pod-default"],

@@ -163,10 +163,10 @@ describe("pending", () => {
     ).not.toContain("Agents it will set up");
   });
 
-  it("asks how the agents' changes land: Goes ahead shown and recommended, the others one click away", () => {
+  it("asks how the agents' changes land: Acts, with Undo shown and recommended, the others one click away", () => {
     const t = text(pending());
     expect(t).toContain("How its agents' changes land");
-    expect(t).toContain("Goes ahead (recommended)");
+    expect(t).toContain("Acts, with Undo (recommended)");
     expect(t).toContain(
       "Creates and edits apply directly with Undo; deletions and structural changes ask you."
     );

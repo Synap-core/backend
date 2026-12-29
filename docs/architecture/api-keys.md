@@ -106,7 +106,7 @@ owner's account, which matters on a managed pod, where the operator is an admin
 and the client is the owner (`assertAccountNotAbove`,
 `packages/api/src/utils/workspace-role.ts`). A person's own Synap AI has one
 standing limit, the grant on its pod-held key; an app's grant can only narrow
-it. An agent's write also follows its write mode (Goes ahead, Creates only,
+it. An agent's write also follows its write mode (Acts, with Undo, Creates only,
 Checks with you); deleting for good, connecting an account, sharing, adding a member and
 credentials ask in every mode (see [overview.md](overview.md)).
 
