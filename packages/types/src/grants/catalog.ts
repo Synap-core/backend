@@ -99,7 +99,14 @@ export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
   { subject: "track", actions: ["read", "create", "update"] },
   { subject: "artifact", actions: ["read"] },
   { subject: "cell", actions: ["read"] },
-  { subject: "library", actions: ["read"], noun: "library_group" },
+  // `library.create` is "Add to your Library" (founder, 29 Dec 2026): a
+  // connected app keeps a link in the person's Library only once the person
+  // gave it. `POST /library/add` checks it (`grantWriteDenial`, in the space or
+  // project the item is kept for). Never part of a family level: Content's
+  // "edit" does not reach it (`access-levels.ts` LEVEL_EXCLUDED), so a person
+  // ticks it on its own. An agent never holds it in effect: the Library door
+  // refuses an agent (AGENT_USE_CAPTURE), whatever its grant.
+  { subject: "library", actions: ["read", "create"], noun: "library_group" },
   { subject: "feed", actions: ["read"] },
   { subject: "link", actions: ["read"], noun: "config_link" },
   { subject: "notification", actions: ["read"] },

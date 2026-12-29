@@ -248,6 +248,13 @@ describe("every family a person's AI reads has a checkbox (3 Dec 2026)", () => {
       GRANT_SUBJECT_CATALOG.findIndex((s) => s.subject === "track") + 1
     );
     expect(writes.length).toBeGreaterThan(10);
-    for (const s of writes) expect(s.actions, s.subject).toEqual(["read"]);
+    // `library.create`: its door checks it (`POST /library/add`, 29 Dec 2026).
+    const checkedByADoor: Record<string, string[]> = {
+      library: ["read", "create"],
+    };
+    for (const s of writes)
+      expect(s.actions, s.subject).toEqual(
+        checkedByADoor[s.subject] ?? ["read"]
+      );
   });
 });

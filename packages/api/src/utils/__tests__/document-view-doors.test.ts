@@ -32,6 +32,8 @@ type Check =
   | "assertTeamRoleMayWrite"
   /** The governed gate, which asks the role itself (`evaluatePermission`). */
   | "checkPermissionOrPropose"
+  /** The governed soft delete (`document/delete`): it asks the gate above. */
+  | "requestDocumentDelete"
   /** No write on a document or a view of its own: said why. */
   | { none: string };
 
@@ -40,7 +42,12 @@ const DOCUMENT_DOORS: Record<string, readonly Check[]> = {
   upload: ["assertWorkspaceWrite+asks"],
   makePage: ["assertWorkspaceWrite+asks"],
   update: ["loadEditableDocument"],
-  delete: ["assertTeamRoleMayWrite"],
+  delete: ["requestDocumentDelete"],
+  restore: [
+    {
+      none: "puts back what the governed delete removed, for whoever may decide on the document (`mayDecideOnDocument`); a team role is not asked yet",
+    },
+  ],
   saveVersion: ["loadEditableDocument"],
   restoreVersion: ["loadEditableDocument"],
   startSession: ["loadEditableDocument"],
