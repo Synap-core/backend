@@ -55,6 +55,24 @@ describe("siblingMatch: a version of an existing document", () => {
   });
 });
 
+describe("siblingMatch: an API's version next to the document's", () => {
+  it("one title without the API's version is still a version of the other", () => {
+    expect(match("Plan: documents API v2", "Plan: documents API")).toBe("same");
+  });
+
+  it("the same API's version, another version of the document", () => {
+    expect(match("Plan v2: move to API v3", "Plan: move to API v3")).toBe(
+      "same"
+    );
+  });
+
+  it("KNOWN FALSE POSITIVE: another product's version reads as the document's", () => {
+    expect(match("Migrate to Tailwind v4", "Migrate to Tailwind v3")).toBe(
+      "same"
+    );
+  });
+});
+
 describe("siblingMatch: another document passes", () => {
   it.each([
     [
@@ -92,6 +110,9 @@ describe("siblingMatch: named, never refused", () => {
     ["Weekly report 2026-12-27", "Weekly report 2026-12-20"],
     ["Pod health: 27 Dec 2026", "Pod health: 26 Dec 2026"],
     ["Pod health (27 Dec 2026)", "Pod health (26 Dec 2026)"],
+    // The version is the API's, not the document's.
+    ["Migrate to API v3", "Migrate to API v2"],
+    ["Notes on the SDK v2.1 upgrade", "Notes on the SDK v2.0 upgrade"],
     // Most of the words shared.
     [
       "Control Plane Feedback Consolidation — Report",

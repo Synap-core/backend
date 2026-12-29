@@ -194,6 +194,30 @@ describe("the version line", () => {
     expect(onOpen).toHaveBeenLastCalledWith({ at: "r-2", compare: "r-1" });
   });
 
+  it("reading an older release: one more mark after it opens the newer one", () => {
+    const R2 = row("r-2", 100, {
+      kind: "release",
+      releaseNumber: 2,
+      releasedBy: "u-1",
+      releasedAt: AGO(90),
+    });
+    const model = modelOf([R2, row("a-0", 200), R1]);
+    draw({ model });
+    expect(marks()).toEqual(["release", "draft", "release"]);
+    draw({ model, reading: { at: "r-2", compare: null } });
+    expect(marks()).toEqual(["release", "draft", "release"]);
+    // The address may name the release by its number.
+    const onOpen = draw({ model, reading: { at: "1", compare: null } });
+    expect(marks()).toEqual(["release", "newer", "draft", "release"]);
+    act(() => button(/^A newer release exists: v2\.$/)!.click());
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('[data-version-newer="r-2"]')!
+        .click()
+    );
+    expect(onOpen).toHaveBeenLastCalledWith({ at: "r-2", compare: null });
+  });
+
   it("loading keeps its place; a failed read says so with Try again", () => {
     const retry = vi.fn();
     const empty = modelOf([]);

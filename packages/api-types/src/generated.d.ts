@@ -18463,6 +18463,36 @@ export interface CapabilityActionChanges {
 	breaking: CapabilityActionBreak[];
 }
 /** One change of a space update the person takes or leaves (a tick box). */
+/**
+ * A new requirement on a step of a kind, and how many records standing in that
+ * step it makes wait once the update is applied, counted by the pod's own
+ * waiting-on derivation. A count that could not be made says `unread`, never 0.
+ */
+export interface UpdateRequirementWait {
+	/** The kind, by the template's name for it. */
+	kind: string;
+	/** The step, by its label. */
+	state: string;
+	/** What the step now requires, by its label. */
+	requirement: string;
+	/** How many of the reader's records in that step lack it. */
+	waiting?: number;
+	/** More stand in the step than were counted: `waiting` is a floor. */
+	atLeast?: true;
+	/** Why they could not be counted. */
+	unread?: string;
+}
+/**
+ * A field whose name the template changed. `follows`: the update renames it
+ * (it still had a name the template gave before); `kept`: the person's own
+ * name stays.
+ */
+export interface UpdateFieldLabel {
+	kind: string;
+	from: string;
+	to: string;
+	outcome: "follows" | "kept";
+}
 export interface PackageUpdateItemChoice {
 	/** Sent back in `acceptItems` when ticked. */
 	id: string;
@@ -18533,7 +18563,14 @@ export interface PackageUpdatePlan {
 		 * to take: written only when its id is sent in `acceptItems`.
 		 */
 		choices?: PackageUpdateItemChoice[];
+		/** Field names the template changed (also among `changes`, in words). */
+		labels?: UpdateFieldLabel[];
 		name: string;
+		/**
+		 * Records a new step requirement makes wait (also among `changes`, in
+		 * words). Absent: none, or a pod that does not read them yet.
+		 */
+		waits?: UpdateRequirementWait[];
 		workspaceId: string;
 	}>;
 	/**
@@ -19608,6 +19645,86 @@ export interface TemplateItemsSeen {
 		is: string
 	]>;
 }
+/**
+ * THE ONE MAPPER between the enum AUTHORING spelling and the enum STORED TRUTH.
+ *
+ * ── The two spellings, and which one is real ────────────────────────────────
+ * A closed set of admissible values for a property has been written two ways:
+ *
+ *   `uiHints.enumValues`   — the AUTHORING spelling. It is what a workspace
+ *                            template YAML writes (`enumValues: [...]`), and
+ *                            what the template DSL calls the field.
+ *   `constraints.enum`     — the STORED TRUTH. It is what readers must read.
+ *
+ * `constraints.enum` is canonical because a closed set is a VALIDATION RULE,
+ * not a presentation hint. It is enforceable by the importer, MCP and the CLI
+ * with no UI in the loop, and `PropertyUIHints` (schema/property-defs.ts:21)
+ * does not even declare an `enumValues` key — a value written there is outside
+ * the column's own declared type.
+ *
+ * ── Why this file exists (measured, 2026-09-06) ─────────────────────────────
+ * The reconciler wrote the AUTHORING spelling straight into the database, so a
+ * template-installed enum property was BORN with its options on a key nothing
+ * reads. It had not drifted; it was never right.
+ *
+ *   364 authored enum properties across 30 workspace-template YAMLs
+ *   0    of them author `constraints.enum`
+ *
+ * That is not only a rendering bug. `property-validation-service.ts` guards on
+ * `if (constraints.enum && Array.isArray(constraints.enum))` — so for all 364
+ * the check did not FAIL, it did not RUN, and any string was accepted
+ * server-side. `capture.ts` reads the same key, so AI capture could not see the
+ * admissible values either.
+ *
+ * It stayed invisible because `ensure-system-profiles.ts` writes
+ * `constraints.enum` correctly at 27 sites: every BUILT-IN picker worked and
+ * only TEMPLATE-INSTALLED ones were text boxes. The two populations never
+ * appeared in the same screenshot.
+ *
+ * ── The rule this file enforces ─────────────────────────────────────────────
+ * `enumValues` is an AUTHORING spelling; `constraints.enum` is the STORED
+ * TRUTH; exactly ONE function maps between them, and it is in this file.
+ * Do not add a reader-side adapter elsewhere — `resolvePropertyLabel` is the
+ * cautionary precedent: it fixed the same class for `label`/`displayName` by
+ * adapting on READ, and the result was a hand-copied second implementation for
+ * React Native plus a surface still reading the raw key today.
+ *
+ * ⚠️ An earlier version of this comment claimed fixing the writer needed ZERO
+ * reader changes "because every reader is already correct". That was FALSE and
+ * a review caught it: `apps/crm/lib/dynamicDetails.tsx` read the legacy key
+ * FIRST and the canonical one only as a fallback — the exact inverse. It needed
+ * one reader fix, and the claim is not worth repeating: verify precedence, do
+ * not assume it.
+ */
+/**
+ * An option OBJECT — the richer spelling of one enum value (0319, work model
+ * L1). Stored at `constraints.enumOptions`; `constraints.enum` (the bare key
+ * list every reader and the validator use) is DERIVED from it here and nowhere
+ * else, so the two can never disagree. `category` is what makes a select a
+ * lifecycle (`utils/lifecycle-model.ts`); a plain select may carry labels only.
+ */
+export interface StoredEnumOption {
+	key: string;
+	label?: string;
+	category?: string;
+	tone?: string;
+	humanOnly?: boolean;
+	/** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
+	stuckAfterDays?: number;
+	/** The date property the option is bound to (`utils/lifecycle-model.ts`). */
+	dateBinding?: string;
+	/**
+	 * The wait the step declares (`utils/lifecycle-model.ts`): kept as an
+	 * object here, validated by the lifecycle declaration. A field this mapper
+	 * drops is silently stripped from every stored option.
+	 */
+	waits?: Record<string, unknown>;
+	/**
+	 * What the step requires of a thing (`utils/lifecycle-model.ts`): kept as
+	 * a list here, validated by the lifecycle declaration.
+	 */
+	requires?: unknown[];
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -19881,6 +19998,16 @@ export interface ReconcileReport {
 				label: string;
 			}>;
 			profile: string;
+			/**
+			 * States the field already had that gain a requirement
+			 * (`requirementsGained`): each `option` as it is after, with only what
+			 * it gains. Absent when none does.
+			 */
+			requiresAdded?: Array<{
+				blockerKeys: string[];
+				key: string;
+				option: StoredEnumOption;
+			}>;
 			slug: string;
 		}>;
 		/**
@@ -19894,6 +20021,19 @@ export interface ReconcileReport {
 		globalsKept?: Array<{
 			profile: string;
 			slug: string;
+		}>;
+		/**
+		 * Fields whose name the template changed (`decideTemplateName`):
+		 * `follows` = this pass writes the template's name (it still held one the
+		 * template gave before), `kept` = the person's own name stays. Absent when
+		 * none.
+		 */
+		labelsChanged?: Array<{
+			from: string;
+			outcome: "follows" | "kept";
+			profile: string;
+			slug: string;
+			to: string;
 		}>;
 		/**
 		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
@@ -26515,6 +26655,21 @@ export interface Context {
 	 * its session's project.
 	 */
 	projectPlacementExplicitOnly?: true;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A server door that composes a run's input itself, from what it already
+	 * floored for the caller, sets it before calling `automations.trigger`:
+	 * the channel re-run (`signal.ts`: an automation that fires for the
+	 * channel, over that channel) and Allow running a blocked run again
+	 * (`access-requests.ts`: that run's own subject). The trigger door accepts
+	 * exactly these values from a member who is not the automation's owner
+	 * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+	 * in the input stays the owner's to give.
+	 */
+	runInputFromDoor?: {
+		payload?: Record<string, unknown>;
+		subjectEntityId?: string | null;
+	};
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
@@ -37137,6 +37292,50 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+/**
+ * Test a saved key before saying it works (founder, 29 Dec 2026, decision
+ * 746c54ba): a key package declares ONE cheap read of its own
+ * (`spec.keyCheck.skill`, stamped on the installed capability as
+ * `metadata.keyCheck` by `declaredContainerMetadata`); the check runs that
+ * read with THIS credential and answers whether the service took the key.
+ *
+ * It is a read: nothing is written, nothing is proposed. The credential is
+ * pinned through the dispatcher's own connection selector (`connectionId` =
+ * this `secrets` row, which `resolveBoundCredentialRef` re-verifies as this
+ * capability's, the caller's own or pod-wide, and live), so the call uses the
+ * key just saved, never whatever the tool currently points at. The answer
+ * never carries the key or the service's response body.
+ */
+/** Why a check failed, for a surface to say it in the reader's language. */
+export type KeyCheckFailure = 
+/** The service answered 401 / 403: it refused the key. */
+"refused"
+/** The service answered another 4xx. */
+ | "rejected"
+/** The service answered 429 or 5xx: its trouble, not the key's. */
+ | "service_error"
+/** The service could not be reached. */
+ | "unreachable"
+/** The service did not answer in time. */
+ | "timeout"
+/** The pod could not make the call: nothing reached the service. */
+ | "not_runnable";
+export type KeyCheckResult = 
+/** The package declares no check: the key is saved, nothing is proven. */
+{
+	status: "none";
+}
+/** The service answered the declared read with this key. */
+ | {
+	status: "ok";
+} | {
+	code: KeyCheckFailure;
+	/** The service's HTTP status, when it answered. */
+	httpStatus: number | null;
+	/** One short English line (agents, logs). Never the key or a body. */
+	reason: string;
+	status: "failed";
+};
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -52353,6 +52552,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				output: CapabilityCredentialView & {
 					keyUse: KeyRepointOutcome;
 				};
+			}>;
+			check: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					capabilityId: string;
+					credentialId: string;
+				};
+				meta: object;
+				output: KeyCheckResult;
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {

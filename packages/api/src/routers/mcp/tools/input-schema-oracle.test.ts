@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const WHY_NEW =
+  "a new version of a document is an edit: a create door refuses a sibling unless `whyNew` says why it is another document, after the manifest was frozen";
+
 const DOCUMENT_HOME =
   "an AI's document is stored in the space of its work; null keeps it for the person (decision 05edbb30), after the manifest was frozen";
 
@@ -237,8 +240,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.phase.description": PROJECT_PARENT,
   "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
-  "synap_create_document.properties.whyNew":
-    "a new version of a document is an edit: the create door refuses a sibling unless `whyNew` says why it is another document, after the manifest was frozen",
+  "synap_create_document.properties.whyNew": WHY_NEW,
+  "synap_create_entity.properties.whyNew": WHY_NEW,
+  "synap_capture.properties.whyNew": WHY_NEW,
+  "synap_create_surface.properties.whyNew": WHY_NEW,
   "synap_create_document.properties.workspaceId.type": DOCUMENT_HOME,
   "synap_create_document.properties.workspaceId.description": DOCUMENT_HOME,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,

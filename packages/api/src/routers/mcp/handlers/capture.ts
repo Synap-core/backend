@@ -81,6 +81,14 @@ import {
   captureStatusForCreateState,
 } from "../../../services/capture-agent/single-entity-create.js";
 import { createEntityData } from "./entity.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  plannedDocuments,
+  readWhyNew,
+  reasonWithWhyNew,
+  recordBodies,
+  siblingGate,
+} from "./document-siblings.js";
 import {
   CAPTURE_PLAN_KEYS,
   captureInputKeyProblems,
@@ -246,6 +254,7 @@ const captureHandler = async (
   } = ctx;
   requireScope(apiKeyScopes, "mcp.write", toolName);
 
+  const whyNew = readWhyNew(args.whyNew);
   const captureRawText = args.text ?? "";
   const captureNormalizedText = normalizeCaptureText(captureRawText);
   // `table` (ticket a8884743): rows of ONE kind as columns, expanded here into
@@ -774,6 +783,22 @@ const captureHandler = async (
       });
     }
 
+    // ── REFUSE a new version of an existing document ─────────────────────
+    // The long bodies and the plan's documents, by the rule of
+    // `synap_create_document`. The graph is one request, so one refused
+    // document refuses the call; a dry run hears it too. Two versions sent in
+    // the SAME call are not compared with each other.
+    const siblings = await siblingGate(
+      ctx,
+      [
+        ...recordBodies(ctx, graphEntities),
+        ...plannedDocuments(ctx, capturePlanRaw.documents),
+      ],
+      whyNew,
+      { nameTitles: true }
+    );
+    if (siblings.refusal) return siblings.refusal;
+
     // ── DRY RUN (`validate: true`) ───────────────────────────────────────
     // Every validator above has run (shape, refs, no-durable-content,
     // already-known, membership, updateExisting) — each non-writing. Stop
@@ -829,13 +854,14 @@ const captureHandler = async (
       text: captureNormalizedText,
     });
     if (singleRoute.route === "typed-create") {
+      const createReason = reasonWithWhyNew(args.summary, whyNew);
       const created = await createEntityData({
         ...ctx,
         args: {
           ...singleRoute.args,
           // The typed door files into a project only for a truthy id.
           projectId: captureProjectId ?? undefined,
-          ...(args.summary ? { reasoning: args.summary } : {}),
+          ...(createReason ? { reasoning: createReason } : {}),
           ...(args.fromAnswer ? { fromAnswer: args.fromAnswer } : {}),
         },
       });
@@ -888,7 +914,7 @@ const captureHandler = async (
             })
           : null;
       return ok({
-        ...created,
+        ...withSimilarWarning(created, siblings.similar, "synap_delete_entity"),
         status: captureStatusForCreateState(state),
         entityCount: 1,
         relationCount: 0,
@@ -1039,6 +1065,8 @@ const captureHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
+    // `whyNew` reaches the reviewer even when the call had no summary.
+    const reviewerSummary = reasonWithWhyNew(graphSummary || undefined, whyNew);
     // A key limited to spaces that files a step outside them is refused at
     // filing (`FencedPlanStepError`): the step and its failure class named,
     // nothing filed. Caught on the call, never by a `try` block around it: the
@@ -1070,7 +1098,7 @@ const captureHandler = async (
       // Agent-supplied summary wins (it is the precise one). When the agent
       // sent none, quote the text it DID send rather than letting the core's
       // entity-count fallback stand as the reviewer's only description.
-      ...(graphSummary ? { summary: graphSummary } : {}),
+      ...(reviewerSummary ? { summary: reviewerSummary } : {}),
       // Provenance for a mixed text+entities payload (bounded by the core to
       // proposal data — reviewable, never silently discarded). The 8000-char
       // slice that used to live here was one of THREE different caller-side
@@ -1117,6 +1145,15 @@ const captureHandler = async (
     return ok({
       status: captureStatusForReceiptState(graphResult.writeReceipt.state),
       ...graphResult,
+      ...(siblings.similar.length > 0
+        ? {
+            warnings: withSimilarWarning(
+              graphResult,
+              siblings.similar,
+              "synap_delete_entity"
+            ).warnings,
+          }
+        : {}),
       // Where the graph was STORED, read off the proposal row by the submit
       // core — not `graphScope` (this call's inputs) and not `graphSessionId`
       // (the run room). On a re-submit they differ: the prior proposal stays
@@ -1501,6 +1538,21 @@ const captureHandler = async (
     }
     return p;
   });
+  // A long text whose record is a new version of an existing document is
+  // refused like the structured lane's, before any record is written (the
+  // structure step keeps the raw text as a source of the session, no more).
+  const siblings = await siblingGate(
+    ctx,
+    recordBodies(ctx, mergedProposals),
+    whyNew,
+    { nameTitles: true }
+  );
+  if (siblings.refusal) return siblings.refusal;
+  const siblingWarning = withSimilarWarning<Record<string, unknown>>(
+    {},
+    siblings.similar,
+    "synap_delete_entity"
+  );
   // Workspace routing is centralized in captureCaller.execute (see
   // resolveCaptureRouting): the adapter just forwards the AI's structure
   // hints + the caller's mode, so MCP routes identically to every other door.
@@ -1706,6 +1758,7 @@ const captureHandler = async (
       ...(ex.summary ? { summary: ex.summary } : {}),
       ...(ex.reasoning ? { reasoning: ex.reasoning } : {}),
       ...(ex.message ? { message: ex.message } : {}),
+      ...siblingWarning,
       // The suggestion rides the proposed outcome too (one shape).
       ...(ex.pendingWorkspaceSwitch
         ? { pendingWorkspaceSwitch: ex.pendingWorkspaceSwitch }
@@ -1788,6 +1841,7 @@ const captureHandler = async (
     sessionId: ex.sessionId ?? null,
     threadId: channel.id,
     writeReceipt: textReceipt,
+    ...siblingWarning,
     // The note LANDED, so the receipt is honestly "applied" — but what landed
     // is a raw note, not the structured thing the caller asked for. Say both.
     ...(degradedNotice

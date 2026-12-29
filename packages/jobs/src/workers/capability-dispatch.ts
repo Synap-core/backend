@@ -143,6 +143,12 @@ export type PlaybookRunnerChainContext = AutomationChainHop & {
 export interface PlaybookRunnerInput {
   playbookId?: string;
   playbookName?: string;
+  /**
+   * Run the playbook as kept at this version (`RunPlaybookInput.
+   * pinnedVersion`): the version the automation's owner stands behind
+   * (`playbookPinHolds`). Absent ⇒ the live definition.
+   */
+  pinnedVersion?: number;
   workspaceId: string | null;
   userId: string;
   params?: Record<string, unknown>;
