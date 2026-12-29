@@ -120,13 +120,60 @@ export type VersionChipState =
   /** Its release, and the agents' drafts saved after the last one. */
   | { kind: "release"; release: ReleaseEntry; drafts: DraftEntry[] };
 
+/** The release the document points at, else its newest one. */
+function latestRelease(model: VersionsModel): ReleaseEntry | null {
+  return model.releases.find((r) => r.current) ?? model.releases[0] ?? null;
+}
+
+/** The version a page reads, placed among the document's versions. */
+export interface ReadingOn {
+  /** The version's own id, whatever ref the address used. */
+  id: string;
+  /** That version when it is a release. */
+  release: ReleaseEntry | null;
+  /** The document's release, when it is newer than the version read. */
+  newer: ReleaseEntry | null;
+}
+
+/**
+ * Where the version named by the page's address (`version-address.ts`: an
+ * id, a release number, a release label or `released`) stands. Null for the
+ * working copy, before the versions are read, and for a version the rows
+ * read so far do not hold: nothing is claimed about it.
+ */
+export function readingOn(
+  model: VersionsModel,
+  at: string | null
+): ReadingOn | null {
+  if (at === null || model.status !== "ok") return null;
+  const latest = latestRelease(model);
+  const release =
+    model.releases.find((r) => r.id === at) ??
+    (at === "released" ? latest : null) ??
+    model.releases.find((r) => String(r.number) === at) ??
+    model.releases.find((r) => r.label === at) ??
+    null;
+  if (release)
+    return {
+      id: release.id,
+      release,
+      newer: latest && latest.number > release.number ? latest : null,
+    };
+  const place = model.line.findIndex((m) => m.id === at);
+  if (place < 0) return null;
+  const released = latest
+    ? model.line.findIndex((m) => m.id === latest.id)
+    : -1;
+  return { id: at, release: null, newer: released > place ? latest : null };
+}
+
 export function chipState(
   model: VersionsModel,
   canRelease: boolean
 ): VersionChipState {
   if (model.status !== "ok") return { kind: "unread" };
   if (model.line.length === 0) return { kind: "none" };
-  const release = model.releases.find((r) => r.current) ?? model.releases[0];
+  const release = latestRelease(model);
   if (!release) return { kind: canRelease ? "unreleased" : "draft" };
   const last = model.line.map((m) => m.kind).lastIndexOf("release");
   const drafts = model.line
