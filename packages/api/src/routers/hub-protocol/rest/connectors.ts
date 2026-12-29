@@ -32,6 +32,9 @@ import {
   teamToolRefusal,
   visibleProviders,
 } from "../../../connectors/team-tools.js";
+import { appReturnFor } from "../../../connectors/app-return.js";
+import { sourcesConnectUrl } from "../../../utils/pod-admin-origin.js";
+import { sourceDisplayName } from "@synap-core/types/service-marks";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { AccessContext } from "../../../access/index.js";
 import {
@@ -136,6 +139,27 @@ async function toolNotOfferedFor(
   return teamToolRefusal(c.get("userId") as string, service);
 }
 
+/**
+ * Is this an APP's person token: a limited key that is neither an agent nor
+ * the AI service and that names the app it acts for (`grant.clientId`)? It
+ * reads the pod's tools in the app's own shape (`appToolList`).
+ */
+function appClientIdOf(c: { get: (k: string) => unknown }): string | null {
+  if (!asksPerson(c)) return null;
+  if (c.get("agentUserId") || c.get("keyType") === "is_internal") return null;
+  return getRequestGrant()?.clientId ?? null;
+}
+
+/** What an app is told about one tool: its name, where it stands, the way in. */
+const AppToolSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    state: z.enum(["connected", "not_connected", "expired"]),
+    connectUrl: z.string().nullable(),
+  })
+  .openapi("ConnectorAppTool");
+
 export function registerConnectorsRoutes(app: HubHono): void {
   // ── GET /connectors/providers ─────────────────────────────────────────────
   app.openapi(
@@ -144,7 +168,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
       path: "/connectors/providers",
       tags: ["Connectors"],
       summary: "List available connector providers and connection status",
+      description:
+        "For an app's person token (`tool.read`) the answer is the tools the team offers, as `{ id, name, state, connectUrl }`: nothing of anyone else's, no connection id. `?return=` (an https address of the app, whose origin is one of its registered redirect URIs) is where pod admin sends the person back after they connect.",
+      request: {
+        query: z.object({ return: z.string().max(2000).optional() }),
+      },
       responses: {
+        400: {
+          description: "`return` is not an address this app registered",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
         200: {
           description: "Provider list",
           content: {
@@ -152,13 +185,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
               schema: z
                 .object({
                   providers: z.array(
-                    z.object({
-                      id: z.string(),
-                      provider: z.string(),
-                      displayName: z.string().optional(),
-                      connected: z.boolean(),
-                      connectionId: z.string().optional(),
-                    })
+                    z.union([
+                      z.object({
+                        id: z.string(),
+                        provider: z.string(),
+                        displayName: z.string().optional(),
+                        connected: z.boolean(),
+                        connectionId: z.string().optional(),
+                      }),
+                      AppToolSchema,
+                    ])
                   ),
                   // Discriminates "we couldn't check" from "nothing declared" —
                   // an empty `providers` alone conflates the two, which is the
@@ -242,6 +278,66 @@ export function registerConnectorsRoutes(app: HubHono): void {
         );
       }
       const providerConn = providerConnectionMap(listed.connections);
+
+      // An app's person token: the offered tools, in the app's own shape.
+      const appId = appClientIdOf(c);
+      if (appId) {
+        const asked = c.req.valid("query").return;
+        const back = asked ? await appReturnFor(appId, asked) : null;
+        if (asked && !back) {
+          return c.json(
+            {
+              error:
+                "`return` must be an https address on one of the redirect URIs your app registered.",
+              code: "RETURN_NOT_REGISTERED",
+            },
+            400
+          );
+        }
+        // Offered tools plus the accounts the person already holds, whoever
+        // they are: an app shows the team's list, never a pod admin's own.
+        const team = await readTeamTools();
+        const tools = visibleProviders(
+          declared.integrations.map((i) => ({
+            id: i.uniqueKey,
+            provider: i.provider,
+            displayName: i.displayName,
+            connected: providerConn.has(i.uniqueKey),
+          })),
+          team,
+          false
+        );
+        return c.json(
+          {
+            providers: tools.map((t) => {
+              const mine = listed.connections.filter(
+                (conn) => conn.provider === t.id
+              );
+              return {
+                id: t.id,
+                name: sourceDisplayName({
+                  provider: t.id,
+                  capabilityName: t.displayName,
+                  fallback: t.provider,
+                }),
+                state:
+                  mine.length === 0
+                    ? ("not_connected" as const)
+                    : mine.every((conn) => conn.hasError)
+                      ? ("expired" as const)
+                      : ("connected" as const),
+                connectUrl: sourcesConnectUrl({
+                  service: t.id,
+                  appReturn: back ? { appId, url: back } : null,
+                }),
+              };
+            }),
+            nangoStatus: "ok" as const,
+          },
+          200
+        );
+      }
+
       return c.json(
         {
           providers: declared.integrations.map((i) => ({

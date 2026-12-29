@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   refusal: vi.fn(),
   readTeamTools: vi.fn(),
   isPodAdmin: vi.fn(),
+  appReturnFor: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -93,6 +94,9 @@ vi.mock("../../../connectors/team-tools.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   teamToolRefusal: (...a: unknown[]) => h.refusal(...a),
   readTeamTools: () => h.readTeamTools(),
+}));
+vi.mock("../../../connectors/app-return.js", () => ({
+  appReturnFor: (...a: unknown[]) => h.appReturnFor(...a),
 }));
 vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -154,6 +158,16 @@ function asKey(row: Record<string, unknown>, userType: "agent" | "human") {
   });
 }
 
+async function get(path: string) {
+  const res = await app().request(`/api/hub${path}`, {
+    headers: { authorization: "Bearer synap_test" },
+  });
+  return {
+    status: res.status,
+    body: (await res.json()) as Record<string, unknown>,
+  };
+}
+
 async function post(path: string, body: Record<string, unknown>) {
   const json = JSON.stringify(body);
   const res = await app().request(`/api/hub${path}`, {
@@ -181,6 +195,7 @@ beforeEach(() => {
   process.env.PUBLIC_URL = "https://pod.example.test";
   h.refusal.mockResolvedValue(null);
   h.isPodAdmin.mockResolvedValue(false);
+  h.appReturnFor.mockResolvedValue(null);
   h.readTeamTools.mockResolvedValue({
     restricted: false,
     offered: [],
@@ -205,6 +220,7 @@ beforeEach(() => {
             displayName: "Gmail",
           },
           { uniqueKey: "slack", provider: "slack", displayName: "Slack" },
+          { uniqueKey: "notion", provider: "notion", displayName: "Notion" },
         ],
       }),
       listConnectionsResult: (...a: unknown[]) => h.listConnections(...a),
@@ -358,5 +374,148 @@ describe("the picker a member is shown", () => {
     expect(
       (none.body.providers as Array<{ id: string }>).map((p) => p.id)
     ).toEqual(["slack"]);
+  });
+});
+
+describe("GET /connectors/providers for an app's token", () => {
+  const RESTRICTED = {
+    restricted: true,
+    offered: ["google-mail"],
+    changedBy: "admin",
+    changedAt: "2026-12-29T00:00:00.000Z",
+  };
+  const conn = (provider: string, over: Record<string, unknown> = {}) => ({
+    connectionId: `conn-${provider}`,
+    provider,
+    userId: "the-person",
+    createdAt: null,
+    ...over,
+  });
+  type Tool = { id: string; name: string; state: string; connectUrl: string };
+  const toolsOf = (r: { body: Record<string, unknown> }) =>
+    r.body.providers as Tool[];
+
+  it("lists only the offered tools, and the accounts the person holds, with exactly four fields", async () => {
+    h.readTeamTools.mockResolvedValue(RESTRICTED);
+    h.listConnections.mockResolvedValue({
+      ok: true,
+      connections: [conn("slack")],
+    });
+    asKey(APP_TOKEN, "human");
+    const r = await get("/connectors/providers");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.nangoStatus).toBe("ok");
+    const tools = toolsOf(r);
+    expect(tools.map((t) => [t.id, t.state])).toEqual([
+      ["google-mail", "not_connected"],
+      ["slack", "connected"],
+    ]);
+    for (const t of tools) {
+      expect(Object.keys(t).sort()).toEqual([
+        "connectUrl",
+        "id",
+        "name",
+        "state",
+      ]);
+      expect(t.name.length).toBeGreaterThan(0);
+      const url = new URL(t.connectUrl);
+      expect(url.pathname).toBe("/sources/add");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        step: "service",
+        service: t.id,
+      });
+    }
+    // Nothing of any account: no connection id, no user, no provider key.
+    expect(JSON.stringify(r.body)).not.toMatch(
+      /conn-slack|the-person|connectionId|userId/
+    );
+  });
+
+  it("says expired for an account whose credential died, and connected while any account works", async () => {
+    h.listConnections.mockResolvedValue({
+      ok: true,
+      connections: [
+        conn("slack", { hasError: true }),
+        conn("google-mail", { hasError: true }),
+        conn("google-mail", { connectionId: "conn-2" }),
+      ],
+    });
+    asKey(APP_TOKEN, "human");
+    const r = await get("/connectors/providers");
+    const byId = Object.fromEntries(toolsOf(r).map((t) => [t.id, t.state]));
+    expect(byId).toEqual({
+      "google-mail": "connected",
+      slack: "expired",
+      notion: "not_connected",
+    });
+  });
+
+  it("a pod that never chose lists every tool", async () => {
+    asKey(APP_TOKEN, "human");
+    const r = await get("/connectors/providers");
+    expect(toolsOf(r).map((t) => t.id)).toEqual([
+      "google-mail",
+      "slack",
+      "notion",
+    ]);
+  });
+
+  it("a pod admin's app sees the team's list too, not every tool", async () => {
+    h.readTeamTools.mockResolvedValue(RESTRICTED);
+    h.isPodAdmin.mockResolvedValue(true);
+    asKey(APP_TOKEN, "human");
+    expect(
+      toolsOf(await get("/connectors/providers")).map((t) => t.id)
+    ).toEqual(["google-mail"]);
+  });
+
+  it("sends the person back to the app that asked, when its address is registered", async () => {
+    h.appReturnFor.mockResolvedValue("https://menteo.example/after");
+    asKey(APP_TOKEN, "human");
+    const r = await get(
+      `/connectors/providers?return=${encodeURIComponent("https://menteo.example/after")}`
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(h.appReturnFor).toHaveBeenCalledWith(
+      "app_1",
+      "https://menteo.example/after"
+    );
+    const url = new URL(toolsOf(r)[0]!.connectUrl);
+    expect(url.searchParams.get("return")).toBe("https://menteo.example/after");
+    expect(url.searchParams.get("app")).toBe("app_1");
+  });
+
+  it("refuses a return address the app did not register, and lists nothing", async () => {
+    h.appReturnFor.mockResolvedValue(null);
+    asKey(APP_TOKEN, "human");
+    const r = await get(
+      `/connectors/providers?return=${encodeURIComponent("https://evil.example/")}`
+    );
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe("RETURN_NOT_REGISTERED");
+    expect(r.body.providers).toBeUndefined();
+  });
+
+  it("CONTROL: a person's own key, an agent's key keep the connection-level answer", async () => {
+    h.readTeamTools.mockResolvedValue(RESTRICTED);
+    h.listConnections.mockResolvedValue({
+      ok: true,
+      connections: [conn("slack")],
+    });
+    for (const [row, who] of [
+      [FULL, "human"],
+      [AI_PRESET, "agent"],
+    ] as const) {
+      asKey(row, who);
+      const r = await get("/connectors/providers");
+      const slack = (r.body.providers as Array<Record<string, unknown>>).find(
+        (p) => p.id === "slack"
+      );
+      expect(slack).toMatchObject({
+        connected: true,
+        connectionId: "conn-slack",
+      });
+      expect(slack?.state).toBeUndefined();
+    }
   });
 });
