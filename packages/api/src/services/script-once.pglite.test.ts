@@ -854,6 +854,7 @@ describe("what comes back", () => {
       exitCode: 0,
       durationMs: 7,
       reason: null,
+      useMyLogins: false,
     });
     expect(JSON.stringify(row)).not.toContain(KEY);
     expect(

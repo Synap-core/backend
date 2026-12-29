@@ -17798,6 +17798,8 @@ export interface ScriptOnceStatusAnswer {
 	exitCode: number | null;
 	durationMs: number | null;
 	reason: string | null;
+	/** What the agent chose and the person saw on the card. */
+	useMyLogins: boolean;
 }
 declare const PROCESS_STEP_RUNNER_KINDS: readonly [
 	"ai",
@@ -39791,6 +39793,8 @@ export interface ScriptOnceCard {
 	scriptSha256: string;
 	envName: string;
 	timeoutSeconds: number;
+	/** true: runs with the person's real HOME (logins, files); false: a private empty one. */
+	useMyLogins: boolean;
 	touches: string[];
 	/**
 	 * The computer: its id and the OS user its runner runs as, so two computers
