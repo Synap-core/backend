@@ -21,12 +21,15 @@
  *   slot     its SESSION's floor: a slot (`<session id>/<slot key>`) is read
  *            only through the session that declares it.
  *
- * COST: the audience asks every person of the pod (O(people) reads per move).
- * Runs and slots move often (the run reaper's bulk sweeps), so a run's or a
- * slot's audience is MEMOISED per subject for a few seconds
- * ({@link AUDIENCE_TTL_MS}): a burst of moves of one subject reads its
- * floor once. Never longer: a reader who lost access stops receiving within
- * that window.
+ * COST: the audience asks the accounts the realtime server says are listening
+ * (`listeningUserIds`), people and agents alike: a push to a room with no
+ * socket reaches nobody. When that set cannot be read, it asks every account
+ * of the pod. Runs and slots move often (the run reaper's bulk sweeps), so
+ * each account's answer about a run or a slot is MEMOISED for a few seconds
+ * ({@link AUDIENCE_TTL_MS}): a burst of moves of one subject asks the floor
+ * once per account. The listening set itself is never memoised, so a reader
+ * who connects is heard at the next move. Never longer: a reader who lost
+ * access stops receiving within that window.
  */
 import {
   and,
@@ -35,7 +38,6 @@ import {
   eq,
   focusSessions,
   isNull,
-  ne,
   playbookRuns,
   projectTracks,
   proposals,
@@ -44,6 +46,7 @@ import {
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { StatusEventSubjectType } from "@synap-core/types/events";
+import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
@@ -151,10 +154,9 @@ async function canReadSession(
 const AUDIENCE_CONCURRENCY = 8;
 
 /**
- * Every person who may read this subject's status — the realtime AUDIENCE of
- * its moves and signals. Each person of the pod (never an agent account, see
- * `readersOf`) is asked through {@link canReadStatus}, so the set is the
- * floor's by construction.
+ * The realtime AUDIENCE of a subject's moves and signals: every listening
+ * account (`readersOf`) that may read its status, asked through
+ * {@link canReadStatus}, so the set is the floor's by construction.
  *
  * Read OUTSIDE the request that made the move: the mover's key grant bounds
  * what the MOVER reads, never what another reader may read. THROWS: a failed
@@ -163,57 +165,87 @@ const AUDIENCE_CONCURRENCY = 8;
 export async function statusAudience(
   subject: StatusSubjectRef
 ): Promise<string[]> {
-  if (!MEMOISED.has(subject.type)) return readAudience(subject);
+  const mayRead = (userId: string) => canReadStatus(userId, subject);
+  if (!MEMOISED.has(subject.type)) return readersOf(mayRead);
   const key = `${subject.type}:${subject.id}`;
   const now = Date.now();
-  const hit = audienceMemo.get(key);
-  if (hit && hit.until > now) return hit.readers;
-  const readers = readAudience(subject);
-  audienceMemo.set(key, { until: now + AUDIENCE_TTL_MS, readers });
-  // A failed read is not remembered: the next move asks again.
-  readers.catch(() => audienceMemo.delete(key));
-  if (audienceMemo.size > AUDIENCE_MEMO_MAX) {
-    for (const [k, v] of audienceMemo)
-      if (v.until <= now) audienceMemo.delete(k);
+  let hit = audienceMemo.get(key);
+  if (!hit || hit.until <= now) {
+    hit = { until: now + AUDIENCE_TTL_MS, verdicts: new Map() };
+    audienceMemo.set(key, hit);
+    if (audienceMemo.size > AUDIENCE_MEMO_MAX) {
+      for (const [k, v] of audienceMemo)
+        if (v.until <= now) audienceMemo.delete(k);
+    }
   }
-  return readers;
+  const { verdicts } = hit;
+  return readersOf((userId) => {
+    let verdict = verdicts.get(userId);
+    if (!verdict) {
+      verdict = mayRead(userId);
+      verdicts.set(userId, verdict);
+      // A failed read is not remembered: the next move asks again.
+      verdict.catch(() => verdicts.delete(userId));
+    }
+    return verdict;
+  });
 }
 
-/** How long a run's or a slot's audience is reused (see the header). */
+/** How long a run's or a slot's answers are reused (see the header). */
 export const AUDIENCE_TTL_MS = 5_000;
 const AUDIENCE_MEMO_MAX = 500;
-/** The subjects whose audience is memoised: the ones that move in bursts. */
+/** The subjects whose answers are memoised: the ones that move in bursts. */
 const MEMOISED = new Set<StatusEventSubjectType>(["run", "slot"]);
 const audienceMemo = new Map<
   string,
-  { until: number; readers: Promise<string[]> }
+  { until: number; verdicts: Map<string, Promise<boolean>> }
 >();
 
-function readAudience(subject: StatusSubjectRef): Promise<string[]> {
-  return readersOf((userId) => canReadStatus(userId, subject));
+/** A slower answer than this is no answer: every account is asked. */
+const LISTENERS_TIMEOUT_MS = 1_000;
+
+/**
+ * The accounts a push to `user:<id>` can reach now (realtime
+ * `GET /bridge/listeners`), or null when that cannot be read: realtime down,
+ * older than the route, slow, or refusing. Null is "unknown", never "nobody".
+ */
+async function listeningUserIds(): Promise<string[] | null> {
+  try {
+    const url = process.env.REALTIME_URL || "http://localhost:4001";
+    const res = await fetch(`${url}/bridge/listeners`, {
+      headers: bridgeRequestHeaders(),
+      signal: AbortSignal.timeout(LISTENERS_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const { userIds } = (await res.json()) as { userIds?: unknown };
+    return Array.isArray(userIds) &&
+      userIds.every((id) => typeof id === "string")
+      ? userIds
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Every person of the pod `mayRead` admits, asked OUTSIDE the request that
- * made the write (the writer's key grant never narrows another reader).
- * Agent accounts are not asked: they have no live-push consumer (the CLI, the
- * bridge and the AI service do not open the `/presence` socket).
+ * Every listening account `mayRead` admits (every account of the pod when the
+ * listening set cannot be read), asked OUTSIDE the request that made the
+ * write (the writer's key grant never narrows another reader).
  * THROWS: a failed read is not "nobody".
  */
 function readersOf(
   mayRead: (userId: string) => Promise<boolean>
 ): Promise<string[]> {
   return runOutsideRequestContext(async () => {
-    const people = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(ne(users.userType, "agent"));
+    const ids =
+      (await listeningUserIds()) ??
+      (await db.select({ id: users.id }).from(users)).map((u) => u.id);
     const readers: string[] = [];
-    for (let i = 0; i < people.length; i += AUDIENCE_CONCURRENCY) {
-      const part = people.slice(i, i + AUDIENCE_CONCURRENCY);
-      const ok = await Promise.all(part.map((u) => mayRead(u.id)));
-      part.forEach((u, j) => {
-        if (ok[j]) readers.push(u.id);
+    for (let i = 0; i < ids.length; i += AUDIENCE_CONCURRENCY) {
+      const part = ids.slice(i, i + AUDIENCE_CONCURRENCY);
+      const ok = await Promise.all(part.map(mayRead));
+      part.forEach((id, j) => {
+        if (ok[j]) readers.push(id);
       });
     }
     return readers;
@@ -221,7 +253,7 @@ function readersOf(
 }
 
 /**
- * Every person who may read this ENTITY — the audience of a pod-wide entity's
+ * Every listening account that may read this ENTITY — the audience of a pod-wide entity's
  * `entity:*` push (`domain-event-bridge.ts`): the thing's status audience
  * (the entity read floor), so an entity's change and its status move reach
  * the same people. A DELETED entity is floored without its `deletedAt` guard
