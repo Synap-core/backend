@@ -56,12 +56,12 @@ function idsOf(page: PageLayout): Set<string> {
 function namer(page: PageLayout, random: () => number) {
   const held = idsOf(page);
   return (prefix: string): string => {
-    for (;;) {
-      const id = `${prefix}-x${random().toString(36).slice(2, 9).padEnd(7, "0")}`;
-      if (held.has(id)) continue;
-      held.add(id);
-      return id;
-    }
+    const drawn = `${prefix}-x${random().toString(36).slice(2, 9).padEnd(7, "0")}`;
+    // Taken: a number after it, so a poor `random` never keeps it looking.
+    let id = drawn;
+    for (let n = 2; held.has(id); n += 1) id = `${drawn}-${n}`;
+    held.add(id);
+    return id;
   };
 }
 

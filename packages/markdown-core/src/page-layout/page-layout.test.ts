@@ -255,6 +255,12 @@ describe("dropping a block", () => {
     expect(widths(back)).toEqual([100]);
   });
 
+  it("names every new part apart, however poor the dice", () => {
+    const next = moveBlock(p, "d", beside("b", "right"), () => 0.5);
+    expect(map(next)[0]).toEqual(["a", "b | d", "c"]);
+    saves(next);
+  });
+
   it("in an empty section, and where it already is", () => {
     const added = addSection(p, "s1")!;
     const next = moveBlock(added.page, "a", {
