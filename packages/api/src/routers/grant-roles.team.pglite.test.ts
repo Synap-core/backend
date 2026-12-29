@@ -391,3 +391,64 @@ describe("team roles — the reads of the Roles page", () => {
     );
   });
 });
+
+describe("team roles — giving one on a project", () => {
+  const SAM = "sam-space-admin"; // admin of SPACE, no project seat, member of the pod
+  const SITE_B = "00000000-0000-4000-8000-0000000000b2";
+  let crew = "";
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, name, user_type) values ($1, 'Sam', 'human')`,
+      [SAM]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [SAM]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'admin')`,
+      [SPACE, SAM]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site B')`,
+      [SITE_B, ALICE, SPACE]
+    );
+    await q(
+      `insert into project_members (project_id, user_id, role) values ($1, $2, 'viewer')`,
+      [SITE_B, BOB]
+    );
+    crew = (
+      await roles(ALICE).create({
+        name: "Crew P",
+        grant: { permissions: JOBS },
+        forPeople: true,
+      })
+    ).id;
+  });
+
+  it("a space admin with no project seat gives an editor-based role on a project of their space", async () => {
+    await expect(
+      roles(SAM).give({
+        roleId: crew,
+        userId: BOB,
+        at: { kind: "project", projectId: SITE_B },
+      })
+    ).resolves.toEqual({ given: true, seatRole: "editor" });
+    const { rows } = await q<{ role: string; team_role_id: string }>(
+      `select role, team_role_id from project_members where project_id = $1 and user_id = $2`,
+      [SITE_B, BOB]
+    );
+    expect(rows).toEqual([{ role: "editor", team_role_id: crew }]);
+  });
+
+  it("control: an editor of the space still gives none there", async () => {
+    await expect(
+      roles(ED).give({
+        roleId: crew,
+        userId: BOB,
+        at: { kind: "project", projectId: SITE_B },
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
