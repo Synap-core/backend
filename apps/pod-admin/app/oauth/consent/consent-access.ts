@@ -22,7 +22,6 @@ import type { AppRouter } from "@synap-core/api-types";
 import {
   APP_ACCESS_VERSION,
   expandAppAccess,
-  FULL_ACCESS_LABEL,
   candidateAccess,
   grantKindLabel,
   isPodWideReadPermission,
@@ -688,7 +687,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
     const permissions = asOffered(grouped);
     out.push({
       key: KINDS_ROW,
-      label: "Records",
+      label: consentT()("object.records"),
       kind: null,
       decisions: false,
       levels: [
@@ -1315,7 +1314,7 @@ export function cantGive(
   for (const s of ignoredScopes) {
     out.push({
       permission: s,
-      label: s === "*" ? FULL_ACCESS_LABEL : s,
+      label: s === "*" ? t("object.fullAccess") : s,
       reason: t("cant.ignored"),
       why: "never",
     });

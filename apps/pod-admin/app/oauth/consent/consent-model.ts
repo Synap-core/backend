@@ -31,7 +31,6 @@
  */
 
 import {
-  FULL_ACCESS_LABEL,
   grantActionLabel,
   grantKindLabel,
   grantSubjectLabel,
@@ -50,7 +49,9 @@ import {
   resolveAccessLevelLabel,
   type AccessLevelWord,
 } from "@synap-core/types/vocabulary";
+import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { isAppPublicId } from "@synap-core/types/membrane";
+import { consentT } from "./copy";
 import { FIRST_PARTY_CLIENT_NAMES } from "@synap-core/types/vocabulary";
 import { patternMatches } from "@synap/governance-policy/grants";
 import type { ReceiverWidth } from "../../_lib/receiver-shell";
@@ -417,15 +418,18 @@ export function consentWidth(clientId: string): ReceiverWidth {
 
 /** The recovery step under "This authorization request isn't valid". */
 export function invalidRequestHint(clientId: string): string {
+  const t = consentT();
   switch (consentClientKind(clientId)) {
     case "pod_app":
-      return "Close this tab, go back to the app's website and connect again. A fresh request will carry valid details.";
+      return t("invalid.hint.podApp");
     case "sign_in":
-      return "Close this tab, go back to the app and sign in again. A fresh request will carry valid details.";
+      return t("invalid.hint.signIn");
     case "first_party":
-      return `Close this tab and sign in again from ${FIRST_PARTY_CLIENT_NAMES[clientId]}. A fresh request will carry valid details.`;
+      return t("invalid.hint.firstParty", {
+        name: FIRST_PARTY_CLIENT_NAMES[clientId] ?? "",
+      });
     case "mcp":
-      return "Close this tab and start the connection again from Claude. A fresh request will carry valid details.";
+      return t("invalid.hint.mcp");
   }
 }
 
@@ -488,17 +492,18 @@ export function toApproved(
  * Taking it back is said once, under Allow, never in a section.
  */
 export function placeReachNote(kind: Place["kind"]): string {
+  const t = consentT();
   switch (kind) {
     case "spaces":
-      return "It sees what a member of these spaces sees: what is stored there, plus the people, companies and other records of your pod that have a role there or were filed there.";
+      return t("reach.spaces");
     case "pod":
-      return "It reads these in every space and outside any space, as you can. It cannot change them.";
+      return t("reach.pod");
     case "podPlace":
-      return "It changes things in your pod that belong to no space, as you can.";
+      return t("reach.podPlace");
     case "unbounded":
-      return "It reaches anything you can reach in your pod, as you can.";
+      return t("reach.unbounded");
     case "projects":
-      return "It sees what is filed in these projects, in any space, as you can see it.";
+      return t("reach.projects");
     default:
       return unreachableKind(kind);
   }
@@ -596,7 +601,7 @@ export function levelWords(): Record<AccessLevel, string> {
 }
 
 /** "Changes waiting for your review": what `proposal.*` reads as. */
-const REVIEW_QUEUE = "Changes waiting for your review";
+const reviewQueue = () => consentT()("object.reviewQueue");
 
 /** The row of full access (`*`): every object and every decision. */
 export const FULL_ACCESS = "full-access";
@@ -633,7 +638,7 @@ const isWrite = (permission: string) =>
 
 /** The folded row's key and name. */
 export const ALSO_SEE = "also-see";
-const ALSO_SEE_LABEL = "It can also see";
+const alsoSeeLabel = () => consentT()("object.alsoSee");
 
 /**
  * The offer as rows: full access (`*`) first, as what it is; then one per
@@ -658,7 +663,7 @@ export function groupByObject(
       ? [
           {
             key: ALSO_SEE,
-            label: ALSO_SEE_LABEL,
+            label: alsoSeeLabel(),
             kind: null,
             decisions: false,
             levels: ["off", "view"],
@@ -672,7 +677,9 @@ export function groupByObject(
 
 /** The decisions row's name: who decides, from who the token acts as. */
 export function decisionsLabel(actsAs: ActsAs): string {
-  return actsAs === "person" ? "Decide for you" : "Act, after your review";
+  return consentT()(
+    actsAs === "person" ? "decide.labelPerson" : "decide.labelAgent"
+  );
 }
 
 /** The heading over the decisions ("It asks to decide for you"). */
@@ -698,13 +705,13 @@ function objectRows(
         key: rowKey,
         label:
           rowKey === FULL_ACCESS
-            ? FULL_ACCESS_LABEL
+            ? consentT()("object.fullAccess")
             : decision
               ? decisionsLabel(actsAs)
               : p.subject === "proposal"
-                ? REVIEW_QUEUE
+                ? reviewQueue()
                 : p.kind === "*"
-                  ? "Everything"
+                  ? consentT()("object.everything")
                   : p.kind
                     ? grantKindLabel(p.kind)
                     : grantSubjectLabel(p.subject),
@@ -919,11 +926,10 @@ export function levelControlLabel(
   row: ConsentObject,
   actsAs: ActsAs = "person"
 ): string {
-  if (row.key === FULL_ACCESS) return FULL_ACCESS_LABEL;
-  if (row.key !== "decisions") return `${row.label}: access`;
-  return actsAs === "person"
-    ? "Let it decide for you"
-    : "Let it ask to act, after your review";
+  const t = consentT();
+  if (row.key === FULL_ACCESS) return t("object.fullAccess");
+  if (row.key !== "decisions") return t("kinds.access", { kind: row.label });
+  return t(actsAs === "person" ? "decide.levelPerson" : "decide.levelAgent");
 }
 
 /** A row's space tick's accessible name: the object AND the space. */
@@ -931,11 +937,12 @@ export function objectSpaceLabel(row: ConsentObject, space: string): string {
   return `${row.label} in ${space}`;
 }
 
-/** "A", "A or B", "A, B or C". */
+/** "A", "A or B", "A, B or C", in the reader's language. */
 const orList = (words: readonly string[]) =>
-  words.length <= 1
-    ? (words[0] ?? "")
-    : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`;
+  new Intl.ListFormat(ambientCatalogLocale() === "en" ? "en-GB" : "fr", {
+    style: "long",
+    type: "disjunction",
+  }).format(words);
 
 /** The review verbs: what only a person decides (an agent never does). */
 const REVIEW_VERBS: readonly string[] = ["approve", "reject"];
@@ -965,10 +972,9 @@ export function decideLine(
   row: ConsentObject,
   actsAs: ActsAs = "person"
 ): string {
+  const t = consentT();
   if (row.key === FULL_ACCESS) {
-    return actsAs === "person"
-      ? "Everything you can do in these spaces, approving included, as you"
-      : "Everything you can do in these spaces, each change sent to you for review first. It never approves or rejects for you";
+    return t(actsAs === "person" ? "decide.fullPerson" : "decide.fullAgent");
   }
   const actions: string[] = [];
   for (const o of row.permissions) {
@@ -981,17 +987,17 @@ export function decideLine(
   if (actsAs === "agent") {
     const asks = words(actions.filter((a) => !REVIEW_VERBS.includes(a)));
     const never = actions.some((a) => REVIEW_VERBS.includes(a))
-      ? "It never approves or rejects for you"
+      ? t("decide.never")
       : null;
     const ask = asks.length
-      ? `${sentence(asks)}, each sent to you for review first`
+      ? t("decide.asks", { actions: sentence(asks) })
       : null;
     return [ask, never].filter(Boolean).join(". ");
   }
   const line = sentence(words(actions));
   return row.permissions.every((o) => o.permission.startsWith("proposal."))
-    ? `${line} a change waiting for your review, as you`
-    : `${line}, as you`;
+    ? t("decide.onReview", { actions: line })
+    : t("decide.asYou", { actions: line });
 }
 
 /**
@@ -1014,7 +1020,7 @@ export function alsoSeeLine(selection: Selection, row: ConsentObject): string {
  * that needs the kind everywhere asks for it pod-wide (`PodWideOffer`).
  */
 export function podWideNote(row: ConsentObject): string {
-  return `${row.label} kept across your whole pod, not in one space, reach it only through a role in a space you give it, or when filed there.`;
+  return consentT()("podWide.note", { label: row.label });
 }
 
 // ─── Pod-wide reads (decision e1b59d38 "B", 2026-10-30) ─────────────────────

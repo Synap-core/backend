@@ -20,11 +20,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { TFunction } from "@synap-core/types/i18n";
 import { Button, Input } from "@heroui/react";
 import { ShieldCheck, KeyRound, Lock, RefreshCw, UserPlus } from "lucide-react";
 import {
   collectErrorMessages,
-  COOKIE_SCOPE_COPY,
+  cookieScopeCopy,
   createLoginFlow,
   existingSessionAction,
   extractInitialValues,
@@ -87,6 +88,9 @@ interface LoginFormProps {
 
 const CATALOGS = { en, fr };
 
+/** Kratos' message id for "the credentials are invalid" (the one wrong-password answer). */
+const INVALID_CREDENTIALS_ID = 4000006;
+
 /** This tab's storage, or null where reading it throws (some private modes). */
 function tabStorage(): Storage | null {
   try {
@@ -132,8 +136,13 @@ export function LoginForm({
     destinationRef.current = destination;
   }, [destination]);
   const reason = podCredentialOnly
-    ? `${signInAgainReason(destination)} Use your password or passkey.`
+    ? t("reason.podOnly", { reason: signInAgainReason(destination) })
     : signInAgainReason(destination);
+  const kratosText = useCallback(
+    (m: { id?: number | string; text: string }) =>
+      m.id === INVALID_CREDENTIALS_ID ? t("kratos.invalidCredentials") : m.text,
+    [t]
+  );
   const [flow, setFlow] = useState<KratosFlow | null>(null);
   const [flowKind, setFlowKind] = useState<SelfServiceFlowKind>("login");
   // Kratos replaces the account-linking banner with the password error after a
@@ -287,11 +296,11 @@ export function LoginForm({
         setValues(
           withLoginHint(extractInitialValues(loaded), loaded, loginHint)
         );
-        const errors = collectErrorMessages(loaded, isStateMessage);
+        const errors = collectErrorMessages(loaded, isStateMessage, kratosText);
         if (errors.length) setError(errors.join(" "));
       } catch (err) {
         if (!cancelled) {
-          setError(personError(err, "Failed to load sign-in"));
+          setError(personError(err, t("error.load")));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -312,6 +321,8 @@ export function LoginForm({
     refresh,
     router,
     flowReturnTo,
+    kratosText,
+    t,
   ]);
 
   // The browser's sign-in ended while Kratos still refuses a new flow for it:
@@ -336,7 +347,7 @@ export function LoginForm({
       setFlowKind("login");
       setValues(withLoginHint(extractInitialValues(r.flow), r.flow, loginHint));
     } catch (err) {
-      setError(personError(err, "Failed to load sign-in"));
+      setError(personError(err, t("error.load")));
     } finally {
       setLoading(false);
     }
@@ -364,7 +375,11 @@ export function LoginForm({
         if (r.flow) {
           setFlow(r.flow);
           setValues((prev) => mergeHiddenValues(prev, r.flow!));
-          const errors = collectErrorMessages(r.flow, isStateMessage);
+          const errors = collectErrorMessages(
+            r.flow,
+            isStateMessage,
+            kratosText
+          );
           if (errors.length) setError(errors.join(" "));
           return;
         }
@@ -394,19 +409,19 @@ export function LoginForm({
               setFlow(fresh.flow);
               setFlowKind("login");
               setValues((prev) => mergeHiddenValues(prev, fresh.flow!));
-              setError("Please sign in again.");
+              setError(t("error.again"));
               return;
             }
           }
-          setError(personError(r.structuralError, "Sign-in failed."));
+          setError(personError(r.structuralError, t("error.failed")));
         }
       } catch (err) {
-        setError(personError(err, "Sign-in failed"));
+        setError(personError(err, t("error.failed")));
       } finally {
         setSubmitting(false);
       }
     },
-    [flow, goReturn, onExistingSession, isRefresh, flowReturnTo]
+    [flow, goReturn, onExistingSession, isRefresh, flowReturnTo, kratosText, t]
   );
 
   const classified = useMemo<SignInState>(
@@ -422,6 +437,9 @@ export function LoginForm({
     classified.kind === "none" && flow && linking?.flowId === flow.id
       ? { kind: "account_link", email: linking.email }
       : classified;
+
+  // Words for the refusal "signed in, but this page can't tell yet".
+  const cookieCopy = cookieScopeCopy();
 
   // The flow is answered by a state panel, not the form.
   const stateView =
@@ -498,40 +516,37 @@ export function LoginForm({
       ) : cookieScope ? (
         <RefusalPanel
           icon={<RefreshCw className="h-5 w-5" strokeWidth={2} />}
-          title={COOKIE_SCOPE_COPY.title}
-          actionLabel="Reload"
+          title={cookieCopy.title}
+          actionLabel={t("action.reload")}
           onAction={() => window.location.reload()}
         >
-          <p>{COOKIE_SCOPE_COPY.body}</p>
+          <p>{cookieCopy.body}</p>
         </RefusalPanel>
       ) : signIn.kind === "access_required" ? (
         <RefusalPanel
           icon={<Lock className="h-5 w-5" strokeWidth={2} />}
-          title="You don't have access to this pod yet."
+          title={t("noAccess.title")}
           onAction={backToSignIn}
         >
-          <p>The pod owner has to let you in. Ask the owner to invite you.</p>
+          <p>{t("noAccess.body")}</p>
           {signIn.email ? (
             <p className="text-foreground/65">
-              Synap Cloud account:{" "}
-              <span className="font-medium text-foreground/80">
-                {signIn.email}
-              </span>
+              {t("noAccess.account", { email: signIn.email })}
             </p>
           ) : null}
         </RefusalPanel>
       ) : signIn.kind === "self_registration_disabled" ? (
         <RefusalPanel
           icon={<UserPlus className="h-5 w-5" strokeWidth={2} />}
-          title="New accounts on this pod are created by invitation or with Synap Cloud."
+          title={t("invitationOnly")}
           onAction={backToSignIn}
         />
       ) : flowKind === "registration" && flow ? (
         // pod-admin renders no sign-up form; any other registration error
         // keeps the plain banner with a way back.
         <ErrorPanel
-          message={error ?? "Sign-in is unavailable."}
-          actionLabel="Back to sign-in"
+          message={error ?? t("error.unavailable")}
+          actionLabel={t("action.back")}
           onRetry={backToSignIn}
         />
       ) : (
@@ -540,7 +555,7 @@ export function LoginForm({
 
       {loading ? (
         <div className="rounded-medium bg-foreground/[0.04] p-4 type-caption text-foreground/65">
-          Loading sign-in…
+          {t("loading")}
         </div>
       ) : stateView ? null : flow ? (
         <FlowFields
@@ -570,7 +585,7 @@ export function LoginForm({
         />
       ) : (
         <ErrorPanel
-          message={error ?? "Sign-in is unavailable."}
+          message={error ?? t("error.unavailable")}
           onRetry={() => router.refresh()}
         />
       )}
@@ -586,7 +601,7 @@ export function LoginForm({
           href="/recovery"
           className="self-start rounded-sm type-meta text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          Can&apos;t sign in?
+          {t("help")}
         </a>
       ) : null}
     </SignInCard>
@@ -614,15 +629,14 @@ function SignInHeader({
   refresh?: boolean;
   reason: string;
 }) {
+  const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-1.5">
       <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-        {refresh ? "Confirm it's you" : "Sign in to this Pod"}
+        {refresh ? t("header.confirm") : t("header.signIn")}
       </h1>
       <p className="type-caption leading-relaxed text-foreground/65">
-        {refresh
-          ? reason
-          : "Your session is scoped to this Pod and this device."}
+        {refresh ? reason : t("header.scope")}
       </p>
     </div>
   );
@@ -673,7 +687,7 @@ function RefusalPanel({
   title,
   children,
   onAction,
-  actionLabel = "Back to sign-in",
+  actionLabel,
   actionDisabled = false,
 }: {
   icon: React.ReactNode;
@@ -683,6 +697,7 @@ function RefusalPanel({
   actionLabel?: string;
   actionDisabled?: boolean;
 }) {
+  const t = useT(CATALOGS);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -717,13 +732,14 @@ function RefusalPanel({
         isDisabled={actionDisabled}
         onPress={onAction}
       >
-        {actionLabel}
+        {actionLabel ?? t("action.back")}
       </Button>
     </div>
   );
 }
 
 function AccountLinkNotice({ email }: { email: string | null }) {
+  const t = useT(CATALOGS);
   return (
     <div
       className="flex flex-col gap-2 rounded-medium bg-primary/10 p-3 type-caption leading-relaxed text-foreground/80 ring-1 ring-inset ring-primary/25"
@@ -731,18 +747,10 @@ function AccountLinkNotice({ email }: { email: string | null }) {
     >
       <div className="flex items-start gap-2">
         <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-        <p>
-          This pod already has an account for{" "}
-          <span className="font-medium text-foreground">
-            {email ?? "your email"}
-          </span>
-          . Enter that account&apos;s pod password once to connect your Synap
-          Cloud sign-in. You won&apos;t need it again.
-        </p>
+        <p>{t("link.known", { email: email ?? t("link.yourEmail") })}</p>
       </div>
       <p className="pl-6 text-foreground/60">
-        Forgot your pod password? Ask the pod owner to reset it. On the
-        pod&apos;s server, the operator runs{" "}
+        {t("link.forgot")}{" "}
         <code className="font-mono type-meta text-foreground/80">
           synap users reset-password {email ?? "<email>"}
         </code>
@@ -758,7 +766,10 @@ function AccountLinkNotice({ email }: { email: string | null }) {
  * kratos.yml), and maps the built-in `cp` provider id to "Synap Cloud" so the
  * button reads correctly even before a config refresh — never the raw id.
  */
-function providerButtonLabel(node: KratosFlow["ui"]["nodes"][number]): string {
+function providerButtonLabel(
+  node: KratosFlow["ui"]["nodes"][number],
+  t: TFunction<typeof en>
+): string {
   const value =
     typeof node.attributes?.value === "string" ? node.attributes.value : "";
   const metaText = node.meta?.label?.text?.trim();
@@ -770,9 +781,13 @@ function providerButtonLabel(node: KratosFlow["ui"]["nodes"][number]): string {
         : value || "Synap Cloud";
   // Kratos' meta text is sometimes already a full CTA ("Sign in with …") —
   // don't double-prefix it.
-  return /^(sign in|continue|log in)/i.test(name)
-    ? name
-    : `Continue with ${name}`;
+  if (/^(sign in|continue|log in)/i.test(name)) {
+    // Already a full English CTA from Kratos: Synap Cloud's gets our own words.
+    return value.toLowerCase() === "cp"
+      ? t("provider.continue", { name: "Synap Cloud" })
+      : name;
+  }
+  return t("provider.continue", { name });
 }
 
 function FlowFields({
@@ -785,6 +800,7 @@ function FlowFields({
   error,
   linking,
 }: FlowFieldsProps) {
+  const t = useT(CATALOGS);
   // Connection handoff is available to every Pod member, not only operators.
   // Render every Pod-configured Kratos method (password, passkey, OIDC, …)
   // rather than silently stranding members who do not use a password.
@@ -834,7 +850,7 @@ function FlowFields({
               isDisabled={submitting}
               onPress={() => onSubmitMethod(method, name, value)}
             >
-              {providerButtonLabel(node)}
+              {providerButtonLabel(node, t)}
             </Button>
           );
         }
@@ -853,11 +869,13 @@ function FlowFields({
           typeof attrs.label === "string"
             ? attrs.label
             : name === "identifier"
-              ? "Email"
-              : name
-                  .replace(/^traits\./, "")
-                  .replace(/_/g, " ")
-                  .replace(/\b\w/g, (c) => c.toUpperCase());
+              ? t("field.email")
+              : name === "password"
+                ? t("field.password")
+                : name
+                    .replace(/^traits\./, "")
+                    .replace(/_/g, " ")
+                    .replace(/\b\w/g, (c) => c.toUpperCase());
         return (
           <Input
             key={`${name}-${idx}`}
@@ -891,10 +909,10 @@ function FlowFields({
         isLoading={submitting}
       >
         {submitting
-          ? "Signing in…"
+          ? t("submit.working")
           : linking
-            ? "Connect and sign in"
-            : "Sign in"}
+            ? t("submit.link")
+            : t("submit.signIn")}
       </Button>
     </form>
   );

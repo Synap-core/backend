@@ -7,6 +7,7 @@
  * Every place phrase ("in Builder", "everywhere in your pod") is a message
  * here, so no English is ever injected into a French sentence.
  */
+import { resolveOAuthScopeLabel } from "@synap-core/types/vocabulary";
 import {
   ambientCatalogLocale,
   createT,
@@ -208,6 +209,89 @@ export const en = {
     "You already allowed it. Signing in is enough, with the same access as before.",
   "podApproved.lapsed":
     "Your pod admin approved this app, but it changed since. Review it yourself, or ask them to look at it again.",
+  "firstParty.eyebrow": "Sign-in request",
+  "firstParty.confirm": "Confirm it's you",
+  "firstParty.title": "Sign in to {name}",
+  "firstParty.computer": "On this computer",
+  "firstParty.phone": "On your phone",
+  "firstParty.to": ", to {host}",
+  "firstParty.as": " as {identity}",
+  "firstParty.signedIn": "{name} is already signed in.",
+  "firstParty.willAct": "{name} will act as you.",
+  "firstParty.noteConfirm":
+    "It asks before it changes a key, a connection or a secret. Only continue if you just asked {name} to do that.",
+  "firstParty.noteSignIn":
+    "It can do what you can do in Synap. Only continue if you just opened {name} and asked it to sign in.",
+  "firstParty.publishedBy": "Published by",
+  "firstParty.thisComputer": "This computer",
+  "firstParty.signIn": "Sign in",
+  "firstParty.signOutBefore": "You can sign it out any time from",
+  "firstParty.signOutLink": "Signed-in apps",
+  "generic.signIn": "Sign in to {name}",
+  "generic.connect": "Connect {name}",
+  "generic.anApp": "an application",
+  "generic.asks": "It is asking to connect to your Synap pod.",
+  "row.application": "Application",
+  "row.registered": "Registered",
+  "row.registeredBy": "Registered by",
+  "row.actsAsYou": "It will act as you",
+  "row.willBeAbleTo": "It will be able to",
+  "revoke.generic": "You can revoke this connection at any time from",
+  "invalid.title": "This authorization request isn't valid",
+  "invalid.requester": "the app that sent you here",
+  "invalid.hint.podApp":
+    "Close this tab, go back to the app's website and connect again. A fresh request will carry valid details.",
+  "invalid.hint.signIn":
+    "Close this tab, go back to the app and sign in again. A fresh request will carry valid details.",
+  "invalid.hint.firstParty":
+    "Close this tab and sign in again from {name}. A fresh request will carry valid details.",
+  "invalid.hint.mcp":
+    "Close this tab and start the connection again from Claude. A fresh request will carry valid details.",
+  "denied.title": "Declined",
+  "denied.kept":
+    "Nothing was added; what it already has stays. You can close this tab.",
+  "denied.none": "Nothing was connected. You can close this tab.",
+  "failed.title": "Couldn't complete the authorization",
+  "reconfirm.title": "Confirming it's you…",
+  "reconfirm.body": "Taking you to sign in again. You come back here after.",
+  "podCred.title": "Confirm with your password or passkey",
+  "podCred.why":
+    "{name} asks you to confirm it's you. Synap Cloud can't confirm that here, because it can sign you in without asking.",
+  "podCred.cloudOnly":
+    "Only sign in with Synap Cloud? Make the change from this console, in your browser.",
+  "podCred.button": "Use your password or passkey",
+  "reach.spaces":
+    "It sees what a member of these spaces sees: what is stored there, plus the people, companies and other records of your pod that have a role there or were filed there.",
+  "reach.pod":
+    "It reads these in every space and outside any space, as you can. It cannot change them.",
+  "reach.podPlace":
+    "It changes things in your pod that belong to no space, as you can.",
+  "reach.unbounded":
+    "It reaches anything you can reach in your pod, as you can.",
+  "reach.projects":
+    "It sees what is filed in these projects, in any space, as you can see it.",
+  "decide.labelPerson": "Decide for you",
+  "decide.labelAgent": "Act, after your review",
+  "decide.levelPerson": "Let it decide for you",
+  "decide.levelAgent": "Let it ask to act, after your review",
+  "decide.fullPerson":
+    "Everything you can do in these spaces, approving included, as you",
+  "decide.fullAgent":
+    "Everything you can do in these spaces, each change sent to you for review first. It never approves or rejects for you",
+  "decide.asks": "{actions}, each sent to you for review first",
+  "decide.never": "It never approves or rejects for you",
+  "decide.onReview": "{actions} a change waiting for your review, as you",
+  "decide.asYou": "{actions}, as you",
+  "object.reviewQueue": "Changes waiting for your review",
+  "object.everything": "Everything",
+  "object.alsoSee": "It can also see",
+  "object.fullAccess": "Full access",
+  "object.records": "Records",
+  "podWide.note":
+    "{label} kept across your whole pod, not in one space, reach it only through a role in a space you give it, or when filed there.",
+  "scope.mcp.read": "Read your entities, documents, and relations",
+  "scope.mcp.write":
+    "Create and update things in your pod — every write still goes through your workspace's AI governance as a proposal you review",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -216,10 +300,10 @@ export const fr: Catalog<typeof en> = {
   "tier.verified": "App Synap",
   "tier.unverified": "App non vérifiée",
   "who.callsItself": "Se présente comme « {name} ».",
-  "who.podAs": "Vers votre pod {host}, en tant que {identity}.",
-  "who.pod": "Vers votre pod {host}.",
-  "who.yourPod": "Vers votre pod.",
-  "title.connect": "Connecter {name} à votre pod ?",
+  "who.podAs": "Vers votre espace {host}, en tant que {identity}.",
+  "who.pod": "Vers votre espace {host}.",
+  "who.yourPod": "Vers votre compte.",
+  "title.connect": "Connecter {name} à votre compte ?",
   "title.confirm": "Confirmer l’accès de {name}",
   "line.can": "Il peut",
   "line.in": "Dans",
@@ -243,14 +327,14 @@ export const fr: Catalog<typeof en> = {
   "place.in": "dans {name}",
   "place.inProject": "dans le projet {name}",
   "place.project": "le projet {name}",
-  "place.everywhere": "partout dans votre pod",
+  "place.everywhere": "partout dans votre compte",
   "place.everyProject": "dans chaque projet",
   "place.goneSpace": "un espace que vous ne voyez plus",
   "place.goneProject": "un projet que vous ne voyez plus",
   "headline.sees": "Voit {what} {where}.",
-  "headline.seesEverywhere": "Voit {what} partout dans votre pod.",
+  "headline.seesEverywhere": "Voit {what} partout dans votre compte.",
   "headline.seesEverywhereAndIn":
-    "Voit {what} partout dans votre pod, et {pinned} seulement dans {where}.",
+    "Voit {what} partout dans votre compte, et {pinned} seulement dans {where}.",
   "headline.changes": "Modifie {what} dans {where}.",
   "headline.changesPick": "Veut modifier {what} (choisissez où).",
   "headline.nothing": "Rien n’est encore accordé.",
@@ -305,7 +389,7 @@ export const fr: Catalog<typeof en> = {
   "kinds.label": "Types de fiches",
   "kinds.access": "{kind} : accès",
   "kinds.podWide":
-    "{names} : gardés dans tout votre pod, pas dans un espace. Dans les espaces choisis, il ne les atteint que par un rôle dans l’espace, ou s’ils y ont été classés.",
+    "{names} : gardés dans tout votre compte, pas dans un espace. Dans les espaces choisis, il ne les atteint que par un rôle dans l’espace, ou s’ils y ont été classés.",
   "reason.prefix": "Sa raison :",
   "dev.toggle": "Détails pour les développeurs",
   "reconsent.title":
@@ -359,7 +443,7 @@ export const fr: Catalog<typeof en> = {
     ". Le révoquer là-bas l’arrête dans tous les navigateurs, pas seulement celui-ci.",
   "loading.label": "Chargement de ce que cette app demande",
   "readFailed.title": "Impossible de lire ce que cette app demande",
-  "readFailed.hint": "Votre pod n’a pas répondu. Rien n’a été accordé.",
+  "readFailed.hint": "Votre espace n’a pas répondu. Rien n’a été accordé.",
   "readFailed.decline": "Refuser et revenir",
   "blocked.noSpace": "Vous n’avez pas encore d’espace à lui donner.",
   "blocked.nothing": "Activez au moins une chose qu’il demande.",
@@ -406,12 +490,107 @@ export const fr: Catalog<typeof en> = {
   "page.confirmLaterTitle": "Un point à confirmer",
   "podApproved.connecting": "Connexion de {name}…",
   "podApproved.why":
-    "L’admin de votre pod l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
+    "L’administrateur de votre espace l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
   "podApproved.remembered":
     "Vous l’avez déjà autorisée. Se connecter suffit, avec le même accès qu’avant.",
   "podApproved.lapsed":
-    "L’admin de votre pod a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
+    "L’administrateur de votre espace a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
+  "firstParty.eyebrow": "Demande de connexion",
+  "firstParty.confirm": "Confirmez que c’est vous",
+  "firstParty.title": "Connexion à {name}",
+  "firstParty.computer": "Sur cet ordinateur",
+  "firstParty.phone": "Sur votre téléphone",
+  "firstParty.to": ", vers {host}",
+  "firstParty.as": ", en tant que {identity}",
+  "firstParty.signedIn": "{name} est déjà connecté.",
+  "firstParty.willAct": "{name} agira comme vous.",
+  "firstParty.noteConfirm":
+    "Il demande avant de modifier une clé, une connexion ou un secret. Continuez seulement si vous venez de le demander dans {name}.",
+  "firstParty.noteSignIn":
+    "Il peut faire tout ce que vous faites dans Synap. Continuez seulement si vous venez d’ouvrir {name} pour vous connecter.",
+  "firstParty.publishedBy": "Publiée par",
+  "firstParty.thisComputer": "Cet ordinateur",
+  "firstParty.signIn": "Se connecter",
+  "firstParty.signOutBefore": "Vous pouvez le déconnecter à tout moment depuis",
+  "firstParty.signOutLink": "Apps connectées",
+  "generic.signIn": "Connexion à {name}",
+  "generic.connect": "Connecter {name}",
+  "generic.anApp": "une application",
+  "generic.asks": "Elle demande à se connecter à votre compte Synap.",
+  "row.application": "Application",
+  "row.registered": "Enregistrée",
+  "row.registeredBy": "Enregistrée par",
+  "row.actsAsYou": "Elle agira comme vous",
+  "row.willBeAbleTo": "Elle pourra",
+  "revoke.generic": "Vous pouvez révoquer cette connexion à tout moment depuis",
+  "invalid.title": "Cette demande n’est pas valide",
+  "invalid.requester": "l’app qui vous a envoyé ici",
+  "invalid.hint.podApp":
+    "Fermez cet onglet, retournez sur le site de l’app et reconnectez-la. Une nouvelle demande sera valide.",
+  "invalid.hint.signIn":
+    "Fermez cet onglet, retournez dans l’app et reconnectez-vous. Une nouvelle demande sera valide.",
+  "invalid.hint.firstParty":
+    "Fermez cet onglet et reconnectez-vous depuis {name}. Une nouvelle demande sera valide.",
+  "invalid.hint.mcp":
+    "Fermez cet onglet et relancez la connexion depuis Claude. Une nouvelle demande sera valide.",
+  "denied.title": "Refusée",
+  "denied.kept":
+    "Rien n’a été ajouté ; ce qu’il avait déjà reste. Vous pouvez fermer cet onglet.",
+  "denied.none": "Rien n’a été connecté. Vous pouvez fermer cet onglet.",
+  "failed.title": "L’autorisation n’a pas abouti",
+  "reconfirm.title": "Vérification de votre identité…",
+  "reconfirm.body": "Vous allez vous reconnecter, puis revenir ici.",
+  "podCred.title": "Confirmez avec votre mot de passe ou votre clé d’accès",
+  "podCred.why":
+    "{name} vous demande de confirmer que c’est vous. Synap Cloud ne peut pas le faire ici : il peut vous connecter sans rien demander.",
+  "podCred.cloudOnly":
+    "Vous n’utilisez que Synap Cloud ? Faites ce changement depuis cette console, dans votre navigateur.",
+  "podCred.button": "Utiliser mon mot de passe ou ma clé d’accès",
+  "reach.spaces":
+    "Il voit ce que voit un membre de ces espaces : ce qui y est rangé, et les personnes, entreprises et autres fiches de votre compte qui y ont un rôle ou y sont classées.",
+  "reach.pod":
+    "Il les lit dans tous les espaces et hors de tout espace, comme vous. Il ne peut pas les modifier.",
+  "reach.podPlace":
+    "Il modifie ce qui, dans votre compte, n’est dans aucun espace, comme vous.",
+  "reach.unbounded":
+    "Il atteint tout ce que vous atteignez dans votre compte, comme vous.",
+  "reach.projects":
+    "Il voit ce qui est classé dans ces projets, dans n’importe quel espace, comme vous.",
+  "decide.labelPerson": "Décider à votre place",
+  "decide.labelAgent": "Agir, après votre validation",
+  "decide.levelPerson": "Le laisser décider à votre place",
+  "decide.levelAgent": "Le laisser demander d’agir, après votre validation",
+  "decide.fullPerson":
+    "Tout ce que vous pouvez faire dans ces espaces, approbations comprises, comme vous",
+  "decide.fullAgent":
+    "Tout ce que vous pouvez faire dans ces espaces, chaque modification vous étant d’abord soumise. Il n’approuve ni ne refuse jamais à votre place",
+  "decide.asks": "{actions}, chaque fois après votre validation",
+  "decide.never": "Il n’approuve ni ne refuse jamais à votre place",
+  "decide.onReview":
+    "{actions} une modification en attente de votre validation, comme vous",
+  "decide.asYou": "{actions}, comme vous",
+  "object.reviewQueue": "Modifications à valider",
+  "object.everything": "Tout",
+  "object.alsoSee": "Peut aussi voir",
+  "object.fullAccess": "Accès complet",
+  "object.records": "Fiches",
+  "podWide.note":
+    "{label} : rangé dans tout votre compte et non dans un espace. L’app n’y accède que par un rôle dans un espace donné, ou si l’élément y est classé.",
+  "scope.mcp.read": "Lire vos fiches, documents et liens",
+  "scope.mcp.write":
+    "Créer et modifier des éléments dans votre compte : chaque modification vous est soumise pour validation",
 };
+
+/**
+ * A scope's words in the reader's language (`mcp.read`, `mcp.write`), else
+ * the shared vocabulary's (an unknown scope reads as its token).
+ */
+export function scopeWords(scope: string): string {
+  const key = `scope.${scope}`;
+  return key === "scope.mcp.read" || key === "scope.mcp.write"
+    ? consentT()(key)
+    : resolveOAuthScopeLabel(scope);
+}
 
 /** The consent's translator, in the ambient catalog locale. */
 export function consentT() {
