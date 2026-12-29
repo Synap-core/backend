@@ -57,6 +57,9 @@ import {
   holdEchoes,
   getRequestGrant,
   type EchoReceipt,
+  isHiddenFieldError,
+  assertFieldVisible,
+  getRequestViewerMask,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { auditLog } from "../utils/audit-log.js";
@@ -1367,6 +1370,36 @@ export const viewsRouter = router({
       const limit = input.limit ?? whole(storedLimit, 100);
       const offset = input.offset ?? whole(storedOffset, 0);
 
+      // Hidden fields (team roles, step 5): a view that sorts or groups by a
+      // field hidden from the viewer is refused, named (the order and the
+      // groups would tell the value). Its filters are refused at compile.
+      const viewerMask = getRequestViewerMask();
+      if (viewerMask) {
+        const ordered = [
+          ...(sorts as SortRule[]).map((s) => ({ field: s.field, act: "sort by" })),
+          ...(typeof (query as { groupBy?: unknown }).groupBy === "string"
+            ? [{ field: (query as { groupBy: string }).groupBy, act: "group by" }]
+            : []),
+        ].filter((o) => typeof o.field === "string");
+        if (ordered.length > 0) {
+          const kinds = (
+            await db
+              .select({ slug: profiles.slug })
+              .from(profiles)
+              .where(inArray(profiles.id, view.scopeProfileIds))
+          ).map((r) => r.slug);
+          for (const { field, act } of ordered)
+            assertFieldVisible(
+              viewerMask,
+              kinds,
+              field.startsWith("properties.")
+                ? field.slice("properties.".length)
+                : field,
+              act
+            );
+        }
+      }
+
       // Ephemeral filters (input) replace the stored ones for this run. Stored
       // rows predate the zod door: they are REPAIRED into the grammar where
       // the meaning is unambiguous, and what cannot be repaired is dropped,
@@ -1541,7 +1574,8 @@ export const viewsRouter = router({
           }
         } catch (error) {
           throw new TRPCError({
-            code: "BAD_REQUEST",
+            // A hidden field is a refusal, not a bad filter (team roles, step 5).
+            code: isHiddenFieldError(error) ? "FORBIDDEN" : "BAD_REQUEST",
             message: error instanceof Error ? error.message : "Invalid filter",
             cause: error,
           });

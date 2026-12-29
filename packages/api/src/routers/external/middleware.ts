@@ -14,6 +14,10 @@
  */
 
 import { runWithPersonGrantOf } from "../../access/person-grant.js";
+import {
+  maskJsonResponse,
+  runMaskedExit,
+} from "../../access/hidden-fields.js";
 import type { Context, Next } from "hono";
 import {
   runWithProbeWrites,
@@ -128,7 +132,10 @@ export function externalApiKeyAuth(requiredScope: string) {
         runWithCallingKey(keyRecord.id, () =>
           runWithGrant(grant, () =>
             // Team roles: and its person's role (0597, step 3).
-            runWithPersonGrantOf(effectiveUserId, () => next())
+            runWithPersonGrantOf(effectiveUserId, () =>
+              // Hidden fields (step 5): the answer leaves masked.
+              runMaskedExit(next, () => maskJsonResponse(c))
+            )
           )
         )
       )

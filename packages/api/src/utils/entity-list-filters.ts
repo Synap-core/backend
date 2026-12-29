@@ -29,6 +29,7 @@ import {
   ViewFilterCompiler,
   getDb,
   type StatusFilterSubject,
+  isHiddenFieldError,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
@@ -190,7 +191,8 @@ export async function entityListFiltersWhere(args: {
     );
   } catch (error) {
     throw new TRPCError({
-      code: "BAD_REQUEST",
+      // A hidden field is a refusal, not a bad filter (team roles, step 5).
+      code: isHiddenFieldError(error) ? "FORBIDDEN" : "BAD_REQUEST",
       message: error instanceof Error ? error.message : "Invalid filter",
       cause: error,
     });

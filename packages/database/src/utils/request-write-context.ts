@@ -89,6 +89,10 @@ export interface RequestWriteContext {
   readonly personGrant?: PersonGrant;
   /** Who `personGrant` was built for (set even when it is absent). */
   readonly personGrantOf?: string;
+  /** Team roles (0597) — the fields the request's PERSON never sees (absent = none). */
+  readonly viewerMask?: ViewerMask;
+  /** Set once an answer's exit masks it: a nested door's answer is not masked twice. */
+  readonly maskExit?: true;
   /** B4 — the sessions this request's writes were FILED under (see below). */
   readonly writeSessions?: WriteSessionLedger;
   /** B7 — the `api_keys.id` the request authenticated with. */
@@ -514,6 +518,52 @@ export function getRequestPersonGrant(): PersonGrant | undefined {
 /** The person the request's person grant was already built for, if any. */
 export function personGrantBuiltFor(): string | undefined {
   return storage.getStore()?.personGrantOf;
+}
+
+// ═══ Concern: HIDDEN FIELDS (team roles, 0597, step 5) ════════════════════════
+//
+// The fields a person's team roles never let them see (`grant_roles.cannot_see`,
+// `<kind>.<field>`), per place, the nearest seat winning. Built ONCE beside the
+// person grant (`withPersonGrantOf`), read by the one masking door
+// (`maskFields`, `utils/hidden-fields.ts`) at every answer's exit, and by the
+// refusals (filter, sort, group, sum, write on a hidden field). ABSENT when no
+// role the person holds hides anything: no behaviour change.
+
+/** What a person never sees, by the place a record sits at. */
+export interface ViewerMask {
+  readonly personId: string;
+  /** Hidden at the pod seat: records in no space, and spaces with no seat of their own. */
+  readonly pod: ReadonlySet<string>;
+  /** Every space the person holds a seat of their own in, and what it hides (maybe nothing). */
+  readonly spaces: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Every project seat, and what it hides (maybe nothing). */
+  readonly projects: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Every `kind.field` any of their seats hides: the refusals' set. */
+  readonly any: ReadonlySet<string>;
+}
+
+/** Run `fn` with the person's viewer mask recorded (null: nothing hidden). */
+export function runWithViewerMask<T>(
+  viewerMask: ViewerMask | null,
+  fn: () => T
+): T {
+  return runWithPatch({ viewerMask: viewerMask ?? undefined }, fn);
+}
+
+/** The viewer mask in force, if any. */
+export function getRequestViewerMask(): ViewerMask | undefined {
+  return storage.getStore()?.viewerMask;
+}
+
+/**
+ * Run `fn` as an answer's EXIT: true when this is the outermost exit (it masks
+ * the answer), false inside one already entered (a door called from within a
+ * door, whose answer the outer exit masks: an inner read stays whole, so a
+ * read-merge-write never drops a hidden value).
+ */
+export function runAsMaskExit<T>(fn: (outermost: boolean) => T): T {
+  if (storage.getStore()?.maskExit) return fn(false);
+  return runWithPatch({ maskExit: true }, () => fn(true));
 }
 
 // ═══ Concern: CALLING KEY (B7) ════════════════════════════════════════════════

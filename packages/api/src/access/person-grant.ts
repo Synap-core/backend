@@ -27,12 +27,16 @@
 import {
   db,
   getRequestPersonGrant,
+  getRequestViewerMask,
+  hiddenFieldsAt,
   runWithGrant,
   withPersonGrantOf,
   type KeyGrant,
   type PersonGrant,
+  type ViewerMask,
 } from "@synap/database";
 import { allowedQualifiers, permits } from "@synap/governance-policy/grants";
+import { maskJsonResponse, runMaskedExit } from "./hidden-fields.js";
 
 /** Run `fn` with the person's grant in force (see the head). */
 export function runWithPersonGrantOf<T>(
@@ -59,11 +63,16 @@ export function runForPerson<T>(
  * person a key, an app token or an AI turn acts for).
  */
 export async function personGrantHubMiddleware(
-  c: { get: (key: "userId") => unknown },
+  c: { get: (key: "userId") => unknown; res: Response },
   next: () => Promise<void>
 ): Promise<void> {
   const userId = c.get("userId");
-  await runWithPersonGrantOf(typeof userId === "string" ? userId : null, next);
+  await runWithPersonGrantOf(typeof userId === "string" ? userId : null, () =>
+    // Hidden fields (step 5): the answer leaves masked (`hidden-fields.ts`).
+    runMaskedExit(next, async () => {
+      await maskJsonResponse(c);
+    })
+  );
 }
 
 /**
@@ -88,5 +97,25 @@ export function personReadsWholeStream(
   );
 }
 
+/**
+ * Does the person SEE everything a stream carries (hidden fields, step 5)? A
+ * live room pushes records whole, which no exit masks in flight: a person
+ * from whom a field is hidden where the stream's records sit is refused the
+ * room, as a narrowed read is. `spaceId` null: their pod-wide stream, which
+ * carries every place (refused when anything is hidden from them anywhere).
+ */
+export function personSeesWholeStream(
+  mask: ViewerMask | undefined,
+  spaceId: string | null
+): boolean {
+  if (!mask) return true;
+  if (spaceId === null) return false;
+  // The space's own seat (or the pod's), and any project seat filed there.
+  return (
+    hiddenFieldsAt(mask, { workspaceId: spaceId }).size === 0 &&
+    [...mask.projects.values()].every((hidden) => hidden.size === 0)
+  );
+}
+
 /** The person grant in force for the current context (re-exported). */
-export { getRequestPersonGrant };
+export { getRequestPersonGrant, getRequestViewerMask };

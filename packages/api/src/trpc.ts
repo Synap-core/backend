@@ -47,8 +47,10 @@ import { attentionShare } from "./services/signals/attention-share.js";
 import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
+  isServedRequest,
   runPersonGrantIfServed,
 } from "./access/guest-containment.js";
+import { maskAnswer, runMaskedExit } from "./access/hidden-fields.js";
 
 const logger = createLogger({ module: "trpc" });
 
@@ -255,7 +257,19 @@ const needsYouDropMiddleware = t.middleware(async (opts) => {
  */
 const personGrantMiddleware = t.middleware((opts) =>
   opts.ctx.authenticated && opts.ctx.userId
-    ? runPersonGrantIfServed(opts.ctx.req, opts.ctx.userId, () => opts.next())
+    ? runPersonGrantIfServed(opts.ctx.req, opts.ctx.userId, () =>
+        // Hidden fields (step 5): the answer of a request served over HTTP
+        // leaves masked (`access/hidden-fields.ts`), the outermost call only.
+        isServedRequest(opts.ctx.req)
+          ? runMaskedExit(
+              () => opts.next(),
+              async (result) =>
+                result.ok
+                  ? { ...result, data: await maskAnswer(result.data) }
+                  : result
+            )
+          : opts.next()
+      )
     : opts.next()
 );
 

@@ -7,6 +7,11 @@
  * This server runs as a standalone process or can be integrated into the API.
  */
 
+import {
+  maskResourceResult,
+  maskToolResult,
+  runMaskedExit,
+} from "../../access/hidden-fields.js";
 import { createLogger } from "@synap-core/core";
 import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -371,7 +376,12 @@ export function createMCPServer(
       return await readUiResource(request.params.uri, uiRenderer, uiCtx);
     }
 
-    return await resources.read(request.params.uri, userId, scopes);
+    // Hidden fields (step 5): a `synap://` resource (entity lists, thread
+    // context) leaves masked as a tool's answer does.
+    return await runMaskedExit(
+      () => resources.read(request.params.uri, userId, scopes),
+      maskResourceResult
+    );
   });
 
   // Register tool handlers
@@ -505,7 +515,11 @@ export function createMCPServer(
           defaultWorkspaceId && args.workspaceId === undefined
             ? runWithConnectionSpace(defaultWorkspaceId, fn)
             : fn();
-        const { result, notices } = await runWithCallNotices(async () => {
+        // Hidden fields (step 5): the tool's answer leaves masked for the
+        // person it acts for (`access/hidden-fields.ts`); the doors it calls
+        // inside answer it whole.
+        const { result, notices } = await runMaskedExit(
+          () => runWithCallNotices(async () => {
           // Session attribution is resolved SERVER-SIDE in the adapter (derived
           // from the caller's open sessions), so nothing session-shaped is spread
           // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
@@ -541,7 +555,12 @@ export function createMCPServer(
               extra.signal
             )
           );
-        });
+        }),
+          async (answer) => ({
+            ...answer,
+            result: await maskToolResult(answer.result),
+          })
+        );
         const noted = withCallNotices(result, notices);
         return dispatchedDef
           ? withInputSchemaOnError(noted, dispatchedDef)

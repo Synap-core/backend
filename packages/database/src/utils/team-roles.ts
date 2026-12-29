@@ -61,6 +61,8 @@ import { podRoleOf } from "./pod-role.js";
 import {
   personGrantBuiltFor,
   runWithPersonGrant,
+  runWithViewerMask,
+  type ViewerMask,
   type PersonGrant,
 } from "./request-write-context.js";
 
@@ -865,6 +867,73 @@ function customPermissionsOf(
 }
 
 /**
+ * Every seat the person holds, by place: their space seats (a COPIED admin
+ * seat left out: the role given at the pod answers there, as it does in
+ * `nearestSeats`), their project seats and their pod seat. THE read of a
+ * person's seats for what they read (`personGrantOf`) and what they never
+ * see (`viewerMaskOf`).
+ */
+async function placedSeatsOf(
+  database: Database,
+  personId: string
+): Promise<{
+  podSeat: PlacedSeat | null;
+  spaceSeats: PlacedSeat[];
+  projectSeats: PlacedSeat[];
+}> {
+  const holders = membershipHolderIds(personId);
+  const [spaceRows, projectRows, podRows] = await Promise.all([
+    database
+      .select({
+        placeId: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+        teamRoleId: workspaceMembers.teamRoleId,
+        invitedBy: workspaceMembers.invitedBy,
+      })
+      .from(workspaceMembers)
+      .where(inArray(workspaceMembers.userId, holders)),
+    database
+      .select({
+        placeId: projectMembers.projectId,
+        role: projectMembers.role,
+        teamRoleId: projectMembers.teamRoleId,
+      })
+      .from(projectMembers)
+      .where(inArray(projectMembers.userId, holders)),
+    database
+      .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
+      .from(podMembers)
+      .where(
+        and(inArray(podMembers.userId, holders), isNull(podMembers.removedAt))
+      )
+      .limit(1),
+  ]);
+  const podSeat: PlacedSeat | null = podRows[0]
+    ? { kind: "pod", placeId: null, ...podRows[0] }
+    : null;
+  // A copied admin seat is not a seat of its own: the role given at the pod
+  // reads there, as it answers there (`nearestSeats`). Such a space counts as
+  // one where the person holds no seat.
+  type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
+  // The pod role's one reader (`podRoleOf`), asked only when a seat may be a copy.
+  const podRole = spaceRows.some((r: SpaceRow) => mayBeCopiedSeat(r))
+    ? await podRoleOf(personId, database)
+    : null;
+  const spaceSeats: PlacedSeat[] = spaceRows
+    .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
+    .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
+      kind: "space" as const,
+      placeId,
+      role,
+      teamRoleId,
+    }));
+  const projectSeats: PlacedSeat[] = projectRows.map(
+    (r: Omit<PlacedSeat, "kind">) => ({ kind: "project", ...r })
+  );
+  return { podSeat, spaceSeats, projectSeats };
+}
+
+/**
  * The grant a person READS under, from the team roles they hold (design: pod
  * document 0c7c93e2, step 3), or null when it narrows nothing:
  *  - every role they hold is an unedited default row (no seat points to a
@@ -931,53 +1000,12 @@ export async function personGrantOf(
   )
     return null;
 
-  const [spaceRows, projectRows, podRows] = await Promise.all([
-    database
-      .select({
-        placeId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-        teamRoleId: workspaceMembers.teamRoleId,
-        invitedBy: workspaceMembers.invitedBy,
-      })
-      .from(workspaceMembers)
-      .where(inArray(workspaceMembers.userId, holders)),
-    database
-      .select({
-        placeId: projectMembers.projectId,
-        role: projectMembers.role,
-        teamRoleId: projectMembers.teamRoleId,
-      })
-      .from(projectMembers)
-      .where(inArray(projectMembers.userId, holders)),
-    database
-      .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
-      .from(podMembers)
-      .where(
-        and(inArray(podMembers.userId, holders), isNull(podMembers.removedAt))
-      )
-      .limit(1),
-  ]);
-  const podSeat: PlacedSeat | null = podRows[0]
-    ? { kind: "pod", placeId: null, ...podRows[0] }
-    : null;
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
-  const podRole = await podRoleOf(personId, database);
-  if (podRole === "owner") return null;
-  // A copied admin seat is not a seat of its own: the role given at the pod
-  // reads there, as it answers there (`nearestSeats`). Such a space counts as
-  // one where the person holds no seat.
-  type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
-  const spaceSeats: PlacedSeat[] = spaceRows
-    .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
-    .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
-      kind: "space" as const,
-      placeId,
-      role,
-      teamRoleId,
-    }));
-  const projectSeats: PlacedSeat[] = projectRows.map(
-    (r: Omit<PlacedSeat, "kind">) => ({ kind: "project", ...r })
+  if ((await podRoleOf(personId, database)) === "owner") return null;
+  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+    database,
+    personId
   );
   const seats = [...spaceSeats, ...projectSeats, ...(podSeat ? [podSeat] : [])];
 
@@ -1042,6 +1070,110 @@ export async function personGrantOf(
   };
 }
 
+// ═══ What a person never SEES (team roles, step 5: hidden fields) ═══════════
+
+/**
+ * Does ANY team role of the pod hide a field? The common case is no: then no
+ * person's answers are masked, and nothing else is read.
+ */
+async function anyRoleHidesAField(database: Database): Promise<boolean> {
+  const rows: unknown[] = await database
+    .select({ id: grantRoles.id })
+    .from(grantRoles)
+    .where(
+      and(
+        eq(grantRoles.forPeople, true),
+        sql`coalesce(cardinality(${grantRoles.cannotSee}), 0) > 0`
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Every `kind.field` some team role of the pod hides: what search text and AI
+ * recall leave out for everyone, since an index cannot be read per viewer.
+ */
+export async function fieldsHiddenByAnyRole(
+  database: Database
+): Promise<Set<string>> {
+  const rows: Array<{ cannotSee: string[] | null }> = await database
+    .select({ cannotSee: grantRoles.cannotSee })
+    .from(grantRoles)
+    .where(
+      and(
+        eq(grantRoles.forPeople, true),
+        sql`coalesce(cardinality(${grantRoles.cannotSee}), 0) > 0`
+      )
+    );
+  return new Set(rows.flatMap((r) => r.cannotSee ?? []));
+}
+
+/**
+ * What a person NEVER sees (design: pod document 0c7c93e2, "Hidden fields"),
+ * by place, the nearest seat winning as `teamRoleOf` reads it: a project
+ * seat, else their space seat, else their pod seat. A seat holds its honoured
+ * role (a pointer while the seat's role is the role's base), else the system
+ * row of its role: an edited default row hides too. An owner is never limited.
+ *
+ * Null when nothing is hidden from them anywhere: no role of the pod hides a
+ * field (one small read, the common case), they own the pod, or none of their
+ * seats' roles hides one. Then no answer is masked: no behaviour change.
+ *
+ * Read once with the person grant (`withPersonGrantOf`); a read that fails
+ * THROWS, it never reads as "nothing hidden".
+ */
+export async function viewerMaskOf(
+  database: Database,
+  personId: string
+): Promise<ViewerMask | null> {
+  if (!(await anyRoleHidesAField(database))) return null;
+  // An owner is never limited, read as `personGrantOf` reads it.
+  if ((await podRoleOf(personId, database)) === "owner") return null;
+  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+    database,
+    personId
+  );
+  const roles: Array<{
+    id: string;
+    systemKey: string | null;
+    base: string | null;
+    cannotSee: string[] | null;
+  }> = await database
+    .select({
+      id: grantRoles.id,
+      systemKey: grantRoles.systemKey,
+      base: grantRoles.base,
+      cannotSee: grantRoles.cannotSee,
+    })
+    .from(grantRoles)
+    .where(eq(grantRoles.forPeople, true));
+  const byId = new Map(roles.map((r) => [r.id, r]));
+  const bySystemKey = new Map(
+    roles.filter((r) => r.systemKey).map((r) => [r.systemKey!, r])
+  );
+  const hiddenAt = (seat: PlacedSeat): ReadonlySet<string> => {
+    const pointed = seat.teamRoleId ? byId.get(seat.teamRoleId) : undefined;
+    const honoured =
+      pointed?.base &&
+      seatRoleOfBase(pointed.base as MemberRole, seat.kind) === seat.role
+        ? pointed
+        : bySystemKey.get(systemKeyOfSeatRole(seat.role, seat.kind));
+    // The Owner row is never limited, whatever it stores.
+    if (!honoured || honoured.systemKey === "owner") return new Set();
+    return new Set(honoured.cannotSee ?? []);
+  };
+  const pod = podSeat ? hiddenAt(podSeat) : new Set<string>();
+  const spaces = new Map(spaceSeats.map((s) => [s.placeId!, hiddenAt(s)]));
+  const projects = new Map(projectSeats.map((s) => [s.placeId!, hiddenAt(s)]));
+  const any = new Set([
+    ...pod,
+    ...[...spaces.values()].flatMap((s) => [...s]),
+    ...[...projects.values()].flatMap((s) => [...s]),
+  ]);
+  return any.size === 0 ? null : { personId, pod, spaces, projects, any };
+}
+
 /**
  * Run `fn` with the person's read grant in force (`personGrantOf`), built once
  * for this async context: a nested entry for the same person reads nothing
@@ -1056,6 +1188,11 @@ export async function withPersonGrantOf<T>(
   fn: () => T | Promise<T>
 ): Promise<T> {
   if (!personId || personGrantBuiltFor() === personId) return fn();
-  const personGrant = await personGrantOf(database, personId);
-  return runWithPersonGrant(personId, personGrant, fn);
+  const [personGrant, viewerMask] = await Promise.all([
+    personGrantOf(database, personId),
+    viewerMaskOf(database, personId),
+  ]);
+  return runWithPersonGrant(personId, personGrant, () =>
+    runWithViewerMask(viewerMask, fn)
+  );
 }
