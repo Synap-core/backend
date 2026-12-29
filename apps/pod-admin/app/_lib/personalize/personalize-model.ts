@@ -33,7 +33,7 @@ type Out = inferRouterOutputs<AppRouter>;
 export type PanelStep = "start" | "choose" | "preview" | "document";
 
 /** Why a save saved nothing: `edited` = its page was changed by hand. */
-export type NotSaved = "failed" | "notAllowed" | "edited";
+export type NotSaved = "failed" | "notAllowed" | "gone" | "edited";
 
 export interface PanelState {
   step: PanelStep;
@@ -81,10 +81,16 @@ export const PANEL_START: PanelState = {
   future: [],
 };
 
-/** Where the panel starts: on `recipe`'s preview when the address names one. */
-export function panelStart(recipe: PageRecipe | null): PanelState {
+/**
+ * Where the panel starts: on `recipe`'s preview when the address names one.
+ * `updating`: the page that was picked to update, before a reload.
+ */
+export function panelStart(
+  recipe: PageRecipe | null,
+  updating: string | null = null
+): PanelState {
   return recipe
-    ? { ...withRecipe(PANEL_START, recipe), step: "preview" }
+    ? { ...withRecipe(PANEL_START, recipe), step: "preview", updating }
     : PANEL_START;
 }
 
@@ -120,6 +126,8 @@ function changed(state: PanelState, recipe: PageRecipe): PanelState {
 export type SaveProblem =
   | "failed"
   | "notAllowed"
+  /** The page it would update is no longer there. */
+  | "gone"
   /** Its page was changed by hand: Save asks, and replaces that page alone. */
   | "replace"
   /** The same, but the settings have moved since: that yes is not on offer. */
@@ -181,6 +189,13 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
         ? { ...state, step: "start" }
         : state;
     case "update":
+      // The one already picked, with what was changed since.
+      if (
+        state.updating === move.pageId &&
+        recipe.type === move.recipe.type &&
+        recipe.template === move.recipe.template
+      )
+        return { ...state, step: "preview" };
       return {
         ...changed(state, move.recipe),
         step: "preview",

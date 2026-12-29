@@ -665,10 +665,10 @@ function memoHead(o: Outline, { words, owner, date }: Facts): string {
 function bodyPage(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
   const head =
-    template === "memo"
-      ? memoHead(o, facts)
-      : settings.cover === "none"
-        ? `<h1>${esc(o.title)}</h1>`
+    settings.cover === "none"
+      ? `<h1>${esc(o.title)}</h1>`
+      : template === "memo"
+        ? memoHead(o, facts)
         : cover(o, facts);
   const sections = sectionsHtml(o, template);
   return `<main>${head}${settings.contents ? contents(o, facts) : ""}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}</main>`;
@@ -692,7 +692,11 @@ export function forPaper(
     paper.header === "none"
       ? ""
       : `<div class="running"><span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
-  const bare = html.replace(/<div class="running">.*?<\/div>/s, "");
+  // Its place is ours alone: first in the page.
+  const bare = html.replace(
+    /(<main\b[^>]*>)<div class="running">.*?<\/div>/s,
+    "$1"
+  );
   const styled = bare.includes("</head>")
     ? bare.replace("</head>", () => `${style}</head>`)
     : bare + style;

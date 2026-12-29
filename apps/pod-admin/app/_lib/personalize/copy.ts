@@ -3,7 +3,7 @@
  * catalogs (`@synap-core/types/i18n`). English is the source and the type.
  * DRAFT French ("vous"), awaiting the founder's review.
  *
- * "Page", "Slides" and "PDF" are this feature's three types, so its words: the
+ * "Page" and "Slides" are this feature's two types, so its words: the
  * vocabulary names a stored page "HTML artifact". It does NOT own the verbs
  * ("Save", "Open", "Close", "Try again": `resolveActionLabel`); Share's sections keep their own
  * catalog (`../object/export/copy.ts`).
@@ -21,6 +21,7 @@ export const en = {
   "pdf.sheet":
     "The page on its sheet. Where it breaks into pages is decided when it is made.",
   "pdf.slides": "One slide a page.",
+  "pdf.release": "Made from its release, not from the changes made since.",
   "pdf.make": "Make the PDF",
   "start.unknown": "Not checked: whether it is public",
   "start.others": "Made by someone else",
@@ -37,6 +38,8 @@ export const en = {
   back: "Back",
   "act.update": "Update the page",
   "saved.closed": "The page is saved. It is in the document’s pages.",
+  "problem.gone":
+    "Nothing was saved: that page is no longer there. Save makes a new one.",
   "problem.moved":
     "Nothing was saved: that page was changed by hand, and the settings have changed since.",
   "panel.more": "More",
@@ -159,6 +162,8 @@ export const fr: Catalog<typeof en> = {
   "pdf.sheet":
     "La page sur sa feuille. Les sauts de page sont décidés à la création.",
   "pdf.slides": "Une diapositive par page.",
+  "pdf.release":
+    "Créé à partir de sa version publiée, sans les modifications faites depuis.",
   "pdf.make": "Créer le PDF",
   "start.unknown": "Non vérifié : si elle est publique",
   "start.others": "Créée par quelqu’un d’autre",
@@ -177,6 +182,8 @@ export const fr: Catalog<typeof en> = {
   "act.update": "Mettre à jour la page",
   "saved.closed":
     "La page est enregistrée. Elle est dans les pages du document.",
+  "problem.gone":
+    "Rien n’a été enregistré : cette page n’existe plus. Enregistrer en crée une nouvelle.",
   "problem.moved":
     "Rien n’a été enregistré : cette page a été modifiée à la main, et les réglages ont changé depuis.",
   "panel.more": "Plus",

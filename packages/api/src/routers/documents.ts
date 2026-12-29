@@ -58,7 +58,7 @@ import {
   readMadeFrom,
 } from "../services/make-page/make-page.js";
 import { madePagesOf } from "../services/make-page/made-pages.js";
-import { parseRecipe } from "@synap-core/markdown-core/made-page";
+import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
@@ -491,6 +491,15 @@ export const documentsRouter = router({
         });
       }
       const userId = requireUserId(ctx.userId);
+      // A tab opened while a PDF was a type means its PDF, and cannot say
+      // which page that is: read as a page, it could renew another one.
+      if (isPdfRecipe(input)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A PDF is now made from a page, on its Share. Reload to go on.",
+        });
+      }
       const parsed = parseRecipe(input);
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });

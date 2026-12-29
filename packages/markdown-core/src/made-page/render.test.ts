@@ -273,6 +273,9 @@ describe("the settings", () => {
     const memo = render(recipe("page", "memo", { cover: "byline" }));
     expect(memo).toContain("<dt>From</dt><dd>Camille Roy</dd>");
     expect(render(recipe("page", "memo"))).not.toContain("<dt>");
+    expect(render(recipe("page", "memo", { cover: "none" }))).not.toContain(
+      '<header class="memo">'
+    );
     expect(render(recipe("page", "brief"))).toContain('<div class="columns">');
   });
 });
@@ -318,6 +321,14 @@ describe("a page on paper", () => {
     expect(
       forPaper(old, paper(), "Launch plan").match(/class="running"/g)
     ).toHaveLength(1);
+  });
+
+  it("a line of the page's own that looks like the header stays", () => {
+    const own = page.replace(
+      "</main>",
+      '<div class="running">My line</div></main>'
+    );
+    expect(forPaper(own, paper(), "T")).toContain("My line");
   });
 
   it("a page with no head and no main still gets its paper", () => {

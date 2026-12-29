@@ -92,16 +92,16 @@ const PAGES: MadePage[] = [
 /** The page as the pod holds it. */
 const STORED = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:0;font-family:var(--synap-font-body);line-height:1.6}h1,h2{font-family:var(--synap-font-heading)}</style></head><body><main><header class="cover"><p class="eyebrow">Report</p><h1>Harbour repair review</h1></header><section><p>The harbour repair is on time. This note says where it stands.</p></section><section><h2>Where we are</h2><p>The north pier is closed and the new beams are in.</p></section><section><h2>What comes next</h2><p>Finish the deck before the autumn storms, then open the pier to boats.</p></section></main></body></html>`;
 
-const answers = (page = false) =>
+const answers = () =>
   reads()
     .ok("documents.get", {
-      document: {
-        id: page ? PAGE : DOC,
-        type: page ? "html" : "markdown",
-        title: "Harbour repair review",
-      },
-      content: page ? STORED : TEXT,
+      document: { id: DOC, type: "markdown", title: "Harbour repair review" },
+      content: TEXT,
       canShare: true,
+    })
+    .ok("documents.getAt", {
+      document: { title: "Harbour repair review", releasedVersionId: null },
+      content: STORED,
     })
     .ok("documents.pageVariables", {
       owner: "Ines Marin",
@@ -178,7 +178,6 @@ const Pdf = () => (
 const STEPS: {
   state: string;
   element: ReactElement;
-  page?: boolean;
   shows: string[];
 }[] = [
   {
@@ -214,7 +213,6 @@ const STEPS: {
   {
     state: "pdf",
     element: <Pdf />,
-    page: true,
     shows: ["Make the PDF", "Margins", "Header"],
   },
 ];
@@ -239,19 +237,16 @@ describe("the guided flow, drawn", () => {
         (["light", "dark"] as const).map((theme) => ({ ...step, width, theme }))
       )
     )
-  )(
-    "$theme $state $width",
-    async ({ state, element, page, shows, width, theme }) => {
-      document.documentElement.className = theme;
-      await renderShot({
-        screen: "page-flow",
-        state: `${theme}-${state}`,
-        width,
-        height: 844,
-        reads: answers(page),
-        element: <div className="p-4">{element}</div>,
-        shows,
-      });
-    }
-  );
+  )("$theme $state $width", async ({ state, element, shows, width, theme }) => {
+    document.documentElement.className = theme;
+    await renderShot({
+      screen: "page-flow",
+      state: `${theme}-${state}`,
+      width,
+      height: 844,
+      reads: answers(),
+      element: <div className="p-4">{element}</div>,
+      shows,
+    });
+  });
 });

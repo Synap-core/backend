@@ -58332,7 +58332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				madeFrom: {
 					documentId: string;
 					lang: "en" | "fr";
-					paper: PageSettings | null;
+					paper: Readonly<Record<string, string | boolean>> | null;
 					recipe: PageRecipe;
 					revision: number;
 				};

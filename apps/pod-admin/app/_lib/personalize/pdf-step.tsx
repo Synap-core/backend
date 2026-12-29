@@ -43,10 +43,17 @@ export function PdfStep({
   const [paper, setPaper] = useState<PageSettings>(startsAs ?? DEFAULT_PAPER);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
-  const page = trpc.documents.get.useQuery(
-    { documentId: pageId, format: "raw" },
+  // What the pod prints: the page's release when it has one, else the page.
+  const latest = trpc.documents.getAt.useQuery(
+    { documentId: pageId },
     { retry: false }
   );
+  const release = latest.data?.document.releasedVersionId ?? null;
+  const released = trpc.documents.getAt.useQuery(
+    { documentId: pageId, at: "released" },
+    { retry: false, enabled: release !== null }
+  );
+  const page = release ? released : latest;
   const onPaper = type === "slides" ? undefined : paper;
   return (
     <div className="flex flex-col gap-4" data-pdf-step="">
@@ -82,6 +89,7 @@ export function PdfStep({
       )}
       <p className="type-meta text-foreground/65">
         {t(type === "slides" ? "pdf.slides" : "pdf.sheet")}
+        {release && ` ${t("pdf.release")}`}
       </p>
       {onPaper && (
         <Fields

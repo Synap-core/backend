@@ -55,6 +55,8 @@ const h = vi.hoisted(() => ({
   /** A PDF is being made (`exportPdf`), and what was asked of it. */
   pdfRunning: false,
   printed: [] as unknown[],
+  /** The body of the page's release; null when it has none. */
+  released: null as string | null,
   body: "",
   /** What savePageTemplate refuses with, if anything. */
   keepRefused: null as string | null,
@@ -199,6 +201,23 @@ vi.mock("../../../lib/trpc", async () => {
                 canShare: true,
               },
               format === "readable" && h.text.isError
+            ),
+        },
+        getAt: {
+          useQuery: (
+            { at }: { at?: string },
+            { enabled = true }: { enabled?: boolean }
+          ) =>
+            query(
+              enabled
+                ? {
+                    document: {
+                      title: "Launch plan",
+                      releasedVersionId: h.released ? "v1" : null,
+                    },
+                    content: at === "released" ? h.released : h.body,
+                  }
+                : undefined
             ),
         },
         pageVariables: {
@@ -646,6 +665,7 @@ beforeEach(() => {
   h.people = [];
   h.pdfRunning = false;
   h.printed = [];
+  h.released = null;
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
   h.keepRefused = null;
   h.templates = { isError: false, list: [] };
@@ -820,7 +840,9 @@ describe("its pages first, when the document has some", () => {
     await click(named("Update", panel()));
     const before = h.refetched;
     await click(named("Update the page"));
-    expect(panel().querySelector("[role=alert]")).toBeTruthy();
+    expect(panel().querySelector("[role=alert]")?.textContent).toContain(
+      "no longer there"
+    );
     expect(h.refetched).toBeGreaterThan(before);
   });
 
@@ -1409,6 +1431,16 @@ describe("Share, on the page", () => {
     expect(select("Margins").value).toBe("wide");
   });
 
+  it("a page with a release: that is what is shown, and what is made is said", async () => {
+    h.body = STORED;
+    h.released = STORED.replace("My own words", "What was agreed");
+    await openPageShare();
+    await click(named("PDF", panel()));
+    expect(preview()).toContain("What was agreed");
+    expect(preview()).not.toContain("My own words");
+    expect(panel().textContent).toContain("Made from its release");
+  });
+
   it("no PDF can be made here: said in Share, with nothing to set", async () => {
     h.engine = "off";
     await openPageShare();
@@ -1819,6 +1851,21 @@ describe("the full page", () => {
     expect(full()).toBeNull();
     expect(window.location.search).toBe("");
     expect(panel().textContent).toContain("Step 2 of 2");
+  });
+
+  it("a reload keeps the page that was picked to update, and never in the address", async () => {
+    h.pages.list = [held({ pageId: "old", pdf: true })];
+    await open();
+    await click(named("Update", panel()));
+    await click(named("Enlarge"));
+    await type(select("Width"), "wide");
+    expect(window.location.href).not.toContain("old");
+    act(() => root.unmount());
+    root = createRoot(host);
+    mountDoor();
+    expect(filled()).toEqual(["Update the page"]);
+    await press("Update the page");
+    expect(h.sent).toEqual([expect.objectContaining({ pageId: "old" })]);
   });
 
   it("an address that cannot be read opens on the defaults, and is put right", () => {

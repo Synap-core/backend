@@ -68,10 +68,15 @@ export interface PageDoorProps {
  * Forward keep it (Next keeps an entry's own state).
  */
 const OWN_ENTRY = "synapFullPage";
-const ownEntry = (): boolean =>
-  Boolean(
-    (window.history.state as Record<string, unknown> | null)?.[OWN_ENTRY]
-  );
+/** Beside it, the page picked to update: never in the address, only its keys. */
+const PICKED = "synapUpdates";
+const entry = (): Record<string, unknown> =>
+  (typeof window === "undefined" ? null : window.history.state) ?? {};
+const ownEntry = (): boolean => Boolean(entry()[OWN_ENTRY]);
+const picked = (): string | null => {
+  const id = entry()[PICKED];
+  return typeof id === "string" ? id : null;
+};
 
 /** The full page, open while the address says so. */
 function useFullPage(state: PanelState) {
@@ -85,21 +90,22 @@ function useFullPage(state: PanelState) {
   // (`beside-host.tsx`).
   const latest = useRef(recipe);
   latest.current = recipe;
+  const { updating } = state;
   useEffect(() => {
     if (isOpen && asked !== shown)
       window.history.replaceState(
-        ownEntry() ? { [OWN_ENTRY]: true } : null,
+        ownEntry() ? { [OWN_ENTRY]: true, [PICKED]: updating } : null,
         "",
         makeHref(window.location.href, latest.current)
       );
-  }, [isOpen, asked, shown]);
+  }, [isOpen, asked, shown, updating]);
   const open = useCallback(() => {
     window.history.pushState(
-      { [OWN_ENTRY]: true },
+      { [OWN_ENTRY]: true, [PICKED]: updating },
       "",
       makeHref(window.location.href, latest.current)
     );
-  }, []);
+  }, [updating]);
   // Going back takes a moment, and the page is still there: a second Esc then
   // would go back once more, out of the document.
   const leaving = useRef(false);
@@ -152,7 +158,7 @@ export function PageDoor({
   const [state, move] = useReducer(
     panelMove,
     recipeFromAddress(params?.get(MAKE_PARAM)),
-    panelStart
+    (recipe) => panelStart(recipe, picked())
   );
   const full = useFullPage(state);
   // Under the full page the panel waits, open and on its preview: every way
@@ -208,7 +214,9 @@ export function PageDoor({
                 ? "edited"
                 : code === "FORBIDDEN"
                   ? "notAllowed"
-                  : "failed",
+                  : code === "NOT_FOUND"
+                    ? "gone"
+                    : "failed",
           });
         },
       }

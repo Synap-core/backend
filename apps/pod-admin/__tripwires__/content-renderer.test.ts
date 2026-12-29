@@ -381,6 +381,9 @@ describe("content is drawn, never injected", () => {
         // The preview of the Page panel and of its full page, ONE frame: only
         // one of the two is open (`personalize.dom.test.tsx`).
         join("app", "_lib", "personalize", "page-preview.tsx"),
+        // The same page as its PDF will be, a step of its Share: ONE frame,
+        // inert, reading nothing.
+        join("app", "_lib", "personalize", "pdf-step.tsx"),
         // The public copy page itself, ONE frame per page.
         join("app", "_lib", "public-copy", "public-copy-page.tsx"),
         // A page shared with one person (`/shared/<id>`): the same published

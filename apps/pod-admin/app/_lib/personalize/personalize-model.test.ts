@@ -112,6 +112,20 @@ describe("a save that saved nothing", () => {
     expect(saveProblem(run([save, wide, refused("edited")]))).toBe("moved");
   });
 
+  it("the page already picked keeps what was changed since", () => {
+    const pick = {
+      do: "update",
+      pageId: "p1",
+      recipe: defaultRecipe("page"),
+    } as const;
+    const s = run([pick, wide, { do: "reopen", pages: true }, pick]);
+    expect(s.step).toBe("preview");
+    expect(currentRecipe(s).settings.width).toBe("wide");
+    // Another one, or another template since: that page's own recipe.
+    const other = run([{ ...pick, pageId: "p2" }], s);
+    expect(currentRecipe(other).settings.width).toBe("narrow");
+  });
+
   it("another page picked to update starts clean", () => {
     const s = run([
       save,

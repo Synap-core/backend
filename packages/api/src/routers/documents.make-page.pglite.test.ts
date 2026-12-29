@@ -343,6 +343,19 @@ describe("documents.makePage", () => {
     // Not named: another page, never this one overwritten unsaid.
     const page = await caller().makePage({ documentId: src.id, ...REPORT });
     expect(page.pageId).not.toBe(old.pageId);
+    // A tab of before that still says PDF renews neither.
+    const was = [await pageRow(old.pageId), await pageRow(page.pageId)];
+    await expect(
+      caller().makePage({
+        documentId: src.id,
+        type: "pdf",
+        template: "report",
+        replaceEdits: true,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect([await pageRow(old.pageId), await pageRow(page.pageId)]).toEqual(
+      was
+    );
     const again = await caller().makePage({
       documentId: src.id,
       ...REPORT,

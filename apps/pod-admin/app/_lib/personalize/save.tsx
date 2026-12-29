@@ -105,6 +105,8 @@ export function SaveNote({
   switch (problem) {
     case "failed":
       return <ErrorNote message={t("failed.line")} />;
+    case "gone":
+      return <ErrorNote message={t("problem.gone")} />;
     case "notAllowed":
       return <ErrorNote message={t("failed.refused")} />;
     case "replace":
