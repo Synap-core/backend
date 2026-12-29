@@ -432,8 +432,10 @@ describe("asking: a team role answers at the record's own projects", () => {
       `insert into workspaces (id, name, owner_id) values ($1, 'Roles space', $2)`,
       [space, OTHER]
     );
+    // An admin of the space: deleting there is theirs to ask for
+    // (`removalRule` needs the delete permission, which an editor lacks).
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'admin')`,
       [space, OWNER]
     );
     await q(
