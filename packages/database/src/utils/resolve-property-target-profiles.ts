@@ -42,8 +42,9 @@
  * invoice billed to a company or a person): `target_profile_id` gets the first,
  * `target_profile_ids` the whole list. A field that already points somewhere is
  * never MOVED; when its first target is still one the template names, the
- * template's other kinds are ADDED to its list (`widened`: the picker only
- * grows). A kind is never removed from the list.
+ * template's other kinds may be ADDED to its list (`widened`: the picker only
+ * grows), as `widen` allows: the reconcile asks the template record, so kinds
+ * a person took off stay off. A kind is never removed from the list.
  */
 
 import { targetsOf } from "@synap-core/types/property-render";
@@ -143,6 +144,18 @@ export interface ResolvePropertyTargetsOptions {
   decide?: (
     entry: PropertyTargetEntry,
     now: "none" | "same" | "other",
+    onType: boolean
+  ) => boolean;
+  /**
+   * May this pass add the field's other kinds (beside its first)? `here`: the
+   * template's other kinds the field points to now; `says`: the template's
+   * other kinds; both in the template's order. Asked whenever the field's
+   * first target is one the template names. Omitted: yes.
+   */
+  widen?: (
+    entry: PropertyTargetEntry,
+    here: string[],
+    says: string[],
     onType: boolean
   ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
@@ -281,27 +294,47 @@ export async function resolvePropertyTargetProfiles(
     // Already pointed somewhere (this pass on an earlier boot, the legacy
     // seeder, or an operator edit) — never moved, never thrashed. While its
     // first target is still one this field names, the field's other kinds
-    // are ADDED (the picker only widens); a kind is never removed.
+    // may be ADDED (the picker only widens); a kind is never removed.
+    const extras = pairs.slice(1);
+    const onType = live.workspaceId == null;
     if (liveIds.length > 0) {
-      const added = ids.filter((id) => !liveIds.includes(id));
-      if (!ids.includes(liveIds[0]!) || added.length === 0) continue;
-      const addedSlugs = pairs
-        .filter((p) => added.includes(p.id))
-        .map((p) => p.slug);
+      if (extras.length === 0 || !ids.includes(liveIds[0]!)) continue;
+      const here = extras.filter((p) => liveIds.includes(p.id));
+      const added = extras.filter((p) => !liveIds.includes(p.id));
+      const mayWiden =
+        opts.widen?.(
+          entry,
+          here.map((p) => p.slug),
+          extras.map((p) => p.slug),
+          onType
+        ) ?? true;
+      if (added.length === 0 || !mayWiden) continue;
       if (!opts.dryRun) {
         try {
           await propDefRepo.update(live.id, {
-            targetProfileIds: [...liveIds, ...added],
+            targetProfileIds: [...liveIds, ...added.map((p) => p.id)],
           });
         } catch {
           report.unresolved.push({ ...entry, reason: "write-failed" });
           continue;
         }
       }
-      (report.widened ??= []).push({ ...entry, added: addedSlugs });
+      (report.widened ??= []).push({
+        ...entry,
+        added: added.map((p) => p.slug),
+      });
       continue;
     }
     if (!may) continue;
+    const withList =
+      extras.length > 0 &&
+      (opts.widen?.(
+        entry,
+        [],
+        extras.map((p) => p.slug),
+        onType
+      ) ??
+        true);
 
     if (opts.dryRun) {
       report.set.push(entry);
@@ -310,7 +343,7 @@ export async function resolvePropertyTargetProfiles(
     try {
       await propDefRepo.update(live.id, {
         targetProfileId,
-        ...(ids.length > 1 ? { targetProfileIds: ids } : {}),
+        ...(withList ? { targetProfileIds: ids } : {}),
       });
       report.set.push(entry);
     } catch {
