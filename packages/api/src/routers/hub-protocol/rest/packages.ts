@@ -258,6 +258,12 @@ export const PackageApplySchema = z.object({
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
   formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
+  // What an overlay sets differently from its base, each with why
+  // (`template-overrides.ts`); an unknown key overrides nothing.
+  overrides: z
+    .array(z.object({ key: z.string().min(1).max(200), reason: z.string() }))
+    .max(200)
+    .optional(),
   // What this template no longer ships (`template-apply/template-items.ts`).
   removedItems: z
     .object({

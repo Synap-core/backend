@@ -6432,6 +6432,11 @@ export interface TemplatePackEntry {
 	started?: true;
 	/** What its last apply could not add. Absent = nothing was refused. */
 	notAdded?: TemplatePackNotAdded;
+	/**
+	 * The keys it overrides on this space (`workspace.name`, `home`,
+	 * `profiles.<slug>.displayName`): the base's own updates leave them.
+	 */
+	overrides?: string[];
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -19623,8 +19628,9 @@ export interface TemplateNameChange {
 	 */
 	outcome: "offered" | "taken" | "yours";
 	/**
-	 * The template CREATED the row, nobody changed its name since and nobody
-	 * said no before: the page may offer it ticked. False when that cannot be
+	 * The template CREATED the row (or, as an overlay, overrides its name), nobody
+	 * changed its name since and nobody said no before: the page may offer it
+	 * ticked, and an overlay's first install gives it. False when that cannot be
 	 * told (a row older than the stamps, one the template only adopted), or when
 	 * other spaces use the kind, or the space has another of that name.
 	 */
