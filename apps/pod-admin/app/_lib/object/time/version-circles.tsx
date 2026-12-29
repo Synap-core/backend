@@ -13,6 +13,10 @@
  * as a popover, which touch and the keyboard reach. Hover never takes focus:
  * the page under it may be being written in.
  *
+ * While the page reads a version older than the document's release, one more
+ * mark follows that version: a ring pointing on, whose card opens the newer
+ * release.
+ *
  * The flag after the last mark makes the last save a release, only for who
  * the pod lets release and only when that save is none yet. A document with
  * one version shows one circle. A long stretch of drafts folds
@@ -24,6 +28,7 @@
  */
 
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -55,6 +60,7 @@ import type { VersionAddress } from "./version-address";
 import {
   ACTOR_ICON,
   DraftGlyph,
+  NewerGlyph,
   ReleaseGlyph,
   VersionsNotice,
   WaitingGlyph,
@@ -65,7 +71,9 @@ import {
   foldLine,
   type LineItem,
   type LineMark,
+  type ReleaseEntry,
   type VersionsModel,
+  readingOn,
 } from "./versions-model";
 
 type T = TFunction<typeof en>;
@@ -251,15 +259,19 @@ export function VersionCircles(props: VersionCirclesProps): ReactElement {
   const first = model.line.length === 1 && !waits;
   const whole = foldLine(model.line, true);
   const folded = foldLine(model.line, false);
+  // The version read, by its own id: the address may name it by its number.
+  const on = readingOn(model, props.reading.at);
+  const readId = on?.id ?? props.reading.at;
+  const newer = props.reading.compare === null ? (on?.newer ?? null) : null;
   // The version being read is never behind a fold.
   const readingFolded =
-    props.reading.at !== null &&
-    whole.some((i) => i.id === props.reading.at) &&
-    !folded.some((i) => i.id === props.reading.at);
+    readId !== null &&
+    whole.some((i) => i.id === readId) &&
+    !folded.some((i) => i.id === readId);
   const open = unfolded || readingFolded;
   const items = open ? whole : folded;
   const isRead = (id: string) =>
-    props.reading.at === id && props.reading.compare === null;
+    readId === id && props.reading.compare === null;
   const lastSaved = model.lastSaved;
   const releasable =
     props.canRelease &&
@@ -446,15 +458,27 @@ export function VersionCircles(props: VersionCirclesProps): ReactElement {
       <div className="flex min-w-0 items-center gap-1">
         <div ref={scroller} className="min-w-0 overflow-x-auto">
           <ol className="flex w-max items-center py-0.5">
-            {items.map((item, i) => (
-              <li
-                key={item.id}
-                data-version-mark={item.kind}
-                className="flex shrink-0"
-              >
-                {drawItem(item, i > 0, i < items.length - 1 || waits)}
-              </li>
-            ))}
+            {items.map((item, i) => {
+              const more = i < items.length - 1 || waits;
+              const next = newer && item.id === readId ? newer : null;
+              return (
+                <Fragment key={item.id}>
+                  <li data-version-mark={item.kind} className="flex shrink-0">
+                    {drawItem(item, i > 0, more || next !== null)}
+                  </li>
+                  {next && (
+                    <li data-version-mark="newer" className="flex shrink-0">
+                      <NewerMark
+                        release={next}
+                        after={more}
+                        onOpen={props.onOpen}
+                        t={t}
+                      />
+                    </li>
+                  )}
+                </Fragment>
+              );
+            })}
             {waits && (
               <li data-version-mark="waiting" className="flex shrink-0">
                 <WaitingMark
@@ -496,6 +520,50 @@ export function VersionCircles(props: VersionCirclesProps): ReactElement {
         />
       )}
     </section>
+  );
+}
+
+/** After the version read: the newer release, one line and its door. */
+function NewerMark({
+  release,
+  after,
+  onOpen,
+  t,
+}: {
+  release: ReleaseEntry;
+  after: boolean;
+  onOpen: (next: VersionAddress) => void;
+  t: T;
+}) {
+  const says = t("newer.exists", { n: release.number });
+  return (
+    <Mark
+      name={says}
+      before
+      after={after}
+      card={(close) => (
+        <div
+          data-version-card=""
+          className="flex items-center gap-1 px-1 type-caption text-foreground"
+        >
+          <span>{says}</span>
+          <Button
+            size="sm"
+            variant="light"
+            radius="full"
+            data-version-newer={release.id}
+            onPress={() => {
+              close();
+              onOpen({ at: release.id, compare: null });
+            }}
+          >
+            {t("newer.open")}
+          </Button>
+        </div>
+      )}
+    >
+      <NewerGlyph />
+    </Mark>
   );
 }
 

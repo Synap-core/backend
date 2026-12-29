@@ -16,6 +16,10 @@
  *   - `trigger`: the editor runs it as it stands, on a record they can
  *     read; a payload of their own, or a record only the owner reads, is
  *     refused and nothing starts; the owner gives any input;
+ *   - a channel re-run (`signal.channelRerun`) composes its run's input
+ *     itself: the editor re-runs an automation that fires for a channel they
+ *     read; params of their own, or an automation that does not fire for
+ *     that channel, are refused and nothing starts;
  *   - `move`: only the owner moves it, alone or carried by a playbook.
  *
  * Stubbed: the chat-door gate (`checkPermissionOrPropose`: the agent's rules
@@ -104,6 +108,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
 import { registerAutomationExecutors } from "./proposals/executors/automation.js";
 import { automationsRouter } from "./automations.js";
+import { signalRouter } from "./signal.js";
 import {
   OWNER_CHANGES_AUTOMATION_MESSAGE,
   OWNER_GIVES_RUN_INPUT_MESSAGE,
@@ -513,6 +518,80 @@ describe("a run started by someone who is not the owner", () => {
     });
     expect(out.status).toBe("triggered");
     expect(await runs()).toBe(1);
+  });
+});
+
+describe("a channel re-run by someone who is not the owner", () => {
+  const CHANNEL = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const BOUND = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const rerun = (
+    input: Parameters<
+      ReturnType<typeof signalRouter.createCaller>["channelRerun"]
+    >[0]
+  ) =>
+    signalRouter
+      .createCaller({
+        authenticated: true,
+        userId: EDITOR,
+        workspaceId: WS,
+      } as unknown as Context)
+      .channelRerun(input);
+  const sweeps = async () =>
+    (
+      await q<{ type: string; channel: string }>(
+        `select trigger_payload->>'type' as type, trigger_payload->>'channelId' as channel
+           from automation_runs where automation_id = $1`,
+        [BOUND]
+      )
+    ).rows;
+
+  beforeEach(async () => {
+    await q(`delete from channels where id = $1`, [CHANNEL]);
+    // The editor's channel in the space, about the shared brief.
+    await q(
+      `insert into channels (id, user_id, workspace_id, context_object_type, context_object_id)
+       values ($1, $2, $3, 'entity', $4)`,
+      [CHANNEL, EDITOR, WS, SHARED_RECORD]
+    );
+    // The owner's extraction automation, which fires for that channel.
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+       values ($1, $2, $3, 'Extract leads', 'event', $4::jsonb, $5::jsonb, 'active', '{}', '{}', 1)`,
+      [
+        BOUND,
+        WS,
+        OWNER,
+        JSON.stringify({
+          eventPattern: "channel_message.created.completed",
+          channelId: CHANNEL,
+        }),
+        JSON.stringify(flow()),
+      ]
+    );
+  });
+
+  it("re-runs an automation that fires for a channel they read", async () => {
+    const out = await rerun({ channelId: CHANNEL });
+    expect(out.status).toBe("started");
+    expect(await sweeps()).toEqual([
+      { type: "channel_rerun", channel: CHANNEL },
+    ]);
+  });
+
+  it("is refused with params of their own, or an automation that does not fire for the channel, and nothing starts", async () => {
+    const refused = {
+      code: "FORBIDDEN",
+      message: OWNER_GIVES_RUN_INPUT_MESSAGE,
+    };
+    await expect(
+      rerun({ channelId: CHANNEL, params: { query: "x" } })
+    ).rejects.toMatchObject(refused);
+    await expect(
+      rerun({ channelId: CHANNEL, automationId: AUTOMATION })
+    ).rejects.toMatchObject(refused);
+    expect(
+      (await q<{ id: string }>(`select id from automation_runs`)).rows
+    ).toEqual([]);
   });
 });
 

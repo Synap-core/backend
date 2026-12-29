@@ -16,7 +16,10 @@
  *   then  Connect it: the one connect widget (`ProviderConnectSection`); for
  *         a package that connects with a key, its own steps for getting one
  *         and ONE masked field (`capabilities.credentials.add`: the key goes
- *         to the vault, tied to the package); for a feed or a JSON API, its
+ *         to the vault, tied to the package, then tested with the
+ *         package's declared check, `capabilities.credentials.check`; a key
+ *         that fails it is given again in place, `credentials.update`); for
+ *         a feed or a JSON API, its
  *         address (and the API's key, if any) and a space
  *         (`sourceConfigs.createAndFollow`, the key sent inline so the pod
  *         keeps it in the vault), tested (`sourceConfigs.testConnection`)
@@ -30,7 +33,8 @@
  * return path: `onChange` runs when the account reads connected), so the
  * flow moves on by itself. Reads: `connectors.intakeOffers`,
  * `connectors.providers`, `capabilities.catalog` (a package's key words),
- * `workspaces.list`; writes: `capabilities.credentials.add`,
+ * `workspaces.list`, `capabilities.credentials.check`; writes:
+ * `capabilities.credentials.add` / `update`,
  * `sourceConfigs.create` / `testConnection` / `delete` and
  * `integrations.adminCreateInboundSource` (the last three pod admin only).
  */
@@ -1001,6 +1005,13 @@ export function VaultStep({
   const router = useRouter();
   // Set once the key is saved: the step then ends on the success step.
   const [saved, setSaved] = useState<SavedKey | null>(null);
+  // A saved key whose check failed, given again in its place ("Try another
+  // key"): the same credential takes the new key, so whatever reads it now
+  // reads the new one.
+  const [replacing, setReplacing] = useState<{
+    offer: VaultOffer;
+    credentialId: string;
+  } | null>(null);
   const read = trpc.connectors.intakeOffers.useQuery(
     {},
     { retry: false, staleTime: 30_000 }
@@ -1025,9 +1036,36 @@ export function VaultStep({
           kind: "key",
           name: saved.name,
           capabilityId: saved.capabilityId,
+          credentialId: saved.credentialId,
           keyUse: saved.line,
+          onTryAnotherKey: () => {
+            setReplacing({
+              offer: { capabilityId: saved.capabilityId, name: saved.name },
+              credentialId: saved.credentialId,
+            });
+            setSaved(null);
+          },
         }}
       />
+    );
+  }
+  if (replacing) {
+    return (
+      <>
+        <StepHead
+          step="vault"
+          title={t("connect.title", { service: replacing.offer.name })}
+        />
+        <VaultKeyForm
+          offer={replacing.offer}
+          replaceId={replacing.credentialId}
+          onSaved={(next) => {
+            setReplacing(null);
+            setSaved(next);
+          }}
+          onBack={() => router.push(backHref(flow))}
+        />
+      </>
     );
   }
   return (
@@ -1081,15 +1119,20 @@ interface SavedKey {
   href: string;
   name: string;
   capabilityId: string;
+  /** The saved key's credential: what its check runs with. */
+  credentialId: string;
   line: KeyUseLine | null;
 }
 
 function VaultKeyForm({
   offer,
+  replaceId,
   onSaved,
   onBack,
 }: {
   offer: VaultOffer;
+  /** Give the key in place of this credential's (`credentials.update`). */
+  replaceId?: string;
   onSaved: (saved: SavedKey) => void;
   onBack: () => void;
 }) {
@@ -1111,23 +1154,31 @@ function VaultKeyForm({
   );
   const [key, setKey] = useState("");
   const [tried, setTried] = useState(false);
+  const done = (credentialId: string, line: KeyUseLine | null) => {
+    setKey("");
+    void utils.connectors.intakeOffers.invalidate();
+    void utils.connectors.sources.invalidate();
+    void utils.capabilities.catalog.invalidate();
+    onSaved({
+      href: doneHref({ kind: "source", sourceId: credentialId }),
+      name: offer.name,
+      capabilityId: offer.capabilityId,
+      credentialId,
+      line,
+    });
+  };
   const add = trpc.capabilities.credentials.add.useMutation({
-    onSuccess: (made) => {
-      setKey("");
-      void utils.connectors.intakeOffers.invalidate();
-      void utils.connectors.sources.invalidate();
-      void utils.capabilities.catalog.invalidate();
-      onSaved({
-        href: doneHref({ kind: "source", sourceId: made.id }),
-        name: offer.name,
-        capabilityId: offer.capabilityId,
-        line: keyUseLine(made.keyUse),
-      });
-    },
+    onSuccess: (made) => done(made.id, keyUseLine(made.keyUse)),
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
+  // The same credential takes the new key: nothing re-points, so no line.
+  const replace = trpc.capabilities.credentials.update.useMutation({
+    onSuccess: (made) => done(made.id, null),
+    onError: (err) => void redirectToLoginIfUnauthorized(err),
+  });
+  const save = replaceId ? replace : add;
   const call = vaultKeyCall(offer, key);
-  const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
+  const refusal = save.error ? createRefusalOf(save.error.data?.code) : null;
   const label = param?.label ?? t("vault.key");
   return (
     <>
@@ -1143,7 +1194,7 @@ function VaultKeyForm({
         visibleLabel
         value={key}
         onValueChange={setKey}
-        isDisabled={add.isPending}
+        isDisabled={save.isPending}
         description={param?.description ?? t("vault.keyWhy")}
       />
       {tried && !call && (
@@ -1155,7 +1206,7 @@ function VaultKeyForm({
         <Refusal
           title={refusalWords(refusal, t("vault.failed"))}
           detail={
-            refusal === "other" ? readableError(add.error?.message) : undefined
+            refusal === "other" ? readableError(save.error?.message) : undefined
           }
         />
       )}
@@ -1164,10 +1215,17 @@ function VaultKeyForm({
           color="primary"
           radius="md"
           className="min-h-11"
-          isLoading={add.isPending}
+          isLoading={save.isPending}
           onPress={() => {
             setTried(true);
-            if (call && !add.isPending) add.mutate(call);
+            if (!call || save.isPending) return;
+            if (replaceId)
+              replace.mutate({
+                capabilityId: call.capabilityId,
+                credentialId: replaceId,
+                value: call.value,
+              });
+            else add.mutate(call);
           }}
         >
           {t("vault.connect")}

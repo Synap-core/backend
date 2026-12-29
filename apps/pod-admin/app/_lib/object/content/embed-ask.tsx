@@ -173,6 +173,7 @@ function OpenAsk({
         live={read.slot}
         quietReceipt
         showTalk={false}
+        foldDraft
         {...askCardHandlers(dispatch)}
       />
     </div>

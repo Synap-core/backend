@@ -413,6 +413,39 @@ it("where any editor may decide, one editor's yes deletes what another asked to 
   }
 });
 
+it("where any editor may decide, an editor who may decide it is named too", async () => {
+  const policy = (settings: object) =>
+    q(`update workspaces set settings = $2 where id = $1`, [
+      MONEY,
+      JSON.stringify(settings),
+    ]);
+  const refusal = (proposalId: string) =>
+    approve(EDITOR, proposalId).then(
+      () => "done",
+      (err: unknown) => String(err)
+    );
+  await q(`update users set name = 'Bea' where id = $1`, [EDITOR_2]);
+  try {
+    const act = ACTS.delete!;
+    const mine = await asked(act, EDITOR);
+    // By default an editor does not decide, and is not named.
+    expect(await refusal(mine.proposalId)).toContain(
+      "stays open for Ada or Olive to decide"
+    );
+    await policy({ aiGovernance: { proposalApprovalPolicy: "any_editor" } });
+    expect(await refusal(mine.proposalId)).toContain(
+      "stays open for Ada or Bea or Olive to decide"
+    );
+    expect(await act.happened(mine.id)).toBe(false);
+    // The person named can decide it.
+    await approve(EDITOR_2, mine.proposalId);
+    expect(await act.happened(mine.id)).toBe(true);
+  } finally {
+    await policy({});
+    await q(`update users set name = null where id = $1`, [EDITOR_2]);
+  }
+});
+
 describe("a change a viewer asks for", () => {
   const change = {
     ask: async (records: Entities, ids: string[]) =>

@@ -26675,6 +26675,21 @@ export interface Context {
 	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A server door that composes a run's input itself, from what it already
+	 * floored for the caller, sets it before calling `automations.trigger`:
+	 * the channel re-run (`signal.ts`: an automation that fires for the
+	 * channel, over that channel) and Allow running a blocked run again
+	 * (`access-requests.ts`: that run's own subject). The trigger door accepts
+	 * exactly these values from a member who is not the automation's owner
+	 * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+	 * in the input stays the owner's to give.
+	 */
+	runInputFromDoor?: {
+		payload?: Record<string, unknown>;
+		subjectEntityId?: string | null;
+	};
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -37315,6 +37330,50 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+/**
+ * Test a saved key before saying it works (founder, 29 Dec 2026, decision
+ * 746c54ba): a key package declares ONE cheap read of its own
+ * (`spec.keyCheck.skill`, stamped on the installed capability as
+ * `metadata.keyCheck` by `declaredContainerMetadata`); the check runs that
+ * read with THIS credential and answers whether the service took the key.
+ *
+ * It is a read: nothing is written, nothing is proposed. The credential is
+ * pinned through the dispatcher's own connection selector (`connectionId` =
+ * this `secrets` row, which `resolveBoundCredentialRef` re-verifies as this
+ * capability's, the caller's own or pod-wide, and live), so the call uses the
+ * key just saved, never whatever the tool currently points at. The answer
+ * never carries the key or the service's response body.
+ */
+/** Why a check failed, for a surface to say it in the reader's language. */
+export type KeyCheckFailure = 
+/** The service answered 401 / 403: it refused the key. */
+"refused"
+/** The service answered another 4xx. */
+ | "rejected"
+/** The service answered 429 or 5xx: its trouble, not the key's. */
+ | "service_error"
+/** The service could not be reached. */
+ | "unreachable"
+/** The service did not answer in time. */
+ | "timeout"
+/** The pod could not make the call: nothing reached the service. */
+ | "not_runnable";
+export type KeyCheckResult = 
+/** The package declares no check: the key is saved, nothing is proven. */
+{
+	status: "none";
+}
+/** The service answered the declared read with this key. */
+ | {
+	status: "ok";
+} | {
+	code: KeyCheckFailure;
+	/** The service's HTTP status, when it answered. */
+	httpStatus: number | null;
+	/** One short English line (agents, logs). Never the key or a body. */
+	reason: string;
+	status: "failed";
+};
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -52531,6 +52590,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				output: CapabilityCredentialView & {
 					keyUse: KeyRepointOutcome;
 				};
+			}>;
+			check: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					capabilityId: string;
+					credentialId: string;
+				};
+				meta: object;
+				output: KeyCheckResult;
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
