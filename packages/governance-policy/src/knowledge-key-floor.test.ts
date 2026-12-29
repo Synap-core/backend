@@ -66,7 +66,9 @@ describe("an agent's archive of a knowledge key: always a person's yes", () => {
         action: "archive",
       });
       expect(d.verdict, label).toBe("propose");
-      expect(d.reasonCode, label).toBe("DESTRUCTIVE_HARD_FLOOR");
+      expect(d.verdict === "propose" ? d.reasonCode : null, label).toBe(
+        "DESTRUCTIVE_HARD_FLOOR"
+      );
     }
   });
 
