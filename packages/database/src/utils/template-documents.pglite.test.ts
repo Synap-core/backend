@@ -401,7 +401,7 @@ describe("template documents install like views", () => {
   ];
   const pageHomeDefinition = (primarySurface: unknown) => ({
     workspaceName: `Page home ${Math.random()}`,
-    views: [{ name: "Money", type: "table" }],
+    views: [{ name: "Money", type: "bento" }],
     documents: [
       {
         slug: "money-home",
