@@ -47,6 +47,11 @@ vi.mock("../tracks/goal-job-records.js", () => ({
     unseen: [],
   }),
 }));
+// The kind's field labels: read on a real database in the PGlite suites.
+vi.mock("../../utils/entity-list-filters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  declaredLabels: async () => ({}),
+}));
 vi.mock("../../routers/entities.js", () => ({
   entitiesRouter: stubRouter("entities"),
 }));
@@ -60,9 +65,11 @@ vi.mock("../../routers/signals.js", () => ({
 import {
   compareMeasure,
   describeMeasure,
+  filterValueParam,
   isMeasureDetail,
   measureSpecSchema,
   measureValue,
+  templateMeasureSpecSchema,
   moreCouldChange,
 } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
@@ -137,6 +144,101 @@ describe("measure.check — pure half", () => {
   });
 });
 
+describe("measure.check — filters narrow what is counted", () => {
+  const board = {
+    op: "lifecycle.board",
+    params: { profileSlug: "practice-log", column: "done" },
+    threshold: 2,
+  };
+  const run = { field: "title", operator: "equals", value: "Run" };
+  const paths = (spec: object) => {
+    const r = measureSpecSchema.safeParse(spec);
+    return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+  };
+
+  it("the board, the list and the aggregate take the list's filters; the others take none", () => {
+    expect(paths({ ...board, filters: [run] })).toEqual([]);
+    expect(
+      paths({
+        op: "entities.aggregate",
+        params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+        filters: [
+          { field: "properties.client", operator: "equals", value: "c1" },
+        ],
+        threshold: 1,
+      })
+    ).toEqual([]);
+    expect(
+      paths({
+        op: "lifecycle.throughput",
+        params: { profileSlug: "practice-log" },
+        filters: [run],
+        threshold: 1,
+      })
+    ).toEqual(["filters"]);
+    expect(
+      paths({ op: "attention.count", filters: [run], threshold: 1 })
+    ).toContain("filters");
+  });
+
+  it("refuses a misspelled operator, a board's status filter, and more than 10", () => {
+    expect(
+      paths({ ...board, filters: [{ ...run, operator: "bogus" }] })
+    ).toContain("filters.0.operator");
+    expect(
+      paths({
+        ...board,
+        filters: [{ field: "status", operator: "equals", value: "done" }],
+      })
+    ).toEqual(["filters.0.field"]);
+    expect(paths({ ...board, filters: Array(11).fill(run) })).toContain(
+      "filters"
+    );
+  });
+
+  it("a goal TEMPLATE's one-value filter may name a param; a session's or a goal's own check, and the verb, never take one", async () => {
+    const named = {
+      ...board,
+      filters: [{ ...run, value: { param: "practice" } }],
+    };
+    const template = (spec: object) => {
+      const r = templateMeasureSpecSchema.safeParse(spec);
+      return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+    };
+    expect(template(named)).toEqual([]);
+    expect(
+      template({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual([]);
+    // Outside a template nothing fills it: an accepted check never measured.
+    expect(paths(named)).toEqual(["filters.0.value"]);
+    expect(
+      paths({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual(["params.windowDays"]);
+    expect(
+      template({
+        ...board,
+        filters: [{ ...run, operator: "in", value: { param: "practice" } }],
+      })
+    ).toEqual(["filters.0.value"]);
+    // Only a filter's value and windowDays: a param elsewhere is still refused.
+    expect(
+      template({ ...board, params: { profileSlug: { param: "kind" } } })
+    ).toContain("params.profileSlug");
+    expect(filterValueParam(named.filters[0])).toBe("practice");
+    expect(filterValueParam(run)).toBeNull();
+    // A start writes the answer in its place: unwritten, it is never measured.
+    await expect(
+      runMeasureCheck(named, { userId: OWNER, workspaceId: null })
+    ).rejects.toThrow(/cannot be read: filters\.0\.value/);
+  });
+});
+
 describe("measure.check — one number of a number field (entities.aggregate)", () => {
   const sum = {
     op: "entities.aggregate",
@@ -208,8 +310,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       )
     ).toEqual({
       reason: expect.stringContaining(
-        'has no number in "amount" (or no date in "issuedOn")'
+        'has no number in "amount" (or no date in "issued on")'
       ),
+    });
+    // The kind's own labels, and a noun for the fn: never a slug or a token.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { field: "amount_eur", fn: "avg" },
+        { field: "Amount (EUR)" }
+      )
+    ).toEqual({
+      reason:
+        '1 of the records it reads has no number in "amount (EUR)", so the average cannot be told.',
     });
     for (const fn of ["avg", "min", "max", "latest"]) {
       expect(
@@ -244,10 +358,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       field: "amount",
     };
     expect(describeMeasure(d)).toBe(
-      "entities.aggregate summed amount: 12000; the bar is at least 10000."
+      "The total of amount is 12000; the bar is at least 10000."
     );
-    expect(describeMeasure({ ...d, fn: "latest" })).toBe(
-      "entities.aggregate read the latest amount: 12000; the bar is at least 10000."
+    expect(
+      describeMeasure({
+        ...d,
+        fn: "latest",
+        field: "amount_eur",
+        fieldLabel: "Amount (EUR)",
+      })
+    ).toBe(
+      "The latest value of amount (EUR) is 12000; the bar is at least 10000."
+    );
+    expect(describeMeasure({ ...d, fn: "avg", field: "amount_eur" })).toBe(
+      "The average of amount eur is 12000; the bar is at least 10000."
     );
     expect(isMeasureDetail(d)).toBe(true);
   });

@@ -124,6 +124,13 @@ export function sourcesConnectUrl(p: {
   ask?: SourcesConnectAsk | null;
   proposalId?: string | null;
   returnTo?: string | null;
+  /**
+   * An https address of the APP that asked, already checked against that
+   * app's registered redirect URIs (`connectors/app-return.ts`), and the
+   * app's public id. Pod admin checks it again before following it
+   * (`connectors.appReturn`): the link alone is never trusted.
+   */
+  appReturn?: { appId: string; url: string } | null;
 }): string | null {
   const q = new URLSearchParams({ step: "service", service: p.service });
   if (p.ask) {
@@ -141,6 +148,10 @@ export function sourcesConnectUrl(p: {
     ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
   )
     q.set("return", back);
+  else if (p.appReturn) {
+    q.set("return", p.appReturn.url);
+    q.set("app", p.appReturn.appId);
+  }
   return podAdminUrl(`/sources/add?${q.toString()}`);
 }
 

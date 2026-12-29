@@ -802,11 +802,50 @@ const PAGE_HOME: Proven = [
   ],
 ];
 
+/**
+ * Level 5: a goal template's counted check takes its window and filter values
+ * from the goal's answers, filters, and reads a number field.
+ */
+const GOAL_CHECK_GRAMMAR: Proven = [
+  [
+    "a package's goal template may name a param in a filter's value or its window, and one it does not declare is refused",
+    "packages/api/src/schemas/goal-template.test.ts",
+    [
+      "is accepted when it names a declared param, and a literal still is",
+      "is refused when the param is not declared",
+      "is accepted when it names a declared number param, and a literal still is",
+    ],
+  ],
+  [
+    "the goal's start writes the answers into the check's window",
+    "packages/api/src/services/tracks/__tests__/tracks.pglite.test.ts",
+    [
+      "copies the answer as the check's window, and the default when none is given",
+      "refuses a window out of range or not whole, and a required one left out, and starts nothing",
+    ],
+  ],
+  [
+    "a filtered check counts only what matches, through the list's filter door",
+    "packages/api/src/services/tracks/__tests__/goal-check-filters.pglite.test.ts",
+    [
+      "the start writes the answer into the filter, and the check counts only that practice's logs",
+      "a filter on a secret field is refused: unmeasured, never a count",
+      "a record the owner may not read still refuses a filtered check: unmeasured, never failed",
+    ],
+  ],
+  [
+    "a check reads a number field of the goal's project",
+    "packages/api/src/services/tracks/__tests__/goal-number-field.pglite.test.ts",
+    ["sums the goal's project across spaces, and says it summed"],
+  ],
+];
+
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
   3: GOAL_IS_WORKED,
   4: PAGE_HOME,
+  5: GOAL_CHECK_GRAMMAR,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");

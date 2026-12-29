@@ -289,9 +289,21 @@ export interface AggregateOptions {
   inSpaces?: readonly string[];
 }
 
-/** An ISO date, or a date and time, a `timestamptz` cast takes. */
+/**
+ * An ISO date, or a date and time, whose every part is in range for a
+ * `timestamptz` cast (hours to 23, minutes and seconds to 59, an offset to
+ * 14 hours). Whether the day exists in its month is {@link dayExists}'s.
+ */
 const ISO_DATE_RE =
-  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?)?$";
+  "^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])([T ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?(Z|[+-](0[0-9]|1[0-4])(:?[0-5][0-9])?)?)?$";
+
+/**
+ * The day of a text that matches {@link ISO_DATE_RE} exists in its month
+ * (2026-02-31 does not): only then is it cast. A cast that fails would fail
+ * the whole read, for good; such a record counts as undated instead.
+ */
+const dayExists = (text: SQL) =>
+  drizzleSql`(substr(${text}, 9, 2)::int <= extract(day FROM make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int)`;
 
 /**
  * `aggregate`'s read: THE list WHERE (`entityListConditions`), and one SQL
@@ -363,8 +375,11 @@ export async function aggregateEntities(
   const value = drizzleSql`(${entities.properties} -> ${field}::text)`;
   const isNumber = drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
   const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field}::text)::numeric END)`;
+  const dateText = drizzleSql`(${entities.properties} ->> ${dateField ?? ""}::text)`;
+  // Nested CASEs: the day is read only once the shape is known, and the cast
+  // only once the day exists.
   const dated = dateField
-    ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}::text) = 'string' AND (${entities.properties} ->> ${dateField}::text) ~ ${ISO_DATE_RE}::text THEN (${entities.properties} ->> ${dateField}::text)::timestamptz END)`
+    ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}::text) = 'string' AND ${dateText} ~ ${ISO_DATE_RE}::text THEN (CASE WHEN ${dayExists(dateText)} THEN ${dateText}::timestamptz END) END)`
     : drizzleSql`${entities.createdAt}`;
   const windowStart = windowDays ? Date.now() - windowDays * DAY_MS : undefined;
   const from =
