@@ -148,6 +148,13 @@ export interface ResolveAgentGovernanceInput {
   subjectType: string;
   action: string;
   /**
+   * The door's own act, when the write is judged as a lighter one (an agent's
+   * change to its own pending whiteboard pieces is judged as a placement): a
+   * person's rule on it that is STRICTER than the judged act's wins. It never
+   * widens anything.
+   */
+  alsoRuledAs?: { subjectType: string; action: string };
+  /**
    * Per-channel capability grant (chat door, when inside a multiplayer channel).
    * Automation writes are never channel writes → omitted → no per-channel tightening.
    */
@@ -3046,7 +3053,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     action,
     subjectDocumentId: input.subjectDocumentId,
   });
-  const ruleMatch = await resolveGovernanceRule({
+  const judgedRule = await resolveGovernanceRule({
     db,
     agentUserId,
     workspaceId,
@@ -3066,6 +3073,21 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     ruleSubject: input.ruleSubject,
     orchestratorOf: await orchestratorProofFor(input, agentMetadata),
   });
+  const doorRule = input.alsoRuledAs
+    ? await resolveGovernanceRule({
+        db,
+        agentUserId,
+        workspaceId,
+        ...input.alsoRuledAs,
+        includeAgentPrincipal: input.preferAgentMetadataAutoApproveFor,
+      })
+    : undefined;
+  const ruleMatch =
+    doorRule &&
+    verdictStrictness(doorRule.verdict) >
+      verdictStrictness(judgedRule?.verdict ?? "auto")
+      ? doorRule
+      : judgedRule;
 
   // (c.55) Rungs 2.08 / 2.09's I/O half: is this write's floor family
   // switched on (its pod class row)? Read only for a write in a family.

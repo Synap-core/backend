@@ -20,11 +20,17 @@
  *      told which check or question still holds its close, and a check only a
  *      person can do holds none". Also: a template that is sent is what is
  *      applied, the second time too.
+ *   4  level 3, and "a space's Home may be a page its template ships"
+ *      (founder, 29 Dec 2026): a template's `documents[]` may hold an HTML
+ *      page with its declared reads, and `layoutConfig.primarySurface` may
+ *      name it (`{kind: "document", documentSlug, fallback?}`). A pod below
+ *      refuses that definition whole, so a template that uses it says
+ *      `minPodLevel: 4` and older pods keep the version they may have.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 3;
+export const TEMPLATE_LEVEL = 4;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {

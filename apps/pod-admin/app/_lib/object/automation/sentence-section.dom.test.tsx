@@ -18,17 +18,24 @@ import {
   COLLECTER_PLAYBOOK_NAME,
   COLLECTER_SOIREES,
   DAILY_DIGEST,
+  EMAIL_FILING,
   MERGED_PR_SETTLES,
   PR_MOVES,
 } from "./sentence.fixture";
 import type { ProcessNames } from "./sentence-model";
 
+// jsdom has no `CSS.escape`; a menu that takes the keyboard asks for it.
+globalThis.CSS ??= { escape: (v: string) => v } as typeof CSS;
+
 const ID = "22222222-2222-4222-8222-222222222222";
+const BRAND = "33333333-3333-4333-8333-333333333333";
+const VIEWED = "44444444-4444-4444-8444-444444444444";
 
 const h = vi.hoisted(() => ({
   update: vi.fn(),
   toast: vi.fn(),
   invalidated: 0,
+  spaces: [] as { id: string; name: string; role: string }[],
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
@@ -37,6 +44,15 @@ vi.mock("../../../../lib/trpc", () => ({
       automations: { invalidate: async () => void (h.invalidated += 1) },
       runs: { groups: { invalidate: async () => undefined } },
     }),
+    workspaces: {
+      list: {
+        useQuery: () => ({
+          data: h.spaces,
+          error: null,
+          refetch: async () => undefined,
+        }),
+      },
+    },
     automations: {
       update: {
         useMutation: () => ({ mutateAsync: h.update, isPending: false }),
@@ -66,6 +82,10 @@ beforeEach(() => {
   h.update.mockReset();
   h.toast.mockReset();
   h.invalidated = 0;
+  h.spaces = [
+    { id: BRAND, name: "Brand", role: "editor" },
+    { id: VIEWED, name: "Viewed", role: "viewer" },
+  ];
   host = document.createElement("div");
   document.body.appendChild(host);
 });
@@ -331,5 +351,79 @@ describe("the sentence, edited in place", () => {
     expect(host.textContent).toContain(
       "Run a process (its name couldn’t be read)"
     );
+  });
+});
+
+describe("Save to", () => {
+  const NONE = "Nothing chosen: it can’t save records in that case.";
+  const options = () => [
+    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+  ];
+  const openList = () =>
+    press(buttons().find((b) => b.getAttribute("aria-haspopup") === "listbox"));
+  const pick = (name: string) =>
+    press(options().find((o) => o.textContent === name) as HTMLButtonElement);
+
+  it("is shown for an automation that covers all spaces, not for one in a space", () => {
+    draw(EMAIL_FILING, true);
+    expect(host.textContent).toContain("Save to");
+    expect(host.textContent).toContain(NONE);
+    act(() => root?.unmount());
+    root = null;
+    draw({ ...EMAIL_FILING, workspaceId: BRAND }, true);
+    expect(host.textContent).not.toContain("Save to");
+  });
+
+  it("is read, never opened, where the person may not edit", () => {
+    draw(EMAIL_FILING, false);
+    expect(host.textContent).toContain(NONE);
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("offers only the spaces the person may write in, and saves the whole trigger", async () => {
+    h.update.mockResolvedValue({ status: "updated" });
+    draw(EMAIL_FILING, true);
+    await press(byLabel(`Change: ${NONE}`));
+    await openList();
+    expect(options().map((o) => o.textContent)).toEqual(["No space", "Brand"]);
+    await pick("Brand");
+    await press(byText("Save"));
+    expect(h.update).toHaveBeenCalledWith({
+      id: ID,
+      triggerConfig: {
+        eventPattern: "email.received",
+        audience: "me",
+        saveWorkspaceId: BRAND,
+      },
+    });
+    expect(h.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Saved. It saves to Brand." })
+    );
+  });
+
+  it("says the chosen space’s name, and shows the pod’s refusal", async () => {
+    const refusal =
+      "You cannot save to that space: it does not exist, or you may not write in it.";
+    h.update.mockRejectedValue(
+      Object.assign(new Error(refusal), { data: { code: "BAD_REQUEST" } })
+    );
+    draw(
+      {
+        ...EMAIL_FILING,
+        triggerConfig: {
+          ...EMAIL_FILING.triggerConfig,
+          saveWorkspaceId: BRAND,
+        },
+      },
+      true
+    );
+    await press(byLabel("Change: Brand"));
+    await openList();
+    await pick("No space");
+    await press(byText("Save"));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      `The pod refused this change: ${refusal}`
+    );
+    expect(byText("Save")).toBeDefined();
   });
 });

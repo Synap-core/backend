@@ -398,6 +398,66 @@ describe("applyWhiteboardRecords: a CLOSED board", () => {
   });
 });
 
+describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
+  const own = (x: number): YjsRoomApplyRequest => ({
+    documentId: BOARD,
+    own: { by: AGENT, patch: [{ shapeId: "shape:b", x }] },
+    origin: "synap-place:agent-1",
+  });
+
+  // Reverting line: yjs-server `own: request.own` (and `restore: request.restore`).
+  it("changes the live piece, says what it changed, and puts it back", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    const reply = await s.applyWhiteboardRecords(ROOM, own(70));
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(
+      pendingShape("shape:b", 70)
+    );
+    expect(reply.undo).toHaveLength(1);
+    const undone = await s.applyWhiteboardRecords(ROOM, {
+      documentId: BOARD,
+      restore: reply.undo,
+      origin: "synap-undo:u",
+    });
+    expect(undone).toMatchObject({ restored: ["shape:b"], left: [] });
+    expect(doc.getMap(MAP).toJSON()["shape:b"].x).toBe(1);
+    // Saved, not only live.
+    expect(storedRecords()["shape:b"].x).toBe(1);
+  });
+
+  // Reverting line: apply.ts, the `if (ops.own)` block that throws.
+  it("judged on the board as it is at the write: a piece kept since is not touched", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    // The door read it pending; the person keeps it before the write arrives.
+    const kept = { ...pendingShape("shape:b", 1), meta: { placedBy: AGENT } };
+    doc.getMap(MAP).set("shape:b", kept);
+    await expect(s.applyWhiteboardRecords(ROOM, own(70))).rejects.toMatchObject(
+      { reason: "not_own_pending", status: 409 }
+    );
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(kept);
+  });
+
+  // Reverting line: bridge `if (own === null)`.
+  it("the bridge takes own and restore, and refuses an own that names nobody", () => {
+    const read = (body: object) =>
+      parseYjsApplyRequest(ROOM, { documentId: BOARD, origin: "o", ...body });
+    expect(read(own(5))).toMatchObject({
+      ok: true,
+      request: { own: { by: AGENT, patch: [{ shapeId: "shape:b", x: 5 }] } },
+    });
+    for (const by of [undefined, { userId: "u" }])
+      expect(read({ own: { by, remove: ["shape:b"] } }).ok).toBe(false);
+    expect(
+      read({ restore: [{ id: "page:p", before: {}, after: null }] }).ok
+    ).toBe(false);
+  });
+});
+
 describe("the join race: a person opens the board while the door writes", () => {
   it("write first, join during it → the join loads the written file", async () => {
     const s = server();

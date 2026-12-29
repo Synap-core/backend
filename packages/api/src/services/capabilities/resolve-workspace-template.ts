@@ -138,6 +138,10 @@ export function toWorkspaceDefinitionInput(
       formerWorkspaceNames: (pkg as { formerWorkspaceNames?: unknown })
         .formerWorkspaceNames,
     } as Record<string, unknown>),
+    // What an overlay overrides on its base (`template-overrides.ts`): same reason.
+    ...({
+      overrides: (pkg as { overrides?: unknown }).overrides,
+    } as Record<string, unknown>),
     // The template's documents (`utils/template-documents.ts`): same reason,
     // read untyped until the installed templates package declares them.
     ...({

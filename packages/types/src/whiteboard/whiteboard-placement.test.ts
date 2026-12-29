@@ -323,9 +323,9 @@ describe("buildPlacementRecords", () => {
     });
     const [card] = built.records;
     expect(card.parentId).toBe("shape:frame");
-    // Page (1200 - 120, 700 - 80) minus the frame's page position.
-    expect(card.x).toBe(1080 - 1000);
-    expect(card.y).toBe(620 - 500);
+    // The card's corner, minus the frame's page position.
+    expect(card.x).toBe(1200 - 1000);
+    expect(card.y).toBe(700 - 500);
     expect(card.index).toBe("a4");
   });
 
@@ -670,7 +670,36 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       pending: true,
     });
     const card = anchored.records.find((r) => r.typeName === "shape")!;
-    expect([card.x, card.y]).toEqual([500 - 120, 300 - 80]);
+    // Its top-left corner, the point `update` moves and the board reads back.
+    expect([card.x, card.y]).toEqual([500, 300]);
+  });
+
+  it("a piece and a deck put at the same point share their corner", () => {
+    const at = (
+      resources: Parameters<typeof buildPlacementRecords>[0]["resources"]
+    ) => {
+      const built = buildPlacementRecords({
+        resources,
+        options: { x: 40, y: 60 },
+        placementKey: "corner",
+        context: ctxOf(board()),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      });
+      const first = built.records.find((r) => r.id === built.shapeIds[0])!;
+      return [first.x, first.y];
+    };
+    expect(at([entity("e-1")])).toEqual([40, 60]);
+    expect(
+      at([
+        {
+          kind: "artboard-deck-materialized",
+          preset: "linkedin-carousel",
+          slides: [{ cellInstanceId: "c-1" }],
+        },
+      ])
+    ).toEqual([40, 60]);
   });
 
   describe("into a section the board holds", () => {

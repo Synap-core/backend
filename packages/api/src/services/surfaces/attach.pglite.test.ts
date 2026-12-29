@@ -821,3 +821,51 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
     expect(h.permCalls).toHaveLength(0);
   });
 });
+
+// Founder, 29 Dec 2026: a Home may be a page (HTML) or a markdown document,
+// never another kind of document.
+describe("a space's Home through the attach door: only a page or a markdown document", () => {
+  const PDF = randomUUID();
+  const PAGE = randomUUID();
+  beforeAll(async () => {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+       values ($1,$2,$3,'Statement','pdf',1,1), ($4,$2,$3,'Money','html',1,1)`,
+      [PDF, ALICE, W, PAGE]
+    );
+  });
+
+  it("a PDF is refused in plain words, before the gate, and nothing is written", async () => {
+    const before = h.permCalls.length;
+    await expect(
+      caller(ALICE).attach({
+        anchor: { kind: "workspace", id: W },
+        surface: { type: "document", id: PDF },
+        slot: "detail",
+      })
+    ).rejects.toThrow(/Only an HTML page or a markdown document can be a Home/);
+    expect(h.permCalls).toHaveLength(before);
+    const home = await q(
+      `select to_id from links where from_type='workspace' and from_id=$1 and to_id=$2`,
+      [W, PDF]
+    );
+    expect(home.rows).toEqual([]);
+  });
+
+  it("control: an HTML page through the same door becomes the Home", async () => {
+    const res = await caller(ALICE).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "document", id: PAGE },
+      slot: "detail",
+    });
+    expect(res.status).toBe("attached");
+  });
+
+  it("a PDF attached WITHOUT a slot is no Home, and is not refused", async () => {
+    const res = await caller(ALICE).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "document", id: PDF },
+    });
+    expect(res.status).toBe("attached");
+  });
+});

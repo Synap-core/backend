@@ -876,6 +876,35 @@ export interface RoomPostRecord {
 		title: string;
 		url?: string;
 	};
+	/** An entity's profile slug (`"decision"`, `"task"`), so a surface can draw it as one. */
+	objectKind?: string;
+}
+/**
+ * A DECISION's card in the room, as data (founder, 28 Dec 2026: the room shows
+ * the whole decision and what the person decided). Server-owned, stamped by
+ * the room projector on the card of a slot that asks a decision entity
+ * (`slot.decisionId`), and rewritten once it is decided. The card's text says
+ * the same words, so an AI reading the room's text gets them too.
+ */
+export interface RoomPostDecision {
+	/** The `decision` entity. */
+	entityId: string;
+	title: string;
+	/** What the decision says beyond its title. */
+	summary?: string;
+	/** What the person chooses between, as the card offers it. */
+	options: Array<{
+		label: string;
+		recommended?: true;
+	}>;
+	/** Set once decided: the choice, in the card's words. */
+	chosen?: string;
+	decidedBy?: {
+		id: string;
+		name: string | null;
+	};
+	/** ISO. */
+	decidedAt?: string;
 }
 /**
  * How a slot's card was settled: the person answered it (typed, tapped,
@@ -887,6 +916,8 @@ export interface RoomPostMeta {
 	kind: RoomPostKind;
 	/** Server-owned, on the pod's own system line (`kind: "update"`). */
 	record?: RoomPostRecord;
+	/** Server-owned, on the card of a slot asking a decision (`RoomPostDecision`). */
+	decision?: RoomPostDecision;
 	/** The owed slot a `question` is about — its declared label. */
 	slotLabel?: string;
 	/**
@@ -4673,8 +4704,11 @@ export interface StatusOfStageEntered {
 	stageKey: string;
 	/** The stage left; `null` when the session stood on none. */
 	fromStage: string | null;
-	/** Which writer recorded it: the stage door, or a re-applied approval. */
-	via: "advance" | "approval";
+	/**
+	 * Which writer recorded it: the stage door, a re-applied approval, or the
+	 * person's hands-off window (0595).
+	 */
+	via: "advance" | "approval" | "hands_off_window";
 }
 /**
  * A stretch of time a thing, goal or session waited on one thing, read from
@@ -6398,6 +6432,11 @@ export interface TemplatePackEntry {
 	started?: true;
 	/** What its last apply could not add. Absent = nothing was refused. */
 	notAdded?: TemplatePackNotAdded;
+	/**
+	 * The keys it overrides on this space (`workspace.name`, `home`,
+	 * `profiles.<slug>.displayName`): the base's own updates leave them.
+	 */
+	overrides?: string[];
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -8068,6 +8107,13 @@ export interface UIPreferences {
 	 * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
 	 */
 	console?: ConsoleViewPreferences;
+	/**
+	 * The setup offers the person answered "Not now" to (founder, 29 Dec 2026,
+	 * decision 6fa8eb11): offer keys `kind:id` / `kind:slug`, newest last, at
+	 * most 500. Written by `connectors.declineSetupOffers`; `setupOffers` leaves
+	 * them out.
+	 */
+	declinedSetupOffers?: string[];
 }
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
 export interface ConsoleViewPreferences {
@@ -10671,8 +10717,12 @@ export interface SessionStageHistoryEntry {
 	actor: string;
 	/** The human the move is attributed to (the reviewer, on an approval). */
 	userId: string;
-	/** Which writer recorded it: the stage door, or a re-applied approval. */
-	via: "advance" | "approval";
+	/**
+	 * Which writer recorded it: the stage door, a re-applied approval, or a
+	 * deploy approval answered by the person's hands-off window (0595), which
+	 * nobody clicked.
+	 */
+	via: "advance" | "approval" | "hands_off_window";
 	/**
 	 * The step advanced by itself (W6), nobody moved it: `transitionId` is the
 	 * fact that did, null for a grade. Absent on every other move.
@@ -19578,8 +19628,9 @@ export interface TemplateNameChange {
 	 */
 	outcome: "offered" | "taken" | "yours";
 	/**
-	 * The template CREATED the row, nobody changed its name since and nobody
-	 * said no before: the page may offer it ticked. False when that cannot be
+	 * The template CREATED the row (or, as an overlay, overrides its name), nobody
+	 * changed its name since and nobody said no before: the page may offer it
+	 * ticked, and an overlay's first install gives it. False when that cannot be
 	 * told (a row older than the stamps, one the template only adopted), or when
 	 * other spaces use the kind, or the space has another of that name.
 	 */
@@ -27403,6 +27454,73 @@ declare const SOURCE_REMEDIES: readonly [
 	"our_bug"
 ];
 export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
+/** A tldraw record as stored: an object with at least an id. */
+export type BoardRecord = {
+	id: string;
+	typeName: string;
+} & Record<string, unknown>;
+declare const BOARD_LAYOUT_CODES: readonly [
+	"overlap",
+	"cut_by_section",
+	"bad_arrow",
+	"unreadable",
+	"no_sections",
+	"fake_title",
+	"too_small",
+	"list_as_cards",
+	"almost_aligned"
+];
+export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
+export interface BoardLayoutFault {
+	code: BoardLayoutCode;
+	/** The shapes concerned, the first {@link BOARD_LAYOUT_MAX_IDS}. */
+	shapes: string[];
+	/** How many shapes are concerned in all. */
+	count: number;
+	/** What is wrong, in one sentence. */
+	wrong: string;
+	/** How to fix it, in one sentence. */
+	fix: string;
+}
+/** What the check looked at. */
+export interface BoardLayoutCovers {
+	/** The whole board, one section, or what was just written and its neighbours. */
+	scope: "board" | "placed" | "section";
+	/** Pieces and arrows in that scope. */
+	pieces: number;
+	/** Those an agent placed: the only ones judged. */
+	judged: number;
+	/** Judged ones that could not be measured (turned, or with no stored size). */
+	notMeasured: number;
+}
+export type BoardLayoutReport = {
+	covers: BoardLayoutCovers;
+	/** Faults of the board outside the scope. */
+	elsewhere?: number;
+	faults?: BoardLayoutFault[];
+	/** Faults left out of `faults` by the cap. */
+	more?: number;
+	/** The answer in words. */
+	say: string;
+	status: "faults" | "nothing_to_check" | "ok";
+}
+/** The check did not run: never read it as "no fault". */
+ | {
+	reason: string;
+	status: "unavailable";
+};
+/** One record an own-pending change wrote: what it was, what it left. */
+export interface BoardUndoEntry {
+	id: string;
+	before: BoardRecord;
+	/** null: the change removed the record. */
+	after: BoardRecord | null;
+}
+/** `data.materialized.boardPieces` of a receipt. */
+export interface BoardPiecesRecord {
+	viewId: string;
+	pieces: BoardUndoEntry[];
+}
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -27448,6 +27566,11 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	 * back the same way (`undoDocumentEdit`). Present only when some.
 	 */
 	documentEdits?: DocumentEditRecord[];
+	/**
+	 * An agent's change to its own pending whiteboard pieces, before and after:
+	 * Undo puts each back only while the board still holds `after`.
+	 */
+	boardPieces?: BoardPiecesRecord;
 	/** ISO time the record was last stamped. */
 	stampedAt?: string;
 	/**
@@ -30733,6 +30856,12 @@ export interface PodConsentView {
 	decision: "consent" | "silent";
 	/** Why the person decides on the screen; null when it is silent. */
 	reason: PodConsentReason | null;
+	/**
+	 * When silent, why: `pod` = a pod admin approved the app for everyone;
+	 * `remembered` = this person already accepted it and signs in on a new
+	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
+	 */
+	source?: "pod" | "remembered";
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -31307,8 +31436,7 @@ export interface DocumentExportStatus {
 }
 declare const PAGE_TYPES: readonly [
 	"page",
-	"slides",
-	"pdf"
+	"slides"
 ];
 export type PageType = (typeof PAGE_TYPES)[number];
 declare const PAGE_TEMPLATES: {
@@ -31316,11 +31444,7 @@ declare const PAGE_TEMPLATES: {
 		"blank",
 		"report",
 		"update",
-		"onepager"
-	];
-	readonly pdf: readonly [
-		"blank",
-		"report",
+		"onepager",
 		"memo",
 		"brief"
 	];
@@ -31572,6 +31696,10 @@ export interface MadePage {
 	/** The caller's own: the page their next make of this type and template renews. */
 	mine: boolean;
 	public: "live" | "off" | "unknown";
+	/** Made while a PDF was a type: laid out for paper until it is updated. */
+	pdf: boolean;
+	/** When it last changed: what tells two of one template apart. */
+	changedAt: Date;
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
@@ -38237,6 +38365,9 @@ export type DeclaredHome = {
 } | {
 	cellKey: string;
 	kind: "cell";
+} | {
+	documentId: string;
+	kind: "document";
 } | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -38315,56 +38446,6 @@ export type PaginatedResponse<T> = {
 		offset: number;
 		total?: number;
 	};
-};
-declare const BOARD_LAYOUT_CODES: readonly [
-	"overlap",
-	"cut_by_section",
-	"bad_arrow",
-	"unreadable",
-	"no_sections",
-	"fake_title",
-	"too_small",
-	"list_as_cards",
-	"almost_aligned"
-];
-export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
-export interface BoardLayoutFault {
-	code: BoardLayoutCode;
-	/** The shapes concerned, the first {@link BOARD_LAYOUT_MAX_IDS}. */
-	shapes: string[];
-	/** How many shapes are concerned in all. */
-	count: number;
-	/** What is wrong, in one sentence. */
-	wrong: string;
-	/** How to fix it, in one sentence. */
-	fix: string;
-}
-/** What the check looked at. */
-export interface BoardLayoutCovers {
-	/** The whole board, one section, or what was just written and its neighbours. */
-	scope: "board" | "placed" | "section";
-	/** Pieces and arrows in that scope. */
-	pieces: number;
-	/** Those an agent placed: the only ones judged. */
-	judged: number;
-	/** Judged ones that could not be measured (turned, or with no stored size). */
-	notMeasured: number;
-}
-export type BoardLayoutReport = {
-	covers: BoardLayoutCovers;
-	/** Faults of the board outside the scope. */
-	elsewhere?: number;
-	faults?: BoardLayoutFault[];
-	/** Faults left out of `faults` by the cap. */
-	more?: number;
-	/** The answer in words. */
-	say: string;
-	status: "faults" | "nothing_to_check" | "ok";
-}
-/** The check did not run: never read it as "no fault". */
- | {
-	reason: string;
-	status: "unavailable";
 };
 export type ViewRow = typeof views.$inferSelect;
 export type ResolvedScopedSurface = {
@@ -56917,6 +56998,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unavailable: ("code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
 			};
 		}>;
+		declineSetupOffers: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offers: {
+					id?: string | undefined;
+					kind: "automation" | "package" | "playbook";
+					slug?: string | undefined;
+				}[];
+			};
+			meta: object;
+			output: {
+				declined: number;
+			};
+		}>;
 		diagnose: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -57976,6 +58070,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
+				paper?: Record<string, string> | undefined;
 			};
 			meta: object;
 			output: DocumentPdfExportAnswer;
@@ -58251,6 +58346,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				documentId: string;
 				lang?: "en" | "fr" | undefined;
+				pageId?: string | undefined;
 				replaceEdits?: boolean | undefined;
 				settings?: Record<string, string | boolean> | undefined;
 				template: string;
@@ -58267,15 +58363,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				changed?: undefined;
 				madeFrom: null;
+				mine?: undefined;
 				source?: undefined;
 			} | {
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
 					lang: "en" | "fr";
+					paper: Readonly<Record<string, string | boolean>> | null;
 					recipe: PageRecipe;
 					revision: number;
 				};
+				mine: boolean;
 				source: {
 					id: string;
 					revision: number;
@@ -61925,6 +62024,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				detail: "deploys";
 				sessionId: string;
 				status: "ok";
+				windowDeploys: PacketDeployApproval[];
 			} | {
 				detail: "deploys";
 				reason: string;
@@ -65683,6 +65783,150 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					version: number;
 					workspaceId: string | null;
 				};
+			};
+		}>;
+	}>>;
+	handsOffWindows: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		current: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
+			} | null;
+		}>;
+		end: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				ended: true;
+			};
+		}>;
+		extend: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expiresAt: string;
+				id: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
+			};
+		}>;
+		open: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				actions: ("deploy" | "merge" | "publish")[];
+				expiresAt: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				repos: string[];
+			};
+			meta: object;
+			output: {
+				actions: ("deploy" | "merge" | "publish")[];
+				endedAt: Date | null;
+				expiresAt: Date;
+				id: string;
+				openedAt: Date;
+				repos: string[];
+				userId: string;
 			};
 		}>;
 	}>>;
@@ -74527,6 +74771,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					console?: {
 						showOperations?: boolean | undefined;
 					} | undefined;
+					declinedSetupOffers?: string[] | undefined;
 					defaultView?: "grid" | "list" | "timeline" | undefined;
 					entityOpenMode?: "floating" | "modal" | "side" | undefined;
 					fontSize?: string | undefined;
@@ -74766,7 +75011,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "handsOffWindows.extend" | "handsOffWindows.open" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -77415,6 +77660,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		approveInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				comment?: string | undefined;
+				expectedRevision: number;
+				proposalId: string;
+			};
+			meta: object;
+			output: ProposalExecutorResult;
+		}>;
 		approveSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				comment?: string | undefined;
@@ -77655,6 +77909,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				createdBy: string | null;
 				data: unknown;
+				decidableHere?: true | undefined;
 				dedupHash: string | null;
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;
@@ -78178,6 +78433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reopened?: undefined;
 				reverted: {
 					automationIds?: string[];
+					boardPieces?: BoardPiecesRecord;
 					byItem?: Record<string, unknown>;
 					byOp?: Record<string, MaterializedOpRecord>;
 					cellIds?: string[];
@@ -85723,9 +85979,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					views?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoLayout?: Record<string, unknown>[] | undefined;
 					bentoViewBlocks?: Record<string, unknown>[] | undefined;
@@ -85996,9 +86254,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					bentoViewName?: string | undefined;
 					bentoLayout?: {
@@ -87320,9 +87580,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					capabilities?: Record<string, unknown>[] | undefined;
 					documents?: {
 						content: string;
+						reads?: CellBridgeDeclaredReads | undefined;
 						scope?: "pod" | "space" | undefined;
 						slug: string;
 						title: string;
+						type?: "html" | "markdown" | undefined;
 					}[] | undefined;
 					entityLinks?: {
 						label?: string | undefined;
