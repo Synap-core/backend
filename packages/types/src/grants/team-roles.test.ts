@@ -13,6 +13,7 @@ import {
   roleAnswer,
   seatRoleOfBase,
   stricterAnswer,
+  VIEWER_NEVER_ACTS,
   systemKeyOfSeatRole,
   systemRoleActs,
   systemRolePermissions,
@@ -81,7 +82,9 @@ describe("what a role answers", () => {
     for (const act of ROLE_ACTS)
       expect(table.viewer![act]).toBe(
         (INTERACTION_ROLE_ACTS as readonly string[]).includes(act) ||
-          act === "proposal.approve"
+          act === "proposal.approve" ||
+          act === "record.change" ||
+          act === "record.delete"
           ? "never"
           : "asks_first"
       );
@@ -131,13 +134,13 @@ describe("what a role answers", () => {
     expect(systemRoleActs("editor")).toEqual({ "record.delete": "asks_first" });
     for (const key of ["owner", "admin", "viewer"] as const)
       expect(systemRoleActs(key)).toEqual({});
-    // Member changes no record: its base still asks first for those.
+    // Member changes no record: its base never does.
     expect(
       roleAnswer(
         { base: "viewer", acts: systemRoleActs("member") },
         "record.delete"
       )
-    ).toBe("asks_first");
+    ).toBe("never");
   });
 
   it("a role's own answer wins over its base's; an act it does not name takes the base's", () => {
@@ -165,14 +168,20 @@ describe("what a role answers", () => {
     ).toBe("goes_ahead");
   });
 
-  it("a role on Viewer never goes ahead, whatever is stored; it may still be stricter", () => {
+  it("a role on Viewer never changes or deletes a record, whatever is stored", () => {
     const viewer = (said: "never" | "asks_first" | "goes_ahead") => ({
       base: "viewer" as const,
       acts: { "record.change": said },
     });
-    expect(roleAnswer(viewer("goes_ahead"), "record.change")).toBe(
-      "asks_first"
-    );
+    expect(roleAnswer(viewer("goes_ahead"), "record.change")).toBe("never");
+    expect(roleAnswer(viewer("asks_first"), "record.change")).toBe("never");
+    expect(VIEWER_NEVER_ACTS).toEqual([
+      "record.change",
+      "record.delete",
+      "proposal.approve",
+    ]);
+    // CONTROL: a viewer base still asks first for what it is not barred from.
+    expect(roleAnswer(viewer("goes_ahead"), "space.manage")).toBe("asks_first");
     expect(roleAnswer(viewer("never"), "record.change")).toBe("never");
     // An Admin told to go ahead does.
     expect(

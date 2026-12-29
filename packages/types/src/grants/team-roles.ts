@@ -229,10 +229,11 @@ export function teamRoleBase(
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
  * switch), and an editor asks first to manage the space (`space.manage`). A
- * viewer asks first for everything, except that it never interacts (an
- * interaction act: posting, commenting, starting a session, answering):
- * "viewer can only view" (founder, 29 Dec 2026). Admin and editor go ahead
- * for interaction acts.
+ * viewer never changes or deletes a record (`VIEWER_NEVER_ACTS`), never
+ * interacts (an interaction act: posting, commenting, starting a session,
+ * answering) and never approves: "viewer can only view, member can interact"
+ * (founder, 29 Dec 2026). It asks first for the rest. Admin and editor go
+ * ahead for interaction acts.
  *
  * THE one table of what a member role may do: every role check reads it,
  * through the role a person holds (`teamRoleAllows`, `@synap/database`).
@@ -251,10 +252,26 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
         ? "asks_first"
         : "goes_ahead";
     case "viewer":
-      return isInteractionRoleAct(act) || act === APPROVE_ACT
+      return isInteractionRoleAct(act) || isViewerNeverAct(act)
         ? "never"
         : "asks_first";
   }
+}
+
+/**
+ * The acts a role on Viewer never does, by default and whatever is stored on
+ * it ("viewer can only view", founder, 29 Dec 2026): changing or deleting a
+ * record, and approving. Its write is refused in words, never filed as a
+ * request.
+ */
+export const VIEWER_NEVER_ACTS = [
+  "record.change",
+  "record.delete",
+  APPROVE_ACT,
+] as const satisfies readonly RoleAct[];
+
+function isViewerNeverAct(act: RoleAct): boolean {
+  return (VIEWER_NEVER_ACTS as readonly string[]).includes(act);
 }
 
 /**
@@ -263,10 +280,11 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
  * and editor base carry anything (the owner may let such a role delete without
  * asking). A viewer base carries at most "asks_first" for a record act, but may
  * go ahead for an interaction act: the Member row sits on Viewer and interacts.
- * A viewer base never approves (`proposal.approve`: at most "never").
+ * A viewer base never changes or deletes a record, nor approves
+ * (`VIEWER_NEVER_ACTS`: at most "never").
  */
 export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
-  if (base === "viewer" && act === APPROVE_ACT) return "never";
+  if (base === "viewer" && isViewerNeverAct(act)) return "never";
   if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
   return "goes_ahead";
 }

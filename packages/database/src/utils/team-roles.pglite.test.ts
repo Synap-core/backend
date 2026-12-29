@@ -176,9 +176,15 @@ describe("a role never answers looser than its base can carry", () => {
     );
     // Nothing was stored.
     expect((await rowOf("viewer")).acts).toEqual({});
-    await expect(
+    // A viewer never deletes: even asking first is past its base.
+    await refused(
       repo.setActs((await rowOf("viewer")).id, {
         "record.delete": "asks_first",
+      })
+    );
+    await expect(
+      repo.setActs((await rowOf("viewer")).id, {
+        "record.delete": "never",
         "comment.create": "goes_ahead",
       })
     ).resolves.toMatchObject({ acts: { "comment.create": "goes_ahead" } });

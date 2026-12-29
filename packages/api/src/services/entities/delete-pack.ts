@@ -161,9 +161,9 @@ interface RecordRow {
  *
  * `filing`: the request is being filed, and filing is asking. So a role that
  * ASKS FIRST may put the record in the request (an owner or a role told to go
- * ahead decides it), as it may ask for a single deletion. Two stay at going
- * ahead: an AI's request (it asks only for what its person may do alone) and
- * a role on Viewer (it never asks to delete).
+ * ahead decides it), as it may ask for a single deletion. An AI's request
+ * stays at going ahead: an agent never exceeds its person's no-ask answers. A
+ * role on Viewer never deletes (`VIEWER_NEVER_ACTS`), so it never asks to.
  */
 function removalRule(
   userId: string,
@@ -181,12 +181,7 @@ function removalRule(
         act: "record.delete",
       });
       if (held.allowed) return true;
-      return (
-        !!filing &&
-        !filing.byAgent &&
-        held.answer === "asks_first" &&
-        held.role !== "viewer"
-      );
+      return !!filing && !filing.byAgent && held.answer === "asks_first";
     }
     try {
       await mayDecideOnRecord(row, userId, "record.delete");

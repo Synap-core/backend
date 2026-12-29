@@ -38,9 +38,10 @@
  *  - an editor writes by default, and an Editor row that never changes
  *    refuses them in words: rules out "the gate keeps a table of its own
  *    beside the row";
- *  - a viewer asks first, and still asks when the Viewer row says go ahead
- *    (CONTROL: the same answer on the Editor row lets an editor through):
- *    rules out "an edited row makes a viewer a writer";
+ *  - a viewer's write is refused in words and nothing is filed ("viewer can
+ *    only view"), also when the Viewer row says go ahead (CONTROL: the same
+ *    answer on the Editor row lets an editor through): rules out "a viewer's
+ *    write is filed as a request" and "an edited row makes a viewer a writer";
  *  - an AI acting for an editor whose row never changes is refused, and
  *    without that answer it is not (CONTROL): rules out "an AI is judged on
  *    the editor table, not its person's role".
@@ -297,15 +298,16 @@ describe("deleting a record asks the person's team role", () => {
     });
   });
 
-  it("an answer for the Editor row does not reach a viewer", async () => {
+  it("an answer for the Editor row does not reach a viewer, who never deletes", async () => {
     await rowSays("editor", "goes_ahead");
-    expect(await deleteAs(VIEWER)).toMatchObject({
-      granted: false,
-      proposalId: expect.any(String),
+    expect(await deleteAs(VIEWER)).toEqual({
+      denied: true,
+      reason: ROLE_NEVER_DELETES,
     });
+    expect(await filed()).toBe(0);
   });
 
-  it("a viewer is never let delete, whatever the Viewer row stores: refused to store, and read as asking first", async () => {
+  it("a viewer is never let delete, whatever the Viewer row stores: refused to store, and read as never", async () => {
     const viewerRow = (
       await q<{ id: string }>(
         `select id from grant_roles where system_key = 'viewer'`
@@ -319,11 +321,11 @@ describe("deleting a record asks the person's team role", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     // Stored by hand (an older release, a raw write), it still lets nobody delete.
     await rowSays("viewer", "goes_ahead");
-    expect(await deleteAs(VIEWER)).toMatchObject({
-      granted: false,
-      proposalId: expect.any(String),
+    expect(await deleteAs(VIEWER)).toEqual({
+      denied: true,
+      reason: ROLE_NEVER_DELETES,
     });
-    expect(await deleteAs(VIEWER)).not.toEqual({ granted: true });
+    expect(await filed()).toBe(0);
   });
 
   it("an AI acting for an editor gets no more than the editor", async () => {
@@ -477,16 +479,18 @@ describe("writing asks the person's team role, the one table", () => {
     expect(await filed()).toBe(0);
   });
 
-  it("a viewer still cannot write, even when the Viewer row says go ahead", async () => {
-    expect(await createAs(VIEWER)).toMatchObject({
-      granted: false,
-      proposalId: expect.any(String),
+  it("a viewer's write is refused in words, never filed, even when the Viewer row says go ahead", async () => {
+    // "Viewer can only view": the default Viewer row never changes things.
+    expect(await createAs(VIEWER)).toEqual({
+      denied: true,
+      reason: ROLE_NEVER_DOES,
     });
     await rowSaysFor("viewer", "record.change", "goes_ahead");
-    expect(await createAs(VIEWER)).toMatchObject({
-      granted: false,
-      proposalId: expect.any(String),
+    expect(await createAs(VIEWER)).toEqual({
+      denied: true,
+      reason: ROLE_NEVER_DOES,
     });
+    expect(await filed()).toBe(0);
     // CONTROL: the same answer is honoured on a row above Viewer.
     await rowSaysFor("editor", "record.change", "goes_ahead");
     expect(await createAs(EDITOR_TWO)).toEqual({ granted: true });
