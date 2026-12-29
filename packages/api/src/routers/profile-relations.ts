@@ -15,8 +15,12 @@ import {
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { readRelationReactions } from "@synap-core/types/relations";
 import { auditLog } from "../utils/audit-log.js";
-import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
+import {
+  assertProfileSchemaWrite,
+  assertRelationReactionsWrite,
+} from "../utils/profile-schema-write-access.js";
 import { linkProfileRelation } from "../services/profiles/link-profile-relation.js";
 
 const logger = createLogger({ module: "profile-relations-router" });
@@ -106,6 +110,38 @@ export const profileRelationsRouter = router({
       });
 
       const profileRelRepo = new ProfileRelationRepository(db);
+      // A roll-up the link declares moves records of its PARENT kind: taking
+      // it away with the link is a change to that kind's rules, so it asks
+      // what declaring it asks (`assertRelationReactionsWrite`).
+      const existing = (
+        await profileRelRepo.getByProfile(sourceProfile.id)
+      ).find(
+        (r) =>
+          r.sourceProfileId === input.sourceProfileId &&
+          r.targetProfileId === input.targetProfileId &&
+          r.relationDefId === input.relationDefId
+      );
+      const declared = readRelationReactions(existing?.metadata).declarations;
+      if (declared.length > 0) {
+        const targetProfile = await resolutionService.resolveProfile(
+          input.targetProfileId,
+          ctx.userId,
+          ctx.workspaceId
+        );
+        if (!targetProfile) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: `Target profile not found: ${input.targetProfileId}`,
+          });
+        }
+        await assertRelationReactionsWrite(
+          db,
+          ctx.userId,
+          { source: sourceProfile, target: targetProfile },
+          declared,
+          ctx.workspaceId
+        );
+      }
       await profileRelRepo.unlink(
         input.sourceProfileId,
         input.targetProfileId,

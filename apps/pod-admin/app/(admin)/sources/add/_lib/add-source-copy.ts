@@ -178,6 +178,20 @@ export const en = {
   "success.accountFailed": "The account’s name couldn’t be read.",
   "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
   "success.key.saved": "{name}’s key is saved",
+  "success.key.checking": "Checking the key…",
+  "success.key.connected": "{name} is connected",
+  "success.key.notConnected": "{name} isn’t connected",
+  "success.key.failed.refused": "{name} refused this key ({status}).",
+  "success.key.failed.rejected": "{name} didn’t accept the check ({status}).",
+  "success.key.failed.serviceError":
+    "{name} had a problem answering ({status}). The key may be fine: check again in a moment.",
+  "success.key.failed.unreachable":
+    "{name} couldn’t be reached. Check again in a moment.",
+  "success.key.failed.timeout":
+    "{name} didn’t answer in time. Check again in a moment.",
+  "success.key.tryAnother": "Try another key",
+  "success.key.checkAgain": "Check again",
+  "success.key.unchecked": "The key couldn’t be checked.",
   "success.githubFailed": "Its repositories couldn’t be read.",
   "success.github.repos.one": "1 repository",
   "success.github.repos.many": "{n} repositories",
@@ -426,6 +440,21 @@ export const fr: Catalog<typeof en> = {
   "success.key.nothingToWait":
     "Rien à attendre : il répond quand on le sollicite.",
   "success.key.saved": "La clé de {name} est enregistrée",
+  "success.key.checking": "Vérification de la clé…",
+  "success.key.connected": "{name} est connecté",
+  "success.key.notConnected": "{name} n’est pas connecté",
+  "success.key.failed.refused": "{name} a refusé cette clé ({status}).",
+  "success.key.failed.rejected":
+    "{name} n’a pas accepté la vérification ({status}).",
+  "success.key.failed.serviceError":
+    "{name} a eu un problème pour répondre ({status}). La clé est peut-être bonne : vérifiez à nouveau dans un instant.",
+  "success.key.failed.unreachable":
+    "{name} n’a pas pu être joint. Vérifiez à nouveau dans un instant.",
+  "success.key.failed.timeout":
+    "{name} n’a pas répondu à temps. Vérifiez à nouveau dans un instant.",
+  "success.key.tryAnother": "Essayer une autre clé",
+  "success.key.checkAgain": "Vérifier à nouveau",
+  "success.key.unchecked": "La clé n’a pas pu être vérifiée.",
   "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
   "success.github.repos.one": "1 dépôt",
   "success.github.repos.many": "{n} dépôts",

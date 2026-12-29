@@ -43,6 +43,7 @@ import {
   and,
   eq,
   inArray,
+  isNull,
   drizzleSql,
 } from "@synap/database";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
@@ -901,7 +902,9 @@ async function resolveTitles(
             mimeType: documents.mimeType,
           })
           .from(documents)
-          .where(inArray(documents.id, documentIds))
+          .where(
+            and(inArray(documents.id, documentIds), isNull(documents.deletedAt))
+          )
       : Promise.resolve([]),
     viewIds.length
       ? database

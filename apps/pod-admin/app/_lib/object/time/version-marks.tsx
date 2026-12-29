@@ -12,6 +12,7 @@
 import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import {
+  ArrowRight,
   Flag,
   History,
   RotateCw,
@@ -97,6 +98,17 @@ export function DraftGlyph({
       className={`${dotClass("h-4 w-4", current)} border-foreground/30 text-foreground/65`}
     >
       <Icon aria-hidden className="h-2.5 w-2.5" />
+    </span>
+  );
+}
+
+/** A newer release exists than the version read: a ring pointing on to it. */
+export function NewerGlyph() {
+  return (
+    <span
+      className={`${dotClass("h-4 w-4", false)} border-primary/60 text-primary`}
+    >
+      <ArrowRight aria-hidden className="h-2.5 w-2.5" />
     </span>
   );
 }

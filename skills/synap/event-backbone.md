@@ -15,6 +15,8 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 
 - Every write owes its fact in the SAME transaction (`oweEvent` writes an `event_outbox` row). The write and its fact commit together, or neither does.
 - `dispatchOwed` delivers it exactly once: it claims the row, appends the one log row, fans out to the reactors. The database announces the owed row at commit (NOTIFY), so delivery is pushed, not waited for. The sweeper re-delivers what a crash lost; it is the net, never the primary path.
+- **The fact says where it happened and who did it**: its space, its session, its acting agent. A fact owed without its space reads as one that belongs to no space, and starts no space's own automation.
+- **One change, one log row.** A repository's own row (its echo) takes the owed fact's id, and delivery adopts it. Never log a second row beside it.
 - A job's arrival is pushed too: a worker wakes when a job is inserted. A slow idle poll is only the floor.
 - **Do NOT** write and emit as two steps, call a "log it after" helper, or poll to see whether something changed. Use the door; the fact follows. Need a new fact type? It must be in the fact catalog first (`load_skill` `event-catalog`).
 
@@ -37,6 +39,8 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - `fyi` and `done` are delivered and never wake anyone.
 - Caps: 3 waking posts per session pair per 10 minutes; 8 wakes per conversation (a chain of `cause` back to its root); 10 fresh wake-worthy posts (no `cause`) per pair per hour. Past a cap the note is posted and nobody is woken, so do not retry.
 - A message is the note, never the state. Blocking is an edge, done is the close.
+
+**A fact that belongs to no space** (a synced email, a decision saved without a space) starts only the automations of its own person that cover all spaces. The run then reads only what that person may read outside a space, and saves records only to the space chosen in the automation (`system/synap/automations`, "Which space"). Inbound messages, role attaches, pod-wide subjects and observations (`dev.*`, `ci.*`) still reach every space of the person.
 
 ### 4. Reading the log
 

@@ -10,6 +10,7 @@
  *   POST   /capabilities/:capabilityId/credentials        (write)
  *   PATCH  /capabilities/:capabilityId/credentials/:id     (write)
  *   DELETE /capabilities/:capabilityId/credentials/:id     (write)
+ *   POST   /capabilities/:capabilityId/credentials/:id/check (read)
  */
 
 import { z } from "zod";
@@ -20,6 +21,7 @@ import {
   removeCredential,
   updateCredential,
 } from "../../../services/capabilities/capability-connections.js";
+import { checkCredentialKey } from "../../../services/capabilities/credential-key-check.js";
 
 import {
   checkPermissionOrPropose,
@@ -70,6 +72,24 @@ const KeyUseSchema = z.object({
 });
 
 const AddedCredentialSchema = CredentialSchema.extend({ keyUse: KeyUseSchema });
+
+const KeyCheckResponseSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("none") }),
+  z.object({ status: z.literal("ok") }),
+  z.object({
+    status: z.literal("failed"),
+    code: z.enum([
+      "refused",
+      "rejected",
+      "service_error",
+      "unreachable",
+      "timeout",
+      "not_runnable",
+    ]),
+    httpStatus: z.number().int().nullable(),
+    reason: z.string(),
+  }),
+]);
 
 const ListCredentialsResponseSchema = z.object({
   credentials: z.array(CredentialSchema),
@@ -170,6 +190,66 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       const status = statusForError(msg);
       if (status === 500)
         logger.error({ err, capabilityId }, "credentials list failed");
+      return c.json({ error: msg }, status);
+    }
+  });
+
+  // ── POST /capabilities/:capabilityId/credentials/:id/check ──────────────────
+  registerOpenApi(app, {
+    method: "post",
+    path: "/capabilities/{capabilityId}/credentials/{id}/check",
+    tags: ["Capabilities"],
+    summary: "Test a capability credential",
+    description:
+      "Runs the capability's declared key check (`metadata.keyCheck`: one of " +
+      "its own declarative reads, no parameters) with THIS credential, and " +
+      "answers `ok`, `failed` (with a code and a short reason) or `none` when " +
+      "the capability declares no check. A read: nothing is written or " +
+      "proposed; the key and the service's answer are never returned. " +
+      "Requires hub-protocol.read.",
+    request: {
+      params: z.object({
+        capabilityId: z.string().uuid(),
+        id: z.string().uuid(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "The check's outcome",
+        schema: KeyCheckResponseSchema,
+      },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  app.post("/capabilities/:capabilityId/credentials/:id/check", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.read required" },
+        403
+      );
+    }
+    const capabilityId = requireUuidParam(c, "capabilityId");
+    if (capabilityId instanceof Response) return capabilityId;
+    const id = requireUuidParam(c, "id");
+    if (id instanceof Response) return id;
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const outcome = await checkCredentialKey({
+        capabilityId,
+        credentialId: id,
+        actorUserId: acting.userId,
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+      });
+      return c.json(outcome, 200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      const status = statusForError(msg);
+      if (status === 500)
+        logger.error({ err, capabilityId }, "credential check failed");
       return c.json({ error: msg }, status);
     }
   });

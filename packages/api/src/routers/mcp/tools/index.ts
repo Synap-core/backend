@@ -233,6 +233,14 @@ const FROM_ANSWER_INPUT = z
     "Decision: their answer (message id, else their words). One tap confirms."
   );
 
+/** The doors that make a document as part of something else (`document-siblings/`). */
+const WHY_NEW_INPUT = z
+  .string()
+  .optional()
+  .describe(
+    "Only after a refusal naming a document: why this is ANOTHER one, not its new version."
+  );
+
 const LONG_FORM_BODY_RULE =
   "A long-form body (600+ characters, or 2+ headings, a code fence, 3+ list items or 4+ paragraphs)";
 
@@ -1795,6 +1803,7 @@ export function toolDefinitions() {
           .describe(
             "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
           ),
+        whyNew: WHY_NEW_INPUT,
         fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
@@ -4800,6 +4809,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("Optional name shown in the object's Surfaces list."),
+        whyNew: WHY_NEW_INPUT,
         reasoning: z
           .string()
           .optional()
@@ -5776,6 +5786,7 @@ export function toolDefinitions() {
           .describe(
             "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
           ),
+        whyNew: WHY_NEW_INPUT,
         fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),

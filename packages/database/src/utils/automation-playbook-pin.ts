@@ -26,14 +26,13 @@
  * playbook, or to two that rank the same, proposes.
  */
 import { and, eq, gt, lte, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   automations,
   playbooks,
   playbookVersions,
-  users,
   type Playbook,
 } from "../schema/index.js";
+import { ownedByPersonSql } from "./owner-person.js";
 import { usableInSpaceWhere } from "./usable-in-space.js";
 
 /** Any drizzle handle (db / tx), with its relational `query`. */
@@ -164,10 +163,6 @@ const pinOf = (p: Playbook): PlaybookPin => ({
   workspaceId: p.workspaceId,
 });
 
-/** Written by `ownerId` or an agent working for them: SQL over `column`. */
-const byOwner = (column: AnyPgColumn, ownerId: string) =>
-  sql`(${column} = ${ownerId} or ${column} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${ownerId}))`;
-
 /**
  * Pin the playbooks `refs` name (for a flow: {@link playbookRefsStartedBy}),
  * read in the automation's space, at their current version and space: the
@@ -193,11 +188,19 @@ export async function pinAutomationPlaybooks(
   await writePins(database, automationId, pins);
 }
 
+/** The playbook a pin check stands behind: the run starts exactly this. */
+export interface HeldPlaybook {
+  playbookId: string;
+  version: number;
+}
+
 /**
  * Does the owner still stand behind the playbook this automation starts?
- * True: start it on its own (the pin is written or moved up as a side
- * effect). False: lapse to a proposal, also when the node names no playbook
- * that resolves to exactly one.
+ * Held: start THIS playbook at THIS version on its own (the pin is written or
+ * moved up as a side effect); the run starts it as kept at that version, so
+ * an edit landing after the check never runs as the owner unseen. Null:
+ * lapse to a proposal, also when the node names no playbook that resolves to
+ * exactly one.
  */
 export async function playbookPinHolds(
   database: Database,
@@ -207,17 +210,18 @@ export async function playbookPinHolds(
     /** The space the run starts it in: the automation's. */
     workspaceId: string | null;
   }
-): Promise<boolean> {
+): Promise<HeldPlaybook | null> {
   const [automation] = await database
     .select({ metadata: automations.metadata })
     .from(automations)
     .where(eq(automations.id, input.automationId))
     .limit(1);
-  if (!automation) return false;
+  if (!automation) return null;
   const { playbook, ambiguous } = await findStartedPlaybook(database, input);
-  if (!playbook || ambiguous) return false;
+  if (!playbook || ambiguous) return null;
   const playbookId = playbook.id;
   const current = pinOf(playbook);
+  const held: HeldPlaybook = { playbookId, version: current.version };
   const pin = readPlaybookPins(automation.metadata)[playbookId];
   if (!pin) {
     // Never pinned: it runs on its own only when its latest version is the
@@ -229,21 +233,21 @@ export async function playbookPinHolds(
         and(
           eq(playbookVersions.playbookId, playbookId),
           eq(playbookVersions.version, current.version),
-          byOwner(playbookVersions.createdBy, input.ownerId)
+          ownedByPersonSql(playbookVersions.createdBy, input.ownerId)
         )
       )) as Array<{ owners: number }>;
-    if (!latest || latest.owners !== 1) return false;
+    if (!latest || latest.owners !== 1) return null;
     await writePins(database, input.automationId, { [playbookId]: current });
-    return true;
+    return held;
   }
-  if (pin.workspaceId !== current.workspaceId) return false;
-  if (pin.version === current.version) return true;
-  if (current.version < pin.version) return false;
+  if (pin.workspaceId !== current.workspaceId) return null;
+  if (pin.version === current.version) return held;
+  if (current.version < pin.version) return null;
   // Every version since the pin is the owner's own (or their agent's).
   const [kept] = (await database
     .select({
       all: sql<number>`count(*)::int`,
-      owners: sql<number>`count(*) filter (where ${byOwner(playbookVersions.createdBy, input.ownerId)})::int`,
+      owners: sql<number>`count(*) filter (where ${ownedByPersonSql(playbookVersions.createdBy, input.ownerId)})::int`,
     })
     .from(playbookVersions)
     .where(
@@ -254,9 +258,9 @@ export async function playbookPinHolds(
       )
     )) as Array<{ all: number; owners: number }>;
   const since = current.version - pin.version;
-  if (!kept || kept.all !== since || kept.owners !== since) return false;
+  if (!kept || kept.all !== since || kept.owners !== since) return null;
   await writePins(database, input.automationId, { [playbookId]: current });
-  return true;
+  return held;
 }
 
 /**
@@ -275,7 +279,7 @@ export async function followOwnersPlaybookMove(
     .where(
       and(
         sql`${automations.metadata}->${PLAYBOOK_PINS_KEY} ? ${playbookId}`,
-        byOwner(automations.createdBy, ownerUserId)
+        ownedByPersonSql(automations.createdBy, ownerUserId)
       )
     )) as Array<{ id: string; metadata: unknown }>;
   const [current] = (await database
