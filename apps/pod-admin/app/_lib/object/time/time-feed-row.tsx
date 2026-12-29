@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * One row of a document's feed, made for a narrow panel: an icon, one line
- * of what happened, then who and when. Its doors (the request, the session,
+ * What one row of a document's feed says, made for a narrow panel: one line
+ * of what happened, then who and when. The rail and its mark are the shared
+ * `Item`'s (`time-panel-view.tsx`). Its doors (the request, the session,
  * the agent) fold into one "..." menu; Undo stays in sight.
  *
  * A waiting change is decided on its request page, with the ONE decision bar
@@ -18,15 +19,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import {
-  ArrowUpRight,
-  Check,
-  MessageSquare,
-  MoreHorizontal,
-  Undo2,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, MoreHorizontal } from "lucide-react";
 import { activityActorName } from "@synap-core/types/activity";
 import type { TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "../../../../lib/format";
@@ -38,7 +31,7 @@ import { decidedText } from "../history/history-line";
 import type { HistoryAct } from "../history/history-line-model";
 import type { en } from "./copy";
 import type { TimeRow } from "./time-panel-model";
-import { ACTOR_ICON, actorName } from "./version-marks";
+import { actorName } from "./version-marks";
 
 type T = TFunction<typeof en>;
 
@@ -53,30 +46,22 @@ export function TimeFeedRow({ row, t }: { row: TimeRow; t: T }) {
   }
 }
 
-/** The row's shape: icon, what happened, who and when, its actions. */
+/** The row's shape: what happened, who and when, its actions. */
 function Row({
   kind,
-  icon,
   who,
   at,
   actions,
   children,
 }: {
   kind: TimeRow["kind"];
-  icon: ReactNode;
   who: string;
   at: string;
   actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <li data-time-row={kind} className="flex items-start gap-2 py-1.5">
-      <span
-        aria-hidden
-        className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center text-foreground/60"
-      >
-        {icon}
-      </span>
+    <div data-time-row={kind} className="flex items-start gap-2">
       <div className="min-w-0 flex-1">
         {children}
         <p className="flex min-w-0 gap-1 type-meta text-foreground/65">
@@ -90,29 +75,12 @@ function Row({
       {actions && (
         <div className="flex shrink-0 items-center gap-1">{actions}</div>
       )}
-    </li>
+    </div>
   );
-}
-
-/** How it ended, else who did it. */
-function actIcon(act: HistoryAct): LucideIcon {
-  switch (act.decision?.kind) {
-    case "approved":
-      return Check;
-    case "rejected":
-    case "failed":
-    case "stopped":
-      return X;
-    case "reverted":
-      return Undo2;
-    default:
-      return ACTOR_ICON[act.actor.kind === "agent" ? "agent" : "person"];
-  }
 }
 
 function ActRow({ act, t }: { act: HistoryAct; t: T }) {
   const history = useT(HISTORY_LINE_CATALOGS);
-  const Icon = actIcon(act);
   const said = history("act.line", { verb: act.verb, object: act.object });
   const line =
     act.count > 1 ? history("act.repeat", { line: said, n: act.count }) : said;
@@ -138,7 +106,6 @@ function ActRow({ act, t }: { act: HistoryAct; t: T }) {
   return (
     <Row
       kind="act"
-      icon={<Icon className="h-3.5 w-3.5" />}
       who={how ? `${name} · ${how}` : name}
       at={act.at}
       actions={
@@ -199,7 +166,6 @@ function WaitingRow({
   return (
     <Row
       kind="waiting"
-      icon={<span className="rq-mark rq-mark-now" />}
       who={t("waiting.line", { who: actorName(row.actor, t) })}
       at={row.at}
       actions={
@@ -242,7 +208,6 @@ function CommentRow({
   return (
     <Row
       kind="comment"
-      icon={<MessageSquare className="h-3.5 w-3.5" />}
       who={
         row.replies > 0
           ? `${who} · ${t("comment.replies", { n: row.replies })}`

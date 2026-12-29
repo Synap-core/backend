@@ -6,8 +6,9 @@
  * source failed, offline). It lives in the beside panel's body: the panel's
  * own head (History, Widen, Open as a page, Close) is the host's.
  *
- * The versions lead, one line (`version-circles.tsx`); then the feed, one
- * short row per act (`time-feed-row.tsx`), a waiting change on top. What has
+ * The versions lead, one line (`version-circles.tsx`); then the feed on the
+ * request story's rail (`Item`, the one grammar history rows draw), one short
+ * row per act (`time-feed-row.tsx`), a waiting change on top. What has
  * nothing to say is not drawn: no "nothing waits" line, no filter that would
  * narrow nothing. A failed source is said per source with Try again, beside
  * the rows that did answer (ui-composition §2).
@@ -21,6 +22,7 @@ import type { TFunction } from "@synap-core/types/i18n";
 import { formatDate } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { FilterChip } from "../../../(admin)/components/filter-chip";
+import { Item, type Mark } from "../../request/request-story-view";
 import { TIME_CATALOGS, type en } from "./copy";
 import { TimeFeedRow } from "./time-feed-row";
 import {
@@ -33,6 +35,7 @@ import {
   type SourceKey,
   type TimeFilter,
   type TimeModel,
+  type TimeRow,
 } from "./time-panel-model";
 
 type T = TFunction<typeof en>;
@@ -175,12 +178,22 @@ export function TimePanelView({
               data-time-day={day.key}
               aria-label={dayLabel(day.day, t)}
             >
-              <h3 className="type-meta text-foreground/60">
+              <h3 className="pb-1 type-meta text-foreground/60">
                 {dayLabel(day.day, t)}
               </h3>
               <ol className="flex flex-col">
-                {day.rows.map((row) => (
-                  <TimeFeedRow key={row.key} row={row} t={t} />
+                {day.rows.map((row, i) => (
+                  <Item
+                    key={row.key}
+                    dense
+                    // The row says when itself, beside who.
+                    when=""
+                    mark={markOf(row)}
+                    rail={i < day.rows.length - 1 ? "done" : null}
+                    node={row.kind === "waiting" ? "now" : "past"}
+                  >
+                    <TimeFeedRow row={row} t={t} />
+                  </Item>
                 ))}
               </ol>
             </section>
@@ -211,6 +224,18 @@ function dayLabel(
   if (day.kind === "today") return t("day.today");
   if (day.kind === "yesterday") return t("day.yesterday");
   return formatDate(day.at);
+}
+
+/** The rail's mark: a waiting change is "now", a refused act is muted. */
+function markOf(row: TimeRow): Mark {
+  switch (row.kind) {
+    case "waiting":
+      return "now";
+    case "act":
+      return row.act.off ? "wait" : "done";
+    case "comment":
+      return "unread";
+  }
 }
 
 function SourceFailed({
