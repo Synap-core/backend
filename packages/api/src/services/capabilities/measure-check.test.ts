@@ -177,7 +177,7 @@ describe("measure.check — filters narrow what is counted", () => {
 
   it("refuses a misspelled operator, a board's status filter, and more than 10", () => {
     expect(
-      paths({ ...board, filters: [{ ...run, operator: "is" }] })
+      paths({ ...board, filters: [{ ...run, operator: "bogus" }] })
     ).toContain("filters.0.operator");
     expect(
       paths({
