@@ -277,9 +277,7 @@ describe("/review?decisions=: the press asks, explains and receipts", () => {
     const all = Array.from({ length: 28 }, (_, i) => i + 1);
     open(Object.fromEntries(all.map((n) => [id(n), entity(n)])));
     await press("Accept all 28");
-    expect(host.textContent).toContain(
-      "28 decisions will be marked accepted."
-    );
+    expect(host.textContent).toContain("28 decisions will be marked accepted.");
     expect(host.textContent).toContain("20 more not shown.");
     expect(button("Accept 28")).toBeTruthy();
     await press("Cancel");

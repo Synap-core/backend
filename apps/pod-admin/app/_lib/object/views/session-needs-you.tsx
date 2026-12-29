@@ -603,7 +603,9 @@ function CriterionVerdictButtons({
           busy={answer.isPending}
           note={note}
           onNote={setNote}
-          onGrade={(key) => (key === "fail" ? setConfirmFail(true) : grade(key))}
+          onGrade={(key) =>
+            key === "fail" ? setConfirmFail(true) : grade(key)
+          }
           failure={failure}
         />
       )}
