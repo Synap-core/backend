@@ -483,7 +483,7 @@ export async function releaseOrphanedInstallation(
 
 const leasable = () =>
   and(
-    // A `script_once` nobody approved is never leasable (0593), and neither is
+    // A `script_once` nobody approved is never leasable (0596), and neither is
     // one whose approval is older than its start window: a lease that lapsed
     // is not renewed days later (`approvalWindowOpen`).
     or(ne(hostJobs.kind, "script_once"), approvalWindowOpen()),
