@@ -23,7 +23,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { ViewFiltersSchema, type ViewFilter } from "@synap-core/types";
+import type { ViewFilter } from "@synap-core/types";
 import {
   ProfileResolutionService,
   ViewFilterCompiler,
@@ -31,15 +31,12 @@ import {
   type StatusFilterSubject,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
+import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
 
-/** At most this many filter clauses per list request. */
-export const ENTITY_LIST_MAX_FILTERS = 10;
-
-/** The `filters` input of a list door: the view grammar, capped. */
-export const EntityListFiltersSchema = ViewFiltersSchema.max(
+export {
   ENTITY_LIST_MAX_FILTERS,
-  `At most ${ENTITY_LIST_MAX_FILTERS} filters per request`
-);
+  EntityListFiltersSchema,
+} from "./entity-list-filters-schema.js";
 
 const PROPERTY_PREFIX = "properties.";
 

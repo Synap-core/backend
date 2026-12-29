@@ -34,6 +34,7 @@ import {
   nounInSentence,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
+import type { ViewFilter } from "@synap-core/types";
 import type { Context } from "../../context.js";
 import type { BoardColumn } from "../tracks/goal-not-filed.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
@@ -101,7 +102,9 @@ async function readOp(
   op: MeasureOp,
   p: Params,
   lens: { userId: string; workspaceId: string | null },
-  { boardDays, notBefore }: MeasureOptions = {}
+  { boardDays, notBefore }: MeasureOptions = {},
+  /** The measure's own filters (`MEASURE_FILTER_OPS`), already parsed. */
+  filters?: ViewFilter[]
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -125,6 +128,7 @@ async function readOp(
           profileSlug: str(p.profileSlug),
           facetSlug: str(p.facetSlug),
           includeDescendants: bool(p.includeDescendants),
+          filters,
           limit: 1,
           offset: 0,
           workspaceId: ws,
@@ -141,6 +145,7 @@ async function readOp(
         dateField: str(p.dateField),
         windowDays: int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays),
         trackId: str(p.trackId),
+        filters,
         workspaceId: ws,
       });
       if (notBefore) {
@@ -169,7 +174,7 @@ async function readOp(
         workedBy: bool(p.workedBy),
         workspaceId: ws,
       });
-      if (boardDays || notBefore) {
+      if (boardDays || notBefore || filters) {
         // What the procedure does not take: the same read, called itself.
         const { boardInput, readBoard } = await import("../lifecycle/board.js");
         const parsed = boardInput.parse(input);
@@ -177,7 +182,8 @@ async function readOp(
           boardDays ? { ...parsed, window: { days: boardDays } } : parsed,
           { userId: lens.userId, workspaceId: null },
           undefined,
-          notBefore
+          notBefore,
+          filters
         );
       }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -269,7 +275,8 @@ export async function runMeasureCheck(
       userId: ctx.userId,
       workspaceId: ctx.workspaceId,
     },
-    opts
+    opts,
+    spec.filters && spec.filters.length > 0 ? spec.filters : undefined
   );
   const measured = measureValue(spec.op, answer, params);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);

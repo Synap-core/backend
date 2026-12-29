@@ -32,6 +32,7 @@ import {
 import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
 import {
   MEASURE_CHECK_VERB,
+  filterValueParam,
   type MeasureOp,
 } from "../capabilities/measure-check.js";
 import { parseCommandTemplate } from "../../utils/command-template.js";
@@ -235,6 +236,25 @@ export function goalContentFromTemplate(
           message: `"${playbook.name}": "${windowFrom}" is how many days the check "${c.key}" looks back over, and it ${bad}. Pass params: ${windowFrom}.`,
         });
     }
+    // A filter that names a param counts only what matches the answer: one
+    // left blank would count nothing, and read as "none yet". The template's
+    // own text is filled first, so braces in an answer are never read.
+    const filtersIn = (
+      fillArguments(c.check.params, values) as { filters?: unknown } | undefined
+    )?.filters;
+    const filters = Array.isArray(filtersIn)
+      ? filtersIn.map((f) => {
+          const name = filterValueParam(f);
+          if (name === null) return f;
+          const answer = values[name];
+          if (answer === undefined || answer === "")
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `"${playbook.name}": the check "${c.key}" counts only what matches "${name}", so it needs an answer. Pass params: ${name}.`,
+            });
+          return { ...(f as object), value: answer };
+        })
+      : undefined;
     return countInsideGoal(
       {
         ...c,
@@ -251,6 +271,8 @@ export function goalContentFromTemplate(
                   >),
                   // Checked above: a required number, so it was answered.
                   ...(numberFrom ? { threshold: values[numberFrom] } : {}),
+                  // Checked above: every param a filter reads was answered.
+                  ...(filters ? { filters } : {}),
                   // Checked above: a whole number of days in range.
                   ...(windowFrom !== null
                     ? {

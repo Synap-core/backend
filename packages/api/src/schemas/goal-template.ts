@@ -20,7 +20,10 @@ import {
   TRACK_WORK_KINDS,
 } from "@synap-core/types/units";
 import { readPlaybookParams } from "@synap/playbooks";
-import { MEASURE_CHECK_VERB } from "../services/capabilities/measure-check.js";
+import {
+  MEASURE_CHECK_VERB,
+  filterValueParam,
+} from "../services/capabilities/measure-check.js";
 import { findGoalPlaceholderProblems } from "../services/playbooks/goal-references.js";
 
 const criterionKey = z.string().min(1).max(80);
@@ -233,6 +236,20 @@ export function goalTemplateStartProblems(
         path: at,
         message: `windowDays reads "${name}", whose default ${windowDaysProblem(param.default)}`,
       });
+  });
+  checksOf(pb).forEach((c, i) => {
+    const filters = (c.check?.params as { filters?: unknown } | undefined)
+      ?.filters;
+    if (!Array.isArray(filters)) return;
+    filters.forEach((f, j) => {
+      const name = filterValueParam(f);
+      if (name === null) return; // a literal (or a "{practice}" text) keeps working
+      if (!declaredParams.some((p) => p.name === name))
+        problems.push({
+          path: ["criteria", i, "check", "params", "filters", j, "value"],
+          message: `The filter reads "${name}", which must be a param the template declares. ${known}`,
+        });
+    });
   });
   const read = readGoalTemplate(pb.metadata);
   if ("problems" in read) return [...problems, ...read.problems];

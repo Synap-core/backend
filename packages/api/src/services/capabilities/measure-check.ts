@@ -22,12 +22,21 @@
 
 import { z } from "zod";
 import {
+  VIEW_FILTER_VALUE_SHAPE,
+  ViewFilterSchema,
+  isViewFilterStatusField,
+} from "@synap-core/types";
+import {
   CELL_BRIDGE_READ_OPS,
   ENTITY_AGGREGATE_FNS,
   cellBridgeListKeys,
   type CellBridgeReadOp,
   type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
+import {
+  ENTITY_LIST_MAX_FILTERS,
+  EntityListFiltersSchema,
+} from "../../utils/entity-list-filters-schema.js";
 
 export const MEASURE_CHECK_VERB = "measure.check";
 
@@ -53,6 +62,21 @@ export type MeasureOp = (typeof MEASURE_OPS)[number];
 export const MEASURE_COMPARATORS = ["gte", "lte", "eq", "gt", "lt"] as const;
 export type MeasureComparator = (typeof MEASURE_COMPARATORS)[number];
 
+/**
+ * The ops a measure may NARROW with `filters`: the entity list's own filter
+ * grammar (`EntityListFiltersSchema`), compiled by its one door
+ * (`entityListFiltersWhere`): the same field checks, a secret field refused,
+ * ANDed under the read floor so a filter only narrows. "Keep a practice up"
+ * counts the logs of THIS practice; "revenue from client X" sums that
+ * client's invoices. `filters` is the measure's own, never a frame param: a
+ * page reads these ops without it (`CELL_BRIDGE_READ_OPS` is unchanged).
+ */
+export const MEASURE_FILTER_OPS = [
+  "entities.list",
+  "entities.aggregate",
+  "lifecycle.board",
+] as const satisfies readonly MeasureOp[];
+
 /** The ops whose read needs a kind (`profileSlug`), as every host asks it. */
 const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
   "lifecycle.board",
@@ -68,6 +92,53 @@ const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
  */
 const windowParam = z.strictObject({ param: z.string().trim().min(1).max(80) });
 
+/**
+ * The param a filter's value reads: `{ field, operator, value: { param:
+ * "practice" } }`. Like `windowDays`, only the WRITE schema takes it; the
+ * goal's start writes the answer in its place. `null` for anything else.
+ */
+export function filterValueParam(filter: unknown): string | null {
+  if (!filter || typeof filter !== "object" || Array.isArray(filter))
+    return null;
+  const parsed = windowParam.safeParse((filter as { value?: unknown }).value);
+  return parsed.success ? parsed.data.param : null;
+}
+
+/**
+ * The filters as a criterion STORES them: the list door's grammar and cap,
+ * where a one-value operator's value may name a goal param instead.
+ */
+const writtenFilters = z
+  .array(z.unknown())
+  .max(ENTITY_LIST_MAX_FILTERS, `At most ${ENTITY_LIST_MAX_FILTERS} filters`)
+  .superRefine((list, ctx) => {
+    list.forEach((raw, i) => {
+      const param = filterValueParam(raw);
+      // A param stands for one text, number or yes/no: checked with one.
+      const probe =
+        param === null ? raw : { ...(raw as object), value: "answer" };
+      const parsed = ViewFilterSchema.safeParse(probe);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues)
+          ctx.addIssue({
+            code: "custom",
+            path: [i, ...issue.path.map(String)],
+            message: issue.message,
+          });
+        return;
+      }
+      if (
+        param !== null &&
+        VIEW_FILTER_VALUE_SHAPE[parsed.data.operator] !== "single"
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "value"],
+          message: `"${parsed.data.operator}" takes a list or no value: only a one-value operator may name a param`,
+        });
+    });
+  });
+
 const measureShape = {
   /** The read op (`MEASURE_OPS`). */
   op: z.enum(MEASURE_OPS),
@@ -78,6 +149,11 @@ const measureShape = {
       z.union([z.string().min(1).max(200), z.number(), z.boolean()])
     )
     .optional(),
+  /**
+   * Only the records that match these (`MEASURE_FILTER_OPS`): the entity
+   * list's filters, ANDed under the reader's floor.
+   */
+  filters: EntityListFiltersSchema.optional(),
   /** The bar the measured number is compared with. */
   threshold: z.number(),
   /** How it is compared; default `gte` (at least). */
@@ -87,6 +163,7 @@ const measureShape = {
 type MeasureSpecShape = {
   op: MeasureOp;
   params?: Record<string, unknown> | undefined;
+  filters?: readonly unknown[] | undefined;
 };
 
 function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
@@ -105,6 +182,25 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
         code: "custom",
         path: ["params", name],
         message: `"${m.op}" takes ${allowed.join(", ") || "no params"}; "${name}" is not one of them`,
+      });
+    }
+  }
+  if (m.filters !== undefined && m.filters.length > 0) {
+    if (!(MEASURE_FILTER_OPS as readonly string[]).includes(m.op)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["filters"],
+        message: `"${m.op}" takes no filters; ${MEASURE_FILTER_OPS.join(", ")} do`,
+      });
+    } else if (m.op === "lifecycle.board") {
+      m.filters.forEach((f, i) => {
+        const field = (f as { field?: unknown } | null)?.field;
+        if (typeof field === "string" && isViewFilterStatusField(field))
+          ctx.addIssue({
+            code: "custom",
+            path: ["filters", i, "field"],
+            message: `A board's columns are its statuses: name one with params.column, not a "${field}" filter`,
+          });
       });
     }
   }
@@ -162,6 +258,7 @@ export const measureSpecSchema = z
         ])
       )
       .optional(),
+    filters: writtenFilters.optional(),
   })
   .superRefine(refineMeasure);
 

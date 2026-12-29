@@ -60,6 +60,7 @@ vi.mock("../../routers/signals.js", () => ({
 import {
   compareMeasure,
   describeMeasure,
+  filterValueParam,
   isMeasureDetail,
   measureSpecSchema,
   measureValue,
@@ -134,6 +135,83 @@ describe("measure.check — pure half", () => {
     expect(isMeasureDetail(d)).toBe(true);
     expect(isMeasureDetail({ ...d, op: "entities.get" })).toBe(false);
     expect(isMeasureDetail("7 of 10")).toBe(false);
+  });
+});
+
+describe("measure.check — filters narrow what is counted", () => {
+  const board = {
+    op: "lifecycle.board",
+    params: { profileSlug: "practice-log", column: "done" },
+    threshold: 2,
+  };
+  const run = { field: "title", operator: "equals", value: "Run" };
+  const paths = (spec: object) => {
+    const r = measureSpecSchema.safeParse(spec);
+    return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+  };
+
+  it("the board, the list and the aggregate take the list's filters; the others take none", () => {
+    expect(paths({ ...board, filters: [run] })).toEqual([]);
+    expect(
+      paths({
+        op: "entities.aggregate",
+        params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+        filters: [
+          { field: "properties.client", operator: "equals", value: "c1" },
+        ],
+        threshold: 1,
+      })
+    ).toEqual([]);
+    expect(
+      paths({
+        op: "lifecycle.throughput",
+        params: { profileSlug: "practice-log" },
+        filters: [run],
+        threshold: 1,
+      })
+    ).toEqual(["filters"]);
+    expect(
+      paths({ op: "attention.count", filters: [run], threshold: 1 })
+    ).toContain("filters");
+  });
+
+  it("refuses a misspelled operator, a board's status filter, and more than 10", () => {
+    expect(
+      paths({ ...board, filters: [{ ...run, operator: "is" }] })
+    ).toContain("filters.0.operator");
+    expect(
+      paths({
+        ...board,
+        filters: [{ field: "status", operator: "equals", value: "done" }],
+      })
+    ).toEqual(["filters.0.field"]);
+    expect(paths({ ...board, filters: Array(11).fill(run) })).toContain(
+      "filters"
+    );
+  });
+
+  it("a one-value filter may name a goal param where it is written; the verb's own parse never takes one", async () => {
+    const named = {
+      ...board,
+      filters: [{ ...run, value: { param: "practice" } }],
+    };
+    expect(paths(named)).toEqual([]);
+    expect(
+      paths({
+        ...board,
+        filters: [{ ...run, operator: "in", value: { param: "practice" } }],
+      })
+    ).toEqual(["filters.0.value"]);
+    // Only a filter's value: a param elsewhere is still refused.
+    expect(
+      paths({ ...board, params: { profileSlug: { param: "kind" } } })
+    ).toContain("params.profileSlug");
+    expect(filterValueParam(named.filters[0])).toBe("practice");
+    expect(filterValueParam(run)).toBeNull();
+    // A start writes the answer in its place: unwritten, it is never measured.
+    await expect(
+      runMeasureCheck(named, { userId: OWNER, workspaceId: null })
+    ).rejects.toThrow(/cannot be read: filters\.0\.value/);
   });
 });
 
