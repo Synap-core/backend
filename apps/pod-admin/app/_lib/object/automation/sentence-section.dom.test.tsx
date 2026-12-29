@@ -24,6 +24,9 @@ import {
 } from "./sentence.fixture";
 import type { ProcessNames } from "./sentence-model";
 
+// jsdom has no `CSS.escape`; a menu that takes the keyboard asks for it.
+globalThis.CSS ??= { escape: (v: string) => v } as typeof CSS;
+
 const ID = "22222222-2222-4222-8222-222222222222";
 const BRAND = "33333333-3333-4333-8333-333333333333";
 const VIEWED = "44444444-4444-4444-8444-444444444444";
