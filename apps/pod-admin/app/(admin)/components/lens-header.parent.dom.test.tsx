@@ -29,12 +29,25 @@ vi.mock("../../../lib/trpc", () => {
     isError: false,
     refetch: async () => {},
   });
-  const door = (): unknown =>
+  const idle = {
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: async () => {},
+  };
+  const door = (path = ""): unknown =>
     new Proxy(() => undefined, {
-      get: (_t, key) => {
-        if (key === "useQuery") return read;
+      get: (_t, key: string) => {
+        if (key === "useQuery")
+          return () => (path === ".projects.get" ? read() : idle);
+        if (key === "useMutation")
+          return () => ({
+            isPending: false,
+            mutate: () => {},
+            mutateAsync: async () => ({}),
+          });
         if (key === "useUtils") return () => door();
-        return door();
+        return door(`${path}.${key}`);
       },
     });
   return { trpc: door() };
