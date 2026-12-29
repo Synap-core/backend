@@ -16,7 +16,8 @@
  *  3. Every MCP request handler masks (`tools/call`, `resources/read`) or is
  *     listed as answering no record.
  *  4. The search body and the vector leave hidden fields out: the indexer's
- *     and the embedding worker's entity reads go through `maskFields`.
+ *     entity reads go through `maskFields`, and so does every properties bag
+ *     given to the embedding text builder (each call derived from source).
  *
  * A new door, stream or MCP handler goes red here until it masks or says why
  * it need not. The behaviour of each exit is driven in
@@ -219,12 +220,66 @@ describe("4. search text and AI recall leave out what any role hides", () => {
     expect(src).toMatch(/maskFields\(row\.type, row\.properties, hidden\)/);
   });
 
-  it("the embedding worker masks the text it embeds", () => {
-    const src = read(
-      join(REPO, "packages", "jobs", "src", "workers", "entity-embedding.ts")
+  /**
+   * Every call of the embedding text builder, derived from the source, with
+   * every properties bag it is given. A bag fed in raw is a hidden value in
+   * a vector every person's recall reads.
+   */
+  const EMBED_CALLERS: Record<string, string> = {
+    // Its rows come through `withoutHiddenFields` (indexing-service.ts),
+    // asserted by the test above.
+    "packages/search/src/indexers/entity-indexer.ts":
+      "masked before it: the indexer's entity reads",
+  };
+  const callArgs = (src: string, callee: string): string[] => {
+    const out: string[] = [];
+    let at = src.indexOf(`${callee}(`);
+    while (at !== -1) {
+      let i = at + callee.length + 1;
+      let depth = 1;
+      while (i < src.length && depth > 0) {
+        if (src[i] === "(") depth++;
+        else if (src[i] === ")") depth--;
+        i++;
+      }
+      out.push(src.slice(at + callee.length + 1, i - 1));
+      at = src.indexOf(`${callee}(`, i);
+    }
+    return out;
+  };
+
+  it("every properties bag the embedding text is built from goes through maskFields", () => {
+    const roots = ["jobs", "search", "api"].map((p) =>
+      join(REPO, "packages", p, "src")
     );
-    expect(src).toMatch(
-      /buildEntityEmbeddingText\(\{[\s\S]{0,200}properties: maskFields\(/
+    const callers = roots
+      .flatMap(sourceFiles)
+      .filter((f) => read(f).includes("buildEntityEmbeddingText("))
+      .map(rel)
+      .sort();
+    expect(callers).toContain("packages/jobs/src/workers/entity-embedding.ts");
+    // A listed caller that no longer calls it is a stale reason.
+    expect(
+      Object.keys(EMBED_CALLERS).filter((f) => !callers.includes(f))
+    ).toEqual([]);
+    let bags = 0;
+    const raw: string[] = [];
+    for (const f of callers) {
+      if (f in EMBED_CALLERS) continue;
+      for (const args of callArgs(
+        read(join(REPO, f)),
+        "buildEntityEmbeddingText"
+      ))
+        for (const m of args.matchAll(/\bproperties:\s*([^,\n]+)/g)) {
+          bags++;
+          if (!/^maskFields\(/.test(m[1]!.trim()))
+            raw.push(`${f}: properties: ${m[1]!.trim()}`);
+        }
+    }
+    // The record's own bag and each role's (facets): non-vacuity.
+    expect(bags).toBeGreaterThanOrEqual(2);
+    expect(raw, "Pass it through maskFields (fieldsHiddenByAnyRole)").toEqual(
+      []
     );
   });
 });
