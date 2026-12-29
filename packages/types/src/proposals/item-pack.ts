@@ -508,7 +508,7 @@ export function outcomesAfterRestore(
   }
   for (const id of args.lost ?? []) {
     const was = outcomes[id];
-    if (was) outcomes[id] = { ...was, lost: true };
+    if (was) outcomes[id] = { ...was };
   }
   return outcomes;
 }

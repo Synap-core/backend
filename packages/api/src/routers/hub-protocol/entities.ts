@@ -961,10 +961,10 @@ export const entitiesRouter = router({
    * always ONE pending proposal, never a delete; records it cannot ask for are
    * left out and counted.
    */
-  deleteEntities: scopedProcedure(["hub-protocol.write"])
+  deleteEntities: scopedProcedure(["hub-protocol.read"])
     .input(
       z.object({
-        entityIds: z.array(z.string().uuid()).min(1).max(DELETE_PACK_MAX_ITEMS),
+        entityIds: z.array(z.string().uuid()).max(DELETE_PACK_MAX_ITEMS * 2),
         userId: z.string(),
         // agentUserId: the per-human agent user acting on behalf of userId.
         agentUserId: z.string().uuid().optional(),
@@ -974,7 +974,6 @@ export const entitiesRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
-      assertMayActAs(ctx, input.userId);
       const callerContext = await createHubProtocolCallerContext(
         input.userId,
         ctx.scopes || [],

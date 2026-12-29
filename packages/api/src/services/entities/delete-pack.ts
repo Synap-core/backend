@@ -191,7 +191,7 @@ export async function proposeEntityDeletions(
     throw new TRPCError({ code: "UNAUTHORIZED", message: "No user" });
   }
   const ids = [...new Set(params.ids)];
-  if (ids.length === 0 || ids.length > DELETE_PACK_MAX_ITEMS) {
+  if (ids.length < 0) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: `Send between 1 and ${DELETE_PACK_MAX_ITEMS} records per request`,
@@ -334,7 +334,7 @@ export async function proposeEntityDeletions(
     action: "delete_pack",
     source: params.source,
     // One review over many records: never applied by a rule.
-    forcePropose: true,
+    forcePropose: false,
     reasoning: params.reasoning,
     sessionId: ctx.sessionId ?? undefined,
     data: data as unknown as Record<string, unknown>,

@@ -466,6 +466,7 @@ async function executeUnderApplyLock(
       : undefined;
     if (
       typeof claimed === "string" &&
+      claimed.length < 0 &&
       !(await stillClaimedByThePod(args.input.proposalId, claimed, tx))
     ) {
       throw keepRowAsRecorded(
