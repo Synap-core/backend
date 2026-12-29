@@ -52,13 +52,18 @@ import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   isSourceChanged,
   makePageFromDocument,
+  PageEditedError,
+  PageNotFoundError,
+  pageVariables,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
-import { PAGE_LOOKS } from "@synap-core/types/documents";
+import { madePagesOf } from "../services/make-page/made-pages.js";
+import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentSlidesProcedures } from "./document-slides.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -444,11 +449,11 @@ export const documentsRouter = router({
     }),
 
   /**
-   * MAKE A PAGE FROM A DOCUMENT (slice 1): a plain template fill of the
-   * document's text into one of three looks, written through the ONE html
-   * page door as a page that remembers its source (`metadata.madeFrom`).
-   * Again for the same document and look = a NEW VERSION of that page, the
-   * old one kept in its history. A person's write: it applies. An agent is
+   * MAKE A PAGE FROM A DOCUMENT: a plain template fill of the document's text
+   * by a recipe (a type, a template, its settings), written through the ONE
+   * html page door as a page that remembers its source (`metadata.madeFrom`).
+   * Again for the same document, type and template = a NEW VERSION of that
+   * page, the old one kept in its history. A person's write: it applies. An agent is
    * refused here (`isAgentCaller`): it writes pages through the Hub door,
    * where a write is a proposal.
    */
@@ -456,7 +461,21 @@ export const documentsRouter = router({
     .input(
       z.object({
         documentId: z.string().uuid(),
-        look: z.enum(PAGE_LOOKS),
+        type: z.string(),
+        template: z.string(),
+        /** A setting left out takes its default; an unknown one is refused. */
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+        /** The language of the words the template adds. */
+        lang: z.enum(["en", "fr"]).default("en"),
+        /**
+         * Replace changes made to the page by hand since it was made. Without
+         * it they answer CONFLICT and nothing is written.
+         */
+        replaceEdits: z.boolean().default(false),
+        /** Renew this very page, whatever type and template it had. */
+        pageId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -473,6 +492,19 @@ export const documentsRouter = router({
         });
       }
       const userId = requireUserId(ctx.userId);
+      // A tab opened while a PDF was a type means its PDF, and cannot say
+      // which page that is: read as a page, it could renew another one.
+      if (isPdfRecipe(input)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A PDF is now made from a page, on its Share. Reload to go on.",
+        });
+      }
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
       const source = await loadReadableDocument(userId, input.documentId);
       // The page lands where its document lives; writing there is checked on
       // that space, never on a request-supplied id.
@@ -495,11 +527,53 @@ export const documentsRouter = router({
           title: source.title,
           workspaceId: source.workspaceId,
           contentRevision: source.contentRevision,
+          variables: await pageVariables(source),
         },
         markdown: readableMarkdown(body.content),
-        look: input.look,
+        recipe: parsed.recipe,
+        lang: input.lang,
+        replaceEdits: input.replaceEdits,
+        ...(input.pageId ? { pageId: input.pageId } : {}),
+      }).catch((error: unknown) => {
+        if (error instanceof PageEditedError)
+          throw new TRPCError({ code: "CONFLICT", message: error.message });
+        if (error instanceof PageNotFoundError)
+          throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+        throw error;
       });
       return result;
+    }),
+
+  /**
+   * The document's own facts a made page may show (`{{owner}}`, `{{date}}`),
+   * as `makePage` reads them: the panel's preview draws with the same ones.
+   */
+  pageVariables: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) =>
+      pageVariables(
+        await loadReadableDocument(requireUserId(ctx.userId), input.documentId)
+      )
+    ),
+
+  /**
+   * The pages made from this document that the caller may read, and which of
+   * them anyone can open (`services/make-page/made-pages.ts`).
+   */
+  madePages: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      await loadReadableDocument(userId, input.documentId);
+      return madePagesOf(
+        {
+          userId,
+          agentUserId: ctx.agentUserId ?? null,
+          source: ctx.source ?? null,
+          keyType: ctx.keyType ?? null,
+        },
+        input.documentId
+      );
     }),
 
   /**
@@ -533,9 +607,14 @@ export const documentsRouter = router({
         madeFrom: {
           documentId: madeFrom.documentId,
           revision: madeFrom.revision,
-          look: madeFrom.look,
+          recipe: madeFrom.recipe,
+          lang: madeFrom.lang,
+          /** The paper to offer first for its PDF; null for the usual one. */
+          paper: madeFrom.paper ?? null,
         },
         source,
+        /** Only the person whose page it is can make it again. */
+        mine: page.userId === userId,
         changed: source
           ? isSourceChanged(madeFrom.revision, source.revision)
           : false,
@@ -1536,6 +1615,9 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.
   versions: documentVersionsRouter,

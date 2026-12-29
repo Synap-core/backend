@@ -68,7 +68,6 @@ import {
   UPDATE_NOW_ACTION,
   updateNowState,
   type HostActionsView,
-  type UpdateNowState,
   type PodUpdatesView,
   type UpdateChannel,
   type UpdateSettings,
@@ -80,6 +79,7 @@ import {
   usePodUpdates,
 } from "./_lib/use-pod-updates";
 import { en, fr } from "./_lib/copy";
+import { UpdateNowButton, updateNowLine } from "./_lib/update-now";
 import { useT } from "../../../lib/i18n/locale-provider";
 
 const CATALOGS = { en, fr };
@@ -129,6 +129,7 @@ export default function UpdatesPage() {
             <UpdateNowCard
               channel={shownChannel(q.data)}
               canEdit={q.data.canEdit}
+              cpLinked={q.data.cpLinked}
             />
           </div>
         </div>
@@ -446,26 +447,8 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Update now ─────────────────────────────────────────────────────
 
-function updateNowLine(t: T, s: UpdateNowState): string | null {
-  const when = "at" in s && s.at ? formatRelative(s.at) : "";
-  switch (s.kind) {
-    case "idle":
-      return null;
-    case "waiting":
-      return t("now.waiting");
-    case "busy":
-      return t("now.busy");
-    case "started":
-      return t("now.started", { when });
-    case "refused":
-      return t(`now.refused.${s.reason}`, { when });
-    case "failed":
-      return t("now.failed", { when });
-  }
-}
-
 /** Update now's state and door, shared by both layouts (pod admins only, like the door itself). */
-function useUpdateNow(t: T, canEdit: boolean) {
+function useUpdateNow(t: T, canEdit: boolean, cpLinked: boolean) {
   const health = trpc.podHealth.get.useQuery(undefined, {
     enabled: canEdit,
     refetchInterval: 30_000,
@@ -477,7 +460,7 @@ function useUpdateNow(t: T, canEdit: boolean) {
   );
   return {
     state,
-    line: updateNowLine(t, state),
+    line: updateNowLine(t, state, cpLinked),
     blocked: state.kind === "waiting" || state.kind === "busy",
     sendingAction,
     onHostAction,
@@ -487,16 +470,16 @@ function useUpdateNow(t: T, canEdit: boolean) {
 function UpdateNowCard({
   channel,
   canEdit,
+  cpLinked,
 }: {
   channel: UpdateChannel;
   canEdit: boolean;
+  cpLinked: boolean;
 }) {
   const t = useT(CATALOGS);
   const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
-  const { line, blocked, sendingAction, onHostAction } = useUpdateNow(
-    t,
-    canEdit
-  );
+  const now = useUpdateNow(t, canEdit, cpLinked);
+  const { line } = now;
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
@@ -504,16 +487,13 @@ function UpdateNowCard({
           {t("now.body", { channel: label })}
         </p>
         {canEdit ? (
-          <Button
-            size="sm"
-            variant="flat"
-            className="w-fit"
-            isDisabled={blocked}
-            isLoading={sendingAction === UPDATE_NOW_ACTION}
-            onPress={() => onHostAction(UPDATE_NOW_ACTION)}
-          >
-            {t("now.run")}
-          </Button>
+          <UpdateNowButton
+            t={t}
+            blocked={now.blocked}
+            sending={now.sendingAction === UPDATE_NOW_ACTION}
+            onConfirm={() => now.onHostAction(UPDATE_NOW_ACTION)}
+            channel={label}
+          />
         ) : (
           <p className="type-meta text-foreground/65">{t("now.adminOnly")}</p>
         )}
@@ -537,7 +517,7 @@ function LabCard({ view }: { view: PodUpdatesView }) {
   const t = useT(CATALOGS);
   const { canEdit } = view;
   const save = useSaveSettings(t);
-  const now = useUpdateNow(t, canEdit);
+  const now = useUpdateNow(t, canEdit, view.cpLinked);
   const [open, setOpen] = useState(false);
   const lab = labCardView(view, now.state);
   if (!lab) return null;
@@ -578,16 +558,17 @@ function LabCard({ view }: { view: PodUpdatesView }) {
 
             {canEdit ? (
               <div className="flex flex-col items-start gap-1">
-                <Button
-                  size="sm"
-                  variant={lab.updateNowPrimary ? "solid" : "flat"}
-                  color={lab.updateNowPrimary ? "primary" : "default"}
-                  isDisabled={now.blocked}
-                  isLoading={now.sendingAction === UPDATE_NOW_ACTION}
-                  onPress={() => now.onHostAction(UPDATE_NOW_ACTION)}
-                >
-                  {t("now.run")}
-                </Button>
+                <UpdateNowButton
+                  t={t}
+                  blocked={now.blocked}
+                  sending={now.sendingAction === UPDATE_NOW_ACTION}
+                  onConfirm={() => now.onHostAction(UPDATE_NOW_ACTION)}
+                  channel={
+                    UPDATE_CHANNELS.find((c) => c.id === lab.channel)?.label ??
+                    lab.channel
+                  }
+                  primary={lab.updateNowPrimary}
+                />
                 <p className="type-meta text-foreground/65">
                   {t("lab.now.hint")}
                 </p>

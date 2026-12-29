@@ -20,6 +20,8 @@ export interface EffectivePropertyDef {
   constraints?: Record<string, unknown> | null;
   uiHints?: Record<string, unknown> | null;
   targetProfileId?: string | null;
+  /** Every kind the link points to, first = `targetProfileId` (read with `targetsOf`). */
+  targetProfileIds?: string[] | null;
   required?: boolean;
   defaultValue?: unknown;
   displayOrder?: number;
@@ -107,6 +109,8 @@ export interface PropertyUIHints {
   includeTime?: boolean;
 
   linkedProfileSlug?: string;
+  /** A link to several kinds: all of them, first = `linkedProfileSlug` (read with `linkedSlugsOf`). */
+  linkedProfileSlugs?: string[];
   linkedTable?: "workspace_members" | "free_text";
   itemValueType?:
     "string" | "number" | "boolean" | "date" | "entity_id" | "url";

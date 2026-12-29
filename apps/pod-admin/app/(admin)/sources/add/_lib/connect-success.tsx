@@ -8,67 +8,70 @@
  * States, one at a time, each from what the pod PROVED (`successViewOf`):
  *   arriving   the account read is not back yet: a waiting ring, no check;
  *   success    the account reads connected: the ring closes, the check draws,
- *              the account's name, what it switched on, GitHub's repositories;
+ *              the account's name, what it switched on, what else it could
+ *              switch on (`setup-offers.tsx`), GitHub's repositories;
  *   needsYes   connected, its install waits on a yes: review it;
  *   failed     the read failed, or no such account: say so, with a way on.
  *
+ * Three other proofs end on the same step, each earning its own mark: a saved
+ * key (saved, nothing more is claimed), a followed feed (its first read:
+ * check, ring or "!"), an incoming webhook (a ring until the first event).
+ *
  * Reads that exist today: `connectors.providers` (through the connect hook),
- * `connectors.sources` (the account's own name), `capabilities.registry.sections`
- * (the verbs the tool brings, and which ask first), `preferences.codeHostConnections`
- * (GitHub's installations and repositories). A read that fails is an error row
- * with a retry, never an empty list.
+ * `connectors.sources` (the account's own name, a webhook's arrival),
+ * `capabilities.registry.sections` (the verbs the tool brings, and which ask
+ * first), `preferences.codeHostConnections` (GitHub's installations and
+ * repositories). A read that fails is an error row with a retry, never an
+ * empty list.
  *
  * Motion is the named tokens (`globals.css`, `.cs-*`); reduced motion shows
  * the final frame.
  */
 
-import { Button, Switch } from "@heroui/react";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { Check, Clock, Lock, X, Zap } from "lucide-react";
+import { Button, Spinner } from "@heroui/react";
+import { Check, Clock, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
-import { ResourceRowError } from "../../../components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../components/resource-row";
 import { useProviderConnect } from "../../../../_lib/connect/provider-connect";
 import { isCodeHostProvider } from "../../../../_lib/connect/provider-connect-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, type KeyUseLine } from "./key-use";
-import { capRows, flowHref, type FirstSyncView } from "./add-source-model";
+import {
+  capRows,
+  feedFailureOf,
+  flowHref,
+  type FirstSyncView,
+} from "./add-source-model";
 import { readableError } from "../../../../../lib/format";
 import {
   accountLineOf,
   ARRIVING_SLOW_MS,
+  feedMarkOf,
   firstDeliveryOf,
   FIRST_DELIVERY_POLL_MS,
+  FIRST_DELIVERY_STUCK_MS,
   githubFacts,
   successViewOf,
   verbsOf,
   type SuccessView,
 } from "./connect-success-model";
+import { outcomeCounts } from "./setup-offers-model";
 import {
-  applyOffersOf,
-  canChooseWrites,
-  isOn,
-  OFFER_CAP,
-  offersViewOf,
-  pendingCount,
-  resultsByKey,
-  trpcErrorOf,
-  type OfferRow,
-  type OffersView,
-  type RowResult,
-} from "./setup-offers-model";
+  ModeChip,
+  OffersAnnouncement,
+  SetupOffersSection,
+  useSetupOffers,
+} from "./setup-offers";
 
 /** Verbs drawn before "Show all N". */
 export const VERB_CAP = 4;
@@ -143,378 +146,33 @@ function SuccessMark({ state }: { state: MarkState }) {
 }
 
 /**
- * The mark of a verb that files a review first: readable, host tokens only.
- * With `onPress` it is the quiet way to change that for ONE offer (the mark
- * itself is the control, no second control per row at rest).
+ * The verbs the tool brings. A key package is matched by its capability id,
+ * an account by its provider. The read is the step's (not the section's) so
+ * the primary button can wait for it.
  */
-function AsksFirst({
-  onPress,
-  label,
-}: {
-  onPress?: () => void;
-  label?: string;
-}) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const cls =
-    "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
-  const inner = (
-    <>
-      <Lock className="h-3 w-3" aria-hidden />
-      {t("success.asksFirst")}
-    </>
-  );
-  if (!onPress)
-    return (
-      <span data-asks-first="" className={cls}>
-        {inner}
-      </span>
-    );
-  return (
-    <button
-      type="button"
-      data-asks-first=""
-      aria-label={label}
-      className={`${cls} cursor-pointer`}
-      onClick={onPress}
-    >
-      {inner}
-    </button>
-  );
-}
-
-/** "Runs by itself": plain for a read-only offer, a button where it can go back to asking. */
-function RunsByItself({
-  onPress,
-  label,
-}: {
-  onPress?: () => void;
-  label?: string;
-}) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const cls =
-    "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
-  const inner = (
-    <>
-      <Zap className="h-3 w-3" aria-hidden />
-      {t("success.offers.runsByItself")}
-    </>
-  );
-  if (!onPress)
-    return (
-      <span data-runs-by-itself="" className={cls}>
-        {inner}
-      </span>
-    );
-  return (
-    <button
-      type="button"
-      data-runs-by-itself=""
-      aria-label={label}
-      className={`${cls} cursor-pointer`}
-      onClick={onPress}
-    >
-      {inner}
-    </button>
-  );
-}
-
-function isNotFound(error: unknown): boolean {
-  return (
-    (error as { data?: { code?: string } } | null | undefined)?.data?.code ===
-    "NOT_FOUND"
-  );
-}
-
-/**
- * What the connected tool could switch on (`connectors.setupOffers`) and the
- * one request that does it (`connectors.applySetupOffers`). Every offer starts
- * ON; the step's primary button becomes "Turn on N" while any is on and
- * unanswered. The hook is the step's, because the primary button is.
- */
-type OffersTarget = { provider: string } | { capabilityId: string };
-
-function useSetupOffers(target: OffersTarget, enabled: boolean) {
-  const read = trpc.connectors.setupOffers.useQuery(target, {
-    enabled,
-    retry: false,
-    staleTime: 0,
-  });
-  const apply = trpc.connectors.applySetupOffers.useMutation();
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
-  const [auto, setAuto] = useState<ReadonlySet<string>>(new Set());
-  const [results, setResults] = useState<Record<string, RowResult>>({});
-  const [failedRequest, setFailedRequest] = useState<OfferRow[] | null>(null);
-  const [all, setAll] = useState(false);
-  useEffect(() => {
-    if (read.error) redirectToLoginIfUnauthorized(read.error);
-  }, [read.error]);
-
-  // A tool the pod has not seen has nothing to offer: a fact, not a failure.
-  const view: OffersView | null = useMemo(
-    () =>
-      read.data && !read.isError
-        ? offersViewOf(read.data as Parameters<typeof offersViewOf>[0])
-        : null,
-    [read.data, read.isError]
-  );
-  const readFailed = read.isError && !isNotFound(read.error);
-
-  const run = useCallback(
-    async (rows: OfferRow[]) => {
-      if (rows.length === 0) return;
-      setFailedRequest(null);
-      setAll(true);
-      try {
-        const out = await apply.mutateAsync({
-          ...target,
-          offers: applyOffersOf(rows, auto),
-        });
-        setResults((prev) => ({
-          ...prev,
-          ...resultsByKey(
-            rows.map((r) => r.key),
-            out.results
-          ),
-        }));
-      } catch (error) {
-        redirectToLoginIfUnauthorized(trpcErrorOf(error));
-        setFailedRequest(rows);
-      }
-    },
-    [apply, auto, target]
-  );
-
-  const rows = view?.rows ?? [];
-  const pending = pendingCount(rows, off, results);
-  return {
-    read,
-    view,
-    readFailed,
-    rows,
-    off,
-    auto,
-    results,
-    failedRequest,
-    all,
-    setAll,
-    applying: apply.isPending,
-    pending,
-    toggle: (key: string) =>
-      setOff((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
-    toggleAuto: (key: string) =>
-      setAuto((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
-    turnOn: () =>
-      void run(rows.filter((r) => isOn(off, r.key) && !(r.key in results))),
-    retryRow: (row: OfferRow) => void run([row]),
-    retryRequest: () => failedRequest && void run(failedRequest),
-  };
-}
-type SetupOffers = ReturnType<typeof useSetupOffers>;
-
-function OfferResult({
-  result,
-  onRetry,
-  busy,
-}: {
-  result: RowResult;
-  onRetry: () => void;
-  busy: boolean;
-}) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  if (result.status === "applied" || result.status === "proposed") {
-    const applied = result.status === "applied";
-    return (
-      <span className="flex flex-col gap-0.5">
-        <span
-          data-offer-result={result.status}
-          className={`inline-flex items-center gap-1 type-caption ${
-            applied ? "text-status-healthy" : "text-status-stale"
-          }`}
-        >
-          {applied ? (
-            <Check className="h-3.5 w-3.5" aria-hidden />
-          ) : (
-            <Clock className="h-3.5 w-3.5" aria-hidden />
-          )}
-          {t(applied ? "success.offers.applied" : "success.offers.proposed")}
-        </span>
-        {result.modeNotSet && (
-          <span
-            data-offer-mode-not-set=""
-            className="type-caption text-foreground/75"
-          >
-            {t("success.offers.modeNotSet")}
-          </span>
-        )}
-      </span>
-    );
-  }
-  return (
-    <span
-      data-offer-result="failed"
-      role="alert"
-      className="flex flex-wrap items-center gap-2 type-caption text-status-down"
-    >
-      <X className="h-3.5 w-3.5" aria-hidden />
-      <span>{result.reason ?? t("success.offers.failed")}</span>
-      <Button
-        size="sm"
-        variant="light"
-        radius="md"
-        isDisabled={busy}
-        onPress={onRetry}
-      >
-        {t("success.tryAgain")}
-      </Button>
-    </span>
-  );
-}
-
-function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const locale = useConsoleLocale();
-  const result = offers.results[row.key];
-  const noun = resolveObjectNoun(row.kind, locale);
-  const caption = row.description ? `${noun} · ${row.description}` : noun;
-  const runsAuto = canChooseWrites(row) && offers.auto.has(row.key);
-  return (
-    <li
-      data-offer={row.key}
-      data-offer-on={isOn(offers.off, row.key) ? "" : undefined}
-      className="flex flex-col gap-1"
-    >
-      {result ? (
-        <>
-          <span className="type-body text-foreground">{row.name}</span>
-          <OfferResult
-            result={result}
-            busy={offers.applying}
-            onRetry={() => offers.retryRow(row)}
-          />
-        </>
-      ) : (
-        <>
-          <Switch
-            size="sm"
-            isSelected={isOn(offers.off, row.key)}
-            onValueChange={() => offers.toggle(row.key)}
-            isDisabled={offers.applying}
-          >
-            {row.name}
-          </Switch>
-          <p className="line-clamp-1 type-caption text-foreground/75">
-            {caption}
-          </p>
-          <div>
-            {row.readOnly ? (
-              <RunsByItself />
-            ) : runsAuto ? (
-              <RunsByItself
-                label={t("success.offers.makeAsk", { name: row.name })}
-                onPress={() => offers.toggleAuto(row.key)}
-              />
-            ) : canChooseWrites(row) ? (
-              <AsksFirst
-                label={t("success.offers.makeAuto", { name: row.name })}
-                onPress={() => offers.toggleAuto(row.key)}
-              />
-            ) : (
-              <AsksFirst />
-            )}
-          </div>
-        </>
-      )}
-    </li>
-  );
-}
-
-/**
- * What else the tool could switch on: up to three rows, each a switch that
- * starts ON. A level that failed to read is said, with a retry, and never
- * hides the other level; with nothing to offer the section is omitted.
- */
-function SetupOffersSection({ offers }: { offers: SetupOffers }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  if (offers.read.isLoading) return null;
-  const failures = offers.readFailed
-    ? [t("success.offers.readFailed")]
-    : [
-        ...(offers.view?.inPodFailed ? [t("success.offers.inPodFailed")] : []),
-        ...(offers.view?.catalogFailed
-          ? [t("success.offers.catalogFailed")]
-          : []),
-      ];
-  if (offers.rows.length === 0 && failures.length === 0) return null;
-  const { shown, hidden } = capRows(offers.rows, offers.all, OFFER_CAP);
-  return (
-    <section
-      data-setup-offers={offers.rows.length}
-      aria-labelledby="cs-offers"
-      className="cs-rise flex flex-col gap-2"
-    >
-      <h2 id="cs-offers" className="type-caption font-medium text-foreground">
-        {t("success.offers.title")}
-      </h2>
-      {failures.map((message) => (
-        <ResourceRowError
-          key={message}
-          compact
-          message={message}
-          retrying={offers.read.isFetching}
-          onRetry={() => void offers.read.refetch()}
-        />
-      ))}
-      {offers.rows.length > 0 && (
-        <ul className="flex flex-col gap-3">
-          {shown.map((row) => (
-            <OfferItem key={row.key} row={row} offers={offers} />
-          ))}
-        </ul>
-      )}
-      {offers.failedRequest && (
-        <ResourceRowError
-          compact
-          message={t("success.offers.applyFailed")}
-          retrying={offers.applying}
-          onRetry={offers.retryRequest}
-        />
-      )}
-      {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
-        <div>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => offers.setAll(!offers.all)}
-          >
-            {offers.all
-              ? t("grid.showFewer")
-              : t("grid.showAll", { n: offers.rows.length })}
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function SwitchedOn({ service }: { service: string }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const [all, setAll] = useState(false);
+function useVerbs(
+  service: string,
+  containerId: string | undefined,
+  enabled: boolean
+) {
   const read = trpc.capabilities.registry.sections.useQuery(undefined, {
+    enabled,
     retry: false,
     staleTime: 60_000,
   });
   useEffect(() => {
     if (read.error) redirectToLoginIfUnauthorized(read.error);
   }, [read.error]);
+  const verbs = read.data
+    ? verbsOf(read.data.integrations, service, containerId)
+    : null;
+  return { read, verbs };
+}
+
+function SwitchedOn({ switched }: { switched: ReturnType<typeof useVerbs> }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const [all, setAll] = useState(false);
+  const { read, verbs } = switched;
   if (read.isError) {
     return (
       <ResourceRowError
@@ -524,10 +182,15 @@ function SwitchedOn({ service }: { service: string }) {
       />
     );
   }
-  if (read.isLoading || !read.data) return null;
-  const verbs = verbsOf(read.data.integrations, service);
+  if (read.isLoading) {
+    return (
+      <div data-switched-on-loading="">
+        <ResourceRowSkeleton count={2} />
+      </div>
+    );
+  }
   // Nothing the tool declares: the section is omitted (a fact, not a failure).
-  if (verbs.length === 0) return null;
+  if (!verbs || verbs.length === 0) return null;
   const { shown, hidden } = capRows(verbs, all, VERB_CAP);
   return (
     <section
@@ -549,7 +212,7 @@ function SwitchedOn({ service }: { service: string }) {
               aria-hidden
             />
             <span>{v.label}</span>
-            {v.asksFirst && <AsksFirst />}
+            {v.asksFirst && <ModeChip mode="ask" />}
           </li>
         ))}
       </ul>
@@ -645,10 +308,10 @@ function AccountLine({ service }: { service: string }) {
 /**
  * A package that connects with a key: the proof is that the key was saved
  * (`capabilities.credentials.add` answered). No test call runs on save, so
- * none is claimed.
+ * "saved" is all the step says.
  */
 export interface KeyProof {
-  kind?: "key";
+  kind: "key";
   /** The package's name: the account line (never the key). */
   name: string;
   /** The package's capability id: what its setup offers are read by. */
@@ -675,7 +338,7 @@ export interface FeedProof {
 
 /**
  * An incoming webhook whose secret was shown once: nothing is proven until
- * the first delivery, so the step waits, and says "First event arrived" when
+ * the first event, so the step waits, and says "First event arrived" when
  * the pod records one (`connectors.sources`, `intakes[].lastArrivalAt`).
  */
 export interface HookProof {
@@ -720,10 +383,13 @@ function ArrivalRow({
   state,
   children,
   door,
+  busy,
 }: {
   state: "waiting" | "arrived" | "failed";
   children: ReactNode;
   door?: ReactNode;
+  /** Something is running now: a turning indicator, not the idle clock. */
+  busy?: boolean;
 }) {
   const failed = state === "failed";
   return (
@@ -739,6 +405,8 @@ function ArrivalRow({
         />
       ) : failed ? (
         <X className="h-3.5 w-3.5 shrink-0 text-status-down" aria-hidden />
+      ) : busy ? (
+        <Spinner size="sm" aria-hidden />
       ) : (
         <Clock
           className="h-3.5 w-3.5 shrink-0 text-foreground/55"
@@ -767,7 +435,10 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
     );
   }
   if (sync.state === "failed") {
-    const detail = readableError(sync.detail ?? undefined);
+    const failure = feedFailureOf(sync.detail);
+    const detail = failure
+      ? t(`synced.why.${failure}`)
+      : readableError(sync.detail ?? undefined);
     return (
       <ArrivalRow
         state="failed"
@@ -782,8 +453,9 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
           </Button>
         }
       >
-        {t("synced.failed")}
+        {t(sync.retrying ? "synced.failedForNow" : "synced.failed")}
         {detail ? ` ${detail}` : ""}
+        {sync.retrying ? ` ${t("synced.retries")}` : ""}
       </ArrivalRow>
     );
   }
@@ -799,13 +471,10 @@ function FeedArrival({ proof, href }: { proof: FeedProof; href: string }) {
       </ArrivalRow>
     );
   }
+  const reading = sync.state === "loading" || sync.state === "running";
   return (
-    <ArrivalRow state="waiting">
-      {t(
-        sync.state === "loading" || sync.state === "running"
-          ? "synced.checking"
-          : `synced.${sync.state}`
-      )}
+    <ArrivalRow state="waiting" busy={reading}>
+      {t(reading ? "synced.checking" : `synced.${sync.state}`)}
     </ArrivalRow>
   );
 }
@@ -820,6 +489,16 @@ function HookArrival({
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const view = delivery.view;
+  const waiting = view?.state === "waiting";
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    if (!waiting) {
+      setStuck(false);
+      return;
+    }
+    const id = setTimeout(() => setStuck(true), FIRST_DELIVERY_STUCK_MS);
+    return () => clearTimeout(id);
+  }, [waiting]);
   if (!view) return null;
   if (view.state === "readFailed") {
     return (
@@ -831,25 +510,36 @@ function HookArrival({
       />
     );
   }
-  if (view.state === "arrived") {
-    return <ArrivalRow state="arrived">{t("success.hook.arrived")}</ArrivalRow>;
-  }
+  // One height for both states, so the button does not jump on arrival.
   return (
-    <ArrivalRow
-      state="waiting"
-      door={
-        <Button
-          size="sm"
-          variant="light"
-          radius="md"
-          onPress={() => router.push(href)}
-        >
-          {t("synced.open")}
-        </Button>
-      }
-    >
-      {t("success.hook.waiting")}
-    </ArrivalRow>
+    <div className="flex min-h-14 flex-col gap-1">
+      {view.state === "arrived" ? (
+        <ArrivalRow state="arrived">{t("success.hook.arrived")}</ArrivalRow>
+      ) : (
+        <>
+          <ArrivalRow
+            state="waiting"
+            door={
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                onPress={() => router.push(href)}
+              >
+                {t("synced.open")}
+              </Button>
+            }
+          >
+            {t("success.hook.waiting")}
+          </ArrivalRow>
+          <p data-hook-hint="" className="type-caption text-foreground/75">
+            {t(
+              stuck ? "success.hook.waitingStuck" : "success.hook.waitingHint"
+            )}
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -921,32 +611,57 @@ function SuccessFrame({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
-  const key =
-    proof && (proof.kind ?? "key") === "key" ? (proof as KeyProof) : null;
+  const key = proof?.kind === "key" ? proof : null;
   const feed = proof?.kind === "feed" ? proof : null;
   const hook = proof?.kind === "hook" ? proof : null;
   const delivery = useFirstDelivery(hook ? hook.sourceId : null);
   // Offers and verbs are an account's or a package's: a feed and a webhook have none.
   const hasOffers = !feed && !hook;
-  const offers = useSetupOffers(
-    key ? { capabilityId: key.capabilityId } : { provider: service },
-    view.state === "success" && hasOffers
-  );
+  const live = view.state === "success" && hasOffers;
+  const offers = useSetupOffers(service, key ? key.capabilityId : null, live);
+  const switched = useVerbs(key ? key.name : service, key?.capabilityId, live);
+  // The primary waits for both reads: it must not say Done, then Turn on N.
+  const settling = live && (offers.read.isLoading || switched.read.isLoading);
   const codeHost = !proof && isCodeHostProvider(service);
+  const feedMark = feed ? feedMarkOf(feed.sync) : null;
   const markState: MarkState = hook
     ? delivery.view?.state === "arrived"
       ? "success"
       : "waiting"
-    : view.state;
+    : feedMark
+      ? feedMark === "attention"
+        ? "needsYes"
+        : feedMark
+      : view.state;
   const title = hook
     ? t("success.hook.ready", { name })
-    : view.state === "arriving"
-      ? t("success.checking", { service: name })
-      : view.state === "success"
-        ? t(add ? "done.titleAnother" : "done.title", { service: name })
-        : view.state === "needsYes"
-          ? t("success.needsYes", { service: name })
-          : t("success.failed", { service: name });
+    : feed
+      ? t("synced.title")
+      : view.state === "arriving"
+        ? t("success.checking", { service: name })
+        : view.state === "success"
+          ? key
+            ? t("success.key.saved", { name })
+            : t(add ? "done.titleAnother" : "done.title", { service: name })
+          : view.state === "needsYes"
+            ? t("success.needsYes", { service: name })
+            : t("success.failed", { service: name });
+  // What the step announces once the proof is in: only what is proven.
+  const announcement =
+    view.state !== "success"
+      ? ""
+      : hook
+        ? delivery.view?.state === "arrived"
+          ? t("success.hook.arrived")
+          : delivery.view?.state === "waiting"
+            ? t("success.hook.waiting")
+            : ""
+        : feed
+          ? t("synced.title")
+          : key
+            ? t("success.key.saved", { name })
+            : t("success.announce", { service: name });
+  const failedRows = outcomeCounts(offers.results).failed;
   return (
     <>
       <div className="flex items-start gap-4" data-success={view.state}>
@@ -985,12 +700,10 @@ function SuccessFrame({
           )}
         </div>
       </div>
-      {/* Announced once, when the proof arrives (a screen reader hears it). */}
       <p role="status" aria-live="polite" className="sr-only">
-        {view.state === "success"
-          ? t("success.announce", { service: name })
-          : ""}
+        {announcement}
       </p>
+      <OffersAnnouncement results={offers.results} />
 
       {view.state === "arriving" && (
         <>
@@ -1033,24 +746,26 @@ function SuccessFrame({
           {hook && <HookArrival delivery={delivery} href={href} />}
           {hasOffers && (
             <>
-              <SwitchedOn service={key ? key.name : service} />
+              <SwitchedOn switched={switched} />
               <SetupOffersSection offers={offers} />
             </>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               color="primary"
+              data-primary=""
               radius="md"
               className="min-h-11"
               isLoading={offers.applying}
+              isDisabled={settling}
               onPress={() =>
                 offers.pending > 0 ? offers.turnOn() : router.push(href)
               }
             >
-              {offers.pending > 0
-                ? t("success.offers.turnOn", { n: offers.pending })
-                : hook && delivery.view?.state !== "arrived"
-                  ? t("success.hook.doneForNow")
+              {settling
+                ? t("success.offers.checking")
+                : offers.pending > 0
+                  ? t("success.offers.turnOn", { n: offers.pending })
                   : t("done.button")}
             </Button>
             <Button
@@ -1061,6 +776,19 @@ function SuccessFrame({
             >
               {t("success.another")}
             </Button>
+            {failedRows > 0 && (
+              <p
+                data-offers-failed=""
+                className="type-caption text-status-down"
+              >
+                {t(
+                  failedRows === 1
+                    ? "success.offers.someFailed.one"
+                    : "success.offers.someFailed.many",
+                  { n: failedRows }
+                )}
+              </p>
+            )}
           </div>
         </>
       )}
@@ -1095,11 +823,19 @@ function SuccessFrame({
 
       {view.state === "failed" && view.why === "readFailed" && connect && (
         <>
-          <ResourceRowError
-            message={t("success.failed.readFailed", { service: name })}
-            onRetry={connect.retry}
-          />
-          <div>
+          <p className="type-body text-foreground" role="alert">
+            {t("success.failed.readFailed", { service: name })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              color="primary"
+              data-primary=""
+              radius="md"
+              className="min-h-11"
+              onPress={connect.retry}
+            >
+              {t("success.tryAgain")}
+            </Button>
             <Button
               size="sm"
               variant="light"
@@ -1142,6 +878,3 @@ function SuccessFrame({
     </>
   );
 }
-
-/** The mark alone, for a step that has its own body (a feed's first read). */
-export { SuccessMark };

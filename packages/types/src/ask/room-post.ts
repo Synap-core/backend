@@ -58,6 +58,30 @@ export interface RoomPostRecord {
     title: string;
     url?: string;
   };
+  /** An entity's profile slug (`"decision"`, `"task"`), so a surface can draw it as one. */
+  objectKind?: string;
+}
+
+/**
+ * A DECISION's card in the room, as data (founder, 28 Dec 2026: the room shows
+ * the whole decision and what the person decided). Server-owned, stamped by
+ * the room projector on the card of a slot that asks a decision entity
+ * (`slot.decisionId`), and rewritten once it is decided. The card's text says
+ * the same words, so an AI reading the room's text gets them too.
+ */
+export interface RoomPostDecision {
+  /** The `decision` entity. */
+  entityId: string;
+  title: string;
+  /** What the decision says beyond its title. */
+  summary?: string;
+  /** What the person chooses between, as the card offers it. */
+  options: Array<{ label: string; recommended?: true }>;
+  /** Set once decided: the choice, in the card's words. */
+  chosen?: string;
+  decidedBy?: { id: string; name: string | null };
+  /** ISO. */
+  decidedAt?: string;
 }
 
 /**
@@ -71,6 +95,8 @@ export interface RoomPostMeta {
   kind: RoomPostKind;
   /** Server-owned, on the pod's own system line (`kind: "update"`). */
   record?: RoomPostRecord;
+  /** Server-owned, on the card of a slot asking a decision (`RoomPostDecision`). */
+  decision?: RoomPostDecision;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
   /**

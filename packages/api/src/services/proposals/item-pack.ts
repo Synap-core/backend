@@ -167,6 +167,31 @@ export async function readCurrentDispositions(
 }
 
 /**
+ * Is the approval the pod is replaying by itself still the one on the row? Its
+ * claim (`data.autoApply.claimed`, `auto-apply-failed.ts`) is gone once a
+ * person undid, revised or decided the request while the run waited for the
+ * lock. Call it inside the lock.
+ */
+export async function stillClaimedByThePod(
+  proposalId: string,
+  claimed: string,
+  database: Pick<typeof db, "select"> = db
+): Promise<boolean> {
+  const [row] = await database
+    .select({
+      status: proposals.status,
+      claimed: drizzleSql<
+        string | null
+      >`${proposals.data} -> 'autoApply' ->> 'claimed'`,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId));
+  return (
+    row?.status === ProposalStatus.APPROVAL_FAILED && row.claimed === claimed
+  );
+}
+
+/**
  * HOLD a proposal's row (`SELECT ... FOR UPDATE`, in a transaction) for an
  * approval that applies its kept items in ONE write (a board change), from
  * the read of the reviewer's decisions to the flip. `fn` reads the row as it

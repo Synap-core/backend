@@ -309,3 +309,85 @@ describe("the template's Home on an update", () => {
     ).toMatch(/^Opens on "One": offered in the Home picker/);
   });
 });
+
+// Founder, 29 Dec 2026: a template's Home may be a page it ships.
+describe("a page the template ships as its Home", () => {
+  const onPage = (fallback?: string) =>
+    defOf({
+      kind: "document",
+      documentSlug: "money-home",
+      ...(fallback ? { fallback: { kind: "view", viewName: fallback } } : {}),
+    });
+  /** A document of the space, as the template installer stamps it. */
+  async function addDocument(
+    ws: string,
+    type: string,
+    opts: { slug?: string; deleted?: boolean } = {}
+  ): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata, deleted_at)
+       values ($1,$2,$3,'Money',$4,'mem://x','k',1,$5,$6::jsonb,$7)`,
+      [
+        id,
+        USER,
+        ws,
+        type,
+        type === "html" ? "text/html" : "application/pdf",
+        JSON.stringify(
+          opts.slug ? { templateDocument: { slug: opts.slug } } : {}
+        ),
+        opts.deleted ? new Date().toISOString() : null,
+      ]
+    );
+    return id;
+  }
+
+  it("the page the space holds becomes its Home, by its id", async () => {
+    const ws = await newSpace();
+    const page = await addDocument(ws, "html", { slug: "money-home" });
+    const plan = await apply(ws, onPage("One"));
+    expect(plan).toMatchObject({ act: "set", name: "Money" });
+    expect(await homeOf(ws)).toEqual({ to_type: "document", to_id: page });
+    expect(await givenHome(ws)).toBe(`document:${page}`);
+  });
+
+  it("a page the person deleted is not the Home: its fallback view is", async () => {
+    const ws = await newSpace();
+    await addDocument(ws, "html", { slug: "money-home", deleted: true });
+    expect((await apply(ws, onPage("One"))).act).toBe("set");
+    expect(await homeOf(ws)).toEqual({
+      to_type: "view",
+      to_id: await viewId(ws, "One"),
+    });
+  });
+
+  it("with no fallback, a page the space does not hold sets no Home", async () => {
+    const ws = await newSpace();
+    expect((await apply(ws, onPage())).act).toBe("none");
+    expect(await homeOf(ws)).toBeUndefined();
+  });
+
+  it("a document that is not a page or a markdown document is refused as a Home, in plain words", async () => {
+    const ws = await newSpace();
+    const pdf = await addDocument(ws, "pdf");
+    await expect(
+      setScopeHome({
+        anchor: { kind: "workspace", id: ws },
+        choice: { kind: "document", documentId: pdf },
+        userId: USER,
+        workspaceId: ws,
+      })
+    ).rejects.toThrow(/Only an HTML page or a markdown document can be a Home/);
+    expect(await homeOf(ws)).toBeUndefined();
+    // Control: an HTML page through the same door is a Home.
+    const page = await addDocument(ws, "html");
+    await setScopeHome({
+      anchor: { kind: "workspace", id: ws },
+      choice: { kind: "document", documentId: page },
+      userId: USER,
+      workspaceId: ws,
+    });
+    expect(await homeOf(ws)).toEqual({ to_type: "document", to_id: page });
+  });
+});

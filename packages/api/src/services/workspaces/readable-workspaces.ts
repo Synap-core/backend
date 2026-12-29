@@ -1,8 +1,11 @@
 /**
  * The spaces a person is shown in a LISTING: the ones they belong to, plus the
- * pod-visible ones (role "viewer"), archived left out unless asked. ONE read
- * for every door that names spaces (`workspaces.list`, the ⌘K space rows), so
- * a door can never name a space the list would not.
+ * pod-visible ones (role "viewer"), archived left out unless asked. Shared by
+ * `workspaces.list` and the ⌘K space rows, so those two name the same spaces
+ * (Hub REST `GET /workspaces` and `data.spaces` still list their own way).
+ *
+ * An agent holds no seat: it lists its person's spaces, at most as an editor
+ * (`agentRoleCap`, as `getMembership` caps it).
  *
  * The person's floor only: a caller's key grant or binding narrows on top.
  * Rows carry the raw `settings`, so a door that ships them projects first
@@ -10,9 +13,11 @@
  */
 
 import {
+  agentRoleCap,
   db,
   inArray,
   membershipHolderIds,
+  type UserRole,
   workspaceMembers,
 } from "@synap/database";
 import { podVisibleWorkspaceWhere } from "../../utils/user-visible-where.js";
@@ -23,7 +28,6 @@ export async function listReadableWorkspaces(
   opts: { includeArchived?: boolean } = {}
 ) {
   const memberships = await db.query.workspaceMembers.findMany({
-    // An agent holds no seat: it lists the spaces of the person it acts for.
     where: inArray(workspaceMembers.userId, membershipHolderIds(userId)),
     with: {
       workspace: true,
@@ -44,7 +48,8 @@ export async function listReadableWorkspaces(
     if (isHiddenAsArchived(workspace, opts)) continue;
     byId.set(workspace.id, {
       workspace,
-      role: m.role,
+      // A row found through another user's seat is an agent's: capped.
+      role: m.userId === userId ? m.role : agentRoleCap(m.role as UserRole),
       joinedAt: m.joinedAt,
       accessKind: "member",
     });

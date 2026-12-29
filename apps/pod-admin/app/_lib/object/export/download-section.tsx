@@ -28,7 +28,9 @@
  *   Print           the print view (`printHref`), in a new tab. Nothing is
  *                   written.
  *
- * A body that is not text (a web page, a stored file) offers no item: one
+ * A page made from a document offers the pod's PDF alone, and its Share shows
+ * it on paper first (`_lib/personalize/pdf-step.tsx`). Any other body that
+ * is not text (a web page, a stored file) offers no item: one
  * line says why, as while the document is read or when that read failed. An
  * item that is off says why in its own line; a disabled item cannot take
  * focus (React Aria), so the list is also described by the reasons of the
@@ -47,6 +49,7 @@ import { Listbox, ListboxItem, addToast } from "@heroui/react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { StatusPill } from "../../../(admin)/components/status-pill";
+import type { PageSettings } from "../content/made-page";
 import { objectPage } from "../content/markdown-model";
 import { exportT } from "./copy";
 import {
@@ -140,6 +143,8 @@ export function DownloadSection({
                 key={item.key}
                 description={t(item.description)}
                 textValue={t(item.label)}
+                // Its line says who can read the PDF: never cut.
+                classNames={{ description: "whitespace-normal" }}
                 data-download-item={item.key}
                 data-disabled={item.disabled ? "" : undefined}
               >
@@ -210,6 +215,8 @@ export interface DocumentDownload {
   /** The popover opened: the pod is asked whether it makes the PDF. */
   onOpen: () => void;
   onAction: (key: DownloadItemKey) => void;
+  /** Make the pod's PDF, a page's on the paper chosen for it. */
+  makePdf: (paper?: PageSettings) => void;
 }
 
 /**
@@ -217,7 +224,10 @@ export interface DocumentDownload {
  * outside every popover (`WithShare`): its run and its mark outlive a
  * popover that closes.
  */
-export function useDocumentDownload(documentId: string): DocumentDownload {
+export function useDocumentDownload(
+  documentId: string,
+  { madePage = false }: { madePage?: boolean } = {}
+): DocumentDownload {
   const t = exportT();
   const utils = trpc.useUtils();
   const doc = useCopyDocument(documentId);
@@ -234,19 +244,31 @@ export function useDocumentDownload(documentId: string): DocumentDownload {
       ? status.data.pdfEngine
       : "checking";
   const exportPdf = trpc.documents.exportPdf.useMutation();
-  const [receipt, setReceipt] = useState<PdfExportReceipt | null>(null);
+  // Kept with the document it is of (`usePublicCopy`, the same reason).
+  const [made, setMade] = useState<{
+    documentId: string;
+    receipt: PdfExportReceipt;
+  } | null>(null);
+  const receipt = made?.documentId === documentId ? made.receipt : null;
   const state = downloadState({
     document: doc,
+    madePage,
     engine,
     running: exportPdf.isPending,
     keep: status.data?.keep,
   });
 
-  const runPod = async () => {
-    setReceipt(null);
+  const runPod = async (paper?: PageSettings) => {
+    setMade(null);
     try {
-      const out = pdfExportReceipt(await exportPdf.mutateAsync({ documentId }));
-      setReceipt(out.kind === "failed" ? null : out);
+      const out = pdfExportReceipt(
+        await exportPdf.mutateAsync({
+          documentId,
+          // Every paper choice is one of a list, never on or off.
+          ...(paper ? { paper: paper as Record<string, string> } : {}),
+        })
+      );
+      if (out.kind !== "failed") setMade({ documentId, receipt: out });
       // Seen and heard wherever the person is: the popover may be closed.
       addToast({
         title: downloadOutcomeWords(t, out),
@@ -298,6 +320,7 @@ export function useDocumentDownload(documentId: string): DocumentDownload {
     state,
     receipt,
     onOpen: () => setOpened(true),
+    makePdf: (paper) => void runPod(paper),
     onAction: (key) => {
       if (key === "pdf") {
         if (state.pdfRoute === "pod") void runPod();

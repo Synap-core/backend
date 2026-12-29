@@ -180,3 +180,67 @@ describe("an automation that asks first", () => {
     expect(insertPendingProposalMock).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The stamp holds on EVERY grant, whichever branch of the ladder gave it
+ * (review finding 2): it used to sit only in the person-owned branch, after
+ * the producer guard had already returned, so an agent's automation whose
+ * ladder auto-executes, and a run an agent produced whose ladder lifted the
+ * force, wrote without asking. Each stamped row below is the input where the
+ * old placement and the fixed one disagree; each control shows the grant is
+ * the ladder's own when unstamped.
+ */
+describe("an automation that asks first, on every granted branch", () => {
+  it("an agent's automation the ladder auto-executes proposes, filed for that agent", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      actorAgentUserId: "agent-owner",
+      asksFirstWrites: true,
+    });
+    expect(result).toEqual({ proposed: true, proposalId: "proposal-1" });
+    expect(insertPendingProposalMock).toHaveBeenCalledTimes(1);
+    expect(insertPendingProposalMock.mock.calls[0][0]).toMatchObject({
+      agentUserId: "agent-owner",
+    });
+  });
+
+  it("control: unstamped, that agent's write is granted by its ladder", async () => {
+    expect(
+      await checkAutomationWriteOrPropose({
+        ...baseOpts,
+        actorAgentUserId: "agent-owner",
+      })
+    ).toEqual({ granted: true });
+  });
+
+  it("a run an agent produced, whose ladder lifted the force, proposes", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      producerAgentUserId: "producer-agent-optimistic",
+      asksFirstWrites: true,
+    });
+    expect(result).toEqual({ proposed: true, proposalId: "proposal-1" });
+    expect(insertPendingProposalMock.mock.calls[0][0]).toMatchObject({
+      agentUserId: "producer-agent-optimistic",
+    });
+  });
+
+  it("control: unstamped, that produced run is granted by the producer's ladder", async () => {
+    expect(
+      await checkAutomationWriteOrPropose({
+        ...baseOpts,
+        producerAgentUserId: "producer-agent-optimistic",
+      })
+    ).toEqual({ granted: true });
+  });
+
+  it("a ladder denial stands under the stamp (never turned into a proposal)", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      producerAgentUserId: "producer-agent-denied",
+      asksFirstWrites: true,
+    });
+    expect(result).toEqual({ denied: true, reason: "capability denied" });
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
+  });
+});

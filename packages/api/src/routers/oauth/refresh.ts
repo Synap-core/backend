@@ -8,7 +8,7 @@
  * A family has ONE owner (a CHECK in 0340): a pod app CONNECTION (`appId`, an
  * `apps` row) or a DEVICE (`deviceId`, a `person_devices` row whose id is the
  * family id). The rules below are the same for both; only "the live access
- * credential" differs — the connection's agent key, or the device itself
+ * credential" differs — the family's access key, or the device itself
  * (`revokePersonDevice`, whose row every device token is read through).
  *
  * Ported from the Control Plane's `exchangeRefreshToken` /
@@ -20,7 +20,7 @@
  *     NULL wins, so two concurrent redeems never both mint, and the loser is
  *     refused WITHOUT a family revoke (a client retrying is not a thief);
  *   - a token presented AGAIN after its use means two parties hold it (RFC
- *     9700 §4.14.2): its whole family is revoked, and so is the connection's
+ *     9700 §4.14.2): its whole family is revoked, and so is that family's
  *     live access key;
  *   - each successor lives 30 d from its issue: idle expiry, no absolute cap.
  * One difference: the CP walks `replaced_by` links to find a family; here
@@ -30,8 +30,11 @@
  * transaction holding one advisory lock per connection (`app_id`), so a
  * family revoke can never miss a successor being inserted at the same moment.
  *
- * One connection (person × app) has ONE live family, the way it has one live
- * key: a new authorization code starts a new family and ends the others.
+ * A pod app connection (person × app) has one live family PER SIGNED-IN
+ * BROWSER, each with its own live key (0592, `services/app-key-slot.ts`): a new
+ * authorization code starts a new family and ends no other, up to
+ * `MAX_LIVE_SIGN_INS`. A reuse, /revoke or a sign-out ends ONE family and its
+ * key; revoking the app ends them all.
  *
  * The REUSE GRACE (wave PB3b; Auth0's "reuse interval", Okta's "grace
  * period"): a serverless app (a Next.js BFF on Vercel) can present one refresh
@@ -40,7 +43,7 @@
  * own client_id (self-asserted by a public client: evidence, not proof)
  * within `refreshReuseGraceMs()` (30 s by default) of its use gets the
  * SAME pair its first use got: the successor refresh token, while that one is
- * unspent and its family live, and the connection's live access key. Neither
+ * unspent and its family live, and the family's live access key. Neither
  * is stored: a successor's raw token and its key are re-derived from the
  * successor's row id under a key derived from JWT_SECRET
  * (`successorRefreshToken`, `successorAccessToken`), the trust root the hub
@@ -54,17 +57,24 @@
  */
 
 import { createHash, createHmac, randomBytes, randomUUID } from "crypto";
-import { db, and, eq, isNull, drizzleSql as sql } from "@synap/database";
 import {
-  APP_PERSON_KEY_TYPE,
-  apiKeys,
+  db,
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  drizzleSql as sql,
+} from "@synap/database";
+import {
   apps,
+  oauthAuthorizationCodes,
   oauthRefreshTokens,
   personDevices,
 } from "@synap/database/schema";
-import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { revokePersonDevice } from "@synap/database/person-devices";
 
+import { revokeFamilyAccessKeys } from "../../services/app-key-slot.js";
 import {
   getHubInboundKeyPrefix,
   revokeActiveHubInboundKeysForUser,
@@ -74,6 +84,14 @@ import { OAuthError } from "./protocol.js";
 
 /** A refresh token lives this long from its issue; each use issues a new one. */
 export const REFRESH_TOKEN_IDLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * How many browsers one person may be signed in to one pod app from. At the
+ * cap a new sign-in ends the one renewed longest ago, so an app whose session
+ * is lost at each visit cannot pile up live refresh tokens. (Google caps its
+ * refresh tokens per account and client the same way, at 100.)
+ */
+export const MAX_LIVE_SIGN_INS = 20;
 
 /** The reuse grace by default, and the most `OAUTH_REFRESH_REUSE_GRACE_SECONDS` may set. */
 export const REFRESH_REUSE_GRACE_DEFAULT_SECONDS = 30;
@@ -263,38 +281,209 @@ async function insertToken(
   return raw;
 }
 
+/** A live sign-in is its family's one token that is unspent, live and unexpired. */
+const liveHeadOf = (appId: string) =>
+  and(
+    eq(oauthRefreshTokens.appId, appId),
+    isNull(oauthRefreshTokens.revokedAt),
+    isNull(oauthRefreshTokens.lastUsedAt),
+    sql`${oauthRefreshTokens.expiresAt} > now()`
+  );
+
 /**
  * The first refresh token of a new family, at an authorization-code
  * exchange. Returns the RAW token once; only its hash is stored.
  *
- * A pod app connection: the connection's other families end here (the
- * newest consent is the connection). A device: the device IS the family
+ * A pod app connection: a sign-in on one more browser. The others stay (0592);
+ * only past `MAX_LIVE_SIGN_INS` do the ones renewed longest ago end, with
+ * their keys. `opts.familyId` is the family its access key was minted for; the
+ * family's first token takes that id as its own, which is how a sign-in's
+ * date is read back (`listConnectionSignIns`). `opts.codeHash` is the code this
+ * sign-in redeemed. Refused, and that key ended, when the app was revoked or
+ * every sign-in was ended since the code was claimed: ending them deletes the
+ * connection's codes under this same lock (`revokeConnectionRefreshTokens`),
+ * so a missing row means this sign-in was approved before that. A device: the device IS the family
  * (family id = device id), new at this sign-in, and nothing else ends — a
  * person signs in on several computers at once.
  */
 export async function startRefreshFamily(
   conn: RefreshConnection,
-  opts: { capAt?: Date | null } = {}
+  opts: { capAt?: Date | null; familyId?: string; codeHash?: string } = {}
 ): Promise<string> {
-  return db.transaction(async (tx) => {
+  const familyId = conn.deviceId ?? opts.familyId ?? randomUUID();
+  const started = await db.transaction(async (tx) => {
     await lockConnection(tx, conn);
     if (conn.deviceId) {
-      return insertToken(
+      const raw = await insertToken(
         tx,
         { ...conn, appId: null },
-        conn.deviceId,
+        familyId,
         randomUUID(),
         randomBytes(32).toString("base64url"),
         opts.capAt ?? null
       );
+      return { raw, ended: [] as string[] };
     }
-    await tx
-      .update(oauthRefreshTokens)
-      .set({ revokedAt: new Date() })
-      .where(and(ownedBy(conn), isNull(oauthRefreshTokens.revokedAt)));
+    const { appId } = conn;
+    if (!appId || !opts.codeHash) {
+      throw new Error(
+        "oauth refresh: a family needs a device, or an app and its code"
+      );
+    }
+    const [app] = await tx
+      .select({ revokedAt: apps.revokedAt })
+      .from(apps)
+      .where(eq(apps.id, appId))
+      .limit(1);
+    const [code] = await tx
+      .select({ codeHash: oauthAuthorizationCodes.codeHash })
+      .from(oauthAuthorizationCodes)
+      .where(
+        and(
+          eq(oauthAuthorizationCodes.codeHash, opts.codeHash),
+          eq(oauthAuthorizationCodes.appId, appId)
+        )
+      )
+      .limit(1);
+    if (!app || app.revokedAt || !code) return null;
     await sweepExpired(tx, conn);
-    return insertToken(tx, conn, randomUUID());
+    const live = await tx
+      .select({ familyId: oauthRefreshTokens.familyId })
+      .from(oauthRefreshTokens)
+      .where(liveHeadOf(appId))
+      .orderBy(desc(oauthRefreshTokens.createdAt));
+    const ended = [...new Set(live.map((r) => r.familyId))].slice(
+      MAX_LIVE_SIGN_INS - 1
+    );
+    if (ended.length > 0) {
+      await tx
+        .update(oauthRefreshTokens)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            ownedBy(conn),
+            inArray(oauthRefreshTokens.familyId, ended),
+            isNull(oauthRefreshTokens.revokedAt)
+          )
+        );
+    }
+    return { raw: await insertToken(tx, conn, familyId, familyId), ended };
   });
+  if (!started) {
+    await revokeConnectionAccessKey(
+      { ...conn, familyId },
+      "Signed out while this sign-in was being made"
+    );
+    throw new OAuthError(
+      "invalid_grant",
+      "This sign-in was ended before it finished. Sign in again."
+    );
+  }
+  for (const ended of started.ended) {
+    await revokeConnectionAccessKey(
+      { ...conn, familyId: ended },
+      `Signed in on more than ${MAX_LIVE_SIGN_INS} browsers: the one renewed longest ago ends`
+    );
+  }
+  return started.raw;
+}
+
+/** One live sign-in of a pod app connection (one browser). */
+export interface ConnectionSignIn {
+  familyId: string;
+  /**
+   * When its authorization code was redeemed; null when that first token's row
+   * is gone (30 days old) or the family started before 0592.
+   */
+  signedInAt: Date | null;
+  /** When it last got a refresh token: at sign-in, then at each refresh. */
+  renewedAt: Date;
+}
+
+/** The live sign-ins of a connection, the last renewed first. */
+export async function listConnectionSignIns(
+  appId: string
+): Promise<ConnectionSignIn[]> {
+  const heads = await db
+    .select({
+      familyId: oauthRefreshTokens.familyId,
+      renewedAt: oauthRefreshTokens.createdAt,
+    })
+    .from(oauthRefreshTokens)
+    .where(liveHeadOf(appId))
+    .orderBy(desc(oauthRefreshTokens.createdAt));
+  if (heads.length === 0) return [];
+  const first = await db
+    .select({
+      id: oauthRefreshTokens.id,
+      createdAt: oauthRefreshTokens.createdAt,
+    })
+    .from(oauthRefreshTokens)
+    .where(
+      and(
+        eq(oauthRefreshTokens.appId, appId),
+        inArray(
+          oauthRefreshTokens.id,
+          heads.map((h) => h.familyId)
+        )
+      )
+    );
+  const signedIn = new Map(first.map((r) => [r.id, r.createdAt]));
+  return heads.map((h) => ({
+    ...h,
+    signedInAt: signedIn.get(h.familyId) ?? null,
+  }));
+}
+
+/**
+ * End ONE sign-in of this connection: its family and its access key. False
+ * when the connection has no such family still standing.
+ */
+export async function revokeConnectionSignIn(
+  appId: string,
+  familyId: string,
+  reason: string
+): Promise<boolean> {
+  const [token] = await db
+    .select()
+    .from(oauthRefreshTokens)
+    .where(
+      and(
+        eq(oauthRefreshTokens.appId, appId),
+        eq(oauthRefreshTokens.familyId, familyId),
+        isNull(oauthRefreshTokens.revokedAt)
+      )
+    )
+    .limit(1);
+  if (!token) return false;
+  await revokeRefreshFamily(token, reason);
+  return true;
+}
+
+/**
+ * End the pod app sign-in an access key was minted for (/revoke with the
+ * ACCESS token, RFC 7009 §2.1: the grant may go with it): otherwise its
+ * refresh token would mint the next key. False when the family is not found.
+ */
+export async function revokeSignInOfKey(
+  key: { userId: string; oauthFamilyId: string | null },
+  reason: string
+): Promise<boolean> {
+  if (!key.oauthFamilyId) return false;
+  const [token] = await db
+    .select()
+    .from(oauthRefreshTokens)
+    .where(
+      and(
+        eq(oauthRefreshTokens.familyId, key.oauthFamilyId),
+        eq(oauthRefreshTokens.userId, key.userId),
+        sql`${oauthRefreshTokens.appId} is not null`
+      )
+    )
+    .limit(1);
+  if (!token) return false;
+  await revokeRefreshFamily(token, reason);
+  return true;
 }
 
 type RefreshRow = typeof oauthRefreshTokens.$inferSelect;
@@ -443,7 +632,7 @@ async function reuseGrace(
  * Redeem a refresh token for `clientId`: claim it (single-use) and return
  * its connection. Throws `invalid_grant` for an unknown, foreign, revoked or
  * expired token, and for the loser of a concurrent redeem outside the grace;
- * a token already used is a reuse: its family and the connection's live key
+ * a token already used is a reuse: its family and that family's live key
  * are revoked first (`RefreshTokenReuseError`). Within the reuse grace, a
  * token already used (or lost to a concurrent claim) returns with `grace`
  * set instead.
@@ -794,8 +983,9 @@ export async function findRefreshToken(
 }
 
 /**
- * Revoke a token's whole family AND the connection's live access key (a
- * reuse, or RFC 7009 /revoke with a refresh token). Idempotent.
+ * Revoke a token's whole family AND that family's live access key (a reuse, a
+ * sign-out, or RFC 7009 /revoke with a refresh token). The person's other
+ * browsers stay signed in. Idempotent.
  */
 export async function revokeRefreshFamily(
   token: RefreshConnection & { familyId: string },
@@ -817,15 +1007,38 @@ export async function revokeRefreshFamily(
 }
 
 /**
- * Revoke every live refresh token of a connection (the app revoked). Its
- * keys are the caller's to revoke (`revokeApp` revokes them with their
- * grants).
+ * Revoke every live refresh token of every pod app this person connected:
+ * they were removed from the pod. Their keys are the caller's to revoke, after
+ * this (a refresh already minting then fails its rotation). Adding the person
+ * back later revives none of them: they sign in to each app again.
+ */
+export async function revokePersonAppRefreshTokens(
+  userId: string
+): Promise<void> {
+  const connections = await db
+    .select({ id: apps.id })
+    .from(apps)
+    .where(and(eq(apps.ownerUserId, userId), eq(apps.mode, "oauth")));
+  for (const { id } of connections) await revokeConnectionRefreshTokens(id);
+}
+
+/**
+ * End every sign-in of a connection (the app revoked, signed out everywhere,
+ * the person removed), those still being made included: under the connection's
+ * lock, its live refresh tokens are revoked and its authorization codes are
+ * DELETED, waiting (I6) or already claimed. A code exchange that claimed one
+ * finds it gone when it starts its family (`startRefreshFamily`), whichever of
+ * the two takes the lock first; a code issued after this is a new approval.
+ * Its keys are the caller's to revoke, after this.
  */
 export async function revokeConnectionRefreshTokens(
   appId: string
 ): Promise<void> {
   await db.transaction(async (tx) => {
     await lockConnection(tx, { appId });
+    await tx
+      .delete(oauthAuthorizationCodes)
+      .where(eq(oauthAuthorizationCodes.appId, appId));
     await tx
       .update(oauthRefreshTokens)
       .set({ revokedAt: new Date() })
@@ -839,30 +1052,28 @@ export async function revokeConnectionRefreshTokens(
 }
 
 /**
- * The connection's live access credential stops now. A device: the device
- * itself ends (every access token is read through it). A Synap app's key is
- * the PERSON's (`app_person`, founder 2026-10-22), in this connection's key
- * slot: it stops. A pod app's agent is one per (app × person) and holds only
- * this connection's key slot, so its live hub_inbound keys ARE the slot.
+ * The family's live access credential stops now. A device: the device itself
+ * ends (every access token is read through it). A pod app: the PERSON's key
+ * (`app_person`) of this sign-in, in the connection's key slot; the other
+ * browsers' keys stay. A connection from before 12 Nov 2026 may still have an
+ * agent, one per (app × person), holding only this slot: its keys stop too.
  */
 async function revokeConnectionAccessKey(
-  conn: RefreshConnection,
+  conn: RefreshConnection & { familyId: string },
   reason: string
 ): Promise<void> {
   if (conn.deviceId) {
     await revokePersonDevice(db, { deviceId: conn.deviceId, reason });
     return;
   }
-  await revokeApiKeys(db, {
-    where: and(
-      eq(apiKeys.userId, conn.userId),
-      eq(apiKeys.keyType, APP_PERSON_KEY_TYPE),
-      eq(apiKeys.instanceId, oauthKeyInstanceId(conn.clientId, conn.userId)),
-      eq(apiKeys.isActive, true)
-    ),
-    revokedBy: conn.userId,
-    reason,
-  });
+  await revokeFamilyAccessKeys(
+    {
+      holderUserId: conn.userId,
+      instanceId: oauthKeyInstanceId(conn.clientId, conn.userId),
+    },
+    conn.familyId,
+    reason
+  );
   if (!conn.appId) return;
   const [app] = await db
     .select({ agentUserId: apps.agentUserId })

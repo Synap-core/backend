@@ -52,6 +52,7 @@ import {
   userResourceState,
   libraryGroups,
   codeHostLandings,
+  handsOffWindows,
   agentConfigs,
   personalities,
   focusSessions,
@@ -542,6 +543,13 @@ registerVisibility({
   // Composite key (userId, resourceId, resourceType); state is
   // strictly per-user. No workspace column.
   rule: { kind: "user", userColumn: userResourceState.userId },
+});
+
+// Hands-off windows (0595): the person's own, no space.
+registerVisibility({
+  table: handsOffWindows,
+  query: () => db.query.handsOffWindows,
+  rule: { kind: "user", userColumn: handsOffWindows.userId },
 });
 
 registerVisibility({

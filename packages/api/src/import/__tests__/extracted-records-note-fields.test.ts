@@ -33,44 +33,44 @@ const KINDS = new Map([KNOWLEDGE, NOTE].map((k) => [k.slug, k]));
 const SLUGS = new Set(["knowledge", "note"]);
 
 const body =
-  "Fermions: matter. The standard model lists particles. We split the key so no server holds it.";
+  "Flours: bread. The country loaf lists ingredients. We split the key so no server holds it.";
 
 const review = (
   properties: Record<string, unknown>,
   kinds: ReadonlyMap<string, KindShape> = KINDS
 ) =>
   reviewExtractedRecord(
-    { slug: "knowledge", title: "Twelve fermions", properties },
+    { slug: "knowledge", title: "Twelve flours", properties },
     sourceText(body),
     SLUGS,
-    { kinds, noteHeader: "The standard model" }
+    { kinds, noteHeader: "The country loaf" }
   );
 
 describe("the record's own keys are not fields", () => {
   it("strips them without counting them as invented", () => {
     const v = review({
-      title: "Twelve fermions",
+      title: "Twelve flours",
       projectId: "40c8eae1-9612-4ea1-906a-e9dcdd32f099",
       workspaceId: "w",
       profileSlug: "knowledge",
       id: "x",
-      ek_claim: "Matter is made of fermions",
+      ek_claim: "Bread is made of flours",
     });
-    expect(v.properties).toEqual({ ek_claim: "Matter is made of fermions" });
+    expect(v.properties).toEqual({ ek_claim: "Bread is made of flours" });
     expect(v.inventedFields).toEqual([]);
   });
 
   it("takes a body filed as `content` as the record's body", () => {
-    const v = review({ content: "Twelve of them, in three generations." });
-    expect(v.content).toBe("Twelve of them, in three generations.");
+    const v = review({ content: "Twelve of them, in three batches." });
+    expect(v.content).toBe("Twelve of them, in three batches.");
     expect(v.properties).not.toHaveProperty("content");
   });
 });
 
 describe("an explanation is kept only when the note states it", () => {
   it("drops a reason made from the subject's words", () => {
-    const why = "Basic structure of the Standard Model of particle physics.";
-    const v = review({ ek_claim: "Fermions are matter", ek_why: why });
+    const why = "Basic structure of the Country Loaf of ingredient physics.";
+    const v = review({ ek_claim: "Flours are bread", ek_why: why });
     expect(v.properties).not.toHaveProperty("ek_why");
     expect(v.inventedFields).toEqual(["ek_why"]);
   });
@@ -87,7 +87,7 @@ describe("an explanation is kept only when the note states it", () => {
 describe("a description beside a body", () => {
   const description = "A reference video saved for later viewing.";
   // A claim of its own, so the record stays a Knowledge.
-  const ek_claim = "Matter is made of fermions";
+  const ek_claim = "Bread is made of flours";
 
   it("is dropped when the note does not state it", () => {
     const v = review({ content: "Twelve of them.", ek_claim, description });
@@ -138,7 +138,7 @@ describe("a corrected kind keeps none of the old kind's choices", () => {
 describe("inline tags", () => {
   it("reads a tag that starts with a digit or holds an accent, not a number", () => {
     expect(
-      extractInlineTags("#2nd_Brain #Physic #Pensée issue #1\n# Heading")
-    ).toEqual(["2nd_Brain", "Physic", "Pensée"]);
+      extractInlineTags("#2nd_Shed #Baking #Été issue #1\n# Heading")
+    ).toEqual(["2nd_Shed", "Baking", "Été"]);
   });
 });

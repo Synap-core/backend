@@ -261,6 +261,8 @@ async function count(
  * moved back or deleted is missed, and one from before both never fills its
  * place. A check that names its own `windowDays` asks about a period, and falls
  * with it. One that was refused is not counted twice.
+ * A number field (`entities.aggregate`) is read since the goal began by the
+ * verb itself (`runMeasureCheck`), here as on its first count.
  */
 export async function countNow(g: MeasuredGrade): Promise<Counted> {
   const now = await count(g);
@@ -283,8 +285,10 @@ export async function countNow(g: MeasuredGrade): Promise<Counted> {
  * December 2026): only what was FINISHED since the goal began, by the day a
  * thing moved into its status, never its last edit; with no logged move, the
  * day it was made (an old invoice imported as paid today counts as today's). A
- * check that names its own window stays inside it too. `null`: not a board, so
- * nothing says when.
+ * check that names its own window stays inside it too. A number field
+ * (`entities.aggregate`) reads only the records dated (its `dateField`, else
+ * when they were made) from the later of its window's start and the day the
+ * goal began. `null`: neither, so nothing says when.
  */
 export async function countSinceGoalBegan(
   g: MeasuredGrade
@@ -294,6 +298,8 @@ export async function countSinceGoalBegan(
     op?: unknown;
     params?: Record<string, unknown>;
   };
+  // The read takes the later of the two itself.
+  if (op === "entities.aggregate") return count(g, { notBefore: began });
   if (op !== "lifecycle.board") return null;
   return count(g, {
     notBefore: began,
@@ -459,10 +465,15 @@ export async function writeMark(
     .where(eq(projectTracks.id, goal.id));
 }
 
-/** Has anybody graded this check, on any run of the goal? */
+/**
+ * Has anybody graded THIS check, on any run of the goal? A grade of another
+ * check under the same key (the goal's bar or wording changed since) is not
+ * one. A grade made before grades kept what they graded counts, as it always
+ * did.
+ */
 async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
   const rows = await tx
-    .select({ id: sessionEvaluations.id })
+    .select({ criterion: sessionEvaluations.criterion })
     .from(sessionEvaluations)
     .innerJoin(
       focusSessions,
@@ -473,9 +484,13 @@ async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
         eq(focusSessions.trackId, g.trackId),
         eq(sessionEvaluations.criterionKey, g.criterionKey)
       )
-    )
-    .limit(1);
-  return rows.length > 0;
+    );
+  const mine = { statement: g.statement, check: g.check };
+  return rows.some(
+    (r) =>
+      !r.criterion ||
+      sameCriterionCheck(g.criterionKey, mine, r.criterion as typeof mine)
+  );
 }
 
 /**

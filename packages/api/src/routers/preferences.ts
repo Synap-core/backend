@@ -2,12 +2,14 @@
  * Preferences Router - User preferences management
  */
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
+import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import {
   ReviewPreferencesSchema,
   UpdatePreferencesInputSchema,
@@ -23,11 +25,17 @@ import {
 } from "../services/preferences/rail-pins.js";
 import { externalApps, yourApps } from "../services/preferences/your-apps.js";
 import { eq } from "@synap/database";
+import { markHomeSeen } from "../services/preferences/home-seen.js";
 import { readConnectedPodApps } from "../services/preferences/connected-pod-apps.js";
 import {
   readConsoleView,
   writeShowOperations,
 } from "../services/preferences/console-view.js";
+import {
+  editPageTemplates,
+  PAGE_TEMPLATES_MAX,
+  readPageTemplates,
+} from "../services/preferences/page-templates.js";
 import type { Context } from "../context.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { GITHUB_HOST } from "@synap-core/types/preferences/model";
@@ -327,17 +335,10 @@ export const preferencesRouter = router({
    * `homeLastSeenAt` on every device, so "while you were away" follows the
    * person. Server time, owner row only (0333). Returns the stamp written.
    */
-  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => {
-    const now = new Date();
-    await ctx.db
-      .insert(userPreferences)
-      .values({ userId: ctx.userId, homeLastSeenAt: now, updatedAt: now })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: { homeLastSeenAt: now, updatedAt: now },
-      });
-    return { homeLastSeenAt: now.toISOString() };
-  }),
+  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => ({
+    // The ONE write, shared with Hub `PUT /users/me/seen` (never backwards).
+    homeLastSeenAt: await markHomeSeen(ctx.userId),
+  })),
 
   /**
    * Whether the person lets their agents push code, and to which
@@ -838,6 +839,55 @@ export const preferencesRouter = router({
         });
       return { documentPage: input };
     }),
+
+  /**
+   * The person's own page templates (`uiPreferences.pageTemplates`): a name
+   * on a recipe, offered in the Page panel beside the built-in ones. Theirs
+   * only, never shared.
+   */
+  pageTemplates: protectedProcedure.query(async ({ ctx }) => ({
+    templates: await readPageTemplates(ctx.userId),
+  })),
+
+  /** Keep a recipe under a name; the same name in the same type replaces it. */
+  savePageTemplate: protectedProcedure
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(60),
+        type: z.string(),
+        template: z.string(),
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
+      const { recipe } = parsed;
+      return editPageTemplates(ctx.userId, (templates) => {
+        const others = templates.filter(
+          (t) => t.name !== input.name || t.recipe.type !== recipe.type
+        );
+        if (others.length >= PAGE_TEMPLATES_MAX) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `You can keep up to ${PAGE_TEMPLATES_MAX} templates. Remove one first.`,
+          });
+        }
+        return [...others, { id: randomUUID(), name: input.name, recipe }];
+      });
+    }),
+
+  removePageTemplate: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      editPageTemplates(ctx.userId, (templates) =>
+        templates.filter((t) => t.id !== input.id)
+      )
+    ),
 
   /**
    * Which console the caller is shown (founder, 15 Dec 2026, managed pods

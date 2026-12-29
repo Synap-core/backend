@@ -52,6 +52,12 @@ export type RunChainContext = AutomationChainHop & {
    */
   asksFirstWrites?: boolean;
   /**
+   * The space a run in no space saves to (`triggerConfig.saveWorkspaceId` of a
+   * pod-wide automation); read through `runWriteSpace`. Set by the executor
+   * from the automation row on every run; never from the payload.
+   */
+  saveWorkspaceId?: string | null;
+  /**
    * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
    * only (the run session's agent, a created row's provenance). Set by the
    * executor from `resolveAutomationPrincipal`; never read for governance.
@@ -86,7 +92,8 @@ export type RunRideAlong = Pick<
 export interface ExecutionPayload {
   runId: string;
   automationId: string;
-  workspaceId: string;
+  /** Null: the run is in no space (an all-spaces automation). */
+  workspaceId: string | null;
   /**
    * The run's own link in its chain, as THE cause record (`by:
    * "automation"`, this run as `transitionId`). Every job the starter sends

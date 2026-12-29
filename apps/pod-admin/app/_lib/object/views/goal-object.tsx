@@ -71,7 +71,6 @@ import {
   goalWriteFailure,
   readGoalWrite,
   verdictChoice,
-  GOAL_VIEW_COPY,
   VERDICT_BAR_COPY,
   type GoalCriterionRow,
   type GoalStatusMove,
@@ -762,7 +761,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               }
               onRetry={sits.retryPillars}
             />
-            <WhoIsOnIt view={view} />
+            <WhoIsOnIt
+              view={view}
+              onRetry={() => void query.refetch()}
+              retrying={query.isFetching}
+            />
             <GoalRollup standing={sits.standing} onRetry={sits.retry} />
           </>
         ),
@@ -1010,25 +1013,25 @@ function DoneWhen({
 /** What the judge is asked before a decision that carries their words. */
 const NOTE_ASKS = {
   send_back: {
-    label: GOAL_VIEW_COPY.sendBackAsk,
+    label: "goal.ask.sendBack",
     decision: "changes_asked",
     act: "send_back",
     optional: false,
   },
   source: {
-    label: GOAL_VIEW_COPY.sourceAsk,
+    label: "goal.ask.source",
     decision: "accepted",
     act: "accept",
     optional: false,
   },
   own: {
-    label: GOAL_VIEW_COPY.acceptOwnAsk,
+    label: "goal.ask.acceptOwn",
     decision: "accepted",
     act: "accept",
     optional: true,
   },
   take_back: {
-    label: GOAL_VIEW_COPY.takeBackOwnAsk,
+    label: "goal.ask.takeBack",
     decision: "changes_asked",
     act: "take_back",
     optional: false,
@@ -1100,8 +1103,8 @@ function CriterionItem({
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 type-meta text-foreground/65">
         <span>{row.meaning.label}</span>
-        {row.aboutMethod && <span>{GOAL_VIEW_COPY.aboutMethod}</span>}
-        {!row.required && <span>{GOAL_VIEW_COPY.optional}</span>}
+        {row.aboutMethod && <span>{t("goal.row.aboutMethod")}</span>}
+        {!row.required && <span>{t("goal.row.optional")}</span>}
         {row.currentValue && <span>{row.currentValue}</span>}
         {move?.kind === "start" && row.servedByLabel && (
           <span>{row.servedByLabel}</span>
@@ -1214,7 +1217,7 @@ function CriterionItem({
                   isLoading={busy}
                   onPress={() => void run("accepted")}
                 >
-                  {resolveActionLabel("accept", "imperative")}
+                  {resolveActionLabel("accept", "imperative", locale)}
                 </Button>
                 <Button
                   size="sm"
@@ -1222,7 +1225,7 @@ function CriterionItem({
                   variant="flat"
                   onPress={() => setAsking("send_back")}
                 >
-                  Send back
+                  {resolveActionLabel("send_back", "imperative", locale)}
                 </Button>
               </>
             )}
@@ -1233,7 +1236,7 @@ function CriterionItem({
                 variant="flat"
                 onPress={() => setAsking("source")}
               >
-                {GOAL_VIEW_COPY.acceptWithSource}
+                {t("goal.row.acceptWithSource")}
               </Button>
             )}
             {row.acceptOwn && (
@@ -1243,7 +1246,7 @@ function CriterionItem({
                 variant="flat"
                 onPress={() => setAsking("own")}
               >
-                {GOAL_VIEW_COPY.acceptOwn}
+                {t("goal.row.acceptOwn")}
               </Button>
             )}
             {row.takeBackOwn && (
@@ -1253,7 +1256,7 @@ function CriterionItem({
                 variant="light"
                 onPress={() => setAsking("take_back")}
               >
-                {GOAL_VIEW_COPY.takeBackOwn}
+                {t("goal.row.takeBackOwn")}
               </Button>
             )}
           </div>
@@ -1262,7 +1265,7 @@ function CriterionItem({
         <div className="flex flex-col gap-2">
           <Textarea
             minRows={1}
-            label={ask.label}
+            label={t(ask.label)}
             description={t("goal.note.readers")}
             value={note}
             onValueChange={setNote}
@@ -1303,20 +1306,36 @@ function CriterionItem({
 
 // ── Who's on it ─────────────────────────────────────────────────────────────
 
-function WhoIsOnIt({ view }: { view: GoalView }) {
+function WhoIsOnIt({
+  view,
+  onRetry,
+  retrying,
+}: {
+  view: GoalView;
+  /** Reads the goal again: who is on it comes with it. */
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
   const rows = view.participants;
-  // Not read: say so. The owner alone: the header already names them (OMIT).
+  // Not read: say so, with Retry. The owner alone: the header already names
+  // them (OMIT).
   if (rows === null) {
     return (
-      <p className="type-meta text-foreground/65">
-        Who’s on it couldn’t be read.
-      </p>
+      <ResourceRowError
+        compact
+        message={t("goal.who.failed")}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
     );
   }
   if (rows.length <= 1) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="type-caption font-medium text-foreground">Who’s on it</h2>
+      <h2 className="type-caption font-medium text-foreground">
+        {t("goal.who.title")}
+      </h2>
       <ul className="flex flex-col gap-2">
         {rows.map((p) => (
           <li

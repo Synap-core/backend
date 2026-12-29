@@ -12,6 +12,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  ATTENTION_JOIN_MAX_MS,
   attentionReadKey,
   createAttentionShare,
   type AttentionKey,
@@ -302,5 +303,35 @@ describe("a person's own write", () => {
     const again = vi.fn(async () => "again");
     expect(await share.read(key(base()), again, complete)).toBe("after");
     expect(again).not.toHaveBeenCalled();
+  });
+});
+
+describe("a read that never settles", () => {
+  it("is joined up to the join time, then left behind: the next read computes, and is the one shared", async () => {
+    const c = clock();
+    const share = createAttentionShare({ keepMs: 5_000, now: c.now });
+    const hung = deferred<number>();
+    const second = deferred<number>();
+    const compute = vi
+      .fn<() => Promise<number>>()
+      .mockReturnValueOnce(hung.promise)
+      .mockReturnValue(second.promise);
+    const first = share.read(key(base()), compute, complete);
+    c.advance(ATTENTION_JOIN_MAX_MS);
+    const joined = share.read(key(base()), compute, complete);
+    expect(compute).toHaveBeenCalledTimes(1);
+    c.advance(1);
+    const after = share.read(key(base()), compute, complete);
+    const alsoAfter = share.read(key(base()), compute, complete);
+    expect(compute).toHaveBeenCalledTimes(2);
+    second.resolve(2);
+    await expect(after).resolves.toBe(2);
+    await expect(alsoAfter).resolves.toBe(2);
+    // The old one settling late answers its own callers and is not kept.
+    hung.resolve(1);
+    await expect(first).resolves.toBe(1);
+    await expect(joined).resolves.toBe(1);
+    await expect(share.read(key(base()), compute, complete)).resolves.toBe(2);
+    expect(compute).toHaveBeenCalledTimes(2);
   });
 });

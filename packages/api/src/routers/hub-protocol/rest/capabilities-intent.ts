@@ -30,6 +30,7 @@ import { INTENT_SLUG_RE } from "@synap/database/schema";
 import {
   fencedRawVerbPermission,
   GRANT_PERMISSION_MISSING_CODE,
+  intentRunPermission,
   isFencedGrant,
 } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -223,8 +224,7 @@ export const IntentUnavailableSchema = z.object({
 });
 
 /** The permission the intent doors need for `intent`, in the grant grammar. */
-export const intentRunPermission = (intent: string) =>
-  `capability.${intent}.run`;
+export { intentRunPermission };
 
 /** The run body of the intent form: nothing else is accepted from such a key. */
 export const IntentRunRequestSchema = z

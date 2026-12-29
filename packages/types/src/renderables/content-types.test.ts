@@ -38,6 +38,7 @@ describe("the content types", () => {
   it("are every single key of the defaults, then views.<type>", () => {
     expect([...RENDERER_CONTENT_TYPES]).toEqual([
       "document",
+      "slides",
       "entity-card",
       "entity-detail",
       ...ENGINE_PAGE_DEFAULT_SLOTS,
@@ -88,6 +89,16 @@ describe("what a subject is drawn as", () => {
       [
         { kind: "document", documentId: "d", documentType: "markdown" },
         "document",
+      ],
+      // Slides are their own content type, whatever their page's type is.
+      [
+        {
+          kind: "document",
+          documentId: "d",
+          documentType: "html",
+          deck: true,
+        },
+        "slides",
       ],
       [
         {

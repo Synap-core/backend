@@ -204,6 +204,13 @@ export async function workspaceToPackageDefinition(opts: {
             Object.keys(epConstraints).length > 0 ? epConstraints : undefined,
           targetProfileSlug: epConstraints.targetProfileSlug as
             string | undefined,
+          ...(Array.isArray(epConstraints.targetProfileSlugs) &&
+          epConstraints.targetProfileSlugs.length > 1
+            ? {
+                targetProfileSlugs:
+                  epConstraints.targetProfileSlugs as string[],
+              }
+            : {}),
         };
       }),
     });

@@ -61,6 +61,7 @@ import {
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   FRAME_CONNECT_SOURCE_KIND,
+  parseFrameOpen,
 } from "./index.js";
 import {
   ENGINE_PAGE_DEFAULT_SLOTS,
@@ -168,6 +169,10 @@ import {
  * 62 adds a live source (`source.live`, `source.image`) and from 62 also the
  * reads a person alone makes and the target "connect a source" (`liveSource`).
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
+ * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
+ * tables: its shape is 63's.
+ * 65 adds one number over a kind's records (`entities.aggregate`).
+ * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -239,6 +244,14 @@ const RECORDED_SHAPES: Record<number, string> = {
   62: "2b2d9fdd9135fa3d8846f85134963e5003657cfe025031356b2773423aef3a74",
   // 63: printed by this test on the devbox at 3fe6a665 (the Mac runs no tests).
   63: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 64 adds an init field and an open message's placement, neither in the
+  // tables hashed here: its shape is 63's.
+  64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 65: printed by this test in backend#3076's draft run (the Mac runs no tests).
+  65: "5b471040dc16802ec970116509ed5746e4419f59731aac80042037913a1f69b1",
+  // 66: this test's own shape code run on the devbox (the same script
+  // reproduces the recorded 65 hash); CI checks it.
+  66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
 };
 
 describe("the frame contract's version", () => {
@@ -547,6 +560,8 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.aggregate` (frame contract 65): that WHERE, aggregated
+    // (goal-number-field.pglite.test.ts, "space × project").
     // `entities.window` (frame contract 33): space x project is their
     // intersection (entities/window.pglite.test.ts, "a space scope is that
     // space; space × project is their intersection").
@@ -554,6 +569,7 @@ describe("the frame contract's version", () => {
     // and the session's project (`sessionScopeConditions`); the door hands it
     // both (frame-read-ops.open-asks.test.ts, "under a project filter").
     expect(narrowed.sort()).toEqual([
+      "entities.aggregate",
       "entities.count",
       "entities.list",
       "entities.recent",
@@ -661,5 +677,35 @@ describe("the frame contract at 63", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(63);
     expect(CELL_BRIDGE_READ_OPS["sessions.openAsks"]).toEqual(["limit"]);
     expect(isCellBridgeSynapOnlyReadOp("sessions.openAsks")).toBe(true);
+  });
+});
+
+describe("the frame contract at 64", () => {
+  it("is at least 64 from open beside on (an open message keeps the person's ask)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(64);
+    expect(
+      parseFrameOpen({
+        type: "synap:surface:open",
+        surface: {
+          kind: "object",
+          objectKind: "view",
+          objectId: "11111111-1111-4111-8111-111111111111",
+          placement: "side",
+        },
+      })?.surface.placement
+    ).toBe("side");
+  });
+});
+
+describe("the frame contract at 66", () => {
+  it("is at least 66 from a deck edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(66);
+    expect(CELL_BRIDGE_READ_OPS["slides.get"]).toEqual(["documentId"]);
+    expect(isCellBridgeSynapOnlyReadOp("slides.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_slides).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      deck: "structure!",
+    });
   });
 });

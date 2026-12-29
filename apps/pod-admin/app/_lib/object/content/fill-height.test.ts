@@ -11,6 +11,7 @@ import {
   FILL_MIN_HEIGHT,
   fillAncestors,
   fillHeightOf,
+  filledHeightOf,
   scrolledAround,
   type FillNode,
 } from "./fill-height";
@@ -66,6 +67,19 @@ describe("fillHeightOf: the window under where the frame sits", () => {
     expect(
       fillHeightOf({ top: 94, scrolled: 0, viewport: 700, gap: 306 })
     ).toBe(FILL_MIN_HEIGHT);
+  });
+});
+
+describe("filledHeightOf: the window's height, or a taller cell's own when it may grow", () => {
+  it.each([
+    [500, 2400, true, 2400],
+    [500, 300, true, 500],
+    [500, undefined, true, 500],
+    [500, 2400, false, 500],
+    // A bounded region: the frame stretches, it never takes a height.
+    [undefined, 2400, true, undefined],
+  ])("fill %s, reported %s, grows %s: %s", (fill, reported, grows, height) => {
+    expect(filledHeightOf({ fill, reported, grows })).toBe(height);
   });
 });
 

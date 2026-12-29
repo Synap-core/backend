@@ -335,8 +335,20 @@ describe("content is drawn, never injected", () => {
       "public-copy",
       "published-page-frame.tsx"
     );
+    // A page made from a document, before it is made: the console's own pure
+    // renderer's output, reading nothing: small and inert in the panel, its
+    // real size in the full page
+    // (`personalize.dom.test.tsx`).
+    const madePageSite = join(
+      "app",
+      "_lib",
+      "object",
+      "content",
+      "made-page.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
+        madePageSite,
         publishedSite,
         pageSite,
         embedSite,
@@ -366,6 +378,15 @@ describe("content is drawn, never injected", () => {
     expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        // The preview of the Page panel and of its full page, ONE frame: only
+        // one of the two is open (`personalize.dom.test.tsx`).
+        join("app", "_lib", "personalize", "page-preview.tsx"),
+        // The same page as its PDF will be, a step of its Share: ONE frame,
+        // inert, reading nothing.
+        join("app", "_lib", "personalize", "pdf-step.tsx"),
+        // The templates of a type (at most six), each the document in it:
+        // inert, reading nothing, still while settings change.
+        join("app", "_lib", "personalize", "template-gallery.tsx"),
         // The public copy page itself, ONE frame per page.
         join("app", "_lib", "public-copy", "public-copy-page.tsx"),
         // A page shared with one person (`/shared/<id>`): the same published

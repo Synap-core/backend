@@ -38,6 +38,7 @@
  * intentionally NON-FATAL: with no owner yet it is skipped with a log line.
  */
 
+import { PAGE_PAPER } from "@synap-core/markdown-core/made-page";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
@@ -864,7 +865,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // capability criterion (INTENTIONALLY_UNROUTABLE in the
       // intent-reachability tripwire).
       description:
-        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person). params: the op's own (profileSlug, column, windowDays, bucket, count, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
+        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person) | entities.aggregate (one number of a kind's number field: params.field and params.fn sum, avg, min, max or latest; a record with no number makes it unmeasured). params: the op's own (profileSlug, column, windowDays, bucket, count, field, fn, statuses, dateField, trackId...). filters (entities.list, lifecycle.board, entities.aggregate): only the records that match, the entity list's filters ([{ field: 'properties.client', operator: 'equals', value }]); a secret field is refused. Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
       parameters: {
         type: "object",
         required: ["op", "threshold"],
@@ -876,12 +877,20 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
               "lifecycle.board",
               "lifecycle.throughput",
               "attention.count",
+              "entities.aggregate",
             ],
           },
           params: {
             type: "object",
             description:
               "The op's own params (never the space), e.g. { profileSlug: 'deal', column: 'won' }.",
+          },
+          filters: {
+            type: "array",
+            maxItems: 10,
+            items: { type: "object" },
+            description:
+              "entities.list, lifecycle.board and entities.aggregate: count only the records that match, the entity list's filters, e.g. [{ field: 'properties.practice', operator: 'equals', value: 'Run' }]. ANDed under the reader's floor; a secret field is refused; a board takes no status filter (use params.column).",
           },
           threshold: { type: "number" },
           comparator: {
@@ -1868,12 +1877,21 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Print a pod document (Markdown, plain text or an HTML page) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. An HTML page is printed as stored: what it draws with scripts or live reads, and the reader's theme, can be missing from the PDF, so check the result. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is neither text nor an HTML page is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+        "Print a pod document (Markdown, plain text or an HTML page) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. An HTML page is printed as stored: what it draws with scripts or live reads, and the reader's theme, can be missing from the PDF, so check the result. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is neither text nor an HTML page is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document); paper? (an HTML page only: { paper: a4|a4-landscape|letter|letter-landscape, margins: narrow|normal|wide, header: none|title|numbers|both }; left out, it prints as stored).",
       parameters: {
         type: "object",
         required: ["documentId"],
         properties: {
           documentId: { type: "string", format: "uuid" },
+          paper: {
+            type: "object",
+            properties: Object.fromEntries(
+              PAGE_PAPER.map((f) => [
+                f.key,
+                { type: "string", enum: [...f.options] },
+              ])
+            ),
+          },
         },
       },
     },

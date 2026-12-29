@@ -179,6 +179,8 @@ vi.mock("../connector-import-bridge.js", () => ({
 }));
 
 vi.mock("../../utils/entity-link-idempotency.js", () => ({
+  // No record was removed here (declared-record-real-path has those).
+  removedExternalIds: async () => new Set<string>(),
   makeExternalLinkIdempotency: () => ({
     namespace: "connection-sync",
     provider: "google",
@@ -866,6 +868,121 @@ describe("getConnectionSyncStatus", () => {
     );
     // A pod-wide tool row (no workspace) reports null, never undefined.
     expect(rows.every((r) => r.workspaceId === null)).toBe(true);
+  });
+});
+
+describe("getConnectionSyncStatus — the records inside a kind's records", () => {
+  const list = (verb: string, items?: unknown) => ({
+    version: 1,
+    shape: "record",
+    form: "declared",
+    mode: "keep",
+    read: {
+      verb,
+      collection: "items",
+      pageMax: 50,
+      ...(items ? { items } : {}),
+    },
+    record: { kind: items ? "box" : "thing", id: "id", title: "name" },
+  });
+  const statusOf = async (state: Record<string, unknown>) => {
+    h.toolRows = [
+      {
+        id: "tool-1",
+        name: "acme",
+        workspaceId: "ws-1",
+        metadata: {
+          sync: {
+            enabled: true,
+            kinds: {
+              "record.box": {
+                mapping: list("list_boxes", {
+                  read: {
+                    verb: "list_things",
+                    collection: "items",
+                    pageMax: 50,
+                    pageBy: "offset",
+                    params: { id: "{id}", offset: "{offset}" },
+                  },
+                  record: { kind: "thing", id: "id", title: "name" },
+                  linkType: "holds",
+                  total: "total",
+                }),
+              },
+              "record.thing": { mapping: list("list_all_things") },
+            },
+          },
+        },
+      },
+    ];
+    h.toolStates = {
+      "tool-1": { "record.box": { "conn-1": state } },
+    };
+    const rows = await getConnectionSyncStatus({ provider: "acme" });
+    expect(rows.find((r) => r.kind === "record.thing")).not.toHaveProperty(
+      "members"
+    );
+    return rows.find((r) => r.kind === "record.box");
+  };
+  const ran = { phase: "synced", lastRunAt: "2026-09-12T00:00:00.000Z" };
+
+  it("a kind whose members are still coming in says how far it is, beside its synced phase", async () => {
+    const row = await statusOf({
+      ...ran,
+      members: {
+        parents: {
+          a: { gen: 1, done: "t", count: 40, announced: 40 },
+          b: {
+            gen: 1,
+            read: { token: "t", gen: 1, offset: 250, seen: 250 },
+            announced: 6430,
+          },
+        },
+      },
+    });
+    expect(row).toMatchObject({
+      phase: "synced",
+      members: {
+        kind: "record.thing",
+        parents: { done: 1, known: 2 },
+        read: 290,
+        announced: 6470,
+        filling: true,
+        failed: 0,
+      },
+    });
+  });
+
+  it("one that ran and never read a member says so; one that stopped carries its reason", async () => {
+    expect((await statusOf(ran))?.members).toMatchObject({
+      parents: { done: 0, known: 0 },
+      filling: true,
+    });
+    expect(
+      (
+        await statusOf({
+          ...ran,
+          members: {
+            parents: { a: { gen: 0 } },
+            error: "The rule holds them",
+            failure: { errorClass: "validation" },
+          },
+        })
+      )?.members
+    ).toMatchObject({
+      announced: null,
+      filling: true,
+      error: "The rule holds them",
+      failure: { errorClass: "validation" },
+    });
+  });
+
+  it("with every member read, nothing is filling", async () => {
+    const row = await statusOf({
+      ...ran,
+      members: { parents: { a: { gen: 1, done: null, count: 3 } } },
+    });
+    expect(row?.members).toMatchObject({ filling: false, read: 3 });
   });
 });
 

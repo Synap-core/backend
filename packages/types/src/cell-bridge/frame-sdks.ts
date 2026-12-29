@@ -102,11 +102,15 @@ export const SYNAP_WIDGET_SDK = `
   // v2: promise-based data API
   var _pending = {};
   var _pendingId = 0;
-  // A refusal as an Error: its words, and the code the host typed it with
-  // (frame contract 36) as \`code\` and \`data.code\`; none from an older host.
+  // A refusal as an Error: its words, what the host said of it (\`status\`, and
+  // \`data\`: a write's typed result, "conflict" or "stale"), and the code it
+  // typed it with (frame contract 36) as \`code\` and \`data.code\`; none from
+  // an older host. As \`createFrameBridge\` (hooks) rejects.
   function _bridgeError(m) {
     var err = new Error(m.error);
-    if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+    if (typeof m.status === 'string') err.status = m.status;
+    if (m.data && typeof m.data === 'object') err.data = Object.assign({}, m.data);
+    if (typeof m.code === 'string') { err.code = m.code; err.data = Object.assign({}, err.data, { code: m.code }); }
     return err;
   }
 
@@ -202,6 +206,13 @@ export const SYNAP_VIEW_SDK: string = `
   // If SYNAP_WIDGET_SDK already installed it (it doesn't, but guard anyway).
   if (!window.__synap) {
     var QUERY_TIMEOUT_MS = 10000;
+    // A call may ask for its own time (a large save, a model's answer), never
+    // more than this: the host writes the limit, not the cell.
+    var MAX_TIMEOUT_MS = 60000;
+    var _waitFor = function(options) {
+      var ms = options && options.timeoutMs;
+      return typeof ms === 'number' && ms > 0 ? Math.min(ms, MAX_TIMEOUT_MS) : QUERY_TIMEOUT_MS;
+    };
     var _onInitFn = null;
     var _onUpdateFn = null;
     // Last synap:init context, replayed to a LATE onInit registration. ViewFrame
@@ -215,7 +226,9 @@ export const SYNAP_VIEW_SDK: string = `
     // A refusal as an Error, with the host's code (frame contract 36).
     var _bridgeError = function(m) {
       var err = new Error(m.error);
-      if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+      if (typeof m.status === 'string') err.status = m.status;
+      if (m.data && typeof m.data === 'object') err.data = Object.assign({}, m.data);
+      if (typeof m.code === 'string') { err.code = m.code; err.data = Object.assign({}, err.data, { code: m.code }); }
       return err;
     };
 
@@ -248,7 +261,8 @@ export const SYNAP_VIEW_SDK: string = `
           // leave it) too: a host sends it only to a cell that declared it.
           // Contract 37's 'placement' and 'hostInset' (page-cell.ts): sent
           // only to a cell that IS the object's page (presentation: page).
-          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset'];
+          // Contract 64's 'besideKinds': the kinds the host opens beside.
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset', 'besideKinds'];
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }
@@ -326,22 +340,22 @@ export const SYNAP_VIEW_SDK: string = `
         }
       },
       onUpdate: function(fn) { _onUpdateFn = fn; },
-      query: function(operation, params) {
+      query: function(operation, params, options) {
         return new Promise(function(resolve, reject) {
           var id = String(++_pendingId);
           var timer = setTimeout(function() {
             if (_pending[id]) { delete _pending[id]; reject(new Error('SynapBridge: query timed out')); }
-          }, QUERY_TIMEOUT_MS);
+          }, _waitFor(options));
           _pending[id] = { resolve: resolve, reject: reject, timer: timer };
           post({ type: 'synap:query', id: id, operation: operation, params: params || {} });
         });
       },
-      mutate: function(operation, payload) {
+      mutate: function(operation, payload, options) {
         return new Promise(function(resolve, reject) {
           var id = String(++_pendingId);
           var timer = setTimeout(function() {
             if (_pending[id]) { delete _pending[id]; reject(new Error('SynapBridge: mutate timed out')); }
-          }, QUERY_TIMEOUT_MS);
+          }, _waitFor(options));
           _pending[id] = { resolve: resolve, reject: reject, timer: timer };
           post({ type: 'synap:mutate', id: id, operation: operation, payload: payload || {} });
         });

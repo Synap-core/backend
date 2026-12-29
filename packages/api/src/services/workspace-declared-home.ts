@@ -10,8 +10,9 @@
  * only when the catalog's version equals the stamped version: a catalog that
  * moved on holds a newer definition, so the answer is `null`, never the newer
  * one. Also `null`: no template, no stamp, a row with no definition body (the
- * CP's list route omits it), a start page that is not a view or a cell (an app,
- * a url), a view the space no longer has or that matches twice.
+ * CP's list route omits it), a start page that is not a view, a cell or a page
+ * (an app, a url), a view the space no longer has or that matches twice, a page
+ * the space no longer has (a page Home with a fallback view suggests that view).
  *
  * A declared view NAME or slug resolves to the space's view id exactly as the
  * reconcile does (`resolveWorkspacePrimarySurface`).
@@ -22,6 +23,7 @@ import {
   eq,
   readTemplateState,
   resolveWorkspacePrimarySurface,
+  templateDocumentsOfSpace,
 } from "@synap/database";
 import { sql as drizzleSql } from "drizzle-orm";
 import { views } from "@synap/database/schema";
@@ -31,7 +33,10 @@ import { splitTemplateSlug } from "./template-health.js";
 
 /** A template's suggested Home, as the picker can draw it. */
 export type DeclaredHome =
-  { kind: "view"; viewId: string } | { kind: "cell"; cellKey: string } | null;
+  | { kind: "view"; viewId: string }
+  | { kind: "cell"; cellKey: string }
+  | { kind: "document"; documentId: string }
+  | null;
 
 export async function declaredHomeOf(ws: {
   id: string;
@@ -64,8 +69,12 @@ export async function declaredHomeOf(ws: {
   if (!authored) return null;
   if (authored.kind === "cell")
     return { kind: "cell", cellKey: authored.cellKey };
-  if (authored.kind !== "view") return null;
+  if (authored.kind !== "view" && authored.kind !== "document") return null;
   if ("viewId" in authored) return { kind: "view", viewId: authored.viewId };
+  const pages: Record<string, string> = {};
+  if (authored.kind === "document")
+    for (const [slug, page] of await templateDocumentsOfSpace(db, ws.id))
+      if (page.live) pages[slug] = page.id;
   const rows = await db
     .select({
       id: views.id,
@@ -83,8 +92,11 @@ export async function declaredHomeOf(ws: {
           name: v.name,
           ...(typeof v.slug === "string" ? { slug: v.slug } : {}),
         };
-      })
+      }),
+      pages
     );
+    if (resolved?.kind === "document")
+      return { kind: "document", documentId: resolved.documentId };
     return resolved?.kind === "view"
       ? { kind: "view", viewId: resolved.viewId }
       : null;

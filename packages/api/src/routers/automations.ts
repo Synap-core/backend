@@ -25,6 +25,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertOwnerChangesAutomation,
+  assertRunInputAllowed,
+} from "../services/automations/owner-rule.js";
+import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
@@ -74,6 +78,7 @@ import {
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
   readWebhookFilter,
@@ -121,7 +126,11 @@ import {
   syncScheduleWaits,
   withCronTimezone,
   syncPlaybookRunStarters,
+  verifyPermission,
+  pinAutomationPlaybooks,
+  playbookRefsStartedBy,
 } from "@synap/database";
+import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   AutomationColumnsPatch,
   InsertedAutomation,
@@ -759,13 +768,58 @@ function assertValidDailyCap(triggerConfig: unknown): void {
  * goes through `gateAgentAutomationChange`; nothing here bypasses either.
  */
 const TRIGGER_CONFIG_DESCRIPTION =
-  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see).";
+  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record.";
 
 function assertValidAudience(triggerConfig: unknown): void {
   const result = readAutomationAudience(triggerConfig);
   if (!result.ok) {
     throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
   }
+}
+
+/**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
+ * automation that covers all spaces, naming a space the caller may write in.
+ * The run asks again for the owner (`decideAutomationWrite`): this only keeps
+ * a choice that could never work from being stored.
+ */
+async function assertValidSaveSpace(
+  database: AutomationDatabase,
+  triggerConfig: unknown,
+  automationWorkspaceId: string | null | undefined,
+  userId: string
+): Promise<void> {
+  const read = readAutomationSaveSpace(triggerConfig);
+  if (!read.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: read.error });
+  }
+  if (read.value === null) return;
+  if (automationWorkspaceId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "triggerConfig.saveWorkspaceId is only for an automation that covers all spaces: this one belongs to a space and saves there.",
+    });
+  }
+  const access = await verifyPermission({
+    db: database,
+    userId,
+    workspace: { id: read.value },
+    requiredPermission: requiredPermissionFor("create"),
+  });
+  if (!access.allowed) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "You cannot save to that space: it does not exist, or you may not write in it.",
+    });
+  }
+  // A key limited to some spaces points an automation at no other.
+  await assertKeyMayWrite({
+    subjectType: "entity",
+    action: "create",
+    workspaceId: read.value,
+  });
 }
 
 /**
@@ -895,6 +949,12 @@ async function checkAutomationDefinition(
   }
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  await assertValidSaveSpace(
+    database,
+    input.triggerConfig,
+    input.workspaceId,
+    createdBy
+  );
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
   assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
@@ -961,7 +1021,16 @@ async function prepareAutomationForMaterialization(
       adopt: true,
     }
   );
-  if (placed.adopted) input.workspaceId = placed.workspaceId;
+  if (placed.adopted) {
+    input.workspaceId = placed.workspaceId;
+    // Now a space's automation: a save space no longer applies.
+    await assertValidSaveSpace(
+      database,
+      input.triggerConfig,
+      input.workspaceId,
+      createdBy
+    );
+  }
 
   // Normalize template-friendly skill names before either proposal storage or
   // final materialization, so every persisted flow dispatches by stable id.
@@ -3047,9 +3116,6 @@ export const automationsRouter = router({
       } else if (input.workspaceId) {
         // Operator direct write — enforce workspace RBAC (deny if not permitted),
         // but never propose. Pod-wide (no workspaceId) is owner-implicit.
-        const { verifyPermission } = await import("@synap/database");
-        const { requiredPermissionFor } =
-          await import("@synap/governance-policy");
         const result = await verifyPermission({
           db: database,
           userId: ctx.userId!,
@@ -3068,15 +3134,26 @@ export const automationsRouter = router({
       // unless its activation would apply without a person (`statusAtCreate`).
       // A person writing their own automation approves its definition (0466);
       // an agent's create, even one its rules let through, records none.
+      const writer = await personWritingId(ctx, agentUserId);
       const inserted = await insertAutomationAfterGovernance(
         database,
         input,
         owner,
         undefined,
         false,
-        await personWritingId(ctx, agentUserId)
+        writer
       );
       const automationId = inserted?.id ?? null;
+      // The person writing it stands behind the playbooks it starts, as they
+      // are now (`automation-playbook-pin.ts`).
+      if (automationId && writer) {
+        await pinAutomationPlaybooks(
+          database,
+          automationId,
+          playbookRefsStartedBy(input.flowDefinition),
+          input.workspaceId ?? null
+        );
+      }
 
       // B2a: an agent's create is born draft and could never run until a
       // person switched it on, with no card telling them so. File the
@@ -3226,6 +3303,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        input
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "update",
@@ -3290,6 +3373,12 @@ export const automationsRouter = router({
         }
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        await assertValidSaveSpace(
+          database,
+          input.triggerConfig,
+          existing.workspaceId,
+          ctx.userId!
+        );
         assertValidCronTimezone(
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
@@ -3530,9 +3619,10 @@ export const automationsRouter = router({
       // trigger-only edit by the owner carries an approval forward only when
       // it still holds for the stored flow: it never stamps a flow an agent
       // changed that no person saw (security review B). Anyone else changing
-      // what runs (an agent's applied edit, an automation run's own step,
-      // another member; the flow, the trigger, `state` or `metadata`, which
-      // steer a run without being hashed) clears it (review C).
+      // what runs (an agent's applied edit, an automation run's own step:
+      // the flow, the trigger, `state` or `metadata`, which steer a run
+      // without being hashed) clears it (review C). Another member never
+      // gets here with such a change (`assertOwnerChangesAutomation`).
       const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
       const ownerWrites = writer !== null && writer === existing.createdBy;
       const nextDefinition = {
@@ -3608,6 +3698,17 @@ export const automationsRouter = router({
       // re-syncs it in its own door).
       if (triggerChanged) {
         await syncScheduleWaits(database, input.id);
+      }
+      // The owner saving the flow stands behind the playbooks it starts, as
+      // they are now: re-approves one another member edited or moved
+      // (`automation-playbook-pin.ts`).
+      if (ownerWrites && updates.flowDefinition !== undefined) {
+        await pinAutomationPlaybooks(
+          database,
+          input.id,
+          playbookRefsStartedBy(updates.flowDefinition),
+          existing.workspaceId
+        );
       }
 
       return {
@@ -3786,6 +3887,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { status: "active" }
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "activate",
@@ -4285,6 +4392,13 @@ export const automationsRouter = router({
           }
         }
       }
+
+      // A hand-started run reads as the owner: its input is the owner's to
+      // give (`assertRunInputAllowed`).
+      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
+        subjectEntityId: input.subjectEntityId,
+        payload: input.payload,
+      });
 
       if (agentUserId) {
         const perm = await checkPermissionOrPropose({

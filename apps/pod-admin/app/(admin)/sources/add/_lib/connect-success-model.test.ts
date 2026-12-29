@@ -7,6 +7,7 @@ import {
   readCodeHostResult,
   successViewOf,
   verbsOf,
+  feedMarkOf,
 } from "./connect-success-model";
 
 const q = (s: string) => new URLSearchParams(s);
@@ -221,5 +222,44 @@ describe("accountLineOf", () => {
     });
     expect(accountLineOf(svc([null]), "gmail")).toBeNull();
     expect(accountLineOf([], "gmail")).toBeNull();
+  });
+});
+
+describe("verbsOf by package", () => {
+  const integrations = [
+    {
+      name: "acme_cal",
+      containerId: "cap-1",
+      verbs: [{ id: "cal.list", label: "List bookings", governance: "auto" }],
+    },
+    {
+      name: "acme_cal_admin",
+      containerId: "cap-2",
+      verbs: [{ id: "cal.drop", label: "Drop a booking" }],
+    },
+  ];
+  it("a key package's verbs are matched by its capability id, not by a display name", () => {
+    const v = verbsOf(integrations, "Acme Cal", "cap-1");
+    expect(v.map((x) => x.id)).toEqual(["cal.list"]);
+  });
+  it("another package's id brings none of these verbs", () => {
+    expect(verbsOf(integrations, "acme_cal", "cap-9")).toEqual([]);
+  });
+});
+
+describe("feedMarkOf", () => {
+  it("only a first read that ran is a success; a running one waits; the rest ask for a look", () => {
+    expect(feedMarkOf({ state: "synced", at: new Date() })).toBe("success");
+    for (const state of ["loading", "running", "late"] as const) {
+      expect(feedMarkOf({ state })).toBe("waiting");
+    }
+    for (const sync of [
+      { state: "failed", detail: null, retrying: false },
+      { state: "paused" },
+      { state: "notFollowed" },
+      { state: "readFailed" },
+    ] as const) {
+      expect(feedMarkOf(sync)).toBe("attention");
+    }
   });
 });

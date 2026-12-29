@@ -25,7 +25,7 @@ const graph = (dispositions: Record<string, unknown> = {}) =>
         patch: {
           properties: {
             tags: ["Started_project"],
-            folder: "5. Projects/Started projects/Hashguard",
+            folder: "5. Projects/Started projects/Lantern",
           },
         },
       },
@@ -43,9 +43,9 @@ const graph = (dispositions: Record<string, unknown> = {}) =>
 const resolve: UpdateTargetResolver = (kind, id) =>
   kind === "entity" && id === NOTE
     ? {
-        name: "Hashguard",
+        name: "Lantern",
         profileSlug: "note",
-        values: { title: "Hashguard", properties: { content: OLD_TEXT } },
+        values: { title: "Lantern", properties: { content: OLD_TEXT } },
       }
     : undefined;
 
@@ -64,7 +64,7 @@ describe("an update of an existing record", () => {
       refs: ["c0_src78-fill", "c0_src78~text"],
       kind: "entity",
       profileSlug: "note",
-      targetName: "Hashguard",
+      targetName: "Lantern",
     });
     expect(card!.fields.map((f) => f.key)).toEqual([
       "tags",
@@ -108,7 +108,7 @@ describe("an update of an existing record", () => {
 describe("an update the pod could not read", () => {
   it("says nothing of what it held (never 'was empty' for a value not read)", () => {
     const fields = buildProposalGraph(graph(), undefined, undefined, () => ({
-      name: "Hashguard",
+      name: "Lantern",
     })).updates![0]!.fields;
     for (const f of fields) expect(f.beforeEmpty).toBeUndefined();
   });

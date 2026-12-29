@@ -172,6 +172,10 @@ export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
     "perf.report": PERF_READ_PERMISSION,
   });
 
+/** The permission an intent's run needs (`capability.<intent>.run`). */
+export const intentRunPermission = (intent: string) =>
+  `capability.${intent}.run`;
+
 /** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
 export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
   FENCED_RAW_VERB_PERMISSIONS
@@ -1544,6 +1548,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `personalities`). The person's roster, which no space holds: a PERSON door
   // on `agent`, the subject `personalities` reads under (grant-read.ts).
   [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
+  // The person's ONE "last seen" marker (`rest/users.ts`, `user_preferences`
+  // owner row): the person's own account-level row, which no space holds, so
+  // an app (always pinned to spaces) reads it with `preference.read`. Its write
+  // half, `PUT /users/me/seen`, names the gate itself (`preference.update`).
+  [/^\/users\/me\/seen\/?$/, PERSON("preference")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -2858,6 +2867,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
     "signals.classify": GATED, // writes nothing
     "playbooks.promote": GATED,
     "playbooks.update": GATED,
+    "entities.deleteEntities": GATED,
     "entities.deleteEntity": GATED,
     "documents.createDocument": GATED,
     "documents.patchDocument": GATED,

@@ -2578,7 +2578,7 @@ interface EntityUpdateTargetRow {
 /**
  * An `update_entity` names the record it rewrites (its title, its kind) and,
  * while still pending, what each of its fields holds now (its properties, its
- * title), so its card reads "Hashguard · Folder: — → 5. Projects/…" instead of
+ * title), so its card reads "Lantern · Folder: — → 5. Projects/…" instead of
  * "Entity" over a JSON object (S3 run 6121331d). Once applied the record
  * holds the proposed values: only the name is read. Composed after the skill
  * reads: a skill update keeps its own.

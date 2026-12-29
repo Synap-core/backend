@@ -48,7 +48,7 @@
  * understands.
  */
 
-import { cleanLoginHint } from "@synap-core/types/sign-in";
+import { cleanLoginHint, cleanSignInHint } from "@synap-core/types/sign-in";
 import {
   AppAccessAskSyntaxError,
   formatSynapAsk,
@@ -76,6 +76,7 @@ import {
   mintAppOAuthAccessKey,
   reuseAppOAuthAccessKey,
   type AppOAuthAccessKey,
+  type AppOAuthSignIn,
 } from "../../services/app-connect.js";
 import { apiKeyService } from "../../services/api-keys.js";
 import { AGENT_KEY_TTL_DAYS } from "../../services/hub-integration-registration.js";
@@ -126,6 +127,7 @@ import {
   redeemRefreshToken,
   releaseRefreshClaim,
   revokeRefreshFamily,
+  revokeSignInOfKey,
   rotateRefreshToken,
   startRefreshFamily,
   successorAccessToken,
@@ -497,6 +499,19 @@ oauthApp.get("/authorize", async (c) => {
   // ENFORCES them server-side (consent.ts `reauthenticationRequired`).
   const loginHint = cleanLoginHint(q.login_hint);
   if (loginHint) target.searchParams.set("login_hint", loginHint);
+  // `synap_sign_in=cloud`: the SDK sends it only after a Synap Cloud chooser
+  // return it verified, so /login may start Synap Cloud sign-in by itself
+  // (one tap, not two). Exactly that value, a pod app's only (the SDK is its
+  // sender; an MCP client or an unknown client has no such handshake). A hint:
+  // see `SIGN_IN_HINT_CLOUD` for what a hostile link can and cannot cause.
+  const signInHint = cleanSignInHint(q.synap_sign_in);
+  if (
+    signInHint &&
+    validated.client.clientKind === "cimd" &&
+    !isMcpClient(validated.client)
+  ) {
+    target.searchParams.set("synap_sign_in", signInHint);
+  }
   // `prompt=consent` asks for the screen itself ("Update access" in an app):
   // dropped here, an app approved for the whole pod was allowed silently and
   // the person could never change what it may do (`podConsentDecision`).
@@ -570,18 +585,21 @@ async function asGrantRefusal<T>(run: () => Promise<T>): Promise<T> {
  * A pod app's access key for a connection: re-derived from the connection's
  * CURRENT approval every time (`mintAppOAuthAccessKey`). Revoked, nothing
  * approved, not this person's connection: the grant is gone (`invalid_grant`).
- * `plainKey`: a refresh's key is its successor's (`successorAccessToken`).
+ * `signIn`: the refresh family (one browser) the key is for; it replaces that
+ * family's key only. `plainKey`: a refresh's key is its successor's
+ * (`successorAccessToken`).
  */
 async function mintAppKey(
   connection: { clientId: string; userId: string; appId: string },
+  signIn: AppOAuthSignIn,
   plainKey?: string
 ): Promise<AppOAuthAccessKey> {
   return asGrantRefusal(() =>
-    mintAppOAuthAccessKey(
-      plainKey
-        ? { ...appKeyArgs(connection), plainKey }
-        : appKeyArgs(connection)
-    )
+    mintAppOAuthAccessKey({
+      ...appKeyArgs(connection),
+      ...signIn,
+      ...(plainKey ? { plainKey } : {}),
+    })
   );
 }
 
@@ -642,7 +660,7 @@ function appManageUrl(publicId: string): string | null {
 
 /**
  * `grant_type=refresh_token` (RFC 6749 §6), pod apps only: redeem the token
- * (single-use; a reuse revokes its family and the live key), mint a key from
+ * (single-use; a reuse revokes its family and that family's key), mint a key from
  * the connection's CURRENT approval, then issue the successor. A `scope`
  * parameter is ignored: what the key reaches is the approval, never the
  * request. Every refusal of the token itself is one `invalid_grant`.
@@ -738,7 +756,11 @@ async function exchangeAppRefreshToken(
   let minted: AppOAuthAccessKey;
   let refreshToken: string;
   try {
-    minted = await mintAppKey(connection, successorAccessToken(successorId));
+    minted = await mintAppKey(
+      connection,
+      { familyId: redeemed.familyId },
+      successorAccessToken(successorId)
+    );
     refreshToken = await rotateRefreshToken(redeemed, successorId);
   } catch (err) {
     // A refusal of the grant (revoked, emptied, family dead) keeps the token
@@ -825,7 +847,8 @@ async function refreshWithinGrace(
   const reused = await asGrantRefusal(() =>
     reuseAppOAuthAccessKey({ ...appKeyArgs(connection), accessToken })
   );
-  const key = reused ?? (await mintAppKey(connection));
+  const key =
+    reused ?? (await mintAppKey(connection, { familyId: redeemed.familyId }));
   await confirmGraceSuccessor(redeemed);
   logger.info(
     {
@@ -1073,10 +1096,14 @@ oauthApp.post("/token", async (c) => {
         userId: claimed.userId,
         appId: claimed.appId,
       };
-      const minted = await mintAppKey(connection);
-      // A new family; the connection's older ones end (one live family per
-      // connection, as it has one live key).
-      const refreshToken = await startRefreshFamily(connection);
+      // A new family, named before the mint so its key carries it: one more
+      // browser signed in. The person's other browsers keep theirs (0592).
+      const familyId = randomUUID();
+      const minted = await mintAppKey(connection, { familyId, isNew: true });
+      const refreshToken = await startRefreshFamily(connection, {
+        familyId,
+        codeHash: claimed.codeHash,
+      });
       logger.info(
         {
           clientId: claimed.clientId,
@@ -1226,8 +1253,10 @@ oauthApp.post("/token", async (c) => {
 // Plane retires a grant it holds whichever door minted it.
 //
 // A pod app's REFRESH token is accepted too (spec 17 §6.7): its whole family
-// and the connection's live access key are revoked. `token_type_hint` only
-// orders the two lookups (§2.1): a miss on the hinted kind tries the other.
+// and that family's live access key are revoked: one browser signed out, the
+// person's others not. Its ACCESS token ends the same family (§2.1), or its
+// refresh token would mint the next key. `token_type_hint` only orders the two
+// lookups (§2.1): a miss on the hinted kind tries the other.
 //
 // A Synap app's device (0340): its refresh token OR its access token ends the
 // whole device — the app's "sign out" (person-device-token.ts).
@@ -1367,6 +1396,19 @@ oauthApp.post("/revoke", async (c) => {
         "pod-oauth: /revoke by a client the token was not issued to"
       );
       return c.json(UNAUTHORIZED_REVOKE, 400);
+    }
+
+    // A pod app's access key: its whole sign-in ends (refresh family and key).
+    if (
+      key.keyType === APP_PERSON_KEY_TYPE &&
+      key.oauthFamilyId &&
+      (await revokeSignInOfKey(key, "OAuth token revocation (RFC 7009)"))
+    ) {
+      logger.info(
+        { keyId: key.id, familyId: key.oauthFamilyId },
+        "pod-oauth: pod app signed out by its access token"
+      );
+      return c.body(null, 200);
     }
 
     // The ONE revoke door (drops the verification cache, so the key stops

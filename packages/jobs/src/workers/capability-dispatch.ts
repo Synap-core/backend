@@ -60,9 +60,14 @@ export type CapabilityExecutorInput = {
     sessionId: string;
     agentUserId: string | null;
     authorAgentUserId?: string | null;
-    /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
-    asksFirst?: boolean;
   } | null;
+  /**
+   * The automation is stamped to ask first (`automationAsksFirst`, founder,
+   * 27 Dec 2026, session dacc0961): a write verb proposes even for its owner,
+   * and the proposal is FILED despite `suppressProposal`. Its own field, not
+   * inside `automationRun`, so it holds for a run with no session.
+   */
+  asksFirstWrites?: boolean;
 };
 
 type CapabilityExecutor = (
@@ -85,7 +90,7 @@ export function registerCapabilityExecutor(fn: CapabilityExecutor): void {
  */
 export type NeedVerbResolver = (input: {
   need: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }) => Promise<{ verbId: string } | { reason: string }>;
 
@@ -138,7 +143,7 @@ export type PlaybookRunnerChainContext = AutomationChainHop & {
 export interface PlaybookRunnerInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
   params?: Record<string, unknown>;
   subjectId?: string;
@@ -155,6 +160,13 @@ export interface PlaybookRunnerInput {
    */
   goalTemplateOverride?: string;
   chainContext?: PlaybookRunnerChainContext;
+  /**
+   * The automation asks first (`RunChainContext.asksFirstWrites`): the spine
+   * stamps the session `metadata.governance.forceProposeWrites`, as for a
+   * stamped playbook, so every write in it proposes. See
+   * `RunPlaybookInput.forceProposeWrites`.
+   */
+  forceProposeWrites?: boolean;
   /**
    * Forwarded verbatim to the run spine — see `InstantiateInput.
    * onMissingRequired` (@synap/api). The automation step passes `"refuse"`
@@ -243,7 +255,7 @@ export function getPlaybookRunner(): PlaybookRunner | null {
 export interface PlaybookReadinessInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }
 export type PlaybookReadiness =
@@ -277,7 +289,7 @@ export function getPlaybookReadinessGate(): PlaybookReadinessGate | null {
 export interface SessionSchedulerInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
   params?: Record<string, unknown>;
   subjectId?: string | null;
@@ -330,7 +342,29 @@ export async function dispatchViaCapabilityRouter(
   // Automations have NO interactive review surface — suppress proposal
   // persistence so a recurring run can't flood the proposal queue; an
   // unapproved verb returns a plain `deny` (fail-closed by the caller).
+  // The one exception is the router's own: a run of an automation that asks
+  // first (`asksFirstWrites`) files its write's proposal anyway.
   return capabilityExecutor({ ...input, suppressProposal: true });
+}
+
+/**
+ * The node output of a write an automation that ASKS FIRST filed for its
+ * owner's yes (founder, 27 Dec 2026, session dacc0961): a success that waits,
+ * like an output step whose write was proposed (`{ status: "proposed" }`), so
+ * the run goes on and finishes instead of failing. Only for a run that asks
+ * first: any other `proposed` stays a refusal.
+ */
+export function askedFirstOutput(
+  proposalId: string,
+  ran: { verbId?: string; skillId?: string }
+): Record<string, unknown> {
+  return {
+    status: "proposed",
+    proposed: true,
+    proposalId,
+    ...(ran.verbId ? { verbId: ran.verbId } : {}),
+    ...(ran.skillId ? { skillId: ran.skillId } : {}),
+  };
 }
 
 /**
@@ -348,7 +382,7 @@ export async function dispatchViaCapabilityRouter(
 export async function dispatchOutputVerb(
   verbId: string,
   config: Record<string, unknown>,
-  workspaceId: string,
+  workspaceId: string | null,
   actingUserId: string,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. When an AGENT produced the
   // trigger firing a HUMAN-owned automation, this facet/relation verb would run
@@ -356,7 +390,10 @@ export async function dispatchOutputVerb(
   // despite an agent being the real cause. Guard against the producer first and
   // FAIL CLOSED on a block, matching the `proposed`/`deny` fail-closed below.
   // Absent → owner-only governance, unchanged.
-  producerAgentUserId?: string | null
+  producerAgentUserId?: string | null,
+  // The run's automation asks first (`RunChainContext.asksFirstWrites`): the
+  // verb's write is filed for the owner's yes and the step reports it proposed.
+  run?: { asksFirstWrites?: boolean }
 ): Promise<Record<string, unknown>> {
   // The output verbs are `<subjectType>.<action>` shaped (e.g. `entity_facet.attach`,
   // `graph.link`) — split on the first dot so the producer ladder sees the honest
@@ -377,14 +414,19 @@ export async function dispatchOutputVerb(
         : `${verbId} cannot auto-execute: an agent produced this trigger, so a human-owned automation may not run it ungoverned (confused-deputy guard).`
     );
   }
+  const asksFirstWrites = run?.asksFirstWrites === true;
   const dispatch = await dispatchViaCapabilityRouter({
     verbId,
     parameters: config,
     workspaceId,
     userId: actingUserId,
+    ...(asksFirstWrites ? { asksFirstWrites: true } : {}),
   });
   if (dispatch.kind === "deny") {
     throw new Error(`${verbId} refused by capability gate: ${dispatch.reason}`);
+  }
+  if (dispatch.kind === "proposed" && asksFirstWrites) {
+    return askedFirstOutput(dispatch.proposalId, { verbId });
   }
   if (dispatch.kind === "proposed") {
     throw new Error(

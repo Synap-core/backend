@@ -1145,7 +1145,9 @@ describe("W2 typed ask doors", () => {
       ).rows[0]!.metadata.roomPost as { answer?: unknown }
     ).answer;
 
-  it("words in the room do NOT answer a closed choose — the question is answered, the slot stays owed", async () => {
+  // Founder, 28 Dec 2026: a card is never stamped answered by a reply that
+  // answered nothing. It stays open, where the person still answers it.
+  it("words in the room do NOT answer a closed choose — the slot stays owed and its card open", async () => {
     const { sessionId, channelId } = await seedAsk({
       ...CHOOSE,
       allowOther: false,
@@ -1155,7 +1157,7 @@ describe("W2 typed ask doors", () => {
     const s = await slot(sessionId);
     expect(s.owner).toBe("human");
     expect(s.answer).toBeUndefined();
-    expect(await questionAnswer(qid)).toBeDefined();
+    expect(await questionAnswer(qid)).toBeUndefined();
     expect(
       h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE)
     ).toHaveLength(0);
@@ -1198,6 +1200,70 @@ describe("W2 typed ask doors", () => {
     const s = await slot(sessionId);
     expect(s.owner).toBe("human");
     expect(s.answer).toBeUndefined();
-    expect(await questionAnswer(qid)).toBeDefined();
+    // Conversation, not an answer: the question stays open.
+    expect(await questionAnswer(qid)).toBeUndefined();
+  });
+
+  // ── a typed yes / no on a confirm (founder, 28 Dec 2026) ─────────────────
+
+  const CONFIRM = {
+    mode: "confirm",
+    yes: { label: "Accept" },
+    no: { label: "Reject" },
+  };
+
+  it("a bare typed “Yes!” answers an open confirm as its tap", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    await ownerReply(channelId, "Yes!");
+    const s = await slot(sessionId);
+    expect(s.answer).toMatchObject({
+      text: "Yes",
+      value: { type: "confirm", confirmed: true },
+    });
+  });
+
+  it("a bare typed “non” answers it no", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    await ownerReply(channelId, "non");
+    expect((await slot(sessionId)).answer).toMatchObject({
+      value: { type: "confirm", confirmed: false },
+    });
+  });
+
+  it("a yes with more words is words: refused by the confirm, the slot owed and the card left open", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    const qid = await agentQuestion(channelId);
+    await ownerReply(channelId, "yes, but only for EU");
+    const s = await slot(sessionId);
+    expect(s.owner).toBe("human");
+    expect(s.answer).toBeUndefined();
+    // CONTROL: before the fix the refused reply stamped the card answered.
+    expect(await questionAnswer(qid)).toBeUndefined();
+  });
+
+  it("a bare yes reaches the open confirm card past a newer question in words", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    // A newer question about no slot.
+    const later = await send(
+      app({ agentUserId: IS_AGENT }),
+      "POST",
+      `/threads/${channelId}/messages`,
+      {
+        role: "assistant",
+        content: "Anything else?",
+        userId: OWNER,
+        kind: "question",
+      }
+    );
+    expect(later.status).toBe(200);
+    const laterId = ((await later.json()) as { messageId: string }).messageId;
+    await ownerReply(channelId, "ok");
+    expect((await slot(sessionId)).answer).toMatchObject({
+      value: { type: "confirm", confirmed: true },
+    });
+    expect(await questionAnswer(laterId)).toBeUndefined();
   });
 });

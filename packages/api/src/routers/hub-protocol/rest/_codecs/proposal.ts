@@ -6,6 +6,7 @@
  * effect via the event chain.
  */
 
+import { withoutRemovalItems } from "../../../../services/proposals/list-lean.js";
 import { materializedIdsOf } from "../../../../services/proposals/stamp-materialized.js";
 import { z } from "@hono/zod-openapi";
 import {
@@ -293,7 +294,8 @@ export function withProposalClass<T extends Record<string, unknown>>(
     // `view=full` door passes its rows through — `data.failure.detail` is the
     // redacted raw executor error, written for the AI explanation path, and
     // this projection is a client answer. See `failure-projection.ts`.
-    ...projectProposalRowForViewer(row),
+    // A list never answers with a large removal's thousands of records.
+    ...projectProposalRowForViewer(withoutRemovalItems(row)),
     ...proposalClassFields(
       String(row.proposalType ?? ""),
       String(row.targetType ?? ""),

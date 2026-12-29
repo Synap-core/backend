@@ -17,8 +17,8 @@
  *     space, key grant, pod-wide rows; the listing rule; a project's scope),
  *     because the index's own floor is a copy;
  *  4. scores every row on one 0..1 scale (`score.ts`), drops what is under
- *     the floor, orders bigger objects first (project, space, goal, the rest;
- *     score inside a tier) and pins the first as `top`.
+ *     the floor, orders name matches first, then bigger objects (project,
+ *     space, goal, the rest; score inside a tier), and pins the first as `top`.
  *
  * A kind the words (or the caller) NAMED carries `count`: its records among
  * the index's matches that pass the database floor and the score floor, so it
@@ -802,9 +802,10 @@ export async function paletteSearch(
     }
   }
 
-  // 3. One list: dedupe by id (best score), drop under the floor, bigger
-  // objects first (project, space, goal, then the rest: `comparePaletteRows`),
-  // best score first inside a tier. `top` is the first row of that order that
+  // 3. One list: dedupe by id (best score), drop under the floor, name
+  // matches first (score from `PALETTE_NAME_MATCH_FLOOR`), then bigger objects
+  // (project, space, goal, then the rest: `comparePaletteRows`), best score
+  // first inside a tier. `top` is the first row of that order that
   // reaches `PALETTE_TOP_FLOOR`: a weak big object never cancels the pin. The
   // pinned row stays in `rows` too (as before; the frame draws it once).
   const byId = new Map<string, PaletteRow>();

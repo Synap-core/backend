@@ -60,7 +60,7 @@ import {
 import {
   getDb,
   isUsableInSpace,
-  usableInSpaceWhere,
+  findStartedPlaybook,
   notUsableInSpaceReason,
   eq,
   and,
@@ -415,7 +415,7 @@ export interface InstantiateInput {
    */
   stageOnly?: string;
   /** The workspace the session runs in (verified membership upstream). */
-  workspaceId: string;
+  workspaceId: string | null;
   /** The human/agent starting the run. */
   userId: string;
   params?: Record<string, unknown>;
@@ -581,28 +581,14 @@ export interface InstantiateInput {
 export async function resolveRunnablePlaybook(input: {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
 }): Promise<Playbook> {
   const db = await getDb();
 
-  let playbook = input.playbookId
-    ? ((await db.query.playbooks.findFirst({
-        where: eq(playbooks.id, input.playbookId),
-      })) as Playbook | undefined)
-    : undefined;
-  if (!playbook && input.playbookName) {
-    // By name: the space's own, then one shared with it, then a pod-wide one.
-    playbook = (await db.query.playbooks.findFirst({
-      where: and(
-        eq(playbooks.name, input.playbookName),
-        usableInSpaceWhere(playbooks.workspaceId, input.workspaceId, {
-          type: "playbook",
-          id: playbooks.id,
-        })
-      ),
-      orderBy: drizzleSql`case when ${playbooks.workspaceId} = ${input.workspaceId} then 0 when ${playbooks.workspaceId} is null then 2 else 1 end`,
-    })) as Playbook | undefined;
-  }
+  // By id, else by name: the space's own, then one shared with it, then a
+  // pod-wide one. The ONE lookup, shared with the automation's playbook pin
+  // (`findStartedPlaybook`), so the pin is on the playbook that runs.
+  const { playbook } = await findStartedPlaybook(db, input);
   if (!playbook) {
     throw new TRPCError({
       code: "NOT_FOUND",

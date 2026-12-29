@@ -27,6 +27,7 @@ import {
   IMPORT_CORPUS_EXPIRE_SECONDS,
   IMPORT_CORPUS_SEND_OPTIONS,
 } from "../import-corpus-worker.js";
+import { CONNECTION_SYNC_RUN_EXPIRE_SECONDS } from "../connection-sync-run.js";
 import { REACTIONS_RETRY } from "../reactions.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -116,6 +117,20 @@ describe("long-walk queue policy (import-corpus)", () => {
       retryLimit: 0,
       expireInSeconds: IMPORT_CORPUS_EXPIRE_SECONDS,
     });
+  });
+});
+
+describe("long-walk queue policy (connection-sync-run)", () => {
+  // The scheduled tick walks every connection, a page at a time. On the
+  // 15-minute default it was delivered again beside itself while it ran.
+  it("has its own expiry, so its queue is retryLimit 0, and a dead run is given up before two ticks pass", () => {
+    const block =
+      indexSrc.match(/const LONG_WALK_QUEUES[\s\S]*?\]\s*\)\s*;/)?.[0] ?? "";
+    expect(block).toMatch(
+      /\[CONNECTION_SYNC_RUN_QUEUE,\s*CONNECTION_SYNC_RUN_EXPIRE_SECONDS\]/
+    );
+    expect(CONNECTION_SYNC_RUN_EXPIRE_SECONDS).toBeGreaterThan(15 * 60);
+    expect(CONNECTION_SYNC_RUN_EXPIRE_SECONDS).toBeLessThan(60 * 60);
   });
 });
 

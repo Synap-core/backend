@@ -154,6 +154,7 @@ import {
   isAiDispatchNode,
   type AutomationSkipReason,
   type PlaybookRunMode,
+  readAutomationSaveSpace,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -319,7 +320,7 @@ function normalizeCommandId(raw: unknown): string | undefined {
 async function executeAutomationFlow(params: {
   automationId: string;
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   payload: Record<string, unknown>;
   automationContext: RunChainContext;
@@ -423,8 +424,14 @@ async function executeAutomationFlow(params: {
     chainProducerAgentUserId,
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
+  const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
+    // Always set, so a child never inherits its parent's choice.
+    saveWorkspaceId:
+      workspaceId === null && automation.workspaceId === null && saveSpace.ok
+        ? saveSpace.value
+        : null,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
     asksFirstWrites:
@@ -595,9 +602,12 @@ async function executeAutomationFlow(params: {
           sessionId,
           agentUserId: principal.governedAgentUserId,
           authorAgentUserId: principal.authorAgentUserId,
-          ...(automationContext.asksFirstWrites ? { asksFirst: true } : {}),
         }
       : null;
+  // The automation asks first (`automationAsksFirst`): handed to every
+  // capability dispatch on its own, so it holds whether or not the run has a
+  // session (`automationRun` is null for a session-less run).
+  const asksFirstWrites = automationContext.asksFirstWrites === true;
   let automationRun = automationRunOf(runSessionId);
   // A `delay` resume re-enters its own session: another run may have reused
   // the room meanwhile, so the session names THIS run's link again before a
@@ -1609,6 +1619,7 @@ async function executeAutomationFlow(params: {
                             ownerId,
                             producerAgentUserId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1632,6 +1643,7 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             triggerConnectionId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1674,7 +1686,8 @@ async function executeAutomationFlow(params: {
                             includeDocuments?: boolean;
                           },
                           context,
-                          workspaceId
+                          workspaceId,
+                          ownerId
                         );
                         break;
                       case "runs_query":
@@ -1739,6 +1752,7 @@ async function executeAutomationFlow(params: {
                             workspaceId,
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1872,6 +1886,7 @@ async function executeAutomationFlow(params: {
                 workspaceId,
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
+                asksFirstWrites,
               });
               break;
             }
@@ -1920,7 +1935,8 @@ async function executeAutomationFlow(params: {
                   limit?: number;
                 },
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -1987,7 +2003,8 @@ async function executeAutomationFlow(params: {
               output = await executeMessagesQueryStep(
                 data,
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -2091,6 +2108,7 @@ async function executeAutomationFlow(params: {
                   stepRun,
                   producerAgentUserId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               break;
@@ -2127,6 +2145,7 @@ async function executeAutomationFlow(params: {
                   producerAgentUserId,
                   triggerConnectionId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               // The tool that lists records leaves out what the `query` step
@@ -2666,7 +2685,7 @@ async function executeAutomationFlow(params: {
  */
 export async function previewAutomationRun(input: {
   automation: typeof automations.$inferSelect;
-  workspaceId: string;
+  workspaceId: string | null;
   triggerPayload: Record<string, unknown>;
   subjectEntityId: string | null;
   triggeredBy: string | null;

@@ -77,7 +77,9 @@ const viewRun = (over: object = {}) => ({
   ...over,
 });
 
-const PROPOSES = { decision: "propose", reasonCode: "CAPABILITY_PROPOSE" };
+// Its own reason code (not the generic CAPABILITY_PROPOSE): the run door files
+// the proposal on it and the review says why the run asks.
+const PROPOSES = { decision: "propose", reasonCode: "AUTOMATION_ASKS_FIRST" };
 
 describe("gateCapabilityExecution — an automation that asks first", () => {
   beforeEach(() => {

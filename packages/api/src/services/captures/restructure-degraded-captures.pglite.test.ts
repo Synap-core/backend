@@ -458,8 +458,14 @@ describe("the degraded-capture sweep", () => {
 
     const budget = await degradedCapture({ reason: "llm_budget_exceeded" });
     const auth = await degradedCapture({ reason: "is_auth_error" });
+    // Saved while the account had no credits: structured after the top-up.
+    const credits = await degradedCapture({ reason: "credits_empty" });
     await sweep();
-    expect(replayed.map((s) => s.sourceDocumentId)).toEqual([budget, auth]);
+    expect(replayed.map((s) => s.sourceDocumentId)).toEqual([
+      budget,
+      auth,
+      credits,
+    ]);
   });
 
   it("stageIntakeSource keeps the failure class and the actor on the marker", async () => {

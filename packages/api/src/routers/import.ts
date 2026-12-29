@@ -8,6 +8,8 @@
 
 import { z } from "zod";
 import { router, workspaceProcedure, podProcedure } from "../trpc.js";
+import { getDb } from "@synap/database";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { createLogger } from "@synap-core/core";
 import { ImportOrchestrator } from "../services/import-orchestrator.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -238,6 +240,11 @@ export const importRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // Importing contacts needs write access in the space: the queued job
+      // creates records directly, so check before anything is queued.
+      await assertWorkspaceWrite(await getDb(), ctx.userId, {
+        workspaceId: ctx.workspaceId,
+      });
       const orchestrator = new ImportOrchestrator({
         workspaceId: ctx.workspaceId!,
         userId: ctx.userId!,

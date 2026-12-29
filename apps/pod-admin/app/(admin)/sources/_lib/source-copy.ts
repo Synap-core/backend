@@ -17,6 +17,16 @@ export const en = {
   "summary.synced": "Up to date. Last brought in {when}.",
   "summary.synced.never": "Up to date.",
   "summary.paused": "It brings nothing in while paused.",
+  // The records inside the records it brings (the songs of each playlist).
+  "members.progress":
+    "Bringing in {members}: {read} so far, {done} of {known} {parents} done.",
+  "members.progressOf":
+    "Bringing in {members}: {read} of {announced} so far, {done} of {known} {parents} done.",
+  "members.notStarted": "Its {members} have not been read yet.",
+  "members.stopped":
+    "Some {members} did not come in: {done} of {known} {parents} done.",
+  "members.failed":
+    "{n, plural, one {# could not be read and is tried again.} other {# could not be read and are tried again.}}",
   // A failure: ONE sentence per remedy, never the raw error (Sources wave
   // 9783abbc, defect 5); the raw text is only behind "Details".
   "failure.reconnect":
@@ -122,6 +132,8 @@ export const en = {
   // One part of that line: a record its provider could not read is not a rule.
   "feed.skipPart.unreadable": "{n} couldn’t be read",
   "feed.skipPart.rule": "{n} by {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# left out because you removed it from the pod} other {# left out because you removed them from the pod}}",
   "feed.unchanged": "Checked {n}, nothing changed",
   "feed.repeats": "Repeats · next {date}",
   "feed.repeatsNoNext": "Repeats",
@@ -130,6 +142,7 @@ export const en = {
     "{n, plural, one {# item waits} other {# items wait}} for your review",
   "feed.byRule": "by {rule}",
   "feed.unreadable": "couldn’t be read",
+  "feed.removed": "because you removed it from the pod",
   "feed.anItem": "An item",
   "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
@@ -203,6 +216,14 @@ export const fr: Catalog<typeof en> = {
   "summary.synced": "À jour. Dernier apport {when}.",
   "summary.synced.never": "À jour.",
   "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
+  "members.progress":
+    "Apporte les {members} : {read} pour l’instant. {parents} : {done} sur {known}.",
+  "members.progressOf":
+    "Apporte les {members} : {read} sur {announced} pour l’instant. {parents} : {done} sur {known}.",
+  "members.notStarted": "Pas encore lu : {members}.",
+  "members.stopped": "Il manque des {members}. {parents} : {done} sur {known}.",
+  "members.failed":
+    "{n, plural, one {# n’a pas pu être lu, nouvel essai au prochain passage.} other {# n’ont pas pu être lus, nouvel essai au prochain passage.}}",
   "failure.reconnect":
     "Sa connexion à {service} ne fonctionne plus : connectez-la à nouveau.",
   "failure.provider_setup":
@@ -301,6 +322,8 @@ export const fr: Catalog<typeof en> = {
   "feed.skipPart.unreadable":
     "{n, plural, one {# illisible} other {# illisibles}}",
   "feed.skipPart.rule": "{n} par {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# laissé de côté car vous l’avez retiré du pod} other {# laissés de côté car vous les avez retirés du pod}}",
   "feed.unchanged": "{n} relus, rien n’a changé",
   "feed.repeats": "Se répète · prochaine le {date}",
   "feed.repeatsNoNext": "Se répète",
@@ -309,6 +332,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
   "feed.byRule": "par {rule}",
   "feed.unreadable": "illisible",
+  "feed.removed": "car vous l’avez retiré du pod",
   "feed.anItem": "Un élément",
   "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",

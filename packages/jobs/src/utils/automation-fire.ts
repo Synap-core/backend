@@ -142,9 +142,8 @@ export interface AutomationFire {
   boss: AutomationStartSender;
   automationId: string;
   /**
-   * The space the run runs in. Null only for a pod-wide automation's cron
-   * tick (no event names a space); the matcher and `run_flow` refuse that
-   * case themselves.
+   * The space the run runs in. Null: an all-spaces automation whose tick or
+   * event names no space (`run_flow` still refuses that case itself).
    */
   runWorkspaceId: string | null;
   /** What `{{trigger.*}}` reads in the steps. */

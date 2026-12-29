@@ -16,8 +16,7 @@
  * Plus the behavioural half: a pod-wide automation that IS returned fires, its
  * run is stamped with the EVENT's workspace (not NULL) — the
  * no-cross-workspace-widening property — and a pod-wide automation matched by a
- * pod-wide event, where no workspace exists on either side, is skipped rather
- * than dispatched with a NULL workspace.
+ * pod-wide event, where no workspace exists on either side, runs in no space.
  *
  * What is NOT proven here: Postgres' actual evaluation of the predicate. The
  * shape is locked; the runtime behaviour needs a live PG run.
@@ -254,12 +253,32 @@ describe("pod-wide automation selection", () => {
     ]);
   });
 
-  it("includes the NULL-workspace branch for a pod-wide (null-workspace) event", async () => {
+  it("selects only pod-wide automations for a no-space entity event", async () => {
+    selectResults = [[]];
+
+    await handleAutomationTriggerMatch({
+      data: { ...ENTITY_EVENT, workspaceId: null },
+    });
+
+    // No floor read, no space branch: the person-bound NULL branch alone.
+    expect(whereArgs).toHaveLength(1);
+    expect(hasWorkspaceUnion(whereArgs[0], "workspace_id")).toBe(false);
+    expect(podWideBranchActorIds(whereArgs[0], "workspace_id")).toEqual([
+      "user-1",
+      "agent-of-user-1",
+    ]);
+  });
+
+  it("still unions the actor's floor for a no-space inbound message", async () => {
     // [0] workspace-member floor, [1] pod-visible workspaces, [2] automations
     selectResults = [[], [], []];
 
     await handleAutomationTriggerMatch({
-      data: { ...ENTITY_EVENT, workspaceId: null },
+      data: {
+        ...ENTITY_EVENT,
+        eventType: "external_message.received.completed",
+        workspaceId: null,
+      },
     });
 
     const automationsWhere = whereArgs[whereArgs.length - 1];
@@ -300,20 +319,15 @@ describe("pod-wide automation selection", () => {
     expect(runValues.workspaceId).toBe("ws-1");
   });
 
-  it("does not dispatch when a pod-wide event matches a pod-wide automation (no workspace to run in)", async () => {
-    // BOTH sides NULL: `workspaceId ?? automationWorkspaceId` is NULL, and the
-    // executor's payload is typed `workspaceId: string` with every downstream
-    // read scoped by `eq(..., workspaceId)`. Dispatching NULL would open a run
-    // that sits in `running` against an empty scope. Skip loudly instead.
+  it("runs a pod-wide automation on a pod-wide event in no space", async () => {
     selectResults = [
-      [], // workspace-member floor
-      [], // pod-visible workspaces
       [
         {
           id: "auto-pod-wide",
           triggerConfig: { eventPattern: "entity.create.*" },
           workspaceId: null,
-        },
+          createdBy: "user-1",
+        } as never,
       ],
     ];
 
@@ -321,7 +335,10 @@ describe("pod-wide automation selection", () => {
       data: { ...ENTITY_EVENT, workspaceId: null },
     });
 
-    expect(bossSend).not.toHaveBeenCalled();
-    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).toHaveBeenCalledTimes(1);
+    expect(bossSend.mock.calls[0]![1]).toMatchObject({
+      automationId: "auto-pod-wide",
+      workspaceId: null,
+    });
   });
 });

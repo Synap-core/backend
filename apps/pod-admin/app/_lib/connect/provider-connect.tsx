@@ -27,10 +27,7 @@
 import { Button } from "@heroui/react";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
-import {
-  normalizeServiceId,
-  resolveServiceName,
-} from "@synap-core/types/service-marks";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -52,6 +49,7 @@ import {
   findProviderRow,
   isCodeHostProvider,
   providerConnectView,
+  sameService,
   startRefusalOf,
   type CardConnectionState,
   type ConnectWait,
@@ -164,13 +162,6 @@ export function useStartSignIn() {
   // control naming a missing procedure.
   const isPending = session.isPending;
   return { start, isPending };
-}
-
-/** Two names of one service (`gmail`, `google-mail`), by the marks' door. */
-function sameService(a: string, b: string): boolean {
-  if (a === b) return true;
-  const id = normalizeServiceId(a);
-  return Boolean(id) && id === normalizeServiceId(b);
 }
 
 /**
