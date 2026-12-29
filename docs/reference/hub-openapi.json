@@ -11715,6 +11715,84 @@
         }
       }
     },
+    "/users/me/seen": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "When the person last looked",
+        "description": "The person's ONE \"last seen\" marker (`seenAt`, null = never stamped), the same stamp pod admin's Home reads, so \"what moved since you left\" follows the person across devices. A scoped key (an app signed in as you) needs `preference.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The marker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No hub-protocol.read, or no preference.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["Users"],
+        "summary": "Mark that the person has looked",
+        "description": "Sets the person's ONE \"last seen\" marker to `at` (default now), the stamp pod admin's Home shares. A time more than a few minutes in the future is refused (400), and the marker never moves backwards: the later of the stored and the given time is kept, and returned. A PERSON's act only: an agent key is refused `PERSON_ONLY` (an agent marking you as having looked would hide what moved from you). A scoped key (an app signed in as you) needs `preference.update`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The marker now stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "seenAt": { "type": ["string", "null"] } },
+                  "required": ["seenAt"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or `at` in the future",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "PERSON_ONLY (agent key) or GRANT_DENIED (no preference.update)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/operations/{id}": {
       "get": {
         "tags": ["Operations"],
@@ -18568,6 +18646,90 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{id}/approve-in-app": {
+      "post": {
+        "tags": ["Proposals"],
+        "summary": "Approve an ordinary request with a tap inside a trusted app",
+        "description": "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). Required: a request revised since is refused with 409 and nothing changes."
+                  },
+                  "comment": { "type": "string", "maxLength": 2000 }
+                },
+                "required": ["expectedRevision"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposal approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "proposalId": { "type": "string" },
+                    "proposal": { "$ref": "#/components/schemas/Proposal" }
+                  },
+                  "required": ["success", "proposalId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "`code: OPEN_THE_SHEET` — approve on the pod's sheet",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many approvals",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -42410,6 +42572,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42447,6 +42610,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42484,6 +42648,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42521,6 +42686,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42558,6 +42724,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42595,6 +42762,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42632,6 +42800,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42669,6 +42838,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42706,6 +42876,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42772,6 +42943,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42809,6 +42981,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42846,6 +43019,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42883,6 +43057,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42920,6 +43095,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42957,6 +43133,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42994,6 +43171,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",

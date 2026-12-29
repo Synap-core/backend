@@ -1363,3 +1363,175 @@ describe("a question with no output named is its own ask", () => {
     expect((await sessionOf(sessionId)).expected_outputs).toHaveLength(0);
   });
 });
+
+// Founder, 28 Dec 2026: when an AI asks the person to decide, the room shows
+// the whole decision and, once decided, what they decided, as TEXT any AI
+// reading the room gets.
+describe("a decision's card is the whole decision, and says what was decided", () => {
+  const TITLE = "Pricing model";
+  const CHOOSE = {
+    mode: "choose" as const,
+    options: [
+      { label: "Per seat", value: "seat" },
+      { label: "Usage based", value: "usage", recommended: true },
+    ],
+  };
+  const CONFIRM = {
+    mode: "confirm" as const,
+    yes: { label: "Accept", description: "Marks the decision accepted" },
+    no: { label: "Reject", description: "Marks the decision rejected" },
+  };
+
+  async function seedDecision(ask: object = CHOOSE) {
+    const decisionId = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind, agent_user_id, created_at, updated_at)
+       values ($1, $2, 'decision', $3, '{"decisionStatus":"proposed"}'::jsonb, 'ai_agent', $4, now(), now())`,
+      [decisionId, OWNER, TITLE, BOT]
+    );
+    const seeded = await seed([
+      {
+        kind: "decision",
+        key: "pricing",
+        label: TITLE,
+        status: "pending",
+        owner: "human",
+        blockedReason: "decision",
+        why: "Seats until we have usage data.",
+        ref: { kind: "entity", id: decisionId },
+        decisionId,
+        ask,
+        askedBy: BOT,
+        askCause: { kind: "decision", ref: { kind: "entity", id: decisionId } },
+        owedSince: new Date(Date.now() - 60_000).toISOString(),
+      },
+    ]);
+    await projectRoomAsks(seeded.sessionId);
+    return { ...seeded, decisionId };
+  }
+  const cardOf = async (channelId: string) =>
+    (await rowsOf(channelId)).find(
+      (r) => r.metadata?.roomPost?.kind === "question"
+    )!;
+  const patchDecisionSlot = (
+    sessionId: string,
+    patch: Partial<ExpectedOutput>
+  ) =>
+    updateExpectedOutputsLocked(sessionId, (current) =>
+      current.map((o, i) => (i === 0 ? { ...o, ...patch } : o))
+    );
+
+  it("open: the card's text holds the question, its summary and every option, the recommended marked; the same as data", async () => {
+    const { channelId, decisionId } = await seedDecision();
+    const card = await cardOf(channelId);
+    expect(card.content).toBe(
+      "Pricing model\n\nSeats until we have usage data.\n\nOptions:\n- Per seat\n- Usage based (recommended)"
+    );
+    expect(card.metadata.roomPost!.decision).toEqual({
+      entityId: decisionId,
+      title: TITLE,
+      summary: "Seats until we have usage data.",
+      options: [
+        { label: "Per seat" },
+        { label: "Usage based", recommended: true },
+      ],
+    });
+  });
+
+  it("a yes / no decision's card offers Accept and Reject", async () => {
+    const { channelId } = await seedDecision(CONFIRM);
+    expect((await cardOf(channelId)).content).toContain(
+      "Options:\n- Accept\n- Reject"
+    );
+  });
+
+  it("tapped: the room post says the decision, and the card is rewritten to say who decided what, once", async () => {
+    const { sessionId, channelId } = await seedDecision();
+    const answered = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: TITLE,
+      value: { type: "chip", chip: { label: "Usage based", value: "usage" } },
+    });
+    expect(answered.status).toBe("answered");
+    await deliver();
+    await projectRoomAsks(sessionId);
+    const rows = await rowsOf(channelId);
+    const card = rows.find((r) => r.metadata?.roomPost?.kind === "question")!;
+    // CONTROL: before, the post was the bare pick ("Usage based").
+    const others = rows.filter((r) => r.id !== card.id).map((r) => r.content);
+    expect(others).toContain("Antoine decided “Pricing model”: Usage based");
+    expect(others).not.toContain("Usage based");
+    expect(card.content).toMatch(
+      /^Decided: Pricing model → Usage based, by Antoine, /
+    );
+    // The decision stays whole beneath it.
+    expect(card.content).toContain("- Usage based (recommended)");
+    expect(card.metadata.roomPost!.decision).toMatchObject({
+      chosen: "Usage based",
+      decidedBy: { id: OWNER, name: "Antoine" },
+    });
+  });
+
+  it("a confirm answered (a typed yes reads the same): Decided … → Accept, no line beside it", async () => {
+    const { sessionId, channelId } = await seedDecision(CONFIRM);
+    await patchDecisionSlot(sessionId, {
+      answer: {
+        text: "Yes",
+        messageId: null,
+        answeredBy: OWNER,
+        answeredAt: new Date().toISOString(),
+        value: { type: "confirm", confirmed: true },
+      },
+      owner: undefined,
+    });
+    await projectRoomAsks(sessionId);
+    const rows = await rowsOf(channelId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.content).toMatch(
+      /^Decided: Pricing model → Accept, by Antoine, /
+    );
+  });
+
+  it("decided on the decision itself: the card says it and the room gets ONE line saying the same", async () => {
+    const { sessionId, channelId, decisionId } = await seedDecision();
+    await q(`update entities set properties = $2::jsonb where id = $1`, [
+      decisionId,
+      JSON.stringify({
+        decisionStatus: "accepted",
+        chosenOption: "usage",
+        decidedAt: new Date().toISOString(),
+      }),
+    ]);
+    await patchDecisionSlot(sessionId, {
+      retiredAt: new Date().toISOString(),
+      retiredReason: "decision_resolved",
+    });
+    await projectRoomAsks(sessionId);
+    // CONTROL: without the key on the line a redelivery posts a second.
+    await projectRoomAsks(sessionId);
+    const rows = await rowsOf(channelId);
+    const card = rows.find((r) => r.metadata?.roomPost?.kind === "question")!;
+    expect(card.metadata.roomPost).toMatchObject({ state: "resolved" });
+    const decided = card.content.split("\n\n")[0]!;
+    expect(decided).toMatch(
+      /^Decided: Pricing model → Usage based, by Antoine, /
+    );
+    expect(rows.filter((r) => r.id !== card.id).map((r) => r.content)).toEqual([
+      decided,
+    ]);
+  });
+
+  it("CONTROL: a withdrawn decision ask is not decided: its words stay", async () => {
+    const { sessionId, channelId } = await seedDecision();
+    const before = (await cardOf(channelId)).content;
+    await patchDecisionSlot(sessionId, {
+      retiredAt: new Date().toISOString(),
+      retiredReason: "superseded",
+    });
+    await projectRoomAsks(sessionId);
+    const card = await cardOf(channelId);
+    expect(card.content).toBe(before);
+    expect(card.metadata.roomPost).not.toHaveProperty("decision.chosen");
+  });
+});

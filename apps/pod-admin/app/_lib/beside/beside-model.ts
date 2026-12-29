@@ -21,8 +21,8 @@ import { parseOpenParams } from "../../open/open-params";
  * proposal, a space) opens as a page, as before.
  *
  * `time` is not an object kind: it is a document's own time (its requests,
- * versions and comments, the time panel), opened by the Time door of the
- * document page. Its id is the DOCUMENT's uuid (`besideObject`).
+ * versions and comments, the time panel), opened by the version chip of
+ * the document page. Its id is the DOCUMENT's uuid (`besideObject`).
  */
 export const BESIDE_KINDS = [
   "entity",

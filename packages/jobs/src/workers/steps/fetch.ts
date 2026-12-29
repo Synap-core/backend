@@ -5,6 +5,7 @@ import { resolveTemplate } from "../template-resolve.js";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   guardAgentOutwardEffect,
+  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
@@ -24,6 +25,8 @@ type FetchStepOpts = {
   producerAgentUserId?: string | null;
   /** The run's governed agent (`RunChainContext.actorAgentUserId`). */
   governedAgentUserId?: string | null;
+  /** The automation asks first (`RunChainContext.asksFirstWrites`). */
+  asksFirstWrites?: boolean;
 };
 
 /** What a fetch step would send, before any secret is resolved. */
@@ -83,6 +86,21 @@ export async function planFetchStep(
         ? `fetch denied by the governance of the agent this automation runs for: ${outward.reason ?? "denied"}`
         : `fetch not sent: this automation runs under its agent's rules, and a request reaches outside the pod. A person approves this automation before it sends.`
     );
+  }
+  // ASKS FIRST: a request that writes (any method but GET or HEAD) is never
+  // sent without the owner's yes, the webhook node's rule; a read runs.
+  const method = String(data.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    const askedFirst = guardAsksFirstOutboundSend({
+      asksFirstWrites: opts.asksFirstWrites,
+      subjectType: "webhook",
+    });
+    if ("block" in askedFirst) {
+      throw new PolicyBlockedError(
+        askedFirst.kind,
+        `fetch not sent: ${askedFirst.reason}`
+      );
+    }
   }
 
   // Resolve template variables in url, headers, body

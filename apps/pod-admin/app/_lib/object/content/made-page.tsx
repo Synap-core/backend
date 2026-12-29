@@ -6,15 +6,18 @@
  * (`@synap-core/markdown-core/made-page`), run here on the same text and
  * facts, in the console's one page frame. It wears what the made page will:
  * the console's tokens, then the project's brand (`anchor`), inside the
- * frame only. Nothing answers its reads (no `surface`), and it is a picture:
- * drawn small, not focusable, no link to follow.
+ * frame only. Nothing answers its reads (no `surface`), and no link in it
+ * leads anywhere. In the panel it is a picture: drawn small, not focusable. In
+ * the full page (`large`) it has its real size and scrolls.
  *
  * The recipe's lists come through here too: this folder is the console's one
  * door to `@synap-core/markdown-core` (`__tripwires__/content-renderer`).
  */
 
 import { useMemo } from "react";
+import { useTheme } from "next-themes";
 import {
+  pageOutline,
   renderPage,
   type PageLanguage,
   type PageRecipe,
@@ -23,13 +26,16 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { FillRegionContext } from "./fill-height";
 import { HtmlFrame } from "./html-frame";
+import { PreviewWithPlaces, withPlaces } from "./page-places";
 
 export {
   PAGE_TYPES,
   PAGE_VARIABLES,
   countSpeakerNotes,
   defaultRecipe,
+  isPageType,
   pageDate,
+  parseRecipe,
   recipeKey,
   settingsOf,
   templatesOf,
@@ -44,6 +50,14 @@ export {
 /** How small each type is drawn: a page's column, a whole slide, a sheet's width. */
 const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3, pdf: 0.42 };
 
+/**
+ * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
+ * address is no link. Every tag in the page is the renderer's own (the
+ * document's text is escaped), so this meets no other `<a href`.
+ */
+const withoutLinks = (page: string): string =>
+  page.replace(/<a href="[^"]*"/g, '<a style="text-decoration:underline"');
+
 export function MadePagePreview({
   documentId,
   workspaceId,
@@ -53,6 +67,7 @@ export function MadePagePreview({
   recipe,
   lang,
   label,
+  large,
 }: {
   /** The source document: its project's brand is the page's. */
   documentId: string;
@@ -65,11 +80,50 @@ export function MadePagePreview({
   lang: PageLanguage;
   /** What the picture shows, in words. */
   label: string;
+  /**
+   * The full page's: its real size, scrolling in its box, beside the list of
+   * its slides or sections. The words the list needs.
+   */
+  large?: {
+    listLabel: string;
+    unnamed: (n: number) => string;
+    onEscape: () => void;
+  };
 }) {
-  const html = useMemo(
-    () => renderPage({ title, markdown, recipe, variables, lang }),
-    [title, markdown, recipe, variables, lang]
+  const { resolvedTheme } = useTheme();
+  const isLarge = Boolean(large);
+  const { html, places } = useMemo(() => {
+    const input = { title, markdown, recipe, variables, lang };
+    const page = withoutLinks(renderPage(input));
+    if (!isLarge) return { html: page, places: [] };
+    const list = pageOutline(input);
+    return {
+      html: withPlaces(page, list),
+      places: list,
+    };
+  }, [title, markdown, recipe, variables, lang, isLarge]);
+  const frame = (
+    <FillRegionContext.Provider value>
+      <HtmlFrame
+        // Another page, or another theme, is another frame: a frame handed new
+        // HTML may add an entry to the browser's history, and Back would step
+        // through settings.
+        key={`${resolvedTheme}${html}`}
+        html={html}
+        workspaceId={workspaceId}
+        title={label}
+        anchor={{ kind: "document", id: documentId }}
+        fill
+      />
+    </FillRegionContext.Provider>
   );
+  if (large) {
+    return (
+      <PreviewWithPlaces type={recipe.type} places={places} {...large}>
+        {frame}
+      </PreviewWithPlaces>
+    );
+  }
   const scale = SCALE[recipe.type];
   const size = `${100 / scale}%`;
   return (
@@ -84,15 +138,7 @@ export function MadePagePreview({
         className="absolute left-0 top-0 flex origin-top-left flex-col"
         style={{ width: size, height: size, transform: `scale(${scale})` }}
       >
-        <FillRegionContext.Provider value>
-          <HtmlFrame
-            html={html}
-            workspaceId={workspaceId}
-            title={label}
-            anchor={{ kind: "document", id: documentId }}
-            fill
-          />
-        </FillRegionContext.Provider>
+        {frame}
       </div>
     </div>
   );

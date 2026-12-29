@@ -110,8 +110,7 @@ import {
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
-import { TimeDoor } from "../../_lib/object/time/time-panel";
-import { DocumentVersionLine } from "../../_lib/object/time/version-circles";
+import { VersionChip } from "../../_lib/object/time/version-chip";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
@@ -358,64 +357,53 @@ export function DocumentView({
       onShowSource={source ? () => setMode("source") : undefined}
     />
   );
-  const body = (
-    <>
-      {/* Its versions, one line under the title, on a past version too (the
-          way to the next one). The full history is the Time door's. */}
-      {!frame && (
-        <div className="pb-2">
-          <DocumentVersionLine documentId={id} />
+  const body = past ? (
+    <VersionReading
+      documentId={id}
+      address={version.address}
+      go={version.go}
+      canRelease={mayRelease.can}
+      title={title}
+      viewerId={null}
+    />
+  ) : (
+    <InlineDocumentEditProvider value={inlineEdit}>
+      {/* A page made from a document says where it came from, and when
+              the document moved on (`_lib/personalize`). */}
+      {doc.type === "html" && (
+        <div className="px-3 py-1.5">
+          <SourceChangedNote pageId={id} />
         </div>
       )}
-      {past ? (
-        <VersionReading
-          documentId={id}
-          address={version.address}
-          go={version.go}
-          canRelease={mayRelease.can}
-          title={title}
-          viewerId={null}
-        />
-      ) : (
-        <InlineDocumentEditProvider value={inlineEdit}>
-          {/* A page made from a document says where it came from, and when
-              the document moved on (`_lib/personalize`). */}
-          {doc.type === "html" && (
-            <div className="px-3 py-1.5">
-              <SourceChangedNote pageId={id} />
-            </div>
-          )}
-          <ProposedChangesDoor changes={proposed}>
-            {/* Source stays a switch away without tearing Read down: the read
+      <ProposedChangesDoor changes={proposed}>
+        {/* Source stays a switch away without tearing Read down: the read
                 body stays mounted (hidden), so a running page or the editor
                 keeps its state and its own scroll when the reader comes back. */}
-            <div hidden={showing === "source"} data-document-read="">
-              {media ? (
-                <MediaView
-                  media={media}
-                  alt={mediaAlt(doc.title, null)}
-                  size="full"
-                />
-              ) : editable ? (
-                <RenderedObject
-                  subject={editorSubject}
-                  workspaceId={workspaceId}
-                  title={title}
-                  roomDocumentId={id}
-                  fill={editorPage}
-                  fallback={() => readBody}
-                />
-              ) : (
-                readBody
-              )}
-            </div>
-            {showing === "source" && source && (
-              <DocumentSourceBody prepared={source} />
-            )}
-          </ProposedChangesDoor>
-        </InlineDocumentEditProvider>
-      )}
-    </>
+        <div hidden={showing === "source"} data-document-read="">
+          {media ? (
+            <MediaView
+              media={media}
+              alt={mediaAlt(doc.title, null)}
+              size="full"
+            />
+          ) : editable ? (
+            <RenderedObject
+              subject={editorSubject}
+              workspaceId={workspaceId}
+              title={title}
+              roomDocumentId={id}
+              fill={editorPage}
+              fallback={() => readBody}
+            />
+          ) : (
+            readBody
+          )}
+        </div>
+        {showing === "source" && source && (
+          <DocumentSourceBody prepared={source} />
+        )}
+      </ProposedChangesDoor>
+    </InlineDocumentEditProvider>
   );
   const status: ObjectPageProps["header"]["status"] = living
     ? { kind: "healthy", label: t("document.mark.live") }
@@ -461,8 +449,8 @@ export function DocumentView({
         // another or the reader (absent when nothing can draw it here),
         // with "Change look…" (the Look picker: the look saved for
         // everyone), then Page or Share (in the card; the reader's bar draws its own: one
-        // either way), then the Time door: its requests, versions and
-        // comments beside.
+        // either way), then the version chip: where its versions stand, and
+        // the door to its history.
         secondaryActions: (
           <>
             {editable && (
@@ -479,7 +467,7 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <TimeDoor documentId={id} />
+            <VersionChip documentId={id} />
           </>
         ),
       }}
@@ -607,7 +595,7 @@ function MissingDocument({
  * exist yet. Decided without being applied (refused, undone), the request's
  * decided line and one sentence: the document was not created. The bar's
  * Share holds this page's link only (no Download a copy), and there is no
- * time door and no renderer switch: there is no document to copy, version or
+ * version chip and no renderer switch: there is no document to copy, version or
  * draw yet.
  */
 function UncreatedDocumentPage({
