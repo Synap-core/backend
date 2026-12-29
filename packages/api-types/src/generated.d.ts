@@ -54784,6 +54784,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetWorkspaceReason: string | null;
 			};
 		}>;
+		submit: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				proposalId: string | null;
+				result: "structured";
+				sessionId: string | null;
+			} | {
+				ai: {
+					kind: "budget_paused" | "credits_empty" | "credits_low" | "limit_reached" | "not_entitled" | "ok" | "provider_issue" | "service_down" | "suspended" | "unknown";
+					message: string;
+				};
+				result: "kept_as_typed";
+				sourceDocumentId: string;
+			};
+		}>;
 		thought: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content: string;

@@ -25,6 +25,8 @@ import {
 } from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
+import { submitPersonCapture } from "../services/capture-agent/submit-person-capture.js";
+import type { PersonCaptureAi } from "../services/capture-agent/submit-person-capture.js";
 import type { Context } from "../context.js";
 import { entitiesRouter } from "./entities.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -5922,6 +5924,135 @@ const captureAnswerRouter = router({
           restructureInput(claim.refine, input.answer, input.sessionId)
         );
     }),
+
+  /**
+   * Keep a thought (⌘K, Tab): the person's words are SAVED FIRST, always; AI
+   * then organises them and the organised version WAITS FOR THEIR YES as one
+   * proposal (founder, 29 Dec 2026). The same door as REST `POST
+   * /capture/structure` for a person (`submitPersonCapture`).
+   *
+   * Deliberately NOT behind `aiRateLimitMiddleware`: that throws before
+   * anything is stored. The structurer inside carries its own limit; a refusal
+   * of it keeps the words (marked for the sweep) and says so.
+   *
+   *   structured     — AI ran. `proposalId` is the waiting proposal, or null
+   *                    when AI asked a question or found nothing to file
+   *                    (`sessionId` is the room holding the question);
+   *   kept_as_typed  — the words are saved as typed and AI did not organise
+   *                    them: `ai` says why in the deck's words ("paused" and
+   *                    "out of credits" stay distinct); `kind` "unknown" when
+   *                    no state is proven.
+   * If storing the words fails this THROWS: never claims they were kept.
+   */
+  submit: podProcedure
+    .input(
+      z.object({
+        text: z.string().trim().min(1).max(8000),
+        /**
+         * The framed view asking, as pod admin's frame host stamps it (the
+         * pattern of `intelligence.runCommand`): an identity, never a trust
+         * claim. An untrusted view writes nothing.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
+      })
+    )
+    .mutation(
+      async ({
+        ctx,
+        input,
+      }): Promise<
+        | {
+            result: "structured";
+            sessionId: string | null;
+            proposalId: string | null;
+          }
+        | {
+            result: "kept_as_typed";
+            sourceDocumentId: string;
+            ai: PersonCaptureAi;
+          }
+      > => {
+        const userId = requireUserId(ctx.userId);
+        if (ctx.agentUserId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "capture.submit is the person's door: an agent captures through synap_capture.",
+          });
+        }
+        if (input.viewContext) {
+          const { resolveViewTrust } =
+            await import("../services/view-trust-service.js");
+          const trust = await resolveViewTrust(
+            input.viewContext,
+            userId,
+            ctx.workspaceId ?? null
+          );
+          if (!trust.trusted) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "This view is not trusted to keep a thought for you: keep it from the capture bar.",
+            });
+          }
+        }
+        const caller = captureBaseRouter.createCaller(ctx);
+        const outcome = await submitPersonCapture({
+          userId,
+          workspaceId: ctx.workspaceId ?? null,
+          input: { text: input.text },
+          structure: (i) =>
+            caller.structure(i as Parameters<typeof caller.structure>[0]),
+        });
+        // `submitPersonCapture` stored the text first (it is always text-only
+        // here), so a source id is always present past this point.
+        const sourceDocumentId = outcome.sourceDocumentId;
+        switch (outcome.kind) {
+          case "filed":
+            return {
+              result: "structured",
+              sessionId:
+                outcome.graph.scope.sessionId ??
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              proposalId: outcome.graph.proposalId ?? null,
+            };
+          case "not_filed":
+            if (outcome.ai) {
+              if (!sourceDocumentId) break;
+              return {
+                result: "kept_as_typed",
+                sourceDocumentId,
+                ai: outcome.ai,
+              };
+            }
+            return {
+              result: "structured",
+              sessionId:
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              proposalId: null,
+            };
+          case "structure_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              sourceDocumentId,
+              ai: outcome.ai,
+            };
+        }
+        // Unreachable for text input; never claim words were kept without a row.
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Your words could not be saved, so nothing was kept.",
+        });
+      }
+    ),
   // ── end answerFollowUp
 });
 
