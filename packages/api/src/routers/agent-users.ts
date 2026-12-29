@@ -764,8 +764,6 @@ export const agentUsersRouter = router({
             (r.agentMetadata as { pushDailyLimit?: unknown } | null)
               ?.pushDailyLimit
           ),
-          // Absent (null) for a teammate's agent.
-          email: r.email as string | null,
         });
       });
     }),

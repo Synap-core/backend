@@ -427,11 +427,11 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(page).toMatch(/\broot\b/);
   });
 
-  /** The source directory of a console route (nav pages live in `(admin)`). */
+  /** The source directory of a console route: in `(admin)`, the person's own
+   * Settings pages included, or outside it (the receiver pages). */
   function routeDir(path: string): string {
-    return navByHref.has(path)
-      ? join(appDir, "(admin)", path)
-      : join(appDir, path);
+    const shell = join(appDir, "(admin)", path);
+    return existsSync(shell) ? shell : join(appDir, path);
   }
 
   /** Every source file of a page, its sub-routes (`[id]`) excluded. */
@@ -541,11 +541,14 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(existsSync(join(appDir, "(admin)/devices/[id]/page.tsx"))).toBe(
       true
     );
-    // A member's own computer: outside (admin), so a member is never refused.
+    // A member's own computer: gated by its address, so a member is never
+    // refused though the page sits in the console shell.
     const mine = consolePath({ page: "myComputer", id: "m 1" });
     expect(mine).toBe("/my-devices/m%201");
     expect(routeAccess(mine as string)).not.toBe("admin");
-    expect(existsSync(join(appDir, "my-devices/[id]/page.tsx"))).toBe(true);
+    expect(existsSync(join(appDir, "(admin)/my-devices/[id]/page.tsx"))).toBe(
+      true
+    );
     expect(
       existsSync(join(appDir, "(admin)/applications/[via]/[id]/page.tsx"))
     ).toBe(true);

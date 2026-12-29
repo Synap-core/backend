@@ -52,9 +52,7 @@ function Added({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       [...document.querySelectorAll("button")]
-        .find((b) =>
-          ["Add Clients to my pod", ASK].includes(b.textContent ?? "")
-        )
+        .find((b) => ["Add Clients", ASK].includes(b.textContent ?? ""))
         ?.click(),
     []
   );
@@ -126,7 +124,7 @@ const draw = (
     ),
     shows: [
       "Clients",
-      ...(added ? [] : [needsAdmin ? ASK : "Add Clients to my pod"]),
+      ...(added ? [] : [needsAdmin ? ASK : "Add Clients"]),
       ...shows,
     ],
   });
@@ -202,7 +200,7 @@ describe("a template just added", () => {
 describe("a member who cannot add it themselves", () => {
   it("is told before that they ask an admin", async () => {
     const html = await draw("member-asks", [], [], false, true);
-    expect(html).not.toContain("Add Clients to my pod");
+    expect(html).not.toContain("Add Clients");
   });
 
   it("is told after that the request waits for an admin", async () => {
@@ -214,7 +212,7 @@ describe("a member who cannot add it themselves", () => {
     await draw(
       "member-asked",
       [],
-      ["Your request is waiting for an admin of this pod."],
+      ["Your request is waiting for an admin."],
       true,
       true
     );

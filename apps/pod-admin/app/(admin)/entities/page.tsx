@@ -2,7 +2,7 @@
 
 /**
  * Entities — a member gets the list of the records they can see
- * (`_lib/member-entities-page.tsx`, person-filtered reads). The rest of this
+ * (`_lib/member-records-page.tsx`, person-filtered reads). The rest of this
  * file is the pod admin's page.
  *
  * Entities tab — the whole graph of every entity the person can read (the
@@ -47,7 +47,7 @@ import { formatRelative, isUuid, readableError } from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import { useConsoleRole } from "../components/side-nav-role";
 import { EntityTableHeader, EntityTableRowFrame } from "./_lib/entity-table";
-import { MemberEntitiesPage } from "./_lib/member-entities-page";
+import { MemberRecordsPage } from "./_lib/member-records-page";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -75,7 +75,7 @@ export default function EntitiesPage() {
   const role = useConsoleRole();
   return (
     <Suspense fallback={<PageFallback />}>
-      {role === "admin" ? <EntitiesFromLink /> : <MemberEntitiesPage />}
+      {role === "admin" ? <EntitiesFromLink /> : <MemberRecordsPage />}
     </Suspense>
   );
 }

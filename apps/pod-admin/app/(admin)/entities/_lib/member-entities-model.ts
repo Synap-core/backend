@@ -1,6 +1,6 @@
 /**
- * A member's records, the pure half: which kinds are offered, what the list
- * asks, and how many type tiles show.
+ * A member's records, the pure half: what the reads are asked and how many
+ * type tiles show.
  */
 
 /** How many type tiles show before "Show all types". */
@@ -13,24 +13,8 @@ export const POD_WIDE = "pod-wide";
 
 export interface MemberKind {
   slug: string;
-  /** How many the overview counted: the ORDER only, never a shown number. */
-  weight: number;
-}
-
-/**
- * The kinds a member is offered: those they can see records of, among the
- * kinds `profiles.list({ creatableOnly })` keeps (the pod's own rule for
- * leaving plumbing kinds and roles out), the fullest first.
- */
-export function memberKinds(
-  profiles: readonly { slug: string }[],
-  clusters: readonly { kind: string; count: number }[]
-): MemberKind[] {
-  const offered = new Set(profiles.map((p) => p.slug));
-  return clusters
-    .filter((c) => c.count > 0 && offered.has(c.kind))
-    .map((c) => ({ slug: c.kind, weight: c.count }))
-    .sort((a, b) => b.weight - a.weight || a.slug.localeCompare(b.slug));
+  /** `entities.countByKind`: the list's total for this kind. */
+  count: number;
 }
 
 /** The first tiles, or all; the chosen one is never folded away. */
@@ -41,8 +25,17 @@ export function shownKinds(
 ): MemberKind[] {
   if (showAll) return [...kinds];
   const head = kinds.slice(0, KIND_TILE_CAP);
-  const chosen = kinds.find((k) => k.slug === selected);
-  return chosen && !head.includes(chosen) ? [...head, chosen] : head;
+  if (!selected || head.some((k) => k.slug === selected)) return head;
+  // Chosen and holding nothing here: its tile stays, at zero.
+  return [
+    ...head,
+    kinds.find((k) => k.slug === selected) ?? { slug: selected, count: 0 },
+  ];
+}
+
+/** The Space chip's value as the pod's `workspaceId`: absent, null or an id. */
+export function workspaceOf(space: string | null): string | null | undefined {
+  return space === null ? undefined : space === POD_WIDE ? null : space;
 }
 
 /** What `entities.list` is asked for the filters on screen. */

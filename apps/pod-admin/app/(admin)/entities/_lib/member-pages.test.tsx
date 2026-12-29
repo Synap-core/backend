@@ -3,7 +3,6 @@
  * procedure a render calls is in the page's list below, none of them an
  * `admin*` one. The admin renders prove the recorder sees those.
  */
-import { objectHrefFor } from "../../../../lib/console-nav";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,21 +27,6 @@ vi.mock("../../../../lib/trpc", () => {
     };
   };
   const hooks = (path: string) => ({
-    useQueries: (build: (q: unknown) => unknown[]) =>
-      build(
-        new Proxy(
-          {},
-          {
-            get: (_q, router: string) =>
-              new Proxy(
-                {},
-                {
-                  get: (_r, proc: string) => () => read(`${router}.${proc}`),
-                }
-              ),
-          }
-        )
-      ),
     useQuery: (input: unknown, options?: { enabled?: boolean }) => {
       if (options?.enabled === false) return { isLoading: false };
       h.inputs.set(path, input);
@@ -99,9 +83,7 @@ const onlyReads = (allowed: string[]) => {
 const RECORDS = [
   "entities.list",
   "entities.get",
-  "entities.count",
-  "profiles.list",
-  "graph.getSystemMapOverview",
+  "entities.countByKind",
   "workspaces.list",
 ];
 
@@ -121,13 +103,10 @@ beforeEach(() => {
     total: 1,
   });
   h.answers.set("workspaces.list", [{ id: "s1", name: "CRM" }]);
-  h.answers.set("profiles.list", { profiles: [{ slug: "company" }] });
-  h.answers.set("graph.getSystemMapOverview", {
-    kindClusters: [{ kind: "company", count: 3 }],
+  h.answers.set("entities.countByKind", {
+    kinds: [{ profileSlug: "company", count: 3 }],
   });
-  h.answers.set("entities.count", { total: 3 });
 });
-
 describe("a member's Entities", () => {
   it("reads only their floor, and a row is the receiver's door", () => {
     const html = draw(EntitiesPage, "member");
@@ -163,11 +142,11 @@ describe("a member's Data", () => {
     expect(html).not.toContain("the-map");
   });
 
-  it("draws a tile without a number when its count failed", () => {
-    h.failed.add("entities.count");
+  it("says a failed count failed, with no tile", () => {
+    h.failed.add("entities.countByKind");
     const html = draw(DataPage, "member");
-    expect(html).toContain("Companies");
-    expect(html).not.toContain(">3<");
+    expect(html).toContain("Couldn’t load the types.");
+    expect(html).not.toContain("aria-pressed");
   });
 
   it("leaves the admin the map", () => {
@@ -198,9 +177,6 @@ describe("a member's Agents", () => {
     expect(h.inputs.get("agentUsers.list")).toMatchObject({ mine: true });
     expect(html).toContain("My worker");
     expect(html).toContain('href="/connect"');
-    expect(objectHrefFor("member", "/agents/a1", "agent", "a1")).toBe(
-      "/open/agent/a1"
-    );
   });
 
   it("is not what an admin gets", () => {

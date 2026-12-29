@@ -30,10 +30,13 @@ import { ConsoleRoleProvider } from "./side-nav-role";
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  // framer-motion still asks the old listener names.
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
     removeEventListener() {},
+    addListener() {},
+    removeListener() {},
   }));
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -51,41 +54,35 @@ const sectionsWithPages = (role: "admin" | "member") =>
     .filter((v) => v.pages.length > 0);
 
 describe.each(["admin", "member"] as const)("the %s rail", (role) => {
-  it("opens every section's pages, its own page first", async () => {
-    await act(async () => {
-      root.render(
-        <ConsoleRoleProvider role={role}>
-          <SideNav />
-        </ConsoleRoleProvider>
-      );
-    });
-    const sections = sectionsWithPages(role);
-    expect(sections.length).toBeGreaterThan(0);
-    for (const view of sections) {
+  // One mount per section: a menu left open would answer for the next one.
+  it.each(sectionsWithPages(role).map((v) => [v.section.id, v] as const))(
+    "%s opens its pages, its own page first",
+    async (_id, view) => {
+      await act(async () => {
+        root.render(
+          <ConsoleRoleProvider role={role}>
+            <SideNav />
+          </ConsoleRoleProvider>
+        );
+      });
       const trigger = host.querySelector<HTMLElement>(
         `button[aria-haspopup][aria-label="${view.section.label}"]`
       );
-      expect(trigger, view.section.id).not.toBeNull();
+      expect(trigger).not.toBeNull();
       await act(async () => trigger!.click());
       const hrefs = [...document.querySelectorAll('[role="menu"] a[href]')].map(
         (a) => a.getAttribute("href")
       );
-      expect(hrefs[0], view.section.id).toBe(view.href);
-      for (const page of view.pages) {
-        expect(hrefs, view.section.id).toContain(page.href);
-      }
-      await act(async () => {
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
-        );
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keyup", { key: "Escape", bubbles: true })
-        );
-      });
+      expect(hrefs[0]).toBe(view.href);
+      for (const page of view.pages) expect(hrefs).toContain(page.href);
     }
-    // Views is one of them: the door a tablet had lost.
+  );
+
+  it("has Views among them: the door a tablet had lost", () => {
     expect(
-      sections.some((v) => v.pages.some((p) => p.href === navHref("views")))
+      sectionsWithPages(role).some((v) =>
+        v.pages.some((p) => p.href === navHref("views"))
+      )
     ).toBe(true);
   });
 });

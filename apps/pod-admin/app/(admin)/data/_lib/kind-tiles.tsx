@@ -4,16 +4,13 @@
  * The types of a member's records, one tile each; a tile filters the list
  * below, pressed again it clears.
  *
- * A tile's number is `entities.count`: the same conditions as the list it
- * filters, so the two agree. A number not read yet, or not read at all, is
- * not drawn.
+ * A tile's number is the list's own total for that type.
  */
 import {
   resolveObjectIdentity,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
-import { trpc } from "../../../../lib/trpc";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { TypeGlyph } from "../../components/card-preview";
 import type { MemberKind } from "../../entities/_lib/member-entities-model";
@@ -29,19 +26,11 @@ export function KindTiles({
   onSelect: (slug: string) => void;
 }) {
   const locale = useConsoleLocale();
-  const counts = trpc.useQueries((q) =>
-    kinds.map((k) =>
-      q.entities.count({ profileSlug: k.slug }, { staleTime: 60_000 })
-    )
-  );
 
   return (
     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {kinds.map((k, i) => {
-        const total = counts[i]?.data?.total;
+      {kinds.map((k) => {
         const pressed = selected === k.slug;
-        // Counted and none listable (sample rows only): no tile.
-        if (total === 0 && !pressed) return null;
         return (
           <li key={k.slug}>
             <button
@@ -62,11 +51,9 @@ export function KindTiles({
                 <span className="truncate type-caption font-medium text-foreground">
                   {resolveObjectNounPlural(k.slug, locale)}
                 </span>
-                {total !== undefined && (
-                  <span className="type-meta tabular-nums text-foreground/65">
-                    {total}
-                  </span>
-                )}
+                <span className="type-meta tabular-nums text-foreground/65">
+                  {k.count}
+                </span>
               </span>
             </button>
           </li>

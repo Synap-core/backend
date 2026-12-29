@@ -55,6 +55,9 @@ vi.mock("../../../../lib/trpc", () => ({
     },
   },
 }));
+vi.mock("./use-display-layout", () => ({
+  useDisplayLayout: () => ({ layout: "list", setLayout: () => {} }),
+}));
 vi.mock("./console/use-display-where", () => ({
   useDisplayWhere: () => ({ where: { kind: "all" }, retry: () => {} }),
 }));
@@ -91,6 +94,9 @@ beforeEach(() => {
     matches: false,
     addEventListener() {},
     removeEventListener() {},
+    // framer-motion still asks the old listener names.
+    addListener() {},
+    removeListener() {},
   }));
   host = document.createElement("div");
   document.body.appendChild(host);

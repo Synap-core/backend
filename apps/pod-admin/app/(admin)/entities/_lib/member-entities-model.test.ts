@@ -2,33 +2,27 @@ import { describe, expect, it } from "vitest";
 import {
   KIND_TILE_CAP,
   POD_WIDE,
-  memberKinds,
   memberListInput,
   shownKinds,
 } from "./member-entities-model";
 
-describe("a member's types", () => {
-  const profiles = [{ slug: "task" }, { slug: "note" }, { slug: "person" }];
+describe("a member's type tiles", () => {
+  const many = Array.from({ length: KIND_TILE_CAP + 3 }, (_, i) => ({
+    slug: `k${i}`,
+    count: 100 - i,
+  }));
 
-  it("are the kinds with records, offered to a person, fullest first", () => {
-    const kinds = memberKinds(profiles, [
-      { kind: "note", count: 2 },
-      // Plumbing: `creatableOnly` left it out of the profiles.
-      { kind: "anchor", count: 90 },
-      { kind: "task", count: 7 },
-      { kind: "person", count: 0 },
-    ]);
-    expect(kinds.map((k) => k.slug)).toEqual(["task", "note"]);
-  });
-
-  it("caps the tiles, never folding away the chosen one", () => {
-    const many = Array.from({ length: KIND_TILE_CAP + 3 }, (_, i) => ({
-      slug: `k${i}`,
-      weight: 100 - i,
-    }));
+  it("are capped, never folding away the chosen one", () => {
     expect(shownKinds(many, false, "")).toHaveLength(KIND_TILE_CAP);
     expect(shownKinds(many, false, "k12").at(-1)?.slug).toBe("k12");
     expect(shownKinds(many, true, "")).toHaveLength(many.length);
+  });
+
+  it("keep the chosen type at zero where it holds nothing", () => {
+    expect(shownKinds(many, false, "gone").at(-1)).toEqual({
+      slug: "gone",
+      count: 0,
+    });
   });
 });
 

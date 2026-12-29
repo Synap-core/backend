@@ -357,7 +357,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "agent.synapAi.title": "Synap AI",
   "agent.synapAi.summary":
-    "Votre propre IA : elle agit pour vous dans Synap et dans vos applications, dans ce que vous autorisez ci-dessous.",
+    "Votre propre IA : elle agit pour vous dans Synap et dans vos apps, dans ce que vous autorisez ci-dessous.",
   "agent.writes.saved": "Modifié\u00a0: {mode}",
   "agent.writes.failed":
     "Impossible de changer la façon dont ses écritures s’appliquent",

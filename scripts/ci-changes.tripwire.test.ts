@@ -350,7 +350,7 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
         // kratos-recovery-config: `for page in recovery settings/security`.
         "apps/pod-admin/app": [
           "apps/pod-admin/app/recovery/page.tsx",
-          "apps/pod-admin/app/settings/security/page.tsx",
+          "apps/pod-admin/app/(admin)/settings/security/page.tsx",
         ],
       };
       // NOT COVERED, on purpose (measured): caddy-routes greps the WHOLE API

@@ -70,6 +70,7 @@ export const entitiesRouter = router({
   countByProfile: readProcs.countByProfile,
   countByProfileAll: readProcs.countByProfileAll,
   countWithoutProject: readProcs.countWithoutProject,
+  countByKind: readProcs.countByKind,
   count: readProcs.count,
   aggregate: readProcs.aggregate,
   groupByFacetStatus: readProcs.groupByFacetStatus,

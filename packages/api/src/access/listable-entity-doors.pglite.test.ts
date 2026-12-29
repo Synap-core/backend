@@ -447,6 +447,16 @@ const LISTING: Record<string, Fixture> = {
       return c.window!({ projectId: DEMO_PROJ, from: WIN_FROM, to: WIN_TO });
     },
   },
+  // The same WHERE, grouped by kind.
+  countByKind: {
+    count: async (c) => {
+      const r = (await c.countByKind!({})) as {
+        kinds: Array<{ profileSlug: string; count: number }>;
+      };
+      return r.kinds.find((k) => k.profileSlug === "deal")?.count ?? 0;
+    },
+    expected: 4,
+  },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
   countWithoutProject: {

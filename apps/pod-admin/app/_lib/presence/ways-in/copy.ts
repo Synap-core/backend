@@ -63,7 +63,7 @@ export const fr: Catalog<typeof en> = {
 
   "devices.title": "Téléphones et ordinateurs",
   "devices.hint":
-    "Face ID sur Relay et Touch ID dans l’application de bureau. Configurez-les sur l’appareil lui-même.",
+    "Face ID sur Relay et Touch ID dans l’app de bureau. Configurez-les sur l’appareil lui-même.",
   "devices.none": "Aucun pour l’instant",
   "devices.added": "Ajouté {when}",
   "devices.used": "dernière utilisation {when}",

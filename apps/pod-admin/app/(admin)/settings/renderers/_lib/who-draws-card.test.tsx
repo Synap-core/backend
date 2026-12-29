@@ -81,12 +81,12 @@ describe("WhoDrawsBody", () => {
   });
 
   // Catches: an empty picker (or nothing at all) on a pod with one pack.
-  it("one pack: one sentence and the door to the catalog, no picker", () => {
+  // No door to the catalog: it has no filter for a renderer, so the button
+  // opened everything (UX review finding 12).
+  it("one pack: one sentence, no picker", () => {
     const out = render({ kind: "invite" });
     expect(out).toContain(en["packs.who.invite"]);
     expect(out).not.toContain("<a ");
-    // A real link (a door), never a button carrying an href.
-    expect(out).toMatch(/<a\b[^>]*href="\/marketplace"/);
     expect(out).not.toContain("<select");
     expect(out).not.toContain(en["packs.who.save"]);
     // The page's one filled button is the Installed card's.

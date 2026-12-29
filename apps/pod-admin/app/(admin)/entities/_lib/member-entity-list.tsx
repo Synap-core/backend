@@ -52,14 +52,17 @@ type Row = {
 export function MemberEntityList({
   kind,
   onKindChange,
-  initialSpace,
+  space,
+  onSpaceChange,
   kinds,
   title,
   heading = false,
 }: {
   kind: string;
   onKindChange: (kind: string) => void;
-  initialSpace: string | null;
+  /** The Space chip, held by the page: the type counts follow it. */
+  space: string | null;
+  onSpaceChange: (space: string | null) => void;
   kinds: readonly MemberKind[];
   /** What the list is called. */
   title: string;
@@ -69,7 +72,6 @@ export function MemberEntityList({
   const t = useT(ENTITIES_CATALOGS);
   const locale = useConsoleLocale();
   const searchBox = useDebouncedQuery();
-  const [space, setSpace] = useState<string | null>(initialSpace);
   const [offset, setOffset] = useState(0);
   const [focusResolved, setFocusResolved] = useState(false);
   const focusId = useFocusRow({ ready: focusResolved });
@@ -192,7 +194,7 @@ export function MemberEntityList({
               label={t("member.space")}
               allLabel={t("member.space.all")}
               value={space}
-              onChange={setSpace}
+              onChange={onSpaceChange}
               options={[
                 { id: POD_WIDE, label: t("member.podWide"), icon: Globe },
                 ...(spaces.data ?? []).map((s) => ({

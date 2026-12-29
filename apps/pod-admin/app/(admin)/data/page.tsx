@@ -9,21 +9,25 @@
  * Decisions 8ec6b558 and 573c6a88; the layout is `MapSectionPage`'s.
  *
  * A member gets the simple page instead: their records by type
- * (`_lib/member-data-page.tsx`).
+ * (`entities/_lib/member-records-page.tsx`).
  */
 
 import { Suspense } from "react";
 import { PageFallback } from "../components/page-header";
 import { MapSectionPage } from "../components/map-section/map-section-page";
 import { useConsoleRole } from "../components/side-nav-role";
-import { MemberDataPage } from "./_lib/member-data-page";
+import { MemberRecordsPage } from "../entities/_lib/member-records-page";
 
 export default function DataSectionPage() {
   const role = useConsoleRole();
   // The scope (`?scope=`) is read from the address.
   return (
     <Suspense fallback={<PageFallback />}>
-      {role === "admin" ? <MapSectionPage id="data" /> : <MemberDataPage />}
+      {role === "admin" ? (
+        <MapSectionPage id="data" />
+      ) : (
+        <MemberRecordsPage tiles />
+      )}
     </Suspense>
   );
 }

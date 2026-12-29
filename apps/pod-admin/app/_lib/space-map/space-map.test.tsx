@@ -178,7 +178,8 @@ describe("SpaceMap — what the page draws", () => {
     ]);
     const out = map();
     expect(out).toContain("renderers are older than the map");
-    expect(out).toContain("Building blocks &gt; Renderers");
+    // Renderers are updated in Settings (UX review finding 4).
+    expect(out).toContain("Settings &gt; Renderers");
     expect(out).not.toContain("comes with a plan.");
     expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");

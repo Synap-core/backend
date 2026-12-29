@@ -1,7 +1,6 @@
 /**
- * What a person reads of an agent that is not theirs,
- * through `agentUsers.list` and `.roster` (the Hub and MCP rosters are the
- * same read), on PGlite with the REAL router and every @synap/database table.
+ * The agent row projection, through `agentUsers.list` and `.roster` (the Hub
+ * and MCP rosters are the same read), on PGlite with the REAL router and every @synap/database table.
  *
  * Ana and Bo share a space; Carl is in none; an admin is in the shared space
  * and runs the pod. Every private field is first read WHOLE by the admin and
@@ -29,6 +28,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
+import { agentCapabilitiesToDraft } from "@synap-core/types/grants";
 import { agentUsersRouter } from "./agent-users.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../context.js";
@@ -212,7 +212,16 @@ describe("what a person reads of a teammate's agent", () => {
     expect(row.agentMetadata).toEqual({
       agentType: "claude-code",
       description: "Writes the reports",
+      capabilities: METADATA.capabilities,
     });
+  });
+
+  it("a restricted agent never reads as unrestricted", async () => {
+    const row = await listed(ANA, BO_AGENT);
+    const limits = (row.agentMetadata as { capabilities?: string[] } | null)
+      ?.capabilities;
+    // THE reader every client's limits go through: missing means everything.
+    expect(agentCapabilitiesToDraft(limits).permissions).not.toContain("*");
   });
 
   it("and enough to recognise it: its name, whose it is, whether it is live", async () => {
