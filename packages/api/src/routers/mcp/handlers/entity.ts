@@ -332,6 +332,38 @@ export async function createEntityData(
   }
 }
 
+/**
+ * `synap_delete_entity` with `entityIds`: ONE request over them all, a thin
+ * door over hub `entities.deleteEntities` (services/entities/delete-pack.ts).
+ * Always a proposal, for any caller.
+ */
+async function deleteMany(ctx: McpToolContext, ids: readonly string[]) {
+  const { toolName, args, userId, agentUserId, lensCaller } = ctx;
+  if (args.entityId || args.permanent === true) {
+    return toolError(
+      "entityIds goes alone: no entityId, and no permanent (deleting for good is asked one record at a time)."
+    );
+  }
+  for (const id of ids) {
+    const badId = fullUuidError(toolName, "entityIds", id);
+    if (badId) return badId;
+  }
+  const reasoning = readReasoning(args);
+  const result = await lensCaller.entities.deleteEntities({
+    entityIds: [...ids],
+    userId,
+    ...(agentUserId ? { agentUserId } : {}),
+    ...(reasoning ? { reasoning } : {}),
+  });
+  return ok({
+    ...result,
+    landed:
+      result.status === "proposed"
+        ? "Nothing is deleted yet. If the person approves, the entities are hidden (soft delete, their bodies kept), except any a person changed meanwhile; one Undo puts them all back."
+        : "Nothing was filed: none of these entities can be asked for (see leftOut).",
+  });
+}
+
 export const entityHandlers = {
   synap_create_entity: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
@@ -492,9 +524,10 @@ export const entityHandlers = {
     const { toolName, args, userId, apiKeyScopes, agentUserId, lensCaller } =
       ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
+    if (args.entityIds?.length) return deleteMany(ctx, args.entityIds);
     const entityId = args.entityId;
-    // The input takes "": refused here with a plain sentence.
-    if (entityId === "") {
+    // The input takes "" or nothing: refused here with a plain sentence.
+    if (!entityId) {
       return toolError("entityId is required.");
     }
     const badId = fullUuidError(toolName, "entityId", entityId);

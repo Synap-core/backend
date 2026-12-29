@@ -304,3 +304,55 @@ describe("approvalProgressCopy — an approved run", () => {
     });
   });
 });
+
+describe("many records deleted at once", () => {
+  const REMOVAL: ApprovalRun = {
+    ...RUN,
+    kind: "removal",
+    total: 6400,
+    done: 1200,
+    created: 0,
+    linked: 0,
+    failed: 20,
+  };
+
+  it("running says deleting, never creating, with how many stay", () => {
+    const copy = approvalProgressCopy(REMOVAL);
+    expect(copy.title).toBe("Deleting records: 1,200 of 6,400");
+    expect(copy.detail).toBe("20 left as they were");
+    expect(copy).toMatchObject({ busy: true, percent: 19, door: null });
+  });
+
+  it("done counts what went, and its door is the request (its Undo)", () => {
+    const copy = approvalProgressCopy({
+      ...REMOVAL,
+      state: "succeeded",
+      done: 6400,
+    });
+    expect(copy).toMatchObject({
+      tone: "success",
+      title: "6,380 records deleted",
+      detail: "20 left as they were",
+      door: { kind: "object", objectKind: "proposal", id: "p1" },
+    });
+  });
+
+  it("stopped can be finished, and never speaks of what was created", () => {
+    const copy = approvalProgressCopy({ ...REMOVAL, state: "stalled" });
+    expect(copy).toMatchObject({ tone: "danger", resumable: true });
+    expect(copy.detail).toBe(
+      "The approval stopped before it finished. What was deleted stays deleted."
+    );
+  });
+
+  it("in French", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      expect(approvalProgressCopy(REMOVAL).title).toMatch(
+        /^Suppression des fiches/
+      );
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
+  });
+});

@@ -79,7 +79,7 @@ const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
 const BOARD_TOOLS_HONEST =
-  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
+  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the top-left corner; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
 const EVERY_QUESTION_ASKS =
   "a question with no slotLabel is its own ask (one ask path, D2): synap_post_message's kind and slotLabel say so, after the manifest was frozen";
 
@@ -147,6 +147,9 @@ const RELAY_ANY_OWNER =
 const ROUND_TWO =
   "round 2 of the wave 2 dogfood (18 Dec 2026): a relations read may include the links let go (`includeReleased`), and a blocker removal says why (`removeBlockedByReason`), after the manifest was frozen";
 
+const DELETE_MANY =
+  "synap_delete_entity takes many records in one request (`entityIds`), so `entityId` is required only without it; after the manifest was frozen";
+
 const RELEASE_ON_PR =
   "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
 
@@ -171,6 +174,9 @@ const FROM_ANSWER =
 const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
+const OWN_PENDING_PIECES =
+  "an agent corrects the pieces it placed that the person has not kept, with no new proposal: `update` and `remove` say which pieces and what a kept one does (backend#3069), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
   "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
@@ -184,6 +190,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
   "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
   "synap_place_on_board.required": BOARD_OF_A_PLACE,
+  "synap_place_on_board.properties.update.description": OWN_PENDING_PIECES,
+  "synap_place_on_board.properties.remove.description": OWN_PENDING_PIECES,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
@@ -201,6 +209,9 @@ const ACCEPTED: Record<string, string> = {
       "synap_needs_you.properties.limit.description",
     ].map((p) => [p, NEEDS_YOU_PAGING])
   ),
+  "synap_delete_entity.properties.entityIds": DELETE_MANY,
+  "synap_delete_entity.properties.entityId.description": DELETE_MANY,
+  "synap_delete_entity.required": DELETE_MANY,
   "synap_get_relations.properties.includeReleased": ROUND_TWO,
   "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,

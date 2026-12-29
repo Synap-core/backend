@@ -25,6 +25,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertOwnerChangesAutomation,
+  assertRunInputAllowed,
+} from "../services/automations/owner-rule.js";
+import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
@@ -123,6 +127,8 @@ import {
   withCronTimezone,
   syncPlaybookRunStarters,
   verifyPermission,
+  pinAutomationPlaybooks,
+  playbookRefsStartedBy,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -3128,15 +3134,26 @@ export const automationsRouter = router({
       // unless its activation would apply without a person (`statusAtCreate`).
       // A person writing their own automation approves its definition (0466);
       // an agent's create, even one its rules let through, records none.
+      const writer = await personWritingId(ctx, agentUserId);
       const inserted = await insertAutomationAfterGovernance(
         database,
         input,
         owner,
         undefined,
         false,
-        await personWritingId(ctx, agentUserId)
+        writer
       );
       const automationId = inserted?.id ?? null;
+      // The person writing it stands behind the playbooks it starts, as they
+      // are now (`automation-playbook-pin.ts`).
+      if (automationId && writer) {
+        await pinAutomationPlaybooks(
+          database,
+          automationId,
+          playbookRefsStartedBy(input.flowDefinition),
+          input.workspaceId ?? null
+        );
+      }
 
       // B2a: an agent's create is born draft and could never run until a
       // person switched it on, with no card telling them so. File the
@@ -3286,6 +3303,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        input
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "update",
@@ -3596,9 +3619,10 @@ export const automationsRouter = router({
       // trigger-only edit by the owner carries an approval forward only when
       // it still holds for the stored flow: it never stamps a flow an agent
       // changed that no person saw (security review B). Anyone else changing
-      // what runs (an agent's applied edit, an automation run's own step,
-      // another member; the flow, the trigger, `state` or `metadata`, which
-      // steer a run without being hashed) clears it (review C).
+      // what runs (an agent's applied edit, an automation run's own step:
+      // the flow, the trigger, `state` or `metadata`, which steer a run
+      // without being hashed) clears it (review C). Another member never
+      // gets here with such a change (`assertOwnerChangesAutomation`).
       const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
       const ownerWrites = writer !== null && writer === existing.createdBy;
       const nextDefinition = {
@@ -3674,6 +3698,17 @@ export const automationsRouter = router({
       // re-syncs it in its own door).
       if (triggerChanged) {
         await syncScheduleWaits(database, input.id);
+      }
+      // The owner saving the flow stands behind the playbooks it starts, as
+      // they are now: re-approves one another member edited or moved
+      // (`automation-playbook-pin.ts`).
+      if (ownerWrites && updates.flowDefinition !== undefined) {
+        await pinAutomationPlaybooks(
+          database,
+          input.id,
+          playbookRefsStartedBy(updates.flowDefinition),
+          existing.workspaceId
+        );
       }
 
       return {
@@ -3852,6 +3887,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { status: "active" }
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "activate",
@@ -4351,6 +4392,13 @@ export const automationsRouter = router({
           }
         }
       }
+
+      // A hand-started run reads as the owner: its input is the owner's to
+      // give (`assertRunInputAllowed`).
+      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
+        subjectEntityId: input.subjectEntityId,
+        payload: input.payload,
+      });
 
       if (agentUserId) {
         const perm = await checkPermissionOrPropose({

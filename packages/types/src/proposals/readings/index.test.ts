@@ -125,6 +125,21 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  // Many records to delete, as a list row carries it: counts, no records.
+  removal: {
+    targetType: "entity",
+    targetId: "00000000-0000-4000-8000-0000000000b1",
+    proposalType: "delete_pack",
+    data: {
+      changeType: "delete_pack",
+      data: {
+        schema: "delete_pack/1",
+        batchId: "00000000-0000-4000-8000-0000000000b1",
+        total: 3,
+        kinds: [{ kind: "note", count: 3 }],
+      },
+    },
+  },
   credentialUpdate: {
     targetType: "capability",
     targetId: "00000000-0000-4000-8000-0000000000c1",

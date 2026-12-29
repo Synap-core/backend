@@ -244,6 +244,16 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import {
+  hasAppliedItems,
+  outcomesAfterRestore,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
+import {
+  notRestoredSentence,
+  restoreDeletePack,
+  undoUnfinishedRemoval,
+} from "../services/entities/delete-pack.js";
 import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
@@ -258,6 +268,8 @@ export {
   type RevertPlannerInput,
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
+import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
+import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
   alreadyDecidedApprovalError,
   applyProposalApproval,
@@ -558,6 +570,9 @@ export type OwnWithdrawEnd =
    * request ends "Cleared by a cleanup you approved", never as their words. */
   | { reason: "cleanup_pack" };
 
+const PARTLY_DONE =
+  "Part of this request was already applied. The person who reviews it finishes it, undoes it or rejects it.";
+
 export async function withdrawOwnProposal(
   ctx: Pick<Context, "userId" | "agentUserId">,
   proposalId: string,
@@ -647,6 +662,16 @@ export async function withdrawOwnProposal(
       code: "FORBIDDEN",
       message: "Only the proposer can withdraw this proposal.",
     });
+  }
+
+  // Its approval removed some records: withdrawing would close the request over
+  // them, whether it failed or a crashed run left it pending. A PERSON may
+  // still withdraw a pending one, which stops the run (`applyDeletePack`).
+  if (
+    (from === ProposalStatus.APPROVAL_FAILED || actingAgentUserId) &&
+    hasAppliedItems(proposal.data)
+  ) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: PARTLY_DONE });
   }
 
   const now = new Date();
@@ -2026,6 +2051,20 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        // The same verdict `approveInApp` enforces: `true` when a tap in this
+        // app may approve it. Absent means no (never set for anything but a
+        // trusted app's person token), so a client that predates the field
+        // still types against this read.
+        ...((
+          await ordinaryApprovalVerdict({
+            proposal,
+            userId,
+            ctx,
+            roster: rosterReadFor(ctx),
+          }).catch(() => ({ ok: false as const }))
+        ).ok
+          ? { decidableHere: true as const }
+          : {}),
         // The SAME derivation `list` stamps and the `package` filter reads.
         package: reviewPackageOfRow(proposal),
         // The "allow without review" tick the card may offer (an agent-made
@@ -2711,6 +2750,34 @@ export const proposalsRouter = router({
     }),
 
   /**
+   * Approve an ORDINARY request with one tap inside a trusted pod app (founder,
+   * 29 Dec 2026): creating or updating ordinary records or documents, undoable,
+   * needing no proof. The rule is `ordinaryApprovalVerdict`; anything it
+   * refuses answers FORBIDDEN with `reasonCode: OPEN_THE_SHEET` and the app
+   * opens the pod's confirm sheet instead. `expectedRevision` is required.
+   * `approve` itself is unchanged (an app's token never holds it).
+   */
+  approveInApp: protectedProcedure
+    .input(
+      z.object({
+        proposalId: z.string(),
+        expectedRevision: z.number().int().nonnegative(),
+        comment: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertMayDecideProposal("approve_ordinary", "approve in the app");
+      return approveOrdinaryInApp({
+        ctx,
+        userId: requireUserId(ctx.userId),
+        proposalId: input.proposalId,
+        expectedRevision: input.expectedRevision,
+        ...(input.comment !== undefined ? { comment: input.comment } : {}),
+        roster: rosterReadFor(ctx),
+      });
+    }),
+
+  /**
    * What a person can do to make a failed entity proposal apply — the fields
    * it cannot carry as it stands, each with its allowed values, the one it
    * probably meant and whether the value may join the field (decision
@@ -3151,6 +3218,19 @@ export const proposalsRouter = router({
       // revised since is refused before anything changes. After the ladder,
       // so a revision count is never told to one who may not decide it.
       assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
+
+      // An agent may not close a request that already removed records: what
+      // becomes of them is a person's to say. A person's no stops it there,
+      // and Undo stays (`revertableForRow`).
+      if (
+        (ctx.agentUserId ?? getActingAgentUserId()) &&
+        hasAppliedItems(proposal.data)
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: PARTLY_DONE,
+        });
+      }
 
       const reviewer = rejectionReviewer(ctx, userId);
       const rejected = await transitionProposal(db, {
@@ -3825,11 +3905,21 @@ export const proposalsRouter = router({
       const isRevertedReopen =
         proposal.status === ProposalStatus.REVERTED && input.reopen === true;
 
+      // A removal that stopped midway (or was rejected, withdrawn, expired with
+      // records already gone): what it removed can be put back all the same.
+      const isUnfinishedRemoval =
+        proposal.status !== ProposalStatus.APPROVED &&
+        proposal.status !== ProposalStatus.AUTO_APPROVED &&
+        proposal.status !== ProposalStatus.REVERTED &&
+        readDeletePack(proposal.data) !== null &&
+        hasAppliedItems(proposal.data);
+
       // Only an applied proposal can be reverted (or a reverted one re-proposed).
       if (
         proposal.status !== ProposalStatus.APPROVED &&
         proposal.status !== ProposalStatus.AUTO_APPROVED &&
-        !isRevertedReopen
+        !isRevertedReopen &&
+        !isUnfinishedRemoval
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -4165,6 +4255,14 @@ export const proposalsRouter = router({
         });
       }
       await assertMayPutRecordsBack(plan, userId);
+      if (isUnfinishedRemoval) {
+        return undoUnfinishedRemoval({
+          proposalId: input.proposalId,
+          workspaceId: proposal.workspaceId,
+          userId,
+          reason: input.reason,
+        });
+      }
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a
@@ -4209,7 +4307,7 @@ export const proposalsRouter = router({
         revertCtx as unknown as Context
       );
 
-      // Apply the inverse. Three shapes:
+      // Apply the inverse. These shapes:
       //   - "delete-creations": the proposal CREATED rows — undo by deleting
       //     them through the SAME canonical routers approve uses, so the undo
       //     is governed and emits its own delete events. Idempotent (entities
@@ -4219,6 +4317,8 @@ export const proposalsRouter = router({
       //     undo by clearing `deletedAt` directly, guarded against the row
       //     having since been hard-purged. Also the legacy fallback for merge
       //     proposals that only stamped loserId (partial unmerge).
+      //   - "restore-records": the proposal removed MANY records in one act —
+      //     they come back together, where still as it left them.
       //   - "unmerge": full entity-merge inverse via unmergeEntities.
       let deleted: CompleteMaterializedRecord = {
         entityIds: [],
@@ -4232,6 +4332,8 @@ export const proposalsRouter = router({
       let remainingRecord: CompleteMaterializedRecord | undefined;
       let undoneRecord: CompleteMaterializedRecord | undefined;
       let restoredEntityId: string | undefined;
+      let restoredRecords:
+        Awaited<ReturnType<typeof restoreDeletePack>> | undefined;
       let unmerged: { winnerId: string; loserId: string } | undefined;
 
       if (plan.kind === "unmerge") {
@@ -4372,6 +4474,12 @@ export const proposalsRouter = router({
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
         restoredEntityId = plan.entityId;
+      } else if (plan.kind === "restore-records") {
+        restoredRecords = await restoreDeletePack(plan.records);
+        const lost = restoredRecords.notRestored.length;
+        if (lost > 0) {
+          failures.push(notRestoredSentence(lost, plan.records.length));
+        }
       } else if (plan.kind === "move-status-back") {
         // FB1020 B3: a status move is undone by moving it BACK through the
         // one status door, as the person undoing it — its checks, its event
@@ -4441,6 +4549,24 @@ export const proposalsRouter = router({
             nothingReverted: true,
             reverted: deleted,
             skipped: liveSkips,
+            partialFailures: failures,
+          };
+        }
+      } else if (plan.kind === "restore-board-pieces") {
+        // Pieces kept or changed since are left as they are and named.
+        const { undoBoardPieces } =
+          await import("../services/whiteboards/undo-own-pending.js");
+        const undone = await undoBoardPieces({ record: plan.record, userId });
+        for (const id of undone.left) {
+          failures.push(
+            `board piece ${id} (it was kept or changed since, so it was left)`
+          );
+        }
+        if (undone.restored.length === 0) {
+          return {
+            success: false,
+            nothingReverted: true,
+            reverted: deleted,
             partialFailures: failures,
           };
         }
@@ -4544,6 +4670,16 @@ export const proposalsRouter = router({
         revertedBy: userId,
         revertedAt: revertedAt.toISOString(),
         revertReason: input.reason,
+        ...(restoredRecords
+          ? {
+              outcomes: outcomesAfterRestore(existingData, {
+                restored: restoredRecords.restored,
+                lost: restoredRecords.notRestored,
+                userId,
+                reopen: input.reopen,
+              }),
+            }
+          : {}),
         // The record keeps naming only what is still live (the skipped items);
         // what was undone moves to `revertedMaterialized` for audit. A
         // re-accept after `reopen` then merges onto the leftovers, never onto
@@ -4648,7 +4784,7 @@ export const proposalsRouter = router({
       // subject for attribution.
       await auditLog({
         subjectType: "proposal",
-        action: restoredEntityId ? "restore" : "delete",
+        action: restoredEntityId || restoredRecords ? "restore" : "delete",
         phase: "completed",
         subjectId: input.proposalId,
         userId,
@@ -4661,6 +4797,10 @@ export const proposalsRouter = router({
           deletedRelationIds: deleted.relationIds,
           deletedDocumentIds: deleted.documentIds,
           ...(restoredEntityId ? { restoredEntityId } : {}),
+          // One line for the act, never one per record.
+          ...(restoredRecords
+            ? { restoredCount: restoredRecords.restored.length }
+            : {}),
           ...(unmerged
             ? {
                 unmergeWinnerId: unmerged.winnerId,
@@ -4713,6 +4853,9 @@ export const proposalsRouter = router({
         reverted: deleted,
         ...(input.reopen ? { reopened: true } : {}),
         ...(restoredEntityId ? { restoredEntityId } : {}),
+        ...(restoredRecords
+          ? { restoredCount: restoredRecords.restored.length }
+          : {}),
         ...(failures.length > 0 ? { partialFailures: failures } : {}),
         // Items left alone because they were changed since — structured, so a
         // surface can say WHY each one is still there.

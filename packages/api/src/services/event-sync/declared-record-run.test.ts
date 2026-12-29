@@ -184,7 +184,12 @@ vi.mock("../connector-import-bridge.js", () => ({
   submitSyncGraphToImport: h.submit,
 }));
 
-vi.mock("../../utils/entity-link-idempotency.js", () => ({
+vi.mock("../../utils/entity-link-idempotency.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../utils/entity-link-idempotency.js")
+  >()),
+  // No record was removed here (declared-record-real-path has those).
+  removedExternalIds: async () => new Set<string>(),
   makeExternalLinkIdempotency: () => ({
     namespace: "connection-sync",
     provider: "google",

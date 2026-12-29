@@ -423,8 +423,10 @@ export {
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
 
-// A template's authored start page → the space's own view (name/slug → id).
+// A template's authored start page → the space's own view (name/slug → id),
+// or the page it ships (documentSlug → id, from the space's template documents).
 export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
+export { templateDocumentsOfSpace } from "./utils/template-documents.js";
 
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
@@ -498,6 +500,13 @@ export {
   type TemplateNames,
   type TemplateNamesSource,
 } from "./utils/template-names.js";
+export {
+  HOME_OVERRIDE,
+  SPACE_NAME_OVERRIDE,
+  kindNameOverride,
+  overriddenByPacks,
+  overriddenKeys,
+} from "./utils/template-overrides.js";
 export {
   accessKey,
   addTemplateGiven,
@@ -972,6 +981,7 @@ export * from "./projectors/index.js";
 export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
+export * from "./utils/automation-playbook-pin.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";

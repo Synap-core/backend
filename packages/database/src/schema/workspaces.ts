@@ -40,6 +40,7 @@ export type {
   WorkspaceJsonValue,
   WorkspacePrimarySurface,
   WorkspacePrimarySurfaceViewReference,
+  WorkspacePrimarySurfaceDocumentReference,
   WorkspacePrimarySurfaceDefinition,
   WorkspaceLayoutConfig,
   WorkspaceLayoutDefinition,

@@ -740,6 +740,7 @@ CREATE TABLE IF NOT EXISTS "property_defs" (
   "ui_hints"          jsonb NOT NULL DEFAULT '{}',
   "relation_def_id"   uuid  REFERENCES "relation_defs"("id") ON DELETE SET NULL,
   "target_profile_id" uuid  REFERENCES "profiles"("id") ON DELETE SET NULL,
+  "target_profile_ids" uuid[],
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"        timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -752,6 +753,7 @@ ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "constraints" jsonb DEFAULT
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "ui_hints" jsonb DEFAULT '{}';
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "relation_def_id" uuid REFERENCES "relation_defs"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_id" uuid REFERENCES "profiles"("id") ON DELETE SET NULL;
+ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_ids" uuid[];
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
@@ -7834,3 +7836,25 @@ BEGIN
       FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE;
   END IF;
 END $$;
+
+-- 0595: hands_off_windows — a person's time-boxed window in which the pod
+-- answers their deploy approvals. Mirrors 0595_hands_off_windows.sql.
+CREATE TABLE IF NOT EXISTS "hands_off_windows" (
+  "id"         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "user_id"    text NOT NULL,
+  "actions"    text[] NOT NULL,
+  "repos"      text[] NOT NULL,
+  "opened_at"  timestamptz NOT NULL DEFAULT now(),
+  "expires_at" timestamptz NOT NULL,
+  "ended_at"   timestamptz,
+  CONSTRAINT "hands_off_windows_length_check"
+    CHECK ("expires_at" > "opened_at"
+       AND "expires_at" <= "opened_at" + interval '168 hours'),
+  CONSTRAINT "hands_off_windows_scope_check"
+    CHECK (cardinality("actions") > 0
+       AND "actions" <@ ARRAY['merge','publish','deploy']::text[]
+       AND cardinality("repos") > 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_hands_off_windows_open"
+  ON "hands_off_windows" ("user_id") WHERE "ended_at" IS NULL;

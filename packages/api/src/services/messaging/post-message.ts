@@ -60,6 +60,7 @@ import {
   type RoomPostSlotRef,
   type RoomPostKind,
   type RoomPostRecord,
+  type RoomPostDecision,
 } from "./room-post-kind.js";
 import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
@@ -94,6 +95,11 @@ export interface PostChannelMessageParams {
    * ask already on its slot. Files nothing, claims no run, pushes nobody.
    */
   slotCopy?: boolean;
+  /**
+   * Pod-internal (the room projector), with `slotCopy`: the decision the slot
+   * asks, as data beside the card's words (`roomPost.decision`).
+   */
+  decision?: RoomPostDecision;
   /**
    * Pod-internal: the slot's key and ask version, from a caller that already
    * holds the slot (the room projector). An agent's own question resolves it
@@ -501,9 +507,14 @@ export async function editRoomAskCard(
     /** The slot's key and ask version; `undefined` leaves the card's ref. */
     slotRef?: RoomPostSlotRef;
     routedTeammateId?: string;
+    /** The decision the slot asks, rewritten with the words (`roomPost.decision`). */
+    decision?: RoomPostDecision;
   }
 ) {
-  const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  let unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  if (p.decision) {
+    unrelayed = drizzleSql`jsonb_set(${unrelayed}, ${`{${ROOM_POST_META_KEY},decision}`}::text[], ${JSON.stringify(p.decision)}::jsonb, true)`;
+  }
   const rows = await tx
     .update(messages)
     .set({
@@ -598,6 +609,46 @@ export async function replacePodNotice(p: {
   });
   await announceRoomAskCardEdit(owed, p);
   return "replaced";
+}
+
+/**
+ * A DECIDED decision's card says so (the room projector, founder 28 Dec
+ * 2026): its words and its `roomPost.decision` are rewritten once the card is
+ * settled, so the room's text keeps the whole decision and what was decided.
+ * Only a settled question card that does not say it yet (`decision.chosen`
+ * absent), so a redelivery writes nothing. True: rewritten (and told).
+ */
+export async function rewriteDecidedRoomCard(p: {
+  messageId: string;
+  channelId: string;
+  userId: string;
+  content: string;
+  decision: RoomPostDecision;
+}): Promise<boolean> {
+  const owed = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(messages)
+      .set({
+        content: p.content,
+        hash: computeMessageHash(p.messageId, p.content),
+        editedAt: new Date(),
+        metadata: drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},decision}`}::text[], ${JSON.stringify(p.decision)}::jsonb, true)`,
+      })
+      .where(
+        and(
+          eq(messages.id, p.messageId),
+          isNull(messages.deletedAt),
+          drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`,
+          // A card stamped before it carried a decision has none: not decided yet.
+          drizzleSql`NOT (COALESCE(${messages.metadata}->${ROOM_POST_META_KEY}->'decision', '{}'::jsonb) ? 'chosen')`
+        )
+      )
+      .returning({ id: messages.id });
+    return rows.length > 0 ? oweRoomPostEdit(tx, p) : null;
+  });
+  if (!owed) return false;
+  await announceRoomAskCardEdit(owed, p);
+  return true;
 }
 
 /** Deliver an in-place edit of a room post and tell the room's readers. */
@@ -925,6 +976,9 @@ export async function postChannelMessage(
                           ? { askSessionId: asked.sessionId }
                           : {}),
                         ...(params.slotCopy ? { slotCopy: true } : {}),
+                        ...(params.slotCopy && params.decision
+                          ? { decision: params.decision }
+                          : {}),
                       },
                     }
                   : {}),
