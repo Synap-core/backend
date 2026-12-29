@@ -46,6 +46,7 @@ describe("0600: a conversation's files leave the space", () => {
     await pg.exec(
       pgliteSchemaDdl([
         schema.users,
+        schema.podMembers,
         schema.workspaces,
         schema.entities,
         schema.documents,
@@ -81,5 +82,40 @@ describe("0600: a conversation's files leave the space", () => {
         `^${LEAVING} files .*no longer show them to anybody.*Nothing was deleted.*put them back`
       )
     );
+  });
+
+  it("files an agent saved tell the person it works for, never the agent", async () => {
+    const pg = new PGlite();
+    await pg.exec(
+      pgliteSchemaDdl([
+        schema.users,
+        schema.podMembers,
+        schema.workspaces,
+        schema.entities,
+        schema.documents,
+        schema.channels,
+        schema.messages,
+        schema.channelContextItems,
+        schema.notifications,
+        schema.events,
+      ])
+    );
+    const q: Query = async (sql, params) =>
+      (await pg.query<Record<string, unknown>>(sql, params)).rows;
+    const seeded = await seedConversationFiles(q);
+    const agent = "agent-of-the-owner";
+    await q(
+      `INSERT INTO users (id, email, name, user_type, created_by_user_id) VALUES ($1, $2, 'Bot', 'agent', $3)`,
+      [agent, `${agent}@x.test`, seeded.owner]
+    );
+    await q(`UPDATE entities SET user_id = $1 WHERE user_id = $2`, [
+      agent,
+      seeded.owner,
+    ]);
+    await pg.exec(M0600);
+    expect(await toldTo(q, agent)).toEqual([]);
+    const told = await toldTo(q, seeded.owner);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.body).toMatch(new RegExp(`^${LEAVING} files `));
   });
 });

@@ -14,6 +14,7 @@
  */
 import { and, asc, eq, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
+import { users } from "../schema/users.js";
 import { personOfOwner } from "./owner-person.js";
 
 /**
@@ -128,8 +129,9 @@ type Executor = any;
 /**
  * Hand every space that names `userId` its owner (or only `workspaceId`),
  * archived ones included (a restore must not bring them back), to another
- * member seated as owner there: the one who joined first. A space with no
- * other owner keeps the name. Returns the spaces handed over.
+ * PERSON seated as owner there: the one who joined first. A person owns; an
+ * agent's seat, an older one too, is never named. A space with no other
+ * person seated as owner keeps the name. Returns the spaces handed over.
  */
 export async function handOverNamedSpaces(
   tx: Executor,
@@ -150,11 +152,13 @@ export async function handOverNamedSpaces(
     const [next] = (await tx
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(
         and(
           eq(workspaceMembers.workspaceId, id),
           eq(workspaceMembers.role, "owner"),
-          ne(workspaceMembers.userId, args.userId)
+          ne(workspaceMembers.userId, args.userId),
+          ne(users.userType, "agent")
         )
       )
       .orderBy(asc(workspaceMembers.joinedAt), asc(workspaceMembers.userId))

@@ -254,8 +254,13 @@ export async function assertMayManageMember(args: {
   }
 }
 
-/** Is `userId` the owner the space NAMES (`owner_id`), whatever their seat? */
-async function isNamedOwner(
+/**
+ * Is `userId` the person the space's `owner_id` holds, whether the name counts
+ * now or not (`isNamedOwner` of @synap/database asks whether it counts)? The
+ * last-owner rule wants the raw name: once the owner seats are gone the name
+ * counts again, so removing the last of them would let the person named back in.
+ */
+async function isNamedOwnerRaw(
   workspaceId: string,
   userId: string
 ): Promise<boolean> {
@@ -293,7 +298,7 @@ export async function isLastOwner(args: {
   role: string | null | undefined;
 }): Promise<boolean> {
   const { workspaceId, userId, role } = args;
-  if (role !== "owner" && !(await isNamedOwner(workspaceId, userId)))
+  if (role !== "owner" && !(await isNamedOwnerRaw(workspaceId, userId)))
     return false;
   return !(await hasAnotherOwner(workspaceId, userId));
 }

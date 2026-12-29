@@ -1,7 +1,8 @@
 /**
  * REAL-POSTGRES (PGlite) test for migration 0601: an old message waiting to go
- * out names its person, whether they or their agent filed it; one that names a
- * person, or is no message, is left as it is.
+ * out names its person, whether they or their agent filed it; one whose filer
+ * stands for no person goes to the pod's owner, so none is left that nobody
+ * reads; one that names a person, or is no message, is left as it is.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -34,7 +35,15 @@ const CASES: Array<
     null,
     "ana",
   ],
-  ["of nobody known", "messaging", "gone", null, null, null],
+  ["of nobody known", "messaging", "gone", null, null, "own"],
+  [
+    "through an agent nobody owns",
+    "messaging",
+    "orphan",
+    "orphan",
+    null,
+    "own",
+  ],
   ["that names somebody", "messaging", "bot", "bot", "ben", "ben"],
   ["an ordinary request", "entity", "ana", null, null, null],
 ];
@@ -42,10 +51,16 @@ const CASES: Array<
 describe("0601: a waiting message names its person", () => {
   it("writes the person where there is none, twice without harm", async () => {
     const pg = new PGlite();
-    await pg.exec(pgliteSchemaDdl([schema.proposals, schema.users]));
+    await pg.exec(
+      pgliteSchemaDdl([schema.proposals, schema.users, schema.podMembers])
+    );
     await pg.exec(
       `INSERT INTO users (id, email, user_type, created_by_user_id) VALUES
-         ('ana', 'ana@x', 'human', NULL), ('ben', 'ben@x', 'human', NULL), ('bot', 'bot@x', 'agent', 'ana')`
+         ('ana', 'ana@x', 'human', NULL), ('ben', 'ben@x', 'human', NULL), ('bot', 'bot@x', 'agent', 'ana'),
+         ('own', 'own@x', 'human', NULL), ('orphan', 'orphan@x', 'agent', NULL)`
+    );
+    await pg.exec(
+      `INSERT INTO pod_members (user_id, pod_role) VALUES ('own', 'owner')`
     );
     const ids = new Map<string, (typeof CASES)[number]>();
     for (const c of CASES) {
@@ -65,5 +80,33 @@ describe("0601: a waiting message names its person", () => {
       );
       expect(rows, c[0]).toEqual([{ s: c[5] }]);
     }
+  });
+
+  it("leaves no waiting message that nobody reads", async () => {
+    const pg = new PGlite();
+    await pg.exec(
+      pgliteSchemaDdl([schema.proposals, schema.users, schema.podMembers])
+    );
+    await pg.exec(
+      `INSERT INTO users (id, email, user_type, created_by_user_id) VALUES
+         ('own', 'own@x', 'human', NULL), ('orphan', 'orphan@x', 'agent', NULL)`
+    );
+    await pg.exec(
+      `INSERT INTO pod_members (user_id, pod_role) VALUES ('own', 'owner')`
+    );
+    for (const [by, agent] of [
+      ["gone", null],
+      ["orphan", "orphan"],
+      ["own", null],
+    ] as const)
+      await pg.query(
+        `INSERT INTO proposals (id, target_type, target_id, created_by, agent_user_id) VALUES ($1, 'messaging', 't', $2, $3)`,
+        [randomUUID(), by, agent]
+      );
+    await pg.exec(M0601);
+    const { rows } = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM proposals WHERE target_type = 'messaging' AND subject_user_id IS NULL`
+    );
+    expect(rows).toEqual([{ n: 0 }]);
   });
 });

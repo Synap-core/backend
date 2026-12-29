@@ -142,6 +142,8 @@ BEGIN
 
   -- Every owner is told, one who is alone in the space too: the files leave its
   -- lists for them as well. It says only what a pod can do on this version.
+  -- A file an agent saved tells the person the agent works for (the pod's
+  -- owner when it works for nobody): an agent reads no notice.
   INSERT INTO "notifications"
     ("id", "user_id", "type", "category", "priority", "title", "body", "icon", "source_type", "group_key", "status", "actions", "created_at")
   SELECT gen_random_uuid(), f.owner_id, 'system.conversation_files_closed', 'system', 'normal',
@@ -151,7 +153,19 @@ BEGIN
            ELSE ' files that came with private conversations have left their spaces: the spaces no longer show them to anybody.' END
          || ' Nothing was deleted and you still have it all. If you want one back in its space, or all of a conversation, ask your AI to put them back.',
          'lock', 'system', 'conversation-files-closed', 'unread', '[]'::jsonb, now()
-    FROM conversation_files_0600 f
+    FROM (
+      SELECT CASE WHEN u."user_type" = 'agent'
+                  THEN coalesce(u."created_by_user_id", (
+                    SELECT pm."user_id" FROM "pod_members" pm
+                      JOIN "users" pu ON pu."id" = pm."user_id"
+                     WHERE pm."pod_role" = 'owner' AND pm."removed_at" IS NULL
+                       AND pu."user_type" <> 'agent'
+                     ORDER BY pm."created_at" LIMIT 1))
+                  ELSE c."owner_id" END AS owner_id
+        FROM conversation_files_0600 c
+        LEFT JOIN "users" u ON u."id" = c."owner_id"
+    ) f
+   WHERE f.owner_id IS NOT NULL
    GROUP BY f.owner_id
   HAVING NOT EXISTS (
     SELECT 1 FROM "notifications" n

@@ -59,6 +59,7 @@ import { and, eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import {
+  handOverNamedSpaces,
   isNamedOwner,
   podParticipantWhere,
   userVisibleWhere,
@@ -296,6 +297,49 @@ describe("who owns a space", () => {
     const answers = await doors(s, POD_OWNER);
     expect(answers).toEqual(every(answers, true));
     expect((await doors(s, agent))["decides what it shares"]).toBe(true);
+  });
+
+  it("the name goes to the next PERSON seated as owner, never to an agent's older seat", async () => {
+    const [named, agent, next] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, name, user_type)
+       values ($1, $1 || '@x', 'Agent', 'agent')`,
+      [agent]
+    );
+    const s = await space(named, [
+      [named, "owner"],
+      [agent, "owner"],
+      [next, "owner"],
+    ]);
+    // The agent's seat is the oldest owner seat after the person named.
+    await q(
+      `update workspace_members set joined_at = now() - interval '1 day' where workspace_id = $1 and user_id = $2`,
+      [s.ws, agent]
+    );
+    expect(await handOverNamedSpaces(h.db, { userId: named })).toEqual([s.ws]);
+    const [after] = await q<{ owner_id: string }>(
+      `select owner_id from workspaces where id = $1`,
+      [s.ws]
+    );
+    expect(after!.owner_id).toBe(next);
+
+    // With only an agent seated as owner besides them, the name stays.
+    const [alone, bot] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, name, user_type)
+       values ($1, $1 || '@x', 'Agent', 'agent')`,
+      [bot]
+    );
+    const t = await space(alone, [
+      [alone, "owner"],
+      [bot, "owner"],
+    ]);
+    expect(await handOverNamedSpaces(h.db, { userId: alone })).toEqual([]);
+    const [kept] = await q<{ owner_id: string }>(
+      `select owner_id from workspaces where id = $1`,
+      [t.ws]
+    );
+    expect(kept!.owner_id).toBe(alone);
   });
 
   it("never an agent by its own seat", async () => {

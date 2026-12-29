@@ -54,6 +54,20 @@ describe("a space's owner is asked in one place", () => {
     );
   });
 
+  it("one function is called isNamedOwner: the rule's", () => {
+    // A second `isNamedOwner` with another meaning (the raw column) reads as
+    // the rule and is not: it carries its own name (`isNamedOwnerRaw`).
+    const declares = /\b(?:function|const|let)\s+isNamedOwner\b/;
+    const found = listSourceFiles().filter((file) => {
+      const text = readFileSync(join(REPO, file), "utf8");
+      return (
+        text.includes("isNamedOwner") &&
+        declares.test(stripComments(text, "ts"))
+      );
+    });
+    expect(found).toEqual(["packages/database/src/utils/space-owner.ts"]);
+  });
+
   it("CONTROL: the pattern sees each way to write it", () => {
     for (const line of [
       "eq(workspaces.ownerId, userId)",
