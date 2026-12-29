@@ -33,6 +33,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
   const client = new PGlite();
   const query = client.query.bind(client) as (...a: unknown[]) => unknown;
   (client as unknown as { query: unknown }).query = (...a: unknown[]) => {
@@ -40,25 +41,28 @@ vi.mock("@synap/database", async (importOriginal) => {
     return query(...a);
   };
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return { ...actual, db: drizzle(client, { schema }) };
 });
 
-/** Wrap an async export so the time it takes (start to settle) is recorded. */
-const timed = <A extends unknown[], R>(
-  name: string,
-  fn: (...a: A) => Promise<R>
-) =>
-  async function (...a: A): Promise<R> {
-    const t0 = performance.now();
-    try {
-      return await fn(...a);
-    } finally {
-      const e = h.checks.get(name) ?? { calls: 0, ms: 0 };
-      e.calls++;
-      e.ms += performance.now() - t0;
-      h.checks.set(name, e);
-    }
-  };
+/**
+ * Wrap an async export so the time it takes (start to settle) is recorded.
+ * Hoisted: the `vi.mock` factories below run before top-level code.
+ */
+const { timed } = vi.hoisted(() => ({
+  timed:
+    <A extends unknown[], R>(name: string, fn: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      const t0 = performance.now();
+      try {
+        return await fn(...a);
+      } finally {
+        const e = h.checks.get(name) ?? { calls: 0, ms: 0 };
+        e.calls++;
+        e.ms += performance.now() - t0;
+        h.checks.set(name, e);
+      }
+    },
+}));
 
 vi.mock("../../runs/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../runs/index.js")>();
