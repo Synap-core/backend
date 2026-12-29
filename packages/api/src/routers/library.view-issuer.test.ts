@@ -13,7 +13,8 @@
  *  - no view, no trust check (rules out "the person's own keep now asks");
  *  - an agent key with a view is still refused as an agent, first.
  *
- * Stubbed: the services (own suites) and the middlewares (own suites).
+ * Stubbed: the services (own suites), the middlewares (own suites) and the
+ * membership rows the space gate reads (the caller is a member).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +31,15 @@ vi.mock("../middleware/audit-log.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  db: {
+    query: {
+      workspaceMembers: { findFirst: async () => ({ role: "owner" }) },
+      workspaces: { findFirst: async () => ({ archivedAt: null }) },
+    },
+  },
+}));
 vi.mock("../services/library/add.js", () => ({
   addToLibrary: async (args: { request: unknown }) => {
     h.added.push(args.request);

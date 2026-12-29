@@ -257,9 +257,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
   // 67: printed by this test in backend#3123's draft run (the Mac runs no tests).
   67: "e5e70c1c80a755fa1a8a68e036bd6a18a81f18c42ecc2f5d5f90eef38e132a53",
-  // 68: TODO(not recorded): the shape hash is NOT invented here. Run this
-  // test: its failure message prints it ("record <hash>"); CI prints it too.
-  // Add `68: "<hash>",` here, then delete this comment.
+  // 68: printed by this test in backend#3136's draft run.
+  68: "d59fd0c32422cc350539806f9fa6bf75a3342b9b21ee1349cb37d2f106efe072",
 };
 
 describe("the frame contract's version", () => {

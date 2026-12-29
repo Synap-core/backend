@@ -10309,6 +10309,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10325,6 +10328,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly keep_link: {
+		readonly url: "text!";
 	};
 	readonly run_capability: {
 		readonly params: "object";
@@ -68598,11 +68604,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				note?: string | undefined;
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
+				workspaceId?: string | undefined;
+			} & {
 				viewContext?: {
 					typeKey?: string | undefined;
 					viewId?: string | undefined;
 				} | undefined;
-				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;
