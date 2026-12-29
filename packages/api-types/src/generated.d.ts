@@ -40842,11 +40842,15 @@ export type ImportQualityReport = {
 		restatementsFolded?: number;
 		/**
 		 * Units engine (plan 4ad38d8f): the notes' units, each made into a
-		 * record, merged into one (of the run or of the pod), or skipped with its
-		 * reason (`foldedRecords`). The same numbers as `drawn*`, under the
-		 * engine's own words: units = made + merged + skipped.
+		 * record, merged into one (of the run or of the pod), skipped with its
+		 * reason (`foldedRecords`), or joined to the record of the earlier unit
+		 * whose idea it continues. The same numbers as `drawn*`, under the
+		 * engine's own words: units = made + merged + skipped + joined.
 		 */
 		units?: number;
+		/** Joins the pod refused or the IS dropped: each unit made as its own record. */
+		unitsJoinRefused?: number;
+		unitsJoined?: number;
 		unitsMade?: number;
 		unitsMerged?: number;
 		/** Units engine: the model that labelled them; null when no batch was answered. */
