@@ -125,6 +125,7 @@ import { hydrationScopeWhere } from "../object-graph/graph-service.js";
 import { findSessionDocumentId } from "../session-document/session-document.js";
 import { SESSION_DOCUMENT_LABEL } from "../session-document/label.js";
 import { readHeroMedia } from "../signals/signal-heroes.js";
+import { whiteboardsRouter } from "../../routers/whiteboards.js";
 
 const OWNER = randomUUID();
 const STRANGER = randomUUID();
@@ -576,6 +577,18 @@ describe("readers that ask the table themselves", () => {
     expect(await finds(id)).toBe(true);
     await applyDocumentDelete({ documentId: id, userId: OWNER });
     expect(await finds(id)).toBe(false);
+  });
+
+  it("a version read by its own id: found, then not", async () => {
+    const id = await seedDocument("Versioned");
+    const versionId = await seedRelease(id);
+    const read = () =>
+      whiteboardsRouter
+        .createCaller({ authenticated: true, userId: OWNER } as never)
+        .getVersionPreview({ versionId });
+    await expect(read()).resolves.toMatchObject({ version: { id: versionId } });
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    await expect(read()).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("a session's deleted report is no report, until it is restored", async () => {
