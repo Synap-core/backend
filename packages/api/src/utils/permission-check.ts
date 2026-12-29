@@ -191,6 +191,8 @@ import {
   recordDeleteAnswer,
   ROLE_NEVER_DELETES,
 } from "./record-delete-answer.js";
+import { teamRoleWriteDenial } from "./team-role-write-check.js";
+import { roleActOf } from "./record-doors.js";
 import {
   decideAgentPolicy,
   findMatchingPattern,
@@ -1896,22 +1898,23 @@ async function evaluatePermission(
   // as a pending proposal below (`beyondGrant`) — never executed.
   // A blocker release is checked as the session update door checks it
   // (`judged.grantWrite`); every other write as its own door.
+  // The write as a grant is asked it; a person's team role is asked the same
+  // (`teamRoleWriteDenial`, below).
+  const grantInput: GrantWriteInput = judged.grantWrite ?? {
+    subjectType,
+    action,
+    workspaceId:
+      opts.grantWorkspaceId !== undefined ? opts.grantWorkspaceId : workspaceId,
+    projectId,
+    data: data as Record<string, unknown> | undefined,
+    namedPermission: opts.grantNamedPermission,
+    ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
+    ...(opts.grantProjectIdIsStored
+      ? { storedProjectIds: projectId ? [projectId] : null }
+      : {}),
+  };
   const grantDenied = await grantWriteDenial({
-    ...(judged.grantWrite ?? {
-      subjectType,
-      action,
-      workspaceId:
-        opts.grantWorkspaceId !== undefined
-          ? opts.grantWorkspaceId
-          : workspaceId,
-      projectId,
-      data: data as Record<string, unknown> | undefined,
-      namedPermission: opts.grantNamedPermission,
-      ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
-      ...(opts.grantProjectIdIsStored
-        ? { storedProjectIds: projectId ? [projectId] : null }
-        : {}),
-    }),
+    ...grantInput,
     // Filed as a proposal below (`beyondGrant`): the proposal is the ask, so
     // no request to widen the key (a purge request would ask for the purge).
     ...(opts.proposeBeyondGrant && agentUserId
@@ -1981,6 +1984,17 @@ async function evaluatePermission(
   try {
     const { eq } = await import("@synap/database");
 
+    // A write at pod scope: what the person's team role lets them write, as
+    // in a space below (`team-role-write-check.ts`). Only a role a person
+    // made or a template shipped is asked; anybody else is asked one read
+    // and writes as before. Asked of the person, so an AI acting for them is
+    // refused too, never proposed: approving would let the role do what it
+    // may not.
+    if (!workspaceId) {
+      const roleDenied = await teamRoleWriteDenial(userId, grantInput);
+      if (roleDenied) return { denied: true, reason: roleDenied };
+    }
+
     // Workspace-membership RBAC — ONLY when a workspace lens is present.
     // At pod scope (no workspace) the authenticated bearer is the owner, so there
     // is no membership to verify; agent governance still runs below.
@@ -1998,8 +2012,7 @@ async function evaluatePermission(
       // them, and a purge; an AI and a purge keep their own rungs for the
       // rest, so neither gains by it.
       const removes =
-        subjectType === "entity" &&
-        (judged.action === "delete" || judged.action === "purge");
+        roleActOf({ subjectType, action: judged.action }) === "record.delete";
       const deleteAnswer =
         removes && checked.role
           ? await recordDeleteAnswer(userId, {
@@ -2011,6 +2024,15 @@ async function evaluatePermission(
           : null;
       if (deleteAnswer?.answer === "never")
         return { denied: true, reason: ROLE_NEVER_DELETES };
+
+      // What the person's team role lets them write (`team-role-write-check.ts`).
+      // After the delete answer, so "never" keeps its own words. A member
+      // only: anybody else is refused below whatever their role says.
+      const roleDenied = checked.role
+        ? await teamRoleWriteDenial(userId, grantInput)
+        : null;
+      if (roleDenied) return { denied: true, reason: roleDenied };
+
       const result =
         deleteAnswer && !agentUserId && judged.action === "delete"
           ? { ...checked, allowed: deleteAnswer.answer === "goes_ahead" }

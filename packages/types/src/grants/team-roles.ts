@@ -86,6 +86,26 @@ export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
 /** A role's answers, by act. An act it does not name takes its base's. */
 export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
 
+/**
+ * What the Editor row holds beyond what its member role changes: deleting a
+ * record, which an editor ASKS FIRST for (`defaultRoleAnswer`; the row also
+ * says so in its acts). So a role copied from Editor asks before deleting,
+ * rather than being refused for lacking the permission: the act decides a
+ * deletion, a missing permission refuses only a role that really lacks it.
+ */
+export const EDITOR_ASKS_FIRST_PERMISSIONS = ["entity.*.delete"] as const;
+
+/**
+ * A system row's permissions (seeded by 0595): its member role's
+ * (`memberRolePermissions`), and for Editor the deletion it asks first for.
+ */
+export function systemRolePermissions(key: TeamRoleSystemKey): string[] {
+  const permissions = memberRolePermissions(key);
+  return key === "editor"
+    ? [...permissions, ...EDITOR_ASKS_FIRST_PERMISSIONS]
+    : permissions;
+}
+
 /** Member roles from the lowest, the order a base is looked for in. */
 const BASES_LOWEST_FIRST = ["viewer", "editor", "admin"] as const;
 
@@ -99,7 +119,10 @@ export function teamRoleBase(
   permissions: readonly string[]
 ): Exclude<MemberRole, "owner"> {
   for (const base of BASES_LOWEST_FIRST) {
-    const covered = memberRolePermissions(base);
+    const covered =
+      base === "editor"
+        ? systemRolePermissions("editor")
+        : memberRolePermissions(base);
     if (permissions.every((p) => permissionWithin(p, covered))) return base;
   }
   return "admin";

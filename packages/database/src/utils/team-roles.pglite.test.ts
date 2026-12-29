@@ -239,7 +239,7 @@ describe("what a role answers reaches only who holds it", () => {
     ).toBe("goes_ahead");
   });
 
-  it("a default row narrows within its member role, keeps its name and base, and is never archived", async () => {
+  it("a default row narrows within its seed (its member role; Editor's deletion too), keeps its name and base, and is never archived", async () => {
     const row = async (key: string) =>
       (
         await db
@@ -257,11 +257,19 @@ describe("what a role answers reaches only who holds it", () => {
       base: "editor",
       name: "Editor",
     });
-    // Wider than its member role, renamed, or the Owner row: refused.
+    // Its seed is its bound: Editor keeps the deletion it asks first for
+    // (`systemRolePermissions`), so saving it back is no widening.
+    expect(
+      await repo.update(ADMIN, editor.id, {
+        name: "Editor",
+        permissions: ["entity.*.read", "entity.job.delete"],
+      })
+    ).toMatchObject({ permissions: ["entity.*.read", "entity.job.delete"] });
+    // Wider than its seed, renamed, or the Owner row: refused.
     await expect(
       repo.update(ADMIN, editor.id, {
         name: "Editor",
-        permissions: ["entity.job.delete"],
+        permissions: ["role.update"],
       })
     ).rejects.toBeInstanceOf(TeamRoleRefusal);
     await expect(

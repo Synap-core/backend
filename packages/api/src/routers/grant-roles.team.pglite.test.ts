@@ -110,10 +110,12 @@ beforeAll(async () => {
     insert into pod_members (user_id, pod_role) values
       ('${ALICE}', 'owner'), ('${ADA}', 'admin'), ('${BOB}', 'member');
   `);
-  // Leo administers the space under a narrower role: jobs, deleting included.
+  // Leo administers the space under a narrower role: jobs, deleting included,
+  // and deleting documents (what sits it on Admin: deleting a record alone
+  // sits on Editor, which asks first for it).
   const lead = await roles(ALICE).create({
     name: "Lead",
-    grant: { permissions: [...JOBS, "entity.job.delete"] },
+    grant: { permissions: [...JOBS, "entity.job.delete", "document.delete"] },
     forPeople: true,
   });
   LEAD = lead.id;

@@ -47,7 +47,7 @@ import { assertPermissions } from "@synap/governance-policy/grants";
 import {
   ROLE_ANSWERS,
   isAnsweredRoleAct,
-  memberRolePermissions,
+  systemRolePermissions,
   permissionWithin,
   seatRoleOfBase,
   teamRoleBase,
@@ -270,7 +270,9 @@ export class GrantRoleRepository {
         "A default role keeps its name. Make a new role to use another name."
       );
     const content = columns({ ...input, forPeople: true });
-    const member = memberRolePermissions(key);
+    // The row's own seed is its bound: its member role's, and for Editor the
+    // deletion it asks first for (`systemRolePermissions`).
+    const member = systemRolePermissions(key);
     const wider = content.permissions.filter(
       (p) => !permissionWithin(p, member)
     );

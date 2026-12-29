@@ -61,13 +61,20 @@ import {
   or,
   standsDeclinedSql,
   personOfOwner,
+  recordRoleRequest,
+  teamRoleRefusalSentence,
+  teamRoleWriteRefusal,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { randomUUID } from "crypto";
 import { broadcastNotification } from "./realtime-broadcast.js";
 import { createLogger } from "@synap-core/core";
-import { requiredPermissionFor } from "@synap/governance-policy";
+import {
+  grantRequestKey,
+  grantRequestKeys,
+  requiredPermissionFor,
+} from "@synap/governance-policy";
 import {
   buildObjectActionTitle,
   resolveObjectNoun,
@@ -301,6 +308,46 @@ async function judgeAutomationWrite(
         ? rbac.reason || "Permission denied"
         : AUTOMATION_WRITE_NEEDS_SPACE,
     };
+  }
+
+  // 1b. The owner's team role (design 0c7c93e2, step 4): an automation runs
+  //     as its owner, so it writes no more than their role lets them write,
+  //     by the same check as the gate (`teamRoleWriteRefusal`). Refused, never
+  //     proposed. Past RBAC a write always has the owner's seat role.
+  const refused = !rbac.role
+    ? null
+    : await teamRoleWriteRefusal(db, {
+        personId: ownerId,
+        requests: async () => {
+          if (subjectType === "entity")
+            return [
+              await recordRoleRequest(db, {
+                action: grantRequestKey(subjectType, action).action,
+                workspaceId,
+                data: opts.data,
+                kind: subjectProfileSlug,
+              }),
+            ];
+          const { subject, action: act } = grantRequestKey(subjectType, action);
+          const id = opts.data?.id;
+          return [
+            {
+              subject,
+              action: act,
+              workspaceId,
+              entityId: typeof id === "string" ? id : null,
+              projectIds: null,
+            },
+          ];
+        },
+        actions: grantRequestKeys(subjectType, action).map((k) => k.action),
+      });
+  if (refused) {
+    logger.warn(
+      { ownerId, workspaceId, subjectType, action, key: refused.key },
+      "Automation write refused by the owner's team role"
+    );
+    return { verdict: "denied", reason: teamRoleRefusalSentence(refused) };
   }
 
   // 2. Agent governance ladder — steps (b)-(e) are the SHARED SSOT

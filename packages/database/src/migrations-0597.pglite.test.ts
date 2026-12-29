@@ -2,9 +2,10 @@
  * REAL-POSTGRES (PGlite) test for migration 0597 — team roles, on a pre-0597
  * schema (0307 + 0363 + 0505, and the three seat tables) with real rows:
  *  - the five default rows (Owner, Admin, Editor, Viewer, Member) exist, for
- *    people, with permissions = `memberRolePermissions(key)` TODAY (a change
+ *    people, with permissions = `systemRolePermissions(key)` TODAY (a change
  *    of the access areas fails here until a migration refreshes them), their
- *    base, no answers, `came_from` system;
+ *    base, no answers but Editor's "asks first" before deleting (so a role
+ *    copied from Editor asks too), `came_from` system;
  *  - an existing active role already named like one of them keeps its
  *    content under " (2)" (or the next free suffix); an archived one and a
  *    person role keep their name;
@@ -25,7 +26,7 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
-  memberRolePermissions,
+  systemRolePermissions,
   TEAM_ROLE_SYSTEM_KEYS,
 } from "@synap-core/types/grants";
 import { grantRoles } from "./schema/grant-roles.js";
@@ -129,9 +130,11 @@ describe("0597 — team roles", () => {
       [...TEAM_ROLE_SYSTEM_KEYS].sort()
     );
     for (const r of seeded) {
-      expect(r.permissions).toEqual(memberRolePermissions(r.system_key!));
+      expect(r.permissions).toEqual(systemRolePermissions(r.system_key!));
       expect(r.for_people).toBe(true);
-      expect(r.acts).toEqual({});
+      expect(r.acts).toEqual(
+        r.system_key === "editor" ? { "record.delete": "asks_first" } : {}
+      );
       expect(r.came_from).toBe("system");
       expect(r.base).toBe(r.system_key === "member" ? "viewer" : r.system_key);
     }

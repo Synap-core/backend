@@ -20,7 +20,9 @@ import {
   type MergeMaterializedStamp,
 } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { TRPCError } from "@trpc/server";
 import { assertRoleMayRemove } from "../../utils/record-delete-answer.js";
+import { teamRoleWriteDenial } from "../../utils/team-role-write-check.js";
 import { commitEntityWrite } from "./entity-fact.js";
 
 /** The projection fields `unmergeEntities` restores, as stored for undo. */
@@ -87,6 +89,21 @@ export async function applyEntityMerge(input: {
   await assertRoleMayRemove(input.deciderId, [
     { workspaceId: kind?.workspaceId ?? null, entityId: input.loserId },
   ]);
+  // And what their team role lets them write: a merge changes the winner and
+  // deletes the loser (`team-role-write-check.ts`).
+  const roleDenied =
+    (await teamRoleWriteDenial(input.deciderId, {
+      subjectType: "entity",
+      action: "update",
+      data: { id: input.winnerId },
+    })) ??
+    (await teamRoleWriteDenial(input.deciderId, {
+      subjectType: "entity",
+      action: "delete",
+      data: { id: input.loserId },
+    }));
+  if (roleDenied)
+    throw new TRPCError({ code: "FORBIDDEN", message: roleDenied });
   const profileSlug = kind?.slug ?? null;
   const workspaceId = kind?.workspaceId ?? null;
   // The moved roles are announced by the merge door itself: held until the
