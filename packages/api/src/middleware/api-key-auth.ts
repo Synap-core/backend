@@ -12,7 +12,7 @@ import { t } from "../init-trpc.js";
 import { TRPCError } from "@trpc/server";
 import { apiKeyService } from "../services/api-keys.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
-import { runPersonGrantIfServed } from "../access/person-grant.js";
+import { runPersonGrantIfServed } from "../access/guest-containment.js";
 import { createLogger } from "@synap-core/core";
 import {
   runWithProbeWrites,

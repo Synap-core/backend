@@ -80,6 +80,7 @@ import {
   getRequestGrant,
 } from "@synap/database";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { runWithPersonGrantOf } from "../access/person-grant.js";
 import { sessionReportReadableWhere } from "../access/session-visibility.js";
 // The access index registers the object-room floors
 // (`utils/object-room-floors.ts`). The realtime server reaches channel
@@ -421,7 +422,11 @@ export async function resolveDocumentRoomAccess(
 ): Promise<"edit" | "read" | "none"> {
   let doc: DocumentRow;
   try {
-    doc = await loadReadableDocument(userId, documentId);
+    // The realtime server asks outside any request: the person's team roles
+    // (0595) are entered here, so a record's body a role hides opens no room.
+    doc = await runWithPersonGrantOf(userId, () =>
+      loadReadableDocument(userId, documentId)
+    );
   } catch (err) {
     if (err instanceof TRPCError && err.code === "NOT_FOUND") return "none";
     throw err;

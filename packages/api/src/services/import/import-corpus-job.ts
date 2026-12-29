@@ -111,12 +111,12 @@ async function analyzeWithOrchestrator(
   hooks: ImportCorpusAnalyzeHooks = {}
 ): Promise<ImportCorpusAnalyzeResult> {
   const { ImportOrchestrator } = await import("../import-orchestrator.js");
-  const { runWithGrant } = await import("@synap/database");
+  const { runForPerson } = await import("../../access/person-grant.js");
   // `p.sessionId` — the run room ensured before enqueue. Absent on a job
   // queued before the field existed: analyzeLarge then resolves (mints) a
   // session itself, as it always did. `p.grant` — the queuing key's grant:
   // the run reads and files under it, so the key fence holds in the worker.
-  return (await runWithGrant(p.grant, () =>
+  return (await runForPerson(p.userId, p.grant, () =>
     new ImportOrchestrator({
       workspaceId: p.workspaceId,
       userId: p.userId,

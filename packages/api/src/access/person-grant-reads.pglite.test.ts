@@ -102,6 +102,16 @@ import { eventsRouter } from "../routers/events.js";
 import { readHandlers } from "../routers/mcp/handlers/read.js";
 import { retrieve } from "../services/retrieval/retrieve.js";
 import { withinGrantSearchHits } from "../services/retrieval/grant-bounded-search-hits.js";
+import {
+  loadReadableDocument,
+  resolveDocumentRoomAccess,
+} from "../utils/document-edit-access.js";
+import { executeQueryStep } from "@synap/jobs/workers/steps/query.js";
+import { eq } from "drizzle-orm";
+import { entities } from "@synap/database/schema";
+import { runForPerson } from "./person-grant.js";
+import { canJoinRoom, userPrincipal } from "./door.js";
+import { AccessContext, scopedDb } from "./index.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -141,6 +151,7 @@ const DEAL = randomUUID();
 const FIELD_ROLE = randomUUID();
 const ENG = randomUUID();
 const DEAL1 = randomUUID();
+const DEAL_BODY = randomUUID(); // the deal's body document
 const VDEAL = randomUUID();
 /** A deal each reader owns, titled like the others (the recall's own rows). */
 const OWN_DEAL: Record<string, string> = {
@@ -259,6 +270,15 @@ beforeAll(async () => {
        values ($1,'entities.create.completed',$2,'entity',$3,$4,$5::jsonb,'api')`,
       [randomUUID(), subject, OWNER, W, JSON.stringify({ title })]
     );
+  // The deal's body: a document whose record is the deal.
+  await q(
+    `insert into documents (id, user_id, workspace_id, title) values ($1,$2,$3,$4)`,
+    [DEAL_BODY, OWNER, W, SECRET]
+  );
+  await q(`update entities set document_id = $1 where id = $2`, [
+    DEAL_BODY,
+    DEAL1,
+  ]);
   await q(
     `insert into views (id, user_id, workspace_id, type, name, scope_profile_ids, query, config)
      values ($1,$2,$3,'table','Deals',ARRAY[$4]::uuid[],'{}'::jsonb,'{}'::jsonb)`,
@@ -298,6 +318,27 @@ const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
       h.indexHits = [ENG, OWN_DEAL[u]!];
       return retrieve({ query: "secret", userId: u, catalog: [], limit: 10 });
     }),
+  "a record's body (documents, read floor)": (u) =>
+    runWithPersonGrantOf(u, () => loadReadableDocument(u, DEAL_BODY)),
+  // A background run acting for a person (an automation's query step, in
+  // the jobs worker), entered as the run enters it: the owner's roles.
+  "automation query step (jobs)": (u) =>
+    runWithPersonGrantOf(u, () =>
+      executeQueryStep(
+        { profileSlug: "deal", limit: 20 },
+        { payload: {}, steps: {} } as never,
+        W,
+        u
+      )
+    ),
+  // A run outside a request under a key's grant (a replayed write, an
+  // import…): `runForPerson`, here around a scoped read.
+  "a run for a person (runForPerson)": (u) =>
+    runForPerson(u, null, () =>
+      scopedDb(AccessContext.operator({ userId: u })).findMany(entities, {
+        where: eq(entities.id, DEAL1),
+      })
+    ),
   "raw search hits (Hub /search)": (u) =>
     runWithPersonGrantOf(u, () =>
       withinGrantSearchHits(
@@ -348,6 +389,19 @@ describe("a team role narrows what its holder reads", () => {
       );
     });
   }
+
+  it("realtime: the space's room is refused to a role that reads less there; the control joins", async () => {
+    const room = `workspace:${W}`;
+    expect(await canJoinRoom(userPrincipal(ED), room)).toBe(true);
+    expect(await canJoinRoom(userPrincipal(FW), room)).toBe(false);
+    // Their own stream stays: their pod seat is a system row.
+    expect(await canJoinRoom(userPrincipal(FW), `user:${FW}`)).toBe(true);
+  });
+
+  it("realtime: the deal's body opens no document room for the Field worker", async () => {
+    expect(await resolveDocumentRoomAccess(ED, DEAL_BODY)).not.toBe("none");
+    expect(await resolveDocumentRoomAccess(FW, DEAL_BODY)).toBe("none");
+  });
 
   it("the Field worker still reads the engagement (narrowed, not blinded)", async () => {
     const list = await caller(entitiesRouter, FW).list!({ limit: 50 });

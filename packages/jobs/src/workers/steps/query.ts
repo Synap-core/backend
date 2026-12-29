@@ -2,6 +2,7 @@
  * `query` step executor — queries entities by profile slug and/or role
  * category with the shared query-DSL filter/orderBy.
  */
+import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
   db,
   and,
@@ -200,7 +201,10 @@ export async function executeQueryStep(
       ownerId,
       podOnly: data.scope === "pod",
     }),
-  ];
+    // The run's grants: its owner's team roles (0595), entered by the
+    // automation run. Narrow only.
+    grantReadClauseFor(entities.id, ownerId),
+  ].filter((c): c is SQL => c !== undefined);
 
   const baseQuery = db
     .select({

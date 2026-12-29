@@ -130,3 +130,67 @@ describe("no read skips the person grant through the key's clause", () => {
     expect(users).toEqual(Object.keys(KEY_CLAUSE_WRITE_CHECKS).sort());
   });
 });
+
+/**
+ * WHO ENTERS the person grant: every place that enters a KEY's grant for a
+ * person (`runWithGrant(`) enters the person's too, in the same file, or is
+ * listed here with the door that does it for them. File granularity.
+ */
+const ENTERED_ELSEWHERE: Record<string, string> = {
+  "routers/hub-protocol/_middleware/auth.ts":
+    "Hub REST: `personGrantHubMiddleware` is mounted right after it (asserted below)",
+  "access/key-identity.ts":
+    "names the key doors' `runWithGrant(grant, …)` in a comment; enters nothing",
+};
+const ENTRIES =
+  /runWithPersonGrantOf\(|runForPerson\(|runPersonGrantIfServed\(/;
+
+describe("every key-grant entry also enters the person grant", () => {
+  const root = join(__dirname, "..");
+  const entering = sourceFiles(root)
+    .filter((f) => /runWithGrant\(/.test(readFileSync(f, "utf8")))
+    .map((f) => relative(root, f))
+    .filter((f) => f !== "access/person-grant.ts")
+    .sort();
+
+  it("finds the entries (non-vacuity)", () => {
+    expect(entering.length).toBeGreaterThanOrEqual(5);
+    // The runs that act for a person outside a request use `runForPerson`.
+    const runs = sourceFiles(root).filter((f) =>
+      /runForPerson\(/.test(readFileSync(f, "utf8"))
+    );
+    expect(runs.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("each enters the person's grant too, or is listed with its door", () => {
+    const missing = entering.filter(
+      (f) =>
+        !ENTRIES.test(readFileSync(join(root, f), "utf8")) &&
+        !(f in ENTERED_ELSEWHERE)
+    );
+    expect(missing, "Use runForPerson (access/person-grant.ts)").toEqual([]);
+  });
+
+  it("Hub REST mounts the person grant right after auth", () => {
+    const hub = readFileSync(
+      join(root, "routers/hub-protocol-rest.ts"),
+      "utf8"
+    );
+    const auth = hub.indexOf('app.use("/*", hubAuthMiddleware);');
+    const person = hub.indexOf('app.use("/*", personGrantHubMiddleware');
+    expect(auth).toBeGreaterThan(0);
+    expect(person).toBeGreaterThan(auth);
+    // No route is registered between them (it would run without it).
+    expect(hub.slice(auth, person)).not.toMatch(/\nregister\w+Routes\(app\)/);
+  });
+
+  it("an automation run (jobs) reads under its owner's team roles", () => {
+    const jobs = join(root, "..", "..", "jobs", "src", "workers");
+    const executor = readFileSync(join(jobs, "automation-executor.ts"), "utf8");
+    expect(executor).toMatch(
+      /runInsideAutomationRun\(\(\) =>[\s\S]{0,200}withPersonGrantOf\(db, automation\.createdBy/
+    );
+    const query = readFileSync(join(jobs, "steps", "query.ts"), "utf8");
+    expect(query).toContain("grantReadClauseFor(entities.id, ownerId)");
+  });
+});

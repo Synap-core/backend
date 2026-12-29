@@ -687,15 +687,17 @@ mcpHttpApp.post("/", async (c) => {
   // standing read, under the key's grant. It never throws (a failed or refused
   // read says nothing), so it never fails the handshake.
   const pointerLine = isInitialize
-    ? await runWithGrant(grant, async () => {
-        const { standingPointerFor } =
-          await import("../../services/knowhow/standing-delivery.js");
-        return standingPointerFor({
-          agentUserId,
-          personUserId: effectiveUserId,
-          workspaceId: defaultWorkspaceId,
-        });
-      })
+    ? await runWithGrant(grant, () =>
+        runWithPersonGrantOf(effectiveUserId, async () => {
+          const { standingPointerFor } =
+            await import("../../services/knowhow/standing-delivery.js");
+          return standingPointerFor({
+            agentUserId,
+            personUserId: effectiveUserId,
+            workspaceId: defaultWorkspaceId,
+          });
+        })
+      )
     : undefined;
   const grounding = isInitialize
     ? await buildGrounding(effectiveUserId, scopeLine, pointerLine)

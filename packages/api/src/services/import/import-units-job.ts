@@ -15,10 +15,10 @@
  * reason and the run goes on. Only an infrastructure fault fails the job.
  */
 
+import { runForPerson } from "../../access/person-grant.js";
 import {
   runWithActingAgent,
   runWithCallingKey,
-  runWithGrant,
   type KeyGrant,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -74,7 +74,7 @@ export async function runImportUnitsJob(
     try {
       const r = await runWithActingAgent(p.agentUserId ?? undefined, () =>
         runWithCallingKey(p.apiKeyId ?? null, () =>
-          runWithGrant(p.grant as KeyGrant | undefined, () =>
+          runForPerson(p.userId, p.grant as KeyGrant | undefined, () =>
             storeImportUnit({
               createEntity,
               userId: p.userId,

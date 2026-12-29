@@ -12,7 +12,7 @@
  * Per-resource handlers live under `routers/hub-protocol/rest/*.ts`.
  */
 
-import { runWithPersonGrantOf } from "../access/person-grant.js";
+import { personGrantHubMiddleware } from "../access/person-grant.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { createLogger } from "@synap-core/core";
 
@@ -241,9 +241,7 @@ app.use("/*", hubAuthMiddleware);
 // Right after auth (it needs the resolved person, `userId`: the person a key
 // acts for): the person's team roles narrow every scoped read of the request,
 // AND the key's grant (`access/person-grant.ts`). Only system roles: nothing.
-app.use("/*", async (c, next) =>
-  runWithPersonGrantOf(c.get("userId") as string | undefined, () => next())
-);
+app.use("/*", personGrantHubMiddleware as never);
 
 // ── Request guard: timeout + per-key in-flight limit ───────────────────────
 //

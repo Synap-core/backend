@@ -14,6 +14,7 @@
  * decided this write", which a pack's approval does not say of each write.
  */
 
+import { runForPerson } from "../../access/person-grant.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -22,7 +23,6 @@ import {
   and,
   drizzleSql,
   runWithActingAgent,
-  runWithGrant,
   runWithHeldWritesApproved,
   type KeyGrant,
 } from "@synap/database";
@@ -269,7 +269,9 @@ async function replayOne(
   }
   try {
     const result = await runWithActingAgent(w.agentUserId, () =>
-      runWithGrant(w.grant as unknown as KeyGrant | undefined, () =>
+      // The key's grant AND its person's team roles (an agent's writer id
+      // resolves to its person's seats).
+      runForPerson(w.userId, w.grant as unknown as KeyGrant | undefined, () =>
         REPLAY_DOORS[pair](w, workspaceId)
       )
     );

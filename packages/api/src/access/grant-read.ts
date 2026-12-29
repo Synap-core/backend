@@ -118,7 +118,7 @@ import {
   eventOutbox,
   widgetDefinitions,
 } from "@synap/database/schema";
-import { and, eq, exists, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, not, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   allowedQualifiers,
@@ -734,9 +734,37 @@ export function personGrantReadClause(
   const clause = keyGrantReadClause(table, person.grant, userId);
   // An event about a record FOLLOWS the record: a role that does not read
   // deals reads no deal's history (its title and fields ride in the event).
-  return table === events
-    ? and(clause, eventSubjectReadWhere(person.grant, userId))
-    : clause;
+  if (table === events)
+    return and(clause, eventSubjectReadWhere(person.grant, userId));
+  // A record's body FOLLOWS the record: a deal's notes are the deal's.
+  if (table === documents)
+    return and(clause, documentBodyReadWhere(person.grant, userId));
+  return clause;
+}
+
+/**
+ * A document that is the body of a record is read only when every record it
+ * is the body of is, under the same grant. Any other document passes.
+ */
+function documentBodyReadWhere(
+  grant: KeyGrant,
+  userId?: string
+): SQL | undefined {
+  const record = keyGrantReadClause(entities, grant, userId);
+  if (record === undefined) return undefined;
+  return not(
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.documentId, documents.id),
+            sql`(${record}) IS NOT TRUE`
+          )
+        )
+    )
+  );
 }
 
 /**

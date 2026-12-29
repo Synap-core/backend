@@ -45,7 +45,11 @@ import {
   workspaces,
 } from "../schema/workspaces.js";
 import { membershipHolderIds } from "./owner-person.js";
-import type { PersonGrant } from "./request-write-context.js";
+import {
+  personGrantBuiltFor,
+  runWithPersonGrant,
+  type PersonGrant,
+} from "./request-write-context.js";
 
 /** Where a role is asked: a project, a space, or neither (the pod). */
 export interface TeamRolePlace {
@@ -430,4 +434,22 @@ export async function personGrantOf(
     grant: { scopes, clientId: null },
     podPermissions,
   };
+}
+
+/**
+ * Run `fn` with the person's read grant in force (`personGrantOf`), built once
+ * for this async context: a nested entry for the same person reads nothing
+ * again. The ONE entry for every door and every background run that acts
+ * for a person (the API's request doors, a replayed write, an import, an
+ * automation run, the realtime room check). A failed read THROWS: a person
+ * whose roles could not be read is never read as unlimited.
+ */
+export async function withPersonGrantOf<T>(
+  database: Database,
+  personId: string | null | undefined,
+  fn: () => T | Promise<T>
+): Promise<T> {
+  if (!personId || personGrantBuiltFor() === personId) return fn();
+  const personGrant = await personGrantOf(database, personId);
+  return runWithPersonGrant(personId, personGrant, fn);
 }

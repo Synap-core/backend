@@ -47,8 +47,8 @@ import { attentionShare } from "./services/signals/attention-share.js";
 import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
+  runPersonGrantIfServed,
 } from "./access/guest-containment.js";
-import { runPersonGrantIfServed } from "./access/person-grant.js";
 
 const logger = createLogger({ module: "trpc" });
 
