@@ -1,4 +1,4 @@
--- 0596: what a person edits when a document's body is only its printed result.
+-- 0600: what a person edits when a document's body is only its printed result.
 --
 -- A deck of slides is saved as a structure (each object's place, size, angle
 -- and words); its HTML body is written from it at every save, in the same

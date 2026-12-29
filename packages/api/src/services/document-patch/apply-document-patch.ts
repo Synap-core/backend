@@ -148,7 +148,7 @@ export type PatchDocumentRow = {
   contentRevision: number;
   /** The automation bound to refresh it (0387, D4), or null. */
   refreshAutomationId: string | null;
-  /** Its body is written from a structure (slides edited by hand, 0596). */
+  /** Its body is written from a structure (slides edited by hand, 0600). */
   structured: boolean;
 };
 

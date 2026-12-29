@@ -1516,7 +1516,7 @@ app.post("/receive-supplementary", async (c) => {
 // ─── File Sync Endpoints ───────────────────────────────────────────────────
 
 /**
- * What a body was written from (0596: a deck edited by hand). It goes with
+ * What a body was written from (0600: a deck edited by hand). It goes with
  * its body: a sender that predates it sends none, and none is what the body
  * it replaces leaves here, never the structure of another body.
  */
