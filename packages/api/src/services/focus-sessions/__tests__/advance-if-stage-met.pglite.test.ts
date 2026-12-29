@@ -724,9 +724,7 @@ describe("a failed read leaves the step where it is", () => {
       statusProperty: "status",
     });
     await satisfyClaimsByEvidence({ sessionId: id, userId: USER });
-    await whileLifecycleUnreadable(() =>
-      expect(react(id)).rejects.toThrow()
-    );
+    await whileLifecycleUnreadable(() => expect(react(id)).rejects.toThrow());
     expect((await sessionOf(id)).current_stage).toBe("build");
     expect(await statusOf(post)).toBe("Briefed");
     await react(id);
@@ -745,7 +743,8 @@ describe("a failed read leaves the step where it is", () => {
           stageKey: "build",
         },
       ],
-      stages: humanOnlyStages,
+      // Build owes only the grade, so the pass is what meets it.
+      stages: [{ key: "build", name: "Build" }, humanOnlyStages[1]!],
       subject: post,
       statusProperty: "status",
     });
