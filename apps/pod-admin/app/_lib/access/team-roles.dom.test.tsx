@@ -485,6 +485,86 @@ describe("a default row's permissions", () => {
   });
 });
 
+describe("a custom role's page: kinds, acts, delete", () => {
+  const kinds = {
+    profiles: ["task", "note", "deal", "project"].map((slug) => ({
+      slug,
+      displayName: slug[0]!.toUpperCase() + slug.slice(1),
+      profileKind: "kind",
+    })),
+  };
+  /** The Field worker role, holding only these permissions. */
+  function mountField(permissions: string[]) {
+    answerRoles();
+    const list = h.answers.get("grantRoles.list") as Array<
+      Record<string, unknown>
+    >;
+    h.answers.set(
+      "grantRoles.list",
+      list.map((r) =>
+        r.id === ID.field ? { ...r, grant: { permissions } } : r
+      )
+    );
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", kinds);
+    h.answers.set("grantRoles.teamRoleHolders", []);
+    mount(<RolePage />);
+  }
+  const box = (label: string) =>
+    document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const openActs = () =>
+    act(() =>
+      [...document.querySelectorAll("button")]
+        .find((b) =>
+          b.textContent?.startsWith("What it may do without asking")
+        )!
+        .click()
+    );
+  const offered = (label: string) =>
+    [
+      ...document.querySelectorAll<HTMLOptionElement>(
+        `select[aria-label="${label}"] option`
+      ),
+    ]
+      .map((o) => o.value)
+      .filter(Boolean);
+
+  it("draws at rest only the kinds the role names, and 'All kinds' reveals the rest", () => {
+    mountField(["entity.task.read", "entity.note.update"]);
+    expect(box("Task: See")).toBeTruthy();
+    expect(box("Note: Change")).toBeTruthy();
+    expect(box("Deal: See")).toBeNull();
+    expect(box("Project: See")).toBeNull();
+    act(() => button("All kinds")!.click());
+    expect(box("Deal: See")).toBeTruthy();
+    expect(box("Project: See")).toBeTruthy();
+  });
+
+  it("offers an interaction act no 'asks first'", () => {
+    mountField(["entity.task.read"]);
+    openActs();
+    expect(offered("Posting a message, for Field worker")).toEqual([
+      "never",
+      "goes_ahead",
+    ]);
+  });
+
+  it("offers a Viewer-based role no 'goes ahead' on deleting a record", () => {
+    mountField(["entity.task.read"]);
+    openActs();
+    expect(offered("Deleting a record, for Field worker")).toEqual([
+      "never",
+      "asks_first",
+    ]);
+  });
+
+  it("keeps Delete in the ⋯ menu, not at rest", () => {
+    mountField(["entity.task.read"]);
+    expect(button("Delete role")).toBeNull();
+    expect(document.querySelector('button[aria-label="More"]')).toBeTruthy();
+  });
+});
+
 describe("a person's seats", () => {
   it("shows the role the POD seat holds", () => {
     answerRoles();

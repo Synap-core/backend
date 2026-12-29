@@ -7,12 +7,17 @@
  *
  *   header    its name and line (a custom role edits in place; a default row
  *             keeps both; its permissions edit on every default row but Owner), the one line on who follows an edit (people live,
- *             keys keep their copy), Delete for a custom role
+ *             keys keep their copy), Delete for a custom role, one rung away
+ *             in a ⋯ menu
  *   Kinds     kinds × See · Create · Change · Delete, each cell one permission
  *             of the grant grammar (`role-kinds.ts`); a cell a wider line holds
- *             is drawn on and locked, never a control that does nothing
- *   Acts      what the role answers for deleting a record (`setActs`); the
- *             Owner row is never limited
+ *             is drawn on and locked, never a control that does nothing. At
+ *             rest only the kinds the role touches; "All kinds" is one rung
+ *             away
+ *   Acts      what the role answers for each act of `ANSWERED_ROLE_ACTS`
+ *             (`setActs`), behind one rung with a one-line summary; only the
+ *             answers the act takes and the role's base can carry; the Owner
+ *             row is never limited
  *   Holders   the seats that point to a custom role (`teamRoleHolders`), each
  *             a door to the person; a default row lists none (its seats point
  *             to no role)
@@ -26,18 +31,33 @@ import {
   addToast,
   Button,
   Checkbox,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
   Input,
   Select,
   SelectItem,
-  Tooltip,
 } from "@heroui/react";
-import { ArrowLeft, Check, Lock, Minus } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  Lock,
+  MoreHorizontal,
+  Minus,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
+  ANSWERED_ROLE_ACTS,
   ROLE_ANSWERS,
+  answerWithin,
+  isInteractionRoleAct,
+  maxRoleAnswer,
   roleAnswer,
+  type AnsweredRoleAct,
   type MemberRole,
   type RoleAnswer,
   type TeamRoleActs,
@@ -253,21 +273,37 @@ export function TeamRolePage({
               {tr("team.live")}
             </span>
           </div>
-          <Tooltip content={tr("team.delete.held")} isDisabled={!holdsAny}>
-            {/* A span keeps the tooltip reachable while the button is off. */}
-            <span>
+          {/* Delete is one rung away: it stays off, with its reason, while
+              people hold the role. */}
+          <Dropdown placement="bottom-end">
+            <DropdownTrigger>
               <Button
+                isIconOnly
                 size="sm"
                 variant="light"
                 radius="md"
+                aria-label={tr("team.more")}
+              >
+                <MoreHorizontal aria-hidden className="h-4 w-4" />
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu
+              aria-label={tr("team.more")}
+              disabledKeys={holdsAny ? ["delete"] : []}
+              onAction={(key) => {
+                if (key === "delete") setDeleting(true);
+              }}
+            >
+              <DropdownItem
+                key="delete"
                 color="danger"
-                isDisabled={holdsAny}
-                onPress={() => setDeleting(true)}
+                className="text-danger"
+                description={holdsAny ? tr("team.delete.held") : undefined}
               >
                 {tr("team.delete")}
-              </Button>
-            </span>
-          </Tooltip>
+              </DropdownItem>
+            </DropdownMenu>
+          </Dropdown>
         </header>
       ) : (
         <PageHeader
@@ -325,33 +361,18 @@ export function TeamRolePage({
         )}
       </section>
 
-      <section
-        aria-label={tr("team.acts.title")}
-        className="mb-8 flex flex-col gap-3"
-      >
-        <SectionTitle as="h2" title={tr("team.acts.title")} />
-        <ActRow
-          label={tr("team.act.record.delete")}
-          ariaLabel={tr("team.acts.aria", {
-            act: tr("team.act.record.delete"),
-            role: shownName,
-          })}
-          answer={roleAnswer(
-            { base, acts: role.acts as TeamRoleActs, systemKey },
-            "record.delete"
-          )}
-          limited={systemKey !== "owner"}
-          ownerNote={tr("team.acts.owner")}
-          editable={canManage}
-          isSaving={setActs.isPending}
-          onChange={(answer) =>
-            setActs.mutate({
-              id: role.id,
-              acts: { ...(role.acts as TeamRoleActs), "record.delete": answer },
-            })
-          }
-        />
-      </section>
+      <ActsSection
+        role={{ base, acts: role.acts as TeamRoleActs, systemKey }}
+        roleName={shownName}
+        editable={canManage}
+        isSaving={setActs.isPending}
+        onChange={(act, answer) =>
+          setActs.mutate({
+            id: role.id,
+            acts: { ...(role.acts as TeamRoleActs), [act]: answer },
+          })
+        }
+      />
 
       {/* A seat on a default row points to no role, so it is not listed:
           the section is for a custom role only. */}
@@ -498,17 +519,22 @@ function KindsGrid({
     update: resolveAccessLevelLabel("change", locale),
     delete: resolveActionLabel("delete", "imperative", locale),
   };
-  // Kinds the role touches first, then the rest by name.
-  const ordered = useMemo(() => {
+  // At rest only the kinds the role touches (a line `entity.<kind>.…`, or a
+  // wider line with a cell on): by name. The rest are one rung away.
+  const { ordered, touchedKinds } = useMemo(() => {
     const touched = (slug: string) =>
       KIND_ACTIONS.some((a) => kindCell(permissions, slug, a) !== "off");
-    return [...kinds].sort(
+    const sorted = [...kinds].sort(
       (a, b) =>
         Number(touched(b.slug)) - Number(touched(a.slug)) ||
         a.name.localeCompare(b.name)
     );
+    return {
+      ordered: sorted,
+      touchedKinds: sorted.filter((k) => touched(k.slug)),
+    };
   }, [kinds, permissions]);
-  const shown = all ? ordered : ordered.slice(0, KINDS_SHOWN);
+  const shown = all ? ordered : touchedKinds.slice(0, KINDS_SHOWN);
   const cols =
     "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
   return (
@@ -523,6 +549,11 @@ function KindsGrid({
           </span>
         ))}
       </div>
+      {shown.length === 0 ? (
+        <p className="px-4 py-3 type-meta text-foreground/65">
+          {tr("team.kinds.noneNamed")}
+        </p>
+      ) : null}
       <div className="divide-y divide-foreground/[0.06]">
         {shown.map((k) => (
           <div
@@ -580,7 +611,7 @@ function KindsGrid({
           </div>
         ))}
       </div>
-      {!all && ordered.length > KINDS_SHOWN ? (
+      {!all && ordered.length > shown.length ? (
         <div className="border-t border-foreground/[0.06] px-2 py-1.5">
           <Button
             size="sm"
@@ -588,7 +619,9 @@ function KindsGrid({
             radius="md"
             onPress={() => setAll(true)}
           >
-            {tr("team.kinds.showAll", { n: ordered.length })}
+            {touchedKinds.length < ordered.length
+              ? tr("team.kinds.allKinds")
+              : tr("team.kinds.showAll", { n: ordered.length })}
           </Button>
         </div>
       ) : null}
@@ -596,57 +629,123 @@ function KindsGrid({
   );
 }
 
-/** One act and what the role answers: a choice for a role that is limited, words for Owner. */
-function ActRow({
-  label,
-  ariaLabel,
-  answer,
-  limited,
-  ownerNote,
+/**
+ * The acts a role answers for, drawn from `ANSWERED_ROLE_ACTS` (never a list
+ * here): one rung away, with a one-line summary at rest. Each row offers only
+ * the answers its act takes ("asks first" is no answer for an interaction)
+ * and its base can carry (`maxRoleAnswer`), and shows the effective answer
+ * (its own, else its base's: `roleAnswer`).
+ */
+function ActsSection({
+  role,
+  roleName,
   editable,
   isSaving,
   onChange,
 }: {
-  label: string;
-  ariaLabel: string;
-  answer: RoleAnswer;
-  limited: boolean;
-  ownerNote: string;
+  role: { base: MemberRole; acts: TeamRoleActs; systemKey: string | null };
+  roleName: string;
   editable: boolean;
   isSaving: boolean;
-  onChange: (answer: RoleAnswer) => void;
+  onChange: (act: AnsweredRoleAct, answer: RoleAnswer) => void;
 }) {
+  const tr = useT(ROLES_CATALOGS);
   const locale = useConsoleLocale();
+  const [open, setOpen] = useState(false);
   const word = (a: RoleAnswer) =>
     resolveActionRunModeLabel(MODE_OF_ANSWER[a], locale);
+  const owner = role.systemKey === "owner";
+  const goesAhead = ANSWERED_ROLE_ACTS.filter(
+    (act) => roleAnswer(role, act) === "goes_ahead"
+  ).length;
   return (
-    <div className="flex min-h-12 flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2 ring-1 ring-inset ring-foreground/10">
-      <span className="min-w-[9rem] flex-1 type-caption text-foreground">
-        {label}
-      </span>
-      {!limited ? (
-        <span className="type-meta text-foreground/65">{ownerNote}</span>
-      ) : editable ? (
-        <Select
-          size="sm"
-          radius="md"
-          className="w-40"
-          aria-label={ariaLabel}
-          selectedKeys={[answer]}
-          disallowEmptySelection
-          isDisabled={isSaving}
-          onSelectionChange={(keys) => {
-            const next = [...keys][0] as RoleAnswer | undefined;
-            if (next && next !== answer) onChange(next);
-          }}
-        >
-          {ROLE_ANSWERS.map((a) => (
-            <SelectItem key={a}>{word(a)}</SelectItem>
-          ))}
-        </Select>
+    <section
+      aria-label={tr("team.acts.title")}
+      className="mb-8 flex flex-col gap-3"
+    >
+      {owner ? (
+        <>
+          <SectionTitle as="h2" title={tr("team.acts.title")} />
+          <p className="type-meta text-foreground/65">
+            {tr("team.acts.owner")}
+          </p>
+        </>
       ) : (
-        <span className="type-caption text-foreground">{word(answer)}</span>
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 text-left ring-1 ring-inset ring-foreground/10"
+          >
+            <span className="flex flex-col">
+              <span className="type-caption font-medium text-foreground">
+                {tr("team.acts.title")}
+              </span>
+              <span className="type-meta text-foreground/65">
+                {tr("team.acts.summary", {
+                  n: goesAhead,
+                  total: ANSWERED_ROLE_ACTS.length,
+                })}
+              </span>
+            </span>
+            <ChevronDown
+              aria-hidden
+              className={`h-4 w-4 text-foreground/60 transition-transform ${
+                open ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {open
+            ? ANSWERED_ROLE_ACTS.map((act) => {
+                const label = tr(`team.act.${act}`);
+                const answer = roleAnswer(role, act);
+                const max = maxRoleAnswer(role.base, act);
+                const offered = ROLE_ANSWERS.filter(
+                  (a) =>
+                    answerWithin(a, max) &&
+                    !(a === "asks_first" && isInteractionRoleAct(act))
+                );
+                return (
+                  <div
+                    key={act}
+                    className="flex min-h-12 flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2 ring-1 ring-inset ring-foreground/10"
+                  >
+                    <span className="min-w-[9rem] flex-1 type-caption text-foreground">
+                      {label}
+                    </span>
+                    {editable ? (
+                      <Select
+                        size="sm"
+                        radius="md"
+                        className="w-40"
+                        aria-label={tr("team.acts.aria", {
+                          act: label,
+                          role: roleName,
+                        })}
+                        selectedKeys={[answer]}
+                        disallowEmptySelection
+                        isDisabled={isSaving}
+                        onSelectionChange={(keys) => {
+                          const next = [...keys][0] as RoleAnswer | undefined;
+                          if (next && next !== answer) onChange(act, next);
+                        }}
+                      >
+                        {offered.map((a) => (
+                          <SelectItem key={a}>{word(a)}</SelectItem>
+                        ))}
+                      </Select>
+                    ) : (
+                      <span className="type-caption text-foreground">
+                        {word(answer)}
+                      </span>
+                    )}
+                  </div>
+                );
+              })
+            : null}
+        </>
       )}
-    </div>
+    </section>
   );
 }
