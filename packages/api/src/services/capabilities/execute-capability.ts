@@ -515,12 +515,6 @@ export interface AutomationRunContext {
   agentUserId: string | null;
   /** The agent that wrote the automation: attribution only (0466). */
   authorAgentUserId?: string | null;
-  /**
-   * The automation is stamped to ask first (`automationAsksFirst`, founder,
-   * 27 Dec 2026, session dacc0961): the gate proposes a WRITE verb even for the
-   * owner. Set by the executor from the automation row, never from a request.
-   */
-  asksFirst?: boolean;
 }
 
 /**
@@ -630,6 +624,13 @@ export async function executeCapability(input: {
    */
   liveRead?: boolean;
   /**
+   * The caller only reads (connection sync: `readVerbPage`, whose verb is named
+   * by a tool row's mapping, which is data): a verb that may change something
+   * is refused before the gate, whatever approval it holds.
+   * INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  requireReadOnly?: boolean;
+  /**
    * Optional caller idempotency key (C1). Correlates a logical invocation across
    * retries on BOTH paths: it is stamped onto a `capability.run` proposal (approved
    * run + retry), AND it keys the DIRECT-run path's `capability_run_receipts` CAS
@@ -685,6 +686,17 @@ export async function executeCapability(input: {
    * be claiming another writer's identity.
    */
   automationRun?: AutomationRunContext | null;
+  /**
+   * The run is a step of an automation stamped to ask first
+   * (`metadata.governance.forceProposeWrites`, `automationAsksFirst`; founder,
+   * 27 Dec 2026, session dacc0961): the gate proposes a WRITE verb even for its
+   * owner, and the proposal is FILED even though the caller suppresses
+   * proposals (`suppressProposal`): asking is the whole point of the stamp.
+   * Its own field, not inside `automationRun`, so it holds for a run with no
+   * session of its own. Set only by the automation executor from the
+   * automation row. Tighten-only. INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  asksFirstWrites?: boolean;
   /**
    * The FRAMED VIEW that asked for this run (frame contract 24: a command bar
    * drawn by a renderer cell), as the host stamped it: an IDENTITY, never a
@@ -757,6 +769,13 @@ export async function executeCapability(input: {
   // here, before the gate can file a proposal that could never run.
   const liveRefusal = refuseLiveSourceVerb(skillRow, input.liveRead);
   if (liveRefusal) return liveRefusal;
+  if (input.requireReadOnly && !verbOnlyReads(skillRow)) {
+    return {
+      kind: "error",
+      message: `"${skillRow.name}" may change something at the service, and a source is only ever read: nothing was run. Name a verb that reads (a GET, or one declared read-only).`,
+      errorClass: "permission",
+    };
+  }
 
   // A builtin's parameter aliases (`device` for `computer`) become the word it
   // declares here, before anything reads the call or files it.
@@ -921,7 +940,7 @@ export async function executeCapability(input: {
     sessionId: input.sessionId ?? null,
     readOnly: autoRuns,
     // A run of an automation stamped to ask first proposes a write verb.
-    asksFirstWrites: input.automationRun?.asksFirst === true,
+    asksFirstWrites: input.asksFirstWrites === true,
     // An intent action proposes when it reaches outside the pod, whoever
     // asked (an app or an agent drafting for the person).
     intentRun: !!input.intentRequest,
@@ -1013,6 +1032,10 @@ export async function executeCapability(input: {
   }
   // SELF-GATED builtin (channels wave, lane D): the review is the verb's OWN
   // proposal, filed by its inner gate, never a generic capability-run here.
+  // An asked-first automation run (`asksFirstWrites`, always suppressed) does
+  // not come here on purpose: it runs as the owner with no agent, and not
+  // every inner gate files for a person (the design door refuses), so it gets
+  // the generic proposal below, which runs nothing before the yes.
   if (
     decision.decision === "propose" &&
     !input.suppressProposal &&
@@ -1069,7 +1092,12 @@ export async function executeCapability(input: {
       );
       return { kind: "error", message, repair: paramCheck.repair };
     }
-    if (input.suppressProposal) {
+    // ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
+    // stamped to ask first files its proposal even though an unattended caller
+    // suppresses proposals; its owner said yes to being asked for each write.
+    // Every other unattended run keeps the refusal below (no proposal floods).
+    const asksFirst = input.asksFirstWrites === true;
+    if (input.suppressProposal && !asksFirst) {
       const enable = await resolveRefusalBlock({
         skillId: skillRow.id,
         skillName: skillRow.name,
@@ -1111,8 +1139,10 @@ export async function executeCapability(input: {
         targetId: skillRow.id,
         proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
         // Provenance COLUMN (not `data`) — `proposals.session_id`, soft FK +
-        // index. NULL when the caller had no session, by design.
-        sessionId: input.sessionId ?? null,
+        // index. NULL when the caller had no session, by design. An
+        // automation's asked-first write files in the run's session, like its
+        // output steps' proposals.
+        sessionId: input.sessionId ?? input.automationRun?.sessionId ?? null,
         data: {
           skillId: skillRow.id,
           verbId: verbId ?? null,
@@ -1651,6 +1681,19 @@ export function capabilityVerbHasExternalEffect(
   // declarative GET/HEAD → no; any other method, or code → yes (fail closed).
   // A body sent IS the external effect here, so the two cannot drift.
   return readCallSendsBody(skill);
+}
+
+/**
+ * Does this verb only READ? A builtin says so by its list (its own writes are
+ * local, so "no external effect" is not enough for it); every other verb by
+ * its authored declaration or its wire method, as above.
+ */
+export function verbOnlyReads(
+  skill: Parameters<typeof capabilityVerbHasExternalEffect>[0]
+): boolean {
+  return skill.kind === "builtin"
+    ? READ_ONLY_BUILTIN_VERBS.has(skill.name)
+    : !capabilityVerbHasExternalEffect(skill);
 }
 
 /**

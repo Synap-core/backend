@@ -211,7 +211,7 @@ async function pendingGraph(
 describe("approving a graph under a session that has a project", () => {
   beforeAll(async () => {
     await q(
-      `insert into projects (id, user_id, name) values ($1,$2,'Synap'), ($3,$2,'Hashguard')`,
+      `insert into projects (id, user_id, name) values ($1,$2,'Synap'), ($3,$2,'Lantern')`,
       [SESSION_PROJECT, USER, NAMED_PROJECT]
     );
     await q(
@@ -224,14 +224,14 @@ describe("approving a graph under a session that has a project", () => {
     const proposalId = await pendingGraph(
       [
         { title: "Loose import note" },
-        { title: "Hashguard import note", projectId: NAMED_PROJECT },
+        { title: "Lantern import note", projectId: NAMED_PROJECT },
       ],
       { projectPlacement: "explicit" }
     );
     const res = await approve(proposalId);
     expect(res.success).toBe(true);
     expect(await filedInto("Loose import note")).toEqual([]);
-    expect(await filedInto("Hashguard import note")).toEqual([NAMED_PROJECT]);
+    expect(await filedInto("Lantern import note")).toEqual([NAMED_PROJECT]);
   });
 
   it("an ordinary agent capture graph still files into the session's project", async () => {

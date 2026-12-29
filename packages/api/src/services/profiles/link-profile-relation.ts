@@ -9,7 +9,9 @@
  * be visible to the caller in `workspaceId`, the caller must hold the write
  * on the SOURCE kind's schema (`assertProfileSchemaWrite`: a new link is
  * additive, re-linking an existing triple rewrites it and needs the editor
- * level), and the relation definition must exist there. The link is upserted,
+ * level), a change to its reactions needs the editor level on each PARENT
+ * kind's schema (`assertRelationReactionsWrite`: a roll-up moves that kind's
+ * records), and the relation definition must exist there. The link is upserted,
  * audited, and the compiled reaction rules reconverge off the request path.
  */
 
@@ -23,7 +25,10 @@ import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { readRelationReactions } from "@synap-core/types/relations";
 import { auditLog } from "../../utils/audit-log.js";
-import { assertProfileSchemaWrite } from "../../utils/profile-schema-write-access.js";
+import {
+  assertProfileSchemaWrite,
+  assertRelationReactionsWrite,
+} from "../../utils/profile-schema-write-access.js";
 
 const logger = createLogger({ module: "link-profile-relation" });
 
@@ -96,16 +101,32 @@ export async function linkProfileRelation(input: LinkProfileRelationInput) {
   // A new link is additive; re-linking an existing triple rewrites its
   // order/metadata (the repository upserts), so that needs the owner.
   const existingRelations = await profileRelRepo.getByProfile(sourceProfile.id);
-  const alreadyLinked = existingRelations.some(
+  const existing = existingRelations.find(
     (r) =>
       r.sourceProfileId === input.sourceProfileId &&
       r.targetProfileId === input.targetProfileId &&
       r.relationDefId === input.relationDefId
   );
+  const alreadyLinked = existing !== undefined;
   await assertProfileSchemaWrite(db, input.userId, sourceProfile, {
     level: alreadyLinked ? "editor" : "additive",
     actingWorkspaceId: input.workspaceId,
   });
+  // The reactions it declares move records of the parent kind: a write that
+  // changes them needs the editor level on that kind's schema too, for the
+  // rules it had and the rules it will have (`metadata` omitted keeps them).
+  if (input.metadata !== undefined) {
+    const before = readRelationReactions(existing?.metadata).declarations;
+    if (JSON.stringify(before) !== JSON.stringify(declared.declarations)) {
+      await assertRelationReactionsWrite(
+        db,
+        input.userId,
+        { source: sourceProfile, target: targetProfile },
+        [...before, ...declared.declarations],
+        input.workspaceId
+      );
+    }
+  }
 
   // Verify relation definition exists in this workspace
   const relDef = await relDefRepo.getById(

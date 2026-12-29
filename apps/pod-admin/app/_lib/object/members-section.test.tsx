@@ -76,12 +76,24 @@ const member = (n: number, position: number | null, title = `Song ${n}`) => ({
   title,
   kind: "entity",
   position,
+  fields: [] as Array<{ slug: string; value: unknown }>,
 });
 const answer = (
   members: ReturnType<typeof member>[],
   total = members.length,
-  types = ["contains_item"]
-) => ({ data: { types, members, total } });
+  types = ["contains_item"],
+  over: Record<string, unknown> = {}
+) => ({
+  data: {
+    types,
+    members,
+    total,
+    announced: null,
+    filling: false,
+    fieldDefs: {},
+    ...over,
+  },
+});
 const draw = () => renderToStaticMarkup(<MembersSection entityId={SELF} />);
 
 beforeEach(() => {
@@ -155,6 +167,64 @@ describe("MembersSection", () => {
     expect(html.match(/<li /g)).toHaveLength(50);
     expect(html).toContain("Show more (50 of 130)");
     expect(asked).toEqual([{ entityId: SELF, limit: 50, offset: 0 }]);
+  });
+
+  it("says exactly how many it holds, never '99+'", () => {
+    const first = Array.from({ length: 50 }, (_, i) => member(i + 1, i));
+    pages = { 0: answer(first, 6430, undefined, { announced: 6430 }) };
+    const html = draw();
+    expect(html).toContain(">6,430<");
+    expect(html).not.toContain("99+");
+    expect(html).not.toContain("so far");
+  });
+
+  it("while it fills, the count is a part of the service's own total", () => {
+    const first = Array.from({ length: 50 }, (_, i) => member(i + 1, i));
+    const filling = { filling: true, announced: 6430 };
+    pages = { 0: answer(first, 1000, undefined, filling) };
+    expect(draw()).toContain("1,000 of 6,430 so far");
+    // No total said, or one already passed: only what is here.
+    pages = { 0: answer(first, 1000, undefined, { filling: true }) };
+    expect(draw()).toContain(">1,000 so far<");
+    pages = {
+      0: answer(first, 1000, undefined, { filling: true, announced: 900 }),
+    };
+    expect(draw()).toContain(">1,000 so far<");
+  });
+
+  it("one never read says its members have not arrived, by the link type's word, never that it is empty", () => {
+    pages = { 0: answer([], 0, undefined, { filling: true }) };
+    const html = draw();
+    expect(html).toContain("Its songs have not arrived yet.");
+    expect(html).not.toContain("Nothing is in it");
+  });
+
+  it("a row shows its kind's own fields, a length of time as one; a row with none draws no column", () => {
+    const fieldDefs = {
+      entity: [
+        { id: "a", slug: "artist", valueType: "string", displayOrder: 0 },
+        {
+          id: "d",
+          slug: "durationSeconds",
+          valueType: "number",
+          displayOrder: 1,
+          uiHints: { label: "Duration" },
+        },
+      ],
+    };
+    const full = {
+      ...member(1, 0),
+      fields: [
+        { slug: "artist", value: "Ana" },
+        { slug: "durationSeconds", value: 215.4 },
+      ],
+    };
+    pages = { 0: answer([full, member(2, 1)], 2, undefined, { fieldDefs }) };
+    const html = draw();
+    expect(html).toContain(">Ana<");
+    expect(html).toContain(">3m 35s<");
+    expect(html).toContain('title="Duration: 3m 35s"');
+    expect(html.match(/data-member-facts/g)).toHaveLength(1);
   });
 
   it("with every member shown, offers nothing more", () => {

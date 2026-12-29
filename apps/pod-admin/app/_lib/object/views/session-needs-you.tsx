@@ -237,6 +237,7 @@ export function NeedsYouSection({
   channelId?: string | null;
   nextMove?: NeedsYouNextMove;
 }) {
+  const t = objectViewsT();
   const signals = useSessionSignals(sessionId);
   // Answered here: gone at once, until a read newer than the answer says
   // otherwise (the agent asked again, or the answer did not land).
@@ -250,7 +251,7 @@ export function NeedsYouSection({
   // A failed poll must never swap the rows (and a half-made answer) away.
   const failure = signals.error ? (
     <ResourceRowError
-      message="What this session is waiting on you for couldn’t be read."
+      message={t("needs.failed")}
       onRetry={() => void signals.refetch()}
     />
   ) : null;
@@ -273,7 +274,7 @@ export function NeedsYouSection({
   );
   if (owed.length === 0) {
     return failure ? (
-      <SectionCard variant="flat" title="Needs you">
+      <SectionCard variant="flat" title={t("needs.title")}>
         {failure}
       </SectionCard>
     ) : null;
@@ -291,8 +292,8 @@ export function NeedsYouSection({
   return (
     <SectionCard
       variant="flat"
-      title="Needs you"
-      hint={`${owed.length} waiting on you`}
+      title={t("needs.title")}
+      hint={t("needs.waiting", { n: owed.length })}
     >
       {failure}
       <ul className="flex flex-col gap-3">
@@ -326,7 +327,7 @@ export function NeedsYouSection({
       </ul>
       {!all && owed.length > ASKS_SHOWN && (
         <button type="button" onClick={() => setAll(true)} className={DOOR}>
-          Show all {owed.length}
+          {t("needs.showAll", { n: owed.length })}
         </button>
       )}
     </SectionCard>
@@ -372,6 +373,7 @@ export function CriterionGrade({
   given?: "pass" | "fail";
 }) {
   const signals = useSessionSignals(sessionId);
+  useReauthOnUnauthorized(signals.error);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
   // The owner's own verdict, once given: said, not silence.
   const [gradedAs, setGradedAs] = useState<"pass" | "fail" | null>(null);
@@ -387,6 +389,14 @@ export function CriterionGrade({
         criterionKey={criterionKey}
         said={gradedAs}
         onGraded={setGradedAs}
+      />
+    );
+  // A failed read is not "no ask waits": say it, with the way to try again.
+  if (!row && signals.error)
+    return (
+      <ResourceRowError
+        message={objectViewsT()("grade.readFailed")}
+        onRetry={() => void signals.refetch()}
       />
     );
   // Only once the read says no ask of it waits: one set of buttons, never two.
@@ -463,6 +473,7 @@ function ChangeGradeDoor({
       <CriterionVerdict
         sessionId={sessionId}
         criterionKey={criterionKey}
+        onCancel={() => setOpen(false)}
         onSettled={(verdict) => {
           setOpen(false);
           if (verdict) onGraded(verdict);
@@ -536,6 +547,8 @@ function CriterionVerdictButtons({
   const utils = trpc.useUtils();
   const [note, setNote] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Fail asks once before it is sent, as on the owner's own verdict.
+  const [confirmFail, setConfirmFail] = useState(false);
   const answer = trpc.focusSessions.answerOutput.useMutation({
     onSuccess: () => {
       refreshAfterAnswer(utils, slot.sessionId);
@@ -561,6 +574,7 @@ function CriterionVerdictButtons({
 
   const grade = (key: string) => {
     setFailure(null);
+    setConfirmFail(false);
     const built = answerCall(slot, {
       type: "choose",
       key,
@@ -576,15 +590,71 @@ function CriterionVerdictButtons({
 
   return (
     <div className="mt-1">
-      <GradeButtons
-        // A grade ask's option key IS its value (`askOptionKey`): pass / fail.
-        options={control.options}
-        busy={answer.isPending}
-        note={note}
-        onNote={setNote}
-        onGrade={grade}
-        failure={failure}
-      />
+      {confirmFail ? (
+        <FailConfirm
+          busy={answer.isPending}
+          failure={failure}
+          onConfirm={() => grade("fail")}
+          onCancel={() => setConfirmFail(false)}
+        />
+      ) : (
+        <GradeButtons
+          // A grade ask's option key IS its value (`askOptionKey`): pass / fail.
+          options={control.options}
+          busy={answer.isPending}
+          note={note}
+          onNote={setNote}
+          onGrade={(key) =>
+            key === "fail" ? setConfirmFail(true) : grade(key)
+          }
+          failure={failure}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Fail asks once before it is sent (it can hold the work): both grade doors. */
+function FailConfirm({
+  busy,
+  failure,
+  onConfirm,
+  onCancel,
+}: {
+  busy: boolean;
+  failure: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const t = objectViewsT();
+  return (
+    <div role="group" className="flex flex-col gap-2">
+      <span className="text-[length:var(--synap-text-xs)] text-foreground">
+        {t("act.grade.failSure")}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          radius="md"
+          color="danger"
+          className="max-sm:h-10"
+          isLoading={busy}
+          onPress={onConfirm}
+        >
+          {t("act.grade.failConfirm")}
+        </Button>
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="max-sm:h-10"
+          isDisabled={busy}
+          onPress={onCancel}
+        >
+          {t("act.grade.cancel")}
+        </Button>
+      </div>
+      {failure && <ErrorNote message={failure} />}
     </div>
   );
 }
@@ -904,6 +974,7 @@ export function CriterionVerdict({
   again = false,
   asked = true,
   spent = false,
+  onCancel,
   onSettled,
 }: {
   sessionId: string;
@@ -914,6 +985,8 @@ export function CriterionVerdict({
   asked?: boolean;
   /** The AI's automatic checks are used up: says why the owner grades it. */
   spent?: boolean;
+  /** Where the control was opened on demand: a way to close it ungraded. */
+  onCancel?: () => void;
   onSettled: (verdict?: "pass" | "fail") => void;
 }) {
   const t = objectViewsT();
@@ -973,34 +1046,12 @@ export function CriterionVerdict({
         )
       )}
       {confirmFail ? (
-        <div role="group" className="flex flex-col gap-2">
-          <span className="text-[length:var(--synap-text-xs)] text-foreground">
-            {t("act.grade.failSure")}
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              radius="md"
-              color="danger"
-              className="max-sm:h-10"
-              isLoading={grade.isPending}
-              onPress={() => send("fail")}
-            >
-              {t("act.grade.failConfirm")}
-            </Button>
-            <Button
-              size="sm"
-              radius="md"
-              variant="light"
-              className="max-sm:h-10"
-              isDisabled={grade.isPending}
-              onPress={() => setConfirmFail(false)}
-            >
-              {t("act.grade.cancel")}
-            </Button>
-          </div>
-          {failure && <ErrorNote message={failure} />}
-        </div>
+        <FailConfirm
+          busy={grade.isPending}
+          failure={failure}
+          onConfirm={() => send("fail")}
+          onCancel={() => setConfirmFail(false)}
+        />
       ) : (
         <GradeButtons
           options={[
@@ -1015,6 +1066,18 @@ export function CriterionVerdict({
           }
           failure={failure}
         />
+      )}
+      {onCancel && !confirmFail && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start max-sm:h-10"
+          isDisabled={grade.isPending}
+          onPress={onCancel}
+        >
+          {t("act.grade.cancel")}
+        </Button>
       )}
       {again && (
         <Button

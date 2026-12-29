@@ -186,16 +186,14 @@ export function AccessRequestReview({
     args: Partial<AccessEditorSubmit>,
     shown = data ? shownOf(data) : null
   ): Promise<AccessChangeOutcome> {
+    // Nothing shown, nothing to allow (the verbs are drawn from `data`).
+    if (!shown) throw new Error("The request has not been read yet.");
     const out = await allowDoor.mutateAsync({
       id: requestId,
-      ...(shown
-        ? {
-            shown: {
-              ...shown,
-              ...(args.areasRaised ? { areas: args.areasRaised } : {}),
-            },
-          }
-        : {}),
+      shown: {
+        ...shown,
+        ...(args.areasRaised ? { areas: args.areasRaised } : {}),
+      },
       ...(args.levels && Object.keys(args.levels).length > 0
         ? { levels: args.levels }
         : {}),

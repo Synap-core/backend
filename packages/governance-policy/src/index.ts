@@ -2934,7 +2934,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "vault/grant": "disruptive", // scope: a principal may now redeem a secret
   "view/create": "reversible",
   "view/update": "reversible",
-  "view/updateContent": "reversible",
+  // Replaces a whole board, the pieces a person kept included, and records
+  // nothing to restore the previous content: a proposal by default, like
+  // changing or removing shapes below (founder, 2026-11-13). An agent adds
+  // to a board through `whiteboard/place`; a person is never gated.
+  "view/updateContent": "disruptive",
   // An agent's NEW shapes on a whiteboard (services/whiteboards/
   // place-on-board.ts): applied at once, marked pending for the person to keep
   // or reject on the board (founder, 2026-11-13).

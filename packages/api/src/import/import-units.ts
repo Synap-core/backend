@@ -48,6 +48,27 @@ export const LABEL_ROUTE_MISSING = "is_route_missing";
 /** What the route answers when the pinned model cannot be served. */
 export const LABEL_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
 
+/**
+ * What the route answers when every provider of the pinned model failed for
+ * now (HTTP 503): the model is not gone, so the same batch is asked again.
+ */
+export const LABEL_MODEL_BUSY = "MODEL_BUSY";
+
+/** The waits before the two more tries of a batch the model was busy for. */
+export const LABEL_BUSY_BACKOFF_MS: ReadonlyArray<number> = [2_000, 8_000];
+
+/** Why a note is not structured when the model stayed busy. */
+export const LABEL_BUSY_REASON = "the model was busy";
+
+/** The label route's limits on a field's closed list (more is a 400). */
+const LABEL_OPTIONS_MAX = 50;
+const LABEL_OPTION_CHARS_MAX = 200;
+
+export type Sleep = (ms: number) => Promise<void>;
+
+const sleepFor: Sleep = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Said in the run's facts when the units engine was asked for and could not run. */
 export const UNITS_ENGINE_FALLBACK =
   "the Intelligence Service has no import label route (found before any note was labelled): the notes were read with the draw engine";
@@ -65,6 +86,11 @@ export interface UnitsRun {
   pin: { model?: string };
   /** Notes (with units) labelled so far, across chunks. */
   labelled: number;
+  /**
+   * An earlier chunk called the label route, answered or not: the engine is
+   * decided, and a route found missing later does not switch to draw.
+   */
+  engaged?: boolean;
   /**
    * Set once, before any note was labelled, when the label route is missing:
    * the whole import is read with the draw engine.
@@ -202,10 +228,17 @@ export function labelKinds(
       slug,
       label: shape?.displayName ?? profile?.displayName ?? slug,
       ...(description ? { description } : {}),
-      fields: (shape?.fields ?? []).map((f: KindField) => ({
-        key: f.slug,
-        type: f.valueType ?? "text",
-      })),
+      fields: (shape?.fields ?? []).map((f: KindField) => {
+        // An option too long to send is left out, never cut into another value.
+        const options = (f.options ?? [])
+          .filter((o) => o.length <= LABEL_OPTION_CHARS_MAX)
+          .slice(0, LABEL_OPTIONS_MAX);
+        return {
+          key: f.slug,
+          type: f.valueType ?? "text",
+          ...(options.length ? { options } : {}),
+        };
+      }),
     });
   }
   return out;
@@ -255,8 +288,9 @@ export type NoteLabels =
  * Label a note's units, batch after batch. `pin` holds the model of the
  * import's first answered batch: every later call asks for it (the run is
  * read by one model), and an answer from another model counts as
- * MODEL_UNAVAILABLE. A failed call is tried once more; a missing route or an
- * unavailable pinned model is not retried, and the CALLER decides: a route
+ * MODEL_UNAVAILABLE. A busy model (MODEL_BUSY) is asked again after
+ * `LABEL_BUSY_BACKOFF_MS`; any other failed call is tried once more; a missing
+ * route or an unavailable pinned model is not retried, and the CALLER decides: a route
  * missing before any note was labelled makes the run fall back to the draw
  * engine, but once notes were labelled neither a missing route nor a model
  * that is gone switches the engine or the model: the notes left are not
@@ -270,7 +304,8 @@ export async function labelNote(
   base: Omit<ImportLabelRequest, "units" | "model">,
   units: ReadonlyArray<NoteUnit>,
   pin: { model?: string },
-  timeoutMs: number
+  timeoutMs: number,
+  sleep: Sleep = sleepFor
 ): Promise<NoteLabels> {
   const labels = new Map<number, ImportUnitLabel>();
   let targetWorkspaceId: string | null = null;
@@ -306,12 +341,21 @@ export async function labelNote(
       return out;
     };
     let out = await call();
-    if (
-      !out.ok &&
-      out.code !== LABEL_ROUTE_MISSING &&
-      out.code !== LABEL_MODEL_UNAVAILABLE
-    )
+    let busy = 0;
+    let retried = false;
+    while (!out.ok) {
+      if (out.code === LABEL_MODEL_BUSY) {
+        if (busy >= LABEL_BUSY_BACKOFF_MS.length) break;
+        await sleep(LABEL_BUSY_BACKOFF_MS[busy++]!);
+      } else if (
+        retried ||
+        out.code === LABEL_ROUTE_MISSING ||
+        out.code === LABEL_MODEL_UNAVAILABLE
+      )
+        break;
+      else retried = true;
       out = await call();
+    }
     if (!out.ok) return { ok: false, code: out.code, error: out.error };
     batches++;
     const answer = out.answer;

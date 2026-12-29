@@ -39,7 +39,9 @@ export interface ProcessUser {
   /**
    * EVERY verb it calls (not only the asked-for ones), and whether it holds a
    * step this reader cannot classify (`opaque`: any automation node that is
-   * neither inert nor a verb call). What "does it only read" is judged on.
+   * neither inert nor a verb call, and ANY playbook: a playbook is an agent
+   * run whose pod writes are not bounded by its tools list). What "does it
+   * only read" is judged on.
    */
   calls: { verbs: string[]; opaque: boolean };
 }
@@ -185,7 +187,7 @@ export async function findProcessUsers(input: {
               ...stages.flatMap((s) => stringsOf(s?.tools)),
             ]),
           ],
-          opaque: false,
+          opaque: true,
         },
       });
   }

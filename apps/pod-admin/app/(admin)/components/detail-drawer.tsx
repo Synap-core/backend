@@ -66,9 +66,10 @@ export interface DetailDrawerProps {
   /**
    * Override the drawer width. Defaults to `md` — the brief mandates `md`
    * but the prop is here for the rare full-screen detail (e.g. proposal
-   * payload preview) without forking the component.
+   * payload preview) without forking the component. `full` fills the window
+   * (a phone).
    */
-  size?: "sm" | "md" | "lg" | "xl";
+  size?: "sm" | "md" | "lg" | "xl" | "full";
   children: ReactNode;
 }
 

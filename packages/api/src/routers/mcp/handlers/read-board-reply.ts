@@ -103,6 +103,8 @@ export function boardReadReply(
     contentVersion: read.contentVersion,
     ...(read.legacyFormat ? { legacyFormat: true as const } : {}),
     read: BOARD_READ_NOTE,
+    // Numbers and fixed words only, never the board's own text: no fence.
+    layout: read.layout,
   };
   const build = (cap: number): Inner => ({
     title: read.title,

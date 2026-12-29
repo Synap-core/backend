@@ -43,6 +43,8 @@ export const en = {
   "passkeys.add": "Add a passkey",
   "passkeys.added": "Passkey added",
   "passkeys.addFailed": "Couldn’t add the passkey. Try again.",
+  "passkeys.noneHereYet":
+    "No password or passkey on this pod yet? Add a passkey, then come back.",
   "passkeys.empty":
     "No passkey yet. Add one to sign in and approve with this device’s lock.",
   "passkeys.row.name": "Passkey",
@@ -115,6 +117,8 @@ export const fr: Catalog<typeof en> = {
   "passkeys.add": "Ajouter une clé d’accès",
   "passkeys.added": "Clé d’accès ajoutée",
   "passkeys.addFailed": "Impossible d’ajouter la clé d’accès. Réessayez.",
+  "passkeys.noneHereYet":
+    "Pas encore de mot de passe ni de clé d’accès sur ce pod ? Ajoutez une clé d’accès, puis revenez.",
   "passkeys.empty":
     "Aucune clé d’accès pour l’instant. Ajoutez-en une pour vous connecter et approuver avec le verrouillage de cet appareil.",
   "passkeys.row.name": "Clé d’accès",

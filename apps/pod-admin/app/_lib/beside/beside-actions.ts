@@ -42,7 +42,8 @@ export interface BesideWindow {
 }
 
 export interface BesideActions {
-  open: (kind: string, id: string) => boolean;
+  /** `asked`: the person asked for it beside (`PAGE_FIRST_KINDS`). */
+  open: (kind: string, id: string, asked?: boolean) => boolean;
   close: () => void;
   consumeFocus: () => boolean;
 }
@@ -60,9 +61,9 @@ export function createBesideActions(
     );
 
   return {
-    open(kind, id) {
+    open(kind, id, asked = false) {
       const target = besideTarget(kind, id);
-      if (!opensBeside(target, isOn(), win.wide())) return false;
+      if (!opensBeside(target, isOn(), win.wide(), asked)) return false;
       // The FIRST opener is kept while the panel stays open: an open from
       // inside the panel replaces its object, and closing still returns to
       // where the person started.

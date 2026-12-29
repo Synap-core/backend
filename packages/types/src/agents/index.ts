@@ -534,9 +534,9 @@ export interface AgentWriteModeChoice {
 }
 
 const AGENT_WRITE_MODE_LABEL: Record<AgentWriteMode, string> = {
-  "pod-default": "Normal",
+  "pod-default": "Acts, with Undo",
   "create-with-undo": "Creates only",
-  "ask-first": "Asks first",
+  "ask-first": "Checks with you",
 };
 
 /**

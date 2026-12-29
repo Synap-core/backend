@@ -242,6 +242,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // Rung 2.1: an agent rewriting a document's whole body always asks, above
   // the rules.
   WHOLE_REWRITE: "floor",
+  // Rung 2.1: an agent changing the scripts or event handlers of an HTML page
+  // always asks, above the rules.
+  PAGE_CODE_CHANGE: "floor",
   // Rung 2.1: an agent changing what an approved skill or rule says, runs or
   // reaches always asks, above the rules.
   APPROVED_SKILL_EDIT: "floor",

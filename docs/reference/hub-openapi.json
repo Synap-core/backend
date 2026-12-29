@@ -5657,6 +5657,7 @@
                       "required": ["shapeId", "x", "y", "via"]
                     },
                     "text": { "type": "string" },
+                    "bend": { "type": "number" },
                     "style": {
                       "type": "object",
                       "properties": {
@@ -5726,7 +5727,8 @@
               }
             },
             "required": ["pages", "shapes", "arrows", "counts", "bounds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
         "required": [
           "viewId",
@@ -5737,8 +5739,64 @@
           "asOf",
           "access",
           "contentVersion",
-          "scene"
+          "scene",
+          "layout"
         ]
+      },
+      "BoardLayout": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "faults", "nothing_to_check", "unavailable"]
+          },
+          "reason": { "type": "string" },
+          "say": { "type": "string" },
+          "covers": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": ["board", "section", "placed"]
+              },
+              "pieces": { "type": "number" },
+              "judged": { "type": "number" },
+              "notMeasured": { "type": "number" }
+            },
+            "required": ["scope", "pieces", "judged", "notMeasured"]
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "overlap",
+                    "cut_by_section",
+                    "bad_arrow",
+                    "unreadable",
+                    "no_sections",
+                    "fake_title",
+                    "too_small",
+                    "list_as_cards",
+                    "almost_aligned"
+                  ]
+                },
+                "shapes": { "type": "array", "items": { "type": "string" } },
+                "count": { "type": "number" },
+                "wrong": { "type": "string" },
+                "fix": { "type": "string" }
+              },
+              "required": ["code", "shapes", "count", "wrong", "fix"]
+            }
+          },
+          "more": { "type": "number" },
+          "elsewhere": { "type": "number" }
+        },
+        "required": ["status"],
+        "description": "The layout faults of what agents placed, worst first, each with its fix. `unavailable` means the check did not run, never that the layout is good."
       },
       "BoardPlacementResult": {
         "type": "object",
@@ -5781,9 +5839,10 @@
               "reviewUrl": { "type": "string" }
             },
             "required": ["status", "shapeIds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
-        "required": ["viewId", "documentId", "workspaceId"]
+        "required": ["viewId", "documentId", "workspaceId", "layout"]
       },
       "BoardPlacementRequest": {
         "type": "object",
@@ -7331,6 +7390,73 @@
                     "sameAsHeld": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
+                },
+                "members": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string" },
+                    "parents": {
+                      "type": "object",
+                      "properties": {
+                        "done": { "type": "number" },
+                        "known": { "type": "number" }
+                      },
+                      "required": ["done", "known"]
+                    },
+                    "read": { "type": "number" },
+                    "announced": { "type": ["number", "null"] },
+                    "filling": { "type": "boolean" },
+                    "failed": { "type": "number" },
+                    "error": { "type": "string" },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "errorClass": {
+                          "type": "string",
+                          "enum": [
+                            "auth",
+                            "no_connection",
+                            "transient",
+                            "permission",
+                            "target_missing",
+                            "provider",
+                            "missing_field",
+                            "validation",
+                            "conflict",
+                            "kind_missing",
+                            "not_connected",
+                            "do_not_contact",
+                            "rate_limited",
+                            "provider_setup",
+                            "space_choice",
+                            "unknown"
+                          ]
+                        },
+                        "remedy": {
+                          "type": "string",
+                          "enum": [
+                            "reconnect",
+                            "provider_setup",
+                            "permission",
+                            "choose_space",
+                            "rate_limit",
+                            "temporary",
+                            "our_bug"
+                          ]
+                        },
+                        "retryAt": { "type": "string" }
+                      },
+                      "required": ["errorClass"]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "parents",
+                    "read",
+                    "announced",
+                    "filling",
+                    "failed"
+                  ]
                 },
                 "proposalId": { "type": "string" },
                 "keepSyncing": {
@@ -42284,6 +42410,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42321,6 +42448,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42358,6 +42486,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42395,6 +42524,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42432,6 +42562,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42469,6 +42600,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42506,6 +42638,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42543,6 +42676,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42580,6 +42714,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42646,6 +42781,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42683,6 +42819,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42720,6 +42857,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42757,6 +42895,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42794,6 +42933,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42831,6 +42971,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -42868,6 +43009,7 @@
                         "bad_request",
                         "frame_not_found",
                         "shape_not_found",
+                        "not_own_pending",
                         "reference_not_found",
                         "denied",
                         "load_failed",
@@ -65571,6 +65713,15 @@
                         "reason": { "type": "string" }
                       },
                       "required": ["status", "reason"]
+                    },
+                    "layout": {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string" },
+                        "reason": { "type": "string" }
+                      },
+                      "required": ["status"],
+                      "additionalProperties": {}
                     }
                   },
                   "required": ["surface", "reads", "tokens", "a11y", "render"]

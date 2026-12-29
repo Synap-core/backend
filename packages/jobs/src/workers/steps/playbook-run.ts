@@ -757,6 +757,12 @@ export async function executePlaybookRun(
     // grammars resolve the same string.
     goalTemplateOverride: data.goalOverride,
     chainContext,
+    // ASKS FIRST: the parent automation's writes ask first, so the session
+    // it starts asks first too (stamped like a stamped playbook's session).
+    // Omitted when unstamped so an ordinary node is byte-identical to before.
+    ...(automationContext?.asksFirstWrites === true
+      ? { forceProposeWrites: true }
+      : {}),
     // UNATTENDED: no caller to ask, exactly like `unenabledSkillPreflight`
     // above. A required param nobody supplied goes back to the AUTOMATION as a
     // refusal (founder decision E3, 2026-10-27): this step fails with the
