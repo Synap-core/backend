@@ -1,14 +1,20 @@
 import { createHash } from "node:crypto";
-import { db, and, eq, drizzleSql, automations } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  drizzleSql,
+  automations,
+  PLAYBOOK_PINS_KEY,
+} from "@synap/database";
 import { stableStringify } from "../../utils/stable-stringify.js";
 
 /**
  * `automations.metadata.installedByPackage` — the package that installed the
  * row, and so may re-install over it (`assertNoNamedClash`). Server-owned:
- * only a package apply stamps it, from the package's own `_meta.slug`
- * ({@link stampInstalledByPackage}). No author or client metadata write
- * carries it ({@link withoutServerOwnedAutomationMetadata}): a forged stamp
- * would let any package take over the row.
+ * only the server writes it, when a package apply stamps it from the
+ * package's own `_meta.slug` ({@link stampInstalledByPackage}). No author or
+ * client metadata write carries it ({@link withoutServerOwnedAutomationMetadata}).
  */
 export const INSTALLED_BY_PACKAGE_KEY = "installedByPackage";
 
@@ -19,7 +25,16 @@ export const INSTALLED_BY_PACKAGE_KEY = "installedByPackage";
  */
 export const AS_INSTALLED_KEY = "asInstalled";
 
-const SERVER_OWNED_KEYS = [INSTALLED_BY_PACKAGE_KEY, AS_INSTALLED_KEY];
+/**
+ * `automations.metadata.playbookPins` — the version of each playbook the
+ * automation starts, as its owner last stood behind it
+ * (`automation-playbook-pin.ts`). Server-owned: only the server writes it.
+ */
+const SERVER_OWNED_KEYS = [
+  INSTALLED_BY_PACKAGE_KEY,
+  AS_INSTALLED_KEY,
+  PLAYBOOK_PINS_KEY,
+];
 
 /** A client/author metadata bag with every server-owned key dropped. Pure. */
 export function withoutServerOwnedAutomationMetadata<
