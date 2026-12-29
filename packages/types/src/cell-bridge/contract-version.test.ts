@@ -173,6 +173,7 @@ import {
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
+ * 67 adds the picture of an HTML page (`documents.picture`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -252,6 +253,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 66: this test's own shape code run on the devbox (the same script
   // reproduces the recorded 65 hash); CI checks it.
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
+  // 67: this test's own shape code run in Node (the same script reproduces the
+  // recorded 66 hash); CI checks it.
+  67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
 };
 
 describe("the frame contract's version", () => {
@@ -707,5 +711,15 @@ describe("the frame contract at 66", () => {
       baseRevision: "posint!",
       deck: "structure!",
     });
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from the page picture on (documents.picture: a document and the reader's mode)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["documents.picture"]).toEqual([
+      "documentId",
+      "theme",
+    ]);
   });
 });
