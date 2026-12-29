@@ -19,18 +19,25 @@
  * (an agent never approves, nobody decides what they cannot read) stay in the
  * review ladder, which applies them before it asks this rule.
  *
- * TEAM ROLES (PR #3080): approving becomes an act a role answers for,
- * `proposal.approve` (`APPROVE_ACT`). The seat is passed as an object so the
- * seat's team role can join it later; this rule will then read the role's
- * answer for `APPROVE_ACT` and keep the rung's floor below it (a role can
- * narrow who approves, never widen a rung). Not wired yet: the seat role alone
- * decides today.
+ * TEAM ROLES (PR #3080): approving is an act a team role answers for,
+ * `proposal.approve` (`APPROVE_ACT`, in the role vocabulary of
+ * `@synap-core/types/grants`). The seat carries the role's answer
+ * (`roleApproves`): the seat rung admits only when the role does not say
+ * "never". A role can narrow who approves, never widen a rung: the space's
+ * policy still picks the seat roles, and a seat the rung does not name is not
+ * admitted whatever its role says. Callers read the answer through
+ * `roleMayApprove` (`role-may-approve.ts`).
+ *
+ * The one place that does not read it: `approverSeatRoles`, the list of seat
+ * roles the gate looks up in the database to ask whether anyone else could
+ * approve a refused write. Narrowing it per candidate is heavier, so a role
+ * that never approves still counts as a possible approver when a request is
+ * filed; it cannot approve it.
  */
 
 import { SPACE_MANAGE_ROLES } from "@synap-core/types/workspaces";
 
-/** The act approving a request will be on a team role (not read yet). */
-export const APPROVE_ACT = "proposal.approve" as const;
+export { APPROVE_ACT } from "@synap-core/types/grants";
 
 /** A space's setting: who approves an ordinary request in it. */
 export type ProposalApprovalPolicy =
@@ -125,6 +132,8 @@ export type ApprovalBasis = "seat" | "own" | "pod-admin-role" | null;
  *
  *  - `inSpace`: the request belongs to a space (false: pod-wide; no seat).
  *  - `seat`: the viewer's seat in that space; `role` undefined = no seat.
+ *    `roleApproves`: false when the seat's team role answers `APPROVE_ACT`
+ *    "never" (it narrows the seat out); undefined: no role answered.
  *  - `ownsIt`: the request is the viewer's own: they proposed it, own the
  *    agent that did, or (a guideline) it applies to them.
  *  - `viewerIsPodAdmin`: a pod admin decides on every rung.
@@ -136,13 +145,18 @@ export function mayApprove(args: {
   rung: ApprovalRung;
   policy: ProposalApprovalPolicy;
   inSpace: boolean;
-  seat: { role: string | undefined };
+  seat: { role: string | undefined; roleApproves?: boolean };
   ownsIt: boolean;
   viewerIsPodAdmin: boolean;
 }): ApprovalBasis {
   const { rung, policy, inSpace } = args;
   const role = args.seat.role;
-  if (inSpace && role && approverSeatRoles({ rung, policy }).includes(role)) {
+  if (
+    inSpace &&
+    role &&
+    args.seat.roleApproves !== false &&
+    approverSeatRoles({ rung, policy }).includes(role)
+  ) {
     return "seat";
   }
   if (args.ownsIt && ownerAdmits(rung, policy, inSpace)) return "own";

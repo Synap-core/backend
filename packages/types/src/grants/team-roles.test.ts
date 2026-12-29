@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { memberRolePermissions } from "./member-roles.js";
 import {
   ANSWERED_ROLE_ACTS,
+  APPROVE_ACT,
   INTERACTION_ROLE_ACTS,
+  NO_ASK_ROLE_ACTS,
   ROLE_ACTS,
   answerWithin,
   baseOfSystemKey,
@@ -77,10 +79,14 @@ describe("what a role answers", () => {
     // it never interacts; every other base goes ahead for an interaction.
     for (const act of ROLE_ACTS)
       expect(table.viewer![act]).toBe(
-        (INTERACTION_ROLE_ACTS as readonly string[]).includes(act)
+        (INTERACTION_ROLE_ACTS as readonly string[]).includes(act) ||
+          act === "proposal.approve"
           ? "never"
           : "asks_first"
       );
+    // Approving: the space's policy picks the seats, the act only narrows.
+    for (const base of ["owner", "admin", "editor"] as const)
+      expect(table[base]!["proposal.approve"]).toBe("goes_ahead");
     for (const base of ["owner", "admin", "editor"] as const)
       for (const act of INTERACTION_ROLE_ACTS)
         expect(table[base]![act]).toBe("goes_ahead");
@@ -210,7 +216,20 @@ describe("what a role answers", () => {
       "comment.create",
       "session.start",
       "ask.answer",
+      "proposal.approve",
     ]);
+  });
+
+  it("approving is yes or no: a viewer base is at most never, asks_first is no answer", () => {
+    expect(NO_ASK_ROLE_ACTS).toEqual([...INTERACTION_ROLE_ACTS, APPROVE_ACT]);
+    expect(maxRoleAnswer("viewer", "proposal.approve")).toBe("never");
+    expect(maxRoleAnswer("editor", "proposal.approve")).toBe("goes_ahead");
+    expect(
+      roleAnswer(
+        { base: "viewer", acts: { "proposal.approve": "goes_ahead" } },
+        "proposal.approve"
+      )
+    ).toBe("never");
   });
 });
 
