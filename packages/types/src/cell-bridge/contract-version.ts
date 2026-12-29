@@ -530,7 +530,9 @@
  *      and the person-gesture write `save_slides` (`documentId`,
  *      `baseRevision`, `deck`, its own size limit), which the host sends only
  *      for the document the frame was opened on, answered `{ revision }`, or
- *      denied with `data.result: "conflict"` when the deck changed since. A
+ *      denied with `data.result: "conflict"` when the deck changed since. The
+ *      frame says what the pod does not have yet (`synap:unsaved`,
+ *      `frame-unsaved.ts`), so the host holds a person who leaves. A
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 67: an older pod refuses the op and
  *      the default, so it holds the bundle. (65 and 66 are left to the two

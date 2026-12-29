@@ -209,10 +209,12 @@ function oneOf<T extends string>(
     : fail(`${what} is none of ${options.join(", ")}.`);
 }
 
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** What a slide or an object may be called. */
+export const isId = (value: string): boolean =>
+  /^[A-Za-z0-9_-]{1,64}$/.test(value);
 
 function id(value: unknown, what: string, taken: Set<string>): string {
-  if (typeof value !== "string" || !ID.test(value))
+  if (typeof value !== "string" || !isId(value))
     return fail(`${what} has no usable id.`);
   if (taken.has(value)) return fail(`Two things have the id "${value}".`);
   taken.add(value);
@@ -369,6 +371,20 @@ export function readDeck(raw: unknown): ReadDeck {
     if (error instanceof Problem) return { ok: false, problem: error.message };
     throw error;
   }
+}
+
+/**
+ * Whether two decks are the same slides, however they travelled: a column
+ * gives fields back in another order, and the page's name is the document's.
+ */
+export function sameDeck(a: unknown, b: unknown): boolean {
+  const [x, y] = [readDeck(a), readDeck(b)];
+  return (
+    x.ok &&
+    y.ok &&
+    JSON.stringify({ ...x.deck, title: "" }) ===
+      JSON.stringify({ ...y.deck, title: "" })
+  );
 }
 
 /** The words of runs, with no marks. */

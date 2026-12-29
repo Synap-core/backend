@@ -35,8 +35,11 @@ import type { DocumentRow } from "../../utils/document-edit-access.js";
 import { isPageEdited, readMadeFrom } from "./make-page.js";
 
 /** A page's own style, which says how it looks beyond its words. */
-const styleOf = (html: string) =>
-  /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? null;
+function styleOf(html: string): string | null {
+  const from = html.indexOf("<style>");
+  const to = from < 0 ? -1 : html.indexOf("</style>", from);
+  return to < 0 ? null : html.slice(from + "<style>".length, to);
+}
 
 /** Whether a document is slides (one made as slides), whoever may edit it. */
 export function isDeckPage(
@@ -52,6 +55,8 @@ export type DeckRead =
   | { state: "ready"; deck: Deck; revision: number }
   /** The page was changed another way: it reads as a page, not as a deck. */
   | { state: "page_changed"; revision: number }
+  /** Its slides hold more than a deck can: it reads as a page. */
+  | { state: "too_large"; revision: number }
   | { state: "not_slides" };
 
 export async function readDeckOf(page: DocumentRow): Promise<DeckRead> {
@@ -96,9 +101,12 @@ export async function readDeckOf(page: DocumentRow): Promise<DeckRead> {
           recipe: madeFrom.recipe,
           lang: madeFrom.lang,
         });
-  return deck
-    ? { state: "ready", deck, revision }
-    : { state: "page_changed", revision };
+  if (!deck) return { state: "page_changed", revision };
+  // Read as a saved one is: what could not be saved is never opened.
+  const read = readDeck(deck);
+  return read.ok
+    ? { state: "ready", deck: read.deck, revision }
+    : { state: "too_large", revision };
 }
 
 /** At most one step of the history in this time, for one person's edits. */

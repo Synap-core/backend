@@ -11,7 +11,10 @@
  *     bring the old page back at the next save);
  *   - an agent, and a person who may only read, are refused both doors;
  *   - no document read answers the deck (it holds the notes);
- *   - another page asked for by name stands beside the first.
+ *   - a page holding more than a deck can says so and is never opened, and a
+ *     page made to be slow to read is not;
+ *   - an edit of the page's words is refused before anybody is asked to
+ *     approve it.
  *
  * Stubbed as in `documents.make-page.pglite.test.ts`, and the realtime notice
  * of the restore job.
@@ -95,6 +98,11 @@ import {
 } from "@synap-core/markdown-core/slides";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { STRUCTURE_WRITES_BODY } from "@synap/database";
+import {
+  applyDocumentPatch,
+  suggestDocumentPatch,
+} from "../services/document-patch/apply-document-patch.js";
 import { documentsRouter } from "./documents.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -414,20 +422,60 @@ describe("documents.slides and documents.saveSlides", () => {
   });
 });
 
-describe("another page by name", () => {
-  it("stands beside the first, which is not changed", async () => {
-    const { sourceId, pageId } = await makeSlides();
-    const before = await html(pageId);
-    const other = await caller().makePage({
-      documentId: sourceId,
-      ...SLIDES,
-      anotherNamed: "For the board",
+describe("a page no deck can be read from", () => {
+  /** The page as if somebody had written `page` into it. */
+  async function written(page: string) {
+    const { pageId } = await makeSlides();
+    h.blobs.set((await row(pageId)).storage_key, page);
+    await q(`update documents set content_revision = 5 where id = $1`, [
+      pageId,
+    ]);
+    return caller().slides({ documentId: pageId });
+  }
+  const own = async () => html((await makeSlides()).pageId);
+
+  it("more than a deck can hold is said, not opened", async () => {
+    const page = (await own()).replace(
+      "</div></section>",
+      `${"<p>a</p>".repeat(501)}</div></section>`
+    );
+    expect(page).toContain("<p>a</p>");
+    expect(await written(page)).toMatchObject({ state: "too_large" });
+  });
+
+  it("a page of nothing but styles takes no time", async () => {
+    const started = performance.now();
+    expect(await written("<style>".repeat(270_000))).toMatchObject({
+      state: "page_changed",
     });
-    expect(other.outcome).toBe("created");
-    expect(other.pageId).not.toBe(pageId);
-    expect(await html(pageId)).toBe(before);
-    expect((await row(pageId)).content_revision).toBe(1);
-    const { document } = await caller().get({ documentId: other.pageId });
-    expect(document.title).toBe("For the board");
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe("an edit of the words of slides edited by hand", () => {
+  it("is refused before it is filed, for an agent and for a person", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const edit = {
+      userId: USER,
+      documentId: pageId,
+      ops: [
+        { op: "replace_text" as const, old: "Hire two", new: "Hire six" },
+      ],
+    };
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const page = await html(pageId);
+    const refused = { code: "BAD_REQUEST", message: STRUCTURE_WRITES_BODY };
+    await expect(
+      applyDocumentPatch({ ...edit, agentUserId: randomUUID() })
+    ).rejects.toMatchObject(refused);
+    await expect(suggestDocumentPatch(edit)).rejects.toMatchObject(refused);
+    expect(
+      await q(`select id from proposals where target_id = $1`, [pageId])
+    ).toEqual([]);
+    expect(await html(pageId)).toBe(page);
   });
 });

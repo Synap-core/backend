@@ -21,7 +21,7 @@
  * checkpoint, which cuts a row for the page as it stood (a hand edit is in
  * the history, restorable) and one for the regenerated body. A page changed
  * by hand is not replaced until the person says so (`PageEditedError`). Another type or
- * template is another page, and so is one asked for by name (`another`).
+ * template is another page.
  */
 
 import {
@@ -167,8 +167,6 @@ export async function makePageFromDocument(input: {
   lang: PageLanguage;
   /** Replace changes made to the page by hand; without it they refuse the make. */
   replaceEdits: boolean;
-  /** Another page beside the ones already made, under this name. */
-  another?: { title: string };
 }): Promise<MakePageResult> {
   const { userId, source, recipe, lang } = input;
   const content = renderPage({
@@ -190,7 +188,7 @@ export async function makePageFromDocument(input: {
   // A page made before recipes is found by the look it stored.
   const look = lookOfRecipe(recipe);
 
-  const [found] = await db
+  const [existing] = await db
     .select({
       id: documents.id,
       title: documents.title,
@@ -216,8 +214,6 @@ export async function makePageFromDocument(input: {
     )
     .orderBy(desc(documents.createdAt))
     .limit(1);
-  // Asked for another one: nothing already made is looked at, or changed.
-  const existing = input.another ? undefined : found;
 
   if (!existing) {
     const page = await createDocumentOwingFact(
@@ -231,7 +227,7 @@ export async function makePageFromDocument(input: {
         createHtmlPage(tx, events, {
           ownerUserId: userId,
           workspaceId: source.workspaceId,
-          title: input.another?.title ?? source.title,
+          title: source.title,
           content,
           metadata: { madeFrom: madeAt(FIRST_REVISION) },
           provenance: { createdByKind: "human" },

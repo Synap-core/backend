@@ -26,6 +26,7 @@ import {
   resizedBox,
   restack,
   rotateObject,
+  sameDeck,
   setLines,
   slideName,
   turned,
@@ -127,6 +128,27 @@ describe("readDeck", () => {
     ]);
     expect(run("java\nscript:alert(1)")).toEqual([{ text: "go" }]);
     expect(run("data:text/html,x")).toEqual([{ text: "go" }]);
+  });
+});
+
+describe("sameDeck", () => {
+  it("knows its own deck back from a column, and no other", () => {
+    const d = deckFromMade(made())!;
+    const turnedRound = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(turnedRound)
+        : v && typeof v === "object"
+          ? Object.fromEntries(
+              Object.entries(v)
+                .reverse()
+                .map(([k, x]) => [k, turnedRound(x)])
+            )
+          : v;
+    const back = turnedRound({ ...d, title: "Named again" });
+    expect(JSON.stringify(back)).not.toBe(JSON.stringify(d));
+    expect(sameDeck(d, back)).toBe(true);
+    expect(sameDeck(d, moveSlide(d, 0, 1))).toBe(false);
+    expect(sameDeck({ kind: "x" }, { kind: "x" })).toBe(false);
   });
 });
 
@@ -408,6 +430,71 @@ describe("deckFromMade", () => {
     expect(
       deckFromMade({ ...input, recipe: defaultRecipe("page") })
     ).toBeNull();
+  });
+
+  it("a break in the page's source is one space, a code block's is its own", () => {
+    const input = made();
+    const html = input.html.replace("Opening words", "a  \n\n \t\n b\nc \n");
+    const words = allWords(deckFromMade({ ...input, html })!).join("|");
+    expect(words).toContain("a b c ");
+    expect(words).toContain('const a = "<b>";\n  indented();');
+  });
+
+  it("a slide's id is one a deck can hold, and nobody else's", () => {
+    const input = made();
+    const id = /data-block-id="([^"]+)"/.exec(input.html)?.[1];
+    expect(id).toBeTruthy();
+    const html = input.html
+      .replaceAll(/data-block-id="[^"]*"/g, `data-block-id="${id}"`)
+      .replace(`data-block-id="${id}"`, 'data-block-id="not an id"');
+    const d = deckFromMade({ ...input, html })!;
+    expect(readDeck(d).ok).toBe(true);
+    expect(d.slides.some((s) => s.id === id)).toBe(true);
+  });
+
+  /** Near the 2 MB a page may be: read once, whatever is in it. */
+  const BIG = 1_900_000;
+  const slideWith = (inner: string) =>
+    `<html><head></head><body><section class="slide" data-slide=""><div class="stage">${inner}</div></section></body></html>`;
+  const many = (piece: string) =>
+    piece.repeat(Math.floor(BIG / piece.length));
+  it.each([
+    ["spaces", slideWith(`<p>a${many(" ")}b</p>`)],
+    ["spaces, then a break", slideWith(`<p>${many(" ")}\n</p>`)],
+    ["breaks", slideWith(`<p>${many(" \n")}</p>`)],
+    ["bodies", `<html>${many("<body>")}`],
+    ["bodies in a page", slideWith(many("<body>"))],
+    ["ends", `<html><body>${many("</body></html> ")}x`],
+    ["tags one in another", slideWith(many("<strong>"))],
+    ["an address never closed", slideWith(`<a href="${many("x ")}`)],
+    ["attributes", slideWith(`<a${many(" href")}`)],
+    ["signs", slideWith(`<p>${many("&amp;")}</p>`)],
+    ["paragraphs", slideWith(many("<p>a</p>"))],
+    [
+      "cells",
+      slideWith(
+        `<div class="table"><table><tr>${many("<td>a</td>")}</tr></table></div>`
+      ),
+    ],
+    [
+      "slides",
+      `<html><body>${many('<section class="slide" data-slide=""><div class="stage"></div></section>')}</body></html>`,
+    ],
+  ])("a page of nothing but %s takes no time", (_name, html) => {
+    const input = made();
+    const started = performance.now();
+    const d = deckFromMade({ ...input, html });
+    // What it can read, its reader still refuses when a deck cannot hold it.
+    if (d) readDeck(d);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it("more than a deck can hold is refused by its reader, never cut", () => {
+    const d = deckFromMade({
+      ...made(),
+      html: slideWith("<p>a</p>".repeat(501)),
+    })!;
+    expect(readDeck(d)).toMatchObject({ ok: false });
   });
 
   it("names a slide by its title", () => {

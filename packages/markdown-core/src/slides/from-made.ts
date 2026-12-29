@@ -13,12 +13,17 @@
  *
  * Nothing here can measure text: places are worked out from how many
  * characters fit a line, and a long slide takes a smaller size.
+ *
+ * The page may be anybody's text by now, up to 2 MB of it: every scan here
+ * reads it once, whatever it holds.
  */
 
 import {
+  MAX_SLIDES,
   SLIDE_HEIGHTS,
   SLIDE_WIDTH,
   TEXT_STYLES,
+  isId,
   plainRuns,
   type Deck,
   type DeckColor,
@@ -32,6 +37,7 @@ import {
   type TextSource,
   type TextStyle,
 } from "./model.js";
+import { freshId } from "./ops.js";
 import type { PageRecipe } from "../made-page/recipe.js";
 import type { PageLanguage } from "../made-page/render.js";
 
@@ -96,6 +102,9 @@ function ours(tag: string, name: string, value: string): boolean {
 }
 const TOKEN = /<(\/?)([a-z][a-z0-9]*)((?: [a-z-]+(?:="[^"]*")?)*)>|([^<]+)/gy;
 
+/** Deeper than any page `renderPage` draws; past it a reader would run out of stack. */
+const MAX_DEEP = 64;
+
 function tree(html: string): Node[] {
   const root: Tag = { tag: "", attrs: {}, children: [] };
   const open: Tag[] = [root];
@@ -117,6 +126,7 @@ function tree(html: string): Node[] {
       const tag: Tag = { tag: name!, attrs, children: [] };
       parent.children.push(tag);
       if (!VOID.has(name!)) open.push(tag);
+      if (open.length > MAX_DEEP) return notOurs();
     }
   }
   return open.length === 1 ? root.children : notOurs();
@@ -138,6 +148,19 @@ const MARKS: Record<string, TextMark> = {
   code: "code",
 };
 
+/** A break in the page's source, and the space around it, shows as one space. */
+function unbroken(text: string): string {
+  if (!text.includes("\n")) return text;
+  const parts = text.split("\n");
+  const last = parts.length - 1;
+  return parts
+    .map((part, i) =>
+      i === 0 ? part.trimEnd() : i === last ? part.trimStart() : part.trim()
+    )
+    .filter((part, i) => part !== "" || i === 0 || i === last)
+    .join(" ");
+}
+
 function runs(
   nodes: Node[],
   marks: Omit<TextRun, "text"> = {},
@@ -146,9 +169,7 @@ function runs(
 ): TextRun[] {
   return nodes.flatMap((node): TextRun[] => {
     if (!isTag(node))
-      return [
-        { text: keepBreaks ? node : node.replace(/\s*\n\s*/g, " "), ...marks },
-      ];
+      return [{ text: keepBreaks ? node : unbroken(node), ...marks }];
     if (node.tag === "br") return [{ text: "\n", ...marks }];
     if (node.tag === "a")
       return runs(node.children, { ...marks, href: node.attrs.href ?? "" });
@@ -293,11 +314,13 @@ function tableTall(t: Table, width: number, size: number) {
   return t.rows.reduce(
     (sum, row) =>
       sum +
-      Math.max(
-        1,
-        ...row.map((c) =>
-          Math.ceil(plainRuns(c).length / fits(width / columns, size))
-        )
+      row.reduce(
+        (tall, c) =>
+          Math.max(
+            tall,
+            Math.ceil(plainRuns(c).length / fits(width / columns, size))
+          ),
+        1
       ) *
         size *
         1.4 +
@@ -334,15 +357,27 @@ export interface MadeDeckInput {
   lang: PageLanguage;
 }
 
-/** The deck of a made page, or null when the page is not one `renderPage` drew. */
+const BODY = "<body>";
+const END = "</body></html>";
+
+/**
+ * The deck of a made page, or null when the page is not one `renderPage` drew.
+ * It may hold more than a deck can (`readDeck` says so): the caller asks.
+ */
 export function deckFromMade(input: MadeDeckInput): Deck | null {
-  const body = /<body>([\s\S]*)<\/body><\/html>\s*$/.exec(input.html)?.[1];
-  if (input.recipe.type !== "slides" || body === undefined) return null;
+  const html = input.html.trimEnd();
+  const from = html.indexOf(BODY);
+  if (input.recipe.type !== "slides" || from < 0 || !html.endsWith(END))
+    return null;
+  const body = html.slice(from + BODY.length, -END.length);
   const { template, settings } = input.recipe;
   const size = (settings.size === "4:3" ? "4:3" : "16:9") satisfies DeckSize;
   try {
     const taken = new Map<string, number>();
-    const slides = tree(body).map((node, i): Slide => {
+    const ids = new Set<string>();
+    // One past the most a deck holds is enough for its reader to refuse it.
+    const nodes = tree(body).slice(0, MAX_SLIDES + 1);
+    const slides = nodes.map((node, i): Slide => {
       if (
         !isTag(node) ||
         node.tag !== "section" ||
@@ -354,8 +389,14 @@ export function deckFromMade(input: MadeDeckInput): Deck | null {
         return notOurs();
       if (aside !== undefined && (!isTag(aside) || aside.tag !== "aside"))
         return notOurs();
+      const named = node.attrs["data-block-id"] ?? "";
+      const id =
+        isId(named) && !ids.has(named)
+          ? named
+          : freshId("slide", ids);
+      ids.add(id);
       return slideOf({
-        id: node.attrs["data-block-id"] || `slide-${i + 1}`,
+        id,
         first: i === 0,
         stage: stage.children,
         notes: aside

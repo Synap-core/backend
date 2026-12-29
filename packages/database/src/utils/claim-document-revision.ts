@@ -88,6 +88,10 @@ export class DocumentRevisionConflictError extends Error {
   }
 }
 
+/** Why a body written from a structure takes no words on its own. */
+export const STRUCTURE_WRITES_BODY =
+  "These slides are edited by hand: their page is written from them, so it cannot be changed on its own. Edit the slides, or restore a version from before.";
+
 export class DocumentWriteTargetError extends Error {
   readonly statusCode: number;
   constructor(
@@ -293,10 +297,7 @@ export async function claimDocumentRevision(
     claimed.structure !== null &&
     options.structure === undefined
   ) {
-    throw new DocumentWriteTargetError(
-      "BAD_REQUEST",
-      "These slides are edited by hand: their page is written from them, so it cannot be changed on its own. Edit the slides, or restore a version from before."
-    );
+    throw new DocumentWriteTargetError("BAD_REQUEST", STRUCTURE_WRITES_BODY);
   }
   const structure = writesContent
     ? (options.structure ?? null)

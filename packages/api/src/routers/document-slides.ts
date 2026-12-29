@@ -46,6 +46,7 @@ export const documentSlidesProcedures = {
         // `deck` is read by who draws it (`readDeck`), as any saved deck is.
         | { state: "ready"; deck: unknown; revision: number }
         | { state: "page_changed"; revision: number }
+        | { state: "too_large"; revision: number }
         | { state: "not_slides" }
       > => {
         refuseAgent(ctx);
@@ -81,7 +82,7 @@ export const documentSlidesProcedures = {
           message:
             now.state === "not_slides"
               ? "This document is not slides."
-              : "This page was changed another way, so its slides cannot be saved.",
+              : "This page changed since its slides were opened, so they cannot be saved.",
         });
       }
       try {

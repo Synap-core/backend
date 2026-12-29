@@ -593,6 +593,12 @@ export {
   type FrameModuleRequest,
 } from "./frame-modules.js";
 export {
+  FRAME_UNSAVED_STATES,
+  FRAME_UNSAVED_TYPE,
+  parseFrameUnsaved,
+  type FrameUnsavedState,
+} from "./frame-unsaved.js";
+export {
   CELL_FRAME_HOTKEY_SCRIPT,
   FRAME_HOTKEY_COMMAND_BAR,
   FRAME_HOTKEY_TYPE,

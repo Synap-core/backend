@@ -473,12 +473,6 @@ export const documentsRouter = router({
          * it they answer CONFLICT and nothing is written.
          */
         replaceEdits: z.boolean().default(false),
-        /**
-         * Make ANOTHER page beside the ones already made from this document,
-         * under this name. Without it, the page of this type and template is
-         * made again.
-         */
-        anotherNamed: z.string().trim().min(1).max(500).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -527,9 +521,6 @@ export const documentsRouter = router({
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
-        ...(input.anotherNamed
-          ? { another: { title: input.anotherNamed } }
-          : {}),
       }).catch((error: unknown) => {
         throw error instanceof PageEditedError
           ? new TRPCError({ code: "CONFLICT", message: error.message })

@@ -106,6 +106,7 @@ import type { PageStarts } from "./page-starts";
 import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
+import { FrameUnsavedGuard } from "./frame-unsaved";
 import { NotRun, useFullSize } from "./html-frame";
 import {
   FillGrowsContext,
@@ -1682,6 +1683,13 @@ export function ModuleFrame({
         frame={() => frameRef.current?.contentWindow ?? null}
         active={live && status === "ready"}
       />
+      {/* Only a cell that writes can hold what is not saved. */}
+      {acts && live && !readOnly && !review && (
+        <FrameUnsavedGuard
+          key={run}
+          frame={() => frameRef.current?.contentWindow ?? null}
+        />
+      )}
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button

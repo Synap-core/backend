@@ -82,6 +82,11 @@ export const en = {
   "renderer.partly.retry": "Try again",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
+  "unsaved.title": "Your last changes are not saved",
+  "unsaved.line":
+    "If you leave now, what you changed last is lost. Stay to save it first.",
+  "unsaved.leave": "Leave anyway",
+  "unsaved.stay": "Stay",
   "renderer.refused.line": "This can’t run here.",
   "renderer.write.proposed": "Sent for review",
   "renderer.write.proposedBody": "The change waits for someone to approve it.",
@@ -165,6 +170,11 @@ export const fr: Catalog<typeof en> = {
   "renderer.needsKit":
     "Cet élément a besoin de parties que ce pod ne possède pas.",
   "renderer.refused.mark": "Non affiché",
+  "unsaved.title": "Vos dernières modifications ne sont pas enregistrées",
+  "unsaved.line":
+    "Si vous quittez maintenant, vos dernières modifications sont perdues. Restez pour les enregistrer d'abord.",
+  "unsaved.leave": "Quitter quand même",
+  "unsaved.stay": "Rester",
   "renderer.refused.line": "Cet élément ne peut pas s’exécuter ici.",
   "renderer.write.proposed": "Envoyé pour validation",
   "renderer.write.proposedBody":

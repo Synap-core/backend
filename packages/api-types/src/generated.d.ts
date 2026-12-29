@@ -58319,7 +58319,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		makePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				anotherNamed?: string | undefined;
 				documentId: string;
 				lang?: "en" | "fr" | undefined;
 				replaceEdits?: boolean | undefined;
@@ -58406,6 +58405,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				revision: number;
 				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
 			} | {
 				state: "not_slides";
 			};
