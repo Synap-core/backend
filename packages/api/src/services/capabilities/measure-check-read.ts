@@ -23,7 +23,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq } from "@synap/database";
+import { db, eq, personTimeZone } from "@synap/database";
 import { projectTracks } from "@synap/database/schema";
 import {
   TIME_READ_CAPS,
@@ -35,6 +35,7 @@ import {
   nounInSentence,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
+import { periodStartIn, todayInTimeZone } from "@synap-core/types/time";
 import type { ViewFilter } from "@synap-core/types";
 import type { Context } from "../../context.js";
 import type { BoardColumn } from "../tracks/goal-not-filed.js";
@@ -48,6 +49,7 @@ import {
   type MeasureDetail,
   type MeasureLabels,
   type MeasureOp,
+  type MeasureReduce,
 } from "./measure-check.js";
 
 type Params = Record<string, string | number | boolean>;
@@ -83,14 +85,34 @@ export const nothingToCountYet = (profileSlug: string): string =>
 export const nothingMatchesYet = (profileSlug: string): string =>
   `Nothing to count yet: no ${nounInSentence(resolveObjectNoun(profileSlug))} in this goal's project matches this check.`;
 
-/** When the goal began; `undefined` for one that is not there (the read says so). */
-async function goalBeganAt(trackId: string): Promise<Date | undefined> {
+/**
+ * When the goal began, and whose it is; `undefined` for one that is not there
+ * (the read says so).
+ */
+async function goalOf(
+  trackId: string
+): Promise<{ began: Date; ownerId: string } | undefined> {
   const [row] = await db
-    .select({ createdAt: projectTracks.createdAt })
+    .select({
+      createdAt: projectTracks.createdAt,
+      userId: projectTracks.userId,
+    })
     .from(projectTracks)
     .where(eq(projectTracks.id, trackId))
     .limit(1);
-  return row?.createdAt ?? undefined;
+  return row ? { began: row.createdAt, ownerId: row.userId } : undefined;
+}
+
+/**
+ * The zone a check's calendar is cut in: the goal OWNER's (`users.timezone`),
+ * as every goal sweep reads it; a check that names no goal, its run's
+ * person's. Never the server's, never the viewer's device.
+ */
+async function measureTimeZone(
+  goal: { ownerId: string } | undefined,
+  runUserId: string
+): Promise<string> {
+  return personTimeZone(db, goal?.ownerId ?? runUserId);
 }
 
 /** The labels the kind declares for the fields an aggregate reads. */
@@ -128,6 +150,14 @@ export function isNotMeasurable(err: unknown): err is Error {
   );
 }
 
+/** How `lifecycle.throughput` is read for a measure. */
+interface ThroughputRead {
+  /** The zone its buckets are cut in: the goal owner's. */
+  timeZone: string;
+  /** Read one more bucket and leave the running one out. */
+  dropCurrent: boolean;
+}
+
 /** The answer of one measure op, read as `userId` in `workspaceId`. */
 async function readOp(
   op: MeasureOp,
@@ -135,7 +165,8 @@ async function readOp(
   lens: { userId: string; workspaceId: string | null },
   { boardDays, notBefore }: MeasureOptions = {},
   /** The measure's own filters (`MEASURE_FILTER_OPS`), already parsed. */
-  filters?: ViewFilter[]
+  filters?: ViewFilter[],
+  throughput?: ThroughputRead
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -222,25 +253,39 @@ async function readOp(
       return lifecycle.board(input);
     }
     case "lifecycle.throughput": {
-      const { lifecycleRouter } = await import("../../routers/lifecycle.js");
-      const lifecycle = lifecycleRouter.createCaller(callerCtx);
-      const bucket = str(p.bucket);
-      const count = int(p.count, 1, 366);
-      return lifecycle.throughput(
+      const count = int(p.count, 1, 366) ?? 12;
+      const { readThroughput, throughputInput } =
+        await import("../lifecycle/throughput.js");
+      // The door's own parse (bucket day | week | month, the count's cap),
+      // then the read with the owner's zone and the measure's filters.
+      const input = throughputInput.safeParse(
         defined({
           profileSlug: str(p.profileSlug)!,
           trackId: str(p.trackId),
-          period:
-            bucket || count
-              ? {
-                  // The procedure validates it (day | week | month).
-                  bucket: (bucket ?? "week") as "day" | "week" | "month",
-                  count: count ?? 12,
-                }
-              : undefined,
+          period: { bucket: str(p.bucket) ?? "week", count },
           workspaceId: ws,
         })
       );
+      // Refused by name, as the procedure refuses it: never a failed read.
+      if (!input.success)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: input.error.issues
+            .map((i) => `${i.path.join(".")} ${i.message}`)
+            .join("; "),
+        });
+      const parsed = input.data;
+      const drop = throughput?.dropCurrent === true;
+      const answer = await readThroughput(
+        drop
+          ? { ...parsed, period: { ...parsed.period, count: count + 1 } }
+          : parsed,
+        { userId: lens.userId, workspaceId: null },
+        { timeZone: throughput?.timeZone, filters }
+      );
+      return drop
+        ? { ...answer, buckets: answer.buckets.slice(0, -1) }
+        : answer;
     }
     case "attention.count": {
       const { signalsRouter } = await import("../../routers/signals.js");
@@ -302,14 +347,41 @@ export async function runMeasureCheck(
   const filters =
     spec.filters && spec.filters.length > 0 ? spec.filters : undefined;
   const trackId = str(params.trackId);
+  // Read only where it is used: a number's start, or the owner's calendar.
+  const goal =
+    trackId &&
+    (spec.op === "entities.aggregate" ||
+      spec.op === "lifecycle.throughput" ||
+      spec.period)
+      ? await goalOf(trackId)
+      : undefined;
   // A goal's number reads only what is dated since the goal began, on every
   // count (a run's, the pod's first, the hourly one): an average met on the
   // goal's own records never falls on records from before it.
-  const notBefore =
+  let notBefore =
     opts.notBefore ??
-    (trackId && spec.op === "entities.aggregate"
-      ? await goalBeganAt(trackId)
-      : undefined);
+    (spec.op === "entities.aggregate" ? goal?.began : undefined);
+  let boardDays = opts.boardDays;
+  // A calendar period ("this month") starts at its first instant in the
+  // owner's zone: what came before it is not read, whatever else says so.
+  const periodStart =
+    spec.period || spec.op === "lifecycle.throughput"
+      ? await measureTimeZone(goal, ctx.userId).then((tz) => ({
+          tz,
+          start: spec.period
+            ? periodStartIn(new Date(), spec.period, tz)
+            : undefined,
+        }))
+      : undefined;
+  if (periodStart?.start) {
+    notBefore = new Date(
+      Math.max(periodStart.start.getTime(), notBefore?.getTime() ?? 0)
+    );
+    // The period bounds a board's done/lost columns, never its default 30
+    // days: the widest window, cut by `notBefore`.
+    boardDays ??= TIME_READ_CAPS.dated.narrowedDays;
+  }
+  const reduce: MeasureReduce = spec.reduce ?? "sum";
   const answer = await readOp(
     spec.op,
     params,
@@ -317,15 +389,21 @@ export async function runMeasureCheck(
       userId: ctx.userId,
       workspaceId: ctx.workspaceId,
     },
-    { ...opts, notBefore },
-    filters
+    { ...opts, notBefore, boardDays },
+    filters,
+    spec.op === "lifecycle.throughput"
+      ? {
+          timeZone: periodStart!.tz,
+          dropCurrent: spec.reduce !== undefined && spec.countCurrent !== true,
+        }
+      : undefined
   );
   // A grade's words name a field by the kind's label, never its slug.
   const labels =
     spec.op === "entities.aggregate"
       ? await aggregateLabels(params)
       : undefined;
-  const measured = measureValue(spec.op, answer, params, labels);
+  const measured = measureValue(spec.op, answer, params, labels, reduce);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);
   if (
     trackId &&
@@ -404,7 +482,9 @@ export async function runMeasureCheck(
     const narrowed =
       filters !== undefined ||
       (spec.op === "entities.aggregate" &&
-        (params.windowDays !== undefined || params.statuses !== undefined));
+        (params.windowDays !== undefined ||
+          params.statuses !== undefined ||
+          spec.period !== undefined));
     throw new NotMeasurable(
       (narrowed ? nothingMatchesYet : nothingToCountYet)(
         str(params.profileSlug)!
@@ -418,6 +498,13 @@ export async function runMeasureCheck(
       threshold: spec.threshold,
       comparator,
       op: spec.op,
+      ...(spec.period && periodStart?.start
+        ? {
+            period: spec.period,
+            periodStart: todayInTimeZone(periodStart.tz, periodStart.start),
+          }
+        : {}),
+      ...(reduce === "min" ? { reduce } : {}),
       ...(spec.op === "entities.aggregate"
         ? {
             fn: str(params.fn) as EntityAggregateFn,

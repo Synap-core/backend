@@ -32,8 +32,10 @@ import {
 import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
 import {
   MEASURE_CHECK_VERB,
+  MEASURE_PARAM_KEYS,
   filterValueParam,
   measureCheckParams,
+  measureKeyParam,
   type MeasureOp,
 } from "../capabilities/measure-check.js";
 import { VIEW_FILTER_VALUE_SHAPE, ViewFilterSchema } from "@synap-core/types";
@@ -109,7 +111,7 @@ function fillArguments(value: unknown, answers: Answers): unknown {
  * A check's arguments with the answers written in, ONCE: the template's own
  * text first (`fillArguments`, so braces in an answer are never read), then
  * each value that names a param (`windowDays: { param }`, a filter's
- * `value: { param }`) takes that answer.
+ * `value: { param }`, `period` and `reduce`) takes that answer.
  */
 function answersIntoCheck(
   raw: Record<string, unknown>,
@@ -125,6 +127,13 @@ function answersIntoCheck(
         return name === null ? f : { ...(f as object), value: values[name] };
       })
     : undefined;
+  // `period: { param }`, `reduce: { param }`: the person's choice.
+  const chosen = Object.fromEntries(
+    MEASURE_PARAM_KEYS.flatMap((key) => {
+      const name = measureKeyParam(filled[key]);
+      return name === null ? [] : [[key, values[name]] as const];
+    })
+  );
   return {
     ...filled,
     ...(own && days !== undefined
@@ -132,6 +141,7 @@ function answersIntoCheck(
         { params: { ...own, windowDays: asNumber(days) } }
       : {}),
     ...(filters ? { filters } : {}),
+    ...chosen,
   };
 }
 

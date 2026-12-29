@@ -840,12 +840,44 @@ const GOAL_CHECK_GRAMMAR: Proven = [
   ],
 ];
 
+/**
+ * Level 6: a goal template's counted check counts over a calendar period in
+ * the owner's zone, and over N periods in a row.
+ */
+const GOAL_CALENDAR: Proven = [
+  [
+    "a package's goal template may name a choice param in its period or reduce, and one that offers a value the check does not take is refused",
+    "packages/api/src/schemas/goal-template.test.ts",
+    [
+      "is accepted when it names a declared choice param whose options the check takes, and a literal still is",
+      "is refused when the param is not declared, not a choice, or offers a value the check does not take",
+    ],
+  ],
+  [
+    "a period counts from its first instant in the goal owner's zone; a new one starts at 0, untold",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    [
+      '"this month" on the 1st reads only this month in the owner\'s zone',
+      "a goal met in December is not taken back on 1 January, and nobody is told",
+      "the start writes the person's choice into the check's period",
+    ],
+  ],
+  [
+    "N in a row: every ended bucket of the throughput must reach the bar, filtered",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    [
+      "3, 3, 2 with min and at least 3 is unmet; the running week and another practice are left out",
+    ],
+  ],
+];
+
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
   3: GOAL_IS_WORKED,
   4: PAGE_HOME,
   5: GOAL_CHECK_GRAMMAR,
+  6: GOAL_CALENDAR,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");

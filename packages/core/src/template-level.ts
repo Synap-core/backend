@@ -32,11 +32,18 @@
  *      (`windowDays: { param }`, `filters`, `entities.aggregate`). A pod
  *      below refuses such a check, and with it the template's whole apply,
  *      so a template that uses one says `minPodLevel: 5`.
+ *   6  level 5, and "a goal template's counted check may count over a
+ *      calendar period in the goal owner's time zone, and over N periods
+ *      in a row" (`period: week | month | quarter | year`, `reduce: min`
+ *      over `lifecycle.throughput`'s buckets, which take `filters` too; each
+ *      may name a choice param). A new period starts at 0, untold. A pod
+ *      below refuses such a check, so a template that uses one says
+ *      `minPodLevel: 6`.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 5;
+export const TEMPLATE_LEVEL = 6;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {

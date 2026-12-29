@@ -14,6 +14,12 @@
  * made takes nothing back either: it says nothing against the yes. And
  * a check they sent back or rejected is never met by the count alone.
  *
+ * A NEW PERIOD starts at 0. A check that counts over a calendar period
+ * (`period: "month"`, in the goal owner's zone) and was met in an earlier one
+ * is not "taken back" when the next begins: "12 books this year", met in
+ * December, reads 0 on 1 January. The new count is written, nobody is told,
+ * and a person's yes given in the earlier period stands.
+ *
  * WHICH: every check that counts for its goal (`measure.check` naming it), with
  * a date in it or not, from its latest grade on any run: one whose tries are
  * spent and one whose run is closed too. A check no run has graded yet is not
@@ -42,11 +48,13 @@ import {
   GOAL_COUNT_QUEUE,
   type GoalCountJobData,
 } from "@synap/jobs/workers/goal-count-worker.js";
-import { todayInTimeZone } from "@synap-core/types/time";
+import { periodStartIn, todayInTimeZone } from "@synap-core/types/time";
 import { sameCriterionCheck } from "@synap-core/types/units";
 import {
+  MEASURE_PERIODS,
   describeMeasure,
   describeTurned,
+  type MeasurePeriod,
 } from "../capabilities/measure-check.js";
 import { readGoalCriteria } from "./goal-content.js";
 import {
@@ -175,6 +183,11 @@ async function recheckGrades(
         (verdict === "unmeasured" && (was !== "pass" || decision))
       )
         continue;
+      // Met in an earlier period: the new one starts at 0, untold, and a
+      // yes given then is not taken back.
+      const began =
+        was === "pass" && verdict !== "pass" ? await newPeriodOf(g) : null;
+      if (began && decision) continue;
       // Any later grade but a pass takes a yes back: only a fall from the
       // count it stood on may.
       if (
@@ -191,7 +204,7 @@ async function recheckGrades(
           ? describeMeasure(now.detail)
           : `Not measured. ${now.reason}`;
       const line: RecountedLine | null =
-        was === "pass"
+        was === "pass" && !began
           ? {
               ...countedLine(
                 g,
@@ -200,8 +213,10 @@ async function recheckGrades(
               turned: true,
             }
           : null;
-      if (await correct(g, now, `Checked again on ${day}. ${words}`, line))
-        changed++;
+      const said = began
+        ? `A new ${began} began; checked again on ${day}. ${words}`
+        : `Checked again on ${day}. ${words}`;
+      if (await correct(g, now, said, line)) changed++;
     } catch (err) {
       failed++;
       logger.error(
@@ -211,4 +226,20 @@ async function recheckGrades(
     }
   }
   return { checked, changed, failed };
+}
+
+/**
+ * The calendar period of a check whose latest grade was made before the
+ * period running now began, in the goal owner's zone; `null` for a check
+ * with no period, or graded in this one.
+ */
+async function newPeriodOf(g: MeasuredGrade): Promise<MeasurePeriod | null> {
+  const period = (g.params as { period?: unknown }).period;
+  if (!(MEASURE_PERIODS as readonly unknown[]).includes(period)) return null;
+  if (g.gradedAt === undefined) return null;
+  const tz = await personTimeZone(await getDb(), g.goalUserId);
+  const start = periodStartIn(new Date(), period as MeasurePeriod, tz);
+  return Number(g.gradedAt) < start.getTime()
+    ? (period as MeasurePeriod)
+    : null;
 }
