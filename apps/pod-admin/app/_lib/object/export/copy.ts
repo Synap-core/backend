@@ -163,7 +163,7 @@ export const en = {
   "share.page.copyLink.until": "It works until {date}.",
   // Why the link is here to copy: what is known of the email, never more.
   "share.page.mail.no_mailer":
-    "This pod can’t send email: copy this link and send it yourself.",
+    "Email can’t be sent from here: copy this link and send it yourself.",
   "share.page.mail.no_answer":
     "The email may still arrive, but nothing confirmed it: copy this link and send it yourself to be sure.",
   "share.page.mail.not_sent":
@@ -444,7 +444,7 @@ export const fr: Catalog<typeof en> = {
     "Invitation créée pour {email}. {mail} Une fois cette page quittée, il ne pourra plus être affiché.",
   "share.page.copyLink.until": "Il fonctionne jusqu’au {date}.",
   "share.page.mail.no_mailer":
-    "Ce pod ne peut pas envoyer d’e-mail : copiez ce lien et envoyez-le vous-même.",
+    "L’envoi d’e-mails n’est pas possible ici : copiez ce lien et envoyez-le vous-même.",
   "share.page.mail.no_answer":
     "L’e-mail peut encore arriver, mais rien ne le confirme : pour être sûr, copiez ce lien et envoyez-le vous-même.",
   "share.page.mail.not_sent":

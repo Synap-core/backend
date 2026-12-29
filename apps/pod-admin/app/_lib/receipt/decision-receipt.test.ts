@@ -46,7 +46,7 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
   });
 
   it.each([
-    ["no_mailer", /this pod can’t send email/],
+    ["no_mailer", /email can’t be sent from here/],
     ["no_answer", /may still arrive/],
     ["not_sent", /didn’t go/],
   ] as const)(
