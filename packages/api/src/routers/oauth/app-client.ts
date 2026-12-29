@@ -16,15 +16,7 @@
  */
 
 import { createHash } from "node:crypto";
-import {
-  AppRepository,
-  and,
-  db,
-  eq,
-  inArray,
-  isNull,
-  type KeyGrant,
-} from "@synap/database";
+import { and, db, eq, inArray, isNull, type KeyGrant } from "@synap/database";
 import { apps, oauthClients, workspaces } from "@synap/database/schema";
 import { isAppPublicId } from "@synap-core/types/membrane";
 import {
@@ -137,76 +129,9 @@ export async function loadPersonTokenApp(publicId: string) {
     app.oauthClientId &&
     (await consentedDocumentHolds(app))
   ) {
-    await upgradeConsentedDocument(app);
     return app;
   }
   return null;
-}
-
-/**
- * A connection consented before the structural hash existed holds only while
- * the WHOLE document is unchanged. When that hash still matches, record the
- * structural one, from the very row that matched (one read, so a document
- * that changes in between is never blessed), and the connection then
- * survives an edit of reasons or logo. Once per connection; never throws.
- */
-async function upgradeConsentedDocument(app: {
-  id: string;
-  oauthClientId: string | null;
-  metadata?: Record<string, unknown> | null;
-}): Promise<void> {
-  const metadata = app.metadata ?? {};
-  if (!app.oauthClientId || isSynapApp(app.oauthClientId)) return;
-  if (metadata["consentedStructuralSha256"]) return;
-  const consented = metadata["consentedDocumentSha256"];
-  if (typeof consented !== "string" || !consented) return;
-  try {
-    const [row] = await db
-      .select({
-        sha: oauthClients.metadataSha256,
-        redirectUris: oauthClients.redirectUris,
-        scopes: oauthClients.scopes,
-        initiateLoginUri: oauthClients.initiateLoginUri,
-      })
-      .from(oauthClients)
-      .where(eq(oauthClients.clientId, app.oauthClientId))
-      .limit(1);
-    if (!row || row.sha !== consented) return;
-    await new AppRepository(db).setConsentedDocument(app.id, consented, {
-      structuralSha256: structuralDocumentSha256({
-        clientId: app.oauthClientId,
-        ...row,
-      }),
-    });
-  } catch {
-    // Best effort: the connection holds either way.
-  }
-}
-
-/** The document hash the pod holds NOW for this client id, or null. */
-export async function currentDocumentSha256(
-  oauthClientId: string
-): Promise<string | null> {
-  const [row] = await db
-    .select({ sha: oauthClients.metadataSha256 })
-    .from(oauthClients)
-    .where(eq(oauthClients.clientId, oauthClientId))
-    .limit(1);
-  return row?.sha ?? null;
-}
-
-/**
- * Has a pod admin marked this app trusted, for the document the pod holds now
- * (founder, 20 Dec 2026)? Trust lets the app open the pod's confirm sheet; it
- * never adds a permission: `appSignInReach` rule 3 still cuts approve/reject
- * from its token.
- */
-export async function podAppTrusted(clientId: string): Promise<boolean> {
-  if (isSynapApp(clientId)) return false;
-  const { trusted } = await readPodAppPolicy();
-  // Most apps are not trusted: skip the document read for them.
-  if (!trusted.some((t) => t.clientId === clientId)) return false;
-  return trustHolds(trusted, clientId, await currentDocumentSha256(clientId));
 }
 
 /**
@@ -268,7 +193,8 @@ export async function currentStructuralSha256(
  * (`structuralDocumentSha256`, `metadata.consentedStructuralSha256`), or, for a
  * connection consented before that hash existed, while the whole document
  * still hashes to `metadata.consentedDocumentSha256` (byte for byte the one
- * consented to). A changed redirect set, or a connection made before 12 Nov
+ * consented to; it is never converted here: this is a read, and a read writes
+ * nothing on a connection). A changed redirect set, or a connection made before 12 Nov
  * 2026 (consented as an ask-first agent, so never to "saved as you"), has the
  * person connect it again. Re-read on every request (`loadPersonTokenApp`).
  */

@@ -285,6 +285,10 @@ vi.mock("../../services/app-connect.js", () => ({
   }),
   nameAppAccess: async () => null,
   reconsentViewOf: async () => null,
+  // A remembered consent (28 Dec 2026): no connection is held here, so neither
+  // is reached; named so the imports resolve.
+  assertOwnerCredential: () => undefined,
+  recordRememberedConsent: async () => undefined,
 }));
 
 // The pod admin's pod-app policy (PB4). Read for real (pod_settings) in

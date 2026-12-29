@@ -839,7 +839,7 @@ describe("an app that is not a Synap app is bound to the document the person con
     }
   });
 
-  it("a connection stored before the structural hash (only the whole document's) holds while that hash matches, and is upgraded the first time it is used", async () => {
+  it("a connection stored before the structural hash (only the whole document's) holds while that hash matches, is not written to when used, and ends when the document changes", async () => {
     await connect(OWNER, UNVERIFIED, PAIRS);
     await q(
       `update apps set metadata = metadata - 'consentedStructuralSha256' - 'consentedAsk' - 'consentedClientName' where owner_user_id = $1 and oauth_client_id = $2`,
@@ -859,15 +859,17 @@ describe("an app that is not a Synap app is bound to the document the person con
       ).rows[0]!;
     expect(await consentedDocumentHolds(await read())).toBe(true);
     expect((await read()).metadata.consentedStructuralSha256).toBeUndefined();
-    // Used once (a token's request): the structural hash is recorded.
+    // Using it (a token's request) is a read: nothing is recorded on it.
     expect(await loadPersonTokenApp((await read()).public_id)).not.toBeNull();
-    expect((await read()).metadata.consentedStructuralSha256).toMatch(
-      /^[0-9a-f]{64}$/
-    );
-    // The whole document moves on (a reason edited): now it still holds.
+    expect((await read()).metadata.consentedStructuralSha256).toBeUndefined();
+    // The whole document moves on: the person consents once more, which records it.
     await setDoc(UNVERIFIED, 2);
     try {
-      expect(await consentedDocumentHolds(await read())).toBe(true);
+      expect(await consentedDocumentHolds(await read())).toBe(false);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+      expect((await read()).metadata.consentedStructuralSha256).toMatch(
+        /^[0-9a-f]{64}$/
+      );
     } finally {
       await setDoc(UNVERIFIED, 1);
       await connect(OWNER, UNVERIFIED, PAIRS);
