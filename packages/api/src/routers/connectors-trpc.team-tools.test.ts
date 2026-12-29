@@ -39,6 +39,7 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
 }));
 vi.mock("../connectors/index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  isControlPlaneBrokered: () => false,
   resolveBroker: async () => ({
     ok: true,
     broker: {
@@ -51,6 +52,8 @@ vi.mock("../connectors/index.js", async (importOriginal) => ({
             provider: "google-mail",
             displayName: "G",
           },
+          { uniqueKey: "slack", provider: "slack", displayName: "Slack" },
+          { uniqueKey: "notion", provider: "notion", displayName: "Notion" },
         ],
       }),
       listConnectionsResult: (...a: unknown[]) => h.listConnections(...a),
@@ -58,6 +61,9 @@ vi.mock("../connectors/index.js", async (importOriginal) => ({
       getConnectUrl: () => undefined,
     },
   }),
+}));
+vi.mock("../connectors/sync-kinds.js", () => ({
+  loadProviderSyncKinds: vi.fn(async () => new Map()),
 }));
 vi.mock("../services/capabilities/connection-replacement.js", () => ({
   cancelConnectionReplacements: vi.fn(async () => undefined),
@@ -214,5 +220,29 @@ describe("connectors.teamTools", () => {
   it("an admin is told they can", async () => {
     h.isPodAdmin.mockResolvedValue(true);
     expect((await caller().teamTools()).canManage).toBe(true);
+  });
+});
+
+describe("connectors.providers", () => {
+  it("a member is shown the offered tools only; an admin, every tool", async () => {
+    const ids = async () =>
+      (await caller().providers()).providers.map((p) => p.id);
+    expect(await ids()).toEqual(["slack"]);
+    h.isPodAdmin.mockResolvedValue(true);
+    expect(await ids()).toEqual(["google-mail", "slack", "notion"]);
+  });
+
+  it("a pod that never chose shows every tool to a member", async () => {
+    h.read.mockResolvedValue({
+      restricted: false,
+      offered: [],
+      changedBy: null,
+      changedAt: null,
+    });
+    expect((await caller().providers()).providers.map((p) => p.id)).toEqual([
+      "google-mail",
+      "slack",
+      "notion",
+    ]);
   });
 });

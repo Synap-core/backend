@@ -49,6 +49,7 @@ import {
   TEAM_TOOLS_MAX,
   TEAM_TOOL_KEY_MAX,
   teamToolRefusal,
+  visibleProviders,
 } from "../connectors/team-tools.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -551,22 +552,30 @@ async function listProviders(ctx: Context & { userId: string }) {
     resolved.broker,
     listed.connections
   );
+  // The team's choice of tools (`connectors/team-tools.ts`): a member sees the
+  // offered tools and the accounts they already hold; an owner or admin, all.
+  const teamTools = await readTeamTools();
+  const admin = teamTools.restricted && (await isPodAdmin(ctx.userId));
   return {
     providers: annotateProviderPendingInstall(
-      declared.integrations.map((i) => ({
-        id: i.uniqueKey,
-        provider: i.provider,
-        displayName: i.displayName,
-        // The ONE name a surface shows: the service, never the broker
-        // (Sources wave 9783abbc, defect 6).
-        sourceName: sourceDisplayName({
-          provider: i.uniqueKey,
-          capabilityName: i.displayName,
-          fallback: i.provider,
-        }),
-        ...deriveProviderConnection(providerConn, i.uniqueKey),
-        syncKinds: syncKindsByProvider.get(i.uniqueKey),
-      })),
+      visibleProviders(
+        declared.integrations.map((i) => ({
+          id: i.uniqueKey,
+          provider: i.provider,
+          displayName: i.displayName,
+          // The ONE name a surface shows: the service, never the broker
+          // (Sources wave 9783abbc, defect 6).
+          sourceName: sourceDisplayName({
+            provider: i.uniqueKey,
+            capabilityName: i.displayName,
+            fallback: i.provider,
+          }),
+          ...deriveProviderConnection(providerConn, i.uniqueKey),
+          syncKinds: syncKindsByProvider.get(i.uniqueKey),
+        })),
+        teamTools,
+        admin
+      ),
       pendingInstall
     ),
     connectorLimit: -1,
@@ -1691,8 +1700,8 @@ export const connectorsRouter = router({
    */
   intakeOffers: protectedProcedure
     .input(IntakeOffersInputSchema)
-    .query(({ ctx, input }) =>
-      listIntakeOffers({
+    .query(async ({ ctx, input }) => {
+      const result = await listIntakeOffers({
         userId: ctx.userId,
         caller: ctx,
         intake: input.intake,
@@ -1700,8 +1709,25 @@ export const connectorsRouter = router({
         ...(isPersonSession(ctx)
           ? { readCodeHost: () => readCodeHostState(ctx.userId) }
           : {}),
-      })
-    ),
+      });
+      // The team's choice of tools: an offer a member may not start is not
+      // drawn (what they already hold stays). `listProviders` already
+      // narrowed the broker's own; this narrows the installed and catalog
+      // offers that name the same provider.
+      const teamTools = await readTeamTools();
+      if (!teamTools.restricted || (await isPodAdmin(ctx.userId))) {
+        return result;
+      }
+      return {
+        ...result,
+        offers: result.offers.filter(
+          (o) =>
+            o.state === "connected" ||
+            !o.providerId ||
+            teamTools.offered.includes(o.providerId)
+        ),
+      };
+    }),
 
   /**
    * "Set up for you" after a tool is connected: the automations and playbooks
