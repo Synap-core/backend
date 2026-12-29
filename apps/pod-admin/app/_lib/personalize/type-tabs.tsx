@@ -1,6 +1,6 @@
 "use client";
 
-/** Page, Slides or PDF: which of the three is being set up. */
+/** Page or Slides: which of the two is being set up. */
 
 import { Tab, Tabs } from "@heroui/react";
 import { useT } from "../../../lib/i18n/locale-provider";

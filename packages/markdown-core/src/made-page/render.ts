@@ -1,6 +1,7 @@
 /**
  * MAKE A PAGE FROM A DOCUMENT: the template fill (founder decision "plain
- * template fill by default, no AI"), for the three types (`./recipe.ts`).
+ * template fill by default, no AI"), for the two types (`./recipe.ts`), and
+ * the same page on paper (`forPaper`), which is what its PDF is made from.
  *
  * `renderPage` is PURE and DETERMINISTIC: the same markdown, title, recipe
  * and variables always give the same bytes. No clock, no random id, no
@@ -34,7 +35,12 @@
 import { flattenInlineMarkers } from "../markers.js";
 import { parseMarkdown } from "../processor.js";
 import { titleFromSectionAttributes } from "../section-title.js";
-import type { PageRecipe, PageTemplate, PageType } from "./recipe.js";
+import type {
+  PageRecipe,
+  PageSettings,
+  PageTemplate,
+  PageType,
+} from "./recipe.js";
 
 /** What the document says about itself, that a template may show. */
 export interface PageVariables {
@@ -462,7 +468,7 @@ ${where} :is(code,pre,mark){background:none;border:1px solid currentColor}
 ${where} pre code{border:0}
 `;
 
-/** What each template adds to a flowing page (Page and PDF). */
+/** What each template adds to a flowing page. */
 const TEMPLATE_CSS: Partial<Record<PageTemplate, string>> = {
   report: `
 main{counter-reset:part}
@@ -491,7 +497,7 @@ header.memo dd{margin:0}
 h2{font-size:${SIZE.lg}}
 `,
   brief: `
-.columns{columns:2;column-gap:var(--synap-space-400,2rem)}
+.columns{columns:2 18rem;column-gap:var(--synap-space-400,2rem)}
 .columns h2{font-size:${SIZE.lg};break-after:avoid}
 `,
 };
@@ -551,16 +557,27 @@ const PAPER: Record<string, { size: string; width: string; height: string }> = {
   },
 };
 
+/** A sheet's size on screen, in CSS pixels. */
+export function sheetSize(paper: PageSettings): {
+  width: number;
+  height: number;
+} {
+  const sheet = PAPER[String(paper.paper)]!;
+  const px = (size: string) =>
+    Math.ceil((parseFloat(size) * 96) / (size.endsWith("mm") ? 25.4 : 1));
+  return { width: px(sheet.width), height: px(sheet.height) };
+}
+
 const MARGIN: Record<string, string> = {
   narrow: "12mm",
   normal: "20mm",
   wide: "32mm",
 };
 
-/** What the PDF's `header` setting puts at the top of every page. */
-const hasTitle = ({ header }: PageRecipe["settings"]) =>
+/** What the paper's `header` puts at the top of every page. */
+const hasTitle = ({ header }: PageSettings) =>
   header === "title" || header === "both";
-const hasNumbers = ({ header }: PageRecipe["settings"]) =>
+const hasNumbers = ({ header }: PageSettings) =>
   header === "numbers" || header === "both";
 
 /** Text as a CSS string: every character that is not plain is an escape. */
@@ -576,14 +593,15 @@ function cssString(text: string): string {
  * A sheet on screen; on paper the browser's or the engine's own pages, with
  * the running header and the page numbers in the margin of every page.
  */
-function paperCss(settings: PageRecipe["settings"], title: string): string {
+function paperCss(settings: PageSettings, title: string): string {
   const paper = PAPER[String(settings.paper)]!;
   const margin = MARGIN[String(settings.margins)]!;
+  // Both are always said: a page already on paper has its own to put out.
   const boxes =
-    (hasTitle(settings) ? `@top-left{content:${cssString(title)}}` : "") +
-    (hasNumbers(settings) ? "@top-right{content:counter(page)}" : "");
+    `@top-left{content:${hasTitle(settings) ? cssString(title) : "none"}}` +
+    `@top-right{content:${hasNumbers(settings) ? "counter(page)" : "none"}}`;
   return `
-main{width:min(100%,${paper.width});min-height:${paper.height};margin:var(--synap-space-200,1rem) auto;padding:${margin};border:${RULE};position:relative}
+main{width:min(100%,${paper.width});max-width:none;min-height:${paper.height};margin:var(--synap-space-200,1rem) auto;padding:${margin};border:${RULE};position:relative}
 section>h2{margin-top:var(--synap-space-300,1.5rem)}
 .running{position:absolute;top:calc(${margin}/3);left:${margin};right:${margin};display:flex;justify-content:space-between;color:var(--synap-muted);font-size:${SIZE.sm}}
 @page{size:${paper.size};margin:${margin};${boxes}}
@@ -648,29 +666,65 @@ function sectionsHtml(o: Outline, template: PageTemplate): string {
     .join("");
 }
 
+/** A memo opens with its facts, not a cover. */
+function memoHead(o: Outline, { words, owner, date }: Facts): string {
+  const row = (term: string, value: string | null) =>
+    value ? `<dt>${term}</dt><dd>${esc(value)}</dd>` : "";
+  return `<header class="memo"><p class="eyebrow">${words.memo}</p><h1>${esc(o.title)}</h1>${owner || date ? `<dl>${row(words.from, owner)}${row(words.date, date)}</dl>` : ""}</header>`;
+}
+
 function bodyPage(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
   const head =
-    settings.cover === "none" ? `<h1>${esc(o.title)}</h1>` : cover(o, facts);
-  return `<main>${head}${settings.contents ? contents(o, facts) : ""}${sectionsHtml(o, template)}</main>`;
+    settings.cover === "none"
+      ? `<h1>${esc(o.title)}</h1>`
+      : template === "memo"
+        ? memoHead(o, facts)
+        : cover(o, facts);
+  const sections = sectionsHtml(o, template);
+  return `<main>${head}${settings.contents ? contents(o, facts) : ""}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}</main>`;
 }
 
-function bodyPdf(o: Outline, facts: Facts): string {
-  const { template, settings } = facts.recipe;
+const RUNNING = '<div class="running">';
+
+/**
+ * A page as its PDF is made from: the page AS IT IS STORED, so what somebody
+ * changed by hand is in it, laid out for `paper` (`PAGE_PAPER`). On screen it
+ * is one sheet; where it breaks is the engine's to say.
+ *
+ * Its style comes after the page's own, so it decides. A page already on
+ * paper (one of the PDFs of Dec 2026) takes the new paper instead of its own.
+ */
+export function forPaper(
+  html: string,
+  paper: PageSettings,
+  title: string
+): string {
+  const style = `<style>${paperCss(paper, title)}</style>`;
   const running =
-    settings.header !== "none"
-      ? `<div class="running"><span>${hasTitle(settings) ? esc(o.title) : ""}</span><span>${hasNumbers(settings) ? "1" : ""}</span></div>`
-      : "";
-  const sections = sectionsHtml(o, template);
-  const row = (term: string, value: string | null) =>
-    value ? `<dt>${term}</dt><dd>${esc(value)}</dd>` : "";
-  const body =
-    template === "report"
-      ? `${cover(o, facts)}${contents(o, facts)}${sections}`
-      : template === "memo"
-        ? `<header class="memo"><p class="eyebrow">${facts.words.memo}</p><h1>${esc(o.title)}</h1>${facts.owner || facts.date ? `<dl>${row(facts.words.from, facts.owner)}${row(facts.words.date, facts.date)}</dl>` : ""}</header>${sections}`
-        : `<h1>${esc(o.title)}</h1>${byline(facts)}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}`;
-  return `<main>${running}${body}</main>`;
+    paper.header === "none"
+      ? ""
+      : `${RUNNING}<span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
+  // A stored page is anybody's HTML, up to 2 MB: found by plain searches, each
+  // reading it once, never by a pattern that could try again from every `<`.
+  const tag = html.indexOf("<main");
+  const end = tag < 0 ? -1 : html.indexOf(">", tag);
+  let page = html;
+  if (end >= 0) {
+    // Its place is ours alone: first in the page.
+    const from = end + 1;
+    const close = html.startsWith(RUNNING, from)
+      ? html.indexOf("</div>", from)
+      : -1;
+    page =
+      html.slice(0, from) +
+      running +
+      html.slice(close < 0 ? from : close + "</div>".length);
+  }
+  const head = page.indexOf("</head>");
+  return head < 0
+    ? page + style
+    : page.slice(0, head) + style + page.slice(head);
 }
 
 const NOTE = /^\s*notes\s?:/i;
@@ -779,8 +833,7 @@ export const PAGE_TOP = "top";
 
 /**
  * Where a reader can go in the page `renderPage` makes of the same input:
- * every slide, or the top and each named section. A PDF's pages are not known
- * here: the browser or the engine cuts them.
+ * every slide, or the top and each named section.
  */
 export function pageOutline(input: RenderPageInput): PagePlace[] {
   const { o, facts } = read(input);
@@ -811,17 +864,12 @@ export function renderPage(input: RenderPageInput): string {
             (ink ? inkCss(".stage") : ""),
           bodySlides(o, facts),
         ]
-      : type === "pdf"
-        ? [
-            paperCss(settings, o.title) + (TEMPLATE_CSS[template] ?? ""),
-            bodyPdf(o, facts),
-          ]
-        : [
-            flowCss(String(settings.width)) +
-              (TEMPLATE_CSS[template] ?? "") +
-              (ink ? `body.ink{min-height:100vh}${inkCss("body.ink")}` : ""),
-            bodyPage(o, facts),
-          ];
+      : [
+          flowCss(String(settings.width)) +
+            (TEMPLATE_CSS[template] ?? "") +
+            (ink ? `body.ink{min-height:100vh}${inkCss("body.ink")}` : ""),
+          bodyPage(o, facts),
+        ];
   return (
     `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
