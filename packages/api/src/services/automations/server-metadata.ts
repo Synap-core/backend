@@ -29,8 +29,7 @@ export const AS_INSTALLED_KEY = "asInstalled";
 /**
  * `automations.metadata.playbookPins` — the version of each playbook the
  * automation starts, as its owner last stood behind it
- * (`automation-playbook-pin.ts`). Server-owned: a forged pin would let a run
- * start an edited playbook as its owner.
+ * (`automation-playbook-pin.ts`). Server-owned: only the server writes it.
  */
 const SERVER_OWNED_KEYS = [
   INSTALLED_BY_PACKAGE_KEY,

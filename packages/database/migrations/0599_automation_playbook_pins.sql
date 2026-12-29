@@ -8,12 +8,15 @@
 -- the playbook on its own only while that still holds: another member's edit
 -- or move turns the step into a card for the owner.
 --
--- Automations saved before this release carry no pin. Without this backfill
--- each would be pinned at its first run, so an edit made between the deploy
--- and that run would be taken as the owner's. This pins every automation that
--- is not archived, for each playbook its flow starts (a `playbook_run` node
--- with a `playbookId`, loop bodies included), at the playbook's version and
--- space now.
+-- Automations saved before this release carry no pin. An automation with no
+-- pin runs a playbook on its own only when the playbook's latest version is
+-- its owner's own, so without this backfill most would ask their owner once at
+-- their first run. This pins every automation that is not archived, for each
+-- playbook its flow names by id (a `playbook_run` node with a `playbookId`,
+-- loop bodies included), at the playbook's version and space now; an edit
+-- made after the deploy then lapses it. A node naming its playbook only by
+-- name is left to that first-run rule (the name is read at run time, in the
+-- automation's space).
 --
 -- Data only, schema untouched. Idempotent: a playbook an automation already
 -- pins is left as it is.

@@ -128,7 +128,7 @@ import {
   syncPlaybookRunStarters,
   verifyPermission,
   pinAutomationPlaybooks,
-  playbookIdsStartedBy,
+  playbookRefsStartedBy,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -3150,7 +3150,8 @@ export const automationsRouter = router({
         await pinAutomationPlaybooks(
           database,
           automationId,
-          playbookIdsStartedBy(input.flowDefinition)
+          playbookRefsStartedBy(input.flowDefinition),
+          input.workspaceId ?? null
         );
       }
 
@@ -3705,7 +3706,8 @@ export const automationsRouter = router({
         await pinAutomationPlaybooks(
           database,
           input.id,
-          playbookIdsStartedBy(updates.flowDefinition)
+          playbookRefsStartedBy(updates.flowDefinition),
+          existing.workspaceId
         );
       }
 

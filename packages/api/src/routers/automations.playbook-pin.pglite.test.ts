@@ -9,7 +9,11 @@
  *   - the owner saving the automation re-approves a lapsed playbook;
  *   - another member's move lapses it; the owner's move keeps it;
  *   - an automation saved before pins existed is pinned at deploy (migration
- *     0599), so an edit between the deploy and its first run lapses it too.
+ *     0599), so an edit between the deploy and its first run lapses it too;
+ *   - one never pinned runs on its own only when the playbook's latest
+ *     version is the owner's own;
+ *   - a node naming its playbook only by name is pinned on the playbook the
+ *     run door resolves; a name that now resolves elsewhere, or to two, asks.
  *
  * Real: `automations.trigger`, the executor (`handleAutomationExecute`), the
  * `playbook_run` step, `playbooks.update`, the move door. Stubbed: the session
@@ -239,7 +243,8 @@ beforeEach(async () => {
      values ($1, $2, $3, 'Monday review', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
     [AUTOMATION, WS, OWNER, JSON.stringify(FLOW)]
   );
-  // The first run pins the playbook as it is.
+  // The owner saving it pins the playbook as it is.
+  await automationsAs(OWNER).update({ id: AUTOMATION, flowDefinition: FLOW });
   await runOnce();
   expect(h.starts).toHaveLength(1);
   h.starts = [];
@@ -343,5 +348,99 @@ describe("an automation saved before pins existed", () => {
       `select id, metadata from automations order by id`
     );
     expect(after.rows).toEqual(before.rows);
+  });
+});
+
+const NEVER_PINNED = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const insertAutomation = (id: string, flow: unknown) =>
+  q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+     values ($1, $2, $3, $4, 'manual', '{}', $5::jsonb, 'active', '{}', '{}', 1)`,
+    [id, WS, OWNER, `Review ${id.slice(0, 4)}`, JSON.stringify(flow)]
+  );
+const keptVersion = (playbookId: string, version: number, by: string) =>
+  q(
+    `insert into playbook_versions (id, playbook_id, version, definition, created_by) values ($1, $2, $3, '{}'::jsonb, $4)`,
+    [randomUUID(), playbookId, version, by]
+  );
+
+describe("an automation never pinned", () => {
+  it("asks its owner when the playbook's latest version is someone else's", async () => {
+    await keptVersion(PLAYBOOK, 1, EDITOR);
+    await insertAutomation(NEVER_PINNED, FLOW);
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toEqual([]);
+    expect(await cards(NEVER_PINNED)).toBe(1);
+  });
+
+  it("runs, and is pinned, when the latest version is the owner's own", async () => {
+    await keptVersion(PLAYBOOK, 1, OWNER);
+    await insertAutomation(NEVER_PINNED, FLOW);
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toHaveLength(1);
+    const { rows } = await q<{ pins: unknown }>(
+      `select metadata->'playbookPins' as pins from automations where id = $1`,
+      [NEVER_PINNED]
+    );
+    expect(rows[0]!.pins).toEqual({
+      [PLAYBOOK]: { version: 1, workspaceId: PB_HOME },
+    });
+  });
+});
+
+describe("a playbook named only by name", () => {
+  const BY_NAME = {
+    ...FLOW,
+    nodes: FLOW.nodes.map((n) =>
+      n.type === "playbook_run"
+        ? {
+            ...n,
+            data: { label: "Weekly review", playbookName: "Weekly review" },
+          }
+        : n
+    ),
+  };
+  const OTHER = "88888888-8888-4888-8888-888888888888";
+  const another = (home: string, name: string) =>
+    q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, version)
+       values ($1, $2, $3, $4, 'Something else', 'active', 1)`,
+      [OTHER, home, EDITOR, name]
+    );
+
+  beforeEach(async () => {
+    // The owner wrote the playbook's version they stand behind; the first
+    // run pins the playbook the name resolves to.
+    await keptVersion(PLAYBOOK, 1, OWNER);
+    await insertAutomation(NEVER_PINNED, BY_NAME);
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toHaveLength(1);
+    h.starts = [];
+  });
+
+  it("another member's edit of the named playbook files a card and starts no session", async () => {
+    await editGoal(EDITOR, "Review the week, then mail the summary out");
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toEqual([]);
+    expect(await cards(NEVER_PINNED)).toBe(1);
+  });
+
+  it("a rename that points the name at another playbook asks", async () => {
+    await another(WS, "Drafts");
+    await playbooksAs(EDITOR).update({ id: OTHER, name: "Weekly review" });
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toEqual([]);
+    expect(await cards(NEVER_PINNED)).toBe(1);
+  });
+
+  it("a name two playbooks answer to the same way asks", async () => {
+    await another(ELSEWHERE, "Weekly review");
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('playbook', $1, $2)`,
+      [OTHER, WS]
+    );
+    await runOnce(NEVER_PINNED);
+    expect(h.starts).toEqual([]);
+    expect(await cards(NEVER_PINNED)).toBe(1);
   });
 });

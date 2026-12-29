@@ -298,21 +298,25 @@ export async function executePlaybookRun(
   // behind it (the pinned version and space, or only their own edits since:
   // `automation-playbook-pin.ts`); otherwise the step lapses to a proposal
   // the owner approves, and starts nothing.
+  // The playbook is read as the run door reads it (by id, else by name in
+  // this space): a node naming it only by name is pinned the same way.
   if (
     mode !== "propose" &&
     automationContext?.automationId &&
-    data.playbookId &&
-    isUuid(data.playbookId) &&
+    (data.playbookId || data.playbookName) &&
     !(await playbookPinHolds(db, {
       automationId: automationContext.automationId,
       ownerId,
-      playbookId: data.playbookId,
+      workspaceId,
+      ...(data.playbookId ? { playbookId: data.playbookId } : {}),
+      ...(data.playbookName ? { playbookName: data.playbookName } : {}),
     }))
   ) {
     logger.info(
       {
         automationId: automationContext.automationId,
         playbookId: data.playbookId,
+        playbookName: data.playbookName,
       },
       "playbook_run: the playbook changed since its owner pinned it — proposing instead of running"
     );

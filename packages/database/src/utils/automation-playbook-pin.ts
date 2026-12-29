@@ -15,17 +15,30 @@
  * owner re-approves by approving that card, or by saving the automation;
  * either pins the playbook again ({@link pinAutomationPlaybooks}).
  *
- * A playbook with no pin yet (an automation saved before pins existed, or one
- * a door created without pinning) is pinned at its first run.
+ * A playbook with no pin yet (a door that created the automation without
+ * pinning, or a node naming a playbook the deploy backfill could not resolve,
+ * 0599) runs only when its latest version is the owner's own, and is pinned
+ * then; otherwise the step proposes.
+ *
+ * A node may name its playbook by id, by name, or both. Which playbook that is
+ * is read through {@link findStartedPlaybook}, the run door's own lookup, so
+ * the pin is always on the playbook that would run. A name that resolves to no
+ * playbook, or to two that rank the same, proposes.
  */
 import { and, eq, gt, lte, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   automations,
   playbooks,
   playbookVersions,
   users,
+  type Playbook,
 } from "../schema/index.js";
+import { usableInSpaceWhere } from "./usable-in-space.js";
+
+/** Any drizzle handle (db / tx), with its relational `query`. */
+type Database = any;
 
 /** `automations.metadata` key: `{ [playbookId]: PlaybookPin }`. Server-owned. */
 export const PLAYBOOK_PINS_KEY = "playbookPins";
@@ -57,9 +70,15 @@ export function readPlaybookPins(
   return out;
 }
 
-/** Every playbook id a flow starts (`playbook_run` nodes, loop bodies too). Pure. */
-export function playbookIdsStartedBy(flow: unknown): string[] {
-  const ids = new Set<string>();
+/** What a `playbook_run` node names: its id, its name, or both. */
+export interface StartedPlaybookRef {
+  playbookId?: string;
+  playbookName?: string;
+}
+
+/** Every playbook a flow starts (`playbook_run` nodes, loop bodies too). Pure. */
+export function playbookRefsStartedBy(flow: unknown): StartedPlaybookRef[] {
+  const refs = new Map<string, StartedPlaybookRef>();
   const walk = (value: unknown): void => {
     if (Array.isArray(value)) {
       for (const v of value) walk(v);
@@ -68,17 +87,64 @@ export function playbookIdsStartedBy(flow: unknown): string[] {
     if (!value || typeof value !== "object") return;
     const node = value as Record<string, unknown>;
     if (node.type === "playbook_run") {
-      const id = (node.data as Record<string, unknown> | undefined)?.playbookId;
-      if (typeof id === "string" && isUuid(id)) ids.add(id);
+      const data = (node.data ?? {}) as Record<string, unknown>;
+      const ref: StartedPlaybookRef = {
+        ...(typeof data.playbookId === "string" && data.playbookId
+          ? { playbookId: data.playbookId }
+          : {}),
+        ...(typeof data.playbookName === "string" && data.playbookName
+          ? { playbookName: data.playbookName }
+          : {}),
+      };
+      if (ref.playbookId || ref.playbookName)
+        refs.set(`${ref.playbookId ?? ""}|${ref.playbookName ?? ""}`, ref);
     }
     for (const v of Object.values(node)) walk(v);
   };
   walk(flow);
-  return [...ids];
+  return [...refs.values()];
 }
 
-/** Any drizzle handle (db / tx). */
-type Database = any;
+/**
+ * THE lookup of the playbook a run starts, shared with the run door
+ * (`resolveRunnablePlaybook`): by id, else by NAME among the playbooks usable
+ * in the space (its own first, then one shared with it, then a pod-wide one).
+ * `ambiguous`: a second playbook of that name ranks the same, so the name
+ * does not say which one runs. Whether it may run is the run door's to say.
+ */
+export async function findStartedPlaybook(
+  database: Database,
+  input: StartedPlaybookRef & { workspaceId: string | null }
+): Promise<{ playbook: Playbook | undefined; ambiguous: boolean }> {
+  if (input.playbookId && isUuid(input.playbookId)) {
+    const byId = (await database.query.playbooks.findFirst({
+      where: eq(playbooks.id, input.playbookId),
+    })) as Playbook | undefined;
+    if (byId) return { playbook: byId, ambiguous: false };
+  }
+  if (!input.playbookName) return { playbook: undefined, ambiguous: false };
+  const rank = (home: string | null) =>
+    home === input.workspaceId ? 0 : home === null ? 2 : 1;
+  const named = (await database.query.playbooks.findMany({
+    where: and(
+      eq(playbooks.name, input.playbookName),
+      usableInSpaceWhere(playbooks.workspaceId, input.workspaceId, {
+        type: "playbook",
+        id: playbooks.id,
+      })
+    ),
+    orderBy: sql`case when ${playbooks.workspaceId} = ${input.workspaceId} then 0 when ${playbooks.workspaceId} is null then 2 else 1 end`,
+    limit: 2,
+  })) as Playbook[];
+  const [first, second] = named;
+  return {
+    playbook: first,
+    ambiguous:
+      !!first &&
+      !!second &&
+      rank(first.workspaceId) === rank(second.workspaceId),
+  };
+}
 
 async function writePins(
   database: Database,
@@ -94,67 +160,81 @@ async function writePins(
     .where(eq(automations.id, automationId));
 }
 
-async function currentOf(
-  database: Database,
-  playbookIds: string[]
-): Promise<Record<string, PlaybookPin>> {
-  const out: Record<string, PlaybookPin> = {};
-  for (const id of playbookIds) {
-    const [row] = await database
-      .select({
-        version: playbooks.version,
-        workspaceId: playbooks.workspaceId,
-      })
-      .from(playbooks)
-      .where(eq(playbooks.id, id))
-      .limit(1);
-    if (row) out[id] = { version: row.version, workspaceId: row.workspaceId };
-  }
-  return out;
-}
+const pinOf = (p: Playbook): PlaybookPin => ({
+  version: p.version,
+  workspaceId: p.workspaceId,
+});
+
+/** Written by `ownerId` or an agent working for them: SQL over `column`. */
+const byOwner = (column: AnyPgColumn, ownerId: string) =>
+  sql`(${column} = ${ownerId} or ${column} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${ownerId}))`;
 
 /**
- * Pin `playbookIds` (for a flow: {@link playbookIdsStartedBy}) at their
- * current version and space: the owner stands behind them as they are.
- * Call it only for the owner's own act (saving the flow, approving the card).
+ * Pin the playbooks `refs` name (for a flow: {@link playbookRefsStartedBy}),
+ * read in the automation's space, at their current version and space: the
+ * owner stands behind them as they are. One that resolves to no playbook, or
+ * ambiguously, is not pinned (its run proposes). Call it only for the
+ * owner's own act (saving the flow, approving the card).
  */
 export async function pinAutomationPlaybooks(
   database: Database,
   automationId: string,
-  playbookIds: string[]
+  refs: StartedPlaybookRef[],
+  workspaceId: string | null
 ): Promise<void> {
-  if (playbookIds.length === 0) return;
-  await writePins(
-    database,
-    automationId,
-    await currentOf(database, playbookIds)
-  );
+  if (refs.length === 0) return;
+  const pins: Record<string, PlaybookPin> = {};
+  for (const ref of refs) {
+    const { playbook, ambiguous } = await findStartedPlaybook(database, {
+      ...ref,
+      workspaceId,
+    });
+    if (playbook && !ambiguous) pins[playbook.id] = pinOf(playbook);
+  }
+  await writePins(database, automationId, pins);
 }
 
 /**
  * Does the owner still stand behind the playbook this automation starts?
  * True: start it on its own (the pin is written or moved up as a side
- * effect). False: lapse to a proposal. A playbook that no longer exists is
- * not this rule's to answer (true): the run door refuses it by name.
+ * effect). False: lapse to a proposal, also when the node names no playbook
+ * that resolves to exactly one.
  */
 export async function playbookPinHolds(
   database: Database,
-  input: { automationId: string; ownerId: string; playbookId: string }
+  input: StartedPlaybookRef & {
+    automationId: string;
+    ownerId: string;
+    /** The space the run starts it in: the automation's. */
+    workspaceId: string | null;
+  }
 ): Promise<boolean> {
   const [automation] = await database
     .select({ metadata: automations.metadata })
     .from(automations)
     .where(eq(automations.id, input.automationId))
     .limit(1);
-  const current = (await currentOf(database, [input.playbookId]))[
-    input.playbookId
-  ];
-  if (!automation || !current) return true;
-  const pin = readPlaybookPins(automation.metadata)[input.playbookId];
+  if (!automation) return false;
+  const { playbook, ambiguous } = await findStartedPlaybook(database, input);
+  if (!playbook || ambiguous) return false;
+  const playbookId = playbook.id;
+  const current = pinOf(playbook);
+  const pin = readPlaybookPins(automation.metadata)[playbookId];
   if (!pin) {
-    await writePins(database, input.automationId, {
-      [input.playbookId]: current,
-    });
+    // Never pinned: it runs on its own only when its latest version is the
+    // owner's own; otherwise the owner approves it once (the card pins it).
+    const [latest] = (await database
+      .select({ owners: sql<number>`count(*)::int` })
+      .from(playbookVersions)
+      .where(
+        and(
+          eq(playbookVersions.playbookId, playbookId),
+          eq(playbookVersions.version, current.version),
+          byOwner(playbookVersions.createdBy, input.ownerId)
+        )
+      )) as Array<{ owners: number }>;
+    if (!latest || latest.owners !== 1) return false;
+    await writePins(database, input.automationId, { [playbookId]: current });
     return true;
   }
   if (pin.workspaceId !== current.workspaceId) return false;
@@ -164,21 +244,19 @@ export async function playbookPinHolds(
   const [kept] = (await database
     .select({
       all: sql<number>`count(*)::int`,
-      owners: sql<number>`count(*) filter (where ${playbookVersions.createdBy} = ${input.ownerId} or ${playbookVersions.createdBy} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${input.ownerId}))::int`,
+      owners: sql<number>`count(*) filter (where ${byOwner(playbookVersions.createdBy, input.ownerId)})::int`,
     })
     .from(playbookVersions)
     .where(
       and(
-        eq(playbookVersions.playbookId, input.playbookId),
+        eq(playbookVersions.playbookId, playbookId),
         gt(playbookVersions.version, pin.version),
         lte(playbookVersions.version, current.version)
       )
     )) as Array<{ all: number; owners: number }>;
   const since = current.version - pin.version;
   if (!kept || kept.all !== since || kept.owners !== since) return false;
-  await writePins(database, input.automationId, {
-    [input.playbookId]: current,
-  });
+  await writePins(database, input.automationId, { [playbookId]: current });
   return true;
 }
 
@@ -198,10 +276,15 @@ export async function followOwnersPlaybookMove(
     .where(
       and(
         sql`${automations.metadata}->${PLAYBOOK_PINS_KEY} ? ${playbookId}`,
-        sql`(${automations.createdBy} = ${ownerUserId} or ${automations.createdBy} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${ownerUserId}))`
+        byOwner(automations.createdBy, ownerUserId)
       )
     )) as Array<{ id: string; metadata: unknown }>;
-  const current = (await currentOf(database, [playbookId]))[playbookId];
+  const [current] = (await database
+    .select({ workspaceId: playbooks.workspaceId })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbookId))) as Array<{
+    workspaceId: string | null;
+  }>;
   if (!current) return;
   for (const row of rows) {
     const pin = readPlaybookPins(row.metadata)[playbookId];

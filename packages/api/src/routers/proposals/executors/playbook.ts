@@ -1027,13 +1027,21 @@ export function registerPlaybookExecutors(): void {
         isLikelyUUID(raw.automationId)
       ) {
         const [rule] = await db
-          .select({ createdBy: automations.createdBy })
+          .select({
+            createdBy: automations.createdBy,
+            workspaceId: automations.workspaceId,
+          })
           .from(automations)
           .where(eq(automations.id, raw.automationId));
         const { isAutomationOwner } =
           await import("../../../services/automations/owner-rule.js");
         if (rule && (await isAutomationOwner(db, userId, rule.createdBy))) {
-          await pinAutomationPlaybooks(db, raw.automationId, [playbookId]);
+          await pinAutomationPlaybooks(
+            db,
+            raw.automationId,
+            [{ playbookId }],
+            rule.workspaceId
+          );
         }
       }
 

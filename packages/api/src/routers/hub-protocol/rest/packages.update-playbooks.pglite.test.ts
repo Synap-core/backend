@@ -1096,6 +1096,21 @@ describe("a playbook that changes template, or leaves one", () => {
       spaces: [waits],
     });
     expect(warnings.join(" ")).not.toContain("From the template");
+    // The owner moving it carries its approval to the new space (B-D1).
+    const [stamped] = (
+      await q(
+        `select approved_definition_hash as hash, flow_definition as flow, trigger_config as config from automations where id = $1`,
+        [shipped]
+      )
+    ).rows as Array<{ hash: string; flow: unknown; config: unknown }>;
+    expect(stamped!.hash).toBe(
+      automationDefinitionHash({
+        flowDefinition: stamped!.flow,
+        triggerType: "cron",
+        triggerConfig: stamped!.config,
+        workspaceId: WS,
+      })
+    );
     const { rows } = await q(
       `select id, workspace_id from automations where id = any($1::uuid[])`,
       [[its, shipped, kept, taken]]
