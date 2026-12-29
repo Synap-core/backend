@@ -26512,8 +26512,8 @@ export interface Context {
 	 * in the input stays the owner's to give.
 	 */
 	runInputFromDoor?: {
-		subjectEntityId?: string | null;
 		payload?: Record<string, unknown>;
+		subjectEntityId?: string | null;
 	};
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
