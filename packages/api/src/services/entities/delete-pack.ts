@@ -74,6 +74,7 @@ import {
   ProposalStatus,
   verifyPermission,
 } from "@synap/database";
+import { liveRelationWhere, relations } from "@synap/database/schema";
 import { enqueueSearchIndex, getBoss } from "@synap/events";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import { createLogger } from "@synap-core/core";
@@ -105,6 +106,39 @@ export const DELETE_PACK_CHUNK = 200;
 const AT_ONCE = 10;
 /** Ids named per reason in an answer; the count says the rest. */
 const IDS_SHOWN = 20;
+
+/**
+ * Each record's live projects (`belongs_to_project`, the rule
+ * `projectIdsOfRecord` uses), sorted, in one read per chunk. A record in none
+ * is absent from the map.
+ */
+async function liveProjectsOf(
+  ids: readonly string[]
+): Promise<Map<string, string[]>> {
+  const projects = new Map<string, Set<string>>();
+  for (const chunk of chunksOf(ids, 1_000)) {
+    const edges = await db
+      .select({
+        entityId: relations.sourceEntityId,
+        projectId: relations.targetEntityId,
+      })
+      .from(relations)
+      .where(
+        and(
+          eq(relations.type, "belongs_to_project"),
+          inArray(relations.sourceEntityId, chunk),
+          liveRelationWhere()
+        )
+      );
+    for (const { entityId, projectId } of edges) {
+      if (!entityId || !projectId) continue;
+      const set = projects.get(entityId) ?? new Set<string>();
+      set.add(projectId);
+      projects.set(entityId, set);
+    }
+  }
+  return new Map([...projects].map(([id, set]) => [id, [...set].sort()]));
+}
 
 function chunksOf<T>(list: readonly T[], size: number): T[][] {
   const out: T[][] = [];
@@ -228,10 +262,14 @@ export async function proposeEntityDeletions(
 
   const outside = await outsideTheGrant([...rows.values()]);
   const mayRemove = removalRule(userId);
-  // The gate's own word on a single delete, once per space and kind.
+  // A team role answers for a delete at the record's NEAREST place: a seat on
+  // one of its projects, else its space. So the answer is shared only by
+  // records of one space, one kind AND the same live projects.
+  const projectsOf = await liveProjectsOf([...rows.keys()]);
+  // The gate's own word on a single delete, once per space, kind and projects.
   const refusals = new Map<string, Promise<string | null>>();
   const refusedByGate = (row: RecordRow): Promise<string | null> => {
-    const key = `${row.workspaceId ?? ""}|${row.type ?? ""}`;
+    const key = `${row.workspaceId ?? ""}|${row.type ?? ""}|${(projectsOf.get(row.id) ?? []).join(",")}`;
     let answer = refusals.get(key);
     if (!answer) {
       answer = previewPermissionDecision({

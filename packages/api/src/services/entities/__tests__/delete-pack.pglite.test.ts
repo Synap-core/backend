@@ -32,6 +32,9 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { OpenAPIHono } from "@hono/zod-openapi";
 
 const h = vi.hoisted(() => {
@@ -407,6 +410,72 @@ describe("asking: one request, nothing removed", () => {
       `select id from proposals where status = 'pending'`
     );
     expect(rows).toEqual([]);
+  });
+});
+
+describe("asking: a team role answers at the record's own projects", () => {
+  const migration = (file: string) =>
+    readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        `../../../../../database/migrations/${file}`
+      ),
+      "utf8"
+    );
+
+  it("leaves out the record filed in a project whose seat never deletes, and files its sibling of the same kind and space", async () => {
+    await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
+    await h.client!.exec(migration("0597_team_roles.sql"));
+    const space = randomUUID();
+    const project = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Roles space', $2)`,
+      [space, OTHER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
+      [space, OWNER]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, slug, status) values ($1, $2, $3, 'P', $4, 'active')`,
+      [project, OTHER, space, `p-${project}`]
+    );
+    const { rows } = await q<{ id: string }>(
+      `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+       values ('Keeper', $1::text[], true, 'editor', '{"record.delete":"never"}'::jsonb, 'person') returning id`,
+      [
+        [
+          "entity.*.read",
+          "entity.*.create",
+          "entity.*.update",
+          "entity.*.delete",
+        ],
+      ]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'editor', $3)`,
+      [project, OWNER, rows[0]!.id]
+    );
+    const [a] = await seed(1, { space });
+    const [b] = await seed(1, { space });
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values (gen_random_uuid(), $1, $2, $3, $4, 'belongs_to_project')`,
+      [OWNER, space, b, project]
+    );
+
+    // A (no project) comes FIRST: a verdict cached per space and kind alone
+    // would answer for B with A's.
+    const filed = await ask([a!, b!]);
+
+    const why = JSON.stringify(filed.leftOut);
+    expect(filed, why).toMatchObject({ status: "proposed", count: 1 });
+    expect(filed.leftOut, why).toHaveLength(1);
+    expect(filed.leftOut[0]!.ids, why).toEqual([b]);
+    expect(filed.leftOut[0]!.reason, why).toMatch(/role/i);
+    expect(
+      readDeletePack((await proposalRow(filed.proposalId)).data)
+    ).toMatchObject({ total: 1, items: [{ ref: a }] });
+    expect(await removedOf([a!, b!])).toEqual([]);
   });
 });
 
