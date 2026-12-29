@@ -9,15 +9,14 @@
  * `execute`, proposal writers, the entity door as a recorder, the link store).
  *
  * Rows, each ruling out a wrong outcome:
- *  - an AI capturing an engagement and a deal for a Field worker (who may
- *    change engagements only) is refused in the role's words, nothing
+ *  - an AI capturing engagements and a deal for a Field worker (who may
+ *    create and change engagements, and only read deals) is refused in the role's words, nothing
  *    created, nothing filed (NEGATIVE CONTROL: drop the role check from the
  *    capture, and this goes red);
  *  - the dry run of that graph says the same refusal, never OK (NEGATIVE
  *    CONTROL: drop it from the dry run, and this goes red);
- *  - with `entity.engagement.create` added to the role, a graph of
- *    engagements applies whole and its dry run says nothing: rules out "a
- *    capture refuses whatever a role holds".
+ *  - a graph of engagements only applies whole and its dry run says
+ *    nothing: rules out "a capture refuses whatever a role holds".
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -174,7 +173,7 @@ beforeAll(async () => {
   );
   const { rows } = await q<{ id: string }>(
     `insert into grant_roles (id, scope, name, permissions, for_people, base, acts, came_from)
-     values (gen_random_uuid(), 'pod', 'Field worker', array['entity.engagement.read','entity.engagement.update','entity.deal.read'], true, 'editor', '{}'::jsonb, 'person') returning id`
+     values (gen_random_uuid(), 'pod', 'Field worker', array['entity.engagement.read','entity.engagement.create','entity.engagement.update','entity.deal.read'], true, 'editor', '{}'::jsonb, 'person') returning id`
   );
   ROLE = rows[0]!.id;
   await q(
@@ -190,7 +189,7 @@ beforeEach(async () => {
   ).mockResolvedValue(null as never);
   await q(`delete from proposals`);
   await q(
-    `update grant_roles set permissions = array['entity.engagement.read','entity.engagement.update','entity.deal.read'] where id = $1`,
+    `update grant_roles set permissions = array['entity.engagement.read','entity.engagement.create','entity.engagement.update','entity.deal.read'] where id = $1`,
     [ROLE]
   );
   h.created.length = 0;
@@ -255,11 +254,7 @@ describe("a capture asks the person's team role, op by op", () => {
     expect((await dryRun([...ENGAGEMENTS, A_DEAL])).fenceRefusal).toBe(REFUSED);
   });
 
-  it("control: what the role holds applies whole, and its dry run says nothing", async () => {
-    await q(
-      `update grant_roles set permissions = permissions || array['entity.engagement.create'] where id = $1`,
-      [ROLE]
-    );
+  it("what the role holds applies whole, and its dry run says nothing", async () => {
     expect((await dryRun(ENGAGEMENTS)).fenceRefusal).toBeUndefined();
     const result = await captureAsAgent(ENGAGEMENTS);
     expect(result.applied).toBe(true);
