@@ -1516,7 +1516,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     // The stored files of private conversations were moved, once, to who keeps
-    // them. Written by migration 0600 in the same transaction (title and
+    // them. Written by migration 0605 in the same transaction (title and
     // body already filled in); nothing else sends it.
     type: "system.conversation_files_closed",
     category: "system",

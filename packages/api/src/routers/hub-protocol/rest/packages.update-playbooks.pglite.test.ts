@@ -1014,7 +1014,7 @@ describe("a playbook that changes template, or leaves one", () => {
     assertItemChoices([`move:playbook:${campaign}`], [after]);
   });
 
-  it("a move names the automations it brings and what lapses; the person's own stay and keep running it, unless ticked", async () => {
+  it("a move names the automations it brings, which keep their owner's approval; the person's own stay and keep running it, unless ticked", async () => {
     const LAUNCH = { name: "Plan a launch", goalTemplate: "g" };
     const launch = await insertInstalled(LAUNCH, {}, "active", from);
     const agent = randomUUID();
@@ -1036,13 +1036,13 @@ describe("a playbook that changes template, or leaves one", () => {
         [
           id,
           MARKETING,
-          o.approved ? "someone-else" : OWNER,
+          OWNER,
           name,
           JSON.stringify(config),
           JSON.stringify(flow),
           JSON.stringify(o.metadata ?? {}),
           o.approved ? agent : null,
-          o.approved ? "someone-else" : null,
+          o.approved ? OWNER : null,
           o.approved
             ? automationDefinitionHash({
                 flowDefinition: flow,
@@ -1082,7 +1082,9 @@ describe("a playbook that changes template, or leaves one", () => {
     expect(move.note).toContain("Every Monday");
     expect(move.note).toContain("From the template");
     expect(move.note).not.toContain("My reminder");
-    expect(move.note).toMatch(/runs under its agent's rules until/);
+    // Only an automation's owner moves it (`owner-rule.ts`): the person's
+    // own approved automation travels with its approval, nothing lapses.
+    expect(move.note).not.toMatch(/runs under its agent's rules until/);
     expect(
       choices.find((c) => c.id === `carry:automation:${kept}`)!.note
     ).toContain("stays in Marketing and keeps running the playbook");
@@ -1093,8 +1095,22 @@ describe("a playbook that changes template, or leaves one", () => {
       ids,
       spaces: [waits],
     });
-    // What the move door says is passed on, never dropped.
-    expect(warnings.join(" ")).toContain("From the template");
+    expect(warnings.join(" ")).not.toContain("From the template");
+    // The owner moving it carries its approval to the new space (B-D1).
+    const [stamped] = (
+      await q(
+        `select approved_definition_hash as hash, flow_definition as flow, trigger_config as config from automations where id = $1`,
+        [shipped]
+      )
+    ).rows as Array<{ hash: string; flow: unknown; config: unknown }>;
+    expect(stamped!.hash).toBe(
+      automationDefinitionHash({
+        flowDefinition: stamped!.flow,
+        triggerType: "cron",
+        triggerConfig: stamped!.config,
+        workspaceId: WS,
+      })
+    );
     const { rows } = await q(
       `select id, workspace_id from automations where id = any($1::uuid[])`,
       [[its, shipped, kept, taken]]

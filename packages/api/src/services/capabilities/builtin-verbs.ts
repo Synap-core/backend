@@ -1975,7 +1975,7 @@ const lensPageHandler: BuiltinVerbHandler = async (params, ctx) => {
 /**
  * measure.check — a criterion's KPI, MEASURED: one existing cell-bridge read
  * op (`entities.list`, `lifecycle.board`, `lifecycle.throughput`,
- * `attention.count`) read as the caller in the run's space, its one number
+ * `attention.count`, `entities.aggregate`) read as the caller in the run's space, its one number
  * compared with a bar. Returns `{ passed, detail: { value, threshold,
  * comparator, op } }`, which the evaluator records as the grade and its
  * evidence. The read and the procedures it reuses: `measure-check-read.ts`;

@@ -227,6 +227,7 @@ export function overlayLocalPack(input: {
   if (!overlay) return keep;
   if (
     subject.kind === "document" &&
+    !subject.deck &&
     !EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
   ) {
     return keep;
@@ -303,7 +304,7 @@ export type ContentTypeGroup = (typeof CONTENT_TYPE_GROUPS)[number];
 /** Which group a content type is chosen in. */
 export function contentTypeGroup(type: string): ContentTypeGroup {
   if (type.startsWith(RENDERER_VIEW_CONTENT_TYPE_PREFIX)) return "views";
-  if (type === "document") return "documents";
+  if (type === "document" || type === "slides") return "documents";
   if (type === "entity-card" || type === "entity-detail") return "records";
   // A slot of the host itself (`HOST_SLOT_DEFAULT_SLOTS`: the command bar).
   if (type === "command-bar") return "console";

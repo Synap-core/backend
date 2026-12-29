@@ -132,6 +132,8 @@ export const en = {
   // One part of that line: a record its provider could not read is not a rule.
   "feed.skipPart.unreadable": "{n} couldn’t be read",
   "feed.skipPart.rule": "{n} by {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# left out because you removed it from the pod} other {# left out because you removed them from the pod}}",
   "feed.unchanged": "Checked {n}, nothing changed",
   "feed.repeats": "Repeats · next {date}",
   "feed.repeatsNoNext": "Repeats",
@@ -140,6 +142,7 @@ export const en = {
     "{n, plural, one {# item waits} other {# items wait}} for your review",
   "feed.byRule": "by {rule}",
   "feed.unreadable": "couldn’t be read",
+  "feed.removed": "because you removed it from the pod",
   "feed.anItem": "An item",
   "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
@@ -319,6 +322,8 @@ export const fr: Catalog<typeof en> = {
   "feed.skipPart.unreadable":
     "{n, plural, one {# illisible} other {# illisibles}}",
   "feed.skipPart.rule": "{n} par {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# laissé de côté car vous l’avez retiré du pod} other {# laissés de côté car vous les avez retirés du pod}}",
   "feed.unchanged": "{n} relus, rien n’a changé",
   "feed.repeats": "Se répète · prochaine le {date}",
   "feed.repeatsNoNext": "Se répète",
@@ -327,6 +332,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
   "feed.byRule": "par {rule}",
   "feed.unreadable": "illisible",
+  "feed.removed": "car vous l’avez retiré du pod",
   "feed.anItem": "Un élément",
   "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",

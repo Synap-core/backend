@@ -26,6 +26,7 @@ import {
   PropertyValueType,
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { targetsOf } from "@synap-core/types/property-render";
 import { EXPOSURE_RELATION_TYPES } from "./project-scope.js";
 
 const logger = createLogger({ module: "property-relation-sync" });
@@ -38,7 +39,11 @@ export interface SyncedRelationDef {
   slug: string;
   /** The relation type its value syncs to (the relation_def's slug). */
   type: string;
-  /** The kind its value points to (`targetProfileId`), when the def names one. */
+  /**
+   * The kind its value points to (`targetProfileId`), when the def names
+   * exactly one. A link to several kinds (`targetsOf` lists more than one)
+   * says null: which of them a value is, the def cannot tell.
+   */
   targetKind: string | null;
 }
 
@@ -58,6 +63,8 @@ export async function readSyncedRelationDefs(
       slug: propertyDefs.slug,
       type: relationDefs.slug,
       targetKind: profiles.slug,
+      targetProfileId: propertyDefs.targetProfileId,
+      targetProfileIds: propertyDefs.targetProfileIds,
     })
     .from(propertyDefs)
     .innerJoin(relationDefs, eq(relationDefs.id, propertyDefs.relationDefId))
@@ -77,9 +84,15 @@ export async function readSyncedRelationDefs(
   //
   // The PROPERTY VALUE itself is left as written: it is plain data and grants
   // nothing. Filing is `projects.fileEntities` / MCP `synap_file_into_project`.
-  return rows.filter(
-    (r) => !(EXPOSURE_RELATION_TYPES as readonly string[]).includes(r.type)
-  );
+  return rows
+    .filter(
+      (r) => !(EXPOSURE_RELATION_TYPES as readonly string[]).includes(r.type)
+    )
+    .map((r) => ({
+      slug: r.slug,
+      type: r.type,
+      targetKind: targetsOf(r).length > 1 ? null : r.targetKind,
+    }));
 }
 
 /**

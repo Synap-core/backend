@@ -101,6 +101,17 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // send carries (`attachmentEntityIds`). A person-gesture op
   // (`CELL_BRIDGE_PERSON_WRITE_OPS`): only a frame its host lets act sends it.
   attach_file: { fileName: "string!", mimeType: "string!", data: "base64!" },
+  // A DECK edited by hand, saved whole (frame contract 66; `slides.get` reads
+  // it). `deck` is the structure, never HTML: the pod checks it, writes the
+  // page from it and stores both. `baseRevision` is the revision it was read
+  // at: a deck changed since is refused (`data.result: "conflict"`). Not an
+  // `act`: a deck is larger than an action's input. A person-gesture op, and
+  // the host sends it only for the document the frame was opened on.
+  save_slides: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    deck: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -115,7 +126,11 @@ export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
  * from a frame its host lets act (`CellFrameHostOptions.acts`).
  */
 export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
-  new Set<CellBridgeWriteOp>([CELL_BRIDGE_ACT_OP, "attach_file"]);
+  new Set<CellBridgeWriteOp>([
+    CELL_BRIDGE_ACT_OP,
+    "attach_file",
+    "save_slides",
+  ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
 export function isCellBridgePersonWriteOp(op: unknown): boolean {
@@ -163,7 +178,8 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
  * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
- * integer (a version).
+ * integer (a version). `structure!` one object of JSON values, at most
+ * `CELL_BRIDGE_MAX_STRUCTURE_CHARS` characters (frame contract 66).
  */
 export type CellBridgeFieldRule =
   | "string!"
@@ -176,6 +192,8 @@ export type CellBridgeFieldRule =
   | "object!"
   | "string|null"
   | "posint"
+  | "posint!"
+  | "structure!"
   | "base64!";
 type FieldRule = CellBridgeFieldRule;
 
@@ -195,11 +213,11 @@ export type CellBridgeJsonValue =
 
 /** The value a field of this rule holds once checked. */
 export type CellBridgeFieldValue<R extends FieldRule> = R extends
-  "object" | "object!"
+  "object" | "object!" | "structure!"
   ? Record<string, CellBridgeJsonValue>
   : R extends "string|null"
     ? string | null
-    : R extends "posint"
+    : R extends "posint" | "posint!"
       ? number
       : string;
 /** A field spec's payload type: required fields as such, the rest optional. */
@@ -242,6 +260,11 @@ export type CellBridgeMutateResult = {
 export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 /** `properties`: at most this many characters of JSON. */
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
+/**
+ * A `structure!` field: at most this many characters of JSON. The pod's own
+ * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ */
+export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */
 export const CELL_BRIDGE_MAX_WRITE_STRING = 500;
 /** A `text` field (an answer's words): at most this many characters. */
@@ -415,6 +438,7 @@ export function pickBridgeFields(
         out[field] = value;
         break;
       case "posint":
+      case "posint!":
         if (!Number.isSafeInteger(value) || (value as number) < 1)
           return { ok: false, error: `${field} must be a positive integer.` };
         out[field] = value;
@@ -433,6 +457,20 @@ export function pickBridgeFields(
           };
         out[field] = value;
         break;
+      case "structure!": {
+        const problem = isPlainObject(value)
+          ? jsonProblem(value, field, 0)
+          : `${field} must be an object.`;
+        if (problem) return { ok: false, error: problem };
+        const json = JSON.stringify(value);
+        if (json.length > CELL_BRIDGE_MAX_STRUCTURE_CHARS)
+          return {
+            ok: false,
+            error: `${field} is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_STRUCTURE_CHARS}).`,
+          };
+        out[field] = JSON.parse(json);
+        break;
+      }
       case "object":
       case "object!": {
         const checked = checkProperties(value, field);

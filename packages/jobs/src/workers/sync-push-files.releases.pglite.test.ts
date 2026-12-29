@@ -109,6 +109,7 @@ const DOC_A = randomUUID();
 const DOC_B = randomUUID();
 const OLD_A = randomUUID(); // sent as a draft in cycle 1, released after
 const OLD_B = randomUUID();
+const DECK = { kind: "slides", version: 1 };
 const NEW_A = randomUUID(); // created already released, after cycle 1
 
 type Sent = { host: string; path: string; body: Record<string, unknown> };
@@ -172,6 +173,16 @@ beforeAll(async () => {
     [OLD_A, OLD_B, DOC_A, DOC_B, OWNER]
   );
 
+  // One body was written from a structure, and so was its version.
+  for (const [table, id] of [
+    ["documents", DOC_A],
+    ["document_versions", OLD_A],
+  ])
+    await q(`update ${table} set structure = $2 where id = $1`, [
+      id,
+      JSON.stringify(DECK),
+    ]);
+
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: { body: string }) => {
@@ -199,11 +210,11 @@ describe("file push carries releases", () => {
     const [doc] = sentTo(WHOLE_HOST, "/api/sync/receive-file").filter(
       (b) => b.documentId === DOC_A
     );
-    expect(doc).toMatchObject({ releasedVersionId: null });
+    expect(doc).toMatchObject({ releasedVersionId: null, structure: DECK });
     const [ver] = sentTo(WHOLE_HOST, "/api/sync/receive-file-version").filter(
       (b) => b.versionId === OLD_A
     );
-    expect(ver).toMatchObject({ kind: "draft" });
+    expect(ver).toMatchObject({ kind: "draft", structure: DECK });
     expect(sentTo(WHOLE_HOST, "/api/sync/receive-file-release")).toEqual([]);
   });
 

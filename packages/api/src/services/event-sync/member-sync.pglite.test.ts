@@ -1249,8 +1249,12 @@ describe("what a person deleted", () => {
     await run();
     await run();
     await q(`update entities set deleted_at = now() where title = 'Song A'`);
-    serve("s2", [song("A"), song("B"), song("C")]);
-    await run();
+    serve("s2", [song("A"), song("B"), song("C"), song("A")]);
+    const again = await run();
+    // Said, once however often it is listed.
+    expect(again.parent).toMatchObject({
+      counts: { skipped: 1, skippedBy: { removed_from_pod: 1 } },
+    });
     const kept = await q<{ deleted: boolean }>(
       `select deleted_at is not null as deleted from entities where title = 'Song A'`
     );

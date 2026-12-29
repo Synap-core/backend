@@ -759,6 +759,17 @@ export function registerDiscoverRoutes(app: HubHono): void {
         const { linkedProfileSlug: _hidden, ...rest } = out.uiHints;
         out.uiHints = rest;
       }
+      // A link to several kinds lists each: an unreadable one is dropped from
+      // the list, the rest are kept.
+      if (Array.isArray(out.uiHints?.linkedProfileSlugs)) {
+        const { linkedProfileSlugs: many, ...rest } = out.uiHints;
+        const readable = (many as unknown[]).filter(
+          (s) => typeof s === "string" && slugReadable(s)
+        );
+        out.uiHints = readable.length
+          ? { ...rest, linkedProfileSlugs: readable }
+          : rest;
+      }
       if (
         out.constraints?.targetProfileSlug !== undefined &&
         !slugReadable(out.constraints.targetProfileSlug)

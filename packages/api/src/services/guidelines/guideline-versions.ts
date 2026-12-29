@@ -55,6 +55,10 @@ import { deliverOwedCreated } from "../../notifications/notify-proposal-created-
 import { isGuidelineSourceKind } from "./source-kind.js";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
 import { mergeProposalRevision } from "../proposals/proposals-service.js";
+import {
+  DEFAULT_APPROVAL_POLICY,
+  mayApprove,
+} from "../proposals/who-may-approve.js";
 import { TRUSTED_ISSUER_WIDEN_SCOPES_PROPOSAL_TYPE } from "../trusted-issuers/widen-scopes-type.js";
 
 export interface CorrectionGuidelineScope {
@@ -420,20 +424,16 @@ const authorityDbDeps: StructureGuidelineAuthorityDeps = {
   workspaceRole: getWorkspaceRole,
 };
 
-const WORKSPACE_GUIDELINE_APPROVER_ROLES: ReadonlySet<string> = new Set([
-  "owner",
-  "admin",
-  "editor",
-]);
-
 /**
- * Founder D1 — WHOEVER THE GUIDELINE APPLIES TO DECIDES.
+ * Founder D1 — WHOEVER THE GUIDELINE APPLIES TO DECIDES. Answered by THE rule
+ * (`services/proposals/who-may-approve.ts`, rung `guideline-audience`):
  *   - pod-wide (owner-floored: it only ever applies to its owner) → the
  *     SUBJECT, or a pod admin;
  *   - workspace-scoped (biases every member) → a workspace owner/admin/editor,
  *     or a pod admin. Being the subject is NOT enough here.
  * Replaces the pod-admin floor for this ONE type only
- * (`governanceApprovalFloorFor`). FORBIDDEN otherwise.
+ * (`governanceApprovalFloorFor`); on approve it is checked AFTER the review
+ * ladder, so the space's approval policy still holds. FORBIDDEN otherwise.
  */
 export async function assertCanApproveStructureGuideline(
   input: {
@@ -443,18 +443,32 @@ export async function assertCanApproveStructureGuideline(
   },
   deps: StructureGuidelineAuthorityDeps = authorityDbDeps
 ): Promise<void> {
-  if (input.workspaceId) {
-    const role = await deps.workspaceRole(input.userId, input.workspaceId);
-    if (role && WORKSPACE_GUIDELINE_APPROVER_ROLES.has(role)) return;
-    if (await deps.isPodAdmin(input.userId)) return;
+  const inSpace = Boolean(input.workspaceId);
+  const seatRole = input.workspaceId
+    ? await deps.workspaceRole(input.userId, input.workspaceId)
+    : undefined;
+  const ownsIt = Boolean(
+    input.subjectUserId && input.userId === input.subjectUserId
+  );
+  const asks = (viewerIsPodAdmin: boolean) =>
+    mayApprove({
+      rung: "guideline-audience",
+      // This rung reads no policy: the review ladder applies it.
+      policy: DEFAULT_APPROVAL_POLICY,
+      inSpace,
+      seat: { role: seatRole },
+      ownsIt,
+      viewerIsPodAdmin,
+    });
+  // Pod admin is looked up only when seat and subject did not answer.
+  if (asks(false) || asks(await deps.isPodAdmin(input.userId))) return;
+  if (inSpace) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
         "A workspace guideline applies to everyone in the workspace — a workspace editor or admin approves it.",
     });
   }
-  if (input.subjectUserId && input.userId === input.subjectUserId) return;
-  if (await deps.isPodAdmin(input.userId)) return;
   throw new TRPCError({
     code: "FORBIDDEN",
     message:

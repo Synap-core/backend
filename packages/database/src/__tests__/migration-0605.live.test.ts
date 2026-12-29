@@ -1,11 +1,11 @@
 /**
- * Migration 0600 on a REAL pod's database (DATABASE_URL): one made by the
+ * Migration 0605 on a REAL pod's database (DATABASE_URL): one made by the
  * migrations a pod has run, with its constraints, triggers and the `events`
  * hypertable, and with whatever rows it holds. The same cases as the PGlite test
- * (`conversation-files-0600.ts`), in ONE transaction that is rolled
+ * (`conversation-files-0605.ts`), in ONE transaction that is rolled
  * back: the database is left as it was. PRACTICE POD ONLY: the migration runs over
  * every row there and holds its locks until the rollback. For a real pod there is
- * the dry run (`scripts/0600-dry-run.sql`).
+ * the dry run (`scripts/0605-dry-run.sql`).
  *
  * Probed once at load, as advisory-lock.live.test.ts does: no database is
  * reported SKIPPED, never PASSED.
@@ -23,12 +23,12 @@ import {
   seedConversationFiles,
   toldTo,
   type Query,
-} from "./conversation-files-0600.js";
+} from "./conversation-files-0605.js";
 
-const M0600 = readFileSync(
+const M0605 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../migrations/0600_conversation_files_leave_the_space.sql"
+    "../../migrations/0605_conversation_files_leave_the_space.sql"
   ),
   "utf8"
 );
@@ -44,7 +44,7 @@ async function probe(): Promise<boolean> {
 }
 const onAPod = await probe();
 
-describe("0600 on a pod: live gate", () => {
+describe("0605 on a pod: live gate", () => {
   it("probed the database", () => {
     expect(typeof onAPod).toBe("boolean");
   });
@@ -54,7 +54,7 @@ afterAll(async () => {
   await sql.end({ timeout: 5 });
 });
 
-describe.skipIf(!onAPod)("0600 on a pod (live, rolled back)", () => {
+describe.skipIf(!onAPod)("0605 on a pod (live, rolled back)", () => {
   it("does on a pod's own tables what it does on bare ones", async () => {
     const UNDO = new Error("rolled back on purpose");
     await sql
@@ -64,11 +64,11 @@ describe.skipIf(!onAPod)("0600 on a pod (live, rolled back)", () => {
             Record<string, unknown>
           >;
         const seeded = await seedConversationFiles(q);
-        await tx.unsafe(M0600);
+        await tx.unsafe(M0605);
         const once = await filesNow(q, seeded);
         expect(once.now).toEqual(once.expected);
         const back = await putBack(q, seeded);
-        await tx.unsafe(M0600);
+        await tx.unsafe(M0605);
         expect(await homeOf(q, back)).toBe(seeded.space);
         const told = await toldTo(q, seeded.owner);
         expect(told.map((n) => String(n.body).split(" ")[0])).toEqual([

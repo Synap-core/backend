@@ -51,6 +51,7 @@ const INVENTORIED_VERBS: Record<string, RequiredPermission> = {
   entities: "read", // search.entities
   // deletes
   delete: "delete",
+  delete_pack: "delete", // many records in one request (entity/delete_pack)
   purge: "delete", // DESTRUCTIVE_ACTIONS member; no call site yet, fail-closed
   // writes
   create: "write",

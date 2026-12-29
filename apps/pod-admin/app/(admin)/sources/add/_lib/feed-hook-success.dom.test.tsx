@@ -234,6 +234,21 @@ describe("a followed feed", () => {
     expect(h.pushed).toEqual(["/sources/cfg-1"]);
   });
 
+  it("a first read rate-limited for now says why in words, and that it tries again", () => {
+    h.reads = {
+      ...FEED,
+      ...sub({
+        errorMessage: "Fetch: The feed answered: 429 Too Many Requests",
+      }),
+    };
+    open("step=synced&service=cfg-1");
+    const row = host.querySelector("[data-first-arrival=failed]")!;
+    expect(row.querySelector("span")!.textContent).toBe(
+      "The first read didn’t go through. The feed asked the pod to slow down. The pod tries again at its next read."
+    );
+    expect(row.textContent).not.toContain("429");
+  });
+
   it("a first read that could not be checked is an error row, not 'nothing'", () => {
     h.reads = {
       ...FEED,

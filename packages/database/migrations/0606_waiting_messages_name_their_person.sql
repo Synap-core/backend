@@ -1,4 +1,4 @@
--- 0601: a message waiting to go out names its person.
+-- 0606: a message waiting to go out names its person.
 --
 -- It is that person's alone (founder decision eff3f76e, 26 Dec 2026), read by
 -- `subject_user_id`. Where there is none, this writes the person: who filed it, or
@@ -50,6 +50,6 @@ BEGIN
   SELECT count(*) INTO unread FROM "proposals"
    WHERE "target_type" = 'messaging' AND "subject_user_id" IS NULL;
   IF unread > 0 THEN
-    RAISE NOTICE '0601: % waiting messages have nobody to read them: the pod has no owner', unread;
+    RAISE NOTICE '0606: % waiting messages have nobody to read them: the pod has no owner', unread;
   END IF;
 END $$;

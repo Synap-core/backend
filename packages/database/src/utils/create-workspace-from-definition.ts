@@ -32,7 +32,10 @@ import {
   leftOutItems,
   type LeftOutItems,
 } from "./leave-out-deleted-types.js";
-import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
+import {
+  declaredTargetConstraints,
+  resolvePropertyTargetProfiles,
+} from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
 import {
   applyTemplatePropertyRoles,
@@ -1499,12 +1502,7 @@ export async function createWorkspaceFromDefinition(
           // Merge targetProfileSlug into constraints for entity_id properties,
           // and fold the `enumValues` authoring spelling into `constraints.enum`.
           const propConstraints: Record<string, unknown> =
-            buildStoredConstraints(
-              prop,
-              prop.targetProfileSlug
-                ? { targetProfileSlug: prop.targetProfileSlug }
-                : undefined
-            );
+            buildStoredConstraints(prop, declaredTargetConstraints(prop));
           const propDef = await propDefRepo.create({
             slug: prop.slug,
             valueType: prop.valueType as PropertyValueType,

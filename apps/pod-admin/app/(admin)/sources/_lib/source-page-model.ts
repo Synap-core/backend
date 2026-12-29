@@ -713,10 +713,15 @@ export function isUnreadableSkip(reason: string): boolean {
   return UNREADABLE.test(reason);
 }
 
+/** The pod's own cause (`SKIP_REASONS.removedFromPod`). */
+const REMOVED_FROM_POD = "removed_from_pod";
+
 /** Why one item was skipped, as the page words it. */
 export type SkipWhy =
   /** Its own read failed. */
   | { kind: "unreadable" }
+  /** A person removed its record from the pod: a sync never brings it back. */
+  | { kind: "removed" }
   /** A rule (the person's, by name; the tool's own) or a cause, in words. */
   | { kind: "rule"; label: string };
 
@@ -726,6 +731,7 @@ export function skipWhy(
   ruleLabels: ReadonlyMap<string, string>,
   authorRule: string
 ): SkipWhy {
+  if (reason === REMOVED_FROM_POD) return { kind: "removed" };
   return isUnreadableSkip(reason)
     ? { kind: "unreadable" }
     : { kind: "rule", label: skipReasonLabel(reason, ruleLabels, authorRule) };
@@ -782,6 +788,7 @@ export function skipWhyWords(
   why: SkipWhy,
   t: TFunction<typeof sourceCopy>
 ): string {
+  if (why.kind === "removed") return t("feed.removed");
   return why.kind === "unreadable"
     ? t("feed.unreadable")
     : t("feed.byRule", { rule: why.label });
@@ -803,6 +810,7 @@ export function lastRunSkippedLine(
   if (n === 0) return null;
   const words = parts.map((p) => {
     const w = why(p.label);
+    if (w.kind === "removed") return t("feed.skipPart.removed", { n: p.n });
     return w.kind === "unreadable"
       ? t("feed.skipPart.unreadable", { n: p.n })
       : t("feed.skipPart.rule", { n: p.n, rule: w.label });

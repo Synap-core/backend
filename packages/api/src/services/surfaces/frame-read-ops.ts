@@ -40,6 +40,7 @@ import {
   ENTITIES_WINDOW_FRAME_MAX_LIMIT,
   EVENTS_WINDOW_MAX_LIMIT,
   TIME_READ_CAPS,
+  type EntityAggregateFn,
   entitiesWindowAnswer,
   eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
@@ -331,6 +332,44 @@ function entitiesCountParams(op: string, p: Params) {
     createdAfter: isoInstant(op, "createdAfter", p.createdAfter),
     filters: filters.length > 0 ? filters : undefined,
   };
+}
+
+/** `entities.aggregate`'s input from a frame's params, without its lens. */
+function entitiesAggregateParams(op: string, p: Params) {
+  return {
+    profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
+    field: required(op, "a field", str(p.field)),
+    // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
+    fn: required(op, "a fn", str(p.fn)) as EntityAggregateFn,
+    statuses: listOfKnown(p.statuses),
+    dateField: str(p.dateField),
+    windowDays: int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays),
+    trackId: str(p.trackId),
+  };
+}
+
+/**
+ * `entities.aggregate` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * one number over what is filed in the project, over the caller's whole
+ * floor, read ONCE (a sum of per-space means is no mean).
+ */
+export async function readProjectEntitiesAggregate(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params,
+  inSpaces?: readonly string[]
+): Promise<unknown> {
+  const { aggregateEntities } = await import("../../routers/entities/read.js");
+  const viewer = viewerOf(viewerCtx);
+  return aggregateEntities(
+    defined({ ...entitiesAggregateParams("entities.aggregate", p), projectId }),
+    {
+      userId: viewer.userId,
+      agentUserId: viewer.agentUserId,
+      workspaceId: null,
+    },
+    { inSpaces }
+  );
 }
 
 /**
@@ -662,6 +701,20 @@ export async function runFrameReadOp(
           ...entitiesCountParams(op, p),
           workspaceId: ws,
           // As `entities.list`: the project narrows THIS space.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
+        })
+      );
+    }
+    case "entities.aggregate": {
+      // One number under the count door's WHERE (frame contract 65).
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesRouter.createCaller(ctx).aggregate(
+        defined({
+          ...entitiesAggregateParams(op, p),
+          workspaceId: ws,
+          // As `entities.count`: the project narrows THIS space.
           ...(narrowTo
             ? { projectId: narrowTo, projectWithinWorkspace: true }
             : {}),
@@ -1790,6 +1843,14 @@ export async function runFrameReadOp(
         documentId,
         op: required(op, "an op", str(p.op)),
         params: pageReadParams(str(p.params)),
+      });
+    }
+    // A deck edited by hand (frame contract 66): its own door, which answers
+    // only who may edit the document.
+    case "slides.get": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).slides({
+        documentId: required(op, "a documentId", str(p.documentId)),
       });
     }
     // The viewer's own live source (frame contract 62): the door let only a

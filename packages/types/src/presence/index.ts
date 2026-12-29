@@ -98,6 +98,7 @@ export const SENSITIVE_APPROVALS: Readonly<Record<string, SensitiveReason>> = {
   "focus_session/dev.deploy_approval": "deploy",
   // Deletions.
   "entity/delete": "deletion",
+  "entity/delete_pack": "deletion",
   "document/delete": "deletion",
   "entity/purge": "deletion",
   "entity/merge": "deletion",

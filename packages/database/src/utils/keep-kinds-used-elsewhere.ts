@@ -177,7 +177,8 @@ async function readUsesElsewhere(
         union
         select h.id, c.id, coalesce(d.workspace_id, c.workspace_id), c.user_id
         from homed h
-        join property_defs d on d.target_profile_id = h.id
+        join property_defs d
+          on (d.target_profile_id = h.id or h.id = any(d.target_profile_ids))
           and d.workspace_id is distinct from ${workspaceId}
         join profiles c on c.id = d.profile_id
       ),

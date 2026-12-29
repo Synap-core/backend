@@ -1,4 +1,4 @@
--- 0600: the files that arrived in a conversation with somebody outside belong
+-- 0605: the files that arrived in a conversation with somebody outside belong
 -- to the conversation and its owner (founder decision eff3f76e, 26 Dec 2026).
 -- `hold-external-media.ts` saves them with no home space; this brings the stored
 -- ones to the same rule.
@@ -16,7 +16,7 @@
 --   - a file that is also in a room of the space.
 -- NOT TOLD APART, and moved with the others: a file somebody filed on purpose into the very
 -- space it was saved for (that act left no trace). A project it was filed into,
--- or a role it wears, still shows it there. `scripts/0600-dry-run.sql` counts
+-- or a role it wears, still shows it there. `scripts/0605-dry-run.sql` counts
 -- them on a pod before it updates; the selection there is this one, word for
 -- word (pinned by the test).
 --
@@ -36,12 +36,12 @@ DECLARE
   file_ids text[];
   stayed bigint;
 BEGIN
-  CREATE TEMP TABLE IF NOT EXISTS conversation_files_0600 (
+  CREATE TEMP TABLE IF NOT EXISTS conversation_files_0605 (
     file_id uuid, owner_id text, document_id uuid, home_id uuid,
     document_space_id uuid, provider text
   ) ON COMMIT DROP;
-  TRUNCATE conversation_files_0600;
-  INSERT INTO conversation_files_0600
+  TRUNCATE conversation_files_0605;
+  INSERT INTO conversation_files_0605
     -- <files of private conversations>
     SELECT e."id" AS file_id, e."user_id" AS owner_id, e."document_id" AS document_id,
            e."home_workspace_id" AS home_id, d."workspace_id" AS document_space_id,
@@ -117,7 +117,7 @@ BEGIN
        )
     -- </files of private conversations>
   ;
-  SELECT array_agg(file_id::text) INTO file_ids FROM conversation_files_0600;
+  SELECT array_agg(file_id::text) INTO file_ids FROM conversation_files_0605;
   IF file_ids IS NULL THEN
     RETURN;
   END IF;
@@ -126,17 +126,17 @@ BEGIN
      SET "home_workspace_id" = NULL,
          "system_data" = coalesce(e."system_data", '{}'::jsonb) || jsonb_build_object(
            'leftSpace', jsonb_build_object(
-             'by', '0600',
+             'by', '0605',
              'home', f.home_id,
              'documentSpace', f.document_space_id,
              'at', now()
            ))
-    FROM conversation_files_0600 f
+    FROM conversation_files_0605 f
    WHERE e."id" = f.file_id;
 
   UPDATE "documents" d
      SET "workspace_id" = NULL
-    FROM conversation_files_0600 f
+    FROM conversation_files_0605 f
    WHERE d."id" = f.document_id
      AND d."workspace_id" IS NOT NULL;
 
@@ -162,7 +162,7 @@ BEGIN
                        AND pu."user_type" <> 'agent'
                      ORDER BY pm."created_at" LIMIT 1))
                   ELSE c."owner_id" END AS owner_id
-        FROM conversation_files_0600 c
+        FROM conversation_files_0605 c
         LEFT JOIN "users" u ON u."id" = c."owner_id"
     ) f
    WHERE f.owner_id IS NOT NULL
@@ -180,13 +180,13 @@ BEGIN
        AND "subject_id" = ANY (file_ids)
        AND ("workspace_id" IS NOT NULL OR "data" ? 'workspaceId');
   EXCEPTION WHEN others THEN
-    RAISE NOTICE '0600: the events were refused (non-fatal): %', SQLERRM;
+    RAISE NOTICE '0605: the events were refused (non-fatal): %', SQLERRM;
   END;
 
   SELECT count(*) INTO stayed FROM "events"
    WHERE "subject_type" = 'entity'
      AND "subject_id" = ANY (file_ids)
      AND coalesce("workspace_id", "data" ->> 'workspaceId') IS NOT NULL;
-  RAISE NOTICE '0600: % files left their space; % of their events still name it',
+  RAISE NOTICE '0605: % files left their space; % of their events still name it',
     array_length(file_ids, 1), stayed;
 END $$;

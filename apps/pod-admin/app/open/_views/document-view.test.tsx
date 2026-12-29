@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
@@ -517,6 +517,63 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     const reading = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(reading).toContain('<div data-document-read="">');
     expect(reading).not.toContain("data-document-source");
+  });
+
+  describe("slides edited by hand (frame contract 66)", () => {
+    const SLIDES_PACK = {
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
+      defaults: { slides: "slides" },
+      installed: [
+        {
+          key: "cell:synap:slides",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    const modesOf = () =>
+      (
+        documentTree() as ReactElement<{
+          modes?: { options: { key: string }[] } | null;
+        }>
+      ).props.modes?.options.map((o) => o.key);
+    const made = (type: string) => ({
+      documentId: "d0",
+      revision: 1,
+      recipe: { type, template: "blank", settings: {} },
+    });
+    beforeEach(() => {
+      answer = { ...page(PAGE), canEdit: true };
+      renderers = SLIDES_PACK;
+      pageMadeFrom = made("slides");
+    });
+    afterEach(() => {
+      pageMadeFrom = null;
+    });
+
+    it("offers Edit between Read and Source, and reads until it is pressed", () => {
+      expect(modesOf()).toEqual(["read", "edit", "source"]);
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(out).toContain('<div data-document-read="">');
+      expect(out).not.toContain("data-slides-edit");
+    });
+
+    it("offers no Edit without the pack's cell, without the right to edit, nor on another page", () => {
+      renderers = { bundle: null, defaults: {}, installed: [] };
+      expect(modesOf()).toEqual(["read", "source"]);
+      renderers = SLIDES_PACK;
+      answer = { ...page(PAGE), canEdit: false };
+      expect(modesOf()).toEqual(["read", "source"]);
+      answer = { ...page(PAGE), canEdit: true };
+      pageMadeFrom = made("page");
+      expect(modesOf()).toEqual(["read", "source"]);
+    });
   });
 
   it("the bar's switch asks for the mode it names", () => {

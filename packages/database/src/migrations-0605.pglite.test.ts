@@ -1,13 +1,13 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0600: the stored files of a
+ * REAL-POSTGRES (PGlite) test for migration 0605: the stored files of a
  * conversation with somebody outside lose the space they were saved for (the
  * file, its document, its events), and one somebody placed keeps it. The cases
- * are `__tests__/conversation-files-0600.ts`. Also: what a file lost is written on
+ * are `__tests__/conversation-files-0605.ts`. Also: what a file lost is written on
  * it, a second run changes nothing, one put back stays, its owner is told once,
  * and the dry run counts what the migration then does.
  *
  * Cannot see: a compressed `events` chunk, or the constraints a pod's own
- * migrations made (`__tests__/migration-0600.live.test.ts`).
+ * migrations made (`__tests__/migration-0605.live.test.ts`).
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -24,21 +24,21 @@ import {
   seedConversationFiles,
   toldTo,
   type Query,
-} from "./__tests__/conversation-files-0600.js";
+} from "./__tests__/conversation-files-0605.js";
 
 const read = (path: string) =>
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), path), "utf8");
-const M0600 = read("../migrations/0600_conversation_files_leave_the_space.sql");
-const DRY_RUN = read("../scripts/0600-dry-run.sql");
+const M0605 = read("../migrations/0605_conversation_files_leave_the_space.sql");
+const DRY_RUN = read("../scripts/0605-dry-run.sql");
 
 const selection = (sql: string) =>
   /-- <files of private conversations>\n([\s\S]+?)-- <\/files of private conversations>/.exec(
     sql
   )![1];
 
-describe("0600: a conversation's files leave the space", () => {
+describe("0605: a conversation's files leave the space", () => {
   it("the dry run asks for the files the migration changes, word for word", () => {
-    expect(selection(DRY_RUN)).toBe(selection(M0600));
+    expect(selection(DRY_RUN)).toBe(selection(M0605));
   });
 
   it("takes the space off those only, writes it down, and can be undone", async () => {
@@ -66,13 +66,13 @@ describe("0600: a conversation's files leave the space", () => {
         .map((r) => Number(r.n));
 
     expect(await dryRun()).toEqual([LEAVING, LEAVING]);
-    await pg.exec(M0600);
+    await pg.exec(M0605);
     const once = await filesNow(q, seeded);
     expect(once.now).toEqual(once.expected);
     expect(await dryRun()).toEqual([0, 0]);
 
     const back = await putBack(q, seeded);
-    await pg.exec(M0600);
+    await pg.exec(M0605);
     expect(await homeOf(q, back)).toBe(seeded.space);
 
     const told = await toldTo(q, seeded.owner);
@@ -112,7 +112,7 @@ describe("0600: a conversation's files leave the space", () => {
       agent,
       seeded.owner,
     ]);
-    await pg.exec(M0600);
+    await pg.exec(M0605);
     expect(await toldTo(q, agent)).toEqual([]);
     const told = await toldTo(q, seeded.owner);
     expect(told).toHaveLength(1);

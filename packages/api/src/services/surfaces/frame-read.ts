@@ -265,6 +265,7 @@ import {
   readProjectWorkGraph,
   readProjectOpenAsks,
   readProjectEntitiesCount,
+  readProjectEntitiesAggregate,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
   readProjectFindThings,
@@ -1709,6 +1710,14 @@ export async function frameRead(
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);
+    }
+    if (op === "entities.aggregate") {
+      return readProjectEntitiesAggregate(
+        ctx,
+        input.projectId,
+        params,
+        inSpaces
+      );
     }
     if (op === "entities.window") {
       return readProjectEntitiesWindow(ctx, input.projectId, params, inSpaces);

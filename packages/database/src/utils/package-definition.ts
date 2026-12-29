@@ -222,6 +222,8 @@ export interface PackageDefinition {
   workspaceName?: string;
   /** Names this template gave its space before (`template-item-name.ts`). */
   formerWorkspaceNames?: string[];
+  /** Names this template gave the Home bento before. */
+  formerBentoNames?: string[];
   /** What an overlay overrides on its base (`template-overrides.ts`). */
   overrides?: WorkspaceDefinitionInput["overrides"];
   /** Names of the items this template no longer ships. */

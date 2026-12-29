@@ -89,6 +89,9 @@ export interface TemplateNamesSource {
   profiles?: readonly unknown[];
   views?: readonly unknown[];
   playbooks?: readonly unknown[];
+  /** The name of the space's Home bento, and the names the template gave it before. */
+  bentoViewName?: unknown;
+  formerBentoNames?: unknown;
   /** An overlay's `overrides` (`template-overrides.ts`). */
   overrides?: unknown;
 }
@@ -199,6 +202,12 @@ export async function readTemplateNames(
     ...(template.profiles ?? []).map((kind) => [kind]),
     template.views,
     template.playbooks,
+    [
+      {
+        name: template.bentoViewName,
+        formerNames: template.formerBentoNames,
+      },
+    ],
   ]);
   if (out.unread)
     logger.warn(
@@ -462,7 +471,9 @@ export async function readTemplateNames(
     what: "view" | "playbook",
     items: ReturnType<typeof named>,
     rows: NamedRow[],
-    unique: boolean
+    unique: boolean,
+    /** The rows a new name must not collide with (default: `rows`). */
+    among: readonly NamedRow[] = rows
   ) => {
     const claimed = new Set<string>();
     for (const item of items) {
@@ -498,7 +509,7 @@ export async function readTemplateNames(
       await decide(what, item.name, row, item.name, item.formerNames, {
         taken: async () =>
           unique &&
-          rows.some(
+          among.some(
             (r) =>
               r.id !== row.id &&
               templateNameKey(r.name) === templateNameKey(item.name)
@@ -537,6 +548,49 @@ export async function readTemplateNames(
           layout
       )
         c.menuFollows = true;
+  }
+
+  // ── Its Home bento: a view of type bento, known by its stamp, then its
+  // names. Never adopted by a name alone, and never given a name another view
+  // of the space holds.
+  const bentoTo = str(template.bentoViewName);
+  if (space && bentoTo) {
+    const all = await db
+      .select({
+        id: views.id,
+        name: views.name,
+        type: views.type,
+        metadata: views.metadata,
+      })
+      .from(views)
+      .where(eq(views.workspaceId, space.id))
+      .orderBy(asc(views.createdAt), asc(views.id));
+    const asRow = (r: { id: string; name: string; metadata: unknown }) => {
+      const madeBy = str(bag(r.metadata).installedByPackage);
+      return {
+        id: r.id,
+        name: r.name,
+        stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
+        made: madeBy === packageSlug,
+        owned: madeBy ? madeBy === packageSlug : own,
+      };
+    };
+    // A row a view of the template already reads is that view's, not the bento's.
+    const claimedByViews = new Set([
+      ...out.changes.filter((c) => c.what === "view").map((c) => c.rowId),
+      ...out.settled
+        .filter((id) => id.startsWith("name:view:"))
+        .map((id) => id.slice("name:view:".length)),
+    ]);
+    const bentos = all.filter(
+      (r: { id: string; type: string }) =>
+        r.type === "bento" && !claimedByViews.has(r.id)
+    );
+    const [item] = named([
+      { name: bentoTo, formerNames: template.formerBentoNames },
+    ]);
+    if (item)
+      await each("view", [item], bentos.map(asRow), true, all.map(asRow));
   }
 
   const playbookItems = named(template.playbooks);
