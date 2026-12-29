@@ -11,6 +11,7 @@ import { SCRIPT_ONCE_CATALOGS, en } from "./copy";
 import {
   isChangedSinceShown,
   isGone,
+  readScript,
   scriptOnceView,
   seconds,
   type Read,
@@ -30,7 +31,7 @@ const card = (
   envName: "CF_API_TOKEN",
   timeoutSeconds: 60,
   touches: [],
-  computer: { id: "m1", name: "Devbox" },
+  computer: { id: "m1", name: "Devbox", seat: null },
   binding: "b".repeat(64),
   askedBy: { id: "a1", name: "Claude" },
   askedAt: "2026-12-29T10:00:00.000Z",
@@ -147,6 +148,41 @@ describe("scriptOnceView", () => {
   });
 });
 
+describe("readScript", () => {
+  it("numbers every line and drops nothing", () => {
+    const script = "a\n\n\tb  c\n";
+    const r = readScript(script);
+    expect(r.lines.map((l) => l.n)).toEqual([1, 2, 3, 4]);
+    expect(
+      r.lines.map((l) => l.parts.map((p) => p.text).join("")).join("\n")
+    ).toBe(script);
+    expect(r.spaceRuns).toEqual([]);
+    expect(r.blankRuns).toEqual([]);
+  });
+
+  it("marks more than 20 spaces in a row, not 20", () => {
+    expect(readScript(`x${" ".repeat(20)}y`).spaceRuns).toEqual([]);
+    const r = readScript(`x${" ".repeat(21)}y`);
+    expect(r.spaceRuns).toEqual([{ line: 1, count: 21 }]);
+    expect(r.lines[0]!.parts.map((p) => p.longSpaces)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("marks more than 5 blank lines in a row, not 5", () => {
+    expect(readScript(`a${"\n".repeat(6)}b`).blankRuns).toEqual([]);
+    expect(readScript(`a${"\n".repeat(7)}b`).blankRuns).toEqual([
+      { from: 2, to: 7, count: 6 },
+    ]);
+    // Whitespace-only lines are blank too.
+    expect(readScript(`a\n${"  \n".repeat(6)}b`).blankRuns).toEqual([
+      { from: 2, to: 7, count: 6 },
+    ]);
+  });
+});
+
 describe("the pod's refusals", () => {
   it("reads the reason code of a typed refusal", () => {
     expect(
@@ -174,6 +210,10 @@ describe("the words", () => {
     name: "CF_API_TOKEN",
     time: "10:30",
     code: 2,
+    line: 1,
+    count: 30,
+    from: 2,
+    to: 8,
   };
   for (const locale of ["en", "fr"] as const) {
     it(`${locale}: every message formats and leaves no placeholder behind`, () => {

@@ -35,8 +35,10 @@ import {
   encryptServerSide,
   eq,
   inArray,
+  isNotNull,
   isNull,
   isServerVaultAvailable,
+  drizzleSql,
 } from "@synap/database";
 import {
   focusSessions,
@@ -274,7 +276,10 @@ export async function fileScriptOnce(args: {
       : "An agent";
     await postSessionNotice(
       body.sessionId,
-      `${who} asks to run a short script once on ${computer.name ?? "your computer"} with a key you paste. Read the script, then approve or refuse: ${spec.purpose}${reviewUrl ? `\nOpen it: ${reviewUrl}` : ""}`,
+      // Pod words only: nothing the agent wrote (its purpose, where to find
+      // the key, what it touches) is in the room's notice; the card shows
+      // those, quoted as the agent's own words.
+      `${who} asks to run a short script once on ${computer.name ?? "your computer"} with a key you paste. Read the script on the card, then approve or refuse.${reviewUrl ? `\nOpen the card: ${reviewUrl}` : ""}`,
       `script-once:${id}:asked`
     ).catch((err: unknown) =>
       logger.warn({ err, id }, "script-once: the room was not told")
@@ -301,9 +306,14 @@ export interface ScriptOnceCard {
   envName: string;
   timeoutSeconds: number;
   touches: string[];
-  computer: { id: string; name: string | null };
+  /**
+   * The computer: its id and the OS user its runner runs as, so two computers
+   * with one name are told apart on the card.
+   */
+  computer: { id: string; name: string | null; seat: string | null };
   /** Send back as `binding` on approve: the approval is for exactly this. */
   binding: string;
+  /** `id` null: filed with the person's own API key, by no named agent. */
   askedBy: { id: string | null; name: string };
   sessionId: string | null;
   askedAt: string;
@@ -345,14 +355,20 @@ export async function listScriptOnceAwaiting(
       envName: spec.envName,
       timeoutSeconds: spec.timeoutSeconds,
       touches: spec.touches,
-      computer: { id: row.machineUserId, name: spec.machineName },
+      computer: {
+        id: row.machineUserId,
+        name: spec.machineName,
+        seat: spec.seat,
+      },
       binding: scriptOnceBinding(
         { ...spec, scriptSha256: sha256Hex(spec.script) },
         row.machineUserId
       ),
       askedBy: {
         id: row.agentUserId,
-        name: row.agentUserId ? await agentDisplayName(row.agentUserId) : "You",
+        name: row.agentUserId
+          ? await agentDisplayName(row.agentUserId)
+          : "Your API key",
       },
       sessionId: row.sessionId,
       askedAt: row.queuedAt.toISOString(),
@@ -554,6 +570,65 @@ export async function refuseScriptOnce(args: {
   await eraseScriptOnceSecrets(eq(hostJobs.id, row.id));
   await noticeScriptOnceFinished(row);
   return { id: row.id, state: "refused" };
+}
+
+/**
+ * The person stops a script they approved. Still waiting for its computer
+ * (`queued`): taken back at once, as a refusal. Leased or running: the pod
+ * asks its runner to stop (`stop_requested_at`, which the runner's next
+ * heartbeat reads, and which no lease or key is given after) and erases the
+ * key from the pod. A script already running has the key in its own
+ * environment: stopping ends the process, it cannot take the key back from it.
+ */
+export async function stopScriptOnce(args: {
+  personId: string;
+  jobId: string;
+}): Promise<{ id: string; state: "stopped" | "stopping" }> {
+  try {
+    const r = await refuseScriptOnce(args);
+    return { id: r.id, state: "stopped" };
+  } catch (err) {
+    if (!(err instanceof TRPCError) || err.code !== "NOT_FOUND") throw err;
+  }
+  const [row] = await db
+    .update(hostJobs)
+    .set({
+      stopRequestedAt: drizzleSql`coalesce(${hostJobs.stopRequestedAt}, now())`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(hostJobs.id, args.jobId),
+        eq(hostJobs.userId, args.personId),
+        eq(hostJobs.kind, "script_once"),
+        isNotNull(hostJobs.approvedAt),
+        inArray(hostJobs.status, ["leased", "running"])
+      )
+    )
+    .returning({
+      id: hostJobs.id,
+      machineUserId: hostJobs.machineUserId,
+      agentUserId: hostJobs.agentUserId,
+      workspaceId: hostJobs.workspaceId,
+    });
+  if (!row)
+    throw refused(
+      "NOT_FOUND",
+      "not_found",
+      "This script is not waiting or running (it may already have ended)."
+    );
+  await eraseScriptOnceSecrets(eq(hostJobs.id, row.id));
+  void auditLog({
+    subjectType: "user",
+    action: "update",
+    phase: "completed",
+    subjectId: row.machineUserId,
+    userId: args.personId,
+    agentUserId: row.agentUserId,
+    workspaceId: row.workspaceId,
+    data: { kind: "script_once_stop_requested", hostJobId: row.id },
+  });
+  return { id: row.id, state: "stopping" };
 }
 
 // ── 3. The computer collects the key, once ──────────────────────────────────

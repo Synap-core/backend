@@ -12,19 +12,32 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   title: "{who} asks to run a script once",
+  "title.apiKey": "A request filed with your API key asks to run a script once",
+  apiKeyNote:
+    "No agent is named: this was filed with your own API key. Whoever holds that key can file it.",
+  purposeBy: "{who} says it is for:",
+  "purposeBy.apiKey": "The request says it is for:",
   "title.on": "On {computer}",
   "title.computer": "your computer",
   purposeTitle: "What it is for",
   whereToFind: "Where to find the key: {where}",
   computer: "Computer",
+  computerId: "Computer id",
+  runsAs: "Runs as",
+  "runsAs.none": "the account its runner uses (not named)",
   limit: "Time limit",
   "limit.value": "{seconds, plural, one {# second} other {# seconds}}",
   program: "Runs with {interpreter}",
   keyName: "The key is given to the script as the variable {name}.",
   scriptTitle: "The script",
   scriptHint:
-    "This is the whole script, exactly as it will run. Read all of it.",
+    "This is the whole script, exactly as it will run: long lines wrap, nothing is cut. Read all of it.",
   scriptLabel: "The script, {n, plural, one {# line} other {# lines}}",
+  scriptLines: "{n, plural, one {# line} other {# lines}}",
+  "runs.spaces": "Line {line} has {count} spaces in a row.",
+  "runs.blank":
+    "Lines {from} to {to} are blank: {count} blank lines in a row.",
+  "runs.title": "Look closely at:",
   touchesTitle: "What the agent says it touches",
   touchesNone: "The agent named nothing.",
   "touches.note":
@@ -84,7 +97,18 @@ export const en = {
   "state.expired": "Expired",
   "state.awaiting_approval": "Waiting for you",
   "error.refuseFailed": "It wasn’t refused. Try again.",
-  "error.approveFailed": "It wasn’t approved. Nothing ran. Try again.",
+  "error.lost":
+    "No answer came back, so we can’t tell whether this was approved. Checking now. If this card is still here, it was not approved.",
+  stop: "Stop it",
+  stopping: "Stopping…",
+  "stop.queued":
+    "It has not started. Stopping takes it back, and the key is erased.",
+  "stop.running":
+    "It is running. Stopping ends it. The script already has the key in its own environment, and stopping cannot take it back from there.",
+  "stop.asked":
+    "Stop asked. The computer is told on its next check, and the key is erased from the pod.",
+  "stop.done": "Stopped. Nothing will run.",
+  "error.stopFailed": "It wasn’t stopped. Try again.",
   "error.declined": "Nothing was approved: you did not confirm.",
   "error.badKey": "The key can’t be used. Paste it again.",
   "error.noVault": "This pod can’t keep a key right now. Nothing was approved.",
@@ -95,19 +119,33 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "{who} demande d’exécuter un script une fois",
+  "title.apiKey":
+    "Une demande déposée avec votre clé d’API demande d’exécuter un script une fois",
+  apiKeyNote:
+    "Aucun agent n’est nommé : elle a été déposée avec votre propre clé d’API. Quiconque détient cette clé peut la déposer.",
+  purposeBy: "{who} dit que c’est pour :",
+  "purposeBy.apiKey": "La demande dit que c’est pour :",
   "title.on": "Sur {computer}",
   "title.computer": "votre ordinateur",
   purposeTitle: "À quoi il sert",
   whereToFind: "Où trouver la clé : {where}",
   computer: "Ordinateur",
+  computerId: "Identifiant de l’ordinateur",
+  runsAs: "Exécuté sous le compte",
+  "runsAs.none": "celui qu’utilise son exécuteur (non nommé)",
   limit: "Durée maximale",
   "limit.value": "{seconds, plural, one {# seconde} other {# secondes}}",
   program: "Exécuté avec {interpreter}",
   keyName: "La clé est donnée au script dans la variable {name}.",
   scriptTitle: "Le script",
   scriptHint:
-    "Voici le script en entier, tel qu’il sera exécuté. Lisez-le en entier.",
+    "Voici le script en entier, tel qu’il sera exécuté : les longues lignes passent à la ligne, rien n’est coupé. Lisez-le en entier.",
   scriptLabel: "Le script, {n, plural, one {# ligne} other {# lignes}}",
+  scriptLines: "{n, plural, one {# ligne} other {# lignes}}",
+  "runs.spaces": "La ligne {line} contient {count} espaces à la suite.",
+  "runs.blank":
+    "Les lignes {from} à {to} sont vides : {count} lignes vides à la suite.",
+  "runs.title": "À regarder de près :",
   touchesTitle: "Ce que l’agent dit toucher",
   touchesNone: "L’agent n’a rien indiqué.",
   "touches.note":
@@ -168,8 +206,18 @@ export const fr: Catalog<typeof en> = {
   "state.expired": "Expiré",
   "state.awaiting_approval": "En attente de vous",
   "error.refuseFailed": "Le refus n’a pas été enregistré. Réessayez.",
-  "error.approveFailed":
-    "L’approbation n’a pas été enregistrée. Rien n’a été exécuté. Réessayez.",
+  "error.lost":
+    "Aucune réponse n’est revenue : nous ne savons pas si c’est approuvé. Vérification en cours. Si cette carte est toujours là, ce n’est pas approuvé.",
+  stop: "L’arrêter",
+  stopping: "Arrêt…",
+  "stop.queued":
+    "Il n’a pas démarré. L’arrêter le retire, et la clé est effacée.",
+  "stop.running":
+    "Il tourne. L’arrêter le termine. Le script a déjà la clé dans son propre environnement : l’arrêter ne peut pas la lui reprendre.",
+  "stop.asked":
+    "Arrêt demandé. L’ordinateur en est informé à sa prochaine connexion, et la clé est effacée du pod.",
+  "stop.done": "Arrêté. Rien ne s’exécutera.",
+  "error.stopFailed": "L’arrêt n’a pas été enregistré. Réessayez.",
   "error.declined": "Rien n’a été approuvé : vous n’avez pas confirmé.",
   "error.badKey": "La clé est inutilisable. Collez-la à nouveau.",
   "error.noVault":

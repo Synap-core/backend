@@ -9,6 +9,7 @@ import {
   ScriptOnceRequestBodySchema,
   maskScriptOnceSecret,
   scriptOnceBindingInput,
+  scriptOnceScriptProblem,
   scriptOnceSecretForms,
 } from "./script-once.js";
 
@@ -43,7 +44,7 @@ describe("the request an agent may file", () => {
     ).toBe(false);
   });
 
-  it("refuses a script a person cannot read as it runs: bidi, zero-width, control characters; keeps newline and tab", () => {
+  it("a script is printable ASCII, newline and tab only: every look-alike, invisible, bidi or accented character is refused, naming the line and the code point", () => {
     for (const bad of [
       "echo hi \u202E; rm",
       "echo \u200Bhi",
@@ -54,14 +55,72 @@ describe("the request an agent may file", () => {
       "echo hi\u001B[2J",
       "\uFEFFecho hi",
       "echo \u{E0041}",
+      // The look-alikes and fillers the first list missed.
+      "echo\u00A0hi",
+      "echo\u2000hi",
+      "echo\u200Ahi",
+      "echo\u202Fhi",
+      "echo\u3000hi",
+      "echo \u2800",
+      "echo hi\uFE0F",
+      "echo \u00E9",
+      "echo \u65E5\u672C",
+      "echo \u{1F600}",
     ])
       expect(
-        ScriptOnceRequestBodySchema.safeParse({ ...base, script: bad }).success
+        ScriptOnceRequestBodySchema.safeParse({ ...base, script: bad }).success,
+        JSON.stringify(bad)
       ).toBe(false);
     expect(
       ScriptOnceRequestBodySchema.safeParse({
         ...base,
-        script: "if true; then\n\techo é 日本\nfi\n",
+        script: "if true; then\n\techo hi ~ \"$X\" | tr a-z A-Z\nfi\n",
+      }).success
+    ).toBe(true);
+  });
+
+  it("the refusal names the line and the code point", () => {
+    expect(scriptOnceScriptProblem("a\nb\n  c\u00A0d")).toEqual({
+      line: 3,
+      column: 4,
+      codePoint: "U+00A0",
+    });
+    expect(scriptOnceScriptProblem("echo ok\n")).toBeNull();
+    const r = ScriptOnceRequestBodySchema.safeParse({
+      ...base,
+      script: "echo a\necho\uFE0F b",
+    });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toMatch(/Line 2, column 5: U\+FE0F/);
+  });
+
+  it("purpose, where to find the key and touches are one plain line: accents fine; no newline, control, bidi, invisible or look-alike space", () => {
+    for (const field of ["purpose", "whereToFind"] as const)
+      for (const bad of [
+        "a\nb",
+        "a\u202Eb",
+        "a\u200Bb",
+        "a\u00A0b",
+        "a\u2800b",
+        "a\uFE0Fb",
+        "a\u0007b",
+        "a\u2028b",
+      ])
+        expect(
+          ScriptOnceRequestBodySchema.safeParse({ ...base, [field]: bad })
+            .success,
+          `${field} ${JSON.stringify(bad)}`
+        ).toBe(false);
+    expect(
+      ScriptOnceRequestBodySchema.safeParse({ ...base, touches: ["/tmp/a\nb"] })
+        .success
+    ).toBe(false);
+    expect(
+      ScriptOnceRequestBodySchema.safeParse({
+        ...base,
+        purpose: "Ouvrir un tunnel \u00E0 l\u2019\u00E9cole (clé API: https://x.test)",
+        whereToFind: "Tableau de bord \u2014 jetons d\u2019acc\u00E8s",
+        touches: ["/etc/caf\u00E9/config.yml", "r\u00E9seau"],
       }).success
     ).toBe(true);
   });

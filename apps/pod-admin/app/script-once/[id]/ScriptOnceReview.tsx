@@ -7,8 +7,10 @@
  * session's room (`scriptOnceReviewUrl`) or from the filing route's answer.
  *
  * Top to bottom, what the person must read comes before the verbs:
- *   who asks, on which computer, what for, the time limit → the whole script
- *   in a monospace block (scrolls, never cut) → what the agent says it
+ *   who asks (its words quoted as its own), on which computer (id and OS
+ *   user too), the time limit → the whole script, numbered, long lines
+ *   wrapped, nothing cut or scrolled away, odd runs of spaces or blank lines
+ *   named → what the agent says it
  *   touches, with the note that nothing checks it → what this does NOT
  *   protect, in full → the masked key → Approve and Refuse, one size.
  *
@@ -25,7 +27,9 @@
  *  - is typed here and nowhere else: never prefilled, never in the address,
  *    never logged, never sent to analytics (there is none on this page);
  *  - leaves the field's state the moment Approve is pressed (before anything
- *    is sent), whatever the outcome, and when the page is left or hidden;
+ *    is sent), whatever the outcome, and on `pagehide` (the page leaving, or
+ *    going into the back/forward cache); a tab merely hidden keeps what was
+ *    typed, which only this tab can see;
  *  - is not kept by the door's state nor by the query cache (`gcTime: 0`, a
  *    reset after the call).
  *
@@ -52,6 +56,7 @@ import { SCRIPT_ONCE_CATALOGS } from "./copy";
 import {
   isChangedSinceShown,
   isGone,
+  readScript,
   reasonCodeOf,
   scriptOnceView,
   seconds,
@@ -196,7 +201,8 @@ export function ScriptOnceReview({
 
   const approveDoor = useApproveScriptOnce();
   const refuse = trpc.scriptOnce.refuse.useMutation();
-  const [busy, setBusy] = useState<"approve" | "refuse" | null>(null);
+  const stopper = trpc.scriptOnce.stop.useMutation();
+  const [busy, setBusy] = useState<"approve" | "refuse" | "stop" | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   function refreshAll() {
@@ -236,7 +242,9 @@ export function ScriptOnceReview({
                 ? t("error.computerOff")
                 : code === "not_signed_in"
                   ? t("error.signedIn")
-                  : t("error.approveFailed")
+                  : // Anything else: the answer may have been lost on its
+                    // way back. Say so, and read where the request stands.
+                    t("error.lost")
         );
       }
     } finally {
@@ -257,6 +265,24 @@ export function ScriptOnceReview({
     } catch (err) {
       if (redirectToLoginIfUnauthorized(err as TrpcErrorLike)) return;
       setNote(t("error.refuseFailed"));
+    } finally {
+      setBusy(null);
+      refreshAll();
+    }
+  }
+
+  async function stop() {
+    if (busy) return;
+    setBusy("stop");
+    setNote(null);
+    try {
+      const r = (await stopper.mutateAsync({ jobId })) as {
+        state?: string;
+      };
+      setNote(r.state === "stopped" ? t("stop.done") : t("stop.asked"));
+    } catch (err) {
+      if (redirectToLoginIfUnauthorized(err as TrpcErrorLike)) return;
+      setNote(t("error.stopFailed"));
     } finally {
       setBusy(null);
       refreshAll();
@@ -388,6 +414,22 @@ export function ScriptOnceReview({
               {note}
             </p>
           ) : null}
+          {view.state === "queued" || view.state === "running" ? (
+            <div className="flex flex-col gap-2">
+              <p className="type-meta text-foreground/70">
+                {view.state === "queued" ? t("stop.queued") : t("stop.running")}
+              </p>
+              <Button
+                variant="bordered"
+                className={`${DECISION_VERB} w-full sm:w-auto sm:self-start`}
+                isDisabled={busy !== null}
+                isLoading={busy === "stop"}
+                onPress={() => void stop()}
+              >
+                {busy === "stop" ? t("stopping") : t("stop")}
+              </Button>
+            </div>
+          ) : null}
           <p className="type-meta text-foreground/65">{t("after.agentLearns")}</p>
         </CardBody>
       </ReceiverShell>
@@ -396,11 +438,12 @@ export function ScriptOnceReview({
 
   // view.kind === "ask": the card, for this binding.
   const card = view.card;
-  const lines = card.script.split("\n").length;
   // English draws the pod's own sentences; another language, the catalog's.
   const limitText = locale === "en" ? card.honestLimit : t("limit.text");
   const touchesNote = locale === "en" ? card.touchesNote : t("touches.note");
   const computer = card.computer.name ?? t("title.computer");
+  const byApiKey = card.askedBy.id === null;
+  const reading = readScript(card.script);
   const canApprove = secret !== "" && busy === null;
 
   return (
@@ -415,17 +458,33 @@ export function ScriptOnceReview({
       <CardBody className="gap-5 px-5 py-6 sm:px-7 sm:py-8">
         <header className="flex flex-col gap-1">
           <h1 className="font-heading type-title font-medium">
-            {t("title", { who: card.askedBy.name })}
+            {byApiKey
+              ? t("title.apiKey")
+              : t("title", { who: card.askedBy.name })}
           </h1>
           <p className="type-caption text-foreground/80">
             {t("title.on", { computer })}
           </p>
+          {byApiKey ? (
+            <p className="type-meta text-foreground/70">{t("apiKeyNote")}</p>
+          ) : null}
         </header>
 
         <Section id="so-purpose" title={t("purposeTitle")}>
-          <p className="type-caption text-foreground/90">{card.purpose}</p>
+          {/* The agent's own words, quoted as such: plain text, never a link,
+              never in the pod's voice. */}
+          <figure className="flex flex-col gap-1">
+            <figcaption className="type-meta text-foreground/65">
+              {byApiKey
+                ? t("purposeBy.apiKey")
+                : t("purposeBy", { who: card.askedBy.name })}
+            </figcaption>
+            <blockquote className="border-l-2 border-foreground/15 pl-3 type-caption text-foreground/90 [overflow-wrap:anywhere]">
+              {card.purpose}
+            </blockquote>
+          </figure>
           {card.whereToFind ? (
-            <p className="type-meta text-foreground/70">
+            <p className="type-meta text-foreground/70 [overflow-wrap:anywhere]">
               {t("whereToFind", { where: card.whereToFind })}
             </p>
           ) : null}
@@ -434,6 +493,14 @@ export function ScriptOnceReview({
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 type-meta">
           <dt className="text-foreground/65">{t("computer")}</dt>
           <dd className="min-w-0 break-words font-medium">{computer}</dd>
+          <dt className="text-foreground/65">{t("computerId")}</dt>
+          <dd className="min-w-0 break-all font-mono text-xs">
+            {card.computer.id}
+          </dd>
+          <dt className="text-foreground/65">{t("runsAs")}</dt>
+          <dd className="min-w-0 break-words font-medium">
+            {card.computer.seat ?? t("runsAs.none")}
+          </dd>
           <dt className="text-foreground/65">{t("limit")}</dt>
           <dd className="font-medium">
             {t("limit.value", { seconds: card.timeoutSeconds })}
@@ -449,17 +516,69 @@ export function ScriptOnceReview({
 
         <Section id="so-script" title={t("scriptTitle")}>
           <p className="type-meta text-foreground/70">{t("scriptHint")}</p>
-          {/* The whole script, as filed: it scrolls, nothing is cut or folded.
-              Focusable, so the keyboard can scroll it. */}
-          <pre
-            tabIndex={0}
-            role="region"
-            aria-label={t("scriptLabel", { n: lines })}
+          <p data-script-once-lines="" className="type-meta font-medium">
+            {t("scriptLines", { n: reading.lines.length })}
+          </p>
+          {reading.spaceRuns.length + reading.blankRuns.length > 0 ? (
+            <div data-script-once-runs="" className="flex flex-col gap-0.5">
+              <p className="type-meta font-medium">{t("runs.title")}</p>
+              <ul className="list-disc pl-5 type-meta text-foreground/85">
+                {reading.spaceRuns.map((r) => (
+                  <li key={`s${r.line}-${r.count}`}>
+                    {t("runs.spaces", { line: r.line, count: r.count })}
+                  </li>
+                ))}
+                {reading.blankRuns.map((r) => (
+                  <li key={`b${r.from}`}>
+                    {t("runs.blank", {
+                      from: r.from,
+                      to: r.to,
+                      count: r.count,
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {/* The whole script, as filed. Long lines wrap and nothing is cut,
+              folded or scrolled away: the page itself carries its end, so
+              Approve below is below ALL of it. Numbered, so a line can be
+              named. */}
+          <ol
+            aria-label={t("scriptLabel", { n: reading.lines.length })}
             data-script-once-script=""
-            className="max-h-80 overflow-auto whitespace-pre rounded-md bg-foreground/[0.06] p-3 font-mono text-xs leading-relaxed text-foreground ring-1 ring-inset ring-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            className="list-none rounded-md bg-foreground/[0.06] p-3 font-mono text-xs leading-relaxed text-foreground ring-1 ring-inset ring-foreground/10"
           >
-            <code>{card.script}</code>
-          </pre>
+            {reading.lines.map((line) => (
+              <li
+                key={line.n}
+                data-line={line.n}
+                className="flex min-h-[1.4em] gap-3"
+              >
+                <span
+                  aria-hidden
+                  className="w-8 shrink-0 select-none text-right text-foreground/50"
+                >
+                  {line.n}
+                </span>
+                <code className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] [tab-size:4]">
+                  {line.parts.map((part, i) =>
+                    part.longSpaces ? (
+                      <mark
+                        key={i}
+                        data-long-spaces=""
+                        className="rounded-sm bg-warning/40 text-foreground underline decoration-dotted"
+                      >
+                        {part.text}
+                      </mark>
+                    ) : (
+                      part.text
+                    )
+                  )}
+                </code>
+              </li>
+            ))}
+          </ol>
         </Section>
 
         <Section id="so-touches" title={t("touchesTitle")}>

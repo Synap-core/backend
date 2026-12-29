@@ -1705,6 +1705,8 @@ export async function claimScriptOnceSecret(input: {
         // Late collection is refused too: the key is handed out only inside
         // the start window of the approval.
         approvalWindowOpen(),
+        // A stop the person asked for: no key is handed out after it.
+        isNull(hostJobs.stopRequestedAt),
         isNotNull(hostJobs.secretId),
         isNull(hostJobs.secretCollectedAt)
       )

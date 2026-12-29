@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   hold: false,
   resets: 0,
   approveError: null as unknown,
+  invalidated: 0,
 }));
 
 vi.mock("../../../lib/trpc", () => {
@@ -47,11 +48,15 @@ vi.mock("../../../lib/trpc", () => {
             isPending: false,
             mutateAsync: async (input: unknown) => {
               h.sent.push({ path, input });
-              return { id: ID, state: "refused" };
+              return { id: ID, state: path.endsWith("stop") ? "stopping" : "refused" };
             },
           });
         if (key === "useUtils") return () => leaf("utils");
-        if (key === "invalidate") return () => Promise.resolve();
+        if (key === "invalidate")
+          return () => {
+            h.invalidated += 1;
+            return Promise.resolve();
+          };
         return leaf(path ? `${path}.${key}` : key);
       },
     });
@@ -129,7 +134,7 @@ const card = (over: Record<string, unknown> = {}) => ({
   envName: "CF_API_TOKEN",
   timeoutSeconds: 90,
   touches: ["/etc/cloudflared/config.yml", "network"],
-  computer: { id: "m1", name: "Devbox" },
+  computer: { id: "m1", name: "Devbox", seat: "antoine" },
   binding: "b".repeat(64),
   askedBy: { id: "ag1", name: "Claude" },
   sessionId: null,
@@ -169,6 +174,7 @@ beforeEach(() => {
   h.hold = false;
   h.resets = 0;
   h.approveError = null;
+  h.invalidated = 0;
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -219,23 +225,37 @@ describe("the card", () => {
     const body = text();
     expect(body).toContain("Claude asks to run a script once");
     expect(body).toContain("Devbox");
+    // Two computers with one name differ: the id and the OS user are drawn.
+    expect(body).toContain("m1");
+    expect(body).toContain("antoine");
     expect(body).toContain("Open a Cloudflare tunnel on the server");
     expect(body).toContain("Cloudflare dashboard, API tokens");
     expect(body).toContain("90 seconds");
     expect(body).toContain("CF_API_TOKEN");
 
-    // The script: plain text, exact, in a monospace block that scrolls.
-    const pre = document.querySelector<HTMLElement>("[data-script-once-script]")!;
-    expect(pre.tagName).toBe("PRE");
-    expect(pre.textContent).toBe(SCRIPT);
-    expect(pre.className).toMatch(/overflow-auto/);
-    expect(pre.className).toMatch(/font-mono/);
-    expect(pre.className).not.toMatch(/truncate|line-clamp|overflow-hidden/);
-    expect(pre.getAttribute("tabindex")).toBe("0");
-    expect(pre.getAttribute("role")).toBe("region");
-    expect(pre.getAttribute("aria-label")).toMatch(/63 lines/);
+    // The script: plain text, exact, numbered, wrapped, nothing cut or capped.
+    const list = document.querySelector<HTMLElement>(
+      "[data-script-once-script]"
+    )!;
+    expect(list.tagName).toBe("OL");
+    expect(
+      [...list.querySelectorAll("li code")].map((c) => c.textContent).join("\n")
+    ).toBe(SCRIPT);
+    expect(list.className).toMatch(/font-mono/);
+    expect(list.className).not.toMatch(
+      /truncate|line-clamp|overflow-|max-h-/
+    );
+    const code = list.querySelector("li code")!;
+    expect(code.className).toMatch(/whitespace-pre-wrap/);
+    expect(code.className).toMatch(/overflow-wrap:anywhere/);
+    expect(list.getAttribute("aria-label")).toMatch(/63 lines/);
+    expect(
+      document.querySelector("[data-script-once-lines]")!.textContent
+    ).toBe("63 lines");
+    expect(list.querySelector('[data-line="63"]')).not.toBeNull();
     // Nothing folded: no disclosure on the page at all.
     expect(document.querySelector("[aria-expanded], details")).toBeNull();
+    const pre = list;
 
     // The agent's claim, with the pod's note that nothing checks it.
     expect(body).toContain("/etc/cloudflared/config.yml");
@@ -292,6 +312,60 @@ describe("the card", () => {
   });
 });
 
+describe("what the agent wrote, and what looks odd in the script", () => {
+  it("quotes the purpose and the place to find the key as the agent's own words, never as a link", async () => {
+    pod(
+      "awaiting_approval",
+      card({
+        purpose: "See https://evil.test/login now",
+        whereToFind: "http://evil.test",
+      })
+    );
+    await mount();
+    const quote = document.querySelector("blockquote")!;
+    expect(quote.textContent).toBe("See https://evil.test/login now");
+    expect(text()).toMatch(/Claude says it is for:/);
+    expect(document.querySelector("a")).toBeNull();
+  });
+
+  it("a request filed with the person's API key says so, and does not call it 'You'", async () => {
+    pod(
+      "awaiting_approval",
+      card({ askedBy: { id: null, name: "Your API key" } })
+    );
+    await mount();
+    expect(text()).toContain(
+      "A request filed with your API key asks to run a script once"
+    );
+    expect(text()).toContain("No agent is named");
+    expect(text()).not.toMatch(/\bYou asks\b/);
+  });
+
+  it("names a long run of spaces and a long run of blank lines, and marks the spaces", async () => {
+    const script = `echo a${" ".repeat(30)}b\n${"\n".repeat(7)}echo c`;
+    pod("awaiting_approval", card({ script }));
+    await mount();
+    const runs = document.querySelector("[data-script-once-runs]")!.textContent!;
+    expect(runs).toMatch(/Line 1 has 30 spaces in a row/);
+    expect(runs).toMatch(/Lines 2 to 8 are blank: 7 blank lines in a row/);
+    expect(
+      document.querySelector("mark[data-long-spaces]")!.textContent
+    ).toBe(" ".repeat(30));
+    // Marked, not changed: the script is still whole.
+    expect(
+      [...document.querySelectorAll("[data-script-once-script] li code")]
+        .map((c) => c.textContent)
+        .join("\n")
+    ).toBe(script);
+  });
+
+  it("a plain script has no warning list", async () => {
+    pod("awaiting_approval");
+    await mount();
+    expect(document.querySelector("[data-script-once-runs]")).toBeNull();
+  });
+});
+
 describe("approving", () => {
   it("sends exactly the card's binding and the key once, and the key is gone from the page while sending and after", async () => {
     pod("awaiting_approval");
@@ -333,6 +407,19 @@ describe("approving", () => {
     expect(
       document.querySelector('[role="alert"]')?.textContent
     ).toMatch(/off or not connected/);
+  });
+
+  it("an answer that never came back does not say 'nothing ran': it says it cannot tell, and reads the request again", async () => {
+    pod("awaiting_approval");
+    h.approveError = new Error("fetch failed");
+    await mount();
+    type(keyField()!, KEY);
+    await press(button(/Approve and run once/));
+    const said = document.querySelector('[role="alert"]')!.textContent!;
+    expect(said).toMatch(/can’t tell whether this was approved/);
+    expect(said).not.toMatch(/nothing ran|wasn’t approved/i);
+    expect(keyAnywhere()).toEqual([]);
+    expect(h.invalidated).toBeGreaterThan(0);
   });
 
   it("the pod saying the request changed since it was shown: said, and no Approve", async () => {
@@ -416,6 +503,31 @@ describe("a request that is not waiting for the person", () => {
     // The agent learns the outcome only.
     expect(text()).toMatch(/does not see the key/);
   });
+
+  it.each(["queued", "running"])(
+    "%s offers a Stop, which asks the pod and says what it can and cannot do",
+    async (state) => {
+      pod(state, null);
+      await mount();
+      expect(text()).toMatch(
+        state === "queued" ? /It has not started/ : /already has the key/
+      );
+      await press(button(/Stop it/));
+      expect(h.sent).toEqual([
+        { path: "scriptOnce.stop", input: { jobId: ID } },
+      ]);
+      expect(text()).toMatch(/Stop asked|Stopped/);
+    }
+  );
+
+  it.each(["succeeded", "failed", "refused", "expired"])(
+    "%s offers no Stop",
+    async (state) => {
+      pod(state, null);
+      await mount();
+      expect(button(/Stop it/)).toBeUndefined();
+    }
+  );
 
   it("a request that is not this person's, or has a wrong link, is `not here`", async () => {
     h.answers.set("scriptOnce.status", null);

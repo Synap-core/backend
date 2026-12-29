@@ -21,7 +21,7 @@ export interface ScriptOnceCardFacts {
   envName: string;
   timeoutSeconds: number;
   touches: string[];
-  computer: { id: string; name: string | null };
+  computer: { id: string; name: string | null; seat: string | null };
   /** Sent back, as the card gave it, with an approval. */
   binding: string;
   askedBy: { id: string | null; name: string };
@@ -113,9 +113,64 @@ export function seconds(durationMs: number | null): string | null {
   return durationMs === null ? null : (durationMs / 1000).toFixed(1);
 }
 
-/** Does the card tell the whole script, byte for byte, as filed? */
-export function showsWholeScript(card: ScriptOnceCardFacts, drawn: string) {
-  return drawn === card.script;
+/** More spaces than this in a row are marked on the card. */
+export const LONG_SPACE_RUN = 20;
+/** More blank lines than this in a row are marked on the card. */
+export const LONG_BLANK_RUN = 5;
+
+/** One line of the script as drawn: its text cut at each marked run of spaces. */
+export interface ScriptLine {
+  n: number;
+  /** In order; their `text` joined is the line, byte for byte. */
+  parts: Array<{ text: string; longSpaces: boolean }>;
+}
+
+export interface ScriptReading {
+  lines: ScriptLine[];
+  /** What to look at closely, as facts for a sentence each. */
+  spaceRuns: Array<{ line: number; count: number }>;
+  blankRuns: Array<{ from: number; to: number; count: number }>;
+}
+
+/**
+ * The script as the card draws it: numbered lines, each cut only to mark a run
+ * of more than {@link LONG_SPACE_RUN} spaces, plus the runs of more than
+ * {@link LONG_BLANK_RUN} blank lines. Nothing is dropped: the lines joined by
+ * a newline are the script as filed.
+ */
+export function readScript(script: string): ScriptReading {
+  const raw = script.split("\n");
+  const lines: ScriptLine[] = [];
+  const spaceRuns: ScriptReading["spaceRuns"] = [];
+  raw.forEach((text, i) => {
+    const parts: ScriptLine["parts"] = [];
+    const re = new RegExp(` {${LONG_SPACE_RUN + 1},}`, "g");
+    let at = 0;
+    for (const m of text.matchAll(re)) {
+      if (m.index! > at)
+        parts.push({ text: text.slice(at, m.index), longSpaces: false });
+      parts.push({ text: m[0], longSpaces: true });
+      spaceRuns.push({ line: i + 1, count: m[0].length });
+      at = m.index! + m[0].length;
+    }
+    if (at < text.length || parts.length === 0)
+      parts.push({ text: text.slice(at), longSpaces: false });
+    lines.push({ n: i + 1, parts });
+  });
+  const blankRuns: ScriptReading["blankRuns"] = [];
+  let start = -1;
+  const close = (end: number) => {
+    if (start >= 0 && end - start + 1 > LONG_BLANK_RUN)
+      blankRuns.push({ from: start + 1, to: end + 1, count: end - start + 1 });
+    start = -1;
+  };
+  raw.forEach((text, i) => {
+    if (text.trim() === "") {
+      if (start < 0) start = i;
+    } else close(i - 1);
+  });
+  close(raw.length - 1);
+  return { lines, spaceRuns, blankRuns };
 }
 
 /** The pod's refusal code of a tRPC error (`data.reasonCode`), or null. */

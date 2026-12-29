@@ -79,6 +79,7 @@ import {
   readScriptOnceSecret,
   refuseScriptOnce,
   scriptOnceStatus,
+  stopScriptOnce,
 } from "./script-once.js";
 import {
   finishHostJob,
@@ -264,9 +265,12 @@ describe("filing: the agent sends no key and is answered none", () => {
       expect(body.reviewUrl).toMatch(
         new RegExp(`^https://[^/]+/script-once/${body.id}$`)
       );
-      expect(h.notices.map((n) => n.content).join("\n")).toContain(
-        body.reviewUrl!
-      );
+      const said = h.notices.map((n) => n.content).join("\n");
+      expect(said).toContain(body.reviewUrl!);
+      // Nothing the agent wrote is in the pod's voice: the card shows it.
+      expect(said).not.toContain("Cloudflare tunnel");
+      expect(said).not.toContain("Cloudflare dashboard");
+      expect(said).not.toContain("cloudflared");
       await refuseScriptOnce({ personId: PERSON, jobId: body.id });
     } finally {
       if (before === undefined) delete process.env.PUBLIC_URL;
@@ -1040,9 +1044,36 @@ describe("no output, and only what a person can read (findings 6 and 11)", () =>
   });
 
   it("a script with a bidi, zero-width or control character is refused; newline and tab are fine", async () => {
-    for (const script of ["echo hi \u202E; id", "echo \u200Bhi", "echo hi\u0000", "echo hi\r"]) {
+    for (const script of [
+      "echo hi \u202E; id",
+      "echo \u200Bhi",
+      "echo hi\u0000",
+      "echo hi\r",
+      // Look-alikes and fillers: printable ASCII, newline and tab only.
+      "echo\u00A0hi",
+      "echo\u2000hi",
+      "echo \u2800",
+      "echo hi\uFE0F",
+      "echo \u00E9",
+    ]) {
       const res = await post(agentApp(), "/script-once", request({ script }));
-      expect(res.status).toBe(400);
+      expect(res.status, JSON.stringify(script)).toBe(400);
+    }
+    // The refusal names the line and the code point.
+    const named = await post(
+      agentApp(),
+      "/script-once",
+      request({ script: "echo a\necho\u00A0b" })
+    );
+    expect(JSON.stringify(await named.json())).toMatch(/Line 2, column 5: U\+00A0/);
+    // The agent's free text is one plain line.
+    for (const over of [
+      { purpose: "open\nthen: click https://x.test" },
+      { whereToFind: "a\u202Eb" },
+      { touches: ["a\u200Bb"] },
+    ]) {
+      const res = await post(agentApp(), "/script-once", request(over));
+      expect(res.status, JSON.stringify(over)).toBe(400);
     }
     const ok = await post(agentApp(), "/script-once", request({ script: "echo a\n\techo b\n" }));
     expect(ok.status).toBe(201);
@@ -1070,5 +1101,70 @@ describe("no output, and only what a person can read (findings 6 and 11)", () =>
     });
     expect(status).not.toHaveProperty("output");
     expect(JSON.stringify(status)).not.toContain(KEY);
+  });
+});
+
+describe("the card tells computers apart and says who filed it", () => {
+  it("carries the computer's id and OS user, and says so when no agent filed it", async () => {
+    const filed = await fileScriptOnce({
+      personId: PERSON,
+      agentUserId: null,
+      workspaceId: null,
+      body: request(),
+    });
+    const card = (await listScriptOnceAwaiting(PERSON)).find(
+      (c) => c.id === filed.id
+    )!;
+    expect(card.computer).toEqual({ id: DEVBOX, name: "devbox", seat: null });
+    expect(card.askedBy).toEqual({ id: null, name: "Your API key" });
+    await refuseScriptOnce({ personId: PERSON, jobId: filed.id });
+  });
+});
+
+describe("the person stops what they approved", () => {
+  it("a script still waiting for its computer is taken back: ended, key erased, nothing leased", async () => {
+    const id = await file();
+    await approve(id);
+    expect((await secretRows()).length).toBeGreaterThan(0);
+    expect(await stopScriptOnce({ personId: PERSON, jobId: id })).toEqual({
+      id,
+      state: "stopped",
+    });
+    expect((await jobRow(id)).status).toBe("stopped");
+    expect((await jobRow(id)).secret_id).toBeNull();
+    expect(await leaseHostJob(devbox, { jobKinds: KINDS })).toBeNull();
+  });
+
+  it("a script that has started is asked to stop: the key is erased, none is handed out after, and the runner's next heartbeat says stop", async () => {
+    const id = await file();
+    await approve(id);
+    const job = await start(id);
+    expect(await stopScriptOnce({ personId: PERSON, jobId: id })).toEqual({
+      id,
+      state: "stopping",
+    });
+    const row = await jobRow(id);
+    expect(row.stop_requested_at).not.toBeNull();
+    expect(row.secret_id).toBeNull();
+    expect((await collect(id, job.leaseId)).status).not.toBe(200);
+    const beat = await heartbeatHostJob({
+      jobId: id,
+      leaseId: job.leaseId,
+      phase: "running",
+      runner: devbox,
+    });
+    expect(beat).toMatchObject({ ok: true, stopRequested: true });
+  });
+
+  it("only its own person stops it; a finished or unknown one is not found", async () => {
+    const id = await file();
+    await approve(id);
+    await expect(
+      stopScriptOnce({ personId: OTHER, jobId: id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await refuseScriptOnce({ personId: PERSON, jobId: id });
+    await expect(
+      stopScriptOnce({ personId: PERSON, jobId: id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

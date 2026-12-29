@@ -14,18 +14,30 @@ agent cannot get the key". See [The limit, in plain words](#the-limit-in-plain-w
    (`sh`, `bash`, `zsh`, `node`, `python3`), the computer's exact id, the
    variable's name, a time limit, a purpose. The body has no place for a key
    and refuses any extra field (so no `returnOutput` either: v1 returns no
-   output). The script may not hold bidi, zero-width or control characters
-   (newline and tab are allowed): what the person reads is what runs. The job
+   output). The script is printable ASCII, newline and tab, and nothing else
+   (v1): any other character (a no-break or wide space, a zero-width, bidi or
+   variation character, a control, a carriage return, an accent) is refused,
+   and the refusal names the line and the code point, so what the person reads
+   is what runs. `purpose`, `whereToFind` and each `touches` entry are one
+   plain line (accents are fine; no new line, control, bidi or invisible
+   character), and the card draws them as the agent's own quoted words, never
+   as links. The job
    exists but is never leasable until a person approves it. A computer that is
    off, not the person's, or unknown is refused; no other is chosen. `touches`
    is the agent's own unverified claim and the card says so.
 2. **Approve.** `trpc.scriptOnce.awaiting | approve | refuse`: a person signed
    in, with a proof of presence. Never a key, never a governance rule (the
    approval is not a proposal, so no auto-approve rule applies). The card
-   shows the script in clear, its fingerprint, the computer, the agent's claim
-   of what it touches, and the limit below. `approve` carries the key and the
+   shows the script in clear (numbered, long lines wrapped, odd runs of spaces
+   or blank lines named), the computer (its name, id and OS user), the agent's
+   claim of what it touches, and the limit below. The card carries the
+   script's fingerprint (`scriptSha256`), which the runner re-checks; the page
+   does not draw it. A filing made with the person's own API key, by no named
+   agent, says so. `approve` carries the key and the
    card's `binding`. A key with a NUL character is refused. The proof of
-   presence names the job and the binding but not the key (the key is left out
+   presence (which a pod admin can relax: `presence.sensitivity` can switch
+   the passkey off for this action or put the pod in report mode, and then
+   Approve needs none) names the job and the binding but not the key (the key is left out
    of the digest that is stored as the challenge's subject:
    `PRESENCE_DIGEST_OMITS`).
    The card is a page of pod admin, `/script-once/<id>`. The filing route's
@@ -35,7 +47,14 @@ agent cannot get the key". See [The limit, in plain words](#the-limit-in-plain-w
    state, an exit code, a duration), shows the card while it waits, offers
    Approve only for the card that was read (its `binding`), and afterwards
    shows waiting, running, done, failed, refused or expired. The key leaves
-   the field's state when Approve is pressed.
+   the field's state when Approve is pressed, and on `pagehide`. The room's
+   notice carries only the pod's own words and the card's address: nothing the
+   agent wrote. `scriptOnce.stop` ends a script the person approved: taken back
+   while it waits for its computer, or asked to stop (`stop_requested_at`; no
+   key is handed out after it, and the pod's copy of the key is erased) once
+   it runs. A script already running holds the key in its own environment:
+   stopping ends it, it cannot take the key back. Like `refuse`, `stop` is a
+   signed-in person's act with no proof of presence: it only ever ends work.
 3. **Run.** The computer's runner (`jobKinds: ["script_once"]`) leases the job
    (no key in it), sends the `running` heartbeat, re-checks the script against
    its fingerprint and the approval, then collects the key
@@ -99,9 +118,17 @@ exit is a failure.
 ## What the runner does to reduce exposure
 
 Absolute interpreter paths only (no user folder first in `PATH`, no lookup of a
-program a script's author could shadow); `zsh -f` and `python3 -I`; a private,
-empty working folder, removed afterwards; a short allow-list environment plus
-the one variable; stop and lease re-checked right before the spawn; after the
+program a script's author could shadow). The system folders (`/usr/bin`, `/bin`)
+come first, and an interpreter found there is used. `/usr/local/bin` and
+`/opt/homebrew/bin` come after and are NOT administrator-owned: on a Mac,
+Homebrew leaves them writable by the person's own account, so a program there
+can be replaced by anything that runs as them (they are used only when no
+system folder has the interpreter, as is often so for `node`). `zsh -f` and
+`python3 -I`; a private, empty working folder that is also the script's `TMPDIR`
+and its `HOME` (the person's real home, with its keys and shell history, is not
+handed over, so a script that needs a file from it will not find it), removed
+afterwards (a folder that cannot be removed never loses the result); a short
+allow-list environment plus the one variable; stop and lease re-checked right before the spawn; after the
 process exits a short grace period, then its process group is ended, so a
 detached child cannot hang the runner. This reduces what a script can reach. It
 is not a sandbox.

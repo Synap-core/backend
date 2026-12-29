@@ -6,6 +6,8 @@
  *              what it touches, the masked field's label
  *   status     where one request stands (waiting, running, done, failed,
  *              refused, expired): a state, an exit code, a duration, no output
+ *   stop       stop one they approved: taken back while it waits for its
+ *              computer, asked to stop once it runs (no key is given after)
  *   approve    paste the key and approve, bound to exactly what the card showed
  *   refuse     turn it down
  *
@@ -26,6 +28,7 @@ import {
   listScriptOnceAwaiting,
   refuseScriptOnce,
   scriptOnceStatus,
+  stopScriptOnce,
 } from "../services/script-once.js";
 import { SCRIPT_ONCE_SECRET_MAX_CHARS } from "@synap-core/types/host-jobs";
 
@@ -84,6 +87,19 @@ export const scriptOnceRouter = router({
         binding: input.binding,
         value: input.secret,
       });
+    }),
+
+  /**
+   * A person's stop of a script they approved. Like `refuse`, it is a
+   * signed-in person's act with no proof of presence: it only ever ends work
+   * (it widens nothing, spends no key), so there is nothing a stolen session
+   * gains from it that `refuse` does not already give.
+   */
+  stop: protectedProcedure
+    .input(z.object({ jobId: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      assertPerson(ctx);
+      return stopScriptOnce({ personId: ctx.userId, jobId: input.jobId });
     }),
 
   refuse: protectedProcedure

@@ -102,14 +102,69 @@ export const SCRIPT_ONCE_ENV_DENIED = [
 ] as const;
 
 /**
- * Characters a reader cannot see or that reorder what they read: C0 controls
- * except newline and tab, DEL, C1 controls, zero-width and joiner characters,
- * bidirectional controls, the line/paragraph separators, BOM and the other
- * invisible format characters. Refused in a script, so what the person reads
- * is what runs.
+ * A script is printable ASCII, newline and tab, and nothing else (v1): what a
+ * person reads is then what runs. Every look-alike, invisible or direction
+ * changing character (U+00A0, U+2000-200A, U+202F, U+3000, U+2800, U+FE0F,
+ * zero-width, bidi, controls, a carriage return...) is refused, and so is any
+ * accent: a script that needs one writes it as an escape. The refusal names the
+ * line and the code point so the agent can fix its script.
  */
-export const SCRIPT_ONCE_HIDDEN_CHARS =
-  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB]|\uD834[\uDD73-\uDD7A]|\uDB40[\uDC00-\uDFFF]/;
+export const SCRIPT_ONCE_ALLOWED_SCRIPT_CHAR = /^[\x20-\x7E\n\t]$/;
+
+export interface ScriptOnceScriptProblem {
+  /** 1-based. */
+  line: number;
+  /** 1-based, in code points. */
+  column: number;
+  codePoint: string;
+}
+
+/** The first character a script may not hold, or null. */
+export function scriptOnceScriptProblem(
+  script: string
+): ScriptOnceScriptProblem | null {
+  let line = 1;
+  let column = 0;
+  for (const ch of script) {
+    column += 1;
+    if (ch === "\n") {
+      line += 1;
+      column = 0;
+      continue;
+    }
+    if (!SCRIPT_ONCE_ALLOWED_SCRIPT_CHAR.test(ch))
+      return {
+        line,
+        column,
+        codePoint: `U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`,
+      };
+  }
+  return null;
+}
+
+/**
+ * What the agent may write in a one-line field (purpose, where to find the
+ * key, what it touches): letters (accents too), digits, punctuation, symbols
+ * and plain spaces. No newline, control, bidi, zero-width or other invisible
+ * character, no no-break or wide space, no variation selector, no filler.
+ */
+const SCRIPT_ONCE_LINE_TEXT =
+  /^(?:(?![\u034F\u115F\u1160\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0])[\p{L}\p{N}\p{P}\p{S}\p{M} ])*$/u;
+
+/** Is `text` one visible line of ordinary text? */
+export function isScriptOnceLineText(text: string): boolean {
+  return SCRIPT_ONCE_LINE_TEXT.test(text);
+}
+
+const OneLine = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine(isScriptOnceLineText, {
+      message:
+        "Write this on one line, in plain text: no new line, control, direction-changing, zero-width or other invisible character.",
+    });
 
 const EnvName = z
   .string()
@@ -130,9 +185,13 @@ export const ScriptOnceRequestBodySchema = z
       .refine((s) => new TextEncoder().encode(s).length <= SCRIPT_ONCE_MAX_BYTES, {
         message: `The script is over ${SCRIPT_ONCE_MAX_BYTES} bytes: keep it short enough to read.`,
       })
-      .refine((s) => !SCRIPT_ONCE_HIDDEN_CHARS.test(s), {
-        message:
-          "The script holds a control, zero-width or direction-changing character that a person cannot see. Only newlines and tabs are allowed as such.",
+      .superRefine((s, ctx) => {
+        const bad = scriptOnceScriptProblem(s);
+        if (bad)
+          ctx.addIssue({
+            code: "custom",
+            message: `Line ${bad.line}, column ${bad.column}: ${bad.codePoint} is not allowed. A script holds printable ASCII, newlines and tabs only, so what a person reads is what runs.`,
+          });
       }),
     envName: EnvName,
     timeoutSeconds: z
@@ -142,15 +201,18 @@ export const ScriptOnceRequestBodySchema = z
       .max(SCRIPT_ONCE_MAX_TIMEOUT_SECONDS)
       .default(SCRIPT_ONCE_DEFAULT_TIMEOUT_SECONDS),
     /** What the key is for, in the person's words. */
-    purpose: z.string().trim().min(1).max(300),
+    purpose: OneLine(300).refine((v) => v.length > 0, { message: "Say what the key is for." }),
     /** Where the person finds the key. */
-    whereToFind: z.string().trim().max(300).optional(),
+    whereToFind: OneLine(300).optional(),
     /**
      * Files and addresses the script touches, shown on the card as the AGENT'S
      * OWN CLAIM: nothing checks it against the script. The person reads the
      * script, not this list.
      */
-    touches: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
+    touches: z
+      .array(OneLine(200).refine((v) => v.length > 0, { message: "Name what it touches." }))
+      .max(20)
+      .default([]),
     /** The room the card and the answer appear in. */
     sessionId: z.string().uuid().optional(),
   })

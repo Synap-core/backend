@@ -30,6 +30,14 @@ describe("isSheetRequest", () => {
     expect(isSheetRequest("/proposal/abc", q("sheet=0"))).toBe(false);
     expect(isSheetRequest("/home", q("sheet=1"))).toBe(false);
   });
+
+  it("is also the card of a script run once, framed by nobody, with or without a query", () => {
+    const q = (s: string) => new URLSearchParams(s);
+    expect(isSheetRequest("/script-once/abc", q(""))).toBe(true);
+    expect(isSheetRequest("/script-once/abc/", q("x=1"))).toBe(true);
+    expect(isSheetRequest("/script-once", q(""))).toBe(false);
+    expect(isSheetRequest("/script-once/a/b", q(""))).toBe(false);
+  });
 });
 
 describe("frameCspHeaders", () => {
