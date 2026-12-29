@@ -29,6 +29,17 @@
  *   undo      the pod's own undo planner says it can be undone
  *   authority the person may decide this proposal themselves
  *
+ * STARTING A PLAYBOOK (`playbook/run`) is a separate branch, not a sixth door:
+ * {@link ORDINARY_DOORS} and every check of the five are untouched. Its shape
+ * is `isOrdinaryRunShape`, and `isOrdinaryRun` reads the playbook it names
+ * (`ordinary-run.ts` says what approving a run does, and why only a run of
+ * Synap AI that can neither reach outside nor be handed on qualifies). UNDO IS
+ * NOT ASKED OF IT: the undo planner puts records back, and a started run is not
+ * a record. In its place, everything a tap can start must be harmless to have
+ * started: one run, stoppable from its page, whose every change to a record
+ * goes through the pod's own rules for agents, and that sends, deletes, pays
+ * and shares nothing. It stays `disruptive` in the pod's tables.
+ *
  * Reuses, never re-lists: `REVERSIBILITY_DOOR_CLASS` (reversible) and
  * `GATE_DOOR_REACH` (internal) for the single-proposal doors,
  * `wouldBeRevertable` for undo, `sensitiveApprovalReason` for presence,
@@ -65,6 +76,11 @@ import {
   assertMayDecideProposal,
   computeCanReviewApproval,
 } from "../../routers/proposals/review-authority.js";
+import {
+  isOrdinaryRun,
+  isOrdinaryRunShape,
+  isRunDoor,
+} from "./ordinary-run.js";
 
 /** The permission a connection must hold, in each space, for this lane. */
 export const ORDINARY_APPROVAL_PERMISSION = "proposal.approve_ordinary";
@@ -80,6 +96,7 @@ export type OrdinaryRefusal =
   | "needs_presence"
   | "needs_its_page"
   | "not_undoable"
+  | "run_needs_the_sheet"
   | "not_granted_here"
   | "app_not_trusted"
   | "not_yours_to_decide";
@@ -289,7 +306,10 @@ export async function ordinaryApprovalVerdict(args: {
   if (!getRequestGrant() || !appSignInPublicId()) {
     return refuse("not_an_app_person");
   }
-  if (!isOrdinaryShape(p)) return refuse("not_ordinary");
+  const isRun = isRunDoor(p);
+  if (!(isRun ? isOrdinaryRunShape(p) : isOrdinaryShape(p))) {
+    return refuse("not_ordinary");
+  }
   // Presence: the static list, WITHOUT the pod's switched-off rows (an admin
   // loosening a row never makes a sensitive approval a tap), and nothing the
   // CLI filed as the person.
@@ -302,14 +322,17 @@ export async function ordinaryApprovalVerdict(args: {
     return refuse("needs_presence");
   }
   if (proposalPageOnlyReason(p) !== null) return refuse("needs_its_page");
+  // A run has nothing to put back (see the header): it answers to
+  // `isOrdinaryRun` below instead. Every other door must be undoable.
   if (
-    !p.targetId ||
-    !wouldBeRevertable({
-      targetType: p.targetType,
-      targetId: p.targetId,
-      proposalType: p.proposalType,
-      data: p.data,
-    })
+    !isRun &&
+    (!p.targetId ||
+      !wouldBeRevertable({
+        targetType: p.targetType,
+        targetId: p.targetId,
+        proposalType: p.proposalType,
+        data: p.data,
+      }))
   ) {
     return refuse("not_undoable");
   }
@@ -335,5 +358,9 @@ export async function ordinaryApprovalVerdict(args: {
     actingAgentUserId: null,
   });
   if (!allowed) return refuse("not_yours_to_decide");
+  // Last, because it reads the playbook: what this run could reach.
+  if (isRun && !(await isOrdinaryRun(p, args.userId))) {
+    return refuse("run_needs_the_sheet");
+  }
   return caller;
 }

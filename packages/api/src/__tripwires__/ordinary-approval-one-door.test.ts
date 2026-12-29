@@ -20,6 +20,10 @@
  *     `reversible` and `internal` in the pod's own tables and undoable by its
  *     planner. A door reclassified out of those falls out of the lane: this
  *     test fails first.
+ *  4b. Starting a playbook is NOT one of those doors but its own branch
+ *     (`ordinary-run.ts`): the verdict skips the undo planner for that one door
+ *     only, after both halves of the run rule; a tap tells the executor it
+ *     allows this run only, and the executor then renews no rule's pin.
  *  5. `proposal.approve` and `proposal.approve_ordinary` do not cover each
  *     other, and `*` does not reach an app (it is cut with the review verbs).
  *
@@ -39,6 +43,10 @@ import {
   ORDINARY_APPROVAL_PERMISSION,
   ORDINARY_DOORS,
 } from "../services/proposals/ordinary-approval.js";
+import {
+  ORDINARY_RUN_DOOR,
+  RUN_READ_INTENTS,
+} from "../services/proposals/ordinary-run.js";
 import { grantsDecision } from "../routers/oauth/app-client.js";
 
 const SRC = join(__dirname, "..");
@@ -174,6 +182,49 @@ describe("the closed list of doors", () => {
       ).toBe(true);
     }
   );
+});
+
+describe("starting a playbook is its own branch", () => {
+  const v = read("services/proposals/ordinary-approval.ts");
+
+  it("never joins the five doors, and stays disruptive with an effect", () => {
+    expect(ORDINARY_DOORS.has(ORDINARY_RUN_DOOR)).toBe(false);
+    expect(REVERSIBILITY_DOOR_CLASS[ORDINARY_RUN_DOOR]).toBe("disruptive");
+    expect(GATE_DOOR_REACH[ORDINARY_RUN_DOOR]).toBe("effect");
+  });
+
+  it("the undo planner is skipped for a run only, which answers to the run rule", () => {
+    expect(v).toMatch(
+      /isRun \? isOrdinaryRunShape\(p\) : isOrdinaryShape\(p\)/
+    );
+    expect(v).toMatch(/!isRun &&\s*\(!p\.targetId \|\|\s*!wouldBeRevertable\(/);
+    expect(v).toMatch(
+      /if \(isRun && !\(await isOrdinaryRun\(p, args\.userId\)\)\)/
+    );
+    // The run rule is the last word: nothing answers yes for a run before it.
+    expect(v.lastIndexOf("return caller;")).toBeGreaterThan(
+      v.indexOf("await isOrdinaryRun(")
+    );
+  });
+
+  it("reads only two intents, and asks the safe run rule for the rest", () => {
+    expect([...RUN_READ_INTENTS].sort()).toEqual([
+      "fetch_record",
+      "list_records",
+    ]);
+    const r = read("services/proposals/ordinary-run.ts");
+    expect(r).toMatch(/preApprovalEligibility\(\{/);
+    expect(r).toMatch(/resolveRunChoice\(\{/);
+  });
+
+  it("a tap allows this run only: no rule's pin is renewed", () => {
+    expect(read("routers/proposals/apply-approval.ts")).toMatch(
+      /ordinaryPassHolds\(args\.ordinary, proposal\.id\)\s*\? \{ thisRunOnly: true as const \}/
+    );
+    expect(read("routers/proposals/executors/playbook.ts")).toMatch(
+      /!thisRunOnly &&\s*typeof raw\.automationId === "string"/
+    );
+  });
 });
 
 describe("the two rights do not cover each other", () => {

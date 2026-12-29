@@ -5,7 +5,9 @@
  * door only asks it, then runs the SAME `applyProposalApproval` every approval
  * runs, with the pass that stands in for `proposal.approve` on this one
  * proposal. Anything the verdict refuses answers `OPEN_THE_SHEET`: the app
- * opens the pod's confirm sheet instead, as it did before.
+ * opens the pod's confirm sheet instead, as it did before. A request to start a
+ * playbook is approved here only when it is a safe run
+ * (`services/proposals/ordinary-run.ts`), and for that run only.
  *
  * What the caller must send: the proposal id and `expectedRevision`, the
  * revision count it showed (REQUIRED here, refused when stale: the person
