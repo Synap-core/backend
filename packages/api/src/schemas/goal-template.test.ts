@@ -141,7 +141,10 @@ describe("a goal template in a package", () => {
   });
 
   describe("windowDays as a param", () => {
-    const windowed = (windowDays: unknown, params = base.params) => ({
+    const windowed = (
+      windowDays: unknown,
+      params: Array<Record<string, unknown>> = base.params
+    ) => ({
       params,
       criteria: [
         human("aim"),
@@ -157,7 +160,11 @@ describe("a goal template in a package", () => {
         },
       ],
     });
-    const days = { name: "days", type: "number", default: 30 };
+    const days: Record<string, unknown> = {
+      name: "days",
+      type: "number",
+      default: 30,
+    };
 
     it("is accepted when it names a declared number param, and a literal still is", () => {
       expect(
