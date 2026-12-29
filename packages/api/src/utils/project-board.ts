@@ -10,9 +10,9 @@
  * and it reaches the board's CONTENT only (its live room, its content writes,
  * the place door). Rename, re-scope and metadata keep the view's own write
  * floor (the person who opened it). Delete follows the project's roles
- * (`PROJECT_MANAGE_ROLES`), never the row's owner.
+ * (the "manage" level), never the row's owner.
  *
- * "Members" are the roles that write (`owner`, `admin`, `editor`), as for a
+ * "Members" are the roles whose base writes (owner, admin, editor), as for a
  * project's documents: a `viewer` or `guest` reads.
  *
  * Only `@synap/database` here: the realtime server bundles the document floor
@@ -25,15 +25,28 @@ import {
   eq,
   inArray,
   projects,
-  projectMembers,
   membershipHolderIds,
+  teamRoleOf,
+  users,
+  agentRoleCap,
+  type UserRole,
 } from "@synap/database";
 
-/** Project roles that may change a project's content (documents, its board). */
-export const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
+/**
+ * What a project seat may do, by the BASE of the team role it holds
+ * (`teamRoleOf`: the seat's role, or the role it points to, in the words of
+ * its base: owner, admin, editor or viewer). There is no list of seat roles
+ * here: a custom role sits on a base, and the base decides.
+ *  - "write": change the project's content (documents, its board);
+ *  - "manage": delete the project's board.
+ */
+export type ProjectSeatLevel = "write" | "manage";
 
-/** Project roles that may delete the project's board. */
-export const PROJECT_MANAGE_ROLES = ["owner", "admin"];
+// A project has no admin seat (`seatRoleOfBase`): no base "admin" here.
+const BASES_AT_LEVEL: Record<ProjectSeatLevel, readonly string[]> = {
+  write: ["owner", "editor"],
+  manage: ["owner"],
+};
 
 /** The view columns that decide whether a row is a project's own board. */
 export interface ProjectBoardFacts {
@@ -61,28 +74,32 @@ export function isProjectBoard(
 }
 
 /**
- * Does `userId` hold one of `roles` in project `projectId`? The project's own
- * owner (`projects.user_id`) holds "owner" whether or not a member row names
- * them: making a project writes no `project_members` row for its maker.
+ * Does `userId` hold a team role at `level` in project `projectId`? Only the
+ * PROJECT seat counts (`teamRoleOf` falls back to the space and the pod, which
+ * must not widen a project). The project's own owner (`projects.user_id`)
+ * holds "owner" whether or not a member row names them: making a project
+ * writes no `project_members` row for its maker.
  */
 export async function holdsProjectRole(
   userId: string,
   projectId: string,
-  roles: string[]
+  level: ProjectSeatLevel
 ): Promise<boolean> {
-  const [row] = await db
-    .select({ projectId: projectMembers.projectId })
-    .from(projectMembers)
-    .where(
-      and(
-        eq(projectMembers.projectId, projectId),
-        inArray(projectMembers.userId, membershipHolderIds(userId)),
-        inArray(projectMembers.role, roles)
-      )
-    )
+  // An AI acts through its person's seat, at most as an editor: it writes,
+  // it never manages (`agentRoleCap`, as `getMembership` caps it).
+  const [who] = await db
+    .select({ type: users.userType })
+    .from(users)
+    .where(eq(users.id, userId))
     .limit(1);
-  if (row) return true;
-  if (!roles.includes("owner")) return false;
+  const cap = (role: string): string =>
+    who?.type === "agent" ? agentRoleCap(role as UserRole) : role;
+  const held = await teamRoleOf(db, userId, { projectId });
+  if (
+    held?.seat === "project" &&
+    BASES_AT_LEVEL[level].includes(cap(held.role.base))
+  )
+    return true;
   const [owned] = await db
     .select({ id: projects.id })
     .from(projects)
@@ -93,17 +110,17 @@ export async function holdsProjectRole(
       )
     )
     .limit(1);
-  return Boolean(owned);
+  return Boolean(owned) && BASES_AT_LEVEL[level].includes(cap("owner"));
 }
 
-/** Does `userId` hold one of `roles` in the project this board belongs to? */
+/** Does `userId` hold a role at `level` in the project this board belongs to? */
 async function holdsBoardProjectRole(
   userId: string,
   view: ProjectBoardFacts,
-  roles: string[]
+  level: ProjectSeatLevel
 ): Promise<boolean> {
   if (!isProjectBoard(view)) return false;
-  return holdsProjectRole(userId, view.projectId, roles);
+  return holdsProjectRole(userId, view.projectId, level);
 }
 
 /** May `userId` draw on this view because it is their project's board? */
@@ -111,7 +128,7 @@ export function isProjectBoardEditor(
   userId: string,
   view: ProjectBoardFacts
 ): Promise<boolean> {
-  return holdsBoardProjectRole(userId, view, PROJECT_WRITE_ROLES);
+  return holdsBoardProjectRole(userId, view, "write");
 }
 
 /** May `userId` delete this view because they own or admin its project? */
@@ -119,5 +136,5 @@ export function isProjectBoardManager(
   userId: string,
   view: ProjectBoardFacts
 ): Promise<boolean> {
-  return holdsBoardProjectRole(userId, view, PROJECT_MANAGE_ROLES);
+  return holdsBoardProjectRole(userId, view, "manage");
 }

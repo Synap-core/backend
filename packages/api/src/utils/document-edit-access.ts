@@ -17,7 +17,7 @@
  *        `entities.document_id` — the same shape the read floor follows) → also
  *        an editor+ member of that project. `visible_to` (client portal)
  *        exposure stays read-only, and a `guest` project role never edits
- *        (not in PROJECT_WRITE_ROLES);
+ *        (its base does not write);
  *      - a pod-wide document that is the body of a POD-SHARED entity (a
  *        document follows its entity — founder decision 2026-09-25) → also a
  *        pod member with a writing pod role. Evaluated with the SAME predicate
@@ -95,8 +95,8 @@ import {
 } from "./project-scope.js";
 import {
   isProjectBoard,
+  holdsProjectRole,
   isProjectBoardEditor,
-  PROJECT_WRITE_ROLES,
 } from "./project-board.js";
 
 /**
@@ -293,7 +293,7 @@ async function assertDocumentEditable(
     // Only a FORBIDDEN verdict can be widened by project membership; any other
     // failure (a failed membership read) propagates as itself.
     if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
-    if (await isProjectMemberOf(userId, doc.id, PROJECT_WRITE_ROLES)) return;
+    if (await isProjectMemberOf(userId, doc.id, true)) return;
     const view = await owningView(doc.id);
     if (await isViewWriterOf(userId, view)) return;
     // A project's own board is drawn on by the project's members.
@@ -369,7 +369,7 @@ async function denialReason(
   if (workspaceId && (await getWorkspaceMembership(db, workspaceId, userId))) {
     return "view_only";
   }
-  if (await isProjectMemberOf(userId, doc.id, null)) return "view_only";
+  if (await isProjectMemberOf(userId, doc.id, false)) return "view_only";
   // A reader of a project's board whose role does not write.
   if (view && isProjectBoard(view)) return "view_only";
   return workspaceId ? "not_member" : "not_owner";
@@ -494,29 +494,29 @@ export async function isReleasedOnlyReader(
 
 /**
  * Is `userId` a member of a project this document's ENTITY is exposed to,
- * holding one of `roles` (`null` = any role)? Edges carry entity ids only, so
+ * holding a role whose base writes (`writing`; false = any role)? Edges carry entity ids only, so
  * the document is reached through `entities.document_id` — the same join the
  * read floor uses (`exposureDocumentWhere`). Joining
  * `relations.source_entity_id` to the document id directly (the old shape)
  * matched nothing a writer produces.
  *
- * With `roles` (the edit check) only `belongs_to_project` counts: `visible_to`
- * (client portal) exposure stays read-only whatever the role. With `null` (the
+ * With `writing` (the edit check) only `belongs_to_project` counts: `visible_to`
+ * (client portal) exposure stays read-only whatever the role. With `false` (the
  * denial reason) every exposure edge the read floor admits counts.
  */
 async function isProjectMemberOf(
   userId: string,
   documentId: string,
-  roles: string[] | null
+  writing: boolean
 ): Promise<boolean> {
-  const [row] = await db
-    .select({ projectId: projectMembers.projectId })
+  const rows = await db
+    .selectDistinct({ projectId: projectMembers.projectId })
     .from(entities)
     .innerJoin(
       relations,
       and(
         eq(relations.sourceEntityId, entities.id),
-        roles
+        writing
           ? eq(relations.type, BELONGS_TO_PROJECT)
           : inArray(relations.type, [...EXPOSURE_RELATION_TYPES]),
         liveRelationWhere()
@@ -530,12 +530,14 @@ async function isProjectMemberOf(
       and(
         eq(entities.documentId, documentId),
         isNull(entities.deletedAt),
-        inArray(projectMembers.userId, membershipHolderIds(userId)),
-        roles ? inArray(projectMembers.role, roles) : undefined
+        inArray(projectMembers.userId, membershipHolderIds(userId))
       )
-    )
-    .limit(1);
-  return Boolean(row);
+    );
+  if (!writing) return rows.length > 0;
+  // The seat's team role decides, by its base (`holdsProjectRole`).
+  for (const { projectId } of rows)
+    if (await holdsProjectRole(userId, projectId, "write")) return true;
+  return false;
 }
 
 /**
