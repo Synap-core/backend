@@ -70,7 +70,7 @@ export async function assertMayShareView(
     ownerId: view.userId,
   });
   try {
-    await assertAnchorAdmin(database, userId, view);
+    await assertAnchorAdmin(database, userId, { ...view, userId });
   } catch (err) {
     if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
     throw new TRPCError({

@@ -206,7 +206,7 @@ export function usePersonShare(
             ? t(`share.page.mail.${invite.issue}`)
             : "",
       });
-      const token = "token" in invite ? invite.token : null;
+      const token = invite.kind === "copyLink" ? invite.token : null;
       return {
         words,
         show: () => {
@@ -256,7 +256,7 @@ export function usePersonShare(
     invalid,
     standing,
     hasNextMove:
-      now?.mode === "copy" || (now?.mode === "live_blocked" && !!now.add),
+      now?.mode === "copy" || now?.mode === "live_blocked",
     pending,
     failure,
     outcome,

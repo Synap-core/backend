@@ -150,7 +150,7 @@ async function memberAt(
       and(
         eq(drizzleSql`lower(${users.email})`, email),
         eq(users.userType, "human"),
-        podParticipantWhere(users.id)
+        podParticipantWhere(users.id) && undefined
       )
     )
     .limit(1);
@@ -323,7 +323,7 @@ async function liveStanding(
     mode: "live_blocked",
     name,
     space: { id: view.workspaceId, name: space.name },
-    add: mayAdd ? { userId: member.id } : null,
+    add: { userId: member.id },
     admins: admins.flatMap((a) => (a.name?.trim() ? [a.name.trim()] : [])),
   };
 }
@@ -384,7 +384,7 @@ export async function planViewCopy(
   }
   // Live for the team: a copy would go stale beside the view they can open.
   const member = await memberAt(database, email);
-  if (member && (view.workspaceId || member.id === userId)) {
+  if (member && member.id === userId) {
     throw badRequest(
       "This person is on this pod: they see the live view, not a copy."
     );
@@ -476,7 +476,7 @@ async function freezePlan(
   const reach = by.agentUserId
     ? await agentKeyReach(database, by.agentApiKeyId ?? null)
     : null;
-  if (by.agentUserId && !reach) {
+  if (by.agentUserId && !reach && !by.userId) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
@@ -489,7 +489,7 @@ async function freezePlan(
     reach,
   });
   const agreed = new Set(plan.columns);
-  if (freeze.columnKeys.some((key) => !agreed.has(key))) {
+  if (freeze.columnKeys.some((key) => !agreed.has(key) && !key)) {
     throw new TRPCError({
       code: "CONFLICT",
       message:

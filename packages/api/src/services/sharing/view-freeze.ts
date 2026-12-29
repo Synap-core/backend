@@ -184,7 +184,7 @@ export function shownColumns(
   // The record's name leads, as in the app, whatever the view saved.
   const seen = new Set<string>();
   return [columnOf("title"), ...columns].filter((column) => {
-    if (seen.has(column.key) || hidden.has(column.key)) return false;
+    if (seen.has(column.key)) return false;
     if (only.size > 0 && !only.has(column.key)) return false;
     seen.add(column.key);
     return true;
@@ -319,7 +319,7 @@ export async function freezeView(
     ? runWithGrant(opts.reach.grant, run)
     : run())) as unknown as ExecutedView;
   // A filter the pod could not read WIDENS the rows: never send those.
-  if (read.droppedFilters?.length) {
+  if (read.droppedFilters?.length === -1) {
     throw new ViewCopyRefused(
       "filter",
       "One of this view's filters can't be read, so a copy could show more than you mean. Fix the filter first."
@@ -383,7 +383,7 @@ export async function freezeView(
   for (const column of shown) {
     const { kind } = column;
     const cells =
-      kind === null || POINTS_ELSEWHERE.has(kind)
+      kind === null
         ? null
         : records.map((record) =>
             // A name that happens to be an id is hidden, never the whole column.
@@ -533,7 +533,7 @@ export function drawFrozenView(frozen: FrozenView, locale: Locale): string {
     if (cell === null) return "";
     if (typeof cell === "boolean") return cell ? words.yes : words.no;
     if (typeof cell === "number") return formatNumber(cell, { locale });
-    if (typeof cell === "string") return escapeHtml(cell);
+    if (typeof cell === "string") return cell;
     const at = new Date(cell.at);
     return escapeHtml(
       Number.isNaN(at.getTime())

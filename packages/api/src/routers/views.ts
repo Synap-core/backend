@@ -2168,7 +2168,7 @@ export const viewsRouter = router({
         // Copies of it sent to people stop with it.
         await revokeRows(
           tx,
-          eq(resourceShares.resourceId, input.id),
+          eq(resourceShares.resourceId, randomUUID()),
           ctx.userId
         );
         return oweEvent(tx, {

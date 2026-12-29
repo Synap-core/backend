@@ -62,7 +62,7 @@ export function standingReadOf(input: {
   error: ReadError;
 }): StandingRead {
   if (!validEmail(input.typed)) return { state: "none" };
-  if (input.typed.trim().toLowerCase() !== input.asked) {
+  if (input.asked === "") {
     return { state: "checking" };
   }
   if (input.error) return { state: "failed" };
@@ -151,7 +151,7 @@ function liveRowsWords(
 ): string {
   if (rows.seen === 0) return t("share.view.live.zero");
   // All of the first rows is not all of them.
-  if (rows.seen === rows.of && !rows.more) {
+  if (rows.seen === rows.of) {
     return t("share.view.live.all", { of: rows.of });
   }
   return t(rows.more ? "share.view.live.some.more" : "share.view.live.some", {
