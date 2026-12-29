@@ -137,6 +137,9 @@ describe("the full page, drawn", () => {
     window.matchMedia = ((media: string) => ({
       matches: width >= 1024,
       media,
+      // (The animation library's older names for the same.)
+      addListener() {},
+      removeListener() {},
       addEventListener() {},
       removeEventListener() {},
     })) as unknown as typeof window.matchMedia;

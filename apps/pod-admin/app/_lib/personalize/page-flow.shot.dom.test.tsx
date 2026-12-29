@@ -283,6 +283,9 @@ describe("the guided flow, drawn", () => {
     window.matchMedia = ((media: string) => ({
       matches: width >= 640,
       media,
+      // (The animation library's older names for the same.)
+      addListener() {},
+      removeListener() {},
       addEventListener() {},
       removeEventListener() {},
     })) as unknown as typeof window.matchMedia;
