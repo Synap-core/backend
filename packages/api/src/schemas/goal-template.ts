@@ -42,8 +42,7 @@ export function windowDaysParam(value: unknown): string | null {
 /** Why a window is not a number of days a check can look back over; `null` = fine. */
 export function windowDaysProblem(raw: unknown): string | null {
   // A param's default may be written as text ("30"): the start reads it as a number.
-  const days =
-    typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  const days = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
   if (
     typeof days !== "number" ||
     !Number.isInteger(days) ||
