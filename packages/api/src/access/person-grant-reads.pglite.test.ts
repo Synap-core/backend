@@ -34,7 +34,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   indexHits: [] as string[],
-  searchCalls: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -70,7 +69,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("@synap/search", () => ({
   searchService: {
     search: async () => ({
-      calls: ++h.searchCalls,
       results: h.indexHits.map((id) => ({
         collection: "entities",
         document: { id },
@@ -103,7 +101,6 @@ import { graphRouter } from "../routers/graph.js";
 import { eventsRouter } from "../routers/events.js";
 import { readHandlers } from "../routers/mcp/handlers/read.js";
 import { retrieve } from "../services/retrieval/retrieve.js";
-import { hybridRecall } from "../services/retrieval/hybrid-recall.js";
 import { withinGrantSearchHits } from "../services/retrieval/grant-bounded-search-hits.js";
 
 const BASIC =
@@ -145,6 +142,11 @@ const FIELD_ROLE = randomUUID();
 const ENG = randomUUID();
 const DEAL1 = randomUUID();
 const VDEAL = randomUUID();
+/** A deal each reader owns, titled like the others (the recall's own rows). */
+const OWN_DEAL: Record<string, string> = {
+  [FW]: randomUUID(),
+  [ED]: randomUUID(),
+};
 const SECRET = "Big deal secret";
 
 /** What a Field worker may do: engagements, and the plumbing around them. */
@@ -237,6 +239,12 @@ beforeAll(async () => {
        ($2,$5,$6,$4,'deal',$7,'{}'::jsonb,'{}'::jsonb)`,
     [ENG, DEAL1, ENGAGEMENT, DEAL, OWNER, W, SECRET]
   );
+  for (const [owner, id] of Object.entries(OWN_DEAL))
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'deal',$5,'{}'::jsonb,'{}'::jsonb)`,
+      [id, owner, W, DEAL, SECRET]
+    );
   await q(
     `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
      values ($1,$2,$3,$4,$5,'related_to')`,
@@ -284,25 +292,11 @@ const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
     ),
   "synap_ask recall (retrieve)": (u) =>
     runWithPersonGrantOf(u, () => {
-      h.indexHits = [ENG, DEAL1];
       // Not "deal": a kind's name makes the recall keep hits typed as it.
-      return retrieve({
-        query: "secret",
-        userId: u,
-        catalog: [],
-        limit: 10,
-      }).then(async (r) => {
-        if (r.entities.length === 0)
-          console.warn("recall empty", {
-            searchCalls: h.searchCalls,
-            recall: await hybridRecall({
-              query: "secret",
-              userId: u,
-              limit: 10,
-            }),
-          });
-        return r;
-      });
+      // The recall answers with the reader's OWN records only
+      // (`fetchOrdered`): each reader owns a deal of the same title.
+      h.indexHits = [ENG, OWN_DEAL[u]!];
+      return retrieve({ query: "secret", userId: u, catalog: [], limit: 10 });
     }),
   "raw search hits (Hub /search)": (u) =>
     runWithPersonGrantOf(u, () =>
