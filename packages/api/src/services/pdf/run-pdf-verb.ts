@@ -32,9 +32,9 @@
  * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
  * directive reaches the engine) sent as a `.md` to the Markdown route, then
  * the same steps 4-5, linked `derived_from` the document's entity. An HTML page
- * is sent as stored, as a `.html` to the HTML route (laid out for the `paper`
- * asked for, `forPaper`): no pod read answers it
- * there and no host hands it the reader's theme (`--synap-*` values). A document
+ * is printed by the pod's own browser instead (`page-print.ts`), as stored and
+ * laid out for the `paper` asked for (A4 when none is): its scripts are off and
+ * no pod read answers it there. A document
  * with a RELEASE prints the release (not a newer draft) and records which one
  * (`sourceVersionId`, `releaseNumber`, and on the edge's metadata).
  *
@@ -50,7 +50,7 @@
  * NEVER the ungoverned writers (`store-entity-source-blob.ts`,
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
  */
-import { forPaper, parsePaper } from "@synap-core/markdown-core/made-page";
+import { parsePaper } from "@synap-core/markdown-core/made-page";
 import { Readable } from "node:stream";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { scanContainers, splitLines } from "@synap-core/markdown-core/scan";
@@ -92,11 +92,13 @@ import {
   STIRLING_RESPONSE_MAX_BYTES,
   stirlingCallFor,
   toPdfRouteFor,
+  type PdfEngineState,
   type StirlingDeps,
   type StirlingResult,
   type ToPdfRoute,
 } from "./stirling-client.js";
 import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
+import { printPage, probePageRender } from "./page-print.js";
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
@@ -281,34 +283,24 @@ export async function runPdfFromDocument(
 ): Promise<PdfVerbResult> {
   const { documentId, paper: rawPaper } =
     PDF_VERB_PARAMS["pdf.from_document"].parse(params);
-  const paper = rawPaper ? parsePaper(rawPaper) : null;
-  await assertEngineUp(deps);
+  assertUp(await pdfOfDocumentEngine(ctx.userId, documentId, deps));
 
   const source = await loadSourceDocument(ctx.userId, documentId);
   await assertMayKeepIn(ctx.userId, source.home);
-  const route = toPdfRouteFor(source.mimeType)!;
-  const bytes = Buffer.from(
-    paper && source.mimeType === "text/html" && !source.slides
-      ? forPaper(source.content, paper, source.title)
-      : source.content,
-    "utf8"
-  );
-  // The engine reads its parts from storage; this document's readable form is
-  // stored nowhere, so its one part is served from memory under a key that
-  // names nothing in the pod's storage.
-  const key = `pdf-from-document/${documentId}.${route.extension}`;
-  const result = await callStirling(
-    stirlingCallFor("pdf.from_document", { documentId }, route),
-    [
-      {
-        storageKey: key,
-        filename: `${safeFileStem(baseName(source.title))}.${route.extension}`,
-        contentType: source.mimeType,
-        size: bytes.length,
-      },
-    ],
-    { ...deps, storage: memoryPart(key, bytes, source.mimeType) }
-  );
+  const result =
+    source.mimeType === "text/html"
+      ? await printPage(
+          {
+            html: source.content,
+            title: source.title,
+            // Nobody asked for a header: none.
+            paper: source.slides
+              ? null
+              : parsePaper(rawPaper ?? { header: "none" }),
+          },
+          deps
+        )
+      : await printMarkdown(documentId, source, deps);
 
   return fileTheResult({
     verb: "pdf.from_document",
@@ -323,6 +315,32 @@ export async function runPdfFromDocument(
     // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
     link: (edge) => caller.create(edge),
   });
+}
+
+/** A text document through Stirling's Markdown route. */
+async function printMarkdown(
+  documentId: string,
+  source: SourceDocument,
+  deps: StirlingDeps
+): Promise<StirlingResult> {
+  const route = toPdfRouteFor(source.mimeType)!;
+  const bytes = Buffer.from(source.content, "utf8");
+  // The engine reads its parts from storage; this document's readable form is
+  // stored nowhere, so its one part is served from memory under a key that
+  // names nothing in the pod's storage.
+  const key = `pdf-from-document/${documentId}.${route.extension}`;
+  return callStirling(
+    stirlingCallFor("pdf.from_document", { documentId }, route),
+    [
+      {
+        storageKey: key,
+        filename: `${safeFileStem(baseName(source.title))}.${route.extension}`,
+        contentType: source.mimeType,
+        size: bytes.length,
+      },
+    ],
+    { ...deps, storage: memoryPart(key, bytes, source.mimeType) }
+  );
 }
 
 /**
@@ -712,6 +730,19 @@ export async function pdfOfDocumentKeep(
 }
 
 /**
+ * The engine that would print this document: the pod's own browser for a web
+ * page (`page-print.ts`), Stirling for text. The row on its read floor only.
+ */
+export async function pdfOfDocumentEngine(
+  userId: string,
+  documentId: string,
+  deps: StirlingDeps = {}
+): Promise<PdfEngineState> {
+  const doc = await readableDocumentRow(userId, documentId);
+  return doc.type === "html" ? probePageRender(deps) : probePdfEngine(deps);
+}
+
+/**
  * What the engine is sent: the readable form (every embed as its prose), then
  * every remaining `synap-*` container (a section, columns) unwrapped: its
  * opener and closer lines dropped, its text kept. The engine renders plain
@@ -812,7 +843,10 @@ async function mayKeepIn(
 }
 
 async function assertEngineUp(deps: StirlingDeps): Promise<void> {
-  const state = await probePdfEngine(deps);
+  assertUp(await probePdfEngine(deps));
+}
+
+function assertUp(state: PdfEngineState): void {
   if (state === "off") throw engineOffRefusal();
   if (state === "down") throw engineDownRefusal();
 }

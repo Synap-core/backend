@@ -545,6 +545,7 @@ export {
   FRAME_TOKEN_PREFIX,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
+  buildPrintedPageCsp,
   cellFrameHeadBlock,
   frameTokensCss,
   frameUsesTokens,

@@ -62,6 +62,18 @@ export function buildCellFrameCsp(): string {
 }
 
 /**
+ * The same policy for a page being PRINTED: no script at all, and pictures
+ * only as `data:`. Paper needs nothing else.
+ */
+export function buildPrintedPageCsp(): string {
+  return CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
+    if (d === "script-src") return `${d} 'none'`;
+    if (d === "img-src") return `${d} data:`;
+    return `${d} ${s}`;
+  }).join("; ");
+}
+
+/**
  * The same policy for a MODULE cell (ViewFrame): the host decodes React, the
  * kit and the cell's own module into `blob:` URLs inside the frame, so
  * `script-src` and `connect-src` add `blob:` (Chromium counts an `import()` of
