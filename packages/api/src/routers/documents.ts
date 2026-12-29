@@ -62,6 +62,7 @@ import { takeOverEditedSections } from "../services/document-patch/take-over-edi
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentSlidesProcedures } from "./document-slides.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -472,6 +473,12 @@ export const documentsRouter = router({
          * it they answer CONFLICT and nothing is written.
          */
         replaceEdits: z.boolean().default(false),
+        /**
+         * Make ANOTHER page beside the ones already made from this document,
+         * under this name. Without it, the page of this type and template is
+         * made again.
+         */
+        anotherNamed: z.string().trim().min(1).max(500).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -520,6 +527,9 @@ export const documentsRouter = router({
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
+        ...(input.anotherNamed
+          ? { another: { title: input.anotherNamed } }
+          : {}),
       }).catch((error: unknown) => {
         throw error instanceof PageEditedError
           ? new TRPCError({ code: "CONFLICT", message: error.message })
@@ -1595,6 +1605,9 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.
   versions: documentVersionsRouter,

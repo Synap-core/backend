@@ -444,6 +444,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
   "source.live": ["provider", "kind", "parentId", "cursor"],
   "source.image": ["provider", "kind", "parentId", "id"],
+  // A deck a person edits by hand (frame contract 67; `documents.slides`):
+  // `{ state: "ready", deck, revision }`, or why it only reads as a page.
+  // Answered to who may EDIT the document alone: it holds the notes its page
+  // does not print. `revision` goes back in `save_slides`.
+  "slides.get": ["documentId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -554,6 +559,8 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 63: the questions waiting on the person are their work,
     // listed only by Synap's own cells (each drawn by the ask card).
     "sessions.openAsks",
+    // Frame contract 67: a deck's structure and its notes, for the editor.
+    "slides.get",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -901,6 +908,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's own service, live (frame contract 62): no pod record.
   "source.live": "unaffected",
   "source.image": "unaffected",
+  // One deck by its document's id.
+  "slides.get": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

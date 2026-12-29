@@ -1,0 +1,433 @@
+/**
+ * SLIDES EDITED BY HAND, through their REAL doors (`documents.slides`,
+ * `documents.saveSlides`, the restore job) on PGlite with every
+ * @synap/database table and the real event outbox:
+ *   - a page made as slides reads as a deck, and reading writes nothing;
+ *   - a save writes the page's HTML and the deck in ONE step; read again it is
+ *     the same deck; a script in a text comes out as words;
+ *   - a save over slides changed since is refused, nothing written;
+ *   - restoring a version brings back the page AND the deck that drew it;
+ *   - the page cannot be changed on its own once it has a deck (the deck would
+ *     bring the old page back at the next save);
+ *   - an agent, and a person who may only read, are refused both doors;
+ *   - no document read answers the deck (it holds the notes);
+ *   - another page asked for by name stands beside the first.
+ *
+ * Stubbed as in `documents.make-page.pglite.test.ts`, and the realtime notice
+ * of the restore job.
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { randomUUID, createHash } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  blobs: new Map<string, string>(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: {
+      append: async () => ({ id: randomUUID() }),
+      emitCompleted: async () => undefined,
+    },
+    emitDocumentContentReplaced: async () => ({ ok: true }),
+  };
+});
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    delete: async (key: string) => {
+      h.blobs.delete(key);
+    },
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined, { failType: () => null }),
+    dispatchOwed: async () => 0,
+  };
+});
+vi.mock("@synap/jobs/utils/realtime-broadcast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  broadcastSuccess: vi.fn(async () => ({ success: true })),
+}));
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async () => null,
+}));
+vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+
+import {
+  moveObjects,
+  moveSlide,
+  type Deck,
+} from "@synap-core/markdown-core/slides";
+import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { documentsRouter } from "./documents.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const M0502 = readFileSync(
+  resolve(HERE, "../../../database/migrations/0502_event_outbox.sql"),
+  "utf8"
+);
+
+const USER = randomUUID();
+const WS = randomUUID();
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params).then((r) => r.rows);
+
+const caller = (extra: Record<string, unknown> = {}) =>
+  documentsRouter.createCaller({
+    authenticated: true,
+    userId: USER,
+    workspaceId: WS,
+    ...extra,
+  } as never);
+
+const SLIDES = { type: "slides", template: "pitch" } as const;
+const PLAN =
+  "# Plan\n\nOpening.\n\n## Why now\n\nThe terrace is ready.\n\n## Next\n\nHire two.\n";
+
+type Row = {
+  content_revision: number;
+  storage_key: string;
+  structure: Record<string, unknown> | null;
+};
+const row = async (id: string) =>
+  (
+    await q<Row>(
+      `select content_revision, storage_key, structure from documents where id = $1`,
+      [id]
+    )
+  )[0]!;
+const html = async (id: string) => h.blobs.get((await row(id)).storage_key)!;
+
+async function makeSlides() {
+  const id = randomUUID();
+  const key = `${USER}/document/${id}.md`;
+  h.blobs.set(key, PLAN);
+  await q(
+    `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, size, metadata, created_at, updated_at)
+     values ($1,'Plan','markdown','text/markdown',$2,$3,$4,1,1,0,'{}'::jsonb,now(),now())`,
+    [id, WS, USER, key]
+  );
+  const { pageId } = await caller().makePage({ documentId: id, ...SLIDES });
+  const read = await caller().slides({ documentId: pageId });
+  if (read.state !== "ready") throw new Error(read.state);
+  return {
+    sourceId: id,
+    pageId,
+    deck: read.deck as Deck,
+    revision: read.revision,
+  };
+}
+
+async function member(role: string) {
+  const id = randomUUID();
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    id,
+    `${id}@x.test`,
+  ]);
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+    [randomUUID(), WS, id, role]
+  );
+  return id;
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(M0502);
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    USER,
+    "owner@x.test",
+  ]);
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+    [WS, USER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), WS, USER]
+  );
+}, 120_000);
+
+describe("documents.slides and documents.saveSlides", () => {
+  it("reads a made page as a deck and writes nothing", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    expect(deck.slides).toHaveLength(3);
+    expect(revision).toBe(1);
+    expect(await row(pageId)).toMatchObject({
+      content_revision: 1,
+      structure: null,
+    });
+  });
+
+  it("saves the page and the deck together, and gives the same deck back", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const slide = deck.slides[1]!;
+    const object = slide.objects[0]!;
+    const next = moveSlide(
+      moveObjects(deck, slide.id, [object.id], 33, 12),
+      1,
+      2
+    );
+    const saved = await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: next,
+    });
+    expect(saved.revision).toBe(2);
+    const after = await row(pageId);
+    expect(after.content_revision).toBe(2);
+    expect(after.structure).toEqual(next);
+    const page = await html(pageId);
+    // The page is the deck's: its order and its places.
+    expect(page.indexOf("Hire two")).toBeGreaterThan(-1);
+    expect(page.indexOf("Hire two")).toBeLessThan(page.indexOf("The terrace"));
+    expect(page).toContain(`left:${object.x + 33}px`);
+    expect(await caller().slides({ documentId: pageId })).toEqual({
+      state: "ready",
+      deck: next,
+      revision: 2,
+    });
+  });
+
+  it("a script in a text is words on the page, and what is no deck is refused", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const bad = structuredClone(deck);
+    const o = bad.slides[0]!.objects.find((x) => x.kind === "text")!;
+    if (o.kind === "text")
+      o.lines = [
+        {
+          kind: "p",
+          runs: [{ text: "<script>x</script>", href: "javascript:alert(1)" }],
+        },
+      ];
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: bad,
+    });
+    const page = await html(pageId);
+    expect(page).toContain("&lt;script&gt;");
+    expect(page).not.toMatch(/<script|javascript:/);
+    await expect(
+      caller().saveSlides({
+        documentId: pageId,
+        baseRevision: revision + 1,
+        deck: { ...deck, html: page },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await html(pageId)).toBe(page);
+  });
+
+  it("refuses a save over slides changed since, and writes nothing", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const save = (d: Deck) =>
+      caller().saveSlides({
+        documentId: pageId,
+        baseRevision: revision,
+        deck: d,
+      });
+    const mine = moveSlide(deck, 0, 1);
+    await save(mine);
+    const page = await html(pageId);
+    await expect(save(moveSlide(deck, 0, 2))).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect((await row(pageId)).structure).toEqual(mine);
+    expect(await html(pageId)).toBe(page);
+  });
+
+  it("restoring a version brings back the page and the deck that drew it", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    // Its first version is old enough to be a step to go back to.
+    await q(
+      `update document_versions set created_at = now() - interval '1 day' where document_id = $1`,
+      [pageId]
+    );
+    const mine = moveSlide(deck, 0, 1);
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: mine,
+    });
+    const minePage = await html(pageId);
+    const versions = await q<{ id: string; structure: unknown }>(
+      `select id, structure from document_versions where document_id = $1 order by version`,
+      [pageId]
+    );
+    expect(versions.map((v) => v.structure)).toEqual([null, mine]);
+
+    const restore = (versionId: string) =>
+      handleDocumentRestore({
+        id: randomUUID(),
+        name: "document-restore",
+        data: { documentId: pageId, versionId, userId: USER },
+      } as never);
+    await restore(versions[0]!.id);
+    expect((await row(pageId)).structure).toBeNull();
+    // As it was made, it is a deck again.
+    expect(await caller().slides({ documentId: pageId })).toMatchObject({
+      state: "ready",
+      deck,
+    });
+    await restore(versions[1]!.id);
+    expect((await row(pageId)).structure).toEqual(mine);
+    expect(await html(pageId)).toBe(minePage);
+  });
+
+  it("the page of a deck cannot be written on its own; making it again can, when asked", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const page = await html(pageId);
+    await expect(
+      caller().update({
+        documentId: pageId,
+        delta: [{ content: "<!doctype html><p>x</p>" }],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await html(pageId)).toBe(page);
+    await expect(
+      caller().makePage({ documentId: sourceId, ...SLIDES })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await caller().makePage({
+      documentId: sourceId,
+      ...SLIDES,
+      replaceEdits: true,
+    });
+    expect((await row(pageId)).structure).toBeNull();
+  });
+
+  it("a page changed into what no template draws only reads as a page", async () => {
+    const { pageId, deck } = await makeSlides();
+    const { storage_key } = await row(pageId);
+    h.blobs.set(
+      storage_key,
+      h.blobs.get(storage_key)!.replace("</style>", "h2{color:red}</style>")
+    );
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [pageId]
+    );
+    expect(await caller().slides({ documentId: pageId })).toEqual({
+      state: "page_changed",
+      revision: 2,
+    });
+    await expect(
+      caller().saveSlides({ documentId: pageId, baseRevision: 2, deck })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("refuses an agent and who may only read, at both doors", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const viewer = await member("viewer");
+    for (const extra of [
+      { userId: viewer },
+      { agentUserId: randomUUID() },
+      { keyType: "agent" },
+    ]) {
+      const as = caller(extra);
+      await expect(as.slides({ documentId: pageId })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(
+        as.saveSlides({
+          documentId: pageId,
+          baseRevision: revision,
+          deck: moveSlide(deck, 0, 1),
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect((await row(pageId)).structure).toBeNull();
+  });
+
+  it("no document read answers the deck or its notes", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const noted = structuredClone(deck);
+    noted.slides[0]!.notes = "Mention the lease";
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: noted,
+    });
+    const viewer = caller({ userId: await member("viewer") });
+    const [version] = await q<{ id: string }>(
+      `select id from document_versions where document_id = $1 limit 1`,
+      [pageId]
+    );
+    const answers = [
+      await viewer.get({ documentId: pageId }),
+      await viewer.getAt({ documentId: pageId }),
+      await viewer.list({ workspaceId: WS }),
+      await viewer.listVersions({ documentId: pageId }),
+      await viewer.getVersionPreview({ versionId: version!.id }),
+    ];
+    for (const answer of answers) {
+      const said = JSON.stringify(answer);
+      expect(said).not.toContain("Mention the lease");
+      expect(said).not.toContain('"structure"');
+    }
+    // It is there: the deck's own door answers it.
+    expect(
+      JSON.stringify(await caller().slides({ documentId: pageId }))
+    ).toContain("Mention the lease");
+  });
+});
+
+describe("another page by name", () => {
+  it("stands beside the first, which is not changed", async () => {
+    const { sourceId, pageId } = await makeSlides();
+    const before = await html(pageId);
+    const other = await caller().makePage({
+      documentId: sourceId,
+      ...SLIDES,
+      anotherNamed: "For the board",
+    });
+    expect(other.outcome).toBe("created");
+    expect(other.pageId).not.toBe(pageId);
+    expect(await html(pageId)).toBe(before);
+    expect((await row(pageId)).content_revision).toBe(1);
+    const { document } = await caller().get({ documentId: other.pageId });
+    expect(document.title).toBe("For the board");
+  });
+});

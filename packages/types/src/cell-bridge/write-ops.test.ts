@@ -8,6 +8,7 @@ import {
   CELL_BRIDGE_MAX_WRITE_TEXT,
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
+  CELL_BRIDGE_MAX_STRUCTURE_CHARS,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_OP_NAMES,
@@ -27,7 +28,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes and a room's attachment, nothing more", () => {
+  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes, a room's attachment and a deck's save, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
         "act",
@@ -44,13 +45,16 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
+        // Frame contract 67: a deck edited by hand.
+        "save_slides",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment.
+    // a room's attachment, and from 67 a deck's save.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
+      "save_slides",
     ]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
@@ -497,5 +501,39 @@ describe("the palette brain's writes (frame contract 39)", () => {
   it("none of them is a person-gesture op: each is governed by the view's trust", () => {
     for (const op of ["start_session", "create_rule", "run_command"])
       expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+});
+
+describe("a deck's save (save_slides, frame contract 67)", () => {
+  const save = (deck: unknown, baseRevision: unknown = 3) =>
+    pickBridgeWritePayload("save_slides", {
+      documentId: ID,
+      baseRevision,
+      deck,
+    });
+
+  it("carries a deck past what an action may hold, up to its own limit", () => {
+    const deck = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
+    expect(save(deck)).toMatchObject({ ok: true, payload: { deck } });
+    expect(
+      save({ words: "x".repeat(CELL_BRIDGE_MAX_STRUCTURE_CHARS) })
+    ).toMatchObject({ ok: false, error: expect.stringContaining("too large") });
+  });
+
+  it("needs a revision and an object, and drops what it does not name", () => {
+    expect(save({}, 0).ok).toBe(false);
+    expect(save("<h1>Mine</h1>").ok).toBe(false);
+    expect(save([]).ok).toBe(false);
+    const picked = pickBridgeWritePayload("save_slides", {
+      documentId: ID,
+      baseRevision: 1,
+      deck: {},
+      html: "<script>",
+    });
+    expect(picked.ok && Object.keys(picked.payload).sort()).toEqual([
+      "baseRevision",
+      "deck",
+      "documentId",
+    ]);
   });
 });

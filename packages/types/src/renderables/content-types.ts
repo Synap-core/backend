@@ -8,6 +8,7 @@
  * (`local-pack.ts`).
  *
  *   document        a text document (the pack's live editor)
+ *   slides          a page made as slides, edited by hand (contract 67)
  *   entity-card     a record's card
  *   entity-detail   a record's page
  *   playbook, automation, run
@@ -34,6 +35,7 @@ import {
 /** Every content type with one cell per pack (every `defaults` key but `views`). */
 export const RENDERER_SINGLE_CONTENT_TYPES = [
   "document",
+  "slides",
   "entity-card",
   "entity-detail",
   ...ENGINE_PAGE_DEFAULT_SLOTS,
@@ -125,7 +127,7 @@ export function packCellForContentType(
 
 /**
  * The content type a subject is drawn as: a view's `views.<type>`, a
- * document's `document`, a record's slot, an engine page's kind. Null when
+ * document's `document` (a deck's `slides`), a record's slot, an engine page's kind. Null when
  * no pack draws it by type: a Home (decision 544dfb81, never drawn by
  * default) and a capability's page (no pack default exists for it).
  */
@@ -136,7 +138,7 @@ export function subjectContentType(
     case "view":
       return viewContentType(subject.viewType);
     case "document":
-      return "document";
+      return subject.deck ? "slides" : "document";
     case "entity":
       return subject.slot;
     case "engine":

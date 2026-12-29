@@ -67,6 +67,8 @@ export type RendererPackDefaults = {
   views?: Record<string, string>;
   /** The live document editor (frame contract v6, `defaults.document`). */
   document?: string;
+  /** Where slides are edited by hand (frame contract 67, `defaults.slides`). */
+  slides?: string;
   /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
   "command-bar"?: string;
 } & Partial<Record<EngineObjectKind, string>>;
@@ -211,6 +213,7 @@ function readDefaults(value: unknown): RendererPackDefaults {
       ? { "entity-detail": raw["entity-detail"] }
       : {}),
     ...(isStr(raw.document) ? { document: raw.document } : {}),
+    ...(isStr(raw.slides) ? { slides: raw.slides } : {}),
     ...(isStr(raw["command-bar"]) ? { "command-bar": raw["command-bar"] } : {}),
     ...engineDefaults(raw),
     views,
@@ -281,6 +284,7 @@ export function bundleFallback(
 ): RendererCellRef | null {
   if (
     subject.kind === "document" &&
+    !subject.deck &&
     !EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
   ) {
     return null;
@@ -391,7 +395,9 @@ export function readsBindings(
   if (subject.kind === "engine" || subject.kind === "home") return true;
   // A document's own look is a cell attached to it (Look picker slice 3):
   // worth reading whenever a cell is installed here (any one may be it).
-  if (subject.kind === "document") return status.installed.length > 0;
+  // Slides are edited by the pack's own cell: no look of theirs is read.
+  if (subject.kind === "document")
+    return !subject.deck && status.installed.length > 0;
   if (subject.kind === "host-slot") return couldDrawHere(status, subject);
   if (subject.kind !== "entity") return false;
   return subject.slot === "entity-detail" || couldDrawHere(status, subject);

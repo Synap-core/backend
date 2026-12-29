@@ -171,6 +171,7 @@ import {
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
  * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
  * tables: its shape is 63's.
+ * 67 adds a deck edited by hand (`slides.get`, `save_slides`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -245,6 +246,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 64 adds an init field and an open message's placement, neither in the
   // tables hashed here: its shape is 63's.
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 67: the test's own shape code run with node on the Mac (the same script
+  // reproduces the recorded 64 hash); CI checks it.
+  67: "@@SHAPE@@",
 };
 
 describe("the frame contract's version", () => {
@@ -684,5 +688,18 @@ describe("the frame contract at 64", () => {
         },
       })?.surface.placement
     ).toBe("side");
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from a deck edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["slides.get"]).toEqual(["documentId"]);
+    expect(isCellBridgeSynapOnlyReadOp("slides.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_slides).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      deck: "structure!",
+    });
   });
 });
