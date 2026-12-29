@@ -293,10 +293,7 @@ export async function applyDefinitionSeeds(opts: {
   const ids = Array.from(new Set(refToId.values()));
   const existingRels = ids.length
     ? await database.query.relations.findMany({
-        where: and(
-          inArray(relations.sourceEntityId, ids),
-          liveRelationWhere()
-        ),
+        where: and(inArray(relations.sourceEntityId, ids), liveRelationWhere()),
         columns: { sourceEntityId: true, targetEntityId: true, type: true },
       })
     : [];
