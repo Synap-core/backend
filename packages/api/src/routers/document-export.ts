@@ -23,13 +23,16 @@
  *                 reason it was not.
  */
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { protectedProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { loadReadableDocument } from "../utils/document-edit-access.js";
+import { isVerbRefusal } from "../services/capabilities/verb-refusal.js";
 import type { PdfEngineState } from "../services/pdf/stirling-client.js";
 import {
   isPdfRefusalCode,
+  PDF_REFUSAL_CODES,
   type PdfRefusalCode,
 } from "../services/pdf/refusal-codes.js";
 
@@ -143,7 +146,19 @@ export const documentExportProcedures = {
         pdfOfDocumentKeep(userId, input.documentId),
       ]);
       // The probe answers `down` for a failed probe; a throw here is a fault.
-      if (engine.status === "rejected") throw engine.reason;
+      if (engine.status === "rejected") {
+        // Gone, in the trash or not theirs: one answer, as every read.
+        if (
+          isVerbRefusal(engine.reason) &&
+          engine.reason.code === PDF_REFUSAL_CODES.documentNotReadable
+        ) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Document not found",
+          });
+        }
+        throw engine.reason;
+      }
       if (keep.status === "rejected") {
         logger.warn(
           { err: keep.reason, documentId: input.documentId },

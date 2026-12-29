@@ -42,4 +42,4 @@ export {
   type PageVariables,
   type RenderPageInput,
 } from "./render.js";
-export { printRequest } from "./print.js";
+export { afterDoctype, printRequest } from "./print.js";

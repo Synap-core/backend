@@ -16,6 +16,25 @@ import { esc } from "./escape.js";
 import { MARGIN, forPaper, hasNumbers, hasTitle } from "./render.js";
 import type { PageSettings } from "./recipe.js";
 
+/**
+ * `tag` where the parser reads it first: after the doctype, before anything
+ * else. Only what HTML itself passes over may come before a doctype: any other
+ * character opens the body, and a policy in the body is ignored.
+ */
+export function afterDoctype(html: string, tag: string): string {
+  const page = html.replace(/^\uFEFF/, "");
+  const doctype = /^[\t\n\f\r ]*<!doctype[^>]*>/i.exec(page)?.[0] ?? "";
+  return doctype + tag + page.slice(doctype.length);
+}
+
+/**
+ * Every `<meta>` made a `<link>` that links nothing. Paper needs none of them,
+ * and one that sends the reader elsewhere leaves an empty page to print. A
+ * `<link>` is allowed wherever a `<meta>` is, so nothing else moves.
+ */
+const withoutMeta = (html: string) =>
+  html.replace(/<meta(?=[\s/>])/gi, "<link");
+
 /** One line of a header holds less; the rest is only weight on every page. */
 const HEADER_TITLE_MAX = 200;
 
@@ -39,7 +58,11 @@ export function printRequest(
   const header = paper !== null && paper.header !== "none";
   return {
     // The page's own header boxes are put out: Chrome's is the one drawn.
-    html: forPaper(html, paper && { ...paper, header: "none" }, title),
+    html: forPaper(
+      withoutMeta(html),
+      paper && { ...paper, header: "none" },
+      title
+    ),
     setJavaScriptEnabled: false,
     rejectRequestPattern: ["^(?!(data|blob|about):)"],
     gotoOptions: { waitUntil: "load", timeout: 10_000 },

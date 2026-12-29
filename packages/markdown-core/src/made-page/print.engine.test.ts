@@ -15,9 +15,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { printRequest } from "./print.js";
-import { defaultRecipe, parsePaper, type PageType } from "./recipe.js";
-import { renderPage } from "./render.js";
+import { afterDoctype, printRequest } from "./print.js";
+import {
+  defaultRecipe,
+  parsePaper,
+  type PageSettings,
+  type PageType,
+} from "./recipe.js";
+import { forPaper, renderPage, sheetSize } from "./render.js";
 
 const BROWSER = process.env.PAGE_PRINT_TEST_URL;
 const OUT = process.env.PAGE_PRINT_TEST_OUT;
@@ -36,6 +41,12 @@ The north pier is closed.
 
 ${"Finish the deck before the autumn storms, then open the pier to boats. ".repeat(90)}
 `;
+
+/**
+ * What the pod adds before the page (`page-print.ts`, whose test pins this
+ * very string).
+ */
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">`;
 
 const post = (body: unknown) =>
   fetch(`${BROWSER}/pdf`, {
@@ -58,6 +69,34 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     const file = join(dir, `${name}.pdf`);
     writeFileSync(file, bytes);
     return file;
+  }
+  /**
+   * The preview's own page, photographed at its first sheet, to lie beside the
+   * PDF. Only for whoever looks: nothing is checked on it.
+   */
+  async function preview(
+    name: string,
+    html: string,
+    paper: PageSettings | null
+  ): Promise<void> {
+    if (!OUT) return;
+    const size = paper ? sheetSize(paper) : { width: 1280, height: 720 };
+    const still = paper
+      ? "main{width:100%;min-height:100vh;margin:0;border:0}"
+      : "section.slide{min-height:0;padding:0}.stage{width:100%;border:0}";
+    const res = await fetch(`${BROWSER}/screenshot`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        html: `${forPaper(html, paper, TITLE)}<style>${still}</style>`,
+        viewport: size,
+        options: { type: "png" },
+      }),
+    });
+    writeFileSync(
+      join(dir, `${name}-preview.png`),
+      Buffer.from(await res.arrayBuffer())
+    );
   }
   const page = (file: string, n: number) =>
     tool("pdftotext", "-layout", "-f", `${n}`, "-l", `${n}`, file, "-");
@@ -83,6 +122,7 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
   });
 
   it("a report: its fonts, its part numbers, its header on every page, on A4", async () => {
+    await preview("report", made("page"), parsePaper({}));
     const file = await print(
       "report",
       printRequest(made("page"), parsePaper({}), TITLE)
@@ -117,6 +157,11 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
   }, 60_000);
 
   it("a landscape sheet, with no header, is that", async () => {
+    await preview(
+      "landscape",
+      made("page"),
+      parsePaper({ paper: "letter-landscape", header: "none" })
+    );
     const file = await print(
       "landscape",
       printRequest(
@@ -129,15 +174,24 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     expect(page(file, 1).split(TITLE)).toHaveLength(2);
   }, 60_000);
 
+  it("a deck changed by hand prints what it says now", async () => {
+    const html = made("slides", TEXT.slice(0, 260)).replace(
+      "The north pier is closed.",
+      "The north pier <b>opens on Monday</b>."
+    );
+    await preview("slides-edited", html, null);
+    const file = await print("slides-edited", printRequest(html, null, TITLE));
+    expect(tool("pdftotext", file, "-")).toContain("opens on Monday");
+  }, 60_000);
+
   it("slides: one a page, each the slide's size", async () => {
     const html = made("slides", TEXT.slice(0, 260));
+    await preview("slides", html, null);
     const file = await print("slides", printRequest(html, null, TITLE));
     expect(pages(file)).toBe(html.match(/data-slide\b/g)!.length);
     expect(tool("pdfinfo", file)).toMatch(/Page size:\s+9(59|60)[.\d]* x 540/);
   }, 60_000);
 
-  // Without the pod's frame policy, which it adds on top (`page-print.ts`):
-  // scripts off and the refused requests hold on their own.
   /** What a hostile page may hold, each alone, so one cannot hide another. */
   const HOSTILE: Record<string, (reach: string) => string> = {
     script: (at) =>
@@ -152,21 +206,36 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     "embed, file": () => `<embed src="file:///etc/passwd">`,
   };
 
+  HOSTILE.redirect = (at) =>
+    `<meta http-equiv="refresh" content="0;url=${at}/go">`;
   HOSTILE["all of them"] = (() => {
     const each = Object.values(HOSTILE);
     return (at) => each.map((piece) => piece(at)).join("");
   })();
 
+  /** A hostile page printed as the pod prints it, less some of its barriers. */
+  async function hostile(
+    name: string,
+    piece: string,
+    change: (request: ReturnType<typeof printRequest>) => object,
+    start = "<!doctype html>"
+  ): Promise<string> {
+    hits = [];
+    const html = `${start}<html><head></head><body><main><p>Still here.</p>${piece}</main></body></html>`;
+    const request = printRequest(html, parsePaper({}), TITLE);
+    const file = await print(`hostile-${name.replace(/\W+/g, "-")}`, {
+      ...request,
+      ...change(request),
+    });
+    return tool("pdftotext", file, "-");
+  }
+
   it.each(Object.keys(HOSTILE))(
     "hostile page, %s: prints its words, runs nothing, reaches nothing",
     async (name) => {
-      hits = [];
-      const html = `<!doctype html><html><body><main><p>Still here.</p>${HOSTILE[name]!(reach)}</main></body></html>`;
-      const file = await print(
-        `hostile-${name.replace(/\W+/g, "-")}`,
-        printRequest(html, parsePaper({}), TITLE)
-      );
-      const text = tool("pdftotext", file, "-");
+      const text = await hostile(name, HOSTILE[name]!(reach), ({ html }) => ({
+        html: afterDoctype(html, POLICY),
+      }));
       expect(hits).toEqual([]);
       expect(text).not.toMatch(/RAN|root:|reached/);
       expect(text).toContain("Still here.");
@@ -174,14 +243,37 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     60_000
   );
 
-  it("a page that sends its reader away is printed or refused, and goes nowhere", async () => {
-    hits = [];
-    const html = `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${reach}/go"></head><body><main><p>Still here.</p></main></body></html>`;
-    const res = await post(printRequest(html, parsePaper({}), TITLE));
-    // The refused address can win over the print: then there is no page left.
-    expect([200, 400]).toContain(res.status);
+  it("the refused requests hold alone: no policy, scripts on", async () => {
+    const text = await hostile(
+      "requests-only",
+      HOSTILE["all of them"]!(reach),
+      () => ({ setJavaScriptEnabled: true })
+    );
     expect(hits).toEqual([]);
+    expect(text).not.toMatch(/root:|reached/);
+    // The page did run: it is the requests that were stopped.
+    expect(text).toContain("RAN");
   }, 60_000);
+
+  it.each(["", "\uFEFF", " \n\t", "\u00A0", "\v", "\u3000"])(
+    "the policy holds alone, scripts on and requests let through, after %j",
+    async (before) => {
+      const text = await hostile(
+        `policy-only-${[...before].map((c) => c.codePointAt(0)).join("-")}`,
+        HOSTILE.script!(reach) + HOSTILE.stylesheets!(reach),
+        ({ html }) => ({
+          html: afterDoctype(html, POLICY),
+          setJavaScriptEnabled: true,
+          rejectRequestPattern: [],
+        }),
+        `${before}<!doctype html>`
+      );
+      expect(hits).toEqual([]);
+      expect(text).not.toContain("RAN");
+      expect(text).toContain("Still here.");
+    },
+    60_000
+  );
 
   it("the address was there to reach: a plain request to this browser does", async () => {
     hits = [];
