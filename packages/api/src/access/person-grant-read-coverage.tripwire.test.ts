@@ -194,3 +194,92 @@ describe("every key-grant entry also enters the person grant", () => {
     expect(query).toContain("grantReadClauseFor(entities.id, ownerId)");
   });
 });
+
+/**
+ * EVERY automation step that reads records reads under its owner's team
+ * roles. The steps are DERIVED from the executor's switch (`case "<type>": {`
+ * at the node switch), never hand-listed: a new step type is red here until
+ * it is classified. A reading step names the functions that read, and each
+ * must AND `grantReadClauseFor`; any other step says why it reads no record.
+ */
+const READING_STEPS: Record<string, Array<[file: string, fn: string]>> = {
+  query: [
+    ["steps/query.ts", "executeQueryStep"],
+    ["steps/query.ts", "countNotListed"],
+  ],
+  entity_read: [["steps/entity-lookup.ts", "executeEntityReadStep"]],
+  related_entities: [["steps/entity-lookup.ts", "executeRelatedEntitiesStep"]],
+  messages_query: [
+    ["steps/messages-query.ts", "gatherLinkedDocuments"],
+    ["steps/messages-query.ts", "executeMessagesQueryStep"],
+  ],
+  runs_query: [["steps/ledger-query.ts", "executeRunsQueryStep"]],
+  proposals_query: [["steps/ledger-query.ts", "executeProposalsQueryStep"]],
+};
+const NO_RECORD_READ: Record<string, string> = {
+  command: "runs a door in-process, inside the run's person grant",
+  skill: "runs a door in-process, inside the run's person grant",
+  capability: "runs a door in-process, inside the run's person grant",
+  playbook_run:
+    "starts a playbook through its door, inside the run's person grant",
+  sub_automation: "starts another run, which enters ITS owner's roles",
+  claim: "a compare-and-set on automation_claims: no record is read",
+  output: "writes; its reads of the target go through the governed door",
+  fetch: "an outside HTTP call: no pod record",
+  condition: "decides over earlier steps' outputs",
+  guard: "decides over earlier steps' outputs",
+  compute: "computes over earlier steps' outputs",
+  select: "selects among earlier steps' outputs",
+  switch: "branches over earlier steps' outputs",
+  transform: "reshapes earlier steps' outputs",
+  loop: "repeats its body's steps, each classified here",
+  delay: "waits",
+};
+
+function functionBody(src: string, fn: string): string {
+  const start = src.search(new RegExp(`(export )?async function ${fn}\\b`));
+  if (start < 0) return "";
+  const rest = src.slice(start + 1);
+  const next = rest.search(/\n(export )?(async )?function /);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+describe("every automation step that reads records reads under its owner's roles", () => {
+  const workers = join(__dirname, "..", "..", "..", "jobs", "src", "workers");
+  const executor = readFileSync(
+    join(workers, "automation-executor.ts"),
+    "utf8"
+  );
+  const types = [
+    ...new Set(
+      [...executor.matchAll(/^ {12}case "([a-z_]+)": \{/gm)].map((m) => m[1]!)
+    ),
+  ].sort();
+
+  it("reads the executor's node switch (non-vacuity)", () => {
+    expect(types.length).toBeGreaterThanOrEqual(20);
+    expect(types).toEqual(expect.arrayContaining(Object.keys(READING_STEPS)));
+  });
+
+  it("every step type is classified", () => {
+    const unclassified = types.filter(
+      (t) => !(t in READING_STEPS) && !(t in NO_RECORD_READ)
+    );
+    expect(unclassified).toEqual([]);
+  });
+
+  it("each reading function ANDs the owner's grant clause", () => {
+    const missing = Object.entries(READING_STEPS).flatMap(([type, fns]) =>
+      fns
+        .filter(
+          ([file, fn]) =>
+            !functionBody(
+              readFileSync(join(workers, file), "utf8"),
+              fn
+            ).includes("grantReadClauseFor(")
+        )
+        .map(([file, fn]) => `${type}: ${file} ${fn}`)
+    );
+    expect(missing).toEqual([]);
+  });
+});

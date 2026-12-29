@@ -2,6 +2,7 @@
  * `messages_query` source step — reads a client's stored chat messages, with
  * the `all-channels` fan-out and `includeDocuments` linked-document gather.
  */
+import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import { inRunSpace } from "../../utils/run-space.js";
 import {
   db,
@@ -121,7 +122,9 @@ async function gatherLinkedDocuments(
     where: and(
       inArray(entities.id, [...readableEntities]),
       inRunSpace(entities.workspaceId, workspaceId),
-      isNull(entities.deletedAt)
+      isNull(entities.deletedAt),
+      // The run reads as its owner: their team roles (0595).
+      grantReadClauseFor(entities.id, ownerId)
     ),
     columns: { id: true, title: true, documentId: true },
   });
@@ -148,7 +151,8 @@ async function gatherLinkedDocuments(
     where: and(
       inArray(documents.id, documentIds),
       inRunSpace(documents.workspaceId, workspaceId),
-      isNull(documents.deletedAt)
+      isNull(documents.deletedAt),
+      grantReadClauseFor(documents.id, ownerId)
     ),
     columns: { id: true, title: true },
     limit: MESSAGES_QUERY_DOC_LIMIT,
@@ -250,7 +254,8 @@ export async function executeMessagesQueryStep(
         typeFilter,
         // SAME FLOOR as the single-channel path.
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        channelVisibilityWhere(ownerId),
+        grantReadClauseFor(channels.id, ownerId)
       ),
       columns: {
         id: true,
@@ -340,7 +345,8 @@ export async function executeMessagesQueryStep(
       where: and(
         eq(channels.id, channelId),
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        channelVisibilityWhere(ownerId),
+        grantReadClauseFor(channels.id, ownerId)
       ),
       columns: { id: true },
     });
@@ -361,7 +367,8 @@ export async function executeMessagesQueryStep(
         eq(channels.contextObjectId, subjectEntityId),
         eq(channels.channelType, ChannelType.EXTERNAL),
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        channelVisibilityWhere(ownerId),
+        grantReadClauseFor(channels.id, ownerId)
       ),
       columns: { id: true },
       orderBy: [desc(channels.updatedAt)],

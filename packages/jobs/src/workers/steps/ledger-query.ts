@@ -3,6 +3,7 @@
  * pod's own automation-run and proposal ledgers, floored by the SAME
  * visibility predicate the Runs/Proposals surfaces use.
  */
+import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
   db,
   eq,
@@ -201,6 +202,9 @@ export async function executeRunsQueryStep(
   // `gte()` (never a raw `drizzleSql` interpolation) — postgres.js cannot bind a
   // JS Date inside a raw template fragment; see postgres-sql-json lesson.
   if (since) conditions.push(gte(automationRuns.startedAt, since));
+  // The run reads as its owner: their team roles (0595).
+  const ownerReadsRuns = grantReadClauseFor(automationRuns.id, ownerId);
+  if (ownerReadsRuns) conditions.push(ownerReadsRuns);
 
   // Projection mirrors `getRun`'s run row (services/runs/index.ts) so the report
   // and RunDetailPanel name the same fields.
@@ -353,6 +357,9 @@ export async function executeProposalsQueryStep(
     );
   }
 
+  // The run reads as its owner: their team roles (0595).
+  const ownerReadsProposals = grantReadClauseFor(proposals.id, ownerId);
+  if (ownerReadsProposals) conditions.push(ownerReadsProposals);
   const rows = await db
     .select({
       id: proposals.id,

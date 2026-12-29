@@ -2,6 +2,7 @@
  * `entity_read` / `related_entities` / `claim` step executors — the workspace-
  * floored entity + relation lookups, plus the CAS claim primitive.
  */
+import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
   db,
   eq,
@@ -45,7 +46,9 @@ export async function executeEntityReadStep(
     .where(
       and(
         eq(entities.id, entityId),
-        entityInRunSpace(workspaceId, viewerUserId)
+        entityInRunSpace(workspaceId, viewerUserId),
+        // The run reads as its owner: their team roles (0595).
+        grantReadClauseFor(entities.id, viewerUserId)
       )
     )
     .limit(1);
@@ -76,7 +79,8 @@ export async function executeEntityReadStep(
         or(
           isNotNull(entityFacets.workspaceId),
           eq(entityFacets.userId, viewerUserId)
-        )
+        ),
+        grantReadClauseFor(entityFacets.id, viewerUserId)
       )
     );
 
@@ -131,7 +135,8 @@ export async function executeRelatedEntitiesStep(
         inRunSpace(relations.workspaceId, workspaceId),
         data.relationTypes?.length
           ? inArray(relations.type, data.relationTypes)
-          : undefined
+          : undefined,
+        grantReadClauseFor(relations.id, ownerId)
       )
     )
     .limit(limit);
@@ -155,9 +160,12 @@ export async function executeRelatedEntitiesStep(
   if (visibleRelatedIds.length === 0)
     return { entities: [], relations: [], count: 0 };
 
+  // The run reads as its owner: their team roles (0595).
+  const ownerReads = grantReadClauseFor(entities.id, ownerId);
   const conditions = [
     inArray(entities.id, visibleRelatedIds),
     entityInRunSpace(workspaceId, ownerId),
+    ...(ownerReads ? [ownerReads] : []),
   ];
   for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
     const value = resolveBoundValue(rawValue, context);
@@ -187,14 +195,16 @@ export async function executeRelatedEntitiesStep(
     .from(entities)
     .where(and(...conditions))
     .limit(limit);
-  // In no space a link may name a record the owner cannot read: leave it out.
-  const shown = workspaceId
-    ? relationRows
-    : relationRows.filter((r) =>
-        related.some(
-          (e) => e.id === r.sourceEntityId || e.id === r.targetEntityId
-        )
-      );
+  // In no space, or under a role that reads less, a link may name a record
+  // the owner cannot read: leave it out.
+  const shown =
+    workspaceId && !ownerReads
+      ? relationRows
+      : relationRows.filter((r) =>
+          related.some(
+            (e) => e.id === r.sourceEntityId || e.id === r.targetEntityId
+          )
+        );
   return { entities: related, relations: shown, count: related.length };
 }
 

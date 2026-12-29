@@ -145,6 +145,8 @@ export async function countNotListed(
           entities.userId,
           ownerId
         ),
+        // Only what the owner's team roles read is counted (0595).
+        grantReadClauseFor(entities.id, ownerId),
         drizzleSql`(${and(...here, looksAt)}) is not true`
       )
     );

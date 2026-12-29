@@ -107,6 +107,10 @@ import {
   resolveDocumentRoomAccess,
 } from "../utils/document-edit-access.js";
 import { executeQueryStep } from "@synap/jobs/workers/steps/query.js";
+import {
+  executeEntityReadStep,
+  executeRelatedEntitiesStep,
+} from "@synap/jobs/workers/steps/entity-lookup.js";
 import { eq } from "drizzle-orm";
 import { entities } from "@synap/database/schema";
 import { runForPerson } from "./person-grant.js";
@@ -326,6 +330,27 @@ const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
     runWithPersonGrantOf(u, () =>
       executeQueryStep(
         { profileSlug: "deal", limit: 20 },
+        { payload: {}, steps: {} } as never,
+        W,
+        u
+      )
+    ),
+  // The automation's lookup of the deal (`entity_read`): the Field
+  // worker's run finds nothing ("not visible"), the control's finds it.
+  "automation entity_read (jobs)": (u) =>
+    runWithPersonGrantOf(u, () =>
+      executeEntityReadStep(
+        { entityId: DEAL1 },
+        { payload: {}, steps: {} } as never,
+        W,
+        u
+      )
+    ),
+  // Its neighbours (`related_entities`): the deal linked to the engagement.
+  "automation related_entities (jobs)": (u) =>
+    runWithPersonGrantOf(u, () =>
+      executeRelatedEntitiesStep(
+        { entityId: ENG },
         { payload: {}, steps: {} } as never,
         W,
         u
