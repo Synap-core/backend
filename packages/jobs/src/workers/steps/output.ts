@@ -13,7 +13,6 @@ import {
   runWriteSpace,
 } from "../../utils/run-space.js";
 import { createHash, randomUUID } from "crypto";
-import { requiredPermissionFor } from "@synap/governance-policy";
 import { automationProposedSentence } from "@synap-core/types/proposals";
 import {
   db,
@@ -40,7 +39,7 @@ import {
   insertChannelMessage,
   ChannelRepository,
   canonicalLifecycleOptionKey,
-  verifyPermission,
+  teamRoleAllows,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import {
@@ -358,11 +357,11 @@ export async function entityCreateDedupeSkip(input: {
     workspaceId === null &&
     input.saveWorkspaceId &&
     (
-      await verifyPermission({
+      await teamRoleAllows({
         db,
         userId: ownerId,
-        workspace: { id: input.saveWorkspaceId },
-        requiredPermission: requiredPermissionFor("create"),
+        workspaceId: input.saveWorkspaceId,
+        act: "record.change",
       })
     ).allowed
       ? input.saveWorkspaceId

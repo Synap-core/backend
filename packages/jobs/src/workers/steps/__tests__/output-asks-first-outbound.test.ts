@@ -43,7 +43,7 @@ vi.mock("@synap/database", (importOriginal) =>
     or: vi.fn(),
     isNull: vi.fn(),
     insertChannelMessage: insertChannelMessageMock,
-    verifyPermission: vi.fn(),
+    teamRoleAllows: vi.fn(),
   })
 );
 vi.mock("@synap/database/agent-governance", () => ({

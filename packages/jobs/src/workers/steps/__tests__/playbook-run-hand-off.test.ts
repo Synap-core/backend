@@ -44,7 +44,7 @@ vi.mock("@synap/database", (importOriginal) =>
     proposals: {},
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: vi.fn(),
-    verifyPermission: vi.fn(),
+    teamRoleAllows: vi.fn(),
     countWorkerPendingApprovals: vi.fn(async () => 0),
   })
 );

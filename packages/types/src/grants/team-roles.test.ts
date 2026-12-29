@@ -12,6 +12,7 @@ import {
   maxRoleAnswer,
   roleAnswer,
   seatRoleOfBase,
+  stricterAnswer,
   systemKeyOfSeatRole,
   systemRoleActs,
   systemRolePermissions,
@@ -90,6 +91,11 @@ describe("what a role answers", () => {
     for (const base of ["owner", "admin", "editor"] as const)
       for (const act of INTERACTION_ROLE_ACTS)
         expect(table[base]![act]).toBe("goes_ahead");
+    // The old table's "manage": owners and admins.
+    expect(table.owner!["space.manage"]).toBe("goes_ahead");
+    expect(table.admin!["space.manage"]).toBe("goes_ahead");
+    expect(table.editor!["space.manage"]).toBe("asks_first");
+    expect(table.admin!["record.change"]).toBe("goes_ahead");
   });
 
   it("a viewer never interacts, the Member row (on the Viewer base) goes ahead; a default never loosens", () => {
@@ -159,6 +165,24 @@ describe("what a role answers", () => {
     ).toBe("goes_ahead");
   });
 
+  it("a role on Viewer never goes ahead, whatever is stored; it may still be stricter", () => {
+    const viewer = (said: "never" | "asks_first" | "goes_ahead") => ({
+      base: "viewer" as const,
+      acts: { "record.change": said },
+    });
+    expect(roleAnswer(viewer("goes_ahead"), "record.change")).toBe(
+      "asks_first"
+    );
+    expect(roleAnswer(viewer("never"), "record.change")).toBe("never");
+    // An Admin told to go ahead does.
+    expect(
+      roleAnswer(
+        { base: "admin", acts: { "record.delete": "goes_ahead" } },
+        "record.delete"
+      )
+    ).toBe("goes_ahead");
+  });
+
   it("a stored word that is no answer reads as never", () => {
     expect(
       roleAnswer(
@@ -207,16 +231,20 @@ describe("what a role answers", () => {
     expect(answerWithin("never", "asks_first")).toBe(true);
     expect(answerWithin("goes_ahead", "asks_first")).toBe(false);
     expect(answerWithin("asks_first", "asks_first")).toBe(true);
+    expect(stricterAnswer("goes_ahead", "asks_first")).toBe("asks_first");
+    expect(stricterAnswer("never", "asks_first")).toBe("never");
   });
 
   it("only acts a check reads may be answered today", () => {
     expect(ANSWERED_ROLE_ACTS).toEqual([
+      "record.change",
       "record.delete",
       "message.post",
       "comment.create",
       "session.start",
       "ask.answer",
       "proposal.approve",
+      "space.manage",
     ]);
   });
 

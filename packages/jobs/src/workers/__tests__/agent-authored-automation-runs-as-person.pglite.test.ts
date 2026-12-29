@@ -16,7 +16,7 @@
  * `checkAutomationWriteOrPropose`, `proposeAutomationWrite`, PGlite tables
  * derived from the Drizzle schema. Stubbed, each a seam with its own suite:
  * the ladder itself (`resolveAgentGovernanceDecision`, keyed on the principal
- * it is asked about), RBAC (`verifyPermission`, records who it checks), the
+ * it is asked about), RBAC (`teamRoleAllows`, records who it checks), the
  * proposal insert, the run spine (`registerPlaybookRunner`), session
  * open/close and narration. What this does NOT run: `route()` and the IS —
  * the spine is handed `userId`, and `route()`'s roster-for-a-person rule is
@@ -51,7 +51,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       h.sessions.push(input);
       return { sessionId: randomUUID(), reused: false };
     },
-    verifyPermission: async (input: { userId: string }) => {
+    teamRoleAllows: async (input: { userId: string }) => {
       h.rbac.push(input.userId);
       return { allowed: true };
     },

@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockDbSelect,
   mockDbInsert,
   mockInsertValues,
@@ -25,7 +25,7 @@ const {
   mockDeriveProjectId,
   mockInsertPendingProposal,
 } = vi.hoisted(() => ({
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
   mockDbSelect: vi.fn(),
   mockDbInsert: vi.fn(),
   /** Captures the receipt row handed to `db.insert(proposals).values(...)`. */
@@ -81,7 +81,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p1", slug: "task" });
@@ -203,7 +203,7 @@ const keyedBy = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockVerifyPermission.mockResolvedValue({ allowed: true });
+  mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   mockResolveSessionOnce.mockResolvedValue("sess-for-project");
   mockDeriveProjectId.mockResolvedValue(null);
   mockFocusProject.mockResolvedValue(null);

@@ -3,7 +3,7 @@
  * ROLE lets them write (0597, design 0c7c93e2 step 4), by the gate's own check
  * (`teamRoleWriteRefusal`).
  *
- * Real, on PGlite: `decideAutomationWrite`, RBAC (`verifyPermission`), the
+ * Real, on PGlite: `decideAutomationWrite`, RBAC (`teamRoleAllows`), the
  * team role reads and the real 0597 migration. Stubbed: the agent ladder (the
  * owner is a person, so their RBAC decides alone) and side effects.
  *

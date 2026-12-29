@@ -7,10 +7,9 @@ import {
   entities,
   entityFacets,
   personOfOwner,
-  verifyPermission,
+  teamRoleAllows,
   type EntityWriteDecision,
 } from "@synap/database";
-import { requiredPermissionFor } from "@synap/governance-policy";
 import type { AnyColumn, SQL } from "drizzle-orm";
 import { runEntityVisibilityWhere } from "../workers/entity-query-scope.js";
 
@@ -146,11 +145,11 @@ export async function noSpaceLinkRefusal(
   input: { saveWorkspaceId: string; ownerId: string }
 ): Promise<string | null> {
   const { saveWorkspaceId, ownerId } = input;
-  const rbac = await verifyPermission({
+  const rbac = await teamRoleAllows({
     db,
     userId: ownerId,
-    workspace: { id: saveWorkspaceId },
-    requiredPermission: requiredPermissionFor("create"),
+    workspaceId: saveWorkspaceId,
+    act: "record.change",
   });
   if (!rbac.allowed) return rbac.reason || "Permission denied";
   if (config.workspaceId && config.workspaceId !== saveWorkspaceId) {

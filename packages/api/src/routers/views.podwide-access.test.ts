@@ -13,7 +13,7 @@
  * Both halves now go through ONE predicate, `assertViewAccess`.
  *
  * THE PREDICATE (and why it cannot over-admit):
- *   · `view.workspaceId` set  → `verifyPermission` at the requested level —
+ *   · `view.workspaceId` set  → `teamRoleAllows` at the requested level —
  *     byte-identical to what each call site already called. UNCHANGED.
  *   · `view.workspaceId` NULL → `view.userId === callerUserId` and nothing
  *     else. `views.userId` is `notNull` in the schema ("Creator"), so this is a
@@ -25,7 +25,7 @@
  * The pod-wide branch touches no database, so these assertions are executable
  * without Postgres. The workspace branch is untouched behaviour and is pinned
  * structurally below (every former hard-throw site now routes through the one
- * predicate) rather than re-tested through a live `verifyPermission`.
+ * predicate) rather than re-tested through a live `teamRoleAllows`.
  */
 
 import { describe, it, expect } from "vitest";
@@ -82,12 +82,10 @@ describe("every views door goes through the ONE predicate", () => {
   });
 
   it("no door hand-rolls its own view permission check any more", () => {
-    // `verifyPermission({ … workspace: { id: view.workspaceId } … })` used to
+    // `teamRoleAllows({ … workspaceId: view.workspaceId … })` used to
     // be copy-pasted into seven procedures; it now exists exactly once, inside
     // `assertViewAccess`.
-    expect(SRC.match(/workspace: \{ id: view\.workspaceId \}/g)?.length).toBe(
-      1
-    );
+    expect(SRC.match(/workspaceId: view\.workspaceId,/g)?.length).toBe(1);
   });
 
   it("all eight view doors call assertViewAccess (updateContent: 32710558d)", () => {

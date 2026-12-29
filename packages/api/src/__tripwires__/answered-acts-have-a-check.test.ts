@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
-import { ANSWERED_ROLE_ACTS } from "@synap-core/types/grants";
+import {
+  ACT_OF_PERMISSION,
+  ANSWERED_ROLE_ACTS,
+} from "@synap-core/types/grants";
 
 /**
  * TRIPWIRE — the acts a team role may answer for (`ANSWERED_ROLE_ACTS`, the
@@ -12,13 +15,17 @@ import { ANSWERED_ROLE_ACTS } from "@synap-core/types/grants";
  * the page says it does. An act a check reads but the list does not name would
  * be an answer nobody can see or change.
  *
- * A check is a call `roleAnswerOf(<db>, "<act>", …)` in a non-test file of
- * packages/api/src or packages/jobs/src. What it does NOT see: an act passed as
- * a variable (write the literal at the call), and a call that is never reached
- * (the gate's own test, `record-delete-answer.real-gate.pglite.test.ts`, proves
- * the deletion one is).
+ * A check is a call `roleAnswerOf(<db>, "<act>", …)` or `teamRoleAllows({ …,
+ * act: "<act>" })` in a non-test file of packages/api/src, packages/jobs/src
+ * or packages/database/src; and the acts of `ACT_OF_PERMISSION`, which the
+ * gate asks for every write's level (`ACT_OF_PERMISSION[`, held below to be
+ * in the gate's source). What it does NOT see: an act passed as a variable
+ * (write the literal at the call), and a call that is never reached (the
+ * gate's own test, `record-delete-answer.real-gate.pglite.test.ts`, proves
+ * the deletion, change and manage ones are).
  */
 const READ = /roleAnswerOf\(\s*[^,()]+,\s*"([a-z_]+\.[a-z_]+)"/g;
+const ALLOWS = /teamRoleAllows\(\{[^}]*?\bact:\s*"([a-z_]+\.[a-z_]+)"/g;
 
 function tsFiles(dir: string, acc: string[] = []): string[] {
   if (!existsSync(dir)) return acc;
@@ -41,11 +48,19 @@ function tsFiles(dir: string, acc: string[] = []): string[] {
 const files = [
   ...tsFiles(join(process.cwd(), "src")),
   ...tsFiles(join(process.cwd(), "..", "jobs", "src")),
+  ...tsFiles(join(process.cwd(), "..", "database", "src")),
 ];
 const read = new Map<string, string[]>();
-for (const file of files)
-  for (const [, act] of readFileSync(file, "utf8").matchAll(READ))
-    read.set(act!, [...(read.get(act!) ?? []), file]);
+const note = (act: string, file: string) =>
+  read.set(act, [...(read.get(act) ?? []), file]);
+for (const file of files) {
+  const text = readFileSync(file, "utf8");
+  for (const [, act] of text.matchAll(READ)) note(act!, file);
+  for (const [, act] of text.matchAll(ALLOWS)) note(act!, file);
+}
+const GATE = join(process.cwd(), "src", "utils", "permission-check.ts");
+if (readFileSync(GATE, "utf8").includes("ACT_OF_PERMISSION["))
+  for (const act of Object.values(ACT_OF_PERMISSION)) if (act) note(act, GATE);
 
 describe("the acts a person may change are the acts a check reads", () => {
   it("the scan sees the code and can still see a check", () => {
@@ -57,6 +72,17 @@ describe("the acts a person may change are the acts a check reads", () => {
         ),
       ].length
     ).toBe(1);
+    expect(
+      [
+        ...`await teamRoleAllows({
+          db,
+          userId,
+          workspaceId: input.workspaceId,
+          act: "space.manage",
+        })`.matchAll(ALLOWS),
+      ].map((m) => m[1])
+    ).toEqual(["space.manage"]);
+    expect(readFileSync(GATE, "utf8")).toContain("ACT_OF_PERMISSION[");
     expect(read.size).toBeGreaterThan(0);
   });
 

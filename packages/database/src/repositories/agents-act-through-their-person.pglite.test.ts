@@ -1,7 +1,7 @@
 /**
  * An agent is never a space or project member: it acts through its person's
  * membership, at most as an editor. Proved on PGlite through the gate's
- * membership step (`verifyPermission` → `getMembership` →
+ * membership step (`teamRoleAllows` → `getMembership` →
  * `membershipHolderIds`) and the person removal door
  * (`WorkspaceMemberRepository.remove`): a removed person's agent loses the
  * space on every path, a seat an agent still holds grants nothing, an agent
@@ -19,10 +19,8 @@ import { is, SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { WorkspaceMemberRepository } from "./workspace-member-repository.js";
-import {
-  getProjectMembership,
-  verifyPermission,
-} from "../utils/permissions.js";
+import { getProjectMembership, teamRoleAllows } from "../utils/permissions.js";
+import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -110,11 +108,11 @@ const can = async (
   asAgent?: boolean
 ) =>
   (
-    await verifyPermission({
+    await teamRoleAllows({
       db,
       userId,
-      workspace: { id: workspaceId },
-      requiredPermission,
+      workspaceId,
+      act: ACT_OF_PERMISSION[requiredPermission],
       asAgent,
     })
   ).allowed;

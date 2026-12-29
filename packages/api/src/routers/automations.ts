@@ -126,11 +126,10 @@ import {
   syncScheduleWaits,
   withCronTimezone,
   syncPlaybookRunStarters,
-  verifyPermission,
+  teamRoleAllows,
   pinAutomationPlaybooks,
   playbookRefsStartedBy,
 } from "@synap/database";
-import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   AutomationColumnsPatch,
   InsertedAutomation,
@@ -801,11 +800,11 @@ async function assertValidSaveSpace(
         "triggerConfig.saveWorkspaceId is only for an automation that covers all spaces: this one belongs to a space and saves there.",
     });
   }
-  const access = await verifyPermission({
+  const access = await teamRoleAllows({
     db: database,
     userId,
-    workspace: { id: read.value },
-    requiredPermission: requiredPermissionFor("create"),
+    workspaceId: read.value,
+    act: "record.change",
   });
   if (!access.allowed) {
     throw new TRPCError({
@@ -3116,11 +3115,11 @@ export const automationsRouter = router({
       } else if (input.workspaceId) {
         // Operator direct write — enforce workspace RBAC (deny if not permitted),
         // but never propose. Pod-wide (no workspaceId) is owner-implicit.
-        const result = await verifyPermission({
+        const result = await teamRoleAllows({
           db: database,
           userId: ctx.userId!,
-          workspace: { id: input.workspaceId },
-          requiredPermission: requiredPermissionFor("create"),
+          workspaceId: input.workspaceId,
+          act: "record.change",
         });
         if (!result.allowed) {
           throw new TRPCError({

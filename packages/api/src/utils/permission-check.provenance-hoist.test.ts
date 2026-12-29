@@ -18,7 +18,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockDbSelect,
   mockDbInsert,
   mockInsertValues,
@@ -26,7 +26,7 @@ const {
   mockDeriveProjectId,
   mockInsertPendingProposal,
 } = vi.hoisted(() => ({
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
   mockDbSelect: vi.fn(),
   mockDbInsert: vi.fn(),
   /** Captures the receipt row handed to `db.insert(proposals).values(...)`. */
@@ -82,7 +82,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p1", slug: "task" });
@@ -179,7 +179,7 @@ const PROPOSE_METADATA = { writesRequireProposal: true };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockVerifyPermission.mockResolvedValue({ allowed: true });
+  mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   mockResolveSessionOnce.mockResolvedValue("sess-hoisted");
   mockDeriveProjectId.mockResolvedValue("proj-1");
   mockInsertPendingProposal.mockResolvedValue({
@@ -270,7 +270,7 @@ describe("auto-approved agent write — session provenance", () => {
 
   it("never mints for a DENIED write — a refused write gets no session", async () => {
     setupAgentSelectSequence({ capabilities: ["nothing"] });
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });

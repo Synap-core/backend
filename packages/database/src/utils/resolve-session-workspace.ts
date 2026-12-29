@@ -38,7 +38,7 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import { playbooks } from "../schema/playbooks.js";
 import { projects } from "../schema/projects.js";
 import { workspaces } from "../schema/workspaces.js";
-import { verifyPermission } from "./permissions.js";
+import { teamRoleAllows } from "./permissions.js";
 
 export const SESSION_WORKSPACE_RUNGS = [
   "explicit",
@@ -132,7 +132,7 @@ export function workspacePlacementPatch(
 
 /**
  * The membership rule an ungated run is placed by: `actorId` is a member of
- * `workspaceId` whose role may write — `verifyPermission`, the rule the
+ * `workspaceId` whose role may write — `teamRoleAllows`, the rule the
  * governance gate's own check starts from.
  */
 export async function workspaceMemberMayWrite(
@@ -140,11 +140,11 @@ export async function workspaceMemberMayWrite(
   actorId: string,
   workspaceId: string
 ): Promise<boolean> {
-  const result = await verifyPermission({
+  const result = await teamRoleAllows({
     db,
     userId: actorId,
-    workspace: { id: workspaceId },
-    requiredPermission: "write",
+    workspaceId,
+    act: "record.change",
   });
   return result.allowed;
 }

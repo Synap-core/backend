@@ -28,7 +28,7 @@ const {
   mockReturning,
   mockInsertPendingProposal,
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockBroadcast,
   mockNotifyFromProposal,
   mockCreateEventBackedProposal,
@@ -40,7 +40,7 @@ const {
   mockReturning: vi.fn(),
   mockInsertPendingProposal: vi.fn(),
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn(),
+  mockTeamRoleAllows: vi.fn(),
   mockBroadcast: vi.fn().mockResolvedValue(undefined),
   mockNotifyFromProposal: vi.fn().mockResolvedValue(undefined),
   mockCreateEventBackedProposal: vi.fn(),
@@ -113,7 +113,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p-1", slug: "task" });
     },
@@ -209,7 +209,7 @@ describe("previewPermissionDecision — decision-only governance door", () => {
       proposal: { id: "proposal-1" },
       deduped: false,
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   it("reports EXECUTE without writing the auto-approve receipt", async () => {
@@ -261,7 +261,7 @@ describe("previewPermissionDecision — decision-only governance door", () => {
   });
 
   it("reports DENY with the same reason on an RBAC failure (non-agent caller)", async () => {
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });
@@ -296,7 +296,7 @@ describe("previewPermissionDecision — decision-only governance door", () => {
   });
 
   it("reports DENY for an agent whose person is not a workspace member, filing nothing", async () => {
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });

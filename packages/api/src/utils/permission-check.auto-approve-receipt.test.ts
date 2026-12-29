@@ -27,7 +27,7 @@ const {
   mockValues,
   mockReturning,
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
 } = vi.hoisted(() => ({
   mockDbInsert: vi.fn(),
   mockDbSelect: vi.fn(),
@@ -36,7 +36,7 @@ const {
   // stamped onto the write's `.completed` event (events.proposal_id, 0231).
   mockReturning: vi.fn(),
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -101,7 +101,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p-1", slug: "task" });
     },
@@ -175,7 +175,7 @@ describe("checkPermissionOrPropose — auto-approve receipt", () => {
     mockReturning.mockResolvedValue([{ id: "receipt-1" }]);
     mockValues.mockReturnValue({ returning: mockReturning });
     mockDbInsert.mockImplementation(() => ({ values: mockValues }));
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockResolvedValue({
       decision: "execute",
       explicitAutoApproveFor: ["entity.create"],

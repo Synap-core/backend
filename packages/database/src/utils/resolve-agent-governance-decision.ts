@@ -119,7 +119,7 @@ export * from "./agent-limit.js";
  *   documented DRIFT RISK); this collapses them.
  *
  * WHAT STAYS WITH EACH CALLER (deliberately NOT here):
- *   - Step (a) the RBAC `verifyPermission` call and its FAILURE handling — the
+ *   - Step (a) the RBAC `teamRoleAllows` call and its FAILURE handling — the
  *     chat door files role-insufficient proposals on failure,
  *     the automation door simply denies. Those side effects diverge, so RBAC is
  *     each caller's concern; this helper runs AFTER RBAC has passed.
@@ -127,7 +127,7 @@ export * from "./agent-limit.js";
  *     audit row, broadcasts) — legitimately different between the two doors.
  *
  * This helper is PURE of side effects: it reads two rows and returns a plain
- * verdict. `db` is INJECTED (like `verifyPermission({ db, … })`) so the caller's
+ * verdict. `db` is INJECTED (like `teamRoleAllows({ db, … })`) so the caller's
  * connection — and the test's mock — flow straight through.
  */
 

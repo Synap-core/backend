@@ -75,6 +75,11 @@ export const ROLE_ACTS = [
   "session.start",
   "ask.answer",
   "proposal.approve",
+  /**
+   * Managing a space: its agents, and making a cell version live. What a
+   * member role's "manage" meant before team roles.
+   */
+  "space.manage",
 ] as const;
 export type RoleAct = (typeof ROLE_ACTS)[number];
 
@@ -83,14 +88,21 @@ export type RoleAct = (typeof ROLE_ACTS)[number];
  * nothing reads would change nothing. A tripwire pins that each one has a
  * reader (`answered-acts-have-a-check.test.ts`); an act joins the list with
  * its check.
+ *
+ * Three are the levels the member roles' old permission table spoke of
+ * (`ACT_OF_PERMISSION`, below): changing things ("write"), deleting
+ * ("delete"), managing the space ("manage"). Reading is no act: every seat
+ * reads, and a role narrows reading through its permissions.
  */
 export const ANSWERED_ROLE_ACTS = [
+  "record.change",
   "record.delete",
   "message.post",
   "comment.create",
   "session.start",
   "ask.answer",
   "proposal.approve",
+  "space.manage",
 ] as const satisfies readonly RoleAct[];
 
 /**
@@ -135,6 +147,22 @@ export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
 export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
   return (ANSWERED_ROLE_ACTS as readonly string[]).includes(act);
 }
+
+/**
+ * The act each level of the member roles' old permission table is now asked
+ * as (`requiredPermissionFor`, `@synap/governance-policy`, still names a
+ * write's level). Reading is no act: every seat reads (null), and a role
+ * narrows reading through its permissions, never an answer.
+ */
+export const ACT_OF_PERMISSION = {
+  read: null,
+  write: "record.change",
+  delete: "record.delete",
+  manage: "space.manage",
+} as const satisfies Record<
+  "read" | "write" | "delete" | "manage",
+  AnsweredRoleAct | null
+>;
 
 /** A role's answers, by act. An act it does not name takes its base's. */
 export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
@@ -200,10 +228,14 @@ export function teamRoleBase(
  * checks did before team roles (and the defaults of #2968). An owner goes
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
- * switch). A viewer asks first for everything, except that it never
- * interacts (an interaction act: posting, commenting, starting a session,
- * answering): "viewer can only view" (founder, 29 Dec 2026). Admin and editor
- * go ahead for interaction acts.
+ * switch), and an editor asks first to manage the space (`space.manage`). A
+ * viewer asks first for everything, except that it never interacts (an
+ * interaction act: posting, commenting, starting a session, answering):
+ * "viewer can only view" (founder, 29 Dec 2026). Admin and editor go ahead
+ * for interaction acts.
+ *
+ * THE one table of what a member role may do: every role check reads it,
+ * through the role a person holds (`teamRoleAllows`, `@synap/database`).
  *
  * Pinned by `team-roles.test.ts`: a default never becomes looser by a release,
  * since a default changed here changes what people may do on every pod.
@@ -213,8 +245,11 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
     case "owner":
       return "goes_ahead";
     case "admin":
-    case "editor":
       return act === "record.delete" ? "asks_first" : "goes_ahead";
+    case "editor":
+      return act === "record.delete" || act === "space.manage"
+        ? "asks_first"
+        : "goes_ahead";
     case "viewer":
       return isInteractionRoleAct(act) || act === APPROVE_ACT
         ? "never"
@@ -258,6 +293,11 @@ export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
   if (!isRoleAnswer(said)) return "never";
   const max = maxRoleAnswer(role.base, act);
   return answerWithin(said, max) ? said : max;
+}
+
+/** The stricter of two answers. */
+export function stricterAnswer(a: RoleAnswer, b: RoleAnswer): RoleAnswer {
+  return answerWithin(a, b) ? a : b;
 }
 
 /** Is answer `inner` no looser than `outer`? */

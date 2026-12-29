@@ -17,12 +17,12 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
  */
 
 const {
-  verifyPermissionMock,
+  teamRoleAllowsMock,
   resolveDecisionMock,
   insertPendingProposalMock,
   broadcastMock,
 } = vi.hoisted(() => ({
-  verifyPermissionMock: vi.fn(async () => ({ allowed: true })),
+  teamRoleAllowsMock: vi.fn(async () => ({ allowed: true })),
   // Verdict keyed by the principal the ladder is resolved against.
   resolveDecisionMock: vi.fn(
     async (input: {
@@ -110,7 +110,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
   eq: vi.fn(),
   and: vi.fn(),
   proposals: {},
-  verifyPermission: verifyPermissionMock,
+  teamRoleAllows: teamRoleAllowsMock,
   ProposalStatus: { PENDING: "pending" },
   insertPendingProposal: insertPendingProposalMock,
 }));
@@ -144,8 +144,8 @@ const baseOpts = {
 } as const;
 
 beforeEach(() => {
-  verifyPermissionMock.mockClear();
-  verifyPermissionMock.mockResolvedValue({ allowed: true });
+  teamRoleAllowsMock.mockClear();
+  teamRoleAllowsMock.mockResolvedValue({ allowed: true });
   resolveDecisionMock.mockClear();
   insertPendingProposalMock.mockClear();
   insertPendingProposalMock.mockResolvedValue({

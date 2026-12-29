@@ -13,7 +13,7 @@
  *      enqueued: `resolveAutomationPrincipal`, the entity_update step, the
  *      move door (`moveStatusFromAutomation`), the REAL governance gate
  *      (`checkAutomationWriteOrPropose` → `resolveAgentGovernanceDecision` →
- *      `decideAgentPolicy`), RBAC (`verifyPermission`) and the compare-and-set
+ *      `decideAgentPolicy`), RBAC (`teamRoleAllows`) and the compare-and-set
  *      write (`applyStatusMove`).
  * PGlite tables are derived from the Drizzle schema. Stubbed, each with its
  * own suite: event delivery and the job queue (captured), the run session

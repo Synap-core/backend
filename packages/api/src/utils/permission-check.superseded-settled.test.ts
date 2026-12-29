@@ -16,14 +16,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockInsertPendingProposal,
   mockValues,
   mockEmitReviewed,
   mockDiscardBlob,
 } = vi.hoisted(() => ({
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn(),
+  mockTeamRoleAllows: vi.fn(),
   mockInsertPendingProposal: vi.fn(),
   mockValues: vi.fn(),
   mockEmitReviewed: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     // The gate refuses an entity create whose kind does not resolve (4c).
     ProfileResolutionService: class {
       async resolveProfile(slug: string) {
@@ -120,7 +120,7 @@ describe("a superseded version gets the rest of its withdrawal", () => {
       deduped: false,
       superseded: [{ id: "proposal-1", workspaceId: "ws-123", data: STAGED }],
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockResolvedValue({
       decision: "propose",
       reason: "A person approves this.",

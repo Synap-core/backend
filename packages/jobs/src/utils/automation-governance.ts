@@ -26,7 +26,7 @@
  * is a supplementary nudge, mirrored here for parity.
  *
  * Ladder (precedence order, all in `resolveAgentGovernanceDecision` except RBAC):
- *   1. RBAC via verifyPermission (effective user = owning agent's user id) — here
+ *   1. RBAC via teamRoleAllows (effective user = owning agent's user id) — here
  *   2. CBAC capabilities allowlist (deny if the agent lacks the capability)
  *   3. ADMIN_ACTIONS → always propose
  *   4. writesRequireProposal → propose on writes
@@ -36,13 +36,13 @@
  *
  * NEVER loosens an existing check. When the owning agent cannot be resolved as
  * an agent user (e.g. createdBy is a plain human), governance falls back to the
- * SAME human-RBAC path a direct human write would take (verifyPermission only),
+ * SAME human-RBAC path a direct human write would take (teamRoleAllows only),
  * which is not a relaxation — it is identical to a human acting directly.
  */
 
 import {
   db,
-  verifyPermission,
+  teamRoleAllows,
   ProposalStatus,
   insertPendingProposal,
   findExistingPendingDuplicate,
@@ -84,6 +84,7 @@ import {
   readRunSubjectIds,
   ruleBatchRunSentence,
 } from "@synap-core/types/proposals";
+import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 import { queueReceiptReactions } from "../workers/reactions.js";
 
 const logger = createLogger({ module: "automation-governance" });
@@ -320,12 +321,13 @@ async function decideAutomationWriteByLadder(
   // Map action → required RBAC permission (canonical map in @synap/governance-policy).
   const requiredPermission = requiredPermissionFor(action);
 
-  // 1. RBAC: the owner's workspace role gates the action.
-  const rbac = await verifyPermission({
+  // 1. RBAC: what the owner's team role in the space answers for the act
+  // (no space: refused).
+  const rbac = await teamRoleAllows({
     db,
     userId: ownerId,
-    workspace: workspaceId ? { id: workspaceId } : undefined,
-    requiredPermission,
+    workspaceId,
+    act: ACT_OF_PERMISSION[requiredPermission],
   });
 
   if (!rbac.allowed) {
@@ -1164,7 +1166,7 @@ async function proposeAutomationWrite(opts: {
   // OWNER FLOOR (0248) — the EFFECTIVE USER of the acting principal. An
   // automation run has no request context, so unlike every other door there is
   // no `ctx.userId` to read. This door's own RBAC ladder already answers it:
-  // step 1 above runs `verifyPermission` with "effective user = owning agent's
+  // step 1 above runs `teamRoleAllows` with "effective user = owning agent's
   // user id". So the fallback is `agentUserId` — the agent IS its own effective
   // principal here.
   //

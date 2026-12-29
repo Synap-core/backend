@@ -20,7 +20,7 @@ const {
   mockReturning,
   mockInsertPendingProposal,
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockBroadcast,
   mockNotifyFromProposal,
   mockCreateEventBackedProposal,
@@ -32,7 +32,7 @@ const {
   mockReturning: vi.fn(),
   mockInsertPendingProposal: vi.fn(),
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn(),
+  mockTeamRoleAllows: vi.fn(),
   mockBroadcast: vi.fn().mockResolvedValue(undefined),
   mockNotifyFromProposal: vi.fn().mockResolvedValue(undefined),
   mockCreateEventBackedProposal: vi.fn(),
@@ -105,7 +105,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p-1", slug: "task" });
     },
@@ -172,7 +172,7 @@ const BASE = {
 describe("checkPermissionOrPropose → resolver: the document a document/update targets", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockResolvedValue({ decision: "propose", reason: "r" });
   });
 

@@ -48,7 +48,6 @@ const SEAT_INSERT =
 /** Raw reads left, per file (relative to `packages/`). Ceilings only fall. */
 const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/access/door.ts": 1,
-  "api/src/lib/permissions.ts": 1,
   "api/src/routers/admin-source-configs.ts": 1,
   "api/src/routers/agent-users.ts": 2,
   "api/src/routers/ai-provider-credentials.ts": 2,

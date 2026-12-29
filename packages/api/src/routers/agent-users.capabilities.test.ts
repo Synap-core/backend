@@ -28,7 +28,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
-    verifyPermission: async () => ({ allowed: true, role: "admin" }),
+    teamRoleAllows: async () => ({ allowed: true, role: "admin" }),
     db: {
       select: () => ({
         from: () => ({

@@ -78,13 +78,12 @@ import {
   subjectReachInSpace,
   usableInSpaceWhere,
   withSpaceGrants,
-  verifyPermission,
+  teamRoleAllows,
   userVisibleWhere,
   workspaces,
   type FlowDefinition,
 } from "@synap/database";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
-import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   Playbook,
   PlaybookRun,
@@ -2672,11 +2671,11 @@ export const playbooksRouter = router({
       // An agent files for its person, never for the approver: a person who
       // may not create playbooks here cannot have one filed in their name.
       if (input.agentUserId && ctx.workspaceId) {
-        const allowed = await verifyPermission({
+        const allowed = await teamRoleAllows({
           db: await getDb(),
           userId: owner.ownerId,
-          workspace: { id: ctx.workspaceId },
-          requiredPermission: requiredPermissionFor("create"),
+          workspaceId: ctx.workspaceId,
+          act: "record.change",
         });
         if (!allowed.allowed) {
           throw new TRPCError({

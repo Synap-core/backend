@@ -18,10 +18,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockGov, mockVerifyPermission, mockInsertPendingProposal, mockValues } =
+const { mockGov, mockTeamRoleAllows, mockInsertPendingProposal, mockValues } =
   vi.hoisted(() => ({
     mockGov: vi.fn(),
-    mockVerifyPermission: vi.fn(),
+    mockTeamRoleAllows: vi.fn(),
     mockInsertPendingProposal: vi.fn(),
     mockValues: vi.fn(),
   }));
@@ -64,7 +64,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
   };
 });
 
@@ -125,7 +125,7 @@ describe("the policy sentence is not the proposer's reasoning", () => {
       proposal: { id: "proposal-1" },
       deduped: false,
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockResolvedValue({
       decision: "propose",
       reason: POLICY,

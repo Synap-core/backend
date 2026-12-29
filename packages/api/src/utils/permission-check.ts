@@ -25,7 +25,11 @@ import {
   skillTitleName,
   type RuleSkillLike,
 } from "@synap-core/types/skill-rule";
-import { spacesCoveredWhole } from "@synap-core/types/grants";
+import {
+  ACT_OF_PERMISSION,
+  defaultRoleAnswer,
+  spacesCoveredWhole,
+} from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
 import {
@@ -1534,7 +1538,7 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
  * 1. No workspaceId → auto-granted (personal resource)
  * 2. Map action → required permission
  * 3. Determine effective user: agentUserId (if provided) or userId
- * 4. Call verifyPermission() with effective user
+ * 4. Ask the person's team role (`teamRoleAllows`): an agent through its person
  * 5. If denied → return { denied: true }
  * 5b. Untrusted issuer (issuer.trusted === false) → proposal, after RBAC,
  *     regardless of source. Absent issuer → legacy behavior.
@@ -2051,6 +2055,11 @@ async function evaluatePermission(
           : null;
       if (deleteAnswer?.answer === "never")
         return { denied: true, reason: ROLE_NEVER_DELETES };
+      // Any other act the role answers "never" for: not done, nor asked for,
+      // by the person or the AI acting for them (whose answer is never
+      // looser than its person's: `teamRoleAllows`).
+      if (!removes && checked.answer === "never")
+        return { denied: true, reason: ROLE_NEVER_DOES };
 
       // What the person's team role lets them write (`team-role-write-check.ts`).
       // After the delete answer, so "never" keeps its own words. A member
@@ -2060,9 +2069,11 @@ async function evaluatePermission(
         : null;
       if (roleDenied) return { denied: true, reason: roleDenied };
 
-      // The answer decides a deletion the seat's member role may reach (an
-      // owner may let a role delete without asking). A viewer is never let
-      // delete: a role never goes beyond its base, whatever is stored on it.
+      // A deletion: the answer at the record's nearest place, for the seat's
+      // member role to reach (an owner may let a role delete without asking).
+      // A viewer is never let delete: a role never goes beyond its base. Any
+      // other removal (a purge) is never let through by an answer: only a role
+      // that deletes by default (an owner) goes ahead; the rest asks.
       const result =
         deleteAnswer && !agentUserId && judged.action === "delete"
           ? {
@@ -2071,7 +2082,12 @@ async function evaluatePermission(
                 deleteAnswer.answer === "goes_ahead" &&
                 (checked.allowed || checked.role !== "viewer"),
             }
-          : checked;
+          : removes &&
+              checked.allowed &&
+              defaultRoleAnswer(checked.role ?? "viewer", "record.delete") !==
+                "goes_ahead"
+            ? { ...checked, allowed: false }
+            : checked;
 
       // A member whose role is not enough, replaying exactly what somebody who
       // may decide it approved: that yes is the consent, so it is not asked
@@ -5503,7 +5519,11 @@ async function createProposal(args: {
   };
 }
 
-/** `verifyPermission`'s reason for an actor that is not a member of the space. */
+/** What somebody whose role answers "never" for a write here is told. */
+export const ROLE_NEVER_DOES =
+  "Your role may not do this here. The pod's owners and admins can change what your role may do in Permissions.";
+
+/** `teamRoleAllows`'s reason for an actor that is not a member of the space. */
 export const WORKSPACE_MEMBERSHIP_MISS =
   "User is not a member of this workspace";
 
@@ -5525,12 +5545,12 @@ async function verifyWorkspaceAccess(opts: {
   requiredPermission: ReturnType<typeof requiredPermissionFor>;
   asAgent?: boolean;
 }) {
-  const { verifyPermission } = await import("@synap/database");
-  return verifyPermission({
+  const { teamRoleAllows } = await import("@synap/database");
+  return teamRoleAllows({
     db,
     userId: opts.userId,
-    workspace: { id: opts.workspaceId },
-    requiredPermission: opts.requiredPermission,
+    workspaceId: opts.workspaceId,
+    act: ACT_OF_PERMISSION[opts.requiredPermission],
     asAgent: opts.asAgent,
   });
 }

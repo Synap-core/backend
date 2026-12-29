@@ -72,11 +72,10 @@ import {
   personChangedRecordsSince,
   proposals,
   ProposalStatus,
-  verifyPermission,
+  teamRoleAllows,
 } from "@synap/database";
 import { liveRelationWhere, relations } from "@synap/database/schema";
 import { enqueueSearchIndex, getBoss } from "@synap/events";
-import { requiredPermissionFor } from "@synap/governance-policy";
 import { createLogger } from "@synap-core/core";
 import type { Context } from "../../context.js";
 import type { MaterializeProgress } from "../../utils/materialize-composite.js";
@@ -155,22 +154,39 @@ interface RecordRow {
 
 /**
  * May `userId` remove this record? The rule of the single delete, asked once
- * per place: a role in its space that may delete, or (in no space) its owner
- * or a pod admin. `decidedIn`: the space whose own approval ladder already let
- * this person decide the request, as for a single deletion.
+ * per place: in its space, what their team role answers for deleting a record
+ * (`teamRoleAllows`); in no space, its owner or a pod admin. `decidedIn`: the
+ * space whose own approval ladder already let this person decide the request,
+ * as for a single deletion.
+ *
+ * `filing`: the request is being filed, and filing is asking. So a role that
+ * ASKS FIRST may put the record in the request (an owner or a role told to go
+ * ahead decides it), as it may ask for a single deletion. Two stay at going
+ * ahead: an AI's request (it asks only for what its person may do alone) and
+ * a role on Viewer (it never asks to delete).
  */
-function removalRule(userId: string, decidedIn?: string | null) {
+function removalRule(
+  userId: string,
+  opts: { decidedIn?: string | null; filing?: { byAgent: boolean } } = {}
+) {
+  const { decidedIn, filing } = opts;
   const asked = new Map<string, Promise<boolean>>();
   const ask = async (row: RecordRow): Promise<boolean> => {
     if (row.workspaceId) {
       if (row.workspaceId === decidedIn) return true;
-      const { allowed } = await verifyPermission({
+      const held = await teamRoleAllows({
         db,
         userId,
-        workspace: { id: row.workspaceId },
-        requiredPermission: requiredPermissionFor("delete"),
+        workspaceId: row.workspaceId,
+        act: "record.delete",
       });
-      return allowed;
+      if (held.allowed) return true;
+      return (
+        !!filing &&
+        !filing.byAgent &&
+        held.answer === "asks_first" &&
+        held.role !== "viewer"
+      );
     }
     try {
       await mayDecideOnRecord(row, userId, "record.delete");
@@ -261,7 +277,9 @@ export async function proposeEntityDeletions(
   }
 
   const outside = await outsideTheGrant([...rows.values()]);
-  const mayRemove = removalRule(userId);
+  const mayRemove = removalRule(userId, {
+    filing: { byAgent: !!agentUserId },
+  });
   // A team role answers for a delete at the record's NEAREST place: a seat on
   // one of its projects, else its space. So the answer is shared only by
   // records of one space, one kind AND the same live projects.
@@ -503,7 +521,7 @@ export async function applyDeletePack(args: {
     kept: { gone: 0, changed: 0, not_allowed: 0 },
     leftOutByReviewer: 0,
   };
-  const mayRemove = removalRule(args.userId, args.workspaceId);
+  const mayRemove = removalRule(args.userId, { decidedIn: args.workspaceId });
   let done = 0;
   for (const chunk of chunksOf(pack.items, DELETE_PACK_CHUNK)) {
     const removedBefore = chunk

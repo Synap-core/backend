@@ -21,7 +21,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // to the top of the file (vitest hoists vi.mock calls at transform time, which
 // runs before const declarations in module scope).
 const {
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockDbSelect,
   mockDbInsert,
   mockResolveProfile,
@@ -31,7 +31,7 @@ const {
   mockPodAdminMemberFindFirst,
   mockRequestRaiseProposalCap,
 } = vi.hoisted(() => ({
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
   mockDbSelect: vi.fn(),
   mockDbInsert: vi.fn(),
   // Default: profile resolves (existing profile). Individual tests override
@@ -150,7 +150,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     // The gate reads the ambient acting agent before the supplied option (the
     // D12 attribution floor). This suite supplies `agentUserId` explicitly, so
     // "no ambient scope" is the correct stub and preserves its existing cases.
@@ -665,7 +665,7 @@ describe("checkPermissionOrPropose — filesystem blocklist", () => {
 
 describe("checkPermissionOrPropose — CBAC (capability-based access control)", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   it("denies when agent has capability list that excludes the requested action", async () => {
@@ -778,7 +778,7 @@ describe("checkPermissionOrPropose — CBAC (capability-based access control)", 
 
 describe("checkPermissionOrPropose — issuer trust", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   it("proposes when issuer is untrusted, even though RBAC passes and there is no agent/AI source", async () => {
@@ -823,7 +823,7 @@ describe("checkPermissionOrPropose — issuer trust", () => {
   });
 
   it("still denies an untrusted issuer when RBAC fails (deny precedes propose)", async () => {
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "no write role",
     });
@@ -843,7 +843,7 @@ describe("checkPermissionOrPropose — issuer trust", () => {
 
 describe("checkPermissionOrPropose — writesRequireProposal", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   it("creates a proposal when assistant agent performs entity.create", async () => {
@@ -938,7 +938,7 @@ describe("checkPermissionOrPropose — writesRequireProposal", () => {
 
 describe("checkPermissionOrPropose — session force-propose governance", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     // Clear call history too — this file has no global clearAllMocks, so the
     // short-circuit assertion below would otherwise see calls from sibling tests.
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
@@ -1049,7 +1049,7 @@ describe("checkPermissionOrPropose — session force-propose governance", () => 
 
 describe("checkPermissionOrPropose — focus_session lifecycle close escape", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
   });
 
@@ -1126,7 +1126,7 @@ describe("checkPermissionOrPropose — focus_session lifecycle close escape", ()
 
 describe("checkPermissionOrPropose — ADMIN_ACTIONS always propose", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   it("creates a proposal for workspace.update even when not an assistant agent", async () => {
@@ -1208,7 +1208,7 @@ describe("checkPermissionOrPropose — ADMIN_ACTIONS always propose", () => {
 
 describe("checkPermissionOrPropose — agent proposal cap (F2 floor)", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockEmitAiDecision.mockClear();
   });
 
@@ -1757,7 +1757,7 @@ describe("checkPermissionOrPropose — agent proposal cap (F2 floor)", () => {
 
 describe("checkPermissionOrPropose — legacy AI-sourced path (no agentUserId)", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   });
 
   /**
@@ -2185,7 +2185,7 @@ describe("checkPermissionOrPropose — anonymous principal routed through decide
   }
 
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
     insertedRows = [];
     mockDbInsert.mockImplementation(() => ({
@@ -2464,7 +2464,7 @@ describe("checkPermissionOrPropose — anonymous principal routed through decide
 
 describe("checkPermissionOrPropose — entity-create profile guardrail", () => {
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockResolveProfile.mockReset();
     mockResolveProfile.mockResolvedValue({ id: "profile-1", slug: "task" });
     // Reset select mock to the benign default (no agent row) so the guardrail,
@@ -2567,7 +2567,7 @@ describe("checkPermissionOrPropose — human-proposer (insufficient-role member)
 
   beforeEach(() => {
     // A member with an insufficient role (editor attempting an owner-only write).
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "Insufficient workspace permissions (role: editor)",
       role: "editor",
@@ -2608,7 +2608,7 @@ describe("checkPermissionOrPropose — human-proposer (insufficient-role member)
   });
 
   it("denies a NON-member human (membership miss → no role) — no proposal rights for outsiders", async () => {
-    mockVerifyPermission.mockResolvedValue({
+    mockTeamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });
@@ -2800,7 +2800,7 @@ describe("checkPermissionOrPropose — #4 origin-trust activation (sourceMessage
   }
 
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
   });
 
@@ -2943,7 +2943,7 @@ describe("checkPermissionOrPropose — 4d pod-admin schema change (property_def/
     )?.governanceReason;
 
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
     // A SYSTEM kind: no home workspace, no owning user → pod-admin-owned.
     mockResolveProfile.mockResolvedValue({
@@ -3110,7 +3110,7 @@ describe("checkPermissionOrPropose — agent receipt names the deciding governan
   }
 
   beforeEach(() => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockFocusSessionFindFirst.mockReset().mockResolvedValue(undefined);
     insertedRows = [];
     mockDbInsert.mockImplementation(() => ({
