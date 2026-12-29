@@ -172,6 +172,7 @@ import {
  * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
+ * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -248,6 +249,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
   // 65: printed by this test in backend#3076's draft run (the Mac runs no tests).
   65: "5b471040dc16802ec970116509ed5746e4419f59731aac80042037913a1f69b1",
+  // 66: this test's own shape code run on the devbox (the same script
+  // reproduces the recorded 65 hash); CI checks it.
+  66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
 };
 
 describe("the frame contract's version", () => {
@@ -690,5 +694,18 @@ describe("the frame contract at 64", () => {
         },
       })?.surface.placement
     ).toBe("side");
+  });
+});
+
+describe("the frame contract at 66", () => {
+  it("is at least 66 from a deck edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(66);
+    expect(CELL_BRIDGE_READ_OPS["slides.get"]).toEqual(["documentId"]);
+    expect(isCellBridgeSynapOnlyReadOp("slides.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_slides).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      deck: "structure!",
+    });
   });
 });

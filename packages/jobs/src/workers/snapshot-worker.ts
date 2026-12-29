@@ -138,6 +138,8 @@ export async function handleDocumentRestore(
       {
         content: restoredBuffer,
         ...(version.mimeType ? { mimeType: version.mimeType } : {}),
+        // The deck that drew this body, or none.
+        structure: version.structure,
         checkpoint: { message: `Restored from version ${version.version}` },
       }
     );

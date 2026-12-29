@@ -9852,6 +9852,7 @@ export interface AttachedLooks {
 }
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
+	"slides",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -10185,6 +10186,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "sessions.room": readonly [
 		"channelId"
 	];
+	readonly "slides.get": readonly [
+		"documentId"
+	];
 	readonly "source.image": readonly [
 		"provider",
 		"kind",
@@ -10328,6 +10332,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_slides: {
+		readonly baseRevision: "posint!";
+		readonly deck: "structure!";
+		readonly documentId: "uuid!";
 	};
 	readonly start_session: {
 		readonly goal: "text!";
@@ -14609,6 +14618,8 @@ export interface RendererBundleDefaultsRow {
 	views?: Record<string, string>;
 	/** The cell that draws a text document (frame contract v6). */
 	document?: string;
+	/** The cell slides are edited in (frame contract 66). */
+	slides?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -58519,6 +58530,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 			};
 		}>;
+		saveSlides: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				deck: unknown;
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				revision: number;
+			};
+		}>;
 		saveVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
@@ -58528,6 +58550,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		slides: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				deck: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_slides";
 			};
 		}>;
 		startSession: import("@trpc/server").TRPCMutationProcedure<{

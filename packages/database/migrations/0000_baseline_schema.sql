@@ -851,6 +851,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "content_revision"         integer NOT NULL DEFAULT 1,
   "working_state_revision"   integer,
   "metadata"                 jsonb,
+  "structure"                jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
   "released_version_id"      uuid,
@@ -875,6 +876,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_updated_at" time
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "content_revision" integer NOT NULL DEFAULT 1;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_revision" integer;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
+-- 0600: what a person edits when the body is its printed result (a deck).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
@@ -907,6 +910,7 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "structure"   jsonb,
   "kind"           text,
   "release_number" integer,
   "label"          text,
@@ -921,6 +925,8 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0600: the deck that stood with this body.
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0533: the release fields (NULL kind = a draft; guards live in 0533).
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
