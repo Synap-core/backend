@@ -23,7 +23,10 @@
  *    refused to an agent and to a person of no standing;
  *  - each reader that asks the table itself (not the shared floor) finds the
  *    document before its delete and not after: diagnose, the graph, a
- *    question's picture, a session's report;
+ *    question's picture, a session's report, its outputs and its designs;
+ *  - a release promoted while the document is being deleted marks nothing;
+ *  - a create undone, then approved again: the new document takes the id, and
+ *    a deleted one that holds a release refuses and stays;
  *  - the purge takes only what is over 30 days deleted and nothing keeps: a
  *    released document, a Library item and a record's body stay, with files.
  */
@@ -39,6 +42,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     owed: [] as Array<Record<string, unknown>>,
     removedFiles: [] as string[],
+    /** Runs once inside a promote, between its edit floor and its lock. */
+    midPromote: null as null | (() => Promise<void>),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -107,6 +112,21 @@ vi.mock("../../utils/audit-log.js", () => ({
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
+vi.mock("../../utils/fan-out-origin.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/fan-out-origin.js")>();
+  return {
+    ...actual,
+    resolveFanOutOrigin: async (
+      ...args: Parameters<typeof actual.resolveFanOutOrigin>
+    ) => {
+      const act = h.midPromote;
+      h.midPromote = null;
+      await act?.();
+      return actual.resolveFanOutOrigin(...args);
+    },
+  };
+});
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { and, db, eq, runWithActingAgent } from "@synap/database";
@@ -126,6 +146,11 @@ import { findSessionDocumentId } from "../session-document/session-document.js";
 import { SESSION_DOCUMENT_LABEL } from "../session-document/label.js";
 import { readHeroMedia } from "../signals/signal-heroes.js";
 import { whiteboardsRouter } from "../../routers/whiteboards.js";
+import { listOutputsForSessions } from "../focus-sessions/session-outputs.js";
+import { readSessionDesigns } from "../focus-sessions/session-designs.js";
+import { promoteDocumentVersion } from "../document-versions/promote-release.js";
+import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
+import { registerDocumentExecutors } from "../../routers/proposals/executors/document.js";
 
 const OWNER = randomUUID();
 const STRANGER = randomUUID();
@@ -209,6 +234,7 @@ beforeAll(async () => {
 beforeEach(() => {
   h.owed.length = 0;
   h.removedFiles.length = 0;
+  h.midPromote = null;
 });
 
 describe("requestDocumentDelete: an agent's ask", () => {
@@ -614,5 +640,140 @@ describe("readers that ask the table themselves", () => {
     expect(await findSessionDocumentId(sessionId)).toBeNull();
     await restoreDocument({ documentId: id, userId: OWNER });
     expect(await findSessionDocumentId(sessionId)).toBe(id);
+  });
+
+  it("a session's deleted page is no design, and its output has no live name or preview", async () => {
+    const sessionId = randomUUID();
+    const id = await seedDocument("Page as it is named now");
+    await q(`update documents set type = 'html' where id = $1`, [id]);
+    await q(
+      `insert into artifacts (id, session_id, user_id, kind, ref_id, title)
+       values ($1, $2, $3, 'document', $4, 'Page as it was attached')`,
+      [randomUUID(), sessionId, OWNER, id]
+    );
+    const sessions = [{ id: sessionId, expectedOutputs: [] }];
+    const output = async () =>
+      (await listOutputsForSessions(db, sessions)).get(sessionId)!.outputs[0]!;
+    const designs = async () =>
+      (await readSessionDesigns(db, sessions)).get(sessionId)!.map((d) => d.id);
+
+    expect(await designs()).toEqual([id]);
+    expect(await output()).toMatchObject({
+      title: "Page as it is named now",
+      media: { documentId: id, documentType: "html" },
+    });
+
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    expect(await designs()).toEqual([]);
+    // The session's own ledger still says it made something.
+    expect((await output()).title).toBe("Page as it was attached");
+    expect(await output()).not.toHaveProperty("media");
+  });
+});
+
+describe("a release promoted while its document is being deleted", () => {
+  it("is refused and marks nothing", async () => {
+    const id = await seedDocument("Racing");
+    const versionId = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id)
+       values ($1, $2, 1, 'v1', 2, 'user', $3)`,
+      [versionId, id, OWNER]
+    );
+    let deletedMidWay = false;
+    h.midPromote = async () => {
+      await applyDocumentDelete({ documentId: id, userId: OWNER });
+      deletedMidWay = true;
+    };
+
+    await expect(
+      promoteDocumentVersion({
+        documentId: id,
+        versionId,
+        userId: OWNER,
+        proposalId: randomUUID(),
+      })
+    ).rejects.toMatchObject({
+      name: "DocumentReleaseError",
+      code: "NOT_FOUND",
+    });
+
+    // It passed the edit floor: the lock is what refused it.
+    expect(deletedMidWay).toBe(true);
+    expect(
+      await q(
+        `select v.release_number, d.released_version_id
+           from document_versions v join documents d on d.id = v.document_id
+          where v.id = $1`,
+        [versionId]
+      )
+    ).toEqual([{ release_number: null, released_version_id: null }]);
+  });
+});
+
+describe("a document create that was undone, then approved again", () => {
+  /** The proposal's own document, deleted by the undo. */
+  async function seedUndone(): Promise<{ id: string; proposalId: string }> {
+    const id = await seedDeleted("First copy", 1);
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, data, created_by)
+       values ($1, 'document', $2, 'create', 'pending', '{}'::jsonb, $3)`,
+      [proposalId, id, OWNER]
+    );
+    await q(`update documents set source_proposal_id = $2 where id = $1`, [
+      id,
+      proposalId,
+    ]);
+    return { id, proposalId };
+  }
+  const approve = (id: string, proposalId: string) => {
+    registerDocumentExecutors();
+    return proposalExecRegistry.resolve("document/create", "create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "document",
+        proposalType: "create",
+        targetId: id,
+        workspaceId: null,
+        agentUserId: null,
+        // An external link: a document with no bytes to upload.
+        data: { title: "Second copy", url: "https://example.test/doc" },
+      },
+      payload: {},
+      userId: OWNER,
+      input: { proposalId },
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+      },
+    } as never);
+  };
+  const titleOf = async (id: string) =>
+    (
+      await q<{ title: string }>(`select title from documents where id = $1`, [
+        id,
+      ])
+    )[0]?.title;
+
+  it("the deleted copy gives its id to the one approved now", async () => {
+    const { id, proposalId } = await seedUndone();
+    await expect(approve(id, proposalId)).resolves.toMatchObject({
+      primaryId: id,
+    });
+    expect(await titleOf(id)).toBe("Second copy");
+    expect(await deletedAtOf(id)).toBeNull();
+    expect(h.removedFiles).toEqual([`files/${id}.md`]);
+  });
+
+  it("one that holds a release refuses, and stays as it was", async () => {
+    const { id, proposalId } = await seedUndone();
+    await seedRelease(id);
+    await expect(approve(id, proposalId)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await titleOf(id)).toBe("First copy");
+    expect(await deletedAtOf(id)).not.toBeNull();
+    expect(h.removedFiles).toEqual([]);
   });
 });
