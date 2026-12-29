@@ -169,10 +169,10 @@ const leading = (style: keyof typeof PAGE_TEXT_STYLES) =>
 
 /** Everything a `.page` needs, in the stored page and in the editor alike. */
 export const LAYOUT_CSS = `
-.page{container:page/inline-size;box-sizing:border-box;--page-ink:var(--synap-text);--page-paper:var(--synap-background);--page-line:var(--synap-border-color);--page-soft:var(--synap-background-surface);--page-tint:var(--synap-primary-light);--page-primary:var(--synap-primary);--page-on-primary:var(--synap-primary-foreground,var(--synap-background));--deck-muted:var(--synap-muted);color:var(--page-ink)}
+.page{container:page/inline-size;box-sizing:border-box;--page-ink:var(--synap-text);--page-paper:var(--synap-background);--page-line:var(--synap-border-color);--page-soft:var(--synap-background-surface);--page-tint:var(--synap-primary-light);--page-primary:var(--synap-primary);--page-button:var(--synap-primary-button,var(--synap-primary));--page-on-button:var(--synap-primary-button-text,var(--synap-background));--deck-muted:var(--synap-muted);color:var(--page-ink)}
 .page *{box-sizing:border-box}
-.page[data-theme=ink],.page .fill-ink{--page-ink:var(--synap-background);--page-paper:var(--synap-text);--page-primary:var(--synap-background);--page-on-primary:var(--synap-text);--page-line:color-mix(in srgb,var(--page-ink) 30%,transparent);--page-soft:color-mix(in srgb,var(--page-ink) 10%,transparent);--page-tint:color-mix(in srgb,var(--page-ink) 18%,transparent);--deck-muted:color-mix(in srgb,var(--page-ink) 72%,transparent);background:var(--page-paper);color:var(--page-ink)}
-.page[data-theme=ink] .fill-ink{--page-ink:var(--synap-text);--page-paper:var(--synap-background);--page-primary:var(--synap-primary);--page-on-primary:var(--synap-primary-foreground,var(--synap-background))}
+.page[data-theme=ink],.page .fill-ink{--page-ink:var(--synap-background);--page-paper:var(--synap-text);--page-primary:var(--synap-background);--page-button:var(--synap-background);--page-on-button:var(--synap-text);--page-line:color-mix(in srgb,var(--page-ink) 30%,transparent);--page-soft:color-mix(in srgb,var(--page-ink) 10%,transparent);--page-tint:color-mix(in srgb,var(--page-ink) 18%,transparent);--deck-muted:color-mix(in srgb,var(--page-ink) 72%,transparent);background:var(--page-paper);color:var(--page-ink)}
+.page[data-theme=ink] .fill-ink{--page-ink:var(--synap-text);--page-paper:var(--synap-background);--page-primary:var(--synap-primary);--page-button:var(--synap-primary-button,var(--synap-primary));--page-on-button:var(--synap-primary-button-text,var(--synap-background))}
 .page[data-numbered]{counter-reset:part}
 .sec{position:relative}.fill-soft{background:var(--page-soft)}.fill-tint{background:var(--page-tint)}
 .sec.line{border-top:1px solid var(--page-line)}
@@ -199,7 +199,7 @@ ${LINE_CSS}.b a{color:var(--page-primary)}
 .b figure{margin:0}.b img{display:block;width:100%;height:auto}
 .b figcaption{margin-top:var(--synap-space-100,.5rem);color:var(--deck-muted);font-size:14px}
 .b .go{display:inline-block;padding:.6em 1.1em;border-radius:var(--synap-radius-control,.5rem);border:1px solid transparent;line-height:1.3;text-decoration:none;font-weight:var(--synap-weight-medium,500)}
-.b .go-filled.c-primary{background:var(--page-primary);color:var(--page-on-primary)}.b .go-filled.c-text{background:var(--page-ink);color:var(--page-paper)}.b .go-filled.c-muted{background:var(--page-tint);color:var(--page-ink)}
+.b .go-filled.c-primary{background:var(--page-button);color:var(--page-on-button)}.b .go-filled.c-text{background:var(--page-ink);color:var(--page-paper)}.b .go-filled.c-muted{background:var(--page-tint);color:var(--page-ink)}
 .b .go-plain.c-text,.b .go-outline.c-text{color:var(--page-ink)}.b .go-plain.c-muted,.b .go-outline.c-muted{color:var(--deck-muted)}
 .b .go-outline{border-color:currentColor}.b .go-plain{padding-left:0;padding-right:0;text-decoration:underline}
 .b hr{border:0;margin:0}

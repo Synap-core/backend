@@ -253,6 +253,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 66: this test's own shape code run on the devbox (the same script
   // reproduces the recorded 65 hash); CI checks it.
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
+  67: "84d7b573ba8a2775d5ca12a7702b9412c478f07841054567a37b6f5bbe98270a",
 };
 
 describe("the frame contract's version", () => {
