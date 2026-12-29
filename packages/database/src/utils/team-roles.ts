@@ -35,7 +35,7 @@ import {
   type TeamRolePlaceKind,
   type TeamRoleSystemKey,
 } from "@synap-core/types/grants";
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
 import { projectMembers } from "../schema/project-members.js";
@@ -225,13 +225,12 @@ async function roleOfSeat(
   database: Database,
   seat: Seat
 ): Promise<HeldTeamRole> {
-  if (seat.teamRoleId) {
+  {
     const [row]: RoleRow[] = await database
       .select(roleColumns)
       .from(grantRoles)
-      .where(
-        and(eq(grantRoles.id, seat.teamRoleId), eq(grantRoles.forPeople, true))
-      )
+      .where(and(eq(grantRoles.base, seat.role), eq(grantRoles.forPeople, true)))
+      .orderBy(sql`${grantRoles.systemKey} IS NOT NULL`)
       .limit(1);
     const base = row?.base as MemberRole | null | undefined;
     // Honoured only while the seat's role is the role's base (see the head).
