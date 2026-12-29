@@ -546,7 +546,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     const made = (type: string) => ({
       documentId: "d0",
       revision: 1,
-      recipe: { type },
+      recipe: { type, template: "blank", settings: {} },
     });
     beforeEach(() => {
       answer = { ...page(PAGE), canEdit: true };
