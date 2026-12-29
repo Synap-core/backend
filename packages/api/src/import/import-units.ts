@@ -8,7 +8,10 @@
  * Intelligence Service labels each one through its import label route
  * (`POST /api/import/label`, decision 7: capture's `structure` route is not
  * touched), and every unit ends made, merged or skipped with its reason
- * (decision 4). One record per unit (decision 2). This file holds the parts
+ * (decision 4). One record per unit (decision 2), except a unit whose label
+ * says it only continues the idea of an earlier unit under the same headings
+ * (`joins`): it joins that unit's record (one record per idea, founder,
+ * round 37). This file holds the parts
  * that need no pod: the batches and their context, the kinds offered, the
  * label calls with the model pinned, and the checks on what a label says.
  * `import-deep.ts` turns labels into records.
@@ -133,11 +136,20 @@ export function canLabel(client: unknown): client is LabelCapableClient {
 export interface UnitsEngineStats {
   /**
    * Units of the notes the model answered for: each is made, merged into
-   * another record (of the run or of the pod), or skipped and listed with its
-   * reason (`extractedFolded`, reason "skipped").
+   * another record (of the run or of the pod), skipped and listed with its
+   * reason (`extractedFolded`, reason "skipped"), or joined to the record of
+   * the earlier unit whose idea it continues (`joined`).
    */
   units: number;
   skipped: number;
+  /** Units whose text joined the record of an earlier unit they continue (`joins`). */
+  joined: number;
+  /**
+   * Joins not honoured: refused by the pod (a later unit, one not made a
+   * record, other headings, an unknown unit), or dropped by the IS (its
+   * `join_dropped` flag). Each such unit is made as its own record.
+   */
+  joinRefused: number;
   /** Notes short enough to stay a note: no unit was labelled (decision 3). */
   stubNotes: number;
   /** Label calls answered. */
@@ -159,6 +171,8 @@ export interface UnitsEngineStats {
 export const emptyUnitsEngineStats = (): UnitsEngineStats => ({
   units: 0,
   skipped: 0,
+  joined: 0,
+  joinRefused: 0,
   stubNotes: 0,
   batches: 0,
   notLabelled: 0,

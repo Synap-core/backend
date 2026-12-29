@@ -261,6 +261,8 @@ async function count(
  * moved back or deleted is missed, and one from before both never fills its
  * place. A check that names its own `windowDays` asks about a period, and falls
  * with it. One that was refused is not counted twice.
+ * A number field (`entities.aggregate`) is read since the goal began by the
+ * verb itself (`runMeasureCheck`), here as on its first count.
  */
 export async function countNow(g: MeasuredGrade): Promise<Counted> {
   const now = await count(g);

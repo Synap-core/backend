@@ -110,7 +110,7 @@ import {
 } from "../schemas/playbook-process.js";
 import {
   goalCriterionKeysSchema,
-  sessionCriteriaSchema,
+  playbookCriteriaSchema,
 } from "../schemas/session-criteria.js";
 import {
   goalChecksDifferLine,
@@ -832,7 +832,7 @@ export const updateInputSchema = z.object({
   /** See `createInputSchema.stages` — validated, `category` required. */
   stages: playbookStagesSchema.optional(),
   /** See `createInputSchema.criteria`. */
-  criteria: sessionCriteriaSchema.optional(),
+  criteria: playbookCriteriaSchema.optional(),
   /**
    * See `playbookDefinitionSchema.tools` — REPLACES the list (the same
    * all-optional PATCH contract `params` has), the ONE door's schema.

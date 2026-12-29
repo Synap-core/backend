@@ -18,7 +18,7 @@
 import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { GOAL_VIEW_COPY, type GoalCriterionRow } from "@synap-core/types/goal";
+import { type GoalCriterionRow } from "@synap-core/types/goal";
 import { readDuplicateCheck } from "@synap-core/types/proposals";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -489,7 +489,7 @@ export function CriterionNext({
       {...look(primary && !lead && !settled)}
       onPress={onAcceptWithSource}
     >
-      {GOAL_VIEW_COPY.acceptWithSource}
+      {t("goal.row.acceptWithSource")}
     </Button>
   );
   const own = onAcceptOwn && (
@@ -499,7 +499,7 @@ export function CriterionNext({
       {...look(primary && !lead && !settled)}
       onPress={onAcceptOwn}
     >
-      {GOAL_VIEW_COPY.acceptOwn}
+      {t("goal.row.acceptOwn")}
     </Button>
   );
   const none = source

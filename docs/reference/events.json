@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 207,
+  "eventCount": 208,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3957,6 +3957,25 @@
         "type": "connector",
         "id": "the tool row that holds the connection"
       },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "CONNECTOR_OFFER_UPDATED",
+      "type": "connector.offer_update.completed",
+      "label": "Tools offered to the team changed",
+      "domain": "Connectors",
+      "description": "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).",
+      "subject": { "type": "connector", "id": "team-tools" },
       "source": "pod",
       "class": "fact",
       "reach": "log",
