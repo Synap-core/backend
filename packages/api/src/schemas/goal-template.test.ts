@@ -140,6 +140,34 @@ describe("a goal template in a package", () => {
     expect(problems({ goalTemplate: "x".repeat(2000) })).toEqual([]);
   });
 
+  describe("a filter's value as a param", () => {
+    const filtered = (value: unknown) => ({
+      criteria: [
+        human("aim"),
+        {
+          ...counted,
+          check: {
+            ...counted.check,
+            params: {
+              ...counted.check.params,
+              filters: [{ field: "title", operator: "equals", value }],
+            },
+          },
+        },
+      ],
+    });
+    const at = "criteria.1.check.params.filters.0.value";
+
+    it("is accepted when it names a declared param, and a literal still is", () => {
+      expect(problems(filtered({ param: "pieces" }))).toEqual([]);
+      expect(problems(filtered("Run"))).toEqual([]);
+    });
+
+    it("is refused when the param is not declared", () => {
+      expect(problems(filtered({ param: "practice" }))).toContain(at);
+    });
+  });
+
   describe("windowDays as a param", () => {
     const windowed = (
       windowDays: unknown,
