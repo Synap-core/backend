@@ -39,8 +39,6 @@ export const PDF_COPY_EN = {
     "The PDF engine is off on this pod, so nothing ran. A pod admin turns it on (the stirling-pdf service, STIRLING_URL; for a web page, page-render, PAGE_RENDER_URL).",
   "pdf.refusal.engine_down":
     "The PDF engine is not answering right now, so nothing was made. Try again in a few minutes.",
-  "pdf.refusal.too_many_pages":
-    "You have a PDF of a page in the making, or asked for many in the last minutes, so nothing was made. Try again in a few minutes.",
   "pdf.refusal.engine_timeout":
     "The PDF engine took longer than {minutes} minutes, so the run was stopped and nothing was made.",
   "pdf.refusal.engine_refused": "The PDF engine refused the file: {detail}",

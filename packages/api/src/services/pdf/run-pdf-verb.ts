@@ -298,7 +298,6 @@ export async function runPdfFromDocument(
               ? null
               : parsePaper(rawPaper ?? { header: "none" }),
           },
-          ctx.userId,
           deps
         )
       : await printMarkdown(documentId, source, deps);
