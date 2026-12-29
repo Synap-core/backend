@@ -2331,7 +2331,8 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
  *    `grantWriteDenial`).
  *  - `DELETE /connectors/connections/:id`, `POST /connectors/disconnect`:
  *    revokes the account at the provider and detaches it from every
- *    capability (`detachNangoConnectionRegistry`).
+ *    capability (`detachNangoConnectionRegistry`). They pass the gate since
+ *    30 Dec 2026 (`connection/delete_account`: an agent's call is a proposal).
  *  - `POST /connectors/connect`, `POST /connectors/session` (2026-10-26, task
  *    d890410b): start an OAuth session that connects an account to the
  *    PERSON, usable in every space; `onBehalfOfUserId` binds it to another

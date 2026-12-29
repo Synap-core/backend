@@ -164,6 +164,7 @@ export const ACT_TYPE_BY_DOOR = {
   "library/organize": "tidy",
   "link/create": "tidy",
   "link/delete": "delete", // a hard delete
+  "connection/delete_account": "delete", // revoked at the provider
   "messaging/delete_account": "delete", // removed at the provider
   "messaging/import_history": "create_edit", // brings chats INTO the pod
   "personality/archive": "tidy", // the row stays

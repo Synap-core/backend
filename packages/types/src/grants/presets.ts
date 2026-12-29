@@ -350,6 +350,8 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "A connection: a key a capability can act with. An AI asks through the gate; the key grant never widens to it.",
   "capability.update_credential":
     "A credential change: which key a capability acts with. An AI asks through the gate; the key grant never widens to it.",
+  "connection.delete_account":
+    "A delete: disconnects one of the person's accounts at the provider. An AI asks through the gate; the key grant never widens to it.",
   "messaging.delete_account":
     "A delete: disconnects the person's account at the provider. An AI asks through the gate; the key grant never widens to it.",
   "installation.request":

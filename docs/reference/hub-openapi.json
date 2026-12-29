@@ -9578,6 +9578,16 @@
         "properties": { "success": { "type": "boolean" } },
         "required": ["success"]
       },
+      "DisconnectProposed": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["proposed"] },
+          "proposalId": { "type": "string" },
+          "reviewUrl": { "type": "string" },
+          "message": { "type": "string" }
+        },
+        "required": ["status", "proposalId"]
+      },
       "DisconnectResult": {
         "type": "object",
         "properties": { "success": { "type": "boolean" } },
@@ -48746,6 +48756,14 @@
               }
             }
           },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DisconnectProposed" }
+              }
+            }
+          },
           "400": {
             "description": "Bad request — the wrapped door refused the input",
             "content": {
@@ -48822,6 +48840,14 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/DisconnectResult" }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DisconnectProposed" }
               }
             }
           },
