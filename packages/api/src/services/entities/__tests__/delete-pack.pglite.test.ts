@@ -673,35 +673,47 @@ describe("a removal that does not finish", () => {
     }
   );
 
-  it("failed midway: no sweep ends it and its agent cannot close it; a person undoes it", async () => {
-    const { ids, proposalId } = await stoppedMidway();
-    expect((await proposalRow(proposalId)).status).toBe("approval_failed");
+  /** An end nobody decided, as every sweep makes it. */
+  const sweep = async (proposalId: string) => {
     const { transitionProposal, NOT_PARTLY_APPLIED, and, eq, proposals } =
       await import("@synap/database");
-    const sweep = () =>
-      transitionProposal(
-        h.db as never,
-        {
-          to: "expired",
-          ended: { reason: "lapsed" },
-          where: and(eq(proposals.id, proposalId), NOT_PARTLY_APPLIED),
-        } as never
-      ).returning({ id: proposals.id });
-    expect(await sweep()).toEqual([]);
+    return transitionProposal(
+      h.db as never,
+      {
+        to: "expired",
+        ended: { reason: "lapsed" },
+        where: and(eq(proposals.id, proposalId), NOT_PARTLY_APPLIED),
+      } as never
+    ).returning({ id: proposals.id });
+  };
+
+  it("failed midway: no sweep ends it while records are gone", async () => {
+    const { proposalId } = await stoppedMidway();
+    expect((await proposalRow(proposalId)).status).toBe("approval_failed");
+    expect(await sweep(proposalId)).toEqual([]);
+  });
+
+  it("failed midway: the agent that asked cannot withdraw it", async () => {
+    const { proposalId } = await stoppedMidway();
     await expect(agent().withdraw({ proposalId })).rejects.toThrow(
       /already applied/
     );
+  });
+
+  it("failed midway: nor reject it", async () => {
+    const { proposalId } = await stoppedMidway();
     await expect(
       agent().reject({ proposalId, reason: "Not needed" })
-    ).rejects.toThrow();
-    expect((await proposalRow(proposalId)).status).toBe("approval_failed");
+    ).rejects.toThrow(/already applied/);
+  });
 
+  it("failed midway: a person undoes it, and then a sweep may end it", async () => {
+    const { ids, proposalId } = await stoppedMidway();
     expect(await person().revert({ proposalId })).toMatchObject({
       restoredCount: 400,
     });
     expect(await removedOf(ids)).toEqual([]);
-    // Nothing of it stands any more: a sweep may end it now.
-    expect(await sweep()).toHaveLength(1);
+    expect(await sweep(proposalId)).toHaveLength(1);
   });
 
   it("is not undone while it is being applied", async () => {
