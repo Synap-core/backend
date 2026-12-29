@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   indexHits: [] as string[],
+  searchCalls: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -69,6 +70,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("@synap/search", () => ({
   searchService: {
     search: async () => ({
+      calls: ++h.searchCalls,
       results: h.indexHits.map((id) => ({
         collection: "entities",
         document: { id },
@@ -101,6 +103,7 @@ import { graphRouter } from "../routers/graph.js";
 import { eventsRouter } from "../routers/events.js";
 import { readHandlers } from "../routers/mcp/handlers/read.js";
 import { retrieve } from "../services/retrieval/retrieve.js";
+import { hybridRecall } from "../services/retrieval/hybrid-recall.js";
 import { withinGrantSearchHits } from "../services/retrieval/grant-bounded-search-hits.js";
 
 const BASIC =
@@ -283,7 +286,23 @@ const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
     runWithPersonGrantOf(u, () => {
       h.indexHits = [ENG, DEAL1];
       // Not "deal": a kind's name makes the recall keep hits typed as it.
-      return retrieve({ query: "secret", userId: u, catalog: [], limit: 10 });
+      return retrieve({
+        query: "secret",
+        userId: u,
+        catalog: [],
+        limit: 10,
+      }).then(async (r) => {
+        if (r.entities.length === 0)
+          console.warn("recall empty", {
+            searchCalls: h.searchCalls,
+            recall: await hybridRecall({
+              query: "secret",
+              userId: u,
+              limit: 10,
+            }),
+          });
+        return r;
+      });
     }),
   "raw search hits (Hub /search)": (u) =>
     runWithPersonGrantOf(u, () =>
