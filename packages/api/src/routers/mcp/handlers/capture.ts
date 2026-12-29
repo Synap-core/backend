@@ -1065,6 +1065,8 @@ const captureHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
+    // `whyNew` reaches the reviewer even when the call had no summary.
+    const reviewerSummary = reasonWithWhyNew(graphSummary || undefined, whyNew);
     // A key limited to spaces that files a step outside them is refused at
     // filing (`FencedPlanStepError`): the step and its failure class named,
     // nothing filed. Caught on the call, never by a `try` block around it: the
@@ -1096,9 +1098,7 @@ const captureHandler = async (
       // Agent-supplied summary wins (it is the precise one). When the agent
       // sent none, quote the text it DID send rather than letting the core's
       // entity-count fallback stand as the reviewer's only description.
-      ...(graphSummary
-        ? { summary: reasonWithWhyNew(graphSummary, whyNew) }
-        : {}),
+      ...(reviewerSummary ? { summary: reviewerSummary } : {}),
       // Provenance for a mixed text+entities payload (bounded by the core to
       // proposal data — reviewable, never silently discarded). The 8000-char
       // slice that used to live here was one of THREE different caller-side
