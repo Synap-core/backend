@@ -70,6 +70,7 @@ import {
   isNull,
   ne,
   personChangedRecordsSince,
+  profiles,
   proposals,
   ProposalStatus,
   verifyPermission,
@@ -214,8 +215,10 @@ export async function proposeEntityDeletions(
         workspaceId: entities.workspaceId,
         title: entities.title,
         preview: entities.preview,
+        slug: profiles.slug,
       })
       .from(entities)
+      .leftJoin(profiles, eq(entities.profileId, profiles.id))
       .where(
         and(
           inArray(entities.id, chunk),
@@ -223,7 +226,9 @@ export async function proposeEntityDeletions(
           entityWriteVisibleWhere(userId)
         )
       );
-    for (const row of found) rows.set(row.id, row);
+    // The kind as every limit reads it: the profile's slug, else the type.
+    for (const { slug, ...row } of found)
+      rows.set(row.id, { ...row, type: slug ?? row.type });
   }
 
   const outside = await outsideTheGrant([...rows.values()]);
@@ -307,7 +312,7 @@ export async function proposeEntityDeletions(
   const onlyKind = kinds.length === 1 ? kinds[0]!.kind : null;
   const data: DeletePackData & { id: string; type?: string } = {
     id: batchId,
-    // One kind names the pack, so a kind-limited grant matches it.
+    // One kind names the pack.
     ...(onlyKind ? { type: onlyKind } : {}),
     schema: DELETE_PACK_SCHEMA,
     batchId,

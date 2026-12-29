@@ -109,6 +109,7 @@ import type {
   DuplicateCheck,
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
+import { packKinds } from "@synap-core/types/proposals/item-pack";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
@@ -1784,6 +1785,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // table above for why the corresponding rung no-ops.
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
+    subjectKinds: undefined, // rung 1 — the same, for a write over many records
     isAgentOwnedWorkspace: undefined, // rung 3
     writesRequireProposal: undefined, // rung 5 — no reachable source
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
@@ -2555,6 +2557,7 @@ async function evaluatePermission(
         ...(judged.alsoRuledAs ? { alsoRuledAs: judged.alsoRuledAs } : {}),
         channelCapabilities,
         subjectProfileSlug,
+        subjectKinds: packKinds(judged.action, data),
         subjectEntityId:
           judged.subjectEntityId ??
           (typeof data?.id === "string"
