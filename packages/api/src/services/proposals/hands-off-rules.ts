@@ -3,17 +3,19 @@
  * 8152600d). Pure: the approval as filed and the window in, a reason to wait
  * out. `null` is the only yes, and every unknown is a wait.
  *
- * THE LIMIT, stated: the pod cannot see the commit. Whether it holds an
- * irreversible data change or is a stable release is nowhere in the payload,
- * so two things are asked and both must hold:
+ * Three things are asked about the excluded cases, and all must hold:
  *   1. the filing DECLARES each excluded case absent (`gateReport.excludes`,
  *      every key `false`). Not declared = the person decides;
  *   2. nothing in its own words (command, target, branch, repo) names one.
- * Both read what the agent wrote. They stop an honest mistake and an omission,
- * not an agent that lies. Whether the commit's checks passed is NOT taken from
+ *   3. no file that would ship, as GITHUB lists them, touches one
+ *      (`changedFilesWaitReason`).
+ * The first two read what the agent wrote: they stop an honest mistake, not an
+ * agent that lies. The third does not depend on it, but reads paths, not
+ * meaning: code that deletes data from an ordinary file is not seen. Whether the commit's checks passed is NOT taken from
  * here: the pod asks GitHub (`connectors/github-commit-proof.ts`).
  */
 import type { HandsOffAction, HandsOffWindow } from "@synap/database/schema";
+import type { ChangedFile } from "../../connectors/github-commit-proof.js";
 import type { DevDeployApprovalPayload } from "./dev-approval.js";
 
 /** What a window never answers, as the filing must declare it absent. */
@@ -43,6 +45,53 @@ const EXCLUSION_SIGNS: Record<HandsOffExclusion, RegExp> = {
   spending:
     /\b(?:buy|purchase|billing|payments?|pay|subscri\w+|upgrade|top ?up|charge|invoice|stripe|spend)\b/i,
 };
+
+/**
+ * Paths that carry an excluded case. Every migration waits, an additive one
+ * too: the pod does not read SQL. The access words hold the window's own code,
+ * so a window cannot widen itself.
+ */
+const EXCLUSION_PATHS: Record<HandsOffExclusion, RegExp> = {
+  irreversibleData:
+    /(?:^|\/)(?:migrations?|drizzle|prisma)\/|\.sql$|migrat|backfill|purge|retention/i,
+  stableRelease: /(?:^|\/)(?:\.changeset\/|version(?:\.\w+)?$|lerna\.json$)/i,
+  secretsOrAccess:
+    /(?:^|\/)\.env|(?:^|\/)\.(?:npmrc|netrc)$|\.(?:pem|key)$|secret|credential|password|vault|api-?key|oauth|kratos|(?:^|[/._-])(?:auth(?:n|z|entication|orization)?|access|grants?|permissions?|roles?|governance|presence|rls|iam|codeowners)(?=[/._-]|$)|hands-off|dev-approval|github-commit-proof/i,
+  spending: /billing|payment|stripe|invoice|purchase|pricing|top-?up/i,
+};
+
+/** A package's own version line, changed: a merge that cuts a release. */
+const VERSION_LINE = /^[+-]\s*"version"\s*:/m;
+
+/**
+ * Why what would ship waits for the person, or `null`. `files` is GitHub's
+ * list, never the filing's. A publish or deploy of a prerelease carries version
+ * lines by nature, so release files count only where a merge lands them.
+ */
+export function changedFilesWaitReason(
+  files: ChangedFile[],
+  action: HandsOffAction
+): string | null {
+  for (const file of files) {
+    for (const key of HANDS_OFF_EXCLUSIONS) {
+      if (key === "stableRelease" && action !== "merge") continue;
+      const hit = [file.filename, file.previous_filename].find(
+        (path) => path !== undefined && EXCLUSION_PATHS[key].test(path)
+      );
+      if (hit) {
+        return `It changes \`${hit}\`, which may involve ${EXCLUSION_WORDS[key]}: that always waits for the person.`;
+      }
+    }
+    if (
+      action === "merge" &&
+      /(?:^|\/)package\.json$/.test(file.filename) &&
+      (file.patch === undefined || VERSION_LINE.test(file.patch))
+    ) {
+      return `It changes the version in \`${file.filename}\`, which may involve ${EXCLUSION_WORDS.stableRelease}: that always waits for the person.`;
+    }
+  }
+  return null;
+}
 
 /** A publish is answered only under one of these npm tags. */
 const PRERELEASE_TAG =

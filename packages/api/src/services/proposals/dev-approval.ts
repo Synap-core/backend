@@ -24,7 +24,7 @@
  * trigger, and would put the command string — attacker-influenceable content, in
  * the general case — on the execution path. Keep the executors inert.
  *
- * ── The hands-off window (0582) ─────────────────────────────────────────────
+ * ── The hands-off window (0595) ─────────────────────────────────────────────
  * A person may open a time-boxed window in which the pod answers their DEPLOY
  * approvals (never a plan approval): `hands-off-window.ts`. It is asked once,
  * right after the filing below, once GitHub itself says the commit's required

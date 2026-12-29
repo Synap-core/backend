@@ -65,6 +65,8 @@ const ACTIONS_APP = 15368;
 const RUNS = `/commits/${SHA}/check-runs`;
 const STATUS = `/commits/${SHA}/status`;
 const COMPARE = `/compare/main...${SHA}`;
+const LAST = "c".repeat(39) + "2";
+const SINCE = `/compare/${LAST}...${SHA}`;
 const RULES = "/rules/branches/main";
 
 const run = (name: string, over: Record<string, unknown> = {}) => ({
@@ -119,6 +121,7 @@ const prove = (over: Partial<CommitProofAsk> = {}) =>
     commitSha: SHA,
     action: "merge",
     command: `git push origin ${SHA}:main`,
+    since: null,
     ...over,
   });
 const merge = (command = `gh pr merge 12 --match-head-commit ${SHA}`) =>
@@ -155,6 +158,7 @@ describe("CONTROL: what is proven", () => {
     expect(await prove()).toEqual({
       ok: true,
       checks: ["Release gate", "Full suite"],
+      files: [{ filename: "src/a.ts" }],
     });
     // Read only, one repository, the person's own connection.
     expect(h.asked).toEqual([
@@ -176,13 +180,20 @@ describe("CONTROL: what is proven", () => {
   it("an open change merged at that commit; a commit already on main, to publish or deploy", async () => {
     expect(await merge()).toMatchObject({ ok: true });
     setCompare({ ahead_by: 0, behind_by: 3, files: [] });
+    const files = [{ filename: "src/since-last.ts" }];
+    h.github[SINCE] = { body: { ahead_by: 2, behind_by: 0, files } };
     expect(
-      await prove({ action: "publish", command: "npm publish --tag next" })
-    ).toMatchObject({ ok: true });
+      await prove({
+        action: "publish",
+        command: "npm publish --tag next",
+        since: LAST,
+      })
+    ).toMatchObject({ ok: true, files });
     expect(
       await prove({
         action: "deploy",
         command: `deploy ${SHA.slice(0, 10)} 20261225`,
+        since: LAST,
       })
     ).toMatchObject({ ok: true });
   });
@@ -203,7 +214,7 @@ describe("CONTROL: what is proven", () => {
       run("Full suite", { id: 11 }),
       run("Full suite", { id: 9, conclusion: "failure" })
     );
-    expect(await prove()).toEqual({ ok: true, checks: ["Full suite"] });
+    expect(await prove()).toMatchObject({ ok: true, checks: ["Full suite"] });
   });
 });
 
@@ -386,6 +397,23 @@ describe("green, but not what would ship", () => {
         refused(/not on main/)
       );
     }
+  });
+
+  it("a deploy with nothing approved before it, one that goes back, or a list cut short", async () => {
+    setCompare({ ahead_by: 0, files: [] });
+    const deploy = (since: string | null) =>
+      prove({ action: "deploy", command: "deploy", since });
+    expect(await deploy(null)).toEqual(refused(/No earlier approved deploy/));
+    h.github[SINCE] = { body: { ahead_by: 0, behind_by: 2, files: [] } };
+    expect(await deploy(LAST)).toEqual(refused(/going back/));
+    h.github[SINCE] = { body: { ahead_by: 2, behind_by: 0 } };
+    expect(await deploy(LAST)).toEqual(refused(/more files/));
+  });
+
+  it("a merge that would land later by itself", async () => {
+    expect(
+      await merge(`gh pr merge 12 --auto --match-head-commit ${SHA}`)
+    ).toEqual(refused(/merges later/));
   });
 
   it("a commit that edits its own checks, or too many files to tell", async () => {

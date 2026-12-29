@@ -545,7 +545,7 @@ registerVisibility({
   rule: { kind: "user", userColumn: userResourceState.userId },
 });
 
-// Hands-off windows (0582): the person's own, no space.
+// Hands-off windows (0595): the person's own, no space.
 registerVisibility({
   table: handsOffWindows,
   query: () => db.query.handsOffWindows,

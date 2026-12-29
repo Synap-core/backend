@@ -76,7 +76,7 @@ export const devApprovalHandlers = {
           proposalId: filed.id,
           sessionId: filed.sessionId,
           message:
-            "Approved by the person's hands-off window, not by the person: say it that way. Ship only this commit, with this command.",
+            "Approved by the person's hands-off window, not by the person: say it that way. Ship only this commit, with this command, and only while the window runs: once it ends, this answer no longer counts.",
         });
       }
       return ok({

@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { DevDeployApprovalPayload } from "./dev-approval.js";
-import { handsOffWaitReason } from "./hands-off-rules.js";
+import {
+  changedFilesWaitReason,
+  handsOffWaitReason,
+} from "./hands-off-rules.js";
 
 const NOW = new Date("2026-12-26T10:00:00Z");
 const SHA = "a524c103d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6";
@@ -166,5 +169,64 @@ describe("handsOffWaitReason", () => {
     expect(
       reason({ step: "deploy", deployCommand: "git push origin main" })
     ).toMatch(/plainly name/);
+  });
+});
+
+describe("changedFilesWaitReason", () => {
+  const merge = (filename: string, patch?: string) =>
+    changedFilesWaitReason(
+      [{ filename: "src/a.ts" }, { filename, patch }],
+      "merge"
+    );
+
+  it("CONTROL: ordinary files, and a package.json that keeps its version", () => {
+    for (const path of [
+      "packages/api/src/routers/views.ts",
+      "docs/reference/hub-openapi.json",
+      "src/author-card.tsx",
+      "src/design-tokens.css",
+    ]) {
+      expect(merge(path), path).toBeNull();
+    }
+    expect(
+      merge("packages/api/package.json", '+    "zod": "^4.1.0"')
+    ).toBeNull();
+    expect(changedFilesWaitReason([], "deploy")).toBeNull();
+  });
+
+  it.each([
+    ["packages/database/migrations/0600_add.sql", /cannot be undone/],
+    ["drizzle/0133_x.ts", /cannot be undone/],
+    ["scripts/backfill-names.ts", /cannot be undone/],
+    [".changeset/brave-cats.md", /stable release/],
+    ["VERSION", /stable release/],
+    ["apps/api/.env.example", /secrets/],
+    ["packages/api/src/access/registry.ts", /access/],
+    ["packages/api/src/middleware/auth.ts", /access/],
+    ["packages/api/src/services/proposals/hands-off-rules.ts", /access/],
+    ["src/routers/billing.ts", /spending/],
+  ])("%s waits", (path, why) => {
+    expect(merge(path)).toMatch(why);
+  });
+
+  it("a renamed file counts by its old name too", () => {
+    expect(
+      changedFilesWaitReason(
+        [{ filename: "old/a.txt", previous_filename: "migrations/1.sql" }],
+        "deploy"
+      )
+    ).toMatch(/cannot be undone/);
+  });
+
+  it("a merged version change waits, and one GitHub does not show", () => {
+    expect(merge("package.json", '-  "version": "1.2.0",')).toMatch(/version/);
+    expect(merge("package.json")).toMatch(/version/);
+    // A prerelease publish carries its own version line.
+    expect(
+      changedFilesWaitReason(
+        [{ filename: "package.json", patch: '+  "version": "1.3.0-next.1",' }],
+        "publish"
+      )
+    ).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * HANDS-OFF WINDOWS (0582): the person's doors (open, extend, end) and the one
+ * HANDS-OFF WINDOWS (0595): the person's doors (open, extend, end) and the one
  * answer a window gives, to a `dev.deploy_approval` as it is filed.
  *
  * A window's answer is NEVER the person's click, and says so everywhere it is
@@ -23,6 +23,7 @@ import {
   and,
   appendSessionStageHistory,
   db,
+  desc,
   drizzleSql,
   eq,
   focusSessions,
@@ -30,9 +31,11 @@ import {
   inArray,
   isNull,
   ne,
+  or,
   proposals,
   ProposalStatus,
   transitionProposal,
+  users,
 } from "@synap/database";
 import {
   HANDS_OFF_MAX_DAYS,
@@ -52,10 +55,12 @@ import { proveCommitOnGithub } from "../../connectors/github-commit-proof.js";
 import {
   DEV_DEPLOY_APPROVAL_TYPE,
   DevDeployApprovalPayloadSchema,
+  type DevDeployApprovalPayload,
   stageAfterDevGate,
 } from "./dev-approval.js";
 import {
   ACTION_OF_STEP,
+  changedFilesWaitReason,
   handsOffWaitReason,
   isHandsOffWindowActive,
 } from "./hands-off-rules.js";
@@ -166,7 +171,10 @@ export async function extendHandsOffWindow(p: {
   });
 }
 
-/** End it now. Idempotent. What it already answered stays answered. */
+/**
+ * End it now. Idempotent. What it answered stays on record, but `windowDeploys`
+ * stops listing it, so an answer not shipped yet no longer opens a gate.
+ */
 export async function endHandsOffWindow(userId: string): Promise<void> {
   await db
     .update(handsOffWindows)
@@ -195,6 +203,48 @@ function isDeployGate(stage: unknown): boolean {
   return (
     gate?.kind === "awaits" && gate.proposalType === DEV_DEPLOY_APPROVAL_TYPE
   );
+}
+
+/**
+ * The commit last approved for the same step, repository and target, by this
+ * person or by a window of theirs. Everything up to it had a yes, so what a new
+ * publish or deploy ships is what came after it. Null = none.
+ */
+async function lastApprovedCommit(p: {
+  proposalId: string;
+  userId: string;
+  payload: DevDeployApprovalPayload;
+}): Promise<string | null> {
+  const field = (key: string) => drizzleSql`${proposals.data} ->> ${key}::text`;
+  const [row] = await db
+    .select({ commitSha: drizzleSql<string | null>`${field("commitSha")}` })
+    .from(proposals)
+    .leftJoin(users, eq(users.id, proposals.reviewedBy))
+    .where(
+      and(
+        eq(proposals.targetType, "focus_session"),
+        eq(proposals.proposalType, DEV_DEPLOY_APPROVAL_TYPE),
+        eq(proposals.subjectUserId, p.userId),
+        ne(proposals.id, p.proposalId),
+        or(
+          and(
+            eq(proposals.status, ProposalStatus.APPROVED),
+            eq(users.userType, "human")
+          ),
+          and(
+            eq(proposals.status, ProposalStatus.AUTO_APPROVED),
+            drizzleSql`${proposals.data} ? ${HANDS_OFF_DATA_KEY}::text`
+          )
+        ),
+        drizzleSql`${field("step")} = ${p.payload.step ?? ""}`,
+        drizzleSql`lower(trim(${field("repo")})) = ${p.payload.repo.trim().toLowerCase()}`,
+        drizzleSql`${field("targetHost")} = ${p.payload.targetHost}`
+      )
+    )
+    .orderBy(desc(proposals.reviewedAt))
+    .limit(1);
+  const sha = row?.commitSha ?? "";
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) ? sha : null;
 }
 
 /**
@@ -265,14 +315,20 @@ async function answer(
   // gates are read after it, and the words are judged again under the lock.
   const early = handsOffWaitReason(payload, running, new Date());
   if (early) throw new Waits(early);
+  const action = ACTION_OF_STEP[payload.step!];
   const proof = await proveCommitOnGithub({
     userId: p.userId,
     repo: payload.repo.trim(),
     commitSha: payload.commitSha,
-    action: ACTION_OF_STEP[payload.step!],
+    action,
     command: payload.deployCommand,
+    since:
+      action === "merge" ? null : await lastApprovedCommit({ ...p, payload }),
   });
   if (!proof.ok) throw new Waits(proof.reason);
+  // What GitHub says would ship, whatever the filing declared.
+  const touched = changedFilesWaitReason(proof.files, action);
+  if (touched) throw new Waits(touched);
 
   // Every OTHER human gate stays the person's: one still open on this session
   // is not walked past, and neither is one the stages declare.

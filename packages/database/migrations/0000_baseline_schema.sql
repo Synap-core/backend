@@ -7788,8 +7788,8 @@ BEGIN
   END IF;
 END $$;
 
--- 0582: hands_off_windows — a person's time-boxed window in which the pod
--- answers their deploy approvals. Mirrors 0582_hands_off_windows.sql.
+-- 0595: hands_off_windows — a person's time-boxed window in which the pod
+-- answers their deploy approvals. Mirrors 0595_hands_off_windows.sql.
 CREATE TABLE IF NOT EXISTS "hands_off_windows" (
   "id"         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "user_id"    text NOT NULL,

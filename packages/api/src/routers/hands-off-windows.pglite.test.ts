@@ -1,5 +1,5 @@
 /**
- * Hands-off windows (0582) end to end below the transport: the REAL person
+ * Hands-off windows (0595) end to end below the transport: the REAL person
  * doors (`handsOffWindows`), the REAL filing service
  * (`createDevApprovalProposal`), the REAL answer, status door and gate reads,
  * on PGlite, with the window table made by the real migration.
@@ -197,7 +197,7 @@ beforeAll(async () => {
     readFileSync(
       fileURLToPath(
         new URL(
-          "../../../database/migrations/0582_hands_off_windows.sql",
+          "../../../database/migrations/0595_hands_off_windows.sql",
           import.meta.url
         )
       ),
@@ -227,7 +227,11 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.fresh = true;
-  h.proof = { ok: true, checks: ["Full suite"] };
+  h.proof = {
+    ok: true,
+    checks: ["Full suite"],
+    files: [{ filename: "src/a.ts" }],
+  };
   h.asked = [];
   h.meanwhile = null;
   await q(`delete from hands_off_windows`);
@@ -344,6 +348,7 @@ describe("what it answers", () => {
         commitSha: SHA,
         action: "merge",
         command: `git push origin ${SHA}:main`,
+        since: null,
       },
     ]);
     // The payload the window judged is kept beside the marker.
@@ -384,6 +389,53 @@ describe("what it answers", () => {
     expect(await readWindowDeploys(db, s, BOB, {})).toEqual([]);
     await q(`delete from hands_off_windows`);
     expect(await readWindowDeploys(db, s, ALICE, {})).toEqual([]);
+  });
+
+  it("ending or expiring the window takes back an answer not shipped yet", async () => {
+    const s = { id: SESSION, userId: ALICE };
+    await open();
+    await file();
+    expect(await readWindowDeploys(db, s, ALICE, {})).toHaveLength(1);
+    await caller().end();
+    expect(await readWindowDeploys(db, s, ALICE, {})).toEqual([]);
+    await open();
+    await file();
+    expect(await readWindowDeploys(db, s, ALICE, {})).toHaveLength(1);
+    await q(
+      `update hands_off_windows set opened_at = now() - interval '2 hours', expires_at = now() - interval '1 second' where ended_at is null`
+    );
+    expect(await readWindowDeploys(db, s, ALICE, {})).toEqual([]);
+  });
+
+  it("a deploy is judged from the commit last approved for the same target", async () => {
+    await caller().open({
+      actions: ["deploy"],
+      repos: scope.repos,
+      expiresAt: inHours(1),
+    });
+    const LAST = "c".repeat(39) + "2";
+    const deploy = {
+      step: "deploy",
+      deployCommand: "deploy",
+      targetHost: "eve",
+    };
+    const since = () => (h.asked.at(-1) as { since: string | null }).since;
+    const approvedBy = async (over: Record<string, unknown>, by: string) => {
+      const { id } = await file(over);
+      await q(
+        `update proposals set status='approved', reviewed_by=$1, reviewed_at=now(), data = data - 'handsOff' where id=$2`,
+        [by, id]
+      );
+    };
+    h.proof = { ok: false, reason: "not now" };
+    // Another target, or a yes that is not a person's: no starting point.
+    await approvedBy({ ...deploy, commitSha: LAST, targetHost: "lab" }, ALICE);
+    await approvedBy({ ...deploy, commitSha: LAST }, AGENT);
+    await file(deploy);
+    expect(since()).toBeNull();
+    await approvedBy({ ...deploy, commitSha: LAST }, ALICE);
+    await file(deploy);
+    expect(since()).toBe(LAST);
   });
 
   it("CONTROL: a person's own approval is in theirs, not in the window's", async () => {
@@ -453,6 +505,16 @@ describe("what still waits for the person", () => {
       throw new Error("boom");
     };
     await expectWaits(await file(), /could not check/);
+  });
+
+  it("what GitHub says would ship holds an excluded case, whatever it declared", async () => {
+    await open();
+    h.proof = {
+      ok: true,
+      checks: ["Full suite"],
+      files: [{ filename: "packages/database/migrations/0600_drop.sql" }],
+    };
+    await expectWaits(await file(), /0600_drop\.sql.*cannot be undone/);
   });
 
   it("the window ended while GitHub was being read", async () => {

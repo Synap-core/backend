@@ -418,7 +418,7 @@ export async function readSessionDeploys(
       sessionId: string;
       commitSha: string | null;
       deploys: import("./session-gates.js").PacketDeployApproval[];
-      /** Answered by the owner's hands-off window, NOT by the person (0582). */
+      /** Answered by the owner's hands-off window, NOT by the person (0595). */
       windowDeploys: import("./session-gates.js").PacketDeployApproval[];
     }
   | { status: "unavailable"; detail: "deploys"; reason: string }

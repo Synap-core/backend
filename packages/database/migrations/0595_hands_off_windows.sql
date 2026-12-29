@@ -1,4 +1,4 @@
--- Migration: 0582_hands_off_windows.sql
+-- Migration: 0595_hands_off_windows.sql
 --
 -- Hands-off windows (founder, 25 Dec 2026): for at most 7 days, the pod answers
 -- a deploy approval on the person's behalf. Its own table, never a

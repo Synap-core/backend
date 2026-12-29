@@ -21,18 +21,31 @@
  *             it does not edit `.github/`, which would let it write its own
  *             checks. A publish or a deploy ships a commit already on the
  *             default branch, and its command names no other.
+ *   WHAT SHIPS  the changed files come back in full (a merge: against the
+ *             default branch; a publish or deploy: since the commit last
+ *             approved for that place), so the window judges them itself.
  *
  * Everything else, a read that fails or a list too long to read included, is
  * `ok: false` with the reason. It never throws.
  *
- * DOES NOT SEE: a commit that weakens its own tests outside `.github/`, or an
- * agent that runs another command than the one it filed.
+ * DOES NOT SEE: a commit that weakens its own tests outside `.github/`, an
+ * agent that runs another command than the one it filed, or a check run forged
+ * by a workflow on another branch (it reports as the same app).
  */
 import { safePublicFetch } from "@synap/shared-utils";
 import { codeHostToken, GITHUB_API_BASE_URL } from "./code-host-credential.js";
 
+export interface ChangedFile {
+  filename: string;
+  previous_filename?: string;
+  /** The change itself; GitHub leaves it out for a large or binary file. */
+  patch?: string;
+}
+
+/** `files`: everything that would ship, for the caller to judge. */
 export type CommitProof =
-  { ok: true; checks: string[] } | { ok: false; reason: string };
+  | { ok: true; checks: string[]; files: ChangedFile[] }
+  | { ok: false; reason: string };
 
 export interface CommitProofAsk {
   /** The person whose GitHub connection reads. */
@@ -43,6 +56,11 @@ export interface CommitProofAsk {
   commitSha: string;
   action: "merge" | "publish" | "deploy";
   command: string;
+  /**
+   * Publish and deploy: the commit last approved for the same place. What ships
+   * is everything since it. Null = unknown, so nothing says what ships.
+   */
+  since: string | null;
 }
 
 const TIMEOUT_MS = 15_000;
@@ -70,7 +88,7 @@ export async function proveCommitOnGithub(
   ask: CommitProofAsk
 ): Promise<CommitProof> {
   try {
-    return { ok: true, checks: await prove(ask) };
+    return { ok: true, ...(await prove(ask)) };
   } catch (err) {
     return {
       ok: false,
@@ -82,7 +100,9 @@ export async function proveCommitOnGithub(
   }
 }
 
-async function prove(ask: CommitProofAsk): Promise<string[]> {
+async function prove(
+  ask: CommitProofAsk
+): Promise<{ checks: string[]; files: ChangedFile[] }> {
   const sha = ask.commitSha.toLowerCase();
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const read = <T>(path: string) => readGithub<T>(ask, path, signal);
@@ -136,6 +156,9 @@ async function prove(ask: CommitProofAsk): Promise<string[]> {
   }
   const queued = pull !== null && rules.some((r) => r.type === "merge_queue");
   assertPlace(ask.action, compared, base, queued);
+  const files = readableFiles(
+    ask.action === "merge" ? compared : await sinceLastApproved(ask, sha, read)
+  );
 
   const required = requiredChecks(rules, protectedBranch);
   if (required.length === 0) {
@@ -144,7 +167,42 @@ async function prove(ask: CommitProofAsk): Promise<string[]> {
     );
   }
   assertGreen(required, latestRuns(runs.check_runs), statuses.statuses);
-  return [...new Set(required.map((r) => r.name))];
+  return { checks: [...new Set(required.map((r) => r.name))], files };
+}
+
+/**
+ * What a publish or a deploy ships: everything between the commit last approved
+ * for that place and this one. A deploy runs the migrations in that range,
+ * whoever merged them.
+ */
+async function sinceLastApproved(
+  ask: CommitProofAsk,
+  sha: string,
+  read: <T>(path: string) => Promise<T>
+): Promise<Comparison> {
+  if (!ask.since) {
+    throw new Unproven(
+      `No earlier approved ${ask.action} to this same target, so the pod cannot see what this one ships.`
+    );
+  }
+  const range = await read<Comparison>(
+    `/compare/${ask.since.toLowerCase()}...${sha}?per_page=1`
+  );
+  if (range.behind_by !== 0) {
+    throw new Unproven(
+      `The commit does not hold the one last approved for this target: going back always waits for the person.`
+    );
+  }
+  return range;
+}
+
+/** The whole list of changed files, or a refusal when it may be cut. */
+function readableFiles(compared: Comparison): ChangedFile[] {
+  const files = compared.files;
+  if (!files || files.length >= COMPARE_MAX_FILES) {
+    throw new Unproven("The commit changes more files than the pod can read.");
+  }
+  return files;
 }
 
 /** One read of the repository, or the reason it cannot be read. */
@@ -209,6 +267,10 @@ function landing(
   const merge = /^gh\s+pr\s+merge\s+(\d+)(?=\s)/.exec(command);
   const head = /\s--match-head-commit[ =]([0-9a-f]+)(?=\s|$)/i.exec(command);
   const repo = /\s(?:-R|--repo)[ =]?(\S+)/.exec(command);
+  // It would land by itself later, maybe after the window ended.
+  if (merge && /\s--auto\b/.test(command)) {
+    throw new Unproven("`--auto` merges later, when the window may be over.");
+  }
   if (
     merge &&
     head?.[1]?.toLowerCase() === sha &&
@@ -224,7 +286,7 @@ function landing(
 interface Comparison {
   ahead_by: number;
   behind_by: number;
-  files?: Array<{ filename: string; previous_filename?: string }>;
+  files?: ChangedFile[];
 }
 
 /** Is the commit where its action needs it, against the default branch? */
@@ -247,12 +309,8 @@ function assertPlace(
       `The commit does not hold the latest ${base}, so its checks did not test what would land.`
     );
   }
-  const files = compared.files;
-  if (!files || files.length >= COMPARE_MAX_FILES) {
-    throw new Unproven("The commit changes more files than the pod can read.");
-  }
   if (
-    files.some((f) =>
+    readableFiles(compared).some((f) =>
       [f.filename, f.previous_filename].some((n) => n?.startsWith(".github/"))
     )
   ) {

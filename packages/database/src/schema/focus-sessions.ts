@@ -111,7 +111,7 @@ export interface SessionStageHistoryEntry {
   userId: string;
   /**
    * Which writer recorded it: the stage door, a re-applied approval, or a
-   * deploy approval answered by the person's hands-off window (0582), which
+   * deploy approval answered by the person's hands-off window (0595), which
    * nobody clicked.
    */
   via: "advance" | "approval" | "hands_off_window";

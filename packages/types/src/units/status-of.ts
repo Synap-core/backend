@@ -176,7 +176,7 @@ export interface StatusOfStageEntered {
   fromStage: string | null;
   /**
    * Which writer recorded it: the stage door, a re-applied approval, or the
-   * person's hands-off window (0582).
+   * person's hands-off window (0595).
    */
   via: "advance" | "approval" | "hands_off_window";
 }

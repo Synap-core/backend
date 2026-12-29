@@ -1,5 +1,5 @@
 /**
- * Hands-off windows (0582): for a limited time, the pod answers a
+ * Hands-off windows (0595): for a limited time, the pod answers a
  * `dev.deploy_approval` on the person's behalf (founder, 25 Dec 2026; pod
  * document 8152600d "Hands-off window: design").
  *

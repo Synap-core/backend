@@ -215,7 +215,7 @@ export const coreRouter = router({
   knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
-  // The person's hands-off window over deploy approvals (0582).
+  // The person's hands-off window over deploy approvals (0595).
   handsOffWindows: handsOffWindowsRouter,
   governanceCeilings: governanceCeilingsRouter,
   guidelines: guidelinesRouter,

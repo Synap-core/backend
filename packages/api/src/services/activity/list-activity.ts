@@ -417,7 +417,7 @@ async function readProposalActs<P extends Projection>(
   const where = and(
     proposalFloor(viewer, q.workspaceLens),
     // The session source carries a session's lifecycle once. A deploy approval
-    // answered by a hands-off window (0582) targets the session too, but it is
+    // answered by a hands-off window (0595) targets the session too, but it is
     // no lifecycle move: nobody clicked it, so the history must show it.
     drizzleSql`not (${proposals.targetType} = 'focus_session' and ${proposals.status} = 'auto_approved' and ${proposals.proposalType} <> ${DEV_DEPLOY_APPROVAL_TYPE})`,
     q.projectId ? eq(proposals.projectId, q.projectId) : undefined,

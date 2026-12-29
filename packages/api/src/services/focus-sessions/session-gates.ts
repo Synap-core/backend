@@ -309,9 +309,9 @@ async function readOwnerDeploys(
   ownerId: string,
   only: { sessionId?: string; commitSha?: string } = {},
   /**
-   * Who answered. `window` = the owner's hands-off window (0582): a different
-   * status, no reviewer, and the window must exist and be the owner's. The two
-   * sets never overlap, and only `person` feeds a person's gate.
+   * Who answered. `window` = the owner's hands-off window (0595): a different
+   * status, no reviewer, and the window must be the owner's and STILL RUN:
+   * ending it takes back every answer not shipped yet. The two sets never overlap, and only `person` feeds a person's gate.
    */
   by: "person" | "window" = "person"
 ): Promise<PacketDeployApproval[]> {
@@ -351,7 +351,7 @@ async function readOwnerDeploys(
             ]
           : [
               eq(proposals.status, ProposalStatus.AUTO_APPROVED),
-              drizzleSql`EXISTS (SELECT 1 FROM ${handsOffWindows} WHERE ${handsOffWindows.userId} = ${ownerId} AND ${handsOffWindows.id} = ${uuidFromTextSql(drizzleSql`${proposals.data} #>> '{handsOff,windowId}'`)})`,
+              drizzleSql`EXISTS (SELECT 1 FROM ${handsOffWindows} WHERE ${handsOffWindows.userId} = ${ownerId} AND ${handsOffWindows.endedAt} IS NULL AND ${handsOffWindows.expiresAt} > now() AND ${handsOffWindows.id} = ${uuidFromTextSql(drizzleSql`${proposals.data} #>> '{handsOff,windowId}'`)})`,
             ]),
         eq(focusSessions.userId, ownerId),
         only.sessionId
@@ -433,10 +433,10 @@ export async function readDeployGate(
 }
 
 /**
- * The deploys the owner's HANDS-OFF WINDOW answered (0582), apart from the
+ * The deploys the owner's HANDS-OFF WINDOW answered (0595), apart from the
  * person's on purpose: a gate that asks for a person's approval must not read
- * these, and one that accepts a window's answer opts in by reading them. Same
- * owner floor and same bounds as {@link readDeployGate}.
+ * these, and one that accepts a window's answer opts in by reading them. Empty
+ * once the window ended or expired. Same owner floor and same bounds as {@link readDeployGate}.
  */
 export async function readWindowDeploys(
   database: typeof db,
