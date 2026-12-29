@@ -45917,7 +45917,7 @@
       "get": {
         "tags": ["Terminal"],
         "summary": "Read pod service logs",
-        "description": "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Auto-approved.",
+        "description": "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Pod admins only (their own assistant included): the logs can mention other people's activity.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -45977,7 +45977,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Not a pod admin",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
