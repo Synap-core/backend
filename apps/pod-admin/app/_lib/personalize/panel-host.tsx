@@ -3,11 +3,11 @@
 /**
  * Where the Page panel and a made page's Share open: beside their button on a
  * wide window, a full-height sheet on a phone, so the filled button is always
- * in reach. What is inside keeps its state in its caller: turning a phone, or
- * narrowing a window, changes the host and loses nothing.
+ * in reach. The host is chosen when it opens and kept until it closes: turning a
+ * phone, or narrowing a window, takes nothing half filled in away.
  */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -47,7 +47,9 @@ export function PanelHost({
   children: ReactNode;
 }) {
   const locale = useConsoleLocale();
-  const wide = useMediaQuery(SM_UP);
+  const fits = useMediaQuery(SM_UP);
+  const [wide, setWide] = useState(fits);
+  if (!isOpen && wide !== fits) setWide(fits);
   const door = {
     size: "sm",
     color: "primary",
@@ -71,7 +73,9 @@ export function PanelHost({
           aria-label={label}
           className={`${width} max-w-[92vw] items-stretch p-0`}
         >
-          {children}
+          <div className="flex max-h-[calc(100dvh-5rem)] w-full flex-col">
+            {children}
+          </div>
         </PopoverContent>
       </Popover>
     );

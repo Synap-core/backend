@@ -36,6 +36,7 @@ export {
   pageDate,
   pageOutline,
   renderPage,
+  sheetSize,
   type PageLanguage,
   type PagePlace,
   type PageVariables,

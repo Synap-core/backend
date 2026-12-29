@@ -134,6 +134,12 @@ describe("the full page, drawn", () => {
     )
   )("$theme $state", async ({ state, make, width, press, shows, theme }) => {
     document.documentElement.className = theme;
+    window.matchMedia = ((media: string) => ({
+      matches: width >= 1024,
+      media,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
     search = `make=${make}`;
     const door = (
       <PageMenu

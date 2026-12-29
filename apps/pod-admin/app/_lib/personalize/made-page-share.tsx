@@ -90,7 +90,7 @@ export function MadePageShare({
       width="w-[420px]"
       sheetTitle={label}
     >
-      <div className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4 sm:max-h-[calc(100dvh-5rem)]">
+      <div className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-4">
         {pdf && (
           <PdfStep
             pageId={pageId}

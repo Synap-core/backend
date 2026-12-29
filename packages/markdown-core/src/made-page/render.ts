@@ -557,6 +557,17 @@ const PAPER: Record<string, { size: string; width: string; height: string }> = {
   },
 };
 
+/** A sheet's size on screen, in CSS pixels. */
+export function sheetSize(paper: PageSettings): {
+  width: number;
+  height: number;
+} {
+  const sheet = PAPER[String(paper.paper)]!;
+  const px = (size: string) =>
+    Math.ceil((parseFloat(size) * 96) / (size.endsWith("mm") ? 25.4 : 1));
+  return { width: px(sheet.width), height: px(sheet.height) };
+}
+
 const MARGIN: Record<string, string> = {
   narrow: "12mm",
   normal: "20mm",

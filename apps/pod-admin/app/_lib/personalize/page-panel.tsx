@@ -28,7 +28,6 @@ import {
   openShare,
   type ShareState,
 } from "../object/share/share-menu";
-import { pageDate } from "../object/content/made-page";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
 import { Preview } from "./page-preview";
@@ -93,7 +92,7 @@ function Shell({
     if (!holdsFocus) heading.current?.focus();
   }, [title, holdsFocus]);
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col sm:max-h-[calc(100dvh-5rem)]">
+    <div className="flex min-h-0 w-full flex-1 flex-col">
       <div className="flex items-center gap-1 px-4 pb-2 pt-3">
         <h2
           ref={heading}
@@ -185,6 +184,11 @@ function ItsPages({
 }: PagePanelProps & { pages: readonly MadePage[] }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const lang = usePageLanguage();
+  // With the time: two made the same day are told apart.
+  const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   const [all, setAll] = useState(false);
   const shown = all ? pages : pages.slice(0, PAGES_SHOWN);
   const said = (p: MadePage): string | null =>
@@ -226,7 +230,7 @@ function ItsPages({
               </span>
               <span className="type-meta block text-foreground/65">
                 {[
-                  pageDate(p.changedAt.toISOString(), lang),
+                  when.format(p.changedAt),
                   p.pdf ? t("start.pdf") : null,
                   p.mine ? null : t("start.others"),
                   said(p),

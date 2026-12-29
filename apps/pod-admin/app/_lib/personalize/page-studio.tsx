@@ -19,6 +19,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button, Modal, ModalContent } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
 
@@ -84,6 +85,8 @@ function Studio({
 }: PageStudioProps) {
   const t = useT(PERSONALIZE_CATALOGS);
   const recipe = currentRecipe(state);
+  // Not only hidden on a narrow one: each card runs a frame.
+  const wide = useMediaQuery(LG_UP);
   const mine = useMyTemplates();
   const [naming, setNaming] = useState(false);
   // A narrow window only: a wide one always shows them.
@@ -193,15 +196,13 @@ function Studio({
           )}
           <div className="flex flex-col gap-4" inert={state.saving !== null}>
             {/* A phone chose it one step before; naming one is its own step. */}
-            {!naming && (
-              <div className="max-lg:hidden">
-                <TemplateGallery
-                  recipe={recipe}
-                  documentId={documentId}
-                  workspaceId={workspaceId}
-                  onMove={onMove}
-                />
-              </div>
+            {!naming && wide && (
+              <TemplateGallery
+                recipe={recipe}
+                documentId={documentId}
+                workspaceId={workspaceId}
+                onMove={onMove}
+              />
             )}
             <SettingsFields recipe={recipe} onMove={onMove} />
           </div>

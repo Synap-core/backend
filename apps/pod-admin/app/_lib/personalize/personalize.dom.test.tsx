@@ -14,9 +14,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  Suspense,
   act,
   createContext,
+  use,
   useContext,
+  useState,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -57,8 +60,13 @@ const h = vi.hoisted(() => ({
   printed: [] as unknown[],
   /** `documents.getAt` reads said to be out of date. */
   stale: [] as unknown[],
-  /** The window: `sm` and up, or a phone. */
+  /** The window: `sm` and up, or a phone; `lg` and up. */
   wide: true,
+  lg: true,
+  /** Who follows its size. */
+  resized: new Set<() => void>(),
+  /** While set, going to a page waits, as Next's router does. */
+  hold: null as ((to: Promise<void>) => void) | null,
   /** The body of the page's release; null when it has none. */
   released: null as string | null,
   body: "",
@@ -320,6 +328,7 @@ vi.mock("next/navigation", async (importOriginal) => {
     },
     replace: (path: string) => {
       h.went.push(["replace", path]);
+      if (h.hold) return h.hold(new Promise(() => {}));
       window.history.replaceState(null, "", path);
     },
   };
@@ -581,6 +590,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
 import {
   DEFAULT_PAPER,
   defaultRecipe,
+  sheetSize,
   type PageSettings,
 } from "../object/content/made-page";
 import { ShareLiveRegion, WithShare } from "../object/share/share-menu";
@@ -680,10 +690,15 @@ beforeEach(() => {
   h.printed = [];
   h.stale = [];
   h.wide = true;
-  vi.stubGlobal("matchMedia", () => ({
-    matches: h.wide,
-    addEventListener: () => {},
-    removeEventListener: () => {},
+  h.lg = true;
+  h.hold = null;
+  h.resized.clear();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query.includes("1024") ? h.lg : h.wide;
+    },
+    addEventListener: (_: string, f: () => void) => h.resized.add(f),
+    removeEventListener: (_: string, f: () => void) => h.resized.delete(f),
   }));
   h.released = null;
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
@@ -720,7 +735,7 @@ const held = (over: Record<string, unknown> = {}) => ({
   mine: true,
   public: "off",
   pdf: false,
-  changedAt: new Date("2026-12-26T10:00:00Z"),
+  changedAt: new Date(2026, 11, 26, 10, 0),
   ...over,
 });
 
@@ -790,13 +805,16 @@ describe("its pages first, when the document has some", () => {
     ).toEqual([
       [
         "/open/document/" + PAGE,
-        "Page · Report26 Dec 2026 · Anyone with the linkUpdate",
+        "Page · Report26 Dec 2026, 10:00 · Anyone with the linkUpdate",
       ],
       // Somebody else's: a save of yours would not renew it.
-      ["/open/document/p2", "Slides · Pitch26 Dec 2026 · Made by someone else"],
+      [
+        "/open/document/p2",
+        "Slides · Pitch26 Dec 2026, 10:00 · Made by someone else",
+      ],
       [
         "/open/document/p3",
-        "Page · Report26 Dec 2026 · Laid out as a PDF · Not checked: whether it is publicUpdate",
+        "Page · Report26 Dec 2026, 10:00 · Laid out as a PDF · Not checked: whether it is publicUpdate",
       ],
     ]);
     // Three rows (one is not yours), Show all, as it is, another, Close.
@@ -1499,6 +1517,40 @@ describe("Share, on the page", () => {
     expect(filled()).toEqual(["Copy link"]);
   });
 
+  it.each(["a4", "a4-landscape", "letter", "letter-landscape"])(
+    "%s: the whole sheet is in sight, on a phone too",
+    async (size) => {
+      h.body = STORED;
+      await openPageShare();
+      await click(named("PDF", panel()));
+      await type(select("Paper"), size);
+      const box = panel().querySelector<HTMLElement>(
+        "[data-made-page-preview]"
+      )!;
+      const scale = Number(/scale\(([\d.]+)\)/.exec(box.innerHTML)![1]);
+      const sheet = sheetSize({ ...DEFAULT_PAPER, paper: size });
+      expect(parseFloat(box.style.height) / scale).toBeGreaterThanOrEqual(
+        sheet.height
+      );
+      expect(328 / scale).toBeGreaterThan(sheet.width - 1);
+    }
+  );
+
+  it("turning the phone keeps the paper chosen, and the sheet", async () => {
+    h.wide = false;
+    h.body = STORED;
+    await openPageShare();
+    await click(named("PDF", panel()));
+    await type(select("Paper"), "letter");
+    h.wide = true;
+    await act(async () => h.resized.forEach((f) => f()));
+    expect(host.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(select("Paper").value).toBe("letter");
+    // Opened again, it is where the window has room for it.
+    await click(named("Close", panel()));
+    expect(host.querySelector("[data-trigger]")).toBeTruthy();
+  });
+
   it("on a phone: a sheet with its own Close, and every section", async () => {
     h.wide = false;
     await openPageShare();
@@ -1799,6 +1851,36 @@ describe("the full page", () => {
     expect(host.querySelector("[role=dialog]")).toBeNull();
   });
 
+  it("while the page opens, Save cannot be pressed again", async () => {
+    function Route() {
+      const [to, go] = useState<Promise<void> | null>(null);
+      h.hold = go;
+      if (to) use(to);
+      return null;
+    }
+    mount(
+      <>
+        <PageMenu
+          documentId={DOC}
+          title="Launch plan"
+          workspaceId={SPACE}
+          spaceName="Menteo"
+        />
+        <Suspense fallback={null}>
+          <Route />
+        </Suspense>
+      </>
+    );
+    await click(named("Page"));
+    await click(named("Preview"));
+    await click(named("Enlarge"));
+    await press("Save");
+    expect(h.went).toHaveLength(1);
+    expect((named("Save") as HTMLButtonElement).disabled).toBe(true);
+    await press("Save");
+    expect(h.sent).toHaveLength(1);
+  });
+
   it("the same when the person came by its address", async () => {
     window.history.replaceState(
       null,
@@ -1985,6 +2067,7 @@ describe("the full page", () => {
   });
 
   it("a narrow window: the preview, and the settings behind one button", async () => {
+    h.lg = false;
     await openFull();
     // Back, the two types, Settings, More, Save.
     expect(narrow()).toHaveLength(6);
@@ -1992,6 +2075,8 @@ describe("the full page", () => {
     await click(named("Settings"));
     expect(named("Settings")?.getAttribute("aria-expanded")).toBe("true");
     expect(narrow()).toHaveLength(10);
+    // The templates are not there, not only out of sight: each runs a frame.
+    expect(host.querySelectorAll("[data-frame]")).toHaveLength(1);
     await click(named("Settings"));
     // The name is typed there, so it is shown for that.
     await click(named("Save as my template"));

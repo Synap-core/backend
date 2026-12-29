@@ -20,6 +20,7 @@ import {
   forPaper,
   pageOutline,
   renderPage,
+  sheetSize,
   type PageLanguage,
   type PageRecipe,
   type PageSettings,
@@ -42,6 +43,7 @@ export {
   parseRecipe,
   recipeKey,
   settingsOf,
+  sheetSize,
   templatesOf,
   type PageLanguage,
   type PageRecipe,
@@ -55,8 +57,18 @@ export {
 /** How small each type is drawn, in the panel and on a template's card. */
 const SCALE: Record<PageType, number> = { page: 0.6, slides: 0.4 };
 const CARD_SCALE: Record<PageType, number> = { page: 0.2, slides: 0.12 };
-/** A whole sheet's width. */
-const SHEET_SCALE = 0.46;
+/** The narrowest place a sheet is shown in: a 360 px phone's Share. */
+const NARROWEST = 328;
+/** The ground around a sheet, above and below it (`paperCss`). */
+const GROUND = 32;
+
+/** The size that shows a whole sheet, upright or lying, on every window. */
+function sheetPicture(paper: PageSettings) {
+  const { width, height } = sheetSize(paper);
+  // Lying, its width decides; upright, a height the popover has room for.
+  const scale = Math.min(NARROWEST / width, 420 / (height + GROUND));
+  return { scale, height: Math.ceil((height + GROUND) * scale) };
+}
 
 /** A picture is not scrolled, and its slides follow each other. */
 const STILL =
@@ -160,6 +172,7 @@ function Picture({
   scale,
   label,
   className = "",
+  height,
   children,
 }: {
   type: PageType;
@@ -167,6 +180,8 @@ function Picture({
   /** Empty: a decoration of what already names it. */
   label: string;
   className?: string;
+  /** In pixels, when what it shows decides it. */
+  height?: number;
   children: ReactNode;
 }) {
   const size = `${100 / scale}%`;
@@ -175,6 +190,7 @@ function Picture({
       {...(label ? { role: "img", "aria-label": label } : {})}
       data-made-page-preview={label ? type : undefined}
       className={`relative overflow-hidden bg-background ${label ? "rounded-xl ring-1 ring-inset ring-foreground/10" : ""} ${className}`}
+      style={{ height }}
     >
       <div
         inert
@@ -216,9 +232,13 @@ export function StoredPagePreview({
   return (
     <Picture
       type={type}
-      scale={paper ? SHEET_SCALE : SCALE[type]}
+      {...(paper
+        ? { ...sheetPicture(paper), className: "w-full shrink-0" }
+        : {
+            scale: SCALE[type],
+            className: "h-[min(27rem,52dvh)] w-full shrink-0",
+          })}
       label={label}
-      className="h-[min(27rem,52dvh)] w-full shrink-0"
     >
       <FillRegionContext.Provider value>
         <HtmlFrame
