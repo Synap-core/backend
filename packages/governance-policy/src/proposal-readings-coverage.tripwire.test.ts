@@ -155,7 +155,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "governance/governance.work_guideline": OWN_CARD,
   "installation/request": FIELD_DIFF,
   "observation/observation.accept": FIELD_DIFF,
-  "knowledgeKey/create": FIELD_DIFF,
   "library/organize": FIELD_DIFF,
   "link/create": FIELD_DIFF,
   "link/delete": REMOVAL,
@@ -263,8 +262,10 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
  * the same reason: no reading kind fits a removal yet. Founder-approved on
  * 24 Dec 2026 (security review of e2095ff57d, finding H; slice session
  * b5c4c774). Lower it back with the others when removals get their reading.
+ * Lowered to 161 (29 Dec 2026): `knowledgeKey/create` reads as a knowledge
+ * key (`knowledge-key.ts`), with the update and archive doors that came with it.
  */
-const GENERIC_CEILING = 162;
+const GENERIC_CEILING = 161;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),
