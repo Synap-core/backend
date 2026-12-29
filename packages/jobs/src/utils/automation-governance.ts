@@ -241,8 +241,19 @@ export type AutomationWriteDecision =
     }
   | { verdict: "granted"; receiptAgentUserId?: string };
 
+type AutomationWriteDecisionOpts = Omit<
+  AutomationGovernanceOpts,
+  | "reasoning"
+  | "automationRunId"
+  | "correlationId"
+  | "sessionId"
+  | "openSession"
+  | "stepRunId"
+  | "nodeId"
+>;
+
 export async function decideAutomationWrite(
-  opts: Parameters<typeof judgeAutomationWrite>[0]
+  opts: AutomationWriteDecisionOpts
 ): Promise<AutomationWriteDecision> {
   const decision = await judgeAutomationWrite(opts);
   if (decision.verdict !== "propose" || !opts.privateRecord) return decision;
@@ -256,16 +267,37 @@ export async function decideAutomationWrite(
 }
 
 async function judgeAutomationWrite(
-  opts: Omit<
-    AutomationGovernanceOpts,
-    | "reasoning"
-    | "automationRunId"
-    | "correlationId"
-    | "sessionId"
-    | "openSession"
-    | "stepRunId"
-    | "nodeId"
-  >
+  opts: AutomationWriteDecisionOpts
+): Promise<AutomationWriteDecision> {
+  const decision = await decideAutomationWriteByLadder(opts);
+  // ── ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
+  // stamped `metadata.governance.forceProposeWrites` proposes its writes even
+  // for its owner. Applied to EVERY grant the ladder gives, whichever branch
+  // gave it: a person's own run, an agent's run its ladder auto-executes, a
+  // run an agent produced whose ladder lifted the force. A denial and a
+  // proposal stand as they are (RBAC and every floor ran first, never
+  // skipped). Filed for the agent whose ladder granted it, else the owner.
+  // Absent stamp: the ladder's verdict, unchanged.
+  if (opts.asksFirstWrites === true && decision.verdict === "granted") {
+    // The subject is the automation's owner, exactly as the ladder's own two
+    // proposal branches stamp it (the column contract in schema/proposals.ts).
+    const { ownerId } = opts;
+    return {
+      verdict: "propose",
+      propose: {
+        agentUserId: decision.receiptAgentUserId ?? ownerId,
+        subjectUserId: ownerId,
+        policyReason:
+          opts.policyReason ?? "This automation asks you before it writes.",
+      },
+    };
+  }
+  return decision;
+}
+
+/** RBAC, the agent ladder and the confused-deputy guard: the verdict before ASKS FIRST. */
+async function decideAutomationWriteByLadder(
+  opts: AutomationWriteDecisionOpts
 ): Promise<AutomationWriteDecision> {
   const {
     ownerId,
@@ -416,22 +448,8 @@ async function judgeAutomationWrite(
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
-    // ── ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
-    // stamped `metadata.governance.forceProposeWrites` proposes its writes even
-    // for its owner. The ONE exception to "a person's own automation is
-    // governed by RBAC only"; absent stamp = the grant below, unchanged. The
-    // person's RBAC above has already run, and is never skipped.
-    if (opts.asksFirstWrites === true) {
-      return {
-        verdict: "propose",
-        propose: {
-          agentUserId: ownerId,
-          subjectUserId: ownerId,
-          policyReason:
-            policyReason ?? "This automation asks you before it writes.",
-        },
-      };
-    }
+    // (ASKS FIRST is applied by `decideAutomationWrite` to this grant and
+    // to every other one below.)
     return { verdict: "granted" };
   }
 
@@ -880,6 +898,34 @@ export async function guardAgentOutwardEffect(opts: {
     block: true,
     kind: "review",
     reason: gov.decision === "propose" ? gov.reason : undefined,
+  };
+}
+
+/**
+ * ASKS FIRST, for the sends an automation makes outside the governed write
+ * doors: a `webhook`, a `fetch` that writes, a `channel_message` (founder,
+ * 27 Dec 2026, session dacc0961: an automation stamped `forceProposeWrites`
+ * makes no write without its owner's yes). None has a proposal to file: the
+ * outward guard above blocks and files nothing, and no approval replays a
+ * send. So under the stamp the step is BLOCKED (never sent), and says why.
+ * Read by the live steps (`steps/output.ts`, `steps/fetch.ts`) and the dry
+ * run, so all say the same.
+ * Unstamped: `{ proceed }`.
+ */
+export function guardAsksFirstOutboundSend(opts: {
+  /** `RunChainContext.asksFirstWrites`. */
+  asksFirstWrites?: boolean;
+  /** `webhook` also stands for a `fetch` that writes (not GET or HEAD). */
+  subjectType: "webhook" | "channel_message";
+}): ProducerEffectGuardResult {
+  if (opts.asksFirstWrites !== true) return { proceed: true };
+  return {
+    block: true,
+    kind: "review",
+    reason:
+      opts.subjectType === "webhook"
+        ? "this automation asks you before it writes, and a request sent outside the pod cannot be proposed for your yes yet. Nothing was sent."
+        : "this automation asks you before it writes, and a channel post cannot be proposed for your yes yet. Nothing was posted.",
   };
 }
 

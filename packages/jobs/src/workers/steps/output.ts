@@ -57,6 +57,7 @@ import {
   AUTOMATION_WRITE_NEEDS_SPACE,
   checkAutomationWriteOrPropose,
   guardAgentOutwardEffect,
+  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
@@ -429,6 +430,11 @@ export async function executeOutputStep(
     string,
     unknown
   >;
+  // The facet/relation verbs' run: an automation that asks first files their
+  // write for its owner's yes (`dispatchOutputVerb`), like the entity writes.
+  const outputVerbRun = {
+    asksFirstWrites: automationContext.asksFirstWrites === true,
+  };
 
   // Wave 4.R idempotency: the side-effecting output steps below (notification,
   // channel_message) derive their row id deterministically from (runId, nodeId,
@@ -934,6 +940,18 @@ export async function executeOutputStep(
             : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation before it sends.`
         );
       }
+      // ASKS FIRST: a POST is never sent without its owner's yes. Before any
+      // URL or vault work.
+      const webhookAsksFirst = guardAsksFirstOutboundSend({
+        asksFirstWrites: automationContext.asksFirstWrites,
+        subjectType: "webhook",
+      });
+      if ("block" in webhookAsksFirst) {
+        throw new PolicyBlockedError(
+          webhookAsksFirst.kind,
+          `webhook not sent: ${webhookAsksFirst.reason}`
+        );
+      }
 
       const url = config.url as string;
       let headers = (config.headers ?? {}) as Record<string, string>;
@@ -1096,6 +1114,18 @@ export async function executeOutputStep(
           channelMsgGuard.kind === "deny"
             ? `channel_message denied by producer-agent governance (confused-deputy guard): ${channelMsgGuard.reason ?? "denied"}`
             : `channel_message cannot auto-execute: an agent produced this trigger, so a human-owned automation may not post to a channel under the owner's identity ungoverned (confused-deputy guard).`
+        );
+      }
+      // ASKS FIRST: a post is never made without its owner's yes. Before the
+      // destination is resolved or a room is created.
+      const channelAsksFirst = guardAsksFirstOutboundSend({
+        asksFirstWrites: automationContext.asksFirstWrites,
+        subjectType: "channel_message",
+      });
+      if ("block" in channelAsksFirst) {
+        throw new PolicyBlockedError(
+          channelAsksFirst.kind,
+          `channel_message not posted: ${channelAsksFirst.reason}`
         );
       }
 
@@ -1944,7 +1974,8 @@ export async function executeOutputStep(
         config,
         runWriteSpace(workspaceId, automationContext),
         actingUserId,
-        producerAgentUserId
+        producerAgentUserId,
+        outputVerbRun
       );
 
     case "facet_update": {
@@ -1993,7 +2024,8 @@ export async function executeOutputStep(
           verbConfig,
           runWriteSpace(workspaceId, automationContext),
           actingUserId,
-          producerAgentUserId
+          producerAgentUserId,
+          outputVerbRun
         );
       }
       const { target } = resolved;
@@ -2114,7 +2146,8 @@ export async function executeOutputStep(
             { ...rest, facetId: target.facetId, properties },
             runWriteSpace(workspaceId, automationContext),
             actingUserId,
-            producerAgentUserId
+            producerAgentUserId,
+            outputVerbRun
           )
       );
     }
@@ -2127,7 +2160,8 @@ export async function executeOutputStep(
         config,
         runWriteSpace(workspaceId, automationContext),
         actingUserId,
-        producerAgentUserId
+        producerAgentUserId,
+        outputVerbRun
       );
 
     case "relation_create":
@@ -2161,7 +2195,8 @@ export async function executeOutputStep(
         config,
         runWriteSpace(workspaceId, automationContext),
         actingUserId,
-        producerAgentUserId
+        producerAgentUserId,
+        outputVerbRun
       );
 
     default:

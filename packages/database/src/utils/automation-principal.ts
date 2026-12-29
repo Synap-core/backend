@@ -226,7 +226,7 @@ export async function resolveAutomationPrincipal(
  * for its owner (founder, 27 Dec 2026, session dacc0961): the same key the
  * playbook run stamps onto its session (`metadata.governance.forceProposeWrites`).
  * Only a real `true` counts. Read by `decideAutomationWrite` (entity writes) and
- * handed to the capability gate through the run (`automationRun.asksFirst`).
+ * handed to the capability gate through the run (`asksFirstWrites`).
  */
 export function automationAsksFirst(metadata: unknown): boolean {
   const governance = (metadata as { governance?: unknown } | null | undefined)
