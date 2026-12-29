@@ -136,7 +136,13 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value).replace("create table", "create table if not exists"));
+    if (is(value, PgTable))
+      await h.client!.exec(
+        pgliteTableDdl(value).replace(
+          "create table",
+          "create table if not exists"
+        )
+      );
   }
   await q(
     `insert into users (id, email, user_type) values ($1,'a@x','human')`,
