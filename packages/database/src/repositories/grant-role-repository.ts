@@ -60,6 +60,7 @@ import { grantRoles, type GrantRoleRecord } from "../schema/grant-roles.js";
 import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 import { podSeatRoleWrite, seatRoleWrite } from "../utils/seat-role-write.js";
+import { membershipHolderIds } from "../utils/owner-person.js";
 
 /** A team role rule refused the write; nothing was stored. */
 export class TeamRoleRefusal extends Error {
