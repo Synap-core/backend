@@ -56976,6 +56976,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unavailable: ("code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
 			};
 		}>;
+		declineSetupOffers: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offers: {
+					id?: string | undefined;
+					kind: "automation" | "package" | "playbook";
+					slug?: string | undefined;
+				}[];
+			};
+			meta: object;
+			output: {
+				declined: number;
+			};
+		}>;
 		diagnose: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
