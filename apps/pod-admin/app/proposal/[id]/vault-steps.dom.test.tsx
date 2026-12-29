@@ -221,7 +221,7 @@ describe("an import's review: header, Approve count, why it changed", () => {
 
   it("the header's door moves to the records and opens what was left out", () => {
     const p = withImportData();
-    Object.assign(p.data.quality as object, {
+    Object.assign((p.data as unknown as { quality: object }).quality, {
       foldedRecords: [
         {
           title: "Sourdough rests overnight.",
