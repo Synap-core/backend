@@ -372,6 +372,8 @@ const ATTENTION_FLOOR_KEYS = [
   "RELEASES_BLOCKER_NOT_ITS_OWN",
   // An agent rewriting a document's whole body.
   "WHOLE_REWRITE",
+  // An agent changing the scripts or event handlers of an HTML page.
+  "PAGE_CODE_CHANGE",
   // An agent changing what an approved skill or rule says, runs or reaches.
   "APPROVED_SKILL_EDIT",
   // An agent rewriting the criteria its own work is graded against.

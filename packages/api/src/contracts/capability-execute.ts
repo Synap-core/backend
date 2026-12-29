@@ -190,8 +190,10 @@ export const SERVER_DERIVED_PARAMS = [
   "toolId",
   "requestEnableForOwner",
   "liveRead",
+  "requireReadOnly",
   "intentRequest",
   "automationRun",
+  "asksFirstWrites",
 ] as const;
 
 /**

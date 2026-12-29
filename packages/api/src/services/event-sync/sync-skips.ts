@@ -25,6 +25,8 @@ export const SKIP_REASONS = {
   danglingEdge: "dangling_edge",
   /** A matched record's refresh the connection's rule did not auto-approve. */
   refreshNotApproved: "refresh_not_approved",
+  /** Still in the source, removed from the pod: not brought back by a sync. */
+  removedFromPod: "removed_from_pod",
 } as const;
 
 /**

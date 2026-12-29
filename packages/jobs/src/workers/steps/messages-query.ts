@@ -21,6 +21,10 @@ import {
   eventRepository,
 } from "@synap/database";
 import { ChannelType } from "@synap/database/schema";
+import {
+  channelVisibilityWhere,
+  readableObjectIds,
+} from "@synap/database/channel-visibility";
 import { resolveTemplate } from "../template-resolve.js";
 import { logger } from "../automation-executor-logger.js";
 import type { StepContext } from "../automation-executor-types.js";
@@ -55,14 +59,15 @@ function projectMessage(m: MessagesQueryRow) {
  * `includeDocuments` flag. Mirrors how `getThreadContext` resolves linked
  * entities → documents: candidate documents are the subject entity's OWN body
  * document (`entities.documentId`) PLUS the body documents of entities linked to
- * it (`links` where either endpoint is `(entity, subjectEntityId)`), and the
- * DOCUMENT read is floored by the SAME workspace predicate as every other read
- * in this node. Bodies use `EntityBodyService.getPreview` (DB-only version
+ * it (`links` where either endpoint is `(entity, subjectEntityId)`). Records and
+ * documents take both floors of this node: the run's space AND the owner's own
+ * read rule. Bodies use `EntityBodyService.getPreview` (DB-only version
  * content, no MinIO fetch).
  */
 async function gatherLinkedDocuments(
   subjectEntityId: string,
-  workspaceId: string | null
+  workspaceId: string | null,
+  ownerId: string
 ): Promise<
   Array<{
     documentId: string;
@@ -108,9 +113,13 @@ async function gatherLinkedDocuments(
       entityIds.add(l.fromId);
   }
 
+  const readableEntities = await readableObjectIds(db, "entity", ownerId, [
+    ...entityIds,
+  ]);
+  if (readableEntities.size === 0) return [];
   const entityRows = await db.query.entities.findMany({
     where: and(
-      inArray(entities.id, [...entityIds]),
+      inArray(entities.id, [...readableEntities]),
       inRunSpace(entities.workspaceId, workspaceId),
       isNull(entities.deletedAt)
     ),
@@ -127,10 +136,14 @@ async function gatherLinkedDocuments(
         entityTitle: e.title ?? null,
       });
   }
-  const documentIds = [...docToEntity.keys()];
+  const documentIds = [
+    ...(await readableObjectIds(db, "document", ownerId, [
+      ...docToEntity.keys(),
+    ])),
+  ];
   if (documentIds.length === 0) return [];
 
-  // Content gate: documents are read through the SAME workspace floor.
+  // Content gate: the run's space again, on the document itself.
   const docRows = await db.query.documents.findMany({
     where: and(
       inArray(documents.id, documentIds),
@@ -175,14 +188,11 @@ async function gatherLinkedDocuments(
  *     with its `source` channel so a downstream `ai.generate` can attribute it.
  *
  * ACCESS FLOOR (mandatory, identical in every branch): a channel/document must
- * live in the automation's workspace OR be pod-wide (workspace_id NULL). This is
- * the SAME `or(eq(workspaceId, ws), isNull(workspaceId))` predicate the
- * single-channel path has always used and that the access layer / `channel.resolve`
- * enforce — the fan-out never widens it. (jobs cannot import @synap/api's
- * `channel.resolve` / `queryChannelMessages` — a documented circular dep — so the
- * SAME query SHAPE + SAME floor is applied here over @synap/database directly,
- * generalizing this node's own existing channel query rather than adding a new
- * channel-resolution philosophy.)
+ * live in the run's space or in none (`inRunSpace`) AND be one the automation's
+ * OWNER may read — `channelVisibilityWhere` for channels, the registered
+ * entity/document floors for linked records. The run's space alone would hand
+ * one member another member's conversation that is in no space. (jobs cannot
+ * import @synap/api, so both rules are reached through @synap/database.)
  *
  * DEFAULT output (single channel):
  * `{ messages: [{ role, content, authorName, createdAt }], channelId, count }`.
@@ -200,7 +210,8 @@ export async function executeMessagesQueryStep(
     includeDocuments?: boolean;
   },
   context: StepContext,
-  workspaceId: string | null
+  workspaceId: string | null,
+  ownerId: string
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 40), 1), 200);
 
@@ -215,7 +226,7 @@ export async function executeMessagesQueryStep(
   // Additive linked-document gather (either mode; requires a resolved subject).
   const documentsOut =
     data.includeDocuments && subjectEntityId
-      ? await gatherLinkedDocuments(subjectEntityId, workspaceId)
+      ? await gatherLinkedDocuments(subjectEntityId, workspaceId, ownerId)
       : undefined;
   const withDocs = (out: Record<string, unknown>): Record<string, unknown> =>
     documentsOut ? { ...out, documents: documentsOut } : out;
@@ -238,7 +249,8 @@ export async function executeMessagesQueryStep(
           : undefined,
         typeFilter,
         // SAME FLOOR as the single-channel path.
-        inRunSpace(channels.workspaceId, workspaceId)
+        inRunSpace(channels.workspaceId, workspaceId),
+        channelVisibilityWhere(ownerId)
       ),
       columns: {
         id: true,
@@ -327,13 +339,14 @@ export async function executeMessagesQueryStep(
     const ch = await db.query.channels.findFirst({
       where: and(
         eq(channels.id, channelId),
-        inRunSpace(channels.workspaceId, workspaceId)
+        inRunSpace(channels.workspaceId, workspaceId),
+        channelVisibilityWhere(ownerId)
       ),
       columns: { id: true },
     });
     if (!ch) {
       throw new Error(
-        `messages_query: channel ${channelId} not visible in workspace ${workspaceId}`
+        `messages_query: channel ${channelId} not visible in workspace ${workspaceId} to the automation's owner`
       );
     }
   } else if (subjectEntityId) {
@@ -347,7 +360,8 @@ export async function executeMessagesQueryStep(
         eq(channels.contextObjectType, "entity"),
         eq(channels.contextObjectId, subjectEntityId),
         eq(channels.channelType, ChannelType.EXTERNAL),
-        inRunSpace(channels.workspaceId, workspaceId)
+        inRunSpace(channels.workspaceId, workspaceId),
+        channelVisibilityWhere(ownerId)
       ),
       columns: { id: true },
       orderBy: [desc(channels.updatedAt)],

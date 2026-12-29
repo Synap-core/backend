@@ -147,6 +147,8 @@ export interface AppGrantRequest {
 }
 
 export interface ClaimedCode {
+  /** The code's row: a pod app sign-in starts only while it stands (refresh.ts). */
+  codeHash: string;
   clientId: string;
   userId: string;
   redirectUri: string;
@@ -269,6 +271,13 @@ export async function issueAuthorizationCode(
   return code;
 }
 
+/** Delete a code just issued (a silent sign-in that lost to a revoke). */
+export async function deleteAuthorizationCode(rawCode: string): Promise<void> {
+  await db
+    .delete(oauthAuthorizationCodes)
+    .where(eq(oauthAuthorizationCodes.codeHash, hashCode(rawCode)));
+}
+
 /**
  * Atomically CLAIM a code: mark it consumed only if it is currently unconsumed
  * AND unexpired, returning the row in the same statement.
@@ -299,6 +308,7 @@ export async function claimAuthorizationCode(
       )
     )
     .returning({
+      codeHash: oauthAuthorizationCodes.codeHash,
       clientId: oauthAuthorizationCodes.clientId,
       userId: oauthAuthorizationCodes.userId,
       redirectUri: oauthAuthorizationCodes.redirectUri,

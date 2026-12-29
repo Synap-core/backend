@@ -14,6 +14,8 @@ import {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_READ_OPS,
+  comparePaletteRows,
+  PALETTE_NAME_MATCH_FLOOR,
   isCellBridgePodLensOp,
   paletteSearchAnswer,
   pickBridgeParams,
@@ -144,5 +146,31 @@ describe("paletteSearchAnswer", () => {
       paletteSearchAnswer({ ...good, sources: undefined })
     ).toThrow();
     expect(() => paletteSearchAnswer({ ...good, rows: "x" })).toThrow();
+  });
+});
+
+describe("comparePaletteRows: name matches first, kind order breaks ties", () => {
+  const sort = (rows: Array<{ kind: string; score: number }>) =>
+    [...rows].sort(comparePaletteRows).map((r) => `${r.kind}:${r.score}`);
+
+  it("a name match of a smaller kind beats a description-only bigger one", () => {
+    expect(PALETTE_NAME_MATCH_FLOOR).toBe(0.7);
+    expect(
+      sort([
+        { kind: "project", score: 0.61 },
+        { kind: "space", score: 1 },
+      ])
+    ).toEqual(["space:1", "project:0.61"]);
+  });
+
+  it("two name matches: the bigger kind first, then the score", () => {
+    expect(
+      sort([
+        { kind: "entity", score: 1 },
+        { kind: "space", score: 0.8 },
+        { kind: "project", score: 0.75 },
+        { kind: "entity", score: 0.9 },
+      ])
+    ).toEqual(["project:0.75", "space:0.8", "entity:1", "entity:0.9"]);
   });
 });

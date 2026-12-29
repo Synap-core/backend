@@ -797,6 +797,8 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // The update pack is the same shape (one review over N items) and is
   // `forcePropose`d at its one door; flooring it keeps a rule inert here too.
   "entity.update_pack" satisfies GateEventKey,
+  // The same shape for removals: one review over up to 10,000 records.
+  "entity.delete_pack" satisfies GateEventKey,
   // An agent's proposal to organise a person's Library (founder 2026-10-18:
   // an agent only PROPOSES Library organisation). Its door also passes
   // `forcePropose`; flooring the key here keeps any rule, whitelist or future
@@ -1153,6 +1155,7 @@ export type KnownGovernanceAction =
   | "recall"
   | "entities"
   | "delete"
+  | "delete_pack"
   | "purge"
   | "create"
   | "update"
@@ -1220,7 +1223,8 @@ export type KnownGovernanceAction =
 export function requiredPermissionFor(
   action: KnownGovernanceAction | (string & {})
 ): RequiredPermission {
-  if (action === "delete" || action === "purge") return "delete";
+  if (action === "delete" || action === "delete_pack" || action === "purge")
+    return "delete";
   if (READ_ACTIONS.includes(action)) return "read";
   if (
     action === "create" ||
@@ -1413,6 +1417,8 @@ const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   // An update pack is N entity updates filed as one review: a key that may
   // update entities may ask for it.
   "entity/update_pack": "update",
+  // Its twin for removals: a key that may delete entities may ask for it.
+  "entity/delete_pack": "delete",
   // A status move is an ordinary update (founder decision 1, 2026-10-26, pod
   // decision 452726d6): a key or agent that may update a record may ASK to
   // move its status. The status door still governs each move — expectedStatus,
@@ -2849,6 +2855,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "entity/create": "reversible",
   "entity/delete": "disruptive", // destroy
   // Delete for good (founder decision 3, 19 Dec 2026): no row is left to undo.
+  "entity/delete_pack": "disruptive", // destroy, many records in one review
   "entity/purge": "disruptive", // destroy, permanent
   "entity/renderer.set": "reversible", // one record's view
   // Undoing a restore is a delete, which an agent can only propose: not
@@ -2934,7 +2941,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "vault/grant": "disruptive", // scope: a principal may now redeem a secret
   "view/create": "reversible",
   "view/update": "reversible",
-  "view/updateContent": "reversible",
+  // Replaces a whole board, the pieces a person kept included, and records
+  // nothing to restore the previous content: a proposal by default, like
+  // changing or removing shapes below (founder, 2026-11-13). An agent adds
+  // to a board through `whiteboard/place`; a person is never gated.
+  "view/updateContent": "disruptive",
   // An agent's NEW shapes on a whiteboard (services/whiteboards/
   // place-on-board.ts): applied at once, marked pending for the person to keep
   // or reject on the board (founder, 2026-11-13).
@@ -3079,6 +3090,7 @@ export const GATE_DOOR_REACH = {
   "document/update": "internal",
   "entity/create": "internal",
   "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  "entity/delete_pack": "destroy-soft", // N soft deletes, undone as one
   // The purge itself: the row and its documents are gone. Never yields to the
   // optimistic pod's `@internal` row (`isSoftDestroyWrite` reads soft only).
   "entity/purge": "destroy-hard",
@@ -3263,6 +3275,9 @@ const INTERNAL_CLASS_WITHHELD_DOORS = [
   // Archiving a personality takes away what agents wear: a person's act in
   // every mode (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
   "personality/archive",
+  // One review over up to 10,000 records: a person's yes in every mode, though
+  // each is a soft delete (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
+  "entity/delete_pack",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */
@@ -3584,6 +3599,9 @@ export const GATE_WRITE_DOORS = {
   "document/update": "gate",
   "entity/create": "gate+automation",
   "entity/delete": "gate",
+  // Many records removed with ONE approval (`services/entities/delete-pack.ts`).
+  // Always `forcePropose`d. Executor: `entity/delete_pack`.
+  "entity/delete_pack": "gate",
   // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
   // AI asks (`requestEntityPurge`, reached through the delete door with
   // `permanent`); the door files a pending proposal whoever calls it, and

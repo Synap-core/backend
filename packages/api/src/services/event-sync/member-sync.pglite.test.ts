@@ -56,6 +56,8 @@ const h = vi.hoisted(() => ({
   /** Writes the rule refuses (a relation create). */
   denyEdges: false,
   denyMarks: false,
+  /** The person's stored rules, by kind. */
+  intake: {} as Record<string, unknown>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -99,7 +101,10 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return { state: { ...h.state[key.kind] } };
+      return {
+        state: { ...h.state[key.kind] },
+        ...(h.intake[key.kind] ? { intake: h.intake[key.kind] } : {}),
+      };
     }),
     readToolKindStates: vi.fn(async () => new Map()),
     // The run state of each kind, from the stand-in store (a stand-in tool id is not a uuid).
@@ -113,7 +118,9 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
       async (key: { kind: string }, patch: Record<string, unknown>) => {
         h.state[key.kind] = {
           ...(h.state[key.kind] ?? {}),
-          ...actual.normalizeKindStatePatch(patch),
+          // A copy, as a database keeps one: what the pass changes after a
+          // save is not stored until the next save.
+          ...structuredClone(actual.normalizeKindStatePatch(patch)),
         };
       }
     ),
@@ -218,6 +225,8 @@ import { readMembers } from "../links/member-read.js";
 import { runConnectionSync } from "./connection-sync.js";
 import { recordKindLookup } from "./declared-record-kinds.js";
 import { MEMBERS_KEY, readStamp, writeMemberPage } from "./member-edges.js";
+import { membersSummary } from "./member-progress.js";
+import { renewLease } from "./sync-state-store.js";
 
 const PROVIDER = "acme-music";
 const OTHER = "other-music";
@@ -380,6 +389,7 @@ beforeEach(async () => {
   h.summaries = [];
   h.denyEdges = false;
   h.denyMarks = false;
+  h.intake = {};
   h.findApproved.mockResolvedValue({ id: "approved-import" });
   h.proposalStatus.mockResolvedValue("approved");
   h.decision.mockImplementation(
@@ -462,7 +472,6 @@ async function run(
       members?: {
         error?: string | null;
         parents: Record<string, Record<string, unknown>>;
-        lastRun?: Record<string, number>;
       };
     },
   };
@@ -575,7 +584,8 @@ describe("the order and the repeats", () => {
     serve("s1", [song("A"), local("L"), song("B")]);
     const { parent } = await run();
     expect((await listing()).rows).toEqual(["Song A@0", "Song B@2"]);
-    expect(parent.members?.lastRun?.skipped).toBe(1);
+    // The skipped place was read all the same.
+    expect(parent.members?.parents["P1"]?.count).toBe(3);
   });
 
   it("a page written twice changes nothing: no double position, no second edge", async () => {
@@ -644,6 +654,17 @@ describe("an unchanged playlist costs nothing", () => {
     await run();
     await run();
     expect(memberCalls()).toHaveLength(0);
+  });
+
+  it("a playlist read before its places were counted is counted once from its links, with no read", async () => {
+    serve("s1", [song("A"), song("B"), song("A")]);
+    await run();
+    const done = await run();
+    delete done.parent.members!.parents["P1"]!.count;
+    h.calls = [];
+    const after = await run();
+    expect(memberCalls()).toHaveLength(0);
+    expect(after.parent.members!.parents["P1"]!.count).toBe(3);
   });
 
   it("without a change token every run reads the members again", async () => {
@@ -806,7 +827,7 @@ describe("a song that left the playlist is marked, never deleted, and only when 
     expect(memberCalls().map((c) => c.params.offset)).toEqual([0, PAGE]);
   });
 
-  it("parents are taken in turn: one in progress, then the never read, then the least recently finished", async () => {
+  it("parents are taken in turn: the never read, then the one whose last turn is oldest", async () => {
     h.playlists = [
       { id: "P1", name: "One", snapshot: "a" },
       { id: "P2", name: "Two", snapshot: "b" },
@@ -832,7 +853,7 @@ describe("a song that left the playlist is marked, never deleted, and only when 
     await run();
     expect(
       memberCalls().map((c) => `${c.params.id}:${c.params.offset}`)
-    ).toEqual([`P2:${PAGE}`, "P3:0", "P1:0"]);
+    ).toEqual(["P3:0", "P1:0", `P2:${PAGE}`]);
   });
 
   it("a song that comes back is shown again", async () => {
@@ -1031,7 +1052,7 @@ describe("rules and declarations", () => {
     const mapping = parentMapping();
     (mapping.read.items.read as { pageMax: number }).pageMax = 100;
     const result = await run(CONN_A, { mapping });
-    const read = result.parent.members!.lastRun!.read!;
+    const read = memberCalls().length * 100;
     expect(read).toBeLessThanOrEqual(1_000);
     expect(read).toBeGreaterThanOrEqual(900);
     expect((await songs()).length).toBeLessThan(1_200);
@@ -1039,6 +1060,293 @@ describe("rules and declarations", () => {
       read?: { offset: number };
     };
     expect(progress.read?.offset).toBe(read);
+  });
+});
+
+// ── Nothing gets stuck: a bad parent, a big one, a deleted one, a stopped run ──
+
+/** The service's parents: id → its change token. */
+const servePlaylists = (tokens: Record<string, string>) => {
+  h.playlists = Object.entries(tokens).map(([id, snapshot]) => ({
+    id,
+    name: `List ${id}`,
+    snapshot,
+  }));
+};
+/** `n` places the mapping skips: they cost a read and no write. */
+const places = (n: number) => Array.from({ length: n }, () => local("L"));
+const bigPages = (pageMax: number) => {
+  const mapping = parentMapping();
+  (mapping.read.items.read as { pageMax: number }).pageMax = pageMax;
+  return mapping;
+};
+const progressOf = (
+  result: Awaited<ReturnType<typeof run>>,
+  id: string
+): Record<string, unknown> => result.parent.members!.parents[id]!;
+const asked = () =>
+  memberCalls().map((c) => `${c.params.id}:${c.params.offset}`);
+
+describe("one parent never keeps the others out", () => {
+  /** A write that throws for one title, as a real database refusal does. */
+  const breakWritesOf = (title: string) =>
+    h.client!.exec(`
+      create or replace function refuse_boom() returns trigger as $$
+      begin
+        if new.title = '${title}' then raise exception 'boom'; end if;
+        return new;
+      end $$ language plpgsql;
+      create or replace trigger boom before insert on entities
+        for each row execute function refuse_boom();`);
+  const mendWrites = () =>
+    h.client!.exec(`drop trigger if exists boom on entities`);
+  afterEach(async () => {
+    await mendWrites();
+  });
+
+  it("a page whose write throws fails its parent alone: the kind syncs, the others are read, it is tried last and then lands", async () => {
+    servePlaylists({ P1: "a", P2: "b" });
+    h.members = {
+      P1: { items: [song("A"), song("BOOM")] },
+      P2: { items: [song("B")] },
+    };
+    await breakWritesOf("Song BOOM");
+    const first = await run();
+    expect(first.parent.phase).toBe("synced");
+    expect((await songs()).map((s) => s.title)).toContain("Song B");
+    expect(progressOf(first, "P1")).toMatchObject({
+      failed: true,
+      read: { offset: 0 },
+    });
+    expect(progressOf(first, "P1").error).toBeTruthy();
+
+    // Listed first and waiting longest, it still goes after P2, which changed.
+    servePlaylists({ P1: "a", P2: "b2" });
+    h.calls = [];
+    await run();
+    expect(asked()).toEqual(["P2:0", "P1:0"]);
+
+    await mendWrites();
+    const mended = await run();
+    expect(progressOf(mended, "P1").error).toBeNull();
+    expect(progressOf(mended, "P1").failed).toBeUndefined();
+    expect((await songs()).map((s) => s.title)).toContain("Song BOOM");
+  });
+
+  it("a failed parent goes last once, not for ever: one the run never reached is first the next time", async () => {
+    servePlaylists({ P1: "a" });
+    h.members = { P1: { items: [song("A")] } };
+    h.failMembers = () => ({ message: "gone", errorClass: "target_missing" });
+    await run();
+    h.failMembers = null;
+    // Four new parents of 300 places: 250 each is the whole run.
+    servePlaylists({ P1: "a", P2: "b", P3: "c", P4: "d", P5: "e" });
+    for (const id of ["P2", "P3", "P4", "P5"])
+      h.members[id] = { items: places(300) };
+    const mapping = bigPages(50);
+    h.calls = [];
+    await run(CONN_A, { mapping });
+    expect(asked()).toHaveLength(20);
+    expect(asked().some((c) => c.startsWith("P1:"))).toBe(false);
+    h.calls = [];
+    await run(CONN_A, { mapping });
+    expect(asked()[0]).toBe("P1:0");
+  });
+
+  it("a very large parent reads 250 places, lets the never read in, and goes on from its offset", async () => {
+    servePlaylists({ BIG: "a" });
+    h.members = { BIG: { items: places(2_500) } };
+    const mapping = bigPages(50);
+    const alone = await run(CONN_A, { mapping });
+    // Alone, it has the whole run.
+    expect(progressOf(alone, "BIG").read).toMatchObject({ offset: 1_000 });
+
+    servePlaylists({ BIG: "a", P2: "b", P3: "c", P4: "d" });
+    for (const id of ["P2", "P3"]) h.members[id] = { items: places(10) };
+    h.members.P4 = { items: places(400) };
+    h.calls = [];
+    const shared = await run(CONN_A, { mapping });
+    const order = asked();
+    // The new ones first; P4 stops at 250 while BIG waits, then BIG at 250.
+    expect(order.slice(0, 8)).toEqual([
+      "P2:0",
+      "P3:0",
+      ...[0, 50, 100, 150, 200].map((o) => `P4:${o}`),
+      "BIG:1000",
+    ]);
+    expect(order.indexOf("P4:250")).toBe(order.indexOf("BIG:1200") + 1);
+    for (const id of ["P2", "P3", "P4"])
+      expect(progressOf(shared, id).read, id).toBeUndefined();
+    // Every page once, none skipped.
+    const big = order
+      .filter((c) => c.startsWith("BIG:"))
+      .map((c) => Number(c.slice(4)));
+    expect(big).toEqual(big.map((_, i) => 1_000 + i * 50));
+
+    // It ends, with every place counted.
+    await run(CONN_A, { mapping });
+    const ended = await run(CONN_A, { mapping });
+    expect(progressOf(ended, "BIG")).toMatchObject({ count: 2_500 });
+    expect(progressOf(ended, "BIG").read).toBeUndefined();
+  });
+
+  it("a source paused while its members are read stops there: no parent is blamed", async () => {
+    serve("s1", [song("A"), song("B"), song("C"), song("D")]);
+    vi.mocked(renewLease)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce("paused");
+    const stopped = await run();
+    expect(asked()).toEqual(["P1:0"]);
+    expect(progressOf(stopped, "P1")).toMatchObject({
+      error: null,
+      read: { offset: PAGE },
+    });
+    expect(progressOf(stopped, "P1").failed).toBeUndefined();
+  });
+
+  it("the new generation is saved before its first page is asked", async () => {
+    serve("s1", [song("A")]);
+    await run();
+    await run();
+    serve("s2", [song("A")]);
+    let savedAtFirstPage: unknown;
+    h.failMembers = () => {
+      const members = h.state[PARENT_KEY]!.members as {
+        parents: Record<string, unknown>;
+      };
+      savedAtFirstPage ??= structuredClone(members.parents["P1"]);
+      return null;
+    };
+    await run();
+    expect(savedAtFirstPage).toMatchObject({
+      gen: 2,
+      read: { gen: 2, offset: 0 },
+    });
+  });
+});
+
+describe("what a person deleted", () => {
+  it("a deleted parent is not read, and the others are", async () => {
+    servePlaylists({ P1: "a", P2: "b" });
+    h.members = { P1: { items: [song("A")] }, P2: { items: [song("B")] } };
+    await run();
+    await run();
+    await q(`update entities set deleted_at = now() where title = 'List P1'`);
+    servePlaylists({ P1: "a2", P2: "b2" });
+    h.calls = [];
+    const after = await run();
+    expect(asked()).toEqual(["P2:0"]);
+    expect(progressOf(after, "P1").left).toBe("deleted");
+    // Not counted as missing either.
+    expect(membersSummary(after.parent.members as never)).toMatchObject({
+      parents: { done: 1, known: 1 },
+      filling: false,
+    });
+  });
+
+  it("a deleted song stays deleted when its playlist is read again: not restored, not made twice", async () => {
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    await run();
+    await q(`update entities set deleted_at = now() where title = 'Song A'`);
+    serve("s2", [song("A"), song("B"), song("C"), song("A")]);
+    const again = await run();
+    // Said, once however often it is listed.
+    expect(again.parent).toMatchObject({
+      counts: { skipped: 1, skippedBy: { removed_from_pod: 1 } },
+    });
+    const kept = await q<{ deleted: boolean }>(
+      `select deleted_at is not null as deleted from entities where title = 'Song A'`
+    );
+    expect(kept).toEqual([{ deleted: true }]);
+    expect((await listing()).rows).toEqual(["Song B@1", "Song C@2"]);
+  });
+
+  // Cut: a "changed since" listing is not the whole list, so only the rule
+  // itself can say why the parent is not read.
+  it.each([false, true])(
+    "a parent half read that a rule now leaves out is no longer read, counted or waited for (a cut listing: %s)",
+    async (more) => {
+      servePlaylists({ P1: "a", P2: "b" });
+      h.members = {
+        P1: { items: [song("A"), song("B"), song("C"), song("D"), song("E")] },
+        P2: { items: [song("F")] },
+      };
+      h.failMembers = (p) =>
+        p.id === "P1" && Number(p.offset) === PAGE
+          ? { message: "gone", errorClass: "target_missing" }
+          : null;
+      const half = await run();
+      expect(progressOf(half, "P1").read).toMatchObject({ offset: PAGE });
+      expect(membersSummary(half.parent.members as never)).toMatchObject({
+        parents: { done: 1, known: 2 },
+        filling: true,
+      });
+
+      h.failMembers = null;
+      h.intake[PARENT_KEY] = {
+        exclude: [
+          {
+            key: "not-p1",
+            label: "Not this one",
+            when: [{ path: "name", equals: "List P1" }],
+          },
+        ],
+      };
+      const mapping = parentMapping();
+      if (more) {
+        (mapping.read as Record<string, unknown>).steadyParams = {
+          since: "{since}",
+        };
+      }
+      h.calls = [];
+      const after = await run(CONN_A, { mapping });
+      expect(asked()).toEqual([]);
+      expect(progressOf(after, "P1").left).toBe("skipped");
+      expect(membersSummary(after.parent.members as never)).toMatchObject({
+        parents: { done: 1, known: 1 },
+        read: 1,
+        filling: false,
+        failed: 0,
+      });
+
+      // The rule is taken back: it goes on from where it stopped.
+      h.intake = {};
+      const back = await run();
+      expect(asked()).toEqual([`P1:${PAGE}`]);
+      expect(progressOf(back, "P1").left).toBeUndefined();
+    }
+  );
+
+  it("a parent a whole listing no longer shows is not waited for", async () => {
+    servePlaylists({ P1: "a", P2: "b" });
+    h.members = { P1: { items: [song("A")] }, P2: { items: [song("B")] } };
+    h.failMembers = (p) =>
+      p.id === "P2" ? { message: "gone", errorClass: "target_missing" } : null;
+    await run();
+    servePlaylists({ P1: "a" });
+    const after = await run();
+    expect(progressOf(after, "P2").left).toBe("unlisted");
+    expect(membersSummary(after.parent.members as never)).toMatchObject({
+      parents: { done: 1, known: 1 },
+      filling: false,
+      failed: 0,
+    });
+  });
+});
+
+describe("every read of a source says it only reads", () => {
+  it("the list and the members alike", async () => {
+    h.executeCapability.mockClear();
+    serve("s1", [song("A")]);
+    await run();
+    const calls = h.executeCapability.mock.calls.map(
+      ([req]) => req as { verbId: string; requireReadOnly?: boolean }
+    );
+    expect(new Set(calls.map((c) => c.verbId))).toEqual(
+      new Set(["list_playlists", "list_tracks", "list_members"])
+    );
+    expect(calls.every((c) => c.requireReadOnly === true)).toBe(true);
   });
 });
 
@@ -1236,7 +1544,167 @@ describe("the ordered read", () => {
       limit: 10,
       offset: 0,
     });
-    expect(read).toEqual({ types: [], members: [], total: 0 });
+    expect(read).toEqual({
+      types: [],
+      members: [],
+      total: 0,
+      announced: null,
+      filling: false,
+      fieldDefs: {},
+    });
+  });
+});
+
+// ── How far the read is, on the record's page ──────────────────────────────────
+
+describe("the ordered read says how far the source is", () => {
+  const TOOL = randomUUID();
+  /** The stand-in run state, as the real store holds it. */
+  const store = async () => {
+    await q(`delete from connection_sync_state`);
+    await q(`delete from tools where id = $1`, [TOOL]);
+    await q(
+      `insert into tools (id, name, metadata) values ($1, $2, $3::jsonb)`,
+      [TOOL, PROVIDER, JSON.stringify({ sync: h.sync })]
+    );
+    await q(
+      `insert into connection_sync_state (tool_id, kind, connection_id, state) values ($1, $2, $3, $4::jsonb)`,
+      [TOOL, PARENT_KEY, CONN_A, JSON.stringify(h.state[PARENT_KEY])]
+    );
+  };
+  afterEach(async () => {
+    await q(`delete from connection_sync_state`);
+  });
+
+  it("a parent never read names its link type and says it is still to come", async () => {
+    serve("s1", [song("A")]);
+    h.decision.mockResolvedValue({ verdict: "propose", source: "none" });
+    await run();
+    await q(
+      `insert into entities (id, type, title, user_id, workspace_id, properties) values ($1, 'playlist', 'Road', $2, $3, '{}'::jsonb)`,
+      [randomUUID(), OWNER, WS]
+    );
+    await q(
+      `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id) values (gen_random_uuid(), $1, $2, 'playlist:P1', $3)`,
+      [await parentId(), PROVIDER, CONN_A]
+    );
+    await store();
+    expect(await listing()).toMatchObject({
+      types: [LINK],
+      rows: [],
+      total: 0,
+      announced: null,
+      filling: true,
+    });
+    // Someone who may not read the record learns nothing of it.
+    expect(await listing(STRANGER)).toMatchObject({
+      types: [],
+      filling: false,
+      announced: null,
+    });
+  });
+
+  it("a read in progress says the service's total from its first page; a finished one is whole", async () => {
+    serve("s1", [song("A"), song("B"), song("C"), song("D"), song("E")]);
+    let failures = 1;
+    h.failMembers = (p) =>
+      Number(p.offset) === PAGE && failures-- > 0
+        ? { message: "slow down", errorClass: "rate_limited" }
+        : null;
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({
+      total: 3,
+      announced: 5,
+      filling: true,
+    });
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({
+      total: 5,
+      announced: 5,
+      filling: false,
+    });
+  });
+
+  it("a half-read parent a rule now leaves out is no longer filling: only what is here is said", async () => {
+    serve("s1", [song("A"), song("B"), song("C"), song("D"), song("E")]);
+    h.failMembers = (p) =>
+      Number(p.offset) === PAGE
+        ? { message: "gone", errorClass: "target_missing" }
+        : null;
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({ filling: true, announced: 5 });
+    h.intake[PARENT_KEY] = {
+      exclude: [
+        {
+          key: "no-road",
+          label: "Not this one",
+          when: [{ path: "name", equals: "Road" }],
+        },
+      ],
+    };
+    await run();
+    await store();
+    expect(await listing()).toMatchObject({
+      types: [LINK],
+      total: 3,
+      filling: false,
+      announced: null,
+    });
+  });
+
+  it("each row carries its kind's first own fields that hold a value, never a link", async () => {
+    const [kind] = await q<{ id: string }>(
+      `select id from profiles where slug = 'track'`
+    );
+    const defs = ["artist", "album", "durationSeconds", "genre", "sourceUrl"];
+    for (const [i, slug] of defs.entries()) {
+      const [known] = await q<{ id: string }>(
+        `select id from property_defs where slug = $1 and profile_id = $2`,
+        [slug, kind!.id]
+      );
+      const id = known?.id ?? randomUUID();
+      if (!known) {
+        await q(
+          `insert into property_defs (id, slug, profile_id, value_type, ui_hints) values ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            id,
+            slug,
+            kind!.id,
+            slug === "durationSeconds" ? "number" : "string",
+            JSON.stringify(slug === "sourceUrl" ? { inputType: "url" } : {}),
+          ]
+        );
+      }
+      await q(
+        `insert into profile_properties (profile_id, property_def_id, required, display_order) values ($1, $2, false, $3)`,
+        // The link is declared first: it is left out, not merely behind.
+        [kind!.id, id, slug === "sourceUrl" ? -1 : i]
+      );
+    }
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    await q(
+      `update entities set properties = properties || '{"durationSeconds": 215, "genre": "Folk", "sourceUrl": "https://x.test/a"}'::jsonb where title = 'Song A'`
+    );
+    const read = await listing();
+    // No album on A: the next field that holds a value takes its place.
+    expect(read.members.map((m) => m.fields)).toEqual([
+      [
+        { slug: "artist", value: "Ana" },
+        { slug: "durationSeconds", value: 215 },
+        { slug: "genre", value: "Folk" },
+      ],
+      [{ slug: "artist", value: "Ana" }],
+    ]);
+    expect(read.fieldDefs.track!.map((d) => d.slug).sort()).toEqual([
+      "artist",
+      "durationSeconds",
+      "genre",
+    ]);
+    await q(`delete from profile_properties where profile_id = $1`, [kind!.id]);
   });
 });
 

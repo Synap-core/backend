@@ -338,13 +338,15 @@ function IntakeChips({
 /** Follow an offer's door; the Marketplace modal for a package. */
 function useFollowDoor() {
   const router = useRouter();
-  const { returnTo } = readConnectParams(useSearchParams());
+  const { returnTo, appReturn } = readConnectParams(useSearchParams());
   const market = useMarketplaceModal();
   const offersKey = getQueryKey(trpc.connectors.intakeOffers, {});
   const follow = (door: OfferDoor): void => {
     if (door.kind !== "market") {
       router.push(
-        door.kind === "step" ? withReturn(door.href, returnTo) : door.href
+        door.kind === "step"
+          ? withReturn(door.href, returnTo, appReturn)
+          : door.href
       );
       return;
     }
@@ -1020,6 +1022,7 @@ export function VaultStep({
         href={saved.href}
         head={(title) => <StepHead step="done" title={title} />}
         proof={{
+          kind: "key",
           name: saved.name,
           capabilityId: saved.capabilityId,
           keyUse: saved.line,
@@ -1442,7 +1445,8 @@ function ServiceStep({ flow, service }: { flow: FlowState; service: string }) {
       router.replace(
         withReturn(
           flowHref({ step: "grid", intent: flow.intent, service }),
-          link.returnTo
+          link.returnTo,
+          link.appReturn
         )
       );
     }
@@ -1472,9 +1476,23 @@ export function ConnectStep({
   // Replace, not push: Back from the next step must not land on a step that
   // moves on again by itself. Every connect, a reconnect too, lands on the
   // success step (or the page the link asked to go back to).
+  const utils = trpc.useUtils();
   const next = () => {
     clearCodeHostPressed();
-    router.replace(afterConnectHref(flow, service, link.returnTo));
+    const here = afterConnectHref(flow, service, link.returnTo);
+    if (!link.appReturn) {
+      router.replace(here);
+      return;
+    }
+    // An app asked to be sent back: the pod follows its address only once
+    // it is one the app registered; anything else stays in pod admin.
+    void utils.connectors.appReturn
+      .fetch({ app: link.appReturn.app, return: link.appReturn.url })
+      .then(
+        ({ href }) =>
+          href ? window.location.assign(href) : router.replace(here),
+        () => router.replace(here)
+      );
   };
   const connect = useProviderConnect(service, {
     onChange: next,

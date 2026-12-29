@@ -629,6 +629,40 @@ describe("pdf.from_document prints an HTML page", () => {
     return id;
   }
 
+  it("goes on the paper asked for, its own words kept; paper that is none is refused unsent", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const run = (paper: Record<string, string>) =>
+      runPdfFromDocument(
+        { documentId, paper },
+        ctx({ workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+    await run({ paper: "letter", header: "title" });
+    const [call] = engine.converts;
+    expect(call!.body).toContain("<h1>Offer</h1>");
+    expect(call!.body).toContain(
+      '@page{size:letter portrait;margin:20mm;@top-left{content:"Offer"}'
+    );
+    await expect(run({ paper: "a9" })).rejects.toThrow();
+    expect(engine.converts).toHaveLength(1);
+  });
+
+  it("slides go as stored, whatever paper is asked", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    await q(`update documents set metadata = $2::jsonb where id = $1`, [
+      documentId,
+      JSON.stringify({ madeFrom: { recipe: { type: "slides" } } }),
+    ]);
+    await runPdfFromDocument(
+      { documentId, paper: { paper: "letter" } },
+      ctx({ workspaceId: null }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    expect(engine.converts[0]!.body).toContain(PAGE);
+  });
+
   it("goes as stored, as a .html, to the HTML route; the PDF is kept in the page's space with nothing to link to", async () => {
     const documentId = await bareDocument("html", "text/html", PAGE);
     const out = await runPdfFromDocument(

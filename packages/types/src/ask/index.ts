@@ -2006,10 +2006,20 @@ export {
   ROOM_POST_SLOT_LABEL_MAX,
   readRoomPostMeta,
   type RoomPostRecord,
+  type RoomPostDecision,
   type RoomPostKind,
   type RoomPostMeta,
   type AskSettledBy,
 } from "./room-post.js";
+
+/** A decision's card in the room, as text and as data — see `./decision-room.ts`. */
+export {
+  decisionRoomOptions,
+  decisionChoiceLabel,
+  decisionCardText,
+  decisionDecidedLine,
+  decisionTapRoomLine,
+} from "./decision-room.js";
 
 /** A decision entity's ask record → the shared outcome rule — see `./decision-record.ts`. */
 export {

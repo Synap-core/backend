@@ -54,6 +54,7 @@ import {
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
   htmlPageSizeRefusal,
+  STRUCTURE_WRITES_BODY,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
@@ -91,6 +92,7 @@ import {
   isSectionOnlyPatch,
   renderDocumentPatch,
   isWholeRewrite,
+  changesPageCode,
   resolvePatchFields,
   resolvePatchTitle,
   type AiSectionBefore,
@@ -146,7 +148,26 @@ export type PatchDocumentRow = {
   contentRevision: number;
   /** The automation bound to refresh it (0387, D4), or null. */
   refreshAutomationId: string | null;
+  /** Its body is written from a structure (slides edited by hand, 0600). */
+  structured: boolean;
 };
+
+/**
+ * Slides edited by hand take no words on their own: the claim refuses them
+ * (`claimDocumentRevision`). Said before anything is filed, so nobody is
+ * asked to approve an edit that can only fail.
+ */
+function assertBodyMayChange(
+  doc: Pick<PatchDocumentRow, "structured">,
+  before: string,
+  after: string
+) {
+  if (doc.structured && before !== after)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: STRUCTURE_WRITES_BODY,
+    });
+}
 
 export async function loadPatchDocument(
   documentId: string
@@ -163,6 +184,7 @@ export async function loadPatchDocument(
       currentVersion: documents.currentVersion,
       contentRevision: documents.contentRevision,
       refreshAutomationId: documents.refreshAutomationId,
+      structured: drizzleSql<boolean>`${documents.structure} is not null`,
     })
     .from(documents)
     // A deleted document takes no edit (its undo window keeps the row).
@@ -960,6 +982,7 @@ export async function applyDocumentPatch(
     allowRemovingEmbeds: input.allowRemovingEmbeds === true,
   };
   let rendered = renderDocumentPatch(baseContent, ops, renderOptions);
+  assertBodyMayChange(doc, baseContent, rendered.markdown);
   // An HTML page is at most 2 MB after an edit, as at create (review S4):
   // refused BEFORE governance, so an oversized patch is never filed.
   if (doc.type === "html") {
@@ -1048,6 +1071,13 @@ export async function applyDocumentPatch(
         isWholeRewrite(baseContent, rendered.markdown, {
           html: doc.type === "html",
         })));
+  // An agent's patch that changes a page's scripts or event handlers is always
+  // reviewed (decision 4857f3a2), whichever op made the change and whatever the
+  // rules say. Markdown has no page code.
+  const changesCode = (): boolean =>
+    Boolean(agentUserId) &&
+    doc.type === "html" &&
+    changesPageCode(baseContent, rendered.markdown);
   // Everything the gate reads except the subject, the action and the data:
   // shared by the dry-run check below and the real gate call.
   const gateBase = () => ({
@@ -1056,9 +1086,11 @@ export async function applyDocumentPatch(
     workspaceId: workspaceId ?? undefined,
     // An agent rewriting the whole body is always reviewed, whatever a rule
     // says: by `replace_all`, or by ops that change most of it.
-    ...(rewritesWholeBody()
-      ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
-      : {}),
+    ...(changesCode()
+      ? { forcePropose: true, forcedForMemberReason: "PAGE_CODE_CHANGE" }
+      : rewritesWholeBody()
+        ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
+        : {}),
     // A model's draft the pod files for the person: always reviewed.
     ...(!agentUserId && systemAuthor && input.forReview
       ? {
@@ -1276,11 +1308,9 @@ export async function suggestDocumentPatch(input: {
     agentUserId: null,
     systemAuthor: null,
   });
-  const rendered = renderDocumentPatch(
-    await readPatchDocumentContent(doc),
-    ops,
-    { writer }
-  );
+  const content = await readPatchDocumentContent(doc);
+  const rendered = renderDocumentPatch(content, ops, { writer });
+  assertBodyMayChange(doc, content, rendered.markdown);
   const diagnostics = await diagnoseForDocument(
     rendered.markdown,
     doc,

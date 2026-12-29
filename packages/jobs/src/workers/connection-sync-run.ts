@@ -10,7 +10,7 @@
  * `registerConnectionSyncRunner()` — the IoC pattern used across this package.
  *
  * Unlike the fire-and-log cron slots, an UNREGISTERED runner throws: a queued
- * user-triggered sync must fail visibly (and retry), never be acked as done.
+ * user-triggered sync must fail visibly, never be acked as done.
  * Per-kind failures are recorded by the runner itself on the connection's sync
  * state; only an infrastructure failure reaches pg-boss.
  */
@@ -21,6 +21,15 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "connection-sync-run" });
 
 export const CONNECTION_SYNC_RUN_QUEUE = "connection-sync-run";
+
+/**
+ * How long one run may take before pg-boss gives up on it: the scheduled tick
+ * walks every connection, a page at a time. On the 15-minute default a long
+ * tick was expired while it ran and delivered again beside itself. No retry
+ * (`LONG_WALK_QUEUES`, ./index.ts): each kind keeps its offsets, and the next
+ * tick, at most 30 minutes later, goes on from them.
+ */
+export const CONNECTION_SYNC_RUN_EXPIRE_SECONDS = 40 * 60;
 
 /** Steady tick: every 30 min, every sync-enabled connection. */
 export const CONNECTION_SYNC_CRON = "*/30 * * * *";

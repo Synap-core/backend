@@ -124,6 +124,16 @@ const DevApprovalResponseSchema = z
     id: z.string(),
     status: z.string(),
     sessionId: z.string(),
+    handsOff: z
+      .object({
+        answered: z.boolean(),
+        windowId: z.string().optional(),
+        reason: z.string().optional(),
+      })
+      .optional()
+      .describe(
+        "Present only while the person's hands-off window runs: whether it answered (never the person's own approval), or why the approval waits."
+      ),
   })
   .openapi("DevApprovalResponse");
 
@@ -387,6 +397,45 @@ export function registerProposalsRoutes(app: HubHono): void {
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Proposal not found", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/proposals/{id}/approve-in-app",
+    tags: ["Proposals"],
+    summary: "Approve an ordinary request with a tap inside a trusted app",
+    description:
+      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+    request: {
+      params: z.object({ id: z.string() }),
+      body: z.object({
+        expectedRevision: z
+          .number()
+          .int()
+          .min(0)
+          .describe(
+            "The revision the person saw (`revisionHistory.length`). Required: a request revised since is refused with 409 and nothing changes."
+          ),
+        comment: z.string().max(2000).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "Proposal approved",
+        schema: z.object({
+          success: z.boolean(),
+          proposalId: z.string(),
+          proposal: WireProposalSchema.optional(),
+        }),
+      },
+      400: { description: "Invalid body", schema: ErrorSchema },
+      403: {
+        description: "`code: OPEN_THE_SHEET` — approve on the pod's sheet",
+        schema: ErrorSchema,
+      },
+      409: { description: "Stale revision", schema: ErrorSchema },
+      429: { description: "Too many approvals", schema: ErrorSchema },
     },
   });
 
@@ -992,6 +1041,72 @@ export function registerProposalsRoutes(app: HubHono): void {
           error: err instanceof Error ? err.message : "Unknown error",
           // The typed refusal (e.g. PRESENCE_REQUIRED) so a client asks for
           // the proof and retries, without reading the sentence.
+          ...(typeof reasonCode === "string" ? { code: reasonCode } : {}),
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  /**
+   * POST /proposals/:id/approve-in-app
+   * The person's tap inside a trusted app (`proposals.approveInApp`). Never an
+   * agent: the same guard as /approve runs first.
+   */
+  app.post("/proposals/:id/approve-in-app", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    const blocked = rejectAgentReviewer(c, "approve");
+    if (blocked) return blocked;
+    const proposalId = c.req.param("id");
+    const jsonRead = await readJsonBody(c);
+    if (!jsonRead.ok) return jsonRead.res;
+    const raw = (jsonRead.body ?? {}) as {
+      expectedRevision?: unknown;
+      comment?: unknown;
+    };
+    if (
+      typeof raw.expectedRevision !== "number" ||
+      !isExpectedRevision(raw.expectedRevision)
+    ) {
+      return c.json(
+        { error: "expectedRevision (the revision you showed) is required" },
+        400
+      );
+    }
+    if (raw.comment !== undefined && typeof raw.comment !== "string") {
+      return c.json({ error: "Invalid comment (string)" }, 400);
+    }
+    try {
+      const userId = c.get("userId") as string;
+      const scopes = c.get("scopes") as string[];
+      const resolvedId = await resolveProposalId(userId, proposalId);
+      const ctx = await createHubProtocolCallerContext(userId, scopes);
+      const caller = mainProposalsRouter.createCaller(
+        ctx as Parameters<typeof mainProposalsRouter.createCaller>[0]
+      );
+      await caller.approveInApp({
+        proposalId: resolvedId,
+        expectedRevision: raw.expectedRevision,
+        ...(raw.comment !== undefined ? { comment: raw.comment } : {}),
+      });
+      const proposal = await caller
+        .get({ proposalId: resolvedId })
+        .catch(() => null);
+      return c.json({ success: true, proposalId: resolvedId, proposal }, 200);
+    } catch (err) {
+      logger.error({ err, proposalId }, "approveInApp failed");
+      const reasonCode =
+        err instanceof Error
+          ? (err.cause as { reasonCode?: unknown } | undefined)?.reasonCode
+          : undefined;
+      return c.json(
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
           ...(typeof reasonCode === "string" ? { code: reasonCode } : {}),
         },
         httpStatusForTrpcError(err)

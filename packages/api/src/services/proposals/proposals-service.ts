@@ -431,7 +431,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
  *
- * `delete`, `purge`: the record it names is all there is to approve, so
+ * `delete`, `delete_pack`, `purge`: the records it names are all there is to
+ * approve (with, for many, when it was asked and how many of which kind), so
  * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
@@ -443,6 +444,7 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   add_credential: ["newKeySecretId", "newKeyIsNew"],
   update_credential: ["newKeySecretId", "newKeyIsNew"],
   delete: [],
+  delete_pack: [],
   purge: [],
   // A step's request: the step, and the finished record an answer reopens
   // (`reopens`, `refusalReopens`), are what the person answers and what their
@@ -509,6 +511,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete_pack:
+    "it is what the person approves: which records are deleted, how many, and since when their own changes are kept. Withdraw it and ask again with the other records.",
   delete:
     "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
   purge:

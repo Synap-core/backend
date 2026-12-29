@@ -499,6 +499,32 @@ describe("MCP synap_read_board: the same reader", () => {
     expect(m.accessCalls).toEqual([[USER, DOC]]);
   });
 
+  it("a page of the board still answers for the faults of all of it, outside the fence", async () => {
+    // Revert: `layoutOfScene(scene, ...)` in `readBoardScene` given the page
+    // (`windowBoardScene`), or `layout: read.layout` in `boardReadReply`.
+    const at = (id: string, x: number) => ({
+      ...RECORDS["shape:s"],
+      id,
+      x,
+      props: { ...RECORDS["shape:s"].props, content: "Secret words" },
+      meta: { placedBy: { userId: USER, agentUserId: "agent" } },
+    });
+    m.fetchImpl = liveRoom({
+      "page:page": RECORDS["page:page"],
+      "shape:a": at("shape:a", 0),
+      "shape:b": at("shape:b", 24),
+    });
+    const out = text((await call({ viewId: VIEW, limit: 1 })) as never);
+    const body = JSON.parse(out);
+    expect(fencedBoard(body.board).scene.shapes).toHaveLength(1);
+    expect(body.layout).toMatchObject({
+      status: "faults",
+      covers: { scope: "board", pieces: 2 },
+      faults: [{ code: "overlap", shapes: ["shape:a", "shape:b"] }],
+    });
+    expect(JSON.stringify(body.layout)).not.toContain("Secret words");
+  });
+
   it("fences every typed string: board name, page names, titles, text, urls", async () => {
     m.view = { ...m.view, name: "Board name X" };
     m.fetchImpl = liveRoom({

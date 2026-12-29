@@ -147,6 +147,7 @@ import { AUTOMATION_WRITE_NEEDS_SPACE } from "../../utils/automation-governance.
 import { moveStatusFromAutomation } from "../../utils/lifecycle-move.js";
 import { decideAutomationWrite } from "../../utils/automation-governance.js";
 import { registerCapabilityExecutor } from "../capability-dispatch.js";
+import { executeEntityReadStep } from "../steps/entity-lookup.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -1046,6 +1047,24 @@ describe("a run in no space saves to the space its automation names", () => {
     expect(live.status, live.error_message ?? "").toBe("completed");
     expect(await saved()).toEqual([{ workspace_id: WS }]);
   });
+
+  it.each([
+    ["a space", WS],
+    ["no space", null],
+  ])(
+    "a run in %s reads its owner's record in no space, never somebody else's",
+    async (_name, runSpace) => {
+      const read = (entityId: string) =>
+        executeEntityReadStep(
+          { entityId },
+          { trigger: { payload: {} }, steps: {} } as never,
+          runSpace,
+          OWNER
+        );
+      await expect(read(MINE)).resolves.toBeDefined();
+      await expect(read(THEIRS)).rejects.toThrow(/not visible/);
+    }
+  );
 
   // The space's rule for everyone: an automation's write reads no rule set for
   // one agent (`preferAgentMetadataAutoApproveFor: false`).

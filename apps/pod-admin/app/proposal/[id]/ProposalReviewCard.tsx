@@ -116,6 +116,7 @@ import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { CleanupPackReview } from "./CleanupPackReview";
 import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
+import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
@@ -188,9 +189,14 @@ import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
   importApproveCount,
   importChangesOf,
+  readImportLeftOut,
   readImportQuality,
 } from "./import-review-model";
-import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
+import {
+  ChangedByNote,
+  ImportLeftOut,
+  ImportQualityLine,
+} from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
@@ -850,13 +856,16 @@ export function ProposalReviewBody({
      decision written through the pod's per-item doors, its outcome and Undo
      once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
      the decision bar's. An update pack (a batch update's items) is reviewed
-     the same way; its target is the pack's own id, no object to read. */
+     the same way, and so are many records to delete; its target is the
+     pack's own id, no object to read. */
   const itemPack = !appConnect && isItemPackProposal(p);
   const cleanupPack = !itemPack
     ? null
     : isCleanupPack(p)
       ? deriveCleanupPackReview({ status, data: p.data }, new Date())
-      : deriveUpdatePackReview({ status, data: p.data });
+      : isDeletePack(p)
+        ? deriveDeletePackReview({ status, data: p.data })
+        : deriveUpdatePackReview({ status, data: p.data });
   const deferredWrites =
     appConnect || cleanupPack
       ? null
@@ -1910,6 +1919,7 @@ export function ProposalReviewBody({
   /* A vault import's Approve says what it applies: "Approve 41 of 46", the
      items not left out against all of them (the pod's dispositions). */
   const importQuality = place === "request" ? readImportQuality(p.data) : null;
+  const importLeftOut = place === "request" ? readImportLeftOut(p.data) : null;
   const importCount =
     importQuality &&
     status === "pending" &&
@@ -2327,6 +2337,7 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
+            {importLeftOut && <ImportLeftOut leftOut={importLeftOut} />}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}

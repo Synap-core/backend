@@ -157,6 +157,19 @@ describe("card: the request says what was blocked and what the key needs", () =>
     );
   });
 
+  it("carries what a row's Allow may send only when the title names all of it", () => {
+    const asks = (permissions: string[]) =>
+      signalFromAccessWiden({ ...row, permissions }, NOW).access?.asks;
+    expect(asks(["capability.run", "agent.read"])).toEqual([
+      "capability.run",
+      "agent.read",
+    ]);
+    expect(
+      asks(["capability.run", "agent.read", "document.update"])
+    ).toBeUndefined();
+    expect(asks([])).toBeUndefined();
+  });
+
   it("names two permissions, then how many more", () => {
     expect(
       accessWidenTitle({

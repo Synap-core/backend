@@ -83,9 +83,14 @@ import {
 } from "./sync-pacing.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
-  listedParents,
   memberPlanOf,
+  membersSummary,
+  type MemberPlan,
+} from "./member-progress.js";
+import {
+  listedParents,
   runMemberPass,
+  skippedParents,
   type ListedParent,
   type MemberEnv,
 } from "./member-sync.js";
@@ -116,7 +121,10 @@ import {
   SOURCE_REMEDIES,
 } from "@synap-core/types/failures";
 import { sourceDisplayName } from "@synap-core/types/service-marks";
-import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
+import {
+  makeExternalLinkIdempotency,
+  removedExternalIds,
+} from "../../utils/entity-link-idempotency.js";
 import {
   isConnectionAuthError,
   notifyConnectorUnhealthy,
@@ -773,6 +781,51 @@ function linkIdempotency(owner: string, source: string) {
 }
 
 /**
+ * The records of a graph a person removed from the pod: this source's link to
+ * them is known, and what it names is gone. They are not proposed again as new
+ * (a write the rule applies already lands on the removed record and brings
+ * nothing back, `EntityUpsertService`). A record removed because its import was
+ * UNDONE is not one of them: that import may be asked again. Asked only about a
+ * record NOTHING live matched (its link, a universal code, a strong identity).
+ */
+async function removedRefs(
+  read: readonly SyncGraphEntity[],
+  ctx: SyncKindContext
+): Promise<ReadonlySet<string>> {
+  const bySource = new Map<string, SyncGraphEntity[]>();
+  for (const e of read) {
+    const of = bySource.get(e.identity.source);
+    if (of) of.push(e);
+    else bySource.set(e.identity.source, [e]);
+  }
+  const refs = new Set<string>();
+  for (const [source, of] of bySource) {
+    const removed = await removedExternalIds(db, {
+      provider: source,
+      externalIds: of.map((e) => e.identity.externalId),
+      userId: ctx.owner,
+      connectionId: ctx.connectionId,
+    });
+    for (const { ref, identity } of of) {
+      if (removed.has(identity.externalId)) refs.add(ref);
+    }
+  }
+  return refs;
+}
+
+/** The graph without these records, nor the links they were an end of. */
+function withoutRefs(graph: SyncGraph, refs: ReadonlySet<string>): SyncGraph {
+  if (refs.size === 0) return graph;
+  return {
+    ...graph,
+    entities: graph.entities.filter((e) => !refs.has(e.ref)),
+    relations: graph.relations.filter(
+      (r) => !refs.has(r.sourceRef) && !refs.has(r.targetRef)
+    ),
+  };
+}
+
+/**
  * Graph → composite operations for ONE proposal. Events that are the same event
  * (title + start) are folded into one first (`foldEventTwins`). An entity
  * already in the pod (external link → kind dedup → strong identity signal) is
@@ -793,8 +846,12 @@ export async function buildSyncGraphOperations(
   graph: SyncGraph;
   /** Refs matched by a universal code that still need their own link written. */
   newLinkRefs: Set<string>;
+  /** Refs left out: a person removed the record and nothing live matches it. */
+  leftOut: ReadonlySet<string>;
 }> {
-  const graph = foldSameAsTwins(foldEventTwins(input));
+  const read = foldSameAsTwins(foldEventTwins(input));
+  const removed = await removedRefs(read.entities, ctx);
+  const leftOut = new Set<string>();
   const operations: CompositeProposalOperation[] = [];
   const existingIds = new Map<string, string>();
   /**
@@ -803,7 +860,7 @@ export async function buildSyncGraphOperations(
    * not (`nothingNew` must not call it a re-read).
    */
   const newLinkRefs = new Set<string>();
-  for (const e of graph.entities) {
+  for (const e of read.entities) {
     const known = await linkIdempotency(ctx.owner, e.identity.source).lookup(
       e.identity.source,
       e.identity.externalId
@@ -811,6 +868,10 @@ export async function buildSyncGraphOperations(
     const adopted = known ? null : await findExistingAcross(handlers, e, ctx);
     const existingId =
       known ?? adopted ?? (await strongIdentityMatch(e, ctx.owner));
+    if (!existingId && removed.has(e.ref)) {
+      leftOut.add(e.ref);
+      continue;
+    }
     if (existingId) existingIds.set(e.ref, existingId);
     // A second link of a record another source holds only fills what is empty.
     const secondary = !!adopted && (e.sameAs?.length ?? 0) > 0;
@@ -852,6 +913,7 @@ export async function buildSyncGraphOperations(
       ...(!existingId && homeOf(e) ? { homeWorkspaceId: homeOf(e)! } : {}),
     });
   }
+  const graph = withoutRefs(read, leftOut);
   for (const r of graph.relations) {
     operations.push({
       op: "create_relation",
@@ -860,7 +922,7 @@ export async function buildSyncGraphOperations(
       targetRef: r.targetRef,
     });
   }
-  return { operations, existingIds, graph, newLinkRefs };
+  return { operations, existingIds, graph, newLinkRefs, leftOut };
 }
 
 /**
@@ -997,6 +1059,11 @@ export interface UpsertSyncGraphResult {
   sameAsHeld: number;
   /** `created` / `merged` per profile slug. */
   byProfile: SyncProfileCounts;
+  /**
+   * Item keys left out because a person removed the record from the pod: said
+   * by the run, never brought back and never counted as merged.
+   */
+  leftOut: string[];
   /** Writes the rule did not auto-approve — filed for review, never written. */
   deferred: SyncGraph;
   /** The items' own channel records: channels touched, messages stored now. */
@@ -1498,6 +1565,9 @@ export async function upsertSyncGraph(
     }
   };
 
+  /** Read at the first record nothing live matches: what a person removed. */
+  let gone: ReadonlySet<string> | null = null;
+  const leftOut: string[] = [];
   const deferEntity = (e: SyncGraphEntity) => {
     if (!deferred.entities.some((d) => d.ref === e.ref))
       deferred.entities.push(e);
@@ -1576,9 +1646,13 @@ export async function upsertSyncGraph(
       }
     }
     // A write that would CREATE needs the rule's create verdict.
+    let removed = false;
     if (!knownId && !(await strongIdentityMatch(e, ctx.owner))) {
+      gone ??= await removedRefs(graph.entities, ctx);
+      removed = gone.has(e.ref);
+      if (removed) leftOut.push(itemKey(e.identity));
       if (!(await gate("entity", "create"))) {
-        deferEntity(e);
+        if (!removed) deferEntity(e);
         continue;
       }
     }
@@ -1604,6 +1678,8 @@ export async function upsertSyncGraph(
       });
     }
     sameAsHeld += landed.codesHeld;
+    // A removed record takes the write and stays removed: counted as left out.
+    if (removed) continue;
     if (landed.outcome === "created") {
       created += 1;
       tallyProfile(byProfile, e.profileSlug, "created");
@@ -1621,6 +1697,11 @@ export async function upsertSyncGraph(
   for (const r of graph.relations) {
     const sourceDeferred = !refToId.has(r.sourceRef);
     const targetDeferred = !refToId.has(r.targetRef);
+    if (
+      (sourceDeferred && gone?.has(r.sourceRef)) ||
+      (targetDeferred && gone?.has(r.targetRef))
+    )
+      continue;
     if (sourceDeferred || targetDeferred) {
       // An endpoint was deferred: the edge goes to review with it, and the
       // landed endpoint rides along (pinned as existing when the proposal is built).
@@ -1673,6 +1754,7 @@ export async function upsertSyncGraph(
     refreshSkipped,
     sameAsHeld,
     byProfile,
+    leftOut,
     deferred,
     records,
     entityIds: refToId,
@@ -1755,6 +1837,9 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents this run lands are collected for the member pass that follows.
   const memberPlan = memberPlanOf(run.ctx);
   const listed: ListedParent[] = [];
+  /** Records a person removed from the pod, each once however often it is read. */
+  const leftOut = new Set<string>();
+  const skipped: string[] = [];
   // Writes the rule did not auto-approve, gathered across pages and filed as
   // ONE proposal for the run.
   const deferred = emptySyncGraph();
@@ -1794,7 +1879,9 @@ async function runAuto(run: KindRun): Promise<void> {
       gate
     );
     if (memberPlan) {
-      listed.push(...listedParents(memberPlan, items, landed.entityIds));
+      const parents = listedParents(memberPlan, items, landed.entityIds);
+      listed.push(...parents);
+      skipped.push(...skippedParents(memberPlan, items, parents));
     }
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
@@ -1814,6 +1901,7 @@ async function runAuto(run: KindRun): Promise<void> {
       SKIP_REASONS.refreshNotApproved,
       landed.refreshSkipped
     );
+    for (const key of landed.leftOut) leftOut.add(key);
     for (const [slug, t] of Object.entries(landed.byProfile)) {
       const into = (run.counts.byProfile ??= {});
       tallyProfile(into, slug, "created", t.created);
@@ -1833,6 +1921,7 @@ async function runAuto(run: KindRun): Promise<void> {
     if (pageToken && fetched < limit) await run.renew();
   } while (pageToken && fetched < limit);
   run.truncated = pageToken !== null;
+  tallySkip(run.counts, SKIP_REASONS.removedFromPod, leftOut.size);
 
   let filedProposalId: string | null = null;
   if (deferred.entities.length > 0 || deferred.relations.length > 0) {
@@ -1856,15 +1945,24 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents are saved whatever the members meet. Held writes make no member
   // pass: its links would hang from a parent that is not written yet.
   let memberStop: unknown = null;
-  if (memberPlan && listed.length > 0 && !filedProposalId) {
+  if (memberPlan && !filedProposalId) {
     const passed = await runMemberPass(
       run,
       memberPlan,
-      listed,
+      {
+        parents: listed,
+        skipped,
+        // Read from its first page to its last, with no "changed since" filter.
+        whole:
+          !resuming &&
+          pageToken === null &&
+          Object.keys(memberPlan.mapping.read.steadyParams).length === 0,
+      },
       gate,
       memberEnv(run.ctx)
     );
     memberStop = passed.stop;
+    tallySkip(run.counts, SKIP_REASONS.removedFromPod, passed.leftOut.size);
     for (const [slug, t] of Object.entries(passed.byProfile)) {
       const into = (run.counts.byProfile ??= {});
       tallyProfile(into, slug, "created", t.created);
@@ -1985,6 +2083,10 @@ async function runGroupedProposal(
       (e) => refKind.get(e.ref)?.ctx.landing?.homeWorkspaceId
     );
     const { operations, existingIds, newLinkRefs } = built;
+    for (const ref of built.leftOut) {
+      const owner = refKind.get(ref);
+      if (owner) tallySkip(owner.counts, SKIP_REASONS.removedFromPod);
+    }
     for (const e of built.graph.entities) {
       const owner = refKind.get(e.ref);
       if (!owner) continue;
@@ -2834,6 +2936,38 @@ export const ConnectionSyncStatusSchema = z.object({
       sameAsHeld: z.number().optional(),
     })
     .optional(),
+  /**
+   * The records listed INSIDE each record of this kind (its members), when
+   * the kind declares any and has run: how far bringing them in is. A row with
+   * `filling` true, or an `error` here, is not up to date whatever its
+   * `phase` says (the phase is the parents' own).
+   */
+  members: z
+    .object({
+      /** The members' own intake key (`record.<kind>`). */
+      kind: z.string(),
+      /** Parents whose members are all read, of the parents known. */
+      parents: z.object({ done: z.number(), known: z.number() }),
+      /** Member places read so far (a record listed twice counts twice). */
+      read: z.number(),
+      /** What the service says they hold in all; null until it said so for every parent. */
+      announced: z.number().nullable(),
+      /** Members are still missing, or none was ever read. */
+      filling: z.boolean(),
+      /** Parents whose last read failed (tried again). */
+      failed: z.number(),
+      /** Why the members were not read at all, or stopped: the raw detail. */
+      error: z.string().optional(),
+      /** The error's class and its ONE remedy; present only alongside `error`. */
+      failure: z
+        .object({
+          errorClass: z.enum(FAILURE_ERROR_CLASSES),
+          remedy: z.enum(SOURCE_REMEDIES).optional(),
+          retryAt: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   proposalId: z.string().optional(),
   /**
    * "Keep syncing automatically", on every row. `available` = the connection
@@ -2971,6 +3105,11 @@ export async function getConnectionSyncStatus(input: {
       row.metadata as Record<string, unknown> | null
     )) {
       const cfg = resolveKindConfig(handler, syncCfg);
+      const memberPlan = memberPlanOf({
+        provider: row.name,
+        kind: handler.kind,
+        toolMetadata: (row.metadata ?? {}) as Record<string, unknown>,
+      });
       const base = {
         provider: row.name,
         sourceName: sourceDisplayName({
@@ -3016,6 +3155,9 @@ export async function getConnectionSyncStatus(input: {
           ...(state.lastRunAt ? { lastRunAt: state.lastRunAt } : {}),
           ...(state.phase ? { phase: state.phase } : {}),
           ...(state.counts ? { counts: state.counts } : {}),
+          ...(memberPlan && (state.members || state.lastRunAt)
+            ? { members: statusMembers(memberPlan, state) }
+            : {}),
           ...(state.proposalId ? { proposalId: state.proposalId } : {}),
           ...(state.error ? { error: state.error } : {}),
           // Every reported error carries its failure (and so its remedy,
@@ -3044,6 +3186,30 @@ export async function getConnectionSyncStatus(input: {
     await withLandsScope(await withConnectionFacts(visible)),
     liveOwner
   );
+}
+
+/** How far a kind's members are, and why they stopped, as a status read reports it. */
+export function statusMembers(
+  plan: MemberPlan,
+  state: KindSyncState
+): NonNullable<ConnectionSyncStatusDraft["members"]> {
+  const { error, failure } = state.members ?? {};
+  return {
+    kind: `record.${plan.items.record.kind}`,
+    ...membersSummary(state.members),
+    ...(error
+      ? {
+          error,
+          failure: {
+            errorClass: failure?.errorClass ?? "unknown",
+            remedy:
+              failure?.remedy ??
+              syncFailureRemedy(failure ?? { errorClass: "unknown" }),
+            ...(failure?.retryAt ? { retryAt: failure.retryAt } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** A stored failure as the status row reports it (only the keys the wire declares). */

@@ -49,21 +49,34 @@ export type SynapEventSource = (typeof EVENT_SOURCES)[number];
 const SUBJECT_UUID = z.string().uuid();
 
 /**
- * The one subject whose id is not a uuid: an owed slot of a session has no
+ * The subject whose id is built from a uuid: an owed slot of a session has no
  * row of its own, so its transition (`slot.transition.completed`) names it
  * `<session id>/<slot key>` (`slotSubjectId`, @synap-core/types/units), and
  * every reader parses that spelling (`status-floor.ts`, holds `slot:`). The
- * `events.subject_id` column is text. Every OTHER subject stays uuid-checked:
+ * `events.subject_id` column is text. Every other subject but
+ * `TEXT_ID_SUBJECT_TYPES` stays uuid-checked:
  * a refused slot transition would fail forever in the transition outbox
  * (finding 5226a61b).
  */
 const SLOT_SUBJECT_TYPE = "slot";
+
+/**
+ * Subjects whose row has a text key: an intelligence service is keyed by a
+ * name ("synap-hub"). Uuid-checked, its owed "degraded" fact could never be
+ * logged and was retried without end (founder pod, 29 Dec 2026).
+ */
+const TEXT_ID_SUBJECT_TYPES: ReadonlySet<string> = new Set([
+  "intelligence_service",
+]);
 
 /** Is `subjectId` a valid event subject for `subjectType`? */
 function isEventSubjectId(
   subjectType: string | undefined,
   subjectId: string
 ): boolean {
+  if (subjectType && TEXT_ID_SUBJECT_TYPES.has(subjectType)) {
+    return subjectId.length > 0;
+  }
   if (subjectType !== SLOT_SUBJECT_TYPE) {
     return SUBJECT_UUID.safeParse(subjectId).success;
   }
@@ -91,7 +104,7 @@ const SynapEventFields = z.object({
 
   // Event Sourcing: What is this event about?
   // Optional for system events. A uuid, except a slot's `<session id>/<slot
-  // key>` (`isEventSubjectId` above).
+  // key>` and a subject keyed by text (`isEventSubjectId` above).
   subjectId: z.string().optional(),
   subjectType: z.string().optional(), // e.g., 'tag', 'entity', 'document'
 

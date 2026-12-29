@@ -15,6 +15,7 @@ import { useTheme } from "next-themes";
 import type { CommandBarHostItem } from "@synap-core/types/cell-bridge";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
+import { leaveBy } from "../object/content/leave-holds";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import { hostItems, runHostItem } from "./host-items";
 
@@ -56,7 +57,7 @@ export function useHostItems(): HostItemsDoor {
     (id: string) =>
       runHostItem(targets.current, id, {
         setTheme,
-        push: (href) => router.push(href),
+        push: (href) => leaveBy(() => router.push(href)),
         // The person's pick inside the frame activates this window too.
         openExternal: (url) =>
           void window.open(url, "_blank", "noopener,noreferrer"),

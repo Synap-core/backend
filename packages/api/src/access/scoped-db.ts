@@ -46,13 +46,14 @@ export interface ScopedFindOptions {
  * `columns`: a `documents` row never carries `workingState`, the live room's
  * base64 Y.Doc (megabytes, rewritten every 10 s). Only the realtime server
  * reads it, straight from the database. One door for every scoped documents
- * read, so none of them drags it through the API's event loop.
+ * read, so none of them drags it through the API's event loop. Nor
+ * `structure`: it holds what the page does not print (a deck's notes).
  */
 export function withDefaultColumns<
   T extends { columns?: Record<string, boolean> },
 >(table: object, opts: T): T {
   if (opts.columns || getTableName(table as Table) !== "documents") return opts;
-  return { ...opts, columns: { workingState: false } };
+  return { ...opts, columns: { workingState: false, structure: false } };
 }
 
 export class ScopedDb {

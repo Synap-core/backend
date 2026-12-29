@@ -25,6 +25,7 @@ import {
 } from "../services/preferences/rail-pins.js";
 import { externalApps, yourApps } from "../services/preferences/your-apps.js";
 import { eq } from "@synap/database";
+import { markHomeSeen } from "../services/preferences/home-seen.js";
 import { readConnectedPodApps } from "../services/preferences/connected-pod-apps.js";
 import {
   readConsoleView,
@@ -334,17 +335,10 @@ export const preferencesRouter = router({
    * `homeLastSeenAt` on every device, so "while you were away" follows the
    * person. Server time, owner row only (0333). Returns the stamp written.
    */
-  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => {
-    const now = new Date();
-    await ctx.db
-      .insert(userPreferences)
-      .values({ userId: ctx.userId, homeLastSeenAt: now, updatedAt: now })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: { homeLastSeenAt: now, updatedAt: now },
-      });
-    return { homeLastSeenAt: now.toISOString() };
-  }),
+  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => ({
+    // The ONE write, shared with Hub `PUT /users/me/seen` (never backwards).
+    homeLastSeenAt: await markHomeSeen(ctx.userId),
+  })),
 
   /**
    * Whether the person lets their agents push code, and to which

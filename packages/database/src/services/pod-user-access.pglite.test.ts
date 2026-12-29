@@ -26,7 +26,11 @@ import { apiKeys } from "../schema/api-keys.js";
 import { users } from "../schema/users.js";
 import { projects } from "../schema/projects.js";
 import { projectMembers } from "../schema/project-members.js";
-import { hasActivePodAccess, readPodUserAccess } from "./pod-user-access.js";
+import {
+  hasActivePodAccess,
+  readPodOwnerAccess,
+  readPodUserAccess,
+} from "./pod-user-access.js";
 
 const client = new PGlite();
 const db = drizzle(client, {
@@ -192,5 +196,34 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
 
   it("an unknown person holds none", async () => {
     await expect(access("nobody")).resolves.toBe(false);
+  });
+});
+
+describe("readPodOwnerAccess", () => {
+  it("none while the pod has no live person owner", async () => {
+    await expect(readPodOwnerAccess(conn)).resolves.toBeNull();
+  });
+
+  it("the oldest live person owner, with the SAME projection readPodUserAccess gives; an agent or a removed owner never", async () => {
+    await client.exec(`
+      insert into users (id, email, user_type) values
+        ('agent-owner', 'agent@example.com', 'agent'),
+        ('gone-owner', 'gone@example.com', 'human'),
+        ('real-owner', 'owner@example.com', 'human');
+      insert into pod_members (user_id, pod_role, created_at) values
+        ('agent-owner', 'owner', now() - interval '3 days');
+      insert into pod_members (user_id, pod_role, created_at, removed_at) values
+        ('gone-owner', 'owner', now() - interval '2 days', now());
+      insert into pod_members (user_id, pod_role, created_at) values
+        ('real-owner', 'owner', now() - interval '1 day');
+      -- The pod role is read from the Pod Admin space seat (R3 W2), as on a
+      -- real pod where the owner holds both.
+      insert into workspace_members (workspace_id, user_id, role) values
+        ('${POD_ADMIN}', 'real-owner', 'owner');
+    `);
+    const owner = await readPodOwnerAccess(conn);
+    expect(owner?.email).toBe("owner@example.com");
+    expect(owner?.access).toEqual(await readPodUserAccess("real-owner", conn));
+    expect(owner?.access.podRole).toBe("owner");
   });
 });

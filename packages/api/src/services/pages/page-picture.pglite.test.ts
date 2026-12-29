@@ -1,5 +1,5 @@
 /**
- * The picture of an HTML page (`documents.picture`, frame contract 64), asked
+ * The picture of an HTML page (`documents.picture`, frame contract 67), asked
  * through the frame read table (`runFrameReadOp`), the real procedure and the
  * real read floor, on PGlite. Only the blob store and the queue are stood in.
  *

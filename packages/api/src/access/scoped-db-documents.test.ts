@@ -88,7 +88,7 @@ describe("scopedDb: documents reads leave working_state out", () => {
 describe("withDefaultColumns", () => {
   it("adds the exclusion for documents only", () => {
     expect(withDefaultColumns(documents, {})).toEqual({
-      columns: { workingState: false },
+      columns: { workingState: false, structure: false },
     });
     expect(withDefaultColumns(entities, {})).toEqual({});
     expect(withDefaultColumns({}, {})).toEqual({});

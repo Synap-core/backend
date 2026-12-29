@@ -270,6 +270,7 @@ import {
   isCaptureUpdateOp,
   type CaptureUpdateResult,
 } from "../utils/capture-update-arm.js";
+import { targetsOf } from "@synap-core/types/property-render";
 
 const logger = createLogger({ module: "capture-router" });
 
@@ -741,6 +742,7 @@ interface RawEffectiveProperty {
   required?: boolean;
   constraints?: { enum?: unknown[]; [k: string]: unknown } | null;
   targetProfileId?: string | null;
+  targetProfileIds?: string[] | null;
 }
 
 export interface AccessibleProfileLike {
@@ -759,9 +761,12 @@ function typedPropertyHint(
   const enumVals = prop.constraints?.enum;
   if (Array.isArray(enumVals) && enumVals.length) {
     type = `enum(${enumVals.join("|")})`;
-  } else if (prop.targetProfileId) {
-    const target = slugByProfileId.get(prop.targetProfileId);
-    type = target ? `link->${target}` : "link";
+  } else if (targetsOf(prop).length > 0) {
+    const targets = targetsOf(prop).flatMap((id) => {
+      const slug = slugByProfileId.get(id);
+      return slug ? [slug] : [];
+    });
+    type = targets.length ? `link->${targets.join("|")}` : "link";
   }
   return `${prop.slug}:${type}${prop.required ? "*" : ""}`;
 }

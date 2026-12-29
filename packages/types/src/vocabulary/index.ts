@@ -759,6 +759,8 @@ const ACTION_VERB_ROWS = {
   // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
   update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
   delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
+  // Many records removed with one approval (`entity/delete_pack`).
+  delete_pack: { imperative: "Delete records", past: "Deleted records" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -1011,6 +1013,7 @@ const OBJECT_NOUN_ROWS = {
   // An AI service registered on the pod (`intelligenceRegistry`), and a
   // vault secret: named by the presence words (`SENSITIVE_ACTION_TOKENS`).
   intelligence_service: "AI service",
+  hands_off_window: "Hands-off window",
   secret: "Secret",
   env_variable: "Environment variable",
   url: "Page",
@@ -1033,6 +1036,9 @@ const OBJECT_NOUN_ROWS = {
   // its tool, a submission as the proposal / record it became.
   form: "Form",
   submission: "Submission",
+  // A project sitting inside another (founder model, 22 Dec 2026): not a
+  // registry kind, so a person never reads "Project" for it.
+  sub_project: "Sub-project",
   // A property DEFINITION (`property_def` → `property` in OBJECT_KIND_ALIASES)
   // is a "Field" to the person — `retire_field`, "the new field in
   // `properties[]`" (skills/synap). Without this row it humanized to
@@ -1160,6 +1166,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   api_key: "API keys",
   ssh_key: "SSH keys",
   intelligence_service: "AI services",
+  hands_off_window: "Hands-off windows",
   secret: "Secrets",
   env_variable: "Environment variables",
   url: "Pages",
@@ -1168,6 +1175,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   guest: "Guests",
   form: "Forms",
   submission: "Submissions",
+  sub_project: "Sub-projects",
   property: "Fields",
   "ui-design": "UI designs",
   okr: "OKRs",
@@ -4750,6 +4758,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
     "whole-rewrite": "Rewriting most of a document",
+    "page-code": "Changing a page's code",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",

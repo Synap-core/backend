@@ -14,6 +14,11 @@
  * Only the package that made an item renames it, and only on its own space:
  * an extension never renames its host, nor a kind another space owns. Which
  * row is which item, and whose name it holds: `template-item-name.ts`.
+ *
+ * Except by name: an overlay that OVERRIDES the space's name or a kind's
+ * (`template-overrides.ts`) owns that name. The base's name counts as one it
+ * gave before, so a row that still holds it is renamed and a name the person
+ * gave stays theirs; and the base's own updates leave that name alone.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -60,6 +65,12 @@ import { nextDeclined } from "./template-given.js";
 import { readTemplateState, writeTemplateState } from "./template-state.js";
 import { holdNoticesUntilCommit } from "./request-write-context.js";
 import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
+import {
+  SPACE_NAME_OVERRIDE,
+  kindNameOverride,
+  overriddenByPacks,
+  overriddenKeys,
+} from "./template-overrides.js";
 
 // Either the pod's client or a transaction of it.
 type Executor = any;
@@ -78,6 +89,11 @@ export interface TemplateNamesSource {
   profiles?: readonly unknown[];
   views?: readonly unknown[];
   playbooks?: readonly unknown[];
+  /** The name of the space's Home bento, and the names the template gave it before. */
+  bentoViewName?: unknown;
+  formerBentoNames?: unknown;
+  /** An overlay's `overrides` (`template-overrides.ts`). */
+  overrides?: unknown;
 }
 
 interface NamedRow {
@@ -186,6 +202,12 @@ export async function readTemplateNames(
     ...(template.profiles ?? []).map((kind) => [kind]),
     template.views,
     template.playbooks,
+    [
+      {
+        name: template.bentoViewName,
+        formerNames: template.formerBentoNames,
+      },
+    ],
   ]);
   if (out.unread)
     logger.warn(
@@ -210,6 +232,13 @@ export async function readTemplateNames(
   /** The space's own template, not an extension on it. */
   const own = state?.slug === packageSlug;
   const declined = new Set(state?.declinedItems ?? []);
+  // The names this overlay overrides, and those another layer's override took
+  // from this template.
+  const overrides = new Set(own ? [] : overriddenKeys(template.overrides));
+  const takenByPack = overriddenByPacks(state?.packs, packageSlug);
+  /** An overridden name's former names: the base's name, which the row holds. */
+  const andBaseName = (formerNames: readonly string[], stamp: string | null) =>
+    stamp ? [...formerNames, stamp] : formerNames;
 
   const decide = async (
     what: TemplateNameChange["what"],
@@ -271,19 +300,30 @@ export async function readTemplateNames(
 
   // ── The space ────────────────────────────────────────────────────────────
   const spaceNameTo = str(template.workspaceName);
-  if (space && own && spaceNameTo) {
+  const overridesSpace = overrides.has(SPACE_NAME_OVERRIDE);
+  const spaceStamp = state?.nameFromTemplate ?? null;
+  if (
+    space &&
+    spaceNameTo &&
+    (overridesSpace || (own && !takenByPack.has(SPACE_NAME_OVERRIDE)))
+  ) {
     await decide(
       "space",
       space.id,
       {
         id: space.id,
         name: space.name,
-        stamp: state?.nameFromTemplate ?? null,
-        made: state?.builtByTemplate === true,
+        stamp: spaceStamp,
+        made: overridesSpace || state?.builtByTemplate === true,
         owned: true,
       },
       spaceNameTo,
-      readFormerNames(template.formerWorkspaceNames),
+      overridesSpace
+        ? andBaseName(
+            readFormerNames(template.formerWorkspaceNames),
+            spaceStamp
+          )
+        : readFormerNames(template.formerWorkspaceNames),
       {
         taken: async () =>
           !!(await findWorkspaceIdentityConflict(db, {
@@ -364,18 +404,23 @@ export async function readTemplateNames(
       if (!row) continue;
       const hints = bag(row.uiHints);
       const madeBy = str(hints[KIND_PACKAGE_STAMP_KEY]);
+      const stamp = str(hints[KIND_NAME_STAMP_KEY]);
+      const key = kindNameOverride(kind.slug);
+      const overriding = overrides.has(key);
       await decide(
         "kind",
         kind.slug,
         {
           id: row.id,
           name: row.displayName,
-          stamp: str(hints[KIND_NAME_STAMP_KEY]),
-          made: madeBy === packageSlug,
-          owned: madeBy ? madeBy === packageSlug : own,
+          stamp,
+          made: overriding || madeBy === packageSlug,
+          owned:
+            overriding ||
+            ((madeBy ? madeBy === packageSlug : own) && !takenByPack.has(key)),
         },
         kind.name,
-        kind.formerNames,
+        overriding ? andBaseName(kind.formerNames, stamp) : kind.formerNames,
         {
           sameName: () => sameName(row.id, kind.name),
           otherSpaces: async () => {
@@ -426,7 +471,9 @@ export async function readTemplateNames(
     what: "view" | "playbook",
     items: ReturnType<typeof named>,
     rows: NamedRow[],
-    unique: boolean
+    unique: boolean,
+    /** The rows a new name must not collide with (default: `rows`). */
+    among: readonly NamedRow[] = rows
   ) => {
     const claimed = new Set<string>();
     for (const item of items) {
@@ -462,7 +509,7 @@ export async function readTemplateNames(
       await decide(what, item.name, row, item.name, item.formerNames, {
         taken: async () =>
           unique &&
-          rows.some(
+          among.some(
             (r) =>
               r.id !== row.id &&
               templateNameKey(r.name) === templateNameKey(item.name)
@@ -501,6 +548,49 @@ export async function readTemplateNames(
           layout
       )
         c.menuFollows = true;
+  }
+
+  // ── Its Home bento: a view of type bento, known by its stamp, then its
+  // names. Never adopted by a name alone, and never given a name another view
+  // of the space holds.
+  const bentoTo = str(template.bentoViewName);
+  if (space && bentoTo) {
+    const all = await db
+      .select({
+        id: views.id,
+        name: views.name,
+        type: views.type,
+        metadata: views.metadata,
+      })
+      .from(views)
+      .where(eq(views.workspaceId, space.id))
+      .orderBy(asc(views.createdAt), asc(views.id));
+    const asRow = (r: { id: string; name: string; metadata: unknown }) => {
+      const madeBy = str(bag(r.metadata).installedByPackage);
+      return {
+        id: r.id,
+        name: r.name,
+        stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
+        made: madeBy === packageSlug,
+        owned: madeBy ? madeBy === packageSlug : own,
+      };
+    };
+    // A row a view of the template already reads is that view's, not the bento's.
+    const claimedByViews = new Set([
+      ...out.changes.filter((c) => c.what === "view").map((c) => c.rowId),
+      ...out.settled
+        .filter((id) => id.startsWith("name:view:"))
+        .map((id) => id.slice("name:view:".length)),
+    ]);
+    const bentos = all.filter(
+      (r: { id: string; type: string }) =>
+        r.type === "bento" && !claimedByViews.has(r.id)
+    );
+    const [item] = named([
+      { name: bentoTo, formerNames: template.formerBentoNames },
+    ]);
+    if (item)
+      await each("view", [item], bentos.map(asRow), true, all.map(asRow));
   }
 
   const playbookItems = named(template.playbooks);

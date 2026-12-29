@@ -209,7 +209,7 @@ describe("side panel ⇄ full screen", () => {
   });
 
   it("a kind that does not open beside has no Side panel address", () => {
-    expect(sidePanelHref(memory(), "document", ID, "/home")).toBeNull();
+    expect(sidePanelHref(memory(), "proposal", ID, "/home")).toBeNull();
   });
 
   it("only a page of this console is ever remembered or returned to", () => {

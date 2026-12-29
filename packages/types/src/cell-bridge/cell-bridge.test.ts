@@ -482,6 +482,7 @@ describe("the read allowlist", () => {
       [
         "entities.list",
         "entities.count",
+        "entities.aggregate",
         "entities.get",
         "views.list",
         "profiles.list",
@@ -569,7 +570,9 @@ describe("the read allowlist", () => {
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
-        // Frame contract 64: the picture of an HTML page.
+        // Frame contract 66: a deck edited by hand.
+        "slides.get",
+        // Frame contract 67: the picture of an HTML page.
         "documents.picture",
       ].sort()
     );

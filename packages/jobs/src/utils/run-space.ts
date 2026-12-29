@@ -26,17 +26,10 @@ export function inRunSpace(column: AnyColumn, workspaceId: string | null): SQL {
 }
 
 /**
- * {@link inRunSpace} for records: in no space they are a person's, so the run
- * reads only those its owner may (`runEntityVisibilityWhere`).
+ * {@link inRunSpace} for records: one in no space is a person's, so a run in a
+ * space or in none reads only those its owner may.
  */
-export function entityInRunSpace(
-  workspaceId: string | null,
-  ownerId: string
-): SQL {
-  return workspaceId
-    ? inRunSpace(entities.workspaceId, workspaceId)
-    : runEntityVisibilityWhere(null, ownerId);
-}
+export const entityInRunSpace = runEntityVisibilityWhere;
 
 /**
  * WHERE a run's governed writes are judged and land: the permission check, the

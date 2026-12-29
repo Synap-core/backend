@@ -1,6 +1,7 @@
 /**
  * MAKE A PAGE FROM A DOCUMENT: the template fill (founder decision "plain
- * template fill by default, no AI"), for the three types (`./recipe.ts`).
+ * template fill by default, no AI"), for the two types (`./recipe.ts`), and
+ * the same page on paper (`forPaper`), which is what its PDF is made from.
  *
  * `renderPage` is PURE and DETERMINISTIC: the same markdown, title, recipe
  * and variables always give the same bytes. No clock, no random id, no
@@ -34,7 +35,13 @@
 import { flattenInlineMarkers } from "../markers.js";
 import { parseMarkdown } from "../processor.js";
 import { titleFromSectionAttributes } from "../section-title.js";
-import type { PageRecipe, PageTemplate, PageType } from "./recipe.js";
+import { esc, safeHref } from "./escape.js";
+import type {
+  PageRecipe,
+  PageSettings,
+  PageTemplate,
+  PageType,
+} from "./recipe.js";
 
 /** What the document says about itself, that a template may show. */
 export interface PageVariables {
@@ -109,39 +116,7 @@ export function pageDate(
 // Escaping and addresses
 // ---------------------------------------------------------------------------
 
-const ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-/** Escape text for an element body or a quoted attribute. */
-export function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-}
-
-/** An address a page may link to; `null` = keep the words, drop the link. */
-export function safeHref(raw: string): string | null {
-  // Controls and whitespace inside a scheme are ignored by browsers
-  // ("java\nscript:"), so judge the address with them removed.
-  const url = [...raw]
-    .filter((c) => {
-      const code = c.codePointAt(0)!;
-      return code > 0x20 && (code < 0x7f || code > 0x9f);
-    })
-    .join("");
-  if (url === "") return null;
-  if (/^https?:\/\/[^/]/i.test(url)) return url;
-  if (/^mailto:[^/]/i.test(url)) return url;
-  if (url.startsWith("#")) return url;
-  // A pod path ("/open/<id>"), never a protocol-relative "//host".
-  if (url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")) {
-    return url;
-  }
-  return null;
-}
+export { esc, safeHref };
 
 // ---------------------------------------------------------------------------
 // mdast, as much of it as the template reads
@@ -462,7 +437,7 @@ ${where} :is(code,pre,mark){background:none;border:1px solid currentColor}
 ${where} pre code{border:0}
 `;
 
-/** What each template adds to a flowing page (Page and PDF). */
+/** What each template adds to a flowing page. */
 const TEMPLATE_CSS: Partial<Record<PageTemplate, string>> = {
   report: `
 main{counter-reset:part}
@@ -491,7 +466,7 @@ header.memo dd{margin:0}
 h2{font-size:${SIZE.lg}}
 `,
   brief: `
-.columns{columns:2;column-gap:var(--synap-space-400,2rem)}
+.columns{columns:2 18rem;column-gap:var(--synap-space-400,2rem)}
 .columns h2{font-size:${SIZE.lg};break-after:avoid}
 `,
 };
@@ -551,16 +526,27 @@ const PAPER: Record<string, { size: string; width: string; height: string }> = {
   },
 };
 
+/** A sheet's size on screen, in CSS pixels. */
+export function sheetSize(paper: PageSettings): {
+  width: number;
+  height: number;
+} {
+  const sheet = PAPER[String(paper.paper)]!;
+  const px = (size: string) =>
+    Math.ceil((parseFloat(size) * 96) / (size.endsWith("mm") ? 25.4 : 1));
+  return { width: px(sheet.width), height: px(sheet.height) };
+}
+
 const MARGIN: Record<string, string> = {
   narrow: "12mm",
   normal: "20mm",
   wide: "32mm",
 };
 
-/** What the PDF's `header` setting puts at the top of every page. */
-const hasTitle = ({ header }: PageRecipe["settings"]) =>
+/** What the paper's `header` puts at the top of every page. */
+const hasTitle = ({ header }: PageSettings) =>
   header === "title" || header === "both";
-const hasNumbers = ({ header }: PageRecipe["settings"]) =>
+const hasNumbers = ({ header }: PageSettings) =>
   header === "numbers" || header === "both";
 
 /** Text as a CSS string: every character that is not plain is an escape. */
@@ -576,14 +562,15 @@ function cssString(text: string): string {
  * A sheet on screen; on paper the browser's or the engine's own pages, with
  * the running header and the page numbers in the margin of every page.
  */
-function paperCss(settings: PageRecipe["settings"], title: string): string {
+function paperCss(settings: PageSettings, title: string): string {
   const paper = PAPER[String(settings.paper)]!;
   const margin = MARGIN[String(settings.margins)]!;
+  // Both are always said: a page already on paper has its own to put out.
   const boxes =
-    (hasTitle(settings) ? `@top-left{content:${cssString(title)}}` : "") +
-    (hasNumbers(settings) ? "@top-right{content:counter(page)}" : "");
+    `@top-left{content:${hasTitle(settings) ? cssString(title) : "none"}}` +
+    `@top-right{content:${hasNumbers(settings) ? "counter(page)" : "none"}}`;
   return `
-main{width:min(100%,${paper.width});min-height:${paper.height};margin:var(--synap-space-200,1rem) auto;padding:${margin};border:${RULE};position:relative}
+main{width:min(100%,${paper.width});max-width:none;min-height:${paper.height};margin:var(--synap-space-200,1rem) auto;padding:${margin};border:${RULE};position:relative}
 section>h2{margin-top:var(--synap-space-300,1.5rem)}
 .running{position:absolute;top:calc(${margin}/3);left:${margin};right:${margin};display:flex;justify-content:space-between;color:var(--synap-muted);font-size:${SIZE.sm}}
 @page{size:${paper.size};margin:${margin};${boxes}}
@@ -648,29 +635,65 @@ function sectionsHtml(o: Outline, template: PageTemplate): string {
     .join("");
 }
 
+/** A memo opens with its facts, not a cover. */
+function memoHead(o: Outline, { words, owner, date }: Facts): string {
+  const row = (term: string, value: string | null) =>
+    value ? `<dt>${term}</dt><dd>${esc(value)}</dd>` : "";
+  return `<header class="memo"><p class="eyebrow">${words.memo}</p><h1>${esc(o.title)}</h1>${owner || date ? `<dl>${row(words.from, owner)}${row(words.date, date)}</dl>` : ""}</header>`;
+}
+
 function bodyPage(o: Outline, facts: Facts): string {
   const { template, settings } = facts.recipe;
   const head =
-    settings.cover === "none" ? `<h1>${esc(o.title)}</h1>` : cover(o, facts);
-  return `<main>${head}${settings.contents ? contents(o, facts) : ""}${sectionsHtml(o, template)}</main>`;
+    settings.cover === "none"
+      ? `<h1>${esc(o.title)}</h1>`
+      : template === "memo"
+        ? memoHead(o, facts)
+        : cover(o, facts);
+  const sections = sectionsHtml(o, template);
+  return `<main>${head}${settings.contents ? contents(o, facts) : ""}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}</main>`;
 }
 
-function bodyPdf(o: Outline, facts: Facts): string {
-  const { template, settings } = facts.recipe;
+const RUNNING = '<div class="running">';
+
+/**
+ * A page as its PDF is made from: the page AS IT IS STORED, so what somebody
+ * changed by hand is in it, laid out for `paper` (`PAGE_PAPER`). On screen it
+ * is one sheet; where it breaks is the engine's to say.
+ *
+ * Its style comes after the page's own, so it decides. A page already on
+ * paper (one of the PDFs of Dec 2026) takes the new paper instead of its own.
+ */
+export function forPaper(
+  html: string,
+  paper: PageSettings,
+  title: string
+): string {
+  const style = `<style>${paperCss(paper, title)}</style>`;
   const running =
-    settings.header !== "none"
-      ? `<div class="running"><span>${hasTitle(settings) ? esc(o.title) : ""}</span><span>${hasNumbers(settings) ? "1" : ""}</span></div>`
-      : "";
-  const sections = sectionsHtml(o, template);
-  const row = (term: string, value: string | null) =>
-    value ? `<dt>${term}</dt><dd>${esc(value)}</dd>` : "";
-  const body =
-    template === "report"
-      ? `${cover(o, facts)}${contents(o, facts)}${sections}`
-      : template === "memo"
-        ? `<header class="memo"><p class="eyebrow">${facts.words.memo}</p><h1>${esc(o.title)}</h1>${facts.owner || facts.date ? `<dl>${row(facts.words.from, facts.owner)}${row(facts.words.date, facts.date)}</dl>` : ""}</header>${sections}`
-        : `<h1>${esc(o.title)}</h1>${byline(facts)}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}`;
-  return `<main>${running}${body}</main>`;
+    paper.header === "none"
+      ? ""
+      : `${RUNNING}<span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
+  // A stored page is anybody's HTML, up to 2 MB: found by plain searches, each
+  // reading it once, never by a pattern that could try again from every `<`.
+  const tag = html.indexOf("<main");
+  const end = tag < 0 ? -1 : html.indexOf(">", tag);
+  let page = html;
+  if (end >= 0) {
+    // Its place is ours alone: first in the page.
+    const from = end + 1;
+    const close = html.startsWith(RUNNING, from)
+      ? html.indexOf("</div>", from)
+      : -1;
+    page =
+      html.slice(0, from) +
+      running +
+      html.slice(close < 0 ? from : close + "</div>".length);
+  }
+  const head = page.indexOf("</head>");
+  return head < 0
+    ? page + style
+    : page.slice(0, head) + style + page.slice(head);
 }
 
 const NOTE = /^\s*notes\s?:/i;
@@ -682,35 +705,56 @@ const NOTE = /^\s*notes\s?:/i;
 const isNote = (node: MdNode) =>
   node.type === "paragraph" && NOTE.test(plain(kids(node)));
 
+interface Slide {
+  /** Its heading's words; empty for a slide with none. */
+  title: string;
+  head: string;
+  body: MdNode[];
+}
+
+/** The slides, in order: what `bodySlides` draws and `pageOutline` lists. */
+function deck(o: Outline, facts: Facts): Slide[] {
+  // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
+  const slides: Slide[] = [
+    {
+      title: o.title,
+      head: `${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}`,
+      body: o.lead.body,
+    },
+  ];
+  for (const s of o.sections) {
+    if (s === o.lead) continue;
+    slides.push({
+      title: s.heading ? plain(kids(s.heading)) : "",
+      head: s.heading ? `<h2>${inline(kids(s.heading))}</h2>` : "",
+      body: s.body,
+    });
+  }
+  const named = o.sections.filter((s) => s.heading !== null);
+  if (facts.recipe.template === "recap" && named.length > 0) {
+    slides.push({
+      title: facts.words.recap,
+      head: `<h2>${facts.words.recap}</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
+      body: [],
+    });
+  }
+  return slides;
+}
+
+const slideId = (n: number) => `slide-${n}`;
+
 function bodySlides(o: Outline, facts: Facts): string {
-  const { template, settings } = facts.recipe;
-  const slides: string[] = [];
-  const add = (head: string, body: MdNode[]) => {
-    const n = slides.length + 1;
+  const { settings } = facts.recipe;
+  const draw = ({ head, body }: Slide, i: number) => {
     const notes = settings.notes ? body.filter(isNote) : [];
     const aside = notes.length
       ? `<aside class="notes" aria-label="${facts.words.notes}">${notes
           .map((p) => `<p>${inline(kids(p))}</p>`)
           .join("")}</aside>`
       : "";
-    slides.push(
-      `<section class="slide" data-slide data-block-id="slide-${n}"><div class="stage">${head}${blocks(body.filter((b) => !isNote(b)))}</div>${aside}</section>`
-    );
+    return `<section class="slide" data-slide data-block-id="${slideId(i + 1)}"><div class="stage">${head}${blocks(body.filter((b) => !isNote(b)))}</div>${aside}</section>`;
   };
-  // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
-  add(`${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}`, o.lead.body);
-  for (const s of o.sections) {
-    if (s === o.lead) continue;
-    add(s.heading ? `<h2>${inline(kids(s.heading))}</h2>` : "", s.body);
-  }
-  const named = o.sections.filter((s) => s.heading !== null);
-  if (template === "recap" && named.length > 0) {
-    add(
-      `<h2>${facts.words.recap}</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
-      []
-    );
-  }
-  return slides.join("");
+  return deck(o, facts).map(draw).join("");
 }
 
 /**
@@ -724,25 +768,62 @@ export function countSpeakerNotes(markdown: string): number {
     .filter(isNote).length;
 }
 
-/** The whole page, as one self-contained HTML string. */
-export function renderPage(input: RenderPageInput): string {
+/** The document as the recipe reads it: its outline, and the facts it shows. */
+function read(input: RenderPageInput): { o: Outline; facts: Facts } {
   const { recipe } = input;
-  const { type, template, settings } = recipe;
+  const { type, settings } = recipe;
   const owner = input.variables?.owner ?? null;
   const lang = input.lang ?? "en";
   const date = pageDate(input.variables?.date ?? null, lang);
   const root = parseMarkdown(input.markdown) as unknown as MdNode;
   fillNodes(root, { title: input.title, owner, date });
-  const o = outline(root, input.title, type);
   // A name shows where the recipe puts it, never by default; `{{owner}}`
   // written in the document is the writer's own choice.
   const named = settings.byline === true || settings.cover === "byline";
-  const facts: Facts = {
-    recipe,
-    words: WORDS[lang],
-    owner: named ? owner : null,
-    date: named ? date : null,
+  return {
+    o: outline(root, input.title, type),
+    facts: {
+      recipe,
+      words: WORDS[lang],
+      owner: named ? owner : null,
+      date: named ? date : null,
+    },
   };
+}
+
+/** One place in a made page a reader can go to. */
+export interface PagePlace {
+  /** The `data-block-id` of the block it opens at, or `PAGE_TOP`. */
+  id: string;
+  /** Its heading's words; empty for a slide with none. */
+  title: string;
+}
+export const PAGE_TOP = "top";
+
+/**
+ * Where a reader can go in the page `renderPage` makes of the same input:
+ * every slide, or the top and each named section.
+ */
+export function pageOutline(input: RenderPageInput): PagePlace[] {
+  const { o, facts } = read(input);
+  if (input.recipe.type === "slides")
+    return deck(o, facts).map(({ title }, i) => ({
+      id: slideId(i + 1),
+      title,
+    }));
+  return [
+    { id: PAGE_TOP, title: o.title },
+    ...o.sections.flatMap((s, i) =>
+      s.heading ? [{ id: sectionId(i + 1), title: plain(kids(s.heading)) }] : []
+    ),
+  ];
+}
+
+/** The whole page, as one self-contained HTML string. */
+export function renderPage(input: RenderPageInput): string {
+  const { type, template, settings } = input.recipe;
+  const lang = input.lang ?? "en";
+  const { o, facts } = read(input);
   const ink = settings.theme === "ink";
   const [css, body] =
     type === "slides"
@@ -752,17 +833,12 @@ export function renderPage(input: RenderPageInput): string {
             (ink ? inkCss(".stage") : ""),
           bodySlides(o, facts),
         ]
-      : type === "pdf"
-        ? [
-            paperCss(settings, o.title) + (TEMPLATE_CSS[template] ?? ""),
-            bodyPdf(o, facts),
-          ]
-        : [
-            flowCss(String(settings.width)) +
-              (TEMPLATE_CSS[template] ?? "") +
-              (ink ? `body.ink{min-height:100vh}${inkCss("body.ink")}` : ""),
-            bodyPage(o, facts),
-          ];
+      : [
+          flowCss(String(settings.width)) +
+            (TEMPLATE_CSS[template] ?? "") +
+            (ink ? `body.ink{min-height:100vh}${inkCss("body.ink")}` : ""),
+          bodyPage(o, facts),
+        ];
   return (
     `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +

@@ -292,6 +292,11 @@ export interface RendererBundleDefaults {
   views?: Record<string, string>;
   /** The cell that draws a text document (`contentKind: "document"`, contract v6). */
   document?: string;
+  /**
+   * The cell a person edits slides in (`contentKind: "document"`, contract
+   * 66). Its page keeps its own reader; without this cell it only reads.
+   */
+  slides?: string;
   /** The cells that draw an engine page (`ENGINE_PAGE_DEFAULT_SLOTS`, contract v16). */
   playbook?: string;
   automation?: string;
@@ -811,6 +816,12 @@ export function validateRendererBundleDefinition(
         (cell) => cell.contentKind === slot,
         `the ${slot} slot`
       );
+    names(
+      defaults.slides,
+      "defaults.slides",
+      (cell) => cell.contentKind === "document",
+      'slides (a cell whose contentKind is "document")'
+    );
     for (const slot of ENGINE_PAGE_DEFAULT_SLOTS)
       names(
         defaults[slot],
@@ -839,6 +850,7 @@ export function validateRendererBundleDefinition(
           "entity-detail",
           "views",
           "document",
+          "slides",
           ...ENGINE_PAGE_DEFAULT_SLOTS,
           ...HOST_SLOT_DEFAULT_SLOTS,
         ].includes(name)

@@ -123,7 +123,7 @@ describe("a Review row this person may not decide", () => {
             ...over,
           })
         )
-      ).toContain("An admin of Sales who is in it can.");
+      ).toContain("An admin of Sales who is in the job it belongs to can.");
   });
 
   it("CONTROL: one they may decide keeps Approve and says none of it", () => {

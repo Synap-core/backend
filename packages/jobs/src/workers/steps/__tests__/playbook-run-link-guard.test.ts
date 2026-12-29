@@ -36,6 +36,9 @@ vi.mock("../../entity-query-scope.js", () => ({
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
+    // The owner's pin on the playbook is not this suite's subject
+    // (`automations.playbook-pin.pglite.test.ts` runs the real one).
+    playbookPinHolds: async () => true,
     db: {
       query: {
         entities: { findFirst: vi.fn(async () => undefined) },
