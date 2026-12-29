@@ -597,7 +597,7 @@ export function withReturn(
   returnTo: string | null,
   appReturn: AppReturn | null = null
 ): string {
-  const back = returnTo
+  const back: Record<string, string> | null = returnTo
     ? { return: returnTo }
     : appReturn
       ? { return: appReturn.url, app: appReturn.app }
