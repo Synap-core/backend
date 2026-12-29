@@ -90,6 +90,11 @@ export interface TemplatePackEntry {
   started?: true;
   /** What its last apply could not add. Absent = nothing was refused. */
   notAdded?: TemplatePackNotAdded;
+  /**
+   * The keys it overrides on this space (`workspace.name`, `home`,
+   * `profiles.<slug>.displayName`): the base's own updates leave them.
+   */
+  overrides?: string[];
 }
 
 export interface TemplatePackNotAdded {

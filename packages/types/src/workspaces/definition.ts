@@ -138,6 +138,15 @@ export interface WorkspaceDefinitionInput {
    * space that still has one of them; any other name is the person's and stays.
    */
   formerWorkspaceNames?: string[];
+  /**
+   * What an OVERLAY sets differently from the base beneath it, each with why:
+   * only `workspace.name`, `home` and `profiles.<slug>.displayName`. The overlay
+   * then owns that name (or the Home): it renames what still holds the base's,
+   * the base's own updates leave it, and a name the person gave stays theirs.
+   * Without an entry the base's wins (catalog README "Layers: base, overlays,
+   * packs").
+   */
+  overrides?: Array<{ key: string; reason: string }>;
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
