@@ -1043,8 +1043,8 @@ export function registerMessagingRoutes(app: HubHono): void {
               eq(channels.channelType, ChannelType.EXTERNAL),
               eq(channels.contextObjectType, "entity"),
               eq(channels.contextObjectId as any, resolvedEntityId),
-              // SECURITY — reading the record is not reading the conversations
-              // with it: only the caller's own (the one channel floor).
+              // Reading the record is not reading the conversations with it:
+              // only the caller's own (the one channel floor).
               channelVisibilityWhere(userId)
             ),
           });
@@ -1081,8 +1081,8 @@ export function registerMessagingRoutes(app: HubHono): void {
             const meta = (ch.metadata ?? {}) as ChannelMetadata;
             const provider = ch.externalSource ?? "";
             const ownAccount = userAccountByProvider.get(provider);
-            // SECURITY — the live read below runs as this account, so it is
-            // always one of the caller's own, never the channel owner's.
+            // The live read below runs as this account, so it is always one
+            // of the caller's own, never the channel owner's.
             const effectiveAccountId =
               meta.accountId && ownAccountIds.has(meta.accountId)
                 ? meta.accountId

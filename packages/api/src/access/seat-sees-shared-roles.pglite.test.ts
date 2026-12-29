@@ -92,7 +92,7 @@ async function reads(userId: string) {
     userId,
     await resolveViewerSharedRoleIds(db, userId)
   );
-  // Three readers of one rule: a difference between them is a leak or a hole.
+  // Three readers of one rule: they answer the same, row for row.
   expect({ byConditions, inMemory }).toEqual({
     byConditions: byRule,
     inMemory: byRule,
