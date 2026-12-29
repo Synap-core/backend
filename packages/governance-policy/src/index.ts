@@ -3274,7 +3274,8 @@ const INTERNAL_CLASS_NAMED_DOORS = [
  *   - archiving a personality (what agents wear is a person's to change,
  *     decision 689e87e9);
  *   - installing a marketplace cell type: an install, which asks in every
- *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor).
+ *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor);
+ *   - archiving a knowledge key (a runbook every agent recalls).
  */
 const INTERNAL_CLASS_WITHHELD_DOORS = [
   "playbook/set_run_choice",
@@ -3285,6 +3286,10 @@ const INTERNAL_CLASS_WITHHELD_DOORS = [
   // One review over up to 10,000 records: a person's yes in every mode, though
   // each is a soft delete (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
   "entity/delete_pack",
+  // Archiving a runbook kept by name takes it out of every agent's recall: a
+  // person's yes in every mode, though the row stays (rung 2.5 holds:
+  // destructive verb, not opened by the class).
+  "knowledgeKey/archive",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */

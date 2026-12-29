@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AI_GATE_VERBS,
   AI_INSIDE_VERBS,
-  AI_INSIDE_VERBS_29_DEC,
   AI_MARKET_VERBS,
   AI_WEB_VERBS,
   AI_PRESET_ALWAYS_ASKS,
@@ -100,8 +99,7 @@ describe("Normal (the AI preset, called AI — read & propose until 19 Dec 2026)
       (subject === "proposal" && action === "reject") ||
       (subject === "entity" &&
         (action === "transition" || action === "restore")) ||
-      // A knowledge key's archive folds to `document` on the grant.
-      (["automation", "document", "playbook", "workspace"].includes(subject) &&
+      (["automation", "playbook", "workspace"].includes(subject) &&
         action === "archive");
     const subjects = [
       ...AI_READ_SUBJECTS,
@@ -154,9 +152,7 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
       "personality.create",
       "personality.update",
     ]);
-    expect(AI_PRESET_WIDENINGS[3]).toEqual(["web.search"]);
-    // 29 Dec 2026: archive a knowledge key.
-    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual(["document.archive"]);
+    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual(["web.search"]);
     expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
   });
 
@@ -180,12 +176,7 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
     // Every always-ask act came in through one widening, none twice.
     const fromWidenings = AI_PRESET_WIDENINGS.slice(1)
       .flat()
-      .filter(
-        (p) =>
-          !AI_MARKET_VERBS.includes(p) &&
-          !AI_WEB_VERBS.includes(p) &&
-          !AI_INSIDE_VERBS_29_DEC.includes(p)
-      );
+      .filter((p) => !AI_MARKET_VERBS.includes(p) && !AI_WEB_VERBS.includes(p));
     expect([...fromWidenings].sort()).toEqual(
       Object.keys(AI_PRESET_ALWAYS_ASKS).sort()
     );

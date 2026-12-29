@@ -181,15 +181,6 @@ export const AI_MARKET_VERBS: readonly string[] = [
 export const AI_WEB_VERBS: readonly string[] = ["web.search"];
 
 /**
- * Archiving a knowledge key (`knowledgeKey/archive`, folded to `document` on
- * the grant, 29 Dec 2026): the row stays (status archived), `destroy-soft`
- * reach, so the inside class opens it and an agent's archive follows its
- * review rules like any inside write. Its own widening: the inside class's
- * shipped list never changes.
- */
-export const AI_INSIDE_VERBS_29_DEC: readonly string[] = ["document.archive"];
-
-/**
  * The gate verbs (not read/create/update/delete) an AI holds by default:
  * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
@@ -405,8 +396,6 @@ export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
   AI_ALWAYS_ASKS_22_DEC,
   // 28 Dec 2026 (decision f566dc16): search the web. Frozen.
   ["web.search"],
-  // 29 Dec 2026: archive a knowledge key (an inside write).
-  AI_INSIDE_VERBS_29_DEC,
 ];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
@@ -417,7 +406,6 @@ const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
     ),
     ...AI_GATE_VERBS,
     ...AI_INSIDE_VERBS,
-    ...AI_INSIDE_VERBS_29_DEC,
     ...Object.keys(AI_PRESET_ALWAYS_ASKS),
   ]);
 
