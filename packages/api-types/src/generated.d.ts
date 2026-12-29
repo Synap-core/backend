@@ -9852,6 +9852,7 @@ export interface AttachedLooks {
 }
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
+	"slides",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -10185,6 +10186,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "sessions.room": readonly [
 		"channelId"
 	];
+	readonly "slides.get": readonly [
+		"documentId"
+	];
 	readonly "source.image": readonly [
 		"provider",
 		"kind",
@@ -10328,6 +10332,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_slides: {
+		readonly baseRevision: "posint!";
+		readonly deck: "structure!";
+		readonly documentId: "uuid!";
 	};
 	readonly start_session: {
 		readonly goal: "text!";
@@ -14609,6 +14618,8 @@ export interface RendererBundleDefaultsRow {
 	views?: Record<string, string>;
 	/** The cell that draws a text document (frame contract v6). */
 	document?: string;
+	/** The cell slides are edited in (frame contract 66). */
+	slides?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -22122,6 +22133,21 @@ declare const OperationalEventTypes: {
 			readonly type: "connector";
 		};
 		readonly type: "connector.auth_expire.completed";
+		readonly waitable: false;
+	};
+	readonly CONNECTOR_OFFER_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).";
+		readonly domain: "Connectors";
+		readonly label: "Tools offered to the team changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "team-tools";
+			readonly type: "connector";
+		};
+		readonly type: "connector.offer_update.completed";
 		readonly waitable: false;
 	};
 	readonly CONNECTOR_SYNC_COMPLETE: {
@@ -57029,6 +57055,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}>;
 			})[];
 		}>;
+		appReturn: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				app: string;
+				return: string;
+			};
+			meta: object;
+			output: {
+				href: string | null;
+			};
+		}>;
 		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -57518,6 +57554,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				paused: boolean;
 			};
 		}>;
+		setTeamTools: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offered: string[] | null;
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
+			};
+		}>;
 		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -57740,6 +57789,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				synced: number;
 				toolIds: string[];
+			};
+		}>;
+		teamTools: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
 			};
 		}>;
 	}>>;
@@ -58519,6 +58579,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 			};
 		}>;
+		saveSlides: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				deck: unknown;
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				revision: number;
+			};
+		}>;
 		saveVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
@@ -58528,6 +58599,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		slides: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				deck: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_slides";
 			};
 		}>;
 		startSession: import("@trpc/server").TRPCMutationProcedure<{
