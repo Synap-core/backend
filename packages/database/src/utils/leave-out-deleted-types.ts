@@ -369,6 +369,9 @@ export function usesOfTypes<T extends WorkspaceDefinitionInput>(
   const start = layout?.primarySurface;
   const startOut =
     !!start && start.kind === "view" && !("viewId" in start) && viewOut(start);
+  // A page Home stays; only its fallback view goes when that view is left out.
+  const fallbackOut =
+    start?.kind === "document" && !!start.fallback && viewOut(start.fallback);
 
   const aliases = seedRefAliasIndex(seeds);
   const refsOut = new Set(seedsOut.flatMap((s) => [...aliases(s)]));
@@ -411,6 +414,9 @@ export function usesOfTypes<T extends WorkspaceDefinitionInput>(
       ? {
           layoutConfig: {
             ...(startOut ? layoutRest : layout),
+            ...(fallbackOut && start?.kind === "document"
+              ? { primarySurface: { ...start, fallback: undefined } }
+              : {}),
             ...(layout.sidebarItems
               ? { sidebarItems: without(layout.sidebarItems, menuOut) }
               : {}),

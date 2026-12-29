@@ -154,6 +154,10 @@ import {
   applySetupOffers,
   ApplySetupOffersInputSchema,
 } from "../services/capabilities/apply-setup-offers.js";
+import {
+  DeclineSetupOffersInputSchema,
+  declineSetupOffers,
+} from "../services/capabilities/declined-setup-offers.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
 import {
   resolveServiceName,
@@ -1738,6 +1742,19 @@ export const connectorsRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
       return result;
     }),
+
+  /**
+   * "Not now" on the setup offers (decision 6fa8eb11): remembers these offers
+   * as declined for the caller, so `setupOffers` leaves them out from now on,
+   * including after a second account of the same tool. Nothing is switched off
+   * or removed: the automation or playbook keeps its own page, a package stays
+   * in the market. The caller's own preferences row only.
+   */
+  declineSetupOffers: protectedProcedure
+    .input(DeclineSetupOffersInputSchema)
+    .mutation(({ ctx, input }) =>
+      declineSetupOffers({ userId: ctx.userId }, input.offers)
+    ),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

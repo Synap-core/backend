@@ -68,9 +68,11 @@ import { ProfileRelationRepository } from "../repositories/profile-relation-repo
 import { entityTemplates } from "../schema/entity-templates.js";
 import type {
   WorkspaceLayoutConfig,
-  WorkspacePrimarySurface,
   WorkspaceSettings,
 } from "../schema/workspaces.js";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces/settings";
+import { isHomeDocumentType } from "@synap-core/types/workspaces";
+import { parseDeclaredReads } from "@synap-core/types/cell-bridge";
 import { createLogger } from "@synap-core/core";
 import { resolveWorkspacePrimarySurface } from "./workspace-primary-surface.js";
 import { seedKindTitleKey, seedRefAliasIndex } from "./seed-refs.js";
@@ -434,6 +436,20 @@ function collectCrossRefErrors(
     if (documentSlugs.has(d.slug))
       errors.push(`Document slug '${d.slug}' is duplicated`);
     documentSlugs.add(d.slug);
+    if (d.type !== undefined && !isHomeDocumentType(d.type))
+      errors.push(
+        `Document '${d.slug}': type '${String(d.type)}' is not 'markdown' or 'html'`
+      );
+    if (d.reads !== undefined) {
+      if (d.type !== "html")
+        errors.push(
+          `Document '${d.slug}': only an html page declares reads (type: html)`
+        );
+      else {
+        const parsed = parseDeclaredReads(d.reads);
+        if (!parsed.ok) errors.push(`Document '${d.slug}': ${parsed.error}`);
+      }
+    }
   }
   if (externallyResolved.size === 0) {
     for (const item of def.layoutConfig?.sidebarItems ?? []) {
@@ -443,6 +459,22 @@ function collectCrossRefErrors(
           `sidebarItem '${item.label ?? item.documentSlug ?? "(document)"}': documentSlug '${item.documentSlug ?? ""}' not in definition.documents`
         );
       }
+    }
+    // A page Home (founder, 29 Dec 2026) names a page this template ships; an
+    // HTML page Home declares what it reads.
+    const home = def.layoutConfig?.primarySurface;
+    if (home?.kind === "document") {
+      const doc = (def.documents ?? []).find(
+        (d) => d?.slug === home.documentSlug
+      );
+      if (!doc)
+        errors.push(
+          `layoutConfig.primarySurface: documentSlug '${home.documentSlug}' not in definition.documents`
+        );
+      else if (doc.type === "html" && doc.reads === undefined)
+        errors.push(
+          `layoutConfig.primarySurface: the page '${home.documentSlug}' is the Home and declares no reads`
+        );
     }
   }
 
@@ -471,7 +503,7 @@ export interface CreateFromDefinitionResult {
    * caller makes it the space's Home through the one store (`setScopeHome`).
    * Absent when the definition has no `primarySurface` key.
    */
-  startPage?: WorkspacePrimarySurface | null;
+  startPage?: WorkspaceStartPage | null;
 }
 
 /**
@@ -2306,7 +2338,7 @@ export async function createWorkspaceFromDefinition(
   // exist. It is NOT written into `settings.layout` (the retired mirror): it
   // is handed back as `startPage` and the api caller makes it the space's Home
   // through the one store (`setScopeHome`; this package cannot import the api).
-  let startPage: WorkspacePrimarySurface | null | undefined;
+  let startPage: WorkspaceStartPage | null | undefined;
   if (
     definition.layoutConfig &&
     Object.prototype.hasOwnProperty.call(
@@ -2328,7 +2360,8 @@ export async function createWorkspaceFromDefinition(
     try {
       startPage = resolveWorkspacePrimarySurface(
         definition.layoutConfig.primarySurface ?? null,
-        candidates
+        candidates,
+        documentIdBySlug
       );
     } catch (err) {
       await handleStepError("layout.primarySurface", err);

@@ -159,7 +159,13 @@ export const documentExportProcedures = {
     }),
 
   exportPdf: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** A page's paper choices (`PAGE_PAPER`); the verb checks them. */
+        paper: z.record(z.string(), z.string()).optional(),
+      })
+    )
     .mutation(async ({ ctx, input }): Promise<DocumentPdfExportAnswer> => {
       const userId = requireUserId(ctx.userId);
       // The document's own space is the run's lens; the verb re-reads the
@@ -169,7 +175,10 @@ export const documentExportProcedures = {
         await import("../services/capabilities/execute-capability.js");
       const outcome = await executeCapability({
         verbId: DOCUMENT_PDF_VERB,
-        parameters: { documentId: input.documentId },
+        parameters: {
+          documentId: input.documentId,
+          ...(input.paper ? { paper: input.paper } : {}),
+        },
         workspaceId: document.workspaceId ?? null,
         userId,
       });

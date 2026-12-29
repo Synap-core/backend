@@ -782,10 +782,31 @@ const GOAL_IS_WORKED: Proven = [
   ],
 ];
 
+/** Level 4: a space's Home may be a page its template ships. */
+const PAGE_HOME: Proven = [
+  [
+    "a template's page is stored as an HTML page with its declared reads, and the space opens on it",
+    "packages/database/src/utils/template-documents.pglite.test.ts",
+    [
+      "(7) a page Home: the page is stored as an HTML page with its declared reads, and the space opens on it",
+      "(8) the create door refuses a page Home it cannot open, before any write",
+    ],
+  ],
+  [
+    "an update opens the space on the page it ships, else its fallback view",
+    "packages/api/src/services/template-apply/template-home.pglite.test.ts",
+    [
+      "the page the space holds becomes its Home, by its id",
+      "a page the person deleted is not the Home: its fallback view is",
+    ],
+  ],
+];
+
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
   3: GOAL_IS_WORKED,
+  4: PAGE_HOME,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");

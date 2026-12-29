@@ -6,9 +6,12 @@
  * step (pod document 3cf15254 §4-§8). Every decision is `setup-offers-model.ts`;
  * this file only draws.
  *
- * Every offer starts ON. The step's primary button becomes "Turn on N" while
- * any is on and unanswered, so the hook is the step's, not the section's. A
- * level that failed to read is said, with a retry, never drawn as empty.
+ * An offer from the person's own pod starts ON; one from the catalog starts
+ * OFF, in its own group (decision f7edcccb). The step's primary button becomes
+ * "Turn on N" while any is on and unanswered, so the hook is the step's, not
+ * the section's. "Not now" declines the drawn rows for good (decision
+ * 6fa8eb11) and gives the step back its Done. A level that failed to read is
+ * said, with a retry, never drawn as empty.
  */
 
 import { Button, Switch } from "@heroui/react";
@@ -27,10 +30,10 @@ import {
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
-import { capRows } from "./add-source-model";
 import {
   applyOffersOf,
   canChooseWrites,
+  declineOffersOf,
   isOn,
   OFFER_CAP,
   offerDoorOf,
@@ -38,7 +41,9 @@ import {
   outcomeCounts,
   pendingCount,
   resultsByKey,
+  shownRows,
   trpcErrorOf,
+  type OfferChoices,
   type OfferRow,
   type OffersView,
   type RowResult,
@@ -117,7 +122,10 @@ export function useSetupOffers(
     staleTime: 0,
   });
   const apply = trpc.connectors.applySetupOffers.useMutation();
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const decline = trpc.connectors.declineSetupOffers.useMutation();
+  const [choices, setChoices] = useState<OfferChoices>(new Map());
+  const [dismissed, setDismissed] = useState(false);
+  const [declineFailed, setDeclineFailed] = useState(false);
   const [auto, setAuto] = useState<ReadonlySet<string>>(new Set());
   const [results, setResults] = useState<Record<string, RowResult>>({});
   const [requestFailed, setRequestFailed] = useState(false);
@@ -158,16 +166,35 @@ export function useSetupOffers(
   );
 
   const rows = view?.rows ?? [];
-  const pending = pendingCount(rows, off, results);
+  const shown = shownRows(rows, all, results);
+  // After "Not now" nothing waits for the primary: it is the step's Done again.
+  const pending = dismissed ? 0 : pendingCount(rows, choices, results);
   // What is still on and unanswered, as of NOW: a retry honours the switches.
   const turnOn = () =>
-    void run(rows.filter((r) => isOn(off, r.key) && !(r.key in results)));
+    void run(rows.filter((r) => isOn(choices, r) && !(r.key in results)));
+  const notNow = async () => {
+    const offersOut = declineOffersOf(shown, results);
+    if (offersOut.length === 0) return;
+    setDeclineFailed(false);
+    try {
+      await decline.mutateAsync({ offers: offersOut });
+      setDismissed(true);
+    } catch (error) {
+      redirectToLoginIfUnauthorized(trpcErrorOf(error));
+      setDeclineFailed(true);
+    }
+  };
   return {
     read,
     view,
     readFailed,
     rows,
-    off,
+    shown,
+    choices,
+    dismissed,
+    declineFailed,
+    declining: decline.isPending,
+    notNow: () => void notNow(),
     auto,
     results,
     requestFailed,
@@ -175,12 +202,8 @@ export function useSetupOffers(
     setAll,
     applying: apply.isPending,
     pending,
-    toggle: (key: string) =>
-      setOff((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
+    toggle: (row: OfferRow) =>
+      setChoices((prev) => new Map(prev).set(row.key, !isOn(prev, row))),
     toggleAuto: (key: string) =>
       setAuto((prev) => {
         const next = new Set(prev);
@@ -274,14 +297,12 @@ function OfferResult({
 }
 
 function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
   const locale = useConsoleLocale();
   const result = offers.results[row.key];
-  // A catalog install is "From the catalog", never the internal noun "Package".
-  const noun = row.installable
-    ? t("success.offers.fromCatalog")
-    : resolveObjectNoun(row.kind, locale);
-  const caption = row.description ? `${noun} · ${row.description}` : noun;
+  // A catalog row sits under the "From the catalog" heading: its caption is its
+  // description alone, never the internal noun "Package".
+  const noun = row.installable ? null : resolveObjectNoun(row.kind, locale);
+  const caption = [noun, row.description].filter(Boolean).join(" · ") || null;
   // A catalog install stamps no mode, so it draws none: nothing unbacked.
   const mode = row.installable ? null : row.readOnly ? (
     <ModeChip mode="auto" />
@@ -295,7 +316,7 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
   return (
     <li
       data-offer={row.key}
-      data-offer-on={isOn(offers.off, row.key) ? "" : undefined}
+      data-offer-on={isOn(offers.choices, row) ? "" : undefined}
       className="flex flex-col gap-1"
     >
       {result ? (
@@ -312,15 +333,17 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
         <>
           <Switch
             size="sm"
-            isSelected={isOn(offers.off, row.key)}
-            onValueChange={() => offers.toggle(row.key)}
+            isSelected={isOn(offers.choices, row)}
+            onValueChange={() => offers.toggle(row)}
             isDisabled={offers.applying}
           >
             {row.name}
           </Switch>
-          <p className="line-clamp-1 type-caption text-foreground/75">
-            {caption}
-          </p>
+          {caption && (
+            <p className="line-clamp-1 type-caption text-foreground/75">
+              {caption}
+            </p>
+          )}
           {mode && <div>{mode}</div>}
         </>
       )}
@@ -329,9 +352,11 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
 }
 
 /**
- * What else the tool could switch on: up to three rows, each a switch that
- * starts ON. While the read is out a quiet placeholder holds the room, so the
- * step does not jump. A row that failed stays drawn, past the cap.
+ * What else the tool could switch on: up to three rows, each a switch. Rows
+ * from the person's own pod come first and start ON; rows from the catalog sit
+ * under their own heading and start OFF. While the read is out a quiet
+ * placeholder holds the room, so the step does not jump. A row that failed
+ * stays drawn, past the cap. "Not now" declines the drawn rows and closes it.
  */
 export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
   const t = useT(ADD_SOURCE_CATALOGS);
@@ -342,6 +367,7 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
       </div>
     );
   }
+  if (offers.dismissed) return null;
   const failures = offers.readFailed
     ? [t("success.offers.readFailed")]
     : [
@@ -351,13 +377,11 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
           : []),
       ];
   if (offers.rows.length === 0 && failures.length === 0) return null;
-  const capped = new Set(
-    capRows(offers.rows, offers.all, OFFER_CAP).shown.map((r) => r.key)
-  );
-  const shown = offers.rows.filter(
-    (r) => capped.has(r.key) || offers.results[r.key]?.status === "failed"
-  );
+  const { shown } = offers;
+  const own = shown.filter((r) => !r.installable);
+  const fromCatalog = shown.filter((r) => r.installable);
   const hidden = offers.rows.length - shown.length;
+  const unanswered = shown.some((r) => !(r.key in offers.results));
   const choosable = shown.some(
     (r) => canChooseWrites(r) && !(r.key in offers.results)
   );
@@ -384,12 +408,24 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
           {t("success.offers.hint")}
         </p>
       )}
-      {offers.rows.length > 0 && (
+      {own.length > 0 && (
         <ul className="flex flex-col gap-3">
-          {shown.map((row) => (
+          {own.map((row) => (
             <OfferItem key={row.key} row={row} offers={offers} />
           ))}
         </ul>
+      )}
+      {fromCatalog.length > 0 && (
+        <div data-offers-catalog="" className="flex flex-col gap-2">
+          <h3 className="type-caption text-foreground/75">
+            {t("success.offers.fromCatalog")}
+          </h3>
+          <ul className="flex flex-col gap-3">
+            {fromCatalog.map((row) => (
+              <OfferItem key={row.key} row={row} offers={offers} />
+            ))}
+          </ul>
+        </div>
       )}
       {offers.requestFailed && (
         <ResourceRowError
@@ -399,18 +435,42 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
           onRetry={offers.retryRequest}
         />
       )}
-      {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
-        <div>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => offers.setAll(!offers.all)}
-          >
-            {offers.all
-              ? t("grid.showFewer")
-              : t("grid.showAll", { n: offers.rows.length })}
-          </Button>
+      {offers.declineFailed && (
+        <ResourceRowError
+          compact
+          message={t("success.offers.declineFailed")}
+          retrying={offers.declining}
+          onRetry={offers.notNow}
+        />
+      )}
+      {(unanswered ||
+        ((hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP)) && (
+        <div className="flex flex-wrap gap-1">
+          {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => offers.setAll(!offers.all)}
+            >
+              {offers.all
+                ? t("grid.showFewer")
+                : t("grid.showAll", { n: offers.rows.length })}
+            </Button>
+          )}
+          {unanswered && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              data-offers-not-now=""
+              isLoading={offers.declining}
+              isDisabled={offers.applying}
+              onPress={offers.notNow}
+            >
+              {t("success.offers.notNow")}
+            </Button>
+          )}
         </div>
       )}
     </section>
