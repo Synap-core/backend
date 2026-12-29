@@ -123,6 +123,7 @@ import {
   withCronTimezone,
   syncPlaybookRunStarters,
   verifyPermission,
+  personOfOwner,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -1058,6 +1059,59 @@ async function assertKeyMayActAsFlowOwner(ctx: {
   throw new TRPCError({
     code: "FORBIDDEN",
     message: GRANT_OWNER_WIDE_UNSUPPORTED,
+  });
+}
+
+/** Why a member who is not the owner cannot make the change. */
+export const OWNER_CHANGES_AUTOMATION_MESSAGE =
+  "Only this automation's owner changes what it does: it runs as them, with their accounts. You may pause it, or make your own copy, which runs as you. Nothing was changed.";
+
+/**
+ * An automation runs as its OWNER (`createdBy`): with their rights and their
+ * connected accounts. So only the owner changes what it does: its flow, its
+ * trigger and trigger config, its run state, its metadata, or its status other
+ * than a pause (switching it on included). Anyone else who writes in its
+ * space may pause it, rename it, or make their own copy, which runs as them.
+ *
+ *  - An agent acts through its person (`ctx.userId` is that person), so an
+ *    agent working for the owner counts as the owner; its own gate still
+ *    applies after this one.
+ *  - An automation an agent owns belongs to that agent's person
+ *    (`personOfOwner`), as the write floor reads it.
+ *  - A pod admin is not the owner: administering the pod does not make the
+ *    owner's accounts theirs. They pause, archive or delete it, or copy it.
+ *
+ * The ONE rule for every door that changes an automation: `update` (tRPC, Hub
+ * PATCH, MCP, the builtin verb, a rule edit, a replayed proposal) and
+ * `activate`. Call it after the write floor, before anything is validated,
+ * proposed or written.
+ */
+export async function assertOwnerChangesAutomation(
+  database: unknown,
+  userId: string | null | undefined,
+  ownerId: string,
+  change: {
+    triggerType?: unknown;
+    triggerConfig?: unknown;
+    flowDefinition?: unknown;
+    metadata?: unknown;
+    state?: unknown;
+    status?: string;
+  }
+): Promise<void> {
+  const changesWhatItDoes =
+    change.triggerType !== undefined ||
+    change.triggerConfig !== undefined ||
+    change.flowDefinition !== undefined ||
+    change.metadata !== undefined ||
+    change.state !== undefined ||
+    (change.status !== undefined && change.status !== "paused");
+  if (!changesWhatItDoes) return;
+  if (userId && userId === ownerId) return;
+  if (userId && (await personOfOwner(database, ownerId)) === userId) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: OWNER_CHANGES_AUTOMATION_MESSAGE,
   });
 }
 
@@ -3286,6 +3340,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        input
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "update",
@@ -3596,9 +3656,10 @@ export const automationsRouter = router({
       // trigger-only edit by the owner carries an approval forward only when
       // it still holds for the stored flow: it never stamps a flow an agent
       // changed that no person saw (security review B). Anyone else changing
-      // what runs (an agent's applied edit, an automation run's own step,
-      // another member; the flow, the trigger, `state` or `metadata`, which
-      // steer a run without being hashed) clears it (review C).
+      // what runs (an agent's applied edit, an automation run's own step:
+      // the flow, the trigger, `state` or `metadata`, which steer a run
+      // without being hashed) clears it (review C). Another member never
+      // gets here with such a change (`assertOwnerChangesAutomation`).
       const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
       const ownerWrites = writer !== null && writer === existing.createdBy;
       const nextDefinition = {
@@ -3852,6 +3913,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { status: "active" }
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "activate",

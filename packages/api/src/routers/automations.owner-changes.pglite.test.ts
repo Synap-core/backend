@@ -1,0 +1,419 @@
+/**
+ * An automation runs as its owner, with their rights and accounts, so only
+ * its owner changes what it does (`assertOwnerChangesAutomation`).
+ *
+ * Through the real doors (`automations.update`, `activate`, `pause`,
+ * `create`, the `automation/update` approval executor), on PGlite tables
+ * derived from the Drizzle schema:
+ *   - an editor of the space who is not the owner is refused on update (flow,
+ *     trigger, trigger config, metadata, run state, a status other than a
+ *     pause) and on activate, and the row is left as it was;
+ *   - that editor may pause it (and rename it);
+ *   - the owner, and an agent working for the owner, may update it;
+ *   - an approved change replays as its approver: only the owner applies it;
+ *   - a pod admin who is not the owner is refused like any editor;
+ *   - a copy the editor makes is theirs and runs as them.
+ *
+ * Stubbed: the chat-door gate (`checkPermissionOrPropose`: the agent's rules
+ * let it through), the tRPC read-only and audit middlewares.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db };
+});
+vi.mock("../middleware/read-only-guard.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../middleware/audit-log.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { auditLogMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => ({ granted: true }),
+}));
+
+import {
+  db,
+  eq,
+  resolveAutomationPrincipal,
+  runWithActingAgent,
+} from "@synap/database";
+import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { proposalExecRegistry } from "./proposals/execution-registry.js";
+import { registerAutomationExecutors } from "./proposals/executors/automation.js";
+import {
+  automationsRouter,
+  OWNER_CHANGES_AUTOMATION_MESSAGE,
+} from "./automations.js";
+import type { Context } from "../types/context.js";
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const EDITOR = "22222222-2222-4222-8222-222222222222";
+const OWNER_AGENT = "33333333-3333-4333-8333-333333333333";
+const EDITOR_AGENT = "44444444-4444-4444-8444-444444444444";
+const POD_ADMIN = "55555555-5555-4555-8555-555555555555";
+const WS = "66666666-6666-4666-8666-666666666666";
+const AUTOMATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+function flow(label = "Note it") {
+  return {
+    nodes: [
+      {
+        id: "n1",
+        type: "trigger",
+        position: { x: 0, y: 0 },
+        data: { triggerType: "manual", label: "Manual", config: {} },
+      },
+      {
+        id: "out",
+        type: "output",
+        position: { x: 0, y: 100 },
+        data: {
+          label,
+          outputType: "entity_update",
+          config: { entityId: randomUUID(), properties: { note: label } },
+        },
+      },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "out" }],
+  };
+}
+
+function caller(userId: string, extra: Partial<Context> = {}) {
+  return automationsRouter.createCaller({
+    authenticated: true,
+    userId,
+    workspaceId: WS,
+    ...extra,
+  } as unknown as Context);
+}
+
+type Row = {
+  name: string;
+  status: string;
+  version: number;
+  flow_definition: unknown;
+  trigger_type: string;
+  trigger_config: unknown;
+  metadata: unknown;
+  state: unknown;
+};
+async function row(id = AUTOMATION): Promise<Row> {
+  const { rows } = await q<Row>(
+    `select name, status, version, flow_definition, trigger_type, trigger_config, metadata, state
+       from automations where id = $1`,
+    [id]
+  );
+  return rows[0]!;
+}
+
+/** Runs `fn`, expects the owner refusal, and that the row did not move. */
+async function refusedAndUnchanged(fn: () => Promise<unknown>): Promise<void> {
+  const before = await row();
+  await expect(fn()).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: OWNER_CHANGES_AUTOMATION_MESSAGE,
+  });
+  expect(await row()).toEqual(before);
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  registerAutomationExecutors();
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values
+      ($1, 'o@x.test', 'human', null),
+      ($2, 'e@x.test', 'human', null),
+      ($3, 'oa@x.test', 'agent', $1),
+      ($4, 'ea@x.test', 'agent', $2),
+      ($5, 'pa@x.test', 'human', null)`,
+    [OWNER, EDITOR, OWNER_AGENT, EDITOR_AGENT, POD_ADMIN]
+  );
+  await q(`insert into workspaces (id, name) values ($1, 'Clients')`, [WS]);
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'admin')`,
+    [randomUUID(), POD_ADMIN]
+  );
+  for (const member of [OWNER, EDITOR, POD_ADMIN]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), WS, member]
+    );
+  }
+}, 180_000);
+
+beforeEach(async () => {
+  await h.client!.exec(
+    `delete from automations; delete from proposals; delete from playbook_automations;`
+  );
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+     values ($1, $2, $3, 'Weekly digest', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
+    [AUTOMATION, WS, OWNER, JSON.stringify(flow())]
+  );
+});
+
+describe("an editor who is not the owner cannot change what it does", () => {
+  it("is refused on update, field by field, and nothing changes", async () => {
+    const editor = caller(EDITOR);
+    await refusedAndUnchanged(() =>
+      editor.update({ id: AUTOMATION, flowDefinition: flow("Other step") })
+    );
+    await refusedAndUnchanged(() =>
+      editor.update({ id: AUTOMATION, triggerType: "cron" })
+    );
+    await refusedAndUnchanged(() =>
+      editor.update({ id: AUTOMATION, triggerConfig: { note: "x" } })
+    );
+    await refusedAndUnchanged(() =>
+      editor.update({ id: AUTOMATION, metadata: { label: "x" } })
+    );
+    await refusedAndUnchanged(() =>
+      editor.update({ id: AUTOMATION, state: { cursor: "x" } })
+    );
+    // A rename riding with a change is refused whole.
+    await refusedAndUnchanged(() =>
+      editor.update({
+        id: AUTOMATION,
+        name: "Renamed",
+        flowDefinition: flow("Other step"),
+      })
+    );
+  });
+
+  it("is refused on activate and on an update that switches it on", async () => {
+    await q(`update automations set status = 'paused' where id = $1`, [
+      AUTOMATION,
+    ]);
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).activate({ id: AUTOMATION })
+    );
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).update({ id: AUTOMATION, status: "active" })
+    );
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).update({ id: AUTOMATION, status: "draft" })
+    );
+  });
+
+  it("the editor's agent is refused as the editor is", async () => {
+    await refusedAndUnchanged(() =>
+      runWithActingAgent(EDITOR_AGENT, () =>
+        caller(EDITOR, {
+          agentUserId: EDITOR_AGENT,
+        } as Partial<Context>).update({
+          id: AUTOMATION,
+          flowDefinition: flow("Other step"),
+        })
+      )
+    );
+  });
+
+  it("a pod admin who is not the owner is refused like any editor", async () => {
+    await refusedAndUnchanged(() =>
+      caller(POD_ADMIN).update({
+        id: AUTOMATION,
+        flowDefinition: flow("Other step"),
+      })
+    );
+  });
+
+  it("an approved change replays as its approver: an editor approving applies nothing", async () => {
+    const proposalId = randomUUID();
+    const data = {
+      targetType: "automation",
+      changeType: "update",
+      data: {
+        automationId: AUTOMATION,
+        update: { flowDefinition: flow("Other step") },
+      },
+    };
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, agent_user_id, subject_user_id, data)
+       values ($1, $2, 'automation', $3, 'update', 'pending', $4, $4, $5, $6::jsonb)`,
+      [proposalId, WS, AUTOMATION, EDITOR_AGENT, EDITOR, JSON.stringify(data)]
+    );
+    const exec = proposalExecRegistry.resolve("automation/update");
+    if (!exec) throw new Error("no automation/update executor");
+    const apply = (approver: string) =>
+      exec.execute({
+        proposal: {
+          id: proposalId,
+          targetType: "automation",
+          targetId: AUTOMATION,
+          proposalType: "update",
+          workspaceId: WS,
+          sessionId: null,
+          projectId: null,
+          agentUserId: EDITOR_AGENT,
+          createdBy: EDITOR_AGENT,
+          subjectUserId: EDITOR,
+          sourceMessageId: null,
+          data,
+        },
+        payload: data.data,
+        userId: approver,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          reportProposalOutcome: () => undefined,
+          emitProposalReviewed: () => undefined,
+        },
+      } as never);
+
+    await refusedAndUnchanged(() => apply(EDITOR));
+    // The owner approving it applies it.
+    await apply(OWNER);
+    expect((await row()).flow_definition).toMatchObject({
+      nodes: [{ id: "n1" }, { data: { label: "Other step" } }],
+    });
+  });
+});
+
+describe("what a member who is not the owner may still do", () => {
+  it("pauses it, through pause and through update, and renames it", async () => {
+    await caller(EDITOR).pause({ id: AUTOMATION });
+    expect((await row()).status).toBe("paused");
+
+    await q(`update automations set status = 'active' where id = $1`, [
+      AUTOMATION,
+    ]);
+    await caller(EDITOR).update({ id: AUTOMATION, status: "paused" });
+    expect((await row()).status).toBe("paused");
+
+    await caller(EDITOR).update({ id: AUTOMATION, name: "Digest (Mondays)" });
+    expect((await row()).name).toBe("Digest (Mondays)");
+  });
+
+  it("makes a copy that is theirs and runs as them", async () => {
+    const original = await row();
+    const out = await caller(EDITOR).create({
+      workspaceId: WS,
+      name: "My copy of Weekly digest",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: original.flow_definition as ReturnType<typeof flow>,
+      status: "draft",
+    });
+    expect(out.status).toBe("created");
+    const copyId = out.id!;
+
+    const copy = await (
+      db as unknown as {
+        query: {
+          automations: {
+            findFirst: (q: unknown) => Promise<Record<string, unknown>>;
+          };
+        };
+      }
+    ).query.automations.findFirst({
+      where: eq(schema.automations.id, copyId),
+    });
+    expect(copy.createdBy).toBe(EDITOR);
+    const principal = await resolveAutomationPrincipal(db, {
+      automation: copy as never,
+      flowDefinition: copy.flowDefinition,
+    });
+    expect(principal.ownerId).toBe(EDITOR);
+
+    // Theirs to change.
+    await caller(EDITOR).update({
+      id: copyId,
+      flowDefinition: flow("My own step"),
+    });
+  });
+});
+
+describe("the owner changes it", () => {
+  it("updates its flow and switches it on", async () => {
+    await caller(OWNER).update({
+      id: AUTOMATION,
+      flowDefinition: flow("Owner's step"),
+      triggerConfig: { note: "owner" },
+    });
+    const after = await row();
+    expect(after.flow_definition).toMatchObject({
+      nodes: [{ id: "n1" }, { data: { label: "Owner's step" } }],
+    });
+    expect(after.version).toBe(2);
+
+    await caller(OWNER).pause({ id: AUTOMATION });
+    const out = await caller(OWNER).activate({ id: AUTOMATION });
+    expect(out.status).toBe("activated");
+  });
+
+  it("an agent working for the owner counts as the owner", async () => {
+    await runWithActingAgent(OWNER_AGENT, () =>
+      caller(OWNER, { agentUserId: OWNER_AGENT } as Partial<Context>).update({
+        id: AUTOMATION,
+        flowDefinition: flow("Agent's step"),
+      })
+    );
+    expect((await row()).flow_definition).toMatchObject({
+      nodes: [{ id: "n1" }, { data: { label: "Agent's step" } }],
+    });
+  });
+
+  it("the person behind an agent that owns the automation counts as its owner", async () => {
+    await q(`update automations set created_by = $2 where id = $1`, [
+      AUTOMATION,
+      OWNER_AGENT,
+    ]);
+    await caller(OWNER).update({
+      id: AUTOMATION,
+      flowDefinition: flow("Person's step"),
+    });
+    expect((await row()).flow_definition).toMatchObject({
+      nodes: [{ id: "n1" }, { data: { label: "Person's step" } }],
+    });
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).update({ id: AUTOMATION, triggerConfig: { note: "x" } })
+    );
+  });
+});
