@@ -14,13 +14,15 @@
  * door to `@synap-core/markdown-core` (`__tripwires__/content-renderer`).
  */
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTheme } from "next-themes";
 import {
+  forPaper,
   pageOutline,
   renderPage,
   type PageLanguage,
   type PageRecipe,
+  type PageSettings,
   type PageType,
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
@@ -29,6 +31,8 @@ import { HtmlFrame } from "./html-frame";
 import { PreviewWithPlaces, withPlaces } from "./page-places";
 
 export {
+  DEFAULT_PAPER,
+  PAGE_PAPER,
   PAGE_TYPES,
   PAGE_VARIABLES,
   countSpeakerNotes,
@@ -42,13 +46,14 @@ export {
   type PageLanguage,
   type PageRecipe,
   type PageSettingField,
+  type PageSettings,
   type PageTemplate,
   type PageType,
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
 
-/** How small each type is drawn: a page's column, a whole slide, a sheet's width. */
-const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3, pdf: 0.42 };
+/** How small each type is drawn: a page's column (or a sheet's width), a whole slide. */
+const SCALE: Record<PageType, number> = { page: 0.42, slides: 0.3 };
 
 /**
  * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
@@ -124,13 +129,30 @@ export function MadePagePreview({
       </PreviewWithPlaces>
     );
   }
-  const scale = SCALE[recipe.type];
+  return (
+    <Picture type={recipe.type} label={label}>
+      {frame}
+    </Picture>
+  );
+}
+
+/** A page drawn small: a picture, not focusable. */
+function Picture({
+  type,
+  label,
+  children,
+}: {
+  type: PageType;
+  label: string;
+  children: ReactNode;
+}) {
+  const scale = SCALE[type];
   const size = `${100 / scale}%`;
   return (
     <div
       role="img"
       aria-label={label}
-      data-made-page-preview={recipe.type}
+      data-made-page-preview={type}
       className="relative h-64 w-full shrink-0 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/10"
     >
       <div
@@ -138,8 +160,50 @@ export function MadePagePreview({
         className="absolute left-0 top-0 flex origin-top-left flex-col"
         style={{ width: size, height: size, transform: `scale(${scale})` }}
       >
-        {frame}
+        {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * A page already made, small, as the pod stores it: what somebody changed by
+ * hand is in it. `paper`: laid out as its PDF will be (`forPaper`).
+ */
+export function StoredPagePreview({
+  pageId,
+  workspaceId,
+  type,
+  title,
+  html,
+  paper,
+  label,
+}: {
+  pageId: string;
+  workspaceId: string | null;
+  type: PageType;
+  title: string;
+  html: string;
+  paper?: PageSettings;
+  label: string;
+}) {
+  const { resolvedTheme } = useTheme();
+  const page = useMemo(
+    () => withoutLinks(paper ? forPaper(html, paper, title) : html),
+    [html, paper, title]
+  );
+  return (
+    <Picture type={type} label={label}>
+      <FillRegionContext.Provider value>
+        <HtmlFrame
+          key={`${resolvedTheme}${page}`}
+          html={page}
+          workspaceId={workspaceId}
+          title={label}
+          anchor={{ kind: "document", id: pageId }}
+          fill
+        />
+      </FillRegionContext.Provider>
+    </Picture>
   );
 }

@@ -14,7 +14,7 @@ import type { PageRecipe } from "@synap-core/markdown-core/made-page";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { publicCopyStatus } from "../sharing/public-copy.js";
 import type { ShareActor } from "../sharing/share-service.js";
-import { readMadeFrom } from "./make-page.js";
+import { readMadeFrom, wasMadeAsPdf } from "./make-page.js";
 
 export interface MadePage {
   pageId: string;
@@ -22,9 +22,11 @@ export interface MadePage {
   /** The caller's own: the page their next make of this type and template renews. */
   mine: boolean;
   public: "live" | "off" | "unknown";
+  /** Made while a PDF was a type: laid out for paper until it is updated. */
+  pdf: boolean;
 }
 
-/** Twelve templates; more than this many pages of one document is several people's. */
+/** Ten templates; more than this many pages of one document is several people's. */
 const MADE_PAGES_MAX = 48;
 
 export async function madePagesOf(
@@ -56,6 +58,7 @@ export async function madePagesOf(
           pageId: row.id,
           recipe: madeFrom.recipe,
           mine: row.userId === actor.userId,
+          pdf: wasMadeAsPdf(row.metadata),
           public: copy.publication?.live
             ? "live"
             : copy.refusal === "not_allowed"

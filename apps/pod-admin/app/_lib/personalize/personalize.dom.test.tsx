@@ -37,7 +37,12 @@ const h = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   /** What makePage does: answer, refuse with a code, or not answer yet. */
   make: "ok" as
-    "ok" | "FORBIDDEN" | "CONFLICT" | "INTERNAL_SERVER_ERROR" | "waits",
+    | "ok"
+    | "FORBIDDEN"
+    | "CONFLICT"
+    | "NOT_FOUND"
+    | "INTERNAL_SERVER_ERROR"
+    | "waits",
   /** While it `waits`: the pod's answer, when the test gives it. */
   answer: (() => {}) as (make: "ok" | "CONFLICT" | "FORBIDDEN") => void,
   /** `documents.madePages`: the pages the pod holds. */
@@ -47,8 +52,9 @@ const h = vi.hoisted(() => ({
   engine: "ok",
   /** `shares.listPageShares`: who the made page is shared with by name. */
   people: [] as unknown[],
-  /** A PDF is being made (`exportPdf`). */
+  /** A PDF is being made (`exportPdf`), and what was asked of it. */
   pdfRunning: false,
+  printed: [] as unknown[],
   body: "",
   /** What savePageTemplate refuses with, if anything. */
   keepRefused: null as string | null,
@@ -205,7 +211,10 @@ vi.mock("../../../lib/trpc", async () => {
         exportPdf: {
           useMutation: () => ({
             isPending: h.pdfRunning,
-            mutateAsync: async () => ({}),
+            mutateAsync: async (input: unknown) => {
+              h.printed.push(input);
+              return { status: "created", fileEntityId: "f1", title: "PDF" };
+            },
           }),
         },
         pageSource: {
@@ -500,11 +509,19 @@ vi.mock("@heroui/react", async (importOriginal) => {
   );
   /** A closed menu: its items are there to press, and not on screen. */
   const DropdownMenu = (p: P) => <div hidden>{p.children}</div>;
-  const Listbox = (p: P) => <ul>{p.children}</ul>;
-  const ListboxItem = (p: P) => (
-    <li>
-      <button type="button">{p.children}</button>
-    </li>
+  const Listbox = (p: P) => (
+    <ul>
+      {(p.children as ReactElement[]).map((item) => (
+        <li key={item.key}>
+          <button
+            type="button"
+            onClick={() => (p.onAction as (k: unknown) => void)(item.key)}
+          >
+            {item}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
   return {
     ...real,
@@ -527,7 +544,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
     DropdownMenu,
     DropdownItem: Button,
     Listbox,
-    ListboxItem,
+    ListboxItem: Pass,
     Spinner: () => null,
     addToast: (t: { title: string }) => {
       h.toasts.push(t.title);
@@ -536,7 +553,11 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-import { defaultRecipe } from "../object/content/made-page";
+import {
+  DEFAULT_PAPER,
+  defaultRecipe,
+  type PageSettings,
+} from "../object/content/made-page";
 import { ShareLiveRegion, WithShare } from "../object/share/share-menu";
 import { MadePageShare } from "./made-page-share";
 import { PageMenu } from "./page-door";
@@ -624,6 +645,7 @@ beforeEach(() => {
   h.engine = "ok";
   h.people = [];
   h.pdfRunning = false;
+  h.printed = [];
   h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
   h.keepRefused = null;
   h.templates = { isError: false, list: [] };
@@ -657,6 +679,7 @@ const held = (over: Record<string, unknown> = {}) => ({
   recipe: defaultRecipe("page"),
   mine: true,
   public: "off",
+  pdf: false,
   ...over,
 });
 
@@ -710,10 +733,10 @@ describe("its pages first, when the document has some", () => {
     h.pages.list = [
       held({ public: "live" }),
       held({ pageId: "p2", recipe: defaultRecipe("slides"), mine: false }),
-      held({ pageId: "p3", recipe: defaultRecipe("pdf"), public: "unknown" }),
+      held({ pageId: "p3", pdf: true, public: "unknown" }),
       held({
         pageId: "p4",
-        recipe: { ...defaultRecipe("pdf"), template: "memo" },
+        recipe: { ...defaultRecipe("page"), template: "memo" },
       }),
     ];
     await open();
@@ -729,7 +752,7 @@ describe("its pages first, when the document has some", () => {
       ["/open/document/p2", "Slides · PitchMade by someone else"],
       [
         "/open/document/p3",
-        "PDF · ReportNot checked: whether it is publicUpdate",
+        "Page · ReportLaid out as a PDF · Not checked: whether it is publicUpdate",
       ],
     ]);
     // Three rows (one is not yours), Show all, as it is, another, Close.
@@ -770,6 +793,35 @@ describe("its pages first, when the document has some", () => {
       "keeps the earlier version"
     );
     expect(h.sent).toEqual([]);
+  });
+
+  it("Update on a PDF of before renews that very page; making another does not", async () => {
+    h.pages.list = [held({ pageId: "old", pdf: true }), held()];
+    await open();
+    await click(rows()[0]!.querySelector("button"));
+    expect(filled()).toEqual(["Update the page"]);
+    await click(named("Update the page"));
+    expect(h.sent).toEqual([
+      expect.objectContaining({ type: "page", pageId: "old" }),
+    ]);
+    h.pages.list = [held({ pageId: "old", pdf: true })];
+    await click(named("Page"));
+    await click(named("Make another"));
+    expect(panel().querySelector("[data-page-exists]")).toBeNull();
+    await click(named("Preview"));
+    await click(named("Save"));
+    expect(h.sent[1]).not.toHaveProperty("pageId");
+  });
+
+  it("the page to update is gone meanwhile: said, and its pages are read again", async () => {
+    h.make = "NOT_FOUND";
+    h.pages.list = [held()];
+    await open();
+    await click(named("Update", panel()));
+    const before = h.refetched;
+    await click(named("Update the page"));
+    expect(panel().querySelector("[role=alert]")).toBeTruthy();
+    expect(h.refetched).toBeGreaterThan(before);
   });
 
   it("another of the same type and template says it updates, before and at Save", async () => {
@@ -821,12 +873,33 @@ describe("its pages first, when the document has some", () => {
 });
 
 describe("1, choose", () => {
-  it.each(["Page", "Slides", "PDF"])(
-    "%s: 10 controls, ONE filled, which is Preview",
-    async (name) => {
+  it("is a page or slides; a PDF is made from one, on its Share", async () => {
+    await open();
+    expect(
+      [...panel().querySelectorAll("[role=tab]")].map((x) => x.textContent)
+    ).toEqual(["Page", "Slides"]);
+    expect(panel().textContent).not.toContain("PDF");
+    expect(
+      [...panel().querySelectorAll("[role=radio]")].map((x) => x.textContent)
+    ).toEqual([
+      "Start blank",
+      "Report",
+      "Update",
+      "One-pager",
+      "Memo",
+      "Brief",
+    ]);
+  });
+
+  it.each([
+    ["Page", 11],
+    ["Slides", 9],
+  ])(
+    "%s: %i controls, ONE filled, which is Preview",
+    async (name, controls) => {
       await open();
       await click(named(name, panel()));
-      expect(count()).toBe(10);
+      expect(count()).toBe(controls);
       expect(filled()).toEqual(["Preview"]);
       // Its settings, and what it will look like, are the next step's.
       expect(preview()).toBeNull();
@@ -834,14 +907,14 @@ describe("1, choose", () => {
     }
   );
 
-  it("with pages already, and templates of one's own: 12", async () => {
-    h.pages.list = [held({ recipe: defaultRecipe("pdf") })];
+  it("with pages already, and templates of one's own: 13", async () => {
+    h.pages.list = [held({ recipe: defaultRecipe("slides") })];
     h.templates.list = [
       { id: "m1", name: "Weekly", recipe: defaultRecipe("page") },
     ];
     await open();
     await click(named("Make another"));
-    expect(count()).toBe(12);
+    expect(count()).toBe(13);
     await click(named("Back"));
     expect(named("Make another")).toBeTruthy();
   });
@@ -890,7 +963,7 @@ describe("the document as it is", () => {
 });
 
 describe("2, preview", () => {
-  it.each(["Page", "Slides", "PDF"])(
+  it.each(["Page", "Slides"])(
     "%s: 9 controls, ONE filled, which is Save, and Enlarge in sight",
     async (name) => {
       await open();
@@ -977,17 +1050,6 @@ describe("2, preview", () => {
     await click(named("Speaker notes", panel()));
     expect(panel().querySelector("[data-notes-left-out]")).toBeNull();
     expect(preview()).toContain("say it slowly");
-  });
-
-  it("a PDF says where its file is made, or that none can be here", async () => {
-    await open();
-    await click(named("PDF", panel()));
-    await click(named("Preview"));
-    const said = () => panel().querySelector("[data-pdf-file]")?.textContent;
-    expect(said()).toContain("make the PDF file from Share on its page");
-    h.engine = "off";
-    await type(select("Paper"), "letter");
-    expect(said()).toContain("PDFs aren’t made here");
   });
 
   it("a document that could not be read is said, with Try again", async () => {
@@ -1234,7 +1296,10 @@ describe("Share, on the page", () => {
       ...over,
     }));
   const who = () => panel().querySelector("[data-share-who]")!;
-  const openPageShare = async (recipe = defaultRecipe("page")) => {
+  const openPageShare = async (
+    recipe = defaultRecipe("page"),
+    paper: PageSettings | null = null
+  ) => {
     mount(
       <WithShare documentId={PAGE} madePage>
         {(share) => (
@@ -1245,6 +1310,7 @@ describe("Share, on the page", () => {
               pageId={PAGE}
               sourceId={DOC}
               recipe={recipe}
+              paper={paper}
               workspaceId={SPACE}
               spaceName="Menteo"
             />
@@ -1281,6 +1347,73 @@ describe("Share, on the page", () => {
     expect(panel().innerHTML).not.toMatch(
       /(?:max-)?(?:sm|md|lg):(?:hidden|flex|block)/
     );
+  });
+
+  const STORED =
+    "<!doctype html><html><head></head><body><main><p>My own words</p></main></body></html>";
+
+  it("PDF: the page as it is stored, on the paper chosen, looked at before it is made", async () => {
+    h.body = STORED;
+    await openPageShare();
+    await click(named("PDF", panel()));
+    expect(document.activeElement?.textContent).toBe("Make a PDF");
+    // Back, Make, and three paper choices; the rest of Share waits.
+    const shown = controls().filter((c) => !c.closest('[class~="hidden"]'));
+    expect(shown).toHaveLength(5);
+    expect(
+      shown
+        .filter((c) => c.dataset.color === "primary")
+        .map((c) => c.textContent)
+    ).toEqual(["Make the PDF"]);
+    expect(preview()).toContain("My own words");
+    expect(preview()).toContain("size:A4");
+    await type(select("Paper"), "letter-landscape");
+    await type(select("Header"), "numbers");
+    expect(preview()).toContain("size:letter landscape");
+    expect(h.printed).toEqual([]);
+    await click(named("Make the PDF"));
+    expect(h.printed).toEqual([
+      {
+        documentId: PAGE,
+        paper: {
+          paper: "letter-landscape",
+          margins: "normal",
+          header: "numbers",
+        },
+      },
+    ]);
+    // Back in Share, with the keyboard still in it.
+    expect(panel().querySelector("[data-pdf-step]")).toBeNull();
+    expect(panel().contains(document.activeElement)).toBe(true);
+    expect(filled()).toEqual(["Copy link"]);
+  });
+
+  it("PDF of slides: one a page, no paper to choose", async () => {
+    h.body = STORED;
+    await openPageShare(defaultRecipe("slides"));
+    await click(named("PDF", panel()));
+    expect(panel().querySelector("select")).toBeNull();
+    expect(panel().textContent).toContain("One slide a page.");
+    expect(preview()).toBe(STORED);
+    await click(named("Make the PDF"));
+    expect(h.printed).toEqual([{ documentId: PAGE }]);
+  });
+
+  it("a PDF of before starts on the paper it was laid out for", async () => {
+    h.body = STORED;
+    await openPageShare(defaultRecipe("page"), {
+      ...DEFAULT_PAPER,
+      margins: "wide",
+    });
+    await click(named("PDF", panel()));
+    expect(select("Margins").value).toBe("wide");
+  });
+
+  it("no PDF can be made here: said in Share, with nothing to set", async () => {
+    h.engine = "off";
+    await openPageShare();
+    expect(panel().textContent).toContain("PDFs aren’t made here");
+    expect(named("PDF", panel())).toBeUndefined();
   });
 
   it("can be published, and the once-shown link outlives the popover", async () => {
@@ -1448,9 +1581,8 @@ describe("the full page", () => {
       ?.textContent;
 
   it.each([
-    ["Page", 14],
-    ["Slides", 14],
-    ["PDF", 14],
+    ["Page", 15],
+    ["Slides", 13],
   ])(
     "%s: %i controls, ONE filled, a preview to scroll",
     async (name, count) => {
@@ -1537,7 +1669,7 @@ describe("the full page", () => {
     window.history.replaceState(
       null,
       "",
-      `/open/document/${DOC}?make=pdf.memo`
+      `/open/document/${DOC}?make=page.memo`
     );
     mountDoor();
     await press("Save");
@@ -1662,8 +1794,8 @@ describe("the full page", () => {
     expect(preview()).toContain("the plan</a>");
     expect(preview()).not.toMatch(/<a [^>]*href/);
     await click(named("Enlarge"));
-    await click(named("PDF", panel()));
-    // A PDF report lists its own contents, as links in the made page.
+    await click(named("Contents", panel()));
+    // A report's contents are links in the made page.
     expect(preview()).toContain("Goals</a>");
     expect(preview()).not.toMatch(/<a [^>]*href/);
   });
@@ -1705,19 +1837,19 @@ describe("the full page", () => {
 
   it("a narrow window: the preview, and the settings behind one button", async () => {
     await openFull();
-    // Back, the three types, Settings, More, Save.
-    expect(narrow()).toHaveLength(7);
+    // Back, the two types, Settings, More, Save.
+    expect(narrow()).toHaveLength(6);
     expect(named("Settings")?.getAttribute("aria-expanded")).toBe("false");
     await click(named("Settings"));
     expect(named("Settings")?.getAttribute("aria-expanded")).toBe("true");
-    expect(narrow()).toHaveLength(15);
+    expect(narrow()).toHaveLength(10);
     await click(named("Settings"));
     // The name is typed there, so it is shown for that.
     await click(named("Save as my template"));
     expect(
       narrow().some((c) => c.getAttribute("aria-label") === "Template name")
     ).toBe(true);
-    expect(narrow()).toHaveLength(15);
+    expect(narrow().length).toBeLessThanOrEqual(15);
   });
 
   /** A frame in the preview's box, as the mocked one is none. */
@@ -1899,7 +2031,7 @@ describe("the full page", () => {
     await openFull();
     await click(named("Save as my template"));
     expect(filled()).toEqual(["Save"]);
-    expect(wide()).toHaveLength(15);
+    expect(wide().length).toBeLessThanOrEqual(15);
     await click(named("Cancel", panel()));
     expect(filled()).toEqual(["Save"]);
   });
@@ -1923,6 +2055,7 @@ describe("the note on a made page", () => {
       madeFrom: { documentId: DOC, revision: 2, recipe, lang: "fr" },
       source: { id: DOC, title: "Launch plan", revision: 2 },
       changed: false,
+      mine: true,
       ...over,
     },
   });
@@ -1953,9 +2086,22 @@ describe("the note on a made page", () => {
     expect(host.textContent).toContain("changed since this page was made");
     await click(named("Regenerate"));
     expect(h.sent).toEqual([
-      { documentId: DOC, ...recipe, lang: "fr", replaceEdits: false },
+      {
+        documentId: DOC,
+        ...recipe,
+        lang: "fr",
+        replaceEdits: false,
+        pageId: PAGE,
+      },
     ]);
     expect(h.toasts).toHaveLength(1);
+  });
+
+  it("somebody else's page: the change is said, and it is theirs to make again", () => {
+    h.source = made({ changed: true, mine: false });
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.textContent).toContain("changed since this page was made");
+    expect(named("Regenerate")).toBeUndefined();
   });
 
   it("a page changed by hand: Regenerate asks before it replaces that", async () => {

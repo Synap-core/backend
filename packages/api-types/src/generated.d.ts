@@ -31416,8 +31416,7 @@ export interface DocumentExportStatus {
 }
 declare const PAGE_TYPES: readonly [
 	"page",
-	"slides",
-	"pdf"
+	"slides"
 ];
 export type PageType = (typeof PAGE_TYPES)[number];
 declare const PAGE_TEMPLATES: {
@@ -31425,11 +31424,7 @@ declare const PAGE_TEMPLATES: {
 		"blank",
 		"report",
 		"update",
-		"onepager"
-	];
-	readonly pdf: readonly [
-		"blank",
-		"report",
+		"onepager",
 		"memo",
 		"brief"
 	];
@@ -31681,6 +31676,8 @@ export interface MadePage {
 	/** The caller's own: the page their next make of this type and template renews. */
 	mine: boolean;
 	public: "live" | "off" | "unknown";
+	/** Made while a PDF was a type: laid out for paper until it is updated. */
+	pdf: boolean;
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
@@ -58035,6 +58032,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
+				paper?: Record<string, string> | undefined;
 			};
 			meta: object;
 			output: DocumentPdfExportAnswer;
@@ -58310,6 +58308,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				documentId: string;
 				lang?: "en" | "fr" | undefined;
+				pageId?: string | undefined;
 				replaceEdits?: boolean | undefined;
 				settings?: Record<string, string | boolean> | undefined;
 				template: string;
@@ -58326,15 +58325,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				changed?: undefined;
 				madeFrom: null;
+				mine?: undefined;
 				source?: undefined;
 			} | {
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
 					lang: "en" | "fr";
+					paper: PageSettings | null;
 					recipe: PageRecipe;
 					revision: number;
 				};
+				mine: boolean;
 				source: {
 					id: string;
 					revision: number;

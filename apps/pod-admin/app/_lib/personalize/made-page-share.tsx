@@ -11,7 +11,8 @@
  * public link shown once outlive the popover.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import {
   Button,
@@ -24,7 +25,7 @@ import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
-import type { PageRecipe } from "../object/content/made-page";
+import type { PageRecipe, PageSettings } from "../object/content/made-page";
 import { exportT } from "../object/export/copy";
 import {
   ShareSections,
@@ -33,6 +34,7 @@ import {
   type ShareState,
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
+import { PdfStep } from "./pdf-step";
 import type { MadePage } from "./personalize-model";
 import { WhoCanSee } from "./who-can-see";
 import { templateWord, typeWord } from "./words";
@@ -45,6 +47,7 @@ export function MadePageShare({
   pageId,
   sourceId,
   recipe,
+  paper,
   workspaceId,
   spaceName,
 }: {
@@ -53,12 +56,22 @@ export function MadePageShare({
   /** The document it was made from. */
   sourceId: string;
   recipe: PageRecipe;
+  /** The paper to offer first for its PDF; null for the usual one. */
+  paper: PageSettings | null;
   workspaceId: string | null;
   spaceName: string | null;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
   const [open, setOpen] = useState(false);
+  // Its PDF is a step inside Share: what it will look like, then made.
+  const [pdf, setPdf] = useState(false);
+  const sections = useRef<HTMLDivElement>(null);
+  const leavePdf = () => {
+    flushSync(() => setPdf(false));
+    // The button that was pressed is gone.
+    sections.current?.focus();
+  };
   // Asked again each time it opens: somebody may have published since.
   const pages = trpc.documents.madePages.useQuery(
     { documentId: sourceId },
@@ -74,6 +87,7 @@ export function MadePageShare({
       isOpen={open}
       onOpenChange={(next) => {
         setOpen(next);
+        setPdf(false);
         // The sections ask the pod only once they show.
         if (next) openShare(share);
       }}
@@ -98,31 +112,54 @@ export function MadePageShare({
         className="w-[420px] max-w-[92vw] items-stretch p-0"
       >
         <div className="flex max-h-[calc(100dvh-5rem)] w-full flex-col gap-4 overflow-y-auto p-4">
-          <WhoCanSee
-            share={share}
-            workspaceId={workspaceId}
-            spaceName={spaceName}
-          />
-          <ShareSections
-            link={currentShareLink(`/open/document/${pageId}`)}
-            audience="page"
-            share={share}
-            publicNote={
-              <p className="type-meta pt-2 text-foreground/65">
-                {t(named ? "share.named.on" : "share.named.off")}
-              </p>
-            }
-          />
-          {pages.isError && (
-            <ResourceRowError
-              compact
-              message={t("share.pages.failed")}
-              onRetry={() => void pages.refetch()}
+          {pdf && (
+            <PdfStep
+              pageId={pageId}
+              type={recipe.type}
+              workspaceId={workspaceId}
+              startsAs={paper}
+              onBack={leavePdf}
+              onMake={(on) => {
+                leavePdf();
+                share.download?.makePdf(on);
+              }}
             />
           )}
-          <OtherPublicPages
-            pages={(pages.data?.pages ?? []).filter((p) => p.pageId !== pageId)}
-          />
+          <div
+            ref={sections}
+            tabIndex={-1}
+            // Kept while the PDF is looked at: a link shown once stays.
+            className={pdf ? "hidden" : "flex flex-col gap-4 outline-none"}
+          >
+            <WhoCanSee
+              share={share}
+              workspaceId={workspaceId}
+              spaceName={spaceName}
+            />
+            <ShareSections
+              link={currentShareLink(`/open/document/${pageId}`)}
+              audience="page"
+              share={share}
+              onPdf={() => setPdf(true)}
+              publicNote={
+                <p className="type-meta pt-2 text-foreground/65">
+                  {t(named ? "share.named.on" : "share.named.off")}
+                </p>
+              }
+            />
+            {pages.isError && (
+              <ResourceRowError
+                compact
+                message={t("share.pages.failed")}
+                onRetry={() => void pages.refetch()}
+              />
+            )}
+            <OtherPublicPages
+              pages={(pages.data?.pages ?? []).filter(
+                (p) => p.pageId !== pageId
+              )}
+            />
+          </div>
         </div>
       </PopoverContent>
     </Popover>

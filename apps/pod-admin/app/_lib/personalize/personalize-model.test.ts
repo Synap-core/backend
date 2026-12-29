@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import {
+  PAGE_PAPER,
   PAGE_TYPES,
   defaultRecipe,
   settingsOf,
   templatesOf,
+  type PageSettingField,
 } from "../object/content/made-page";
 import { NO_PEOPLE } from "../object/share/page-people-model";
 import { PERSONALIZE_CATALOGS, en } from "./copy";
@@ -42,13 +44,12 @@ describe("the recipe on screen", () => {
       settings: { width: "wide" },
     });
     expect(s.recipes.slides.template).toBe("recap");
-    expect(s.recipes.pdf).toEqual(defaultRecipe("pdf"));
   });
 
   it("one of the person's own templates brings its whole recipe, type included", () => {
     const recipe = {
-      ...defaultRecipe("pdf"),
-      template: "memo" as const,
+      ...defaultRecipe("slides"),
+      template: "recap" as const,
     };
     expect(currentRecipe(run([{ do: "recipe", recipe }]))).toEqual(recipe);
   });
@@ -103,7 +104,7 @@ describe("a save that saved nothing", () => {
     const asked = run([save, refused("edited")]);
     expect(saveProblem(asked)).toBe("replace");
     expect(saveProblem(run([wide], asked))).toBe("moved");
-    expect(saveProblem(run([{ do: "type", type: "pdf" }], asked))).toBe(
+    expect(saveProblem(run([{ do: "type", type: "slides" }], asked))).toBe(
       "moved"
     );
     expect(saveProblem(run([wide, { do: "undo" }], asked))).toBe("replace");
@@ -115,9 +116,9 @@ describe("a save that saved nothing", () => {
     const s = run([
       save,
       refused("edited"),
-      { do: "update", recipe: defaultRecipe("pdf") },
+      { do: "update", pageId: "p2", recipe: defaultRecipe("slides") },
     ]);
-    expect(s).toMatchObject({ step: "preview", type: "pdf" });
+    expect(s).toMatchObject({ step: "preview", type: "slides" });
     expect(saveProblem(s)).toBeNull();
   });
 });
@@ -150,19 +151,34 @@ describe("the page a save would update", () => {
     recipe: { ...recipe, settings: { ...recipe.settings, width: "wide" } },
     mine: true,
     public: "live",
+    pdf: false,
     ...over,
   });
 
   it("is the person's own of the same type and template, whatever its settings", () => {
-    expect(pageToUpdate(recipe, [page({})])?.pageId).toBe("p9");
-    expect(pageToUpdate(recipe, [page({ mine: false })])).toBeNull();
+    expect(pageToUpdate(PANEL_START, [page({})])?.pageId).toBe("p9");
+    expect(pageToUpdate(PANEL_START, [page({ mine: false })])).toBeNull();
     expect(
-      pageToUpdate(recipe, [
+      pageToUpdate(PANEL_START, [
         page({ recipe: { ...recipe, template: "update" } }),
-        page({ recipe: defaultRecipe("pdf") }),
+        page({ recipe: defaultRecipe("slides") }),
       ])
     ).toBeNull();
-    expect(pageToUpdate(recipe, [])).toBeNull();
+    expect(pageToUpdate(PANEL_START, [])).toBeNull();
+  });
+
+  it("a PDF of before is updated only when it is picked, and only as what it was", () => {
+    const old = page({ pageId: "old", pdf: true });
+    const now = page({ pageId: "now" });
+    expect(pageToUpdate(PANEL_START, [old])).toBeNull();
+    expect(pageToUpdate(PANEL_START, [old, now])?.pageId).toBe("now");
+    const picked = run([{ do: "update", pageId: "old", recipe: old.recipe }]);
+    expect(pageToUpdate(picked, [now, old])?.pageId).toBe("old");
+    const memo = run([{ do: "template", template: "memo" }], picked);
+    expect(pageToUpdate(memo, [now, old])).toBeNull();
+    // "Make another": the pick is over.
+    const another = run([{ do: "start" }, { do: "choose" }], picked);
+    expect(pageToUpdate(another, [now, old])?.pageId).toBe("now");
   });
 });
 
@@ -223,15 +239,19 @@ describe("words", () => {
   });
 
   it("every template, setting and option has words", () => {
-    const missing = PAGE_TYPES.flatMap((type) => [
-      ...templatesOf(type).map((template) => `template.${template}`),
-      ...settingsOf(type).flatMap((field) => [
-        settingKey(field),
-        ...(field.type === "enum"
-          ? field.options.map((option) => optionKey(field, option))
-          : []),
+    const words = (field: PageSettingField) => [
+      settingKey(field),
+      ...(field.type === "enum"
+        ? field.options.map((option) => optionKey(field, option))
+        : []),
+    ];
+    const missing = [
+      ...PAGE_TYPES.flatMap((type) => [
+        ...templatesOf(type).map((template) => `template.${template}`),
+        ...settingsOf(type).flatMap(words),
       ]),
-    ]).filter((key) => !(key in en));
+      ...PAGE_PAPER.flatMap(words),
+    ].filter((key) => !(key in en));
     expect(missing).toEqual([]);
   });
 });

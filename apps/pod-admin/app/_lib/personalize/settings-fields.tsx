@@ -7,7 +7,12 @@
  */
 
 import { Checkbox, Select, SelectItem } from "@heroui/react";
-import { settingsOf, type PageRecipe } from "../object/content/made-page";
+import {
+  settingsOf,
+  type PageRecipe,
+  type PageSettingField,
+  type PageSettings,
+} from "../object/content/made-page";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import type { PanelMove } from "./personalize-model";
@@ -20,13 +25,31 @@ export function SettingsFields({
   recipe: PageRecipe;
   onMove: (move: PanelMove) => void;
 }) {
+  return (
+    <Fields
+      fields={settingsOf(recipe.type)}
+      values={recipe.settings}
+      onSet={(key, value) => onMove({ do: "setting", key, value })}
+    />
+  );
+}
+
+/** A control per declared field: a page's settings, or its paper. */
+export function Fields({
+  fields,
+  values,
+  onSet,
+}: {
+  fields: readonly PageSettingField[];
+  values: PageSettings;
+  onSet: (key: string, value: string | boolean) => void;
+}) {
   const t = useT(PERSONALIZE_CATALOGS);
   return (
     <div className="grid grid-cols-2 items-center gap-x-3 gap-y-2">
-      {settingsOf(recipe.type).map((field) => {
-        const value = recipe.settings[field.key];
-        const set = (next: string | boolean) =>
-          onMove({ do: "setting", key: field.key, value: next });
+      {fields.map((field) => {
+        const value = values[field.key];
+        const set = (next: string | boolean) => onSet(field.key, next);
         return field.type === "boolean" ? (
           <Checkbox
             key={field.key}

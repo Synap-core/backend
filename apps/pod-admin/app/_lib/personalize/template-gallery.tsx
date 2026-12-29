@@ -85,7 +85,7 @@ export function TemplateGallery({
     <div
       role="radiogroup"
       aria-label={t("template.label")}
-      className="grid grid-cols-4 gap-2"
+      className={`grid gap-2 ${options.length > 4 ? "grid-cols-3" : "grid-cols-4"}`}
     >
       {options.map((template, i) => {
         const chosen = recipe.template === template;

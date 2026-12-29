@@ -111,10 +111,10 @@ describe("the person's page templates", () => {
     // Their first save makes their preferences row.
     await as(OTHER).savePageTemplate({
       name: "Mine",
-      type: "pdf",
-      template: "memo",
+      type: "slides",
+      template: "recap",
     });
-    expect(await names(OTHER)).toEqual(["pdf:Mine"]);
+    expect(await names(OTHER)).toEqual(["slides:Mine"]);
     const [first] = (await as(U).pageTemplates()).templates;
     await as(OTHER).removePageTemplate({ id: first!.id });
     expect(await names()).toHaveLength(2);

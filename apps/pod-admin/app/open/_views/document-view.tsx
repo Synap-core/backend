@@ -446,6 +446,7 @@ export function DocumentView({
                   pageId={id}
                   sourceId={from.documentId}
                   recipe={from.recipe}
+                  paper={from.paper}
                   workspaceId={workspaceId}
                   spaceName={spaceName ?? null}
                 />

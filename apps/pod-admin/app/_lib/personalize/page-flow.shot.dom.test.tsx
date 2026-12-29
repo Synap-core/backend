@@ -39,6 +39,7 @@ import { defaultRecipe } from "../object/content/made-page";
 import { WithShare } from "../object/share/share-menu";
 import { MadePageShare } from "./made-page-share";
 import { PagePanel } from "./page-panel";
+import { PdfStep } from "./pdf-step";
 import {
   PANEL_START,
   panelMove,
@@ -70,26 +71,36 @@ const PAGES: MadePage[] = [
     recipe: defaultRecipe("page"),
     mine: true,
     public: "live",
+    pdf: false,
   },
   {
     pageId: "p2",
     recipe: defaultRecipe("slides"),
     mine: true,
     public: "off",
+    pdf: false,
   },
   {
     pageId: "p3",
-    recipe: { ...defaultRecipe("pdf"), template: "memo" },
+    recipe: { ...defaultRecipe("page"), template: "memo" },
     mine: false,
     public: "off",
+    pdf: true,
   },
 ];
 
-const answers = () =>
+/** The page as the pod holds it. */
+const STORED = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:0;font-family:var(--synap-font-body);line-height:1.6}h1,h2{font-family:var(--synap-font-heading)}</style></head><body><main><header class="cover"><p class="eyebrow">Report</p><h1>Harbour repair review</h1></header><section><p>The harbour repair is on time. This note says where it stands.</p></section><section><h2>Where we are</h2><p>The north pier is closed and the new beams are in.</p></section><section><h2>What comes next</h2><p>Finish the deck before the autumn storms, then open the pier to boats.</p></section></main></body></html>`;
+
+const answers = (page = false) =>
   reads()
     .ok("documents.get", {
-      document: { id: DOC, type: "markdown", title: "Harbour repair review" },
-      content: TEXT,
+      document: {
+        id: page ? PAGE : DOC,
+        type: page ? "html" : "markdown",
+        title: "Harbour repair review",
+      },
+      content: page ? STORED : TEXT,
       canShare: true,
     })
     .ok("documents.pageVariables", {
@@ -140,6 +151,7 @@ const PageShare = () => (
         pageId={PAGE}
         sourceId={DOC}
         recipe={defaultRecipe("page")}
+        paper={null}
         workspaceId="s1"
         spaceName="Harbour"
       />
@@ -147,7 +159,28 @@ const PageShare = () => (
   </WithShare>
 );
 
-const STEPS: { state: string; element: ReactElement; shows: string[] }[] = [
+/** The page as the pod stores it, on the paper chosen for its PDF. */
+const Pdf = () => (
+  <Box>
+    <div className="p-4">
+      <PdfStep
+        pageId={PAGE}
+        type="page"
+        workspaceId="s1"
+        startsAs={null}
+        onMake={() => {}}
+        onBack={() => {}}
+      />
+    </div>
+  </Box>
+);
+
+const STEPS: {
+  state: string;
+  element: ReactElement;
+  page?: boolean;
+  shows: string[];
+}[] = [
   {
     state: "its-pages",
     element: <Panel moves={[]} pages={PAGES} />,
@@ -178,6 +211,12 @@ const STEPS: { state: string; element: ReactElement; shows: string[] }[] = [
     element: <PageShare />,
     shows: ["Who can see it now", "Copy link", "Download a copy"],
   },
+  {
+    state: "pdf",
+    element: <Pdf />,
+    page: true,
+    shows: ["Make the PDF", "Margins", "Header"],
+  },
 ];
 
 describe("the guided flow, drawn", () => {
@@ -200,16 +239,19 @@ describe("the guided flow, drawn", () => {
         (["light", "dark"] as const).map((theme) => ({ ...step, width, theme }))
       )
     )
-  )("$theme $state $width", async ({ state, element, shows, width, theme }) => {
-    document.documentElement.className = theme;
-    await renderShot({
-      screen: "page-flow",
-      state: `${theme}-${state}`,
-      width,
-      height: 844,
-      reads: answers(),
-      element: <div className="p-4">{element}</div>,
-      shows,
-    });
-  });
+  )(
+    "$theme $state $width",
+    async ({ state, element, page, shows, width, theme }) => {
+      document.documentElement.className = theme;
+      await renderShot({
+        screen: "page-flow",
+        state: `${theme}-${state}`,
+        width,
+        height: 844,
+        reads: answers(page),
+        element: <div className="p-4">{element}</div>,
+        shows,
+      });
+    }
+  );
 });

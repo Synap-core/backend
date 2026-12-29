@@ -53,6 +53,7 @@ import {
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
+  PageNotFoundError,
   pageVariables,
   readMadeFrom,
 } from "../services/make-page/make-page.js";
@@ -472,6 +473,8 @@ export const documentsRouter = router({
          * it they answer CONFLICT and nothing is written.
          */
         replaceEdits: z.boolean().default(false),
+        /** Renew this very page, whatever type and template it had. */
+        pageId: z.string().uuid().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -520,10 +523,13 @@ export const documentsRouter = router({
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
+        ...(input.pageId ? { pageId: input.pageId } : {}),
       }).catch((error: unknown) => {
-        throw error instanceof PageEditedError
-          ? new TRPCError({ code: "CONFLICT", message: error.message })
-          : error;
+        if (error instanceof PageEditedError)
+          throw new TRPCError({ code: "CONFLICT", message: error.message });
+        if (error instanceof PageNotFoundError)
+          throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+        throw error;
       });
       return result;
     }),
@@ -593,8 +599,12 @@ export const documentsRouter = router({
           revision: madeFrom.revision,
           recipe: madeFrom.recipe,
           lang: madeFrom.lang,
+          /** The paper to offer first for its PDF; null for the usual one. */
+          paper: madeFrom.paper ?? null,
         },
         source,
+        /** Only the person whose page it is can make it again. */
+        mine: page.userId === userId,
         changed: source
           ? isSourceChanged(madeFrom.revision, source.revision)
           : false,

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * What is being made, before it is made: the preview, and what the PDF type
- * says about its file. One for both hosts, the panel and the full page.
+ * What is being made, before it is made. One for both hosts, the panel and the
+ * full page.
  */
 
 import { Fragment } from "react";
@@ -18,8 +18,6 @@ import {
   pageDate,
   type PageRecipe,
 } from "../object/content/made-page";
-import { exportT } from "../object/export/copy";
-import { madePageReason } from "../object/export/export-model";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { templateWord, typeWord, usePageLanguage } from "./words";
 
@@ -186,27 +184,5 @@ export function DocumentFacts({ documentId }: { documentId: string }) {
         ))}
       </dl>
     </section>
-  );
-}
-
-/**
- * Where a PDF's file comes from: what is saved is the page laid out for paper,
- * and the file is made from Share, on that page. Or that none can be made here.
- */
-export function PdfFile({ documentId }: { documentId: string }) {
-  const t = useT(PERSONALIZE_CATALOGS);
-  const status = trpc.documents.exportStatus.useQuery(
-    { documentId },
-    { retry: false, staleTime: 60_000 }
-  );
-  if (!status.data && !status.isError) return null;
-  const reason = madePageReason(
-    status.data?.pdfEngine ?? "unread",
-    status.data?.keep
-  );
-  return (
-    <p className="type-meta text-foreground/65" data-pdf-file={reason ?? "ok"}>
-      {reason ? exportT()(reason) : t("pdf.next")}
-    </p>
   );
 }

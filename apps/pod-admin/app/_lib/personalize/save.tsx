@@ -15,7 +15,6 @@ import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { ErrorNote } from "../copy-button";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import {
-  currentRecipe,
   pageToUpdate,
   saveProblem,
   type MadePage,
@@ -42,7 +41,7 @@ export function SaveButton({ state, made, onSave }: SaveProps) {
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
   const replace = saveProblem(state) === "replace";
-  const updates = pageToUpdate(currentRecipe(state), made.pages ?? []) !== null;
+  const updates = pageToUpdate(state, made.pages ?? []) !== null;
   return (
     <Button
       size="sm"
@@ -74,7 +73,7 @@ export function ExistsNote({ state, made }: Pick<SaveProps, "state" | "made">) {
       />
     );
   }
-  return pageToUpdate(currentRecipe(state), made.pages ?? []) ? (
+  return pageToUpdate(state, made.pages ?? []) ? (
     <p className="type-caption text-foreground/70" data-page-exists="">
       {t("choose.exists")}
     </p>

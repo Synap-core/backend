@@ -113,7 +113,7 @@ describe("the full page, drawn", () => {
         width: 1440,
         shows: ["Slide size"],
       },
-      { state: "pdf", make: "pdf.memo", width: 1440, shows: ["Margins"] },
+      { state: "memo", make: "page.memo", width: 1440, shows: ["Cover"] },
       {
         state: "phone",
         make: "slides.status",

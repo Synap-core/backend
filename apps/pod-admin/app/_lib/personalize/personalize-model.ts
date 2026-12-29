@@ -39,6 +39,8 @@ export interface PanelState {
   step: PanelStep;
   type: PageType;
   recipes: Readonly<Record<PageType, PageRecipe>>;
+  /** The page picked to update; a save renews it while its type and template stay. */
+  updating: string | null;
   /** The pod is making this one. */
   saving: PageRecipe | null;
   /** The last save saved nothing: what it was for, and why. */
@@ -61,7 +63,7 @@ export type PanelMove =
   /** The panel is opened again. `pages`: the document has some. */
   | { do: "reopen"; pages: boolean }
   /** A page the document has: its own recipe, to change. */
-  | { do: "update"; recipe: PageRecipe }
+  | { do: "update"; pageId: string; recipe: PageRecipe }
   | { do: "save" }
   | { do: "saved" }
   | { do: "notSaved"; why: NotSaved };
@@ -72,6 +74,7 @@ export const PANEL_START: PanelState = {
   recipes: Object.fromEntries(
     PAGE_TYPES.map((type) => [type, defaultRecipe(type)])
   ) as Record<PageType, PageRecipe>,
+  updating: null,
   saving: null,
   notSaved: null,
   past: [],
@@ -163,8 +166,12 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
         future: rest,
       };
     }
-    case "start":
     case "choose":
+      // Another page, not the one picked before: nothing of that one is left.
+      return state.step === "start"
+        ? { ...state, step: "choose", updating: null, notSaved: null }
+        : { ...state, step: "choose" };
+    case "start":
     case "preview":
     case "document":
       return { ...state, step: move.do };
@@ -177,6 +184,7 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
       return {
         ...changed(state, move.recipe),
         step: "preview",
+        updating: move.pageId,
         notSaved: null,
       };
     case "save":
@@ -197,22 +205,26 @@ export function panelMove(state: PanelState, move: PanelMove): PanelState {
 export type MadePage = Out["documents"]["madePages"]["pages"][number];
 
 /**
- * The page a save of `recipe` would update; null when it makes a new one. The
- * pod's rule today (`make-page.ts`): the person's own page of the same type
- * and template. This is the ONE place that rule is known on this side: every
- * "Update" word and warning asks here.
+ * The page a save would update; null when it makes a new one. The one picked
+ * to update, while its type and template are on screen; else the person's own
+ * of that type and template (the pod's rule, `make-page.ts`), never one of the
+ * PDFs of Dec 2026, which only a pick updates.
+ *
+ * This is the ONE place that rule is known on this side: every "Update" word,
+ * every warning and the page a save names (`pageId`) ask here.
  */
 export function pageToUpdate(
-  recipe: PageRecipe,
+  state: PanelState,
   pages: readonly MadePage[]
 ): MadePage | null {
+  const { type, template } = currentRecipe(state);
+  const same = pages.filter(
+    (p) => p.mine && p.recipe.type === type && p.recipe.template === template
+  );
   return (
-    pages.find(
-      (p) =>
-        p.mine &&
-        p.recipe.type === recipe.type &&
-        p.recipe.template === recipe.template
-    ) ?? null
+    same.find((p) => p.pageId === state.updating) ??
+    same.find((p) => !p.pdf) ??
+    null
   );
 }
 

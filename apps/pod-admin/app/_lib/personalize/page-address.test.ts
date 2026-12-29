@@ -28,7 +28,7 @@ describe("a recipe in the address", () => {
         read += 1;
       }
     }
-    expect(read).toBeGreaterThan(30);
+    expect(read).toBeGreaterThan(25);
   });
 
   it("names only what is not the default", () => {
@@ -41,7 +41,7 @@ describe("a recipe in the address", () => {
     ["page.pitch", "page"],
     ["page.update.width_huge", "page"],
     ["slides.recap.colour_red", "slides"],
-    ["pdf.memo.byline_yes", "pdf"],
+    ["pdf.memo", "page"],
     ["slides.<script>", "slides"],
   ] as const)("%s cannot be read: the defaults of %s", (raw, type) => {
     expect(recipeFromAddress(raw)).toEqual(defaultRecipe(type));
@@ -53,8 +53,11 @@ describe("a recipe in the address", () => {
   });
 
   it("keeps the rest of the address, with it and without it", () => {
-    const on = makeHref("/open/document/d1?beside=x#top", defaultRecipe("pdf"));
-    expect(on).toBe("/open/document/d1?beside=x&make=pdf.report#top");
+    const on = makeHref(
+      "/open/document/d1?beside=x#top",
+      defaultRecipe("slides")
+    );
+    expect(on).toBe("/open/document/d1?beside=x&make=slides.pitch#top");
     expect(makeHref(on, null)).toBe("/open/document/d1?beside=x#top");
   });
 });

@@ -189,6 +189,15 @@ beforeAll(async () => {
   );
 }, 120_000);
 
+async function otherUser(): Promise<string> {
+  const id = randomUUID();
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    id,
+    `${id}@x.test`,
+  ]);
+  return id;
+}
+
 describe("documents.makePage", () => {
   it("a person's call writes an html page that remembers its source", async () => {
     const src = await seedDocument({
@@ -308,6 +317,90 @@ describe("documents.makePage", () => {
     expect((await pageRow(made.pageId)).metadata.madeFrom).toMatchObject({
       recipe: REPORT,
     });
+  });
+
+  it("a PDF of before is renewed as a page when it is the one named, its paper kept", async () => {
+    const src = await seedDocument({ title: "Pdf", body: "# Pdf\n\nx\n" });
+    const old = await caller().makePage({ documentId: src.id, ...REPORT });
+    await q(
+      `update documents set metadata = jsonb_set(metadata, '{madeFrom,recipe}', $2::jsonb) where id = $1`,
+      [
+        old.pageId,
+        JSON.stringify({
+          type: "pdf",
+          template: "report",
+          settings: { paper: "letter", margins: "wide" },
+        }),
+      ]
+    );
+    const onPaper = { paper: "letter", margins: "wide", header: "both" };
+    expect(await caller().pageSource({ documentId: old.pageId })).toMatchObject(
+      { madeFrom: { recipe: REPORT, paper: onPaper }, mine: true }
+    );
+    expect(await caller().madePages({ documentId: src.id })).toMatchObject({
+      pages: [{ pageId: old.pageId, recipe: REPORT, pdf: true }],
+    });
+    // Not named: another page, never this one overwritten unsaid.
+    const page = await caller().makePage({ documentId: src.id, ...REPORT });
+    expect(page.pageId).not.toBe(old.pageId);
+    const again = await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      pageId: old.pageId,
+    });
+    expect(again).toEqual({ pageId: old.pageId, outcome: "regenerated" });
+    const stored = (await pageRow(old.pageId)).metadata.madeFrom;
+    expect(stored).toMatchObject({ recipe: REPORT, paper: onPaper });
+    // And once more: the paper is still offered first.
+    await caller().makePage({
+      documentId: src.id,
+      ...REPORT,
+      pageId: old.pageId,
+    });
+    expect((await pageRow(old.pageId)).metadata.madeFrom).toMatchObject({
+      paper: onPaper,
+    });
+  });
+
+  it("a page named that is not the caller's own of this document is refused, nothing written", async () => {
+    const src = await seedDocument({ title: "One", body: "# One\n\nx\n" });
+    const other = await seedDocument({ title: "Two", body: "# Two\n\nx\n" });
+    const elsewhere = await caller().makePage({
+      documentId: other.id,
+      ...REPORT,
+    });
+    const theirs = await caller().makePage({ documentId: src.id, ...REPORT });
+    await q(`update documents set user_id = $2 where id = $1`, [
+      theirs.pageId,
+      await otherUser(),
+    ]);
+    const before = await htmlCount();
+    for (const pageId of [
+      elsewhere.pageId,
+      theirs.pageId,
+      src.id,
+      randomUUID(),
+    ]) {
+      const was = await q(
+        `select content_revision, metadata from documents where id = $1`,
+        [pageId]
+      );
+      await expect(
+        caller().makePage({
+          documentId: src.id,
+          ...REPORT,
+          pageId,
+          replaceEdits: true,
+        })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(
+        await q(
+          `select content_revision, metadata from documents where id = $1`,
+          [pageId]
+        )
+      ).toEqual(was);
+    }
+    expect(await htmlCount()).toBe(before);
   });
 
   it("a page changed by hand is not replaced until the caller says so", async () => {

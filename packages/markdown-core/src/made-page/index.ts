@@ -4,12 +4,17 @@
  * admin's panel previews with the same function.
  */
 export {
+  DEFAULT_PAPER,
+  PAGE_PAPER,
   PAGE_SETTINGS,
   PAGE_TEMPLATES,
   PAGE_TYPES,
   defaultRecipe,
   isPageType,
+  isPdfRecipe,
   lookOfRecipe,
+  paperOfPdf,
+  parsePaper,
   parseRecipe,
   recipeKey,
   recipeOfLook,
@@ -26,6 +31,7 @@ export {
   PAGE_TOP,
   PAGE_VARIABLES,
   countSpeakerNotes,
+  forPaper,
   isPageLanguage,
   pageDate,
   pageOutline,

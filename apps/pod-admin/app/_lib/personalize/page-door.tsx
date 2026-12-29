@@ -2,7 +2,7 @@
 
 /**
  * Page: the ONE button in a text document's header. It opens the panel where
- * the document is made into a page, slides or a PDF, and shared, as it is or
+ * the document is made into a page or slides, and shared, as it is or
  * as made (founder, 26 Dec 2026: "call the single button 'page'"). It took the
  * place of Share and "Make a page"; every other object keeps `ShareMenu`.
  *
@@ -44,6 +44,7 @@ import { PagePanel } from "./page-panel";
 import { PageStudio } from "./page-studio";
 import {
   currentRecipe,
+  pageToUpdate,
   panelMove,
   panelStart,
   type PanelState,
@@ -179,8 +180,15 @@ export function PageDoor({
   looking.current = open || full.isOpen;
   const onSave = (replaceEdits: boolean) => {
     move({ do: "save" });
+    const renews = pageToUpdate(state, made.pages ?? []);
     make.mutate(
-      { documentId, ...currentRecipe(state), lang, replaceEdits },
+      {
+        documentId,
+        ...currentRecipe(state),
+        lang,
+        replaceEdits,
+        ...(renews ? { pageId: renews.pageId } : {}),
+      },
       {
         onSuccess: ({ pageId }) => {
           move({ do: "saved" });
@@ -191,6 +199,8 @@ export function PageDoor({
         },
         onError: (err) => {
           const code = err.data?.code;
+          // The page it would update is gone: the next save makes one.
+          if (code === "NOT_FOUND") void pages.refetch();
           move({
             do: "notSaved",
             why:

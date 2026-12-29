@@ -22,7 +22,7 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
 
-import { DocumentFacts, PdfFile, Preview } from "./page-preview";
+import { DocumentFacts, Preview } from "./page-preview";
 import {
   currentRecipe,
   type PanelMove,
@@ -184,10 +184,14 @@ function Studio({
             />
           )}
           <div className="flex flex-col gap-4" inert={state.saving !== null}>
-            <TemplateGallery recipe={recipe} onMove={onMove} />
+            {/* A phone chose it one step before; naming one is its own step. */}
+            {!naming && (
+              <div className="max-lg:hidden">
+                <TemplateGallery recipe={recipe} onMove={onMove} />
+              </div>
+            )}
             <SettingsFields recipe={recipe} onMove={onMove} />
           </div>
-          {recipe.type === "pdf" && <PdfFile documentId={documentId} />}
           <DocumentFacts documentId={documentId} />
         </section>
       </div>

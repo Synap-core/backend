@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The Page panel: one document made into a page, slides or a PDF, a step at a
- * time (founder, 29 Dec 2026):
+ * The Page panel: one document made into a page or slides, a step at a time
+ * (founder, 29 Dec 2026):
  *
  *   its pages   what the document already has, first: open, update, another
  *   1 choose    type and template
@@ -30,7 +30,7 @@ import {
 } from "../object/share/share-menu";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
-import { PdfFile, Preview } from "./page-preview";
+import { Preview } from "./page-preview";
 import {
   currentRecipe,
   type MadePage,
@@ -223,7 +223,11 @@ function ItsPages({
                 {templateWord(t, p.recipe.template)}
               </span>
               <span className="type-meta block text-foreground/65">
-                {[p.mine ? null : t("start.others"), said(p)]
+                {[
+                  p.pdf ? t("start.pdf") : null,
+                  p.mine ? null : t("start.others"),
+                  said(p),
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -233,7 +237,13 @@ function ItsPages({
               <Button
                 size="sm"
                 variant="flat"
-                onPress={() => onMove({ do: "update", recipe: p.recipe })}
+                onPress={() =>
+                  onMove({
+                    do: "update",
+                    pageId: p.pageId,
+                    recipe: p.recipe,
+                  })
+                }
               >
                 {t("start.update")}
               </Button>
@@ -368,7 +378,6 @@ function PreviewStep(props: PagePanelProps) {
       <div inert={state.saving !== null}>
         <SettingsFields recipe={recipe} onMove={onMove} />
       </div>
-      {recipe.type === "pdf" && <PdfFile documentId={props.documentId} />}
     </Shell>
   );
 }
