@@ -364,7 +364,7 @@ describe("documents.slides and documents.saveSlides", () => {
     for (const extra of [
       { userId: viewer },
       { agentUserId: randomUUID() },
-      { keyType: "agent" },
+      { keyType: "is_internal" },
     ]) {
       const as = caller(extra);
       await expect(as.slides({ documentId: pageId })).rejects.toMatchObject({

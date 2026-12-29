@@ -29,6 +29,7 @@ import {
   setLines,
   slideName,
   turned,
+  type Box,
   type Deck,
   type ShapeObject,
   type SlideObject,
@@ -184,7 +185,7 @@ describe("the steps", () => {
     const next = resizedBox(box, "e", 0, 50);
     expect(next).toMatchObject({ w: 250, h: 100 });
     // Its far end stays: that end is straight above the centre by w / 2.
-    const far = (b: typeof box) => [b.x + b.w / 2, b.y + b.h / 2 - b.w / 2];
+    const far = (b: Box) => [b.x + b.w / 2, b.y + b.h / 2 - b.w / 2];
     expect(far(next)).toEqual(far(box));
     // Never smaller than what a hand can grab again.
     expect(resizedBox(at, "se", -999, -999)).toMatchObject({ w: 8, h: 8 });

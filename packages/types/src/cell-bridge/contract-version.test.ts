@@ -246,9 +246,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 64 adds an init field and an open message's placement, neither in the
   // tables hashed here: its shape is 63's.
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
-  // 67: the test's own shape code run with node on the Mac (the same script
-  // reproduces the recorded 64 hash); CI checks it.
-  67: "@@SHAPE@@",
+  // 67: printed by this test in CI, on backend#3096's first run.
+  67: "e4fe78e5276d375ab6c984ed6e16efe8a6c039c5a0e4d2ed37b22d645d355cda",
 };
 
 describe("the frame contract's version", () => {
