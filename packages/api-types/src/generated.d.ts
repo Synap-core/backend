@@ -9881,6 +9881,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "engine.map": readonly [
 	];
+	readonly "entities.aggregate": readonly [
+		"profileSlug",
+		"field",
+		"fn",
+		"statuses",
+		"dateField",
+		"windowDays",
+		"trackId"
+	];
 	readonly "entities.count": readonly [
 		"profileSlug",
 		"facetSlug",
@@ -30733,6 +30742,12 @@ export interface PodConsentView {
 	decision: "consent" | "silent";
 	/** Why the person decides on the screen; null when it is silent. */
 	reason: PodConsentReason | null;
+	/**
+	 * When silent, why: `pod` = a pod admin approved the app for everyone;
+	 * `remembered` = this person already accepted it and signs in on a new
+	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
+	 */
+	source?: "pod" | "remembered";
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -58571,6 +58586,40 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				count: number;
 				profileSlug: string;
 			}[];
+		}>;
+		aggregate: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				createdAfter?: unknown;
+				createdBefore?: unknown;
+				dateField?: string | undefined;
+				facetProfileId?: string | undefined;
+				facetSlug?: string | undefined;
+				field: string;
+				filters?: unknown[] | undefined;
+				fn: "avg" | "latest" | "max" | "min" | "sum";
+				forRunHere?: boolean | undefined;
+				globalOnly?: boolean | undefined;
+				includeDescendants?: boolean | undefined;
+				includeNever?: boolean | undefined;
+				includePodWide?: boolean | undefined;
+				lastInteractionAfter?: unknown;
+				lastInteractionBefore?: unknown;
+				profileSlug: string;
+				projectId?: string | undefined;
+				projectWithinWorkspace?: boolean | undefined;
+				sourceProposalId?: string | undefined;
+				statuses?: string[] | undefined;
+				trackId?: string | undefined;
+				windowDays?: number | undefined;
+				withoutProject?: boolean | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				counted: number;
+				skipped: number;
+				value: number | null;
+			};
 		}>;
 		attachFacet: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
