@@ -8707,14 +8707,14 @@
             "type": "object"
           },
           "update": {
-            "description": "Shapes to change: [{shapeId, x?, y?, w?, h?, props?}] (a proposal by default).",
+            "description": "Shapes to change: [{shapeId, x?, y?, w?, h?, props?}] (at once on your own pieces still pending, else a proposal by default).",
             "type": "array",
             "items": {
               "type": "object"
             }
           },
           "remove": {
-            "description": "Shape ids to remove, with what they hold (a proposal by default).",
+            "description": "Shape ids to remove, with what they hold (at once on your own pieces still pending, else a proposal by default).",
             "type": "array",
             "items": {
               "type": "string"

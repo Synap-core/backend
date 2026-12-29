@@ -876,6 +876,35 @@ export interface RoomPostRecord {
 		title: string;
 		url?: string;
 	};
+	/** An entity's profile slug (`"decision"`, `"task"`), so a surface can draw it as one. */
+	objectKind?: string;
+}
+/**
+ * A DECISION's card in the room, as data (founder, 28 Dec 2026: the room shows
+ * the whole decision and what the person decided). Server-owned, stamped by
+ * the room projector on the card of a slot that asks a decision entity
+ * (`slot.decisionId`), and rewritten once it is decided. The card's text says
+ * the same words, so an AI reading the room's text gets them too.
+ */
+export interface RoomPostDecision {
+	/** The `decision` entity. */
+	entityId: string;
+	title: string;
+	/** What the decision says beyond its title. */
+	summary?: string;
+	/** What the person chooses between, as the card offers it. */
+	options: Array<{
+		label: string;
+		recommended?: true;
+	}>;
+	/** Set once decided: the choice, in the card's words. */
+	chosen?: string;
+	decidedBy?: {
+		id: string;
+		name: string | null;
+	};
+	/** ISO. */
+	decidedAt?: string;
 }
 /**
  * How a slot's card was settled: the person answered it (typed, tapped,
@@ -887,6 +916,8 @@ export interface RoomPostMeta {
 	kind: RoomPostKind;
 	/** Server-owned, on the pod's own system line (`kind: "update"`). */
 	record?: RoomPostRecord;
+	/** Server-owned, on the card of a slot asking a decision (`RoomPostDecision`). */
+	decision?: RoomPostDecision;
 	/** The owed slot a `question` is about — its declared label. */
 	slotLabel?: string;
 	/**
@@ -27410,6 +27441,73 @@ declare const SOURCE_REMEDIES: readonly [
 	"our_bug"
 ];
 export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
+/** A tldraw record as stored: an object with at least an id. */
+export type BoardRecord = {
+	id: string;
+	typeName: string;
+} & Record<string, unknown>;
+declare const BOARD_LAYOUT_CODES: readonly [
+	"overlap",
+	"cut_by_section",
+	"bad_arrow",
+	"unreadable",
+	"no_sections",
+	"fake_title",
+	"too_small",
+	"list_as_cards",
+	"almost_aligned"
+];
+export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
+export interface BoardLayoutFault {
+	code: BoardLayoutCode;
+	/** The shapes concerned, the first {@link BOARD_LAYOUT_MAX_IDS}. */
+	shapes: string[];
+	/** How many shapes are concerned in all. */
+	count: number;
+	/** What is wrong, in one sentence. */
+	wrong: string;
+	/** How to fix it, in one sentence. */
+	fix: string;
+}
+/** What the check looked at. */
+export interface BoardLayoutCovers {
+	/** The whole board, one section, or what was just written and its neighbours. */
+	scope: "board" | "placed" | "section";
+	/** Pieces and arrows in that scope. */
+	pieces: number;
+	/** Those an agent placed: the only ones judged. */
+	judged: number;
+	/** Judged ones that could not be measured (turned, or with no stored size). */
+	notMeasured: number;
+}
+export type BoardLayoutReport = {
+	covers: BoardLayoutCovers;
+	/** Faults of the board outside the scope. */
+	elsewhere?: number;
+	faults?: BoardLayoutFault[];
+	/** Faults left out of `faults` by the cap. */
+	more?: number;
+	/** The answer in words. */
+	say: string;
+	status: "faults" | "nothing_to_check" | "ok";
+}
+/** The check did not run: never read it as "no fault". */
+ | {
+	reason: string;
+	status: "unavailable";
+};
+/** One record an own-pending change wrote: what it was, what it left. */
+export interface BoardUndoEntry {
+	id: string;
+	before: BoardRecord;
+	/** null: the change removed the record. */
+	after: BoardRecord | null;
+}
+/** `data.materialized.boardPieces` of a receipt. */
+export interface BoardPiecesRecord {
+	viewId: string;
+	pieces: BoardUndoEntry[];
+}
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -27455,6 +27553,11 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	 * back the same way (`undoDocumentEdit`). Present only when some.
 	 */
 	documentEdits?: DocumentEditRecord[];
+	/**
+	 * An agent's change to its own pending whiteboard pieces, before and after:
+	 * Undo puts each back only while the board still holds `after`.
+	 */
+	boardPieces?: BoardPiecesRecord;
 	/** ISO time the record was last stamped. */
 	stampedAt?: string;
 	/**
@@ -38328,56 +38431,6 @@ export type PaginatedResponse<T> = {
 		offset: number;
 		total?: number;
 	};
-};
-declare const BOARD_LAYOUT_CODES: readonly [
-	"overlap",
-	"cut_by_section",
-	"bad_arrow",
-	"unreadable",
-	"no_sections",
-	"fake_title",
-	"too_small",
-	"list_as_cards",
-	"almost_aligned"
-];
-export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
-export interface BoardLayoutFault {
-	code: BoardLayoutCode;
-	/** The shapes concerned, the first {@link BOARD_LAYOUT_MAX_IDS}. */
-	shapes: string[];
-	/** How many shapes are concerned in all. */
-	count: number;
-	/** What is wrong, in one sentence. */
-	wrong: string;
-	/** How to fix it, in one sentence. */
-	fix: string;
-}
-/** What the check looked at. */
-export interface BoardLayoutCovers {
-	/** The whole board, one section, or what was just written and its neighbours. */
-	scope: "board" | "placed" | "section";
-	/** Pieces and arrows in that scope. */
-	pieces: number;
-	/** Those an agent placed: the only ones judged. */
-	judged: number;
-	/** Judged ones that could not be measured (turned, or with no stored size). */
-	notMeasured: number;
-}
-export type BoardLayoutReport = {
-	covers: BoardLayoutCovers;
-	/** Faults of the board outside the scope. */
-	elsewhere?: number;
-	faults?: BoardLayoutFault[];
-	/** Faults left out of `faults` by the cap. */
-	more?: number;
-	/** The answer in words. */
-	say: string;
-	status: "faults" | "nothing_to_check" | "ok";
-}
-/** The check did not run: never read it as "no fault". */
- | {
-	reason: string;
-	status: "unavailable";
 };
 export type ViewRow = typeof views.$inferSelect;
 export type ResolvedScopedSurface = {
@@ -78336,6 +78389,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reopened?: undefined;
 				reverted: {
 					automationIds?: string[];
+					boardPieces?: BoardPiecesRecord;
 					byItem?: Record<string, unknown>;
 					byOp?: Record<string, MaterializedOpRecord>;
 					cellIds?: string[];

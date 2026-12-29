@@ -156,7 +156,12 @@ export function ShareStep({
               {t("share.older")}
             </p>
           )}
-          <SourceChangedNote pageId={page.pageId} />
+          {/* Other settings: "Make it again", in the foot, reads the text
+              again too, so it is the one button for both. */}
+          <SourceChangedNote
+            pageId={page.pageId}
+            canRegenerate={isAsShown(page, state)}
+          />
           <ShareLiveRegion share={pageShare} />
           <ShareSections
             link={currentShareLink(`/open/document/${page.pageId}`)}

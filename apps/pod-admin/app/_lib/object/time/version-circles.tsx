@@ -15,12 +15,12 @@
  *
  * The flag after the last mark makes the last save a release, only for who
  * the pod lets release and only when that save is none yet. A document with
- * one version shows one quiet circle. A long stretch of drafts folds
+ * one version shows one circle. A long stretch of drafts folds
  * (`foldLine`); older rows load from the gap that stands for them.
  *
- * Drawn twice, from the same reads: under the title on the document's page
- * (`DocumentVersionLine`) and beside the feed in its time panel. The full
- * list stays in that panel, under "Versions" (`versions-section.tsx`).
+ * It leads the document's time panel (`time-panel.tsx`), the one place the
+ * versions are drawn in full; the page's header shows only where they stand
+ * (`version-chip.tsx`). Before a first release the flag is a labelled button.
  */
 
 import {
@@ -42,44 +42,33 @@ import {
   ChevronLeft,
   Flag,
   GitCompare,
-  History,
   Minus,
-  MoreHorizontal,
-  Sparkles,
-  User,
   type LucideIcon,
 } from "lucide-react";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "@synap-core/types/value-format";
-import { trpc } from "../../../../lib/trpc";
-import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
-import { SM_UP, useMediaQuery } from "../../../../lib/use-media-query";
-import { useBeside } from "../../beside/beside-host";
-import { pendingChangesInput } from "../proposed/proposed-changes-model";
-import { TIME_CATALOGS, type en } from "./copy";
+import type { en } from "./copy";
 import { MakeRelease } from "./make-release";
-import type { TimeActor, WaitingFacts } from "./time-panel-model";
-import { useDocumentVersions } from "./use-document-versions";
-import { useVersionAddress } from "./use-version-address";
+import type { WaitingFacts } from "./time-panel-model";
 import type { VersionAddress } from "./version-address";
-import { actorName, releaseTitle, VersionsStale } from "./versions-section";
+import {
+  ACTOR_ICON,
+  DraftGlyph,
+  ReleaseGlyph,
+  VersionsNotice,
+  WaitingGlyph,
+  actorName,
+  releaseTitle,
+} from "./version-marks";
 import {
   foldLine,
   type LineItem,
   type LineMark,
   type VersionsModel,
 } from "./versions-model";
-import { waitingOf } from "./waiting-facts";
 
 type T = TFunction<typeof en>;
-
-/** The mark of who saved a version: a spark, a person, the pod's checkpoint. */
-const ACTOR_ICON: Record<TimeActor["kind"], LucideIcon> = {
-  agent: Sparkles,
-  person: User,
-  pod: History,
-};
 
 const FOCUS =
   "rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
@@ -194,13 +183,6 @@ function Card({
   );
 }
 
-/** The circle or dot itself; the version being read wears a ring. */
-function dotClass(size: string, current: boolean): string {
-  return `relative inline-flex shrink-0 items-center justify-center rounded-full border ${size} ${
-    current ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : ""
-  }`;
-}
-
 export interface VersionCirclesProps {
   documentId: string;
   model: VersionsModel;
@@ -215,13 +197,9 @@ export interface VersionCirclesProps {
   onOpen: (next: VersionAddress) => void;
   loadMore: () => void;
   loadingMore: boolean;
-  /** After the line: the page's door to the full history. */
-  end?: ReactNode;
 }
 
-export function VersionCircles(
-  props: VersionCirclesProps
-): ReactElement | null {
+export function VersionCircles(props: VersionCirclesProps): ReactElement {
   const { model, waiting, t, locale } = props;
   const [unfolded, setUnfolded] = useState(false);
   // The release just made: its circle takes focus once the list shows it.
@@ -236,7 +214,37 @@ export function VersionCircles(
     if (el) el.scrollLeft = el.scrollWidth;
   }, [newestId, waits]);
 
-  if (model.line.length === 0 && !waits) return null;
+  if (model.status === "loading")
+    return (
+      <div
+        data-version-line="loading"
+        aria-busy="true"
+        aria-label={t("versions.loading")}
+        className="flex h-9 items-center gap-2"
+      >
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="h-4 w-4 rounded-full bg-foreground/[0.08] motion-safe:animate-pulse"
+          />
+        ))}
+      </div>
+    );
+  if (model.status === "failed")
+    return (
+      <VersionsNotice
+        part="failed"
+        text={t("versions.failed")}
+        retry={model.retry}
+        t={t}
+      />
+    );
+  if (model.line.length === 0 && !waits)
+    return (
+      <p data-version-line="none" className="type-meta text-foreground/65">
+        {t("chip.none")}
+      </p>
+    );
 
   const now = Date.now();
   const ago = (at: string) => formatRelative(at, now, { locale });
@@ -255,11 +263,15 @@ export function VersionCircles(
   const lastSaved = model.lastSaved;
   const releasable =
     props.canRelease &&
-    !first &&
     lastSaved !== null &&
     !model.releases.some((r) => r.id === lastSaved.id);
 
-  const actions = (id: string, close: () => void) => (
+  const actions = (
+    id: string,
+    close: () => void,
+    /** A release's own predecessor: "Compare with release 1". */
+    previous?: { id: string; number: number }
+  ) => (
     <>
       <Button
         size="sm"
@@ -274,6 +286,21 @@ export function VersionCircles(
       >
         {t("line.compare")}
       </Button>
+      {previous && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="full"
+          data-version-compare-previous={id}
+          startContent={<GitCompare aria-hidden className="h-3.5 w-3.5" />}
+          onPress={() => {
+            close();
+            props.onOpen({ at: id, compare: previous.id });
+          }}
+        >
+          {t("line.comparePrevious", { n: previous.number })}
+        </Button>
+      )}
       <Button
         size="sm"
         variant="light"
@@ -320,24 +347,21 @@ export function VersionCircles(
               when={when}
               line={mark.message}
             >
-              {actions(mark.id, close)}
+              {actions(
+                mark.id,
+                close,
+                release.previousId && release.previousNumber !== null
+                  ? { id: release.previousId, number: release.previousNumber }
+                  : undefined
+              )}
             </Card>
           )}
         >
-          <span
-            className={`${dotClass("h-6 min-w-6 px-1", current)} border-foreground/50 type-label font-medium text-foreground`}
-          >
-            {release.number}
-            <Flag
-              aria-hidden
-              className="absolute -right-1 -top-1.5 h-3 w-3 fill-current rq-ink"
-            />
-          </span>
+          <ReleaseGlyph current={current}>{release.number}</ReleaseGlyph>
         </Mark>
       );
     }
     const { actor } = mark;
-    const Icon = ACTOR_ICON[actor.kind];
     const when = ago(mark.at);
     const name =
       actor.kind === "pod"
@@ -354,7 +378,7 @@ export function VersionCircles(
         after={after}
         card={(close) => (
           <Card
-            icon={Icon}
+            icon={ACTOR_ICON[actor.kind]}
             who={
               actor.kind === "pod"
                 ? t("versions.draft.pod")
@@ -368,11 +392,7 @@ export function VersionCircles(
           </Card>
         )}
       >
-        <span
-          className={`${dotClass("h-4 w-4", current)} border-foreground/30 text-foreground/65`}
-        >
-          <Icon aria-hidden className="h-2.5 w-2.5" />
-        </span>
+        <DraftGlyph kind={actor.kind} current={current} />
       </Mark>
     );
   };
@@ -447,14 +467,15 @@ export function VersionCircles(
             )}
           </ol>
         </div>
-        {first && (
+        {first && !releasable && (
           <span className="type-meta text-foreground/65">
             {t("line.first")}
           </span>
         )}
         {releasable && (
           <MakeRelease
-            mark
+            // The first release is an invitation: its button says so in words.
+            mark={model.releases.length > 0}
             documentId={props.documentId}
             versionId={lastSaved.id}
             nextNumber={model.nextReleaseNumber}
@@ -465,14 +486,20 @@ export function VersionCircles(
             onRead={(id) => props.onOpen({ at: id, compare: null })}
           />
         )}
-        {props.end}
       </div>
-      <VersionsStale model={model} t={t} />
+      {model.stale && (
+        <VersionsNotice
+          part="stale"
+          text={t("versions.stale")}
+          retry={model.retry}
+          t={t}
+        />
+      )}
     </section>
   );
 }
 
-/** The change waiting on the person: a ring that pulses (still when asked to). */
+/** The change waiting on the person, at the end of the line, with its card. */
 function WaitingMark({
   waiting,
   before,
@@ -520,71 +547,7 @@ function WaitingMark({
         </Card>
       )}
     >
-      <span className="relative inline-flex shrink-0">
-        <span
-          aria-hidden
-          className="absolute inset-0 rounded-full border border-primary/60 motion-safe:animate-ping"
-        />
-        <span aria-hidden className="rq-mark rq-mark-now" />
-      </span>
+      <WaitingGlyph />
     </Mark>
-  );
-}
-
-/**
- * The line under a document's title. Its place is kept while the versions
- * load, so the page does not move; nothing when their read failed (the time
- * panel says that, with its retry). The reads are the panel's own (one
- * cache).
- */
-export function DocumentVersionLine({ documentId }: { documentId: string }) {
-  const { model } = useDocumentVersions(documentId, null);
-  if (model.status === "failed") return null;
-  if (model.status === "loading")
-    return <div aria-hidden data-version-line="loading" className="h-9" />;
-  return <LoadedVersionLine documentId={documentId} />;
-}
-
-function LoadedVersionLine({ documentId }: { documentId: string }) {
-  const t = useT(TIME_CATALOGS);
-  const locale = useConsoleLocale();
-  const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
-  const waiting = trpc.proposals.list.useQuery(
-    pendingChangesInput(documentId),
-    { staleTime: 30_000 }
-  );
-  const versions = useDocumentVersions(documentId, me.data?.id ?? null);
-  const { address, go } = useVersionAddress();
-  const beside = useBeside();
-  const fits = useMediaQuery(SM_UP);
-  return (
-    <VersionCircles
-      documentId={documentId}
-      model={versions.model}
-      waiting={waitingOf(waiting.data)}
-      t={t}
-      locale={locale}
-      canRelease={versions.canRelease}
-      reading={address}
-      onOpen={go}
-      loadMore={versions.loadMore}
-      loadingMore={versions.loadingMore}
-      end={
-        beside?.on && fits ? (
-          <Button
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="full"
-            data-version-history=""
-            aria-label={t("line.history")}
-            title={t("line.history")}
-            onPress={() => void beside.open("time", documentId)}
-          >
-            <MoreHorizontal aria-hidden className="h-4 w-4" />
-          </Button>
-        ) : null
-      }
-    />
   );
 }
