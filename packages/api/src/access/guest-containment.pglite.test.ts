@@ -88,6 +88,7 @@ import {
   entityFloorWhere,
   entityWriteVisibleWhere,
 } from "../routers/entities/helpers.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const A = randomUUID();
 const M = randomUUID();
@@ -111,21 +112,6 @@ const EDGE_B = randomUUID(); // B -belongs_to_project-> P, owned by A
 const EDGE_R = randomUUID(); // U -related_to-> B, owned by A
 const CH_POD = randomUUID(); // pod-wide shared (external) channel
 const CH_G = randomUUID(); // a channel the guest owns
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
 const count = async (text: string, params: unknown[]) =>
@@ -179,7 +165,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   const here = path.dirname(fileURLToPath(import.meta.url));
   for (const file of [
     "0276_exposure_substrate.sql",

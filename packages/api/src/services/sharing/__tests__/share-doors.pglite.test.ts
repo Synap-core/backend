@@ -99,6 +99,7 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { resolveExposurePolicy } from "../exposure-policy.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerSharesRoutes } from "../../../routers/hub-protocol/rest/shares.js";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 // The REAL Hub REST share routes, behind a stand-in for the auth middleware.
 function hubApp(ctx: Record<string, unknown>) {
@@ -129,30 +130,6 @@ const D = randomUUID(); // document of ED
 const V = randomUUID(); // unpinned view (W)
 const VP3 = randomUUID(); // view pinned to P3
 const VS = randomUUID(); // a scoped surface
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    // The share core inserts without these; the real schema has defaults.
-    const def =
-      !c.primary && c.hasDefault
-        ? type.startsWith("timestamp")
-          ? " default now()"
-          : type === "uuid"
-            ? " default gen_random_uuid()"
-            : ""
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -204,7 +181,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   const here = path.dirname(fileURLToPath(import.meta.url));
   await h.client!.exec(
     readFileSync(
