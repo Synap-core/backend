@@ -22135,6 +22135,21 @@ declare const OperationalEventTypes: {
 		readonly type: "connector.auth_expire.completed";
 		readonly waitable: false;
 	};
+	readonly CONNECTOR_OFFER_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).";
+		readonly domain: "Connectors";
+		readonly label: "Tools offered to the team changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "team-tools";
+			readonly type: "connector";
+		};
+		readonly type: "connector.offer_update.completed";
+		readonly waitable: false;
+	};
 	readonly CONNECTOR_SYNC_COMPLETE: {
 		readonly class: "fact";
 		readonly description: "A connection finished a sync run \u2014 once per connection per run. Data: provider, connectionId, syncStatus ('success' | 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review.";
@@ -57044,6 +57059,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}>;
 			})[];
 		}>;
+		appReturn: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				app: string;
+				return: string;
+			};
+			meta: object;
+			output: {
+				href: string | null;
+			};
+		}>;
 		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -57533,6 +57558,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				paused: boolean;
 			};
 		}>;
+		setTeamTools: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offered: string[] | null;
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
+			};
+		}>;
 		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -57755,6 +57793,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				synced: number;
 				toolIds: string[];
+			};
+		}>;
+		teamTools: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
 			};
 		}>;
 	}>>;

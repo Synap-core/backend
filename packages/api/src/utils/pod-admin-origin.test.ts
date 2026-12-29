@@ -190,6 +190,30 @@ describe("sourcesConnectUrl (the Sources step an AI's connect ask links)", () =>
     }
   );
 
+  it("carries an app's already-checked https address with the app's id, never beside a path", () => {
+    const url = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      step: "service",
+      service: "gmail",
+      return: "https://menteo.example/after",
+      app: "app_1",
+    });
+    const both = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        returnTo: "/sources",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(both.searchParams.get("return")).toBe("/sources");
+    expect(both.searchParams.has("app")).toBe(false);
+  });
+
   it("is null when the pod has no public URL", () => {
     delete process.env.PUBLIC_URL;
     expect(sourcesConnectUrl({ service: "gmail" })).toBeNull();
