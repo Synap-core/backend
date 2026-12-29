@@ -465,7 +465,8 @@ describe("the three conditions", () => {
               title: "Site visit",
               type: "engagement",
               workspaceId: W,
-              properties: { value: VALUE, site: SITE },
+              // Strings: the context carries a record's text fields.
+              properties: { value: String(VALUE), site: SITE },
               snippet: `value: ${VALUE}`,
             },
           ],

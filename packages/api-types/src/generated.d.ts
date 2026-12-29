@@ -31818,6 +31818,13 @@ export interface RefusedLatelyRow {
 	 */
 	readonly requestPermissions: readonly string[] | null;
 }
+/** What a change of hidden fields queued: the kinds, and the records. */
+export interface HiddenFieldsReindex {
+	kinds: string[];
+	records: number;
+	/** False when the queue could not be reached: the role is saved, the index is not. */
+	queued: boolean;
+}
 export interface RoleReapplyResult {
 	/** Agents written now. */
 	readonly updated: number;
@@ -66170,11 +66177,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
-				reindex: {
-					kinds: string[];
-					queued: boolean;
-					records: number;
-				};
+				reindex: HiddenFieldsReindex;
 				scope: "person" | "pod";
 				stored: true;
 				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
@@ -88223,6 +88226,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
+					teamRoles?: unknown[] | undefined;
 				};
 				linkedAgentId?: string | undefined;
 				packageSlug?: string | undefined;
@@ -88682,6 +88686,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
+					teamRoles?: unknown[] | undefined;
 					views?: {
 						colorBy?: string | undefined;
 						config?: Record<string, unknown> | undefined;
