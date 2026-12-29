@@ -195,6 +195,20 @@ describe("the live-update audience asks the listening accounts", () => {
     expect(askedAbout(STRANGER)).toBe(once);
   });
 
+  it("an account that connects while the push waits its turn is asked", async () => {
+    const slot = { type: "slot" as const, id: `${SESSION}/waiting` };
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => (release = resolve));
+    listening(STRANGER);
+    const audience = statusAudience(slot, turn);
+    await vi.waitFor(() => expect(bound).toContain(STRANGER));
+    // Time enough for a second read that did not wait.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    listening(STRANGER, PERSON);
+    release();
+    expect(await audience).toEqual([PERSON]);
+  });
+
   it("the list turning unreadable after the checks: the others are asked", async () => {
     listeners = async () => {
       listeners = async () => Promise.reject(new Error("refused"));

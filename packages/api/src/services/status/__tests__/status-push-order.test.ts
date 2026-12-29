@@ -12,7 +12,11 @@ const { statusAudience, postToBridge } = vi.hoisted(() => ({
 vi.mock("../status-floor.js", () => ({ statusAudience }));
 vi.mock("../../../utils/domain-event-bridge.js", () => ({ postToBridge }));
 
-import { sendStatusPush, statusSignalPush } from "../status-realtime.js";
+import {
+  PREVIOUS_PUSH_WAIT_MS,
+  sendStatusPush,
+  statusSignalPush,
+} from "../status-realtime.js";
 
 const push = (subjectId: string, year: number) =>
   statusSignalPush({
@@ -70,6 +74,25 @@ describe("status pushes keep their subject's emit order", () => {
     slow.answer();
     await Promise.all(all);
     expect(posted()).toEqual(["run-b 2003", "run-a 2001", "run-a 2002"]);
+  });
+
+  it("an earlier audience that never settles holds the later push only so long", async () => {
+    vi.useFakeTimers();
+    try {
+      const stuck = held();
+      const next = held();
+      const first = sendStatusPush(push("run-d", 2001));
+      const second = sendStatusPush(push("run-d", 2002));
+      next.answer();
+      await vi.advanceTimersByTimeAsync(PREVIOUS_PUSH_WAIT_MS - 1);
+      expect(posted()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(posted()).toEqual(["run-d 2002"]);
+      stuck.answer();
+      await Promise.all([first, second]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a failed earlier audience does not hold or drop the later push", async () => {

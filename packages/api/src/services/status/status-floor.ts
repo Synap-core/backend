@@ -162,12 +162,16 @@ const AUDIENCE_CONCURRENCY = 8;
  * Read OUTSIDE the request that made the move: the mover's key grant bounds
  * what the MOVER reads, never what another reader may read. THROWS: a failed
  * read is not "nobody", and never "everyone" — the caller sends nothing.
+ *
+ * `after`: what the caller waits for before it sends. The newcomers are read
+ * once it has settled, so that wait does not widen the gap for a connect.
  */
 export async function statusAudience(
-  subject: StatusSubjectRef
+  subject: StatusSubjectRef,
+  after?: Promise<unknown>
 ): Promise<string[]> {
   const mayRead = (userId: string) => canReadStatus(userId, subject);
-  if (!MEMOISED.has(subject.type)) return readersOf(mayRead);
+  if (!MEMOISED.has(subject.type)) return readersOf(mayRead, after);
   const key = `${subject.type}:${subject.id}`;
   const now = Date.now();
   let hit = audienceMemo.get(key);
@@ -189,7 +193,7 @@ export async function statusAudience(
       verdict.catch(() => verdicts.delete(userId));
     }
     return verdict;
-  });
+  }, after);
 }
 
 /** How long a run's or a slot's answers are reused (see the header). */
@@ -260,7 +264,8 @@ async function readListeningUserIds(): Promise<string[] | null> {
  * THROWS: a failed read is not "nobody".
  */
 function readersOf(
-  mayRead: (userId: string) => Promise<boolean>
+  mayRead: (userId: string) => Promise<boolean>,
+  after?: Promise<unknown>
 ): Promise<string[]> {
   return runOutsideRequestContext(async () => {
     const everyone = async () =>
@@ -278,7 +283,8 @@ function readersOf(
     const listening = await listeningUserIds();
     await ask(listening ?? (await everyone()));
     if (listening) {
-      // Again: an account that connected during the checks is owed the push.
+      // Again: an account that connected since the first read is owed the push.
+      await after;
       const asked = new Set(listening);
       const now = (await listeningUserIds()) ?? (await everyone());
       await ask(now.filter((id) => !asked.has(id)));

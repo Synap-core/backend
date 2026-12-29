@@ -155,11 +155,26 @@ export function statusSignalPush(
 /** The latest push of each subject still on its way. */
 const lastOfSubject = new Map<string, Promise<void>>();
 
+/** The longest a push waits for the one before it: a read may never settle. */
+export const PREVIOUS_PUSH_WAIT_MS = 5_000;
+
+/** Settles when `previous` (which never rejects) does, or after the bound. */
+function turnAfter(previous: Promise<void>): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, PREVIOUS_PUSH_WAIT_MS);
+    void previous.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 /**
  * Send one status event to each reader's room, after the pushes of the same
  * subject that were emitted before it: a slow audience read must not let an
- * older state arrive last. Resolves once every POST is handed to the bridge;
- * never throws.
+ * older state arrive last. Past {@link PREVIOUS_PUSH_WAIT_MS} it goes on
+ * without them. Resolves once every POST is handed to the bridge; never
+ * throws.
  */
 export async function sendStatusPush<P>(push: StatusPush<P>): Promise<void> {
   const ctx = {
@@ -178,13 +193,14 @@ export async function sendStatusPush<P>(push: StatusPush<P>): Promise<void> {
   }
   const key = `${push.subject.type}:${push.subject.id}`;
   const before = lastOfSubject.get(key);
+  const turn = before && turnAfter(before);
   // Asked now, posted in turn.
-  const audience = statusAudience(push.subject).then(
+  const audience = statusAudience(push.subject, turn).then(
     (readers) => ({ readers, err: undefined }),
     (err: unknown) => ({ readers: null, err })
   );
   const sent = (async () => {
-    await before;
+    await turn;
     const { readers, err } = await audience;
     if (!readers) {
       logger.warn(
