@@ -23,9 +23,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL, is } from "drizzle-orm";
-import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { canReadStatus, entityAudience } from "../status-floor.js";
 
 const PERSON = "user-person";
@@ -43,36 +42,10 @@ const q = (sql: string, params: unknown[] = []) => client.query(sql, params);
 /** Every value bound by a query since the last reset. */
 let bound: unknown[] = [];
 
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${columns.join(", ")});`;
-}
-
 beforeAll(async () => {
   client = new PGlite();
   // Every table of the schema: the floor joins widely.
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (t): t is PgTable => is(t, PgTable)
-  );
-  for (const t of tables) await client.exec(ddlFor(t));
+  await client.exec(pgliteAllTablesDdl());
   holder.db = drizzle(client, {
     schema,
     logger: { logQuery: (_sql, params) => bound.push(...params) },
