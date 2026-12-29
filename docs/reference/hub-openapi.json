@@ -27852,6 +27852,99 @@
         }
       }
     },
+    "/capabilities/{capabilityId}/credentials/{id}/check": {
+      "post": {
+        "tags": ["Capabilities"],
+        "summary": "Test a capability credential",
+        "description": "Runs the capability's declared key check (`metadata.keyCheck`: one of its own declarative reads, no parameters) with THIS credential, and answers `ok`, `failed` (with a code and a short reason) or `none` when the capability declares no check. A read: nothing is written or proposed; the key and the service's answer are never returned. Requires hub-protocol.read.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "capabilityId",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check's outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["none"] }
+                      },
+                      "required": ["status"]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["ok"] }
+                      },
+                      "required": ["status"]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["failed"] },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "refused",
+                            "rejected",
+                            "service_error",
+                            "unreachable",
+                            "timeout",
+                            "not_runnable"
+                          ]
+                        },
+                        "httpStatus": { "type": ["integer", "null"] },
+                        "reason": { "type": "string" }
+                      },
+                      "required": ["status", "code", "httpStatus", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/capabilities/{capabilityId}/credentials/{id}": {
       "patch": {
         "tags": ["Capabilities"],
