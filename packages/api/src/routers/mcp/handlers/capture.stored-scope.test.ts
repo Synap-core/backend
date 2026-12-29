@@ -454,6 +454,8 @@ describe("global lane", () => {
       id: "kk-1",
       key: "k",
     } as never);
+    // A new key: the existing-key write check has nothing to judge.
+    vi.spyOn(knowledgeKeysRepository, "getByKey").mockResolvedValue(null);
 
     const out = await call({ text: "Runbook: rotate the key", global: true });
 

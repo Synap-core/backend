@@ -39,6 +39,7 @@ import {
 import { resolveCaptureProjectRef } from "../../../services/capture-agent/resolve-capture-project.js";
 import { logger } from "../../hub-protocol/rest/_shared.js";
 import { toolError } from "../tool-errors.js";
+import { mayChangeKnowledgeKey } from "../../../services/knowledge/may-change-knowledge-key.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
 import { describeDegradedCapture } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -1217,6 +1218,14 @@ const captureHandler = async (
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")}`;
+    // An existing key is rewritten only by its author or a writer in its
+    // space, as on `PUT /knowledge/{key}` (`mayChangeKnowledgeKey`).
+    const existingKey = await knowledgeKeysRepository.getByKey(key);
+    if (existingKey && !(await mayChangeKnowledgeKey(userId, existingKey))) {
+      return toolError(
+        `Tool '${toolName}': the knowledge key '${key}' already exists, and updating it needs write access in its space, or to be its author. Nothing was changed. Capture under another \`key\`, or ask its author.`
+      );
+    }
     const record = await knowledgeKeysRepository.upsert(key, {
       key,
       value: text,

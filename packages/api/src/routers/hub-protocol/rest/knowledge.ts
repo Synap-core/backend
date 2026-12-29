@@ -61,11 +61,7 @@ import {
   proposedMessageFor,
 } from "../../../utils/permission-check.js";
 import { jsonGoverned } from "../proposal-response.js";
-import {
-  actingPerson,
-  isOwnerOrSpaceWriter,
-} from "../../../utils/owner-or-space-writer.js";
-import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { mayChangeKnowledgeKey } from "../../../services/knowledge/may-change-knowledge-key.js";
 
 const ArchiveKnowledgeResponseSchema = z
   .object({ success: z.boolean() })
@@ -74,25 +70,6 @@ const ArchiveKnowledgeResponseSchema = z
 const GraphTraverseResponseSchema = z
   .array(z.record(z.string(), z.unknown()))
   .openapi("GraphTraverseResponse");
-
-/**
- * May `userId` change (update or archive) the STORED key `row`? Its author, or
- * a writer in its space; a pod-wide key (no space) also takes a pod admin, the
- * pod's own writer. Reading a key is not enough to change it.
- */
-async function mayChangeKnowledgeKey(
-  userId: string,
-  row: { author: string | null; workspaceId: string | null }
-): Promise<boolean> {
-  if (
-    await isOwnerOrSpaceWriter(userId, {
-      ownerId: row.author,
-      workspaceId: row.workspaceId,
-    })
-  )
-    return true;
-  return !row.workspaceId && (await isPodAdmin(await actingPerson(userId)));
-}
 
 export function registerKnowledgeRoutes(app: HubHono): void {
   // ── GET /knowledge — list ───────────────────────────────────────────────

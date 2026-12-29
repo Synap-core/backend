@@ -5,8 +5,9 @@
  * each door, a reader (a viewer of the space, or a person who is not a pod
  * admin) is refused and nothing is written; the rightful writer succeeds.
  *
- *  - PUT / DELETE /knowledge/{key}: the key's author or a writer in its space
- *    (a pod-wide key: its author or a pod admin);
+ *  - PUT / DELETE /knowledge/{key}, and the MCP capture global lane that
+ *    rewrites the same row: the key's author or a writer in its space (a
+ *    pod-wide key: its author or a pod admin);
  *  - POST /agent-runs with a workspaceId: write access in that space;
  *  - POST /channels/{id}/pins/{m}, /rename: write access in the channel's space;
  *  - POST /agents/sync: the pod's AI service key (or a pod admin);
@@ -83,6 +84,7 @@ import { registerThreadsRoutes } from "./threads.js";
 import { registerSessionsRoutes } from "./sessions.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import { contextRouter } from "../context.js";
+import { captureHandlers } from "../../mcp/handlers/capture.js";
 import { db as pgliteDb } from "@synap/database";
 
 const hubDb = () => pgliteDb as unknown;
@@ -243,6 +245,41 @@ describe("PUT /knowledge/{key}", () => {
     );
     expect(ok.status, await ok.clone().text()).toBe(200);
     expect((await knowledgeRow("ops:pod")).value).toBe("pod v2");
+  });
+});
+
+describe("MCP synap_capture global: true (the same knowledge key row)", () => {
+  const capture = (userId: string, text: string) =>
+    captureHandlers.synap_capture({
+      toolName: "synap_capture",
+      args: { text, global: true, key: "ops:space" },
+      userId,
+      apiKeyScopes: ["mcp.write"],
+      agentUserId: undefined,
+      sessionId: undefined,
+      requestedWorkspaceId: undefined,
+      confinedWorkspaceId: undefined,
+      workspaceAccessible: false,
+      caller: {},
+      lensCaller: {},
+    } as never);
+
+  it("a viewer of its space is refused and the key is unchanged; an editor rewrites it", async () => {
+    const denied = await capture(
+      VIEWER,
+      "Runbook: rotate the deploy key every month (viewer)"
+    );
+    expect(denied.isError, JSON.stringify(denied.content)).toBe(true);
+    expect((await knowledgeRow("ops:space")).value).toBe("space v1");
+
+    const ok = await capture(
+      EDITOR,
+      "Runbook: rotate the deploy key every week (editor)"
+    );
+    expect(ok.isError, JSON.stringify(ok.content)).toBeFalsy();
+    expect((await knowledgeRow("ops:space")).value).toBe(
+      "Runbook: rotate the deploy key every week (editor)"
+    );
   });
 });
 
