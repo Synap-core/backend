@@ -147,6 +147,9 @@ const RELAY_ANY_OWNER =
 const ROUND_TWO =
   "round 2 of the wave 2 dogfood (18 Dec 2026): a relations read may include the links let go (`includeReleased`), and a blocker removal says why (`removeBlockedByReason`), after the manifest was frozen";
 
+const DELETE_MANY =
+  "synap_delete_entity takes many records in one request (`entityIds`), so `entityId` is required only without it; after the manifest was frozen";
+
 const RELEASE_ON_PR =
   "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
 
@@ -206,6 +209,9 @@ const ACCEPTED: Record<string, string> = {
       "synap_needs_you.properties.limit.description",
     ].map((p) => [p, NEEDS_YOU_PAGING])
   ),
+  "synap_delete_entity.properties.entityIds": DELETE_MANY,
+  "synap_delete_entity.properties.entityId.description": DELETE_MANY,
+  "synap_delete_entity.required": DELETE_MANY,
   "synap_get_relations.properties.includeReleased": ROUND_TWO,
   "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,
