@@ -42,7 +42,7 @@ describe("kind: a person is named like a person", () => {
   });
 
   it.each([
-    "Responsible of the chemical properties of elements",
+    "Responsible of the baking properties of flours",
     "capitalisme",
     "Web 3.0",
   ])("%s is not", (name) => {
@@ -51,16 +51,16 @@ describe("kind: a person is named like a person", () => {
 });
 
 describe("kind: a company is named like an organisation", () => {
-  it.each(["WineSafe", "Smart Chain", "Hashguard", "New Mixnet", "eBay", "3M"])(
+  it.each(["TrailMate", "Bright Loop", "Lantern", "New Tandem", "eBay", "3M"])(
     "%s is an organisation name",
     (name) => expect(isOrganisationName(name)).toBe(true)
   );
   it.each([
-    "The new DAO",
-    "Bourse humaine",
-    "Incubateur de startup",
-    "Fond d'investissement Etatique",
-    "Pôle science et recherche",
+    "The new CLUB",
+    "Troc humain",
+    "Incubateur de quartier",
+    "Fond d'entraide Communal",
+    "Pôle sport et culture",
   ])("%s is not", (name) => expect(isOrganisationName(name)).toBe(false));
 });
 
@@ -87,10 +87,10 @@ describe("one key per link", () => {
 describe("own content: a copy of the source note is not the record's", () => {
   const source = sourceText(
     [
-      "# Physique",
-      "## The strong force",
-      "- Holds the nucleus together, stronger than electromagnetism.",
-      "- Carried by gluons between quarks.",
+      "# Cuisine",
+      "## The stiff dough",
+      "- Holds the dough ball together, stronger than fermentation.",
+      "- Carried by bigas between grains.",
       "## Notes",
       "Something else entirely.",
     ].join("\n")
@@ -99,7 +99,7 @@ describe("own content: a copy of the source note is not the record's", () => {
   it("a section copied word for word (markers and spacing aside) is a copy", () => {
     expect(
       copiesSource(
-        "Holds the nucleus together, stronger than electromagnetism.\nCarried by gluons between quarks.",
+        "Holds the dough ball together, stronger than fermentation.\nCarried by bigas between grains.",
         source
       )
     ).toBe(true);
@@ -107,7 +107,7 @@ describe("own content: a copy of the source note is not the record's", () => {
   it("its own words are not", () => {
     expect(
       copiesSource(
-        "Gluons bind quarks; the residual force binds nucleons.",
+        "Bigas bind grains; the residual dough binds loaves.",
         source
       )
     ).toBe(false);
@@ -117,9 +117,9 @@ describe("own content: a copy of the source note is not the record's", () => {
     const v = reviewExtractedRecord(
       {
         slug: "note",
-        title: "The strong force",
+        title: "The stiff dough",
         content:
-          "- Holds the nucleus together, stronger than electromagnetism.\n- Carried by gluons between quarks.",
+          "- Holds the dough ball together, stronger than fermentation.\n- Carried by bigas between grains.",
       },
       source,
       SLUGS
@@ -155,8 +155,8 @@ describe("own content: a copy of the source note is not the record's", () => {
     const v = reviewExtractedRecord(
       {
         slug: "thought",
-        title: "Gluons hold the nucleus",
-        content: "Holds the nucleus together, stronger than electromagnetism.",
+        title: "Bigas hold the dough ball",
+        content: "Holds the dough ball together, stronger than fermentation.",
         properties: { "thought-format": "Texte" },
       },
       source,
@@ -181,20 +181,20 @@ describe("own content: a passage re-pasted with small changes is still a copy (f
   // The shape S3 measured: 66% of the drawn-out bodies were 80%+ their
   // note's text in order, yet passed the word-for-word check above.
   const note = [
-    "# La République Numérique",
-    "## Le vote",
-    "Le citoyen **vote** directement chaque loi depuis son téléphone, avec une identité vérifiée par l'État.",
-    "Les [[députés]] deviennent des rapporteurs qui rédigent les textes et les expliquent.",
+    "# La Ville Marchable",
+    "## Le signal",
+    "Le cycliste **signale** directement chaque obstacle depuis son téléphone, avec une position vérifiée par le club.",
+    "Les [[capitaines]] deviennent des rapporteurs qui rédigent les parcours et les expliquent.",
     "## Les limites",
-    "La fracture numérique exclut encore une partie des électeurs âgés.",
+    "La fracture numérique exclut encore une partie des cyclistes âgés.",
   ].join("\n");
   const source = sourceText(note);
   // Emphasis and wikilink brackets dropped, the two lines joined, one word
   // changed ("chaque" → "toute"): no line and no whole text is found as is.
   const rePasted =
-    "Le citoyen vote directement toute loi depuis son téléphone, avec une identité vérifiée par l'État. Les députés deviennent des rapporteurs qui rédigent les textes et les expliquent.";
+    "Le cycliste signale directement tout obstacle depuis son téléphone, avec une position vérifiée par le club. Les capitaines deviennent des rapporteurs qui rédigent les parcours et les expliquent.";
   const ownWords =
-    "Un essai qui imagine une démocratie directe par téléphone, où les élus ne font plus que préparer et expliquer les lois.";
+    "Un essai qui imagine un club piloté par téléphone, où les capitaines ne font plus que préparer et expliquer les sorties.";
 
   it("most of its four-word runs are the note's: it is a copy", () => {
     expect(copiedShare(rePasted, source)).toBeGreaterThanOrEqual(0.5);
@@ -247,7 +247,7 @@ describe("kind correction", () => {
     const v = reviewExtractedRecord(
       {
         slug: "person",
-        title: "Responsible of the chemical properties of elements",
+        title: "Responsible of the baking properties of flours",
       },
       source,
       SLUGS
@@ -261,7 +261,7 @@ describe("kind correction", () => {
     const v = reviewExtractedRecord(
       {
         slug: "company",
-        title: "Bourse humaine",
+        title: "Troc humain",
         description: "Une bourse où l'on investit dans des personnes.",
       },
       source,
@@ -314,7 +314,7 @@ describe("provenance", () => {
     const v = reviewExtractedRecord(
       {
         slug: "thought",
-        title: "Mixnet with a common pot for gas fees",
+        title: "Tandem club with a common pot for hall fees",
         properties: { provenance: "manual", "thought-format": "Texte" },
       },
       sourceText("Body."),
@@ -326,23 +326,23 @@ describe("provenance", () => {
 
 describe("drawn before: a note read again does not give its record twice", () => {
   const note = [
-    "## [[The standard model]]",
-    "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
-    "There is pattern on matter that just wait to be descovered",
-    "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force, now [[Electromagnetism]]",
-    "Yes, it is the only force that as no similar equation working on the quantum world.",
-    "So the standard model is really missing 95% of the universe's energy.",
+    "## [[The country loaf]]",
+    "It is the loaf that can make everyone happy, every tasting conclued. But not for a long week, no ?",
+    "There is pattern on bread that just wait to be descovered",
+    "The method of one big dough that tied all the doughs. It helped find a link to rye dough and wheat dough, now [[Fermentation]]",
+    "Yes, it is the only dough that as no similar formula working in the cold room.",
+    "So the country loaf is really missing 95% of the bakery's orders.",
   ].join("\n");
   const question = {
-    title: "Can the standard model explain gravity and dark matter?",
+    title: "Can the country loaf explain hydration and dark bread?",
     properties: {
       content:
-        "Gravity has no quantum equation like the other forces, and the standard model misses about 95% of the universe's energy.",
+        "Hydration has no cold formula like the other doughs, and the country loaf misses about 95% of the bakery's orders.",
     },
   };
   // Its body is the whole note: it says everything, so it tells no record apart.
   const wholeNote = {
-    title: "The standard model and the limits of physics",
+    title: "The country loaf and the limits of physics",
     properties: {},
     body: { content: note.replace("===", "") },
   };
@@ -354,12 +354,12 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
   it.each([
     [
-      "Gravity has no quantum equation like the other forces",
-      "Yes, it is the only force that as no similar equation working on the quantum world.",
+      "Hydration has no cold formula like the other doughs",
+      "Yes, it is the only dough that as no similar formula working in the cold room.",
     ],
     [
-      "The standard model misses most of the universe's energy",
-      "So the standard model is really missing 95% of the universe's energy.",
+      "The country loaf misses most of the bakery's orders",
+      "So the country loaf is really missing 95% of the bakery's orders.",
     ],
   ])("%s is the older record, whatever its kind", (title, excerpt) => {
     expect(match(title, excerpt)).toBe(question);
@@ -367,16 +367,16 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
   it.each([
     [
-      "The grand unified theory links electric and magnetic forces",
-      "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force",
+      "The grand unified method links rye and wheat doughs",
+      "The method of one big dough that tied all the doughs. It helped find a link to rye dough and wheat dough",
     ],
     [
-      "Matter has undiscovered patterns beyond the standard model",
-      "There is pattern on matter that just wait to be descovered",
+      "Bread has undiscovered patterns beyond the country loaf",
+      "There is pattern on bread that just wait to be descovered",
     ],
     [
-      "The standard model explains most studies but not for long",
-      "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
+      "The country loaf explains most studies but not for long",
+      "It is the loaf that can make everyone happy, every tasting conclued. But not for a long week, no ?",
     ],
   ])("%s is a record of its own", (title, excerpt) => {
     expect(match(title, excerpt)).toBeUndefined();
@@ -384,11 +384,11 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
   it("the same passage of the note is the same record", () => {
     const passage =
-      "The theory of one big force that tied all the forces. It helped find a link";
+      "The method of one big dough that tied all the doughs. It helped find a link";
     const older = { title: "Unification", properties: { content: passage } };
     expect(
       drawnBeforeMatch(
-        { title: "One force for everything", excerpt: passage },
+        { title: "One dough for everything", excerpt: passage },
         [older],
         { titleKey, noteText: note }
       )
@@ -397,15 +397,15 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
   describe("a passage an older body already holds in other words", () => {
     const overview = {
-      title: "Standard Model particles: fermions and bosons overview",
+      title: "Country Loaf ingredients: flours and starters overview",
       properties: {},
       body: {
         content: [
-          "Other fermions: two other generations act like the first four: Electron < Muon < Tau. The 2nd and 3rd generations are unstable and rapidly transform to the first generation. Why the 2nd and 3rd generations exist is unknown.",
+          "Other flours: two other batches act like the first four: Rye < Spelt < Emmer. The 2nd and 3rd batches are unstable and rapidly transform to the first batch. Why the 2nd and 3rd batches exist is unknown.",
           "",
-          "The Dirac equation describes them: (iγ^μ∂_μ + θg_μ - m)ψ = 0",
+          "The Calvel equation describes them: (f + w + s) / f = 1.72",
           "",
-          "Bosons: force => 4. Each force has its own boson: Photons (electromagnetism); Gluon (strong force); W and Z bosons (weak force).",
+          "Starters: levain => 4. Each dough has its own starter: Poolish (fermentation); Biga (stiff dough); old and new starters (slack dough).",
         ].join("\n"),
       },
     };
@@ -414,12 +414,12 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
     it.each([
       [
-        "Heavier generations of particles decay into the first generation",
-        "But the other 2 generations of particles are unstable, and rapidly transform to the first generation. And we don't know why 2nd and 3rd generation exists.",
+        "Heavier batches of ingredients decay into the first batch",
+        "But the other 2 batches of ingredients are unstable, and rapidly transform to the first batch. And we don't know why 2nd and 3rd batch exists.",
       ],
       [
-        "Each fundamental force is carried by its own boson",
-        ">Each force as is own boson",
+        "Each regular dough is raised by its own starter",
+        ">Each dough as is own starter",
       ],
     ])("%s is that record", (title, excerpt) => {
       expect(older(title, excerpt)).toBe(overview);
@@ -427,12 +427,12 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
     it.each([
       [
-        "Fermions come in three families of four",
-        "Nature made 2 other set of Fermions, acting like the other 4:",
+        "Flours come in three families of four",
+        "The mill makes 2 other set of Flours, acting like the other 4:",
       ],
       [
-        "A relativistic wave equation covers the matter particles",
-        "But there is the Dirac equation to describe it:",
+        "A baker's percentage formula covers the bread ingredients",
+        "But there is the Calvel equation to describe it:",
       ],
     ])("%s is a record of its own", (title, excerpt) => {
       expect(older(title, excerpt)).toBeUndefined();
@@ -441,11 +441,11 @@ describe("drawn before: a note read again does not give its record twice", () =>
 
   it("a title of three words is never matched by its words", () => {
     const older = {
-      title: "Physics",
-      properties: { content: "Gravity quantum equation, and more." },
+      title: "Baking",
+      properties: { content: "Hydration cold formula, and more." },
     };
     expect(
-      drawnBeforeMatch({ title: "Gravity quantum equation" }, [older], {
+      drawnBeforeMatch({ title: "Hydration cold formula" }, [older], {
         titleKey,
       })
     ).toBeUndefined();

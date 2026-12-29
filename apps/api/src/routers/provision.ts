@@ -50,6 +50,7 @@ import {
   readControlPlaneEntitlement,
   readControlPlaneEntitlementSync,
   readControlPlaneLink,
+  readPodOwnerAccess,
   TrustedIssuerService,
   type ControlPlaneLink,
 } from "@synap/database";
@@ -904,6 +905,21 @@ export async function podDiagnosticsReader(
   return statusReader(c, cp);
 }
 
+/** `owner` of the details status: the pod's owner, none, or a failed read. */
+async function readOwnerForCp(): Promise<
+  | { read: "ok"; email: string; access: unknown }
+  | { read: "none" }
+  | { read: "failed" }
+> {
+  try {
+    const owner = await readPodOwnerAccess();
+    return owner ? { read: "ok", ...owner } : { read: "none" };
+  } catch (err) {
+    logger.warn({ err }, "provision status: owner read failed");
+    return { read: "failed" };
+  }
+}
+
 provisionRouter.get("/status", async (c) => {
   try {
     // The CP connection is POD-level state: the link the registration or
@@ -1125,6 +1141,11 @@ provisionRouter.get("/status", async (c) => {
       // the level, whether the host still reports, the open alerts. A failed
       // read is `{ read: "failed" }`, never "ok".
       resources: await podResourcesStatus(),
+      // Who owns this pod now, for the CP to reconcile its own record when an
+      // ownership notice was lost. Details readers only (the CP's signed call
+      // or a pod admin): never in the public answer above, it names an email.
+      // Same projection the ownership notice sends. A failed read says so.
+      owner: await readOwnerForCp(),
       // Split-brain status (for frontend banner + CP dashboard)
       ...(await (async () => {
         try {

@@ -1,6 +1,6 @@
 /**
  * Round 29 of the import dogfood: a meeting note with no "#" heading whose
- * topics are numbered lines ("2. Paymaster", trailing spaces) with "-"
+ * topics are numbered lines ("2. Treasurer", trailing spaces) with "-"
  * bullets under them was ONE section, because the next line of a numbered
  * title is a list line too. Ten ideas then folded under one kept record.
  *
@@ -64,7 +64,7 @@ describe("a numbered title with bullets of the other marker opens a section", ()
 
   it("a flat numbered list, a flat bullet list and a nested item stay one section", () => {
     expect(noteSections("1. One\n2. Two\n3. Three")).toHaveLength(1);
-    expect(noteSections("Notes.\n- Electron\n- Quarks")).toHaveLength(1);
+    expect(noteSections("Notes.\n- Electron\n- Barley")).toHaveLength(1);
     // Four spaces in: a nested item, not a title.
     expect(noteSections("Notes.\n    1. Deep topic\n- Line")).toHaveLength(1);
   });

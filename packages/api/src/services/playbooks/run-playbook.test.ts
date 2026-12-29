@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   deriveForceProposeWrites,
+  deriveRunForceProposeWrites,
   buildRunSessionMetadata,
   buildDefinitionSnapshot,
   IDEMPOTENCY_NON_REUSABLE_SESSION_STATUSES,
@@ -34,6 +35,43 @@ describe("deriveForceProposeWrites (propose-only governance stamp)", () => {
     // A truthy-but-not-true value must NOT enable it (mirrors the old `=== true`).
     expect(
       deriveForceProposeWrites({ governance: { forceProposeWrites: "yes" } })
+    ).toBe(false);
+  });
+});
+
+describe("deriveRunForceProposeWrites (which runs ask first)", () => {
+  it("an automation that asks first stamps an unstamped playbook's run", () => {
+    // Founder, 27 Dec 2026, session dacc0961: the `playbook_run` step of an
+    // automation stamped `forceProposeWrites` hands the spine its flag.
+    expect(
+      deriveRunForceProposeWrites({
+        playbookMetadata: {},
+        automationAsksFirst: true,
+      })
+    ).toBe(true);
+  });
+
+  it("the playbook's own stamp and a proposing batch still stamp it", () => {
+    expect(
+      deriveRunForceProposeWrites({
+        playbookMetadata: { governance: { forceProposeWrites: true } },
+      })
+    ).toBe(true);
+    expect(
+      deriveRunForceProposeWrites({
+        playbookMetadata: null,
+        batchProposeWrites: true,
+      })
+    ).toBe(true);
+  });
+
+  it("control: nothing asks first, nothing is stamped", () => {
+    expect(
+      deriveRunForceProposeWrites({
+        playbookMetadata: {},
+        batchProposeWrites: false,
+        automationAsksFirst: false,
+      })
     ).toBe(false);
   });
 });

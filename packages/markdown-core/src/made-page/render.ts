@@ -682,35 +682,56 @@ const NOTE = /^\s*notes\s?:/i;
 const isNote = (node: MdNode) =>
   node.type === "paragraph" && NOTE.test(plain(kids(node)));
 
+interface Slide {
+  /** Its heading's words; empty for a slide with none. */
+  title: string;
+  head: string;
+  body: MdNode[];
+}
+
+/** The slides, in order: what `bodySlides` draws and `pageOutline` lists. */
+function deck(o: Outline, facts: Facts): Slide[] {
+  // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
+  const slides: Slide[] = [
+    {
+      title: o.title,
+      head: `${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}`,
+      body: o.lead.body,
+    },
+  ];
+  for (const s of o.sections) {
+    if (s === o.lead) continue;
+    slides.push({
+      title: s.heading ? plain(kids(s.heading)) : "",
+      head: s.heading ? `<h2>${inline(kids(s.heading))}</h2>` : "",
+      body: s.body,
+    });
+  }
+  const named = o.sections.filter((s) => s.heading !== null);
+  if (facts.recipe.template === "recap" && named.length > 0) {
+    slides.push({
+      title: facts.words.recap,
+      head: `<h2>${facts.words.recap}</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
+      body: [],
+    });
+  }
+  return slides;
+}
+
+const slideId = (n: number) => `slide-${n}`;
+
 function bodySlides(o: Outline, facts: Facts): string {
-  const { template, settings } = facts.recipe;
-  const slides: string[] = [];
-  const add = (head: string, body: MdNode[]) => {
-    const n = slides.length + 1;
+  const { settings } = facts.recipe;
+  const draw = ({ head, body }: Slide, i: number) => {
     const notes = settings.notes ? body.filter(isNote) : [];
     const aside = notes.length
       ? `<aside class="notes" aria-label="${facts.words.notes}">${notes
           .map((p) => `<p>${inline(kids(p))}</p>`)
           .join("")}</aside>`
       : "";
-    slides.push(
-      `<section class="slide" data-slide data-block-id="slide-${n}"><div class="stage">${head}${blocks(body.filter((b) => !isNote(b)))}</div>${aside}</section>`
-    );
+    return `<section class="slide" data-slide data-block-id="${slideId(i + 1)}"><div class="stage">${head}${blocks(body.filter((b) => !isNote(b)))}</div>${aside}</section>`;
   };
-  // Slide 1 is the title slide; the lead text rides on it. Each h2 is a slide.
-  add(`${eyebrow(facts)}<h1>${esc(o.title)}</h1>${byline(facts)}`, o.lead.body);
-  for (const s of o.sections) {
-    if (s === o.lead) continue;
-    add(s.heading ? `<h2>${inline(kids(s.heading))}</h2>` : "", s.body);
-  }
-  const named = o.sections.filter((s) => s.heading !== null);
-  if (template === "recap" && named.length > 0) {
-    add(
-      `<h2>${facts.words.recap}</h2><ol>${named.map((s) => `<li>${inline(kids(s.heading!))}</li>`).join("")}</ol>`,
-      []
-    );
-  }
-  return slides.join("");
+  return deck(o, facts).map(draw).join("");
 }
 
 /**
@@ -724,25 +745,63 @@ export function countSpeakerNotes(markdown: string): number {
     .filter(isNote).length;
 }
 
-/** The whole page, as one self-contained HTML string. */
-export function renderPage(input: RenderPageInput): string {
+/** The document as the recipe reads it: its outline, and the facts it shows. */
+function read(input: RenderPageInput): { o: Outline; facts: Facts } {
   const { recipe } = input;
-  const { type, template, settings } = recipe;
+  const { type, settings } = recipe;
   const owner = input.variables?.owner ?? null;
   const lang = input.lang ?? "en";
   const date = pageDate(input.variables?.date ?? null, lang);
   const root = parseMarkdown(input.markdown) as unknown as MdNode;
   fillNodes(root, { title: input.title, owner, date });
-  const o = outline(root, input.title, type);
   // A name shows where the recipe puts it, never by default; `{{owner}}`
   // written in the document is the writer's own choice.
   const named = settings.byline === true || settings.cover === "byline";
-  const facts: Facts = {
-    recipe,
-    words: WORDS[lang],
-    owner: named ? owner : null,
-    date: named ? date : null,
+  return {
+    o: outline(root, input.title, type),
+    facts: {
+      recipe,
+      words: WORDS[lang],
+      owner: named ? owner : null,
+      date: named ? date : null,
+    },
   };
+}
+
+/** One place in a made page a reader can go to. */
+export interface PagePlace {
+  /** The `data-block-id` of the block it opens at, or `PAGE_TOP`. */
+  id: string;
+  /** Its heading's words; empty for a slide with none. */
+  title: string;
+}
+export const PAGE_TOP = "top";
+
+/**
+ * Where a reader can go in the page `renderPage` makes of the same input:
+ * every slide, or the top and each named section. A PDF's pages are not known
+ * here: the browser or the engine cuts them.
+ */
+export function pageOutline(input: RenderPageInput): PagePlace[] {
+  const { o, facts } = read(input);
+  if (input.recipe.type === "slides")
+    return deck(o, facts).map(({ title }, i) => ({
+      id: slideId(i + 1),
+      title,
+    }));
+  return [
+    { id: PAGE_TOP, title: o.title },
+    ...o.sections.flatMap((s, i) =>
+      s.heading ? [{ id: sectionId(i + 1), title: plain(kids(s.heading)) }] : []
+    ),
+  ];
+}
+
+/** The whole page, as one self-contained HTML string. */
+export function renderPage(input: RenderPageInput): string {
+  const { type, template, settings } = input.recipe;
+  const lang = input.lang ?? "en";
+  const { o, facts } = read(input);
   const ink = settings.theme === "ink";
   const [css, body] =
     type === "slides"

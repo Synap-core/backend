@@ -5,8 +5,9 @@
  * drawn plain so a press is a click; the frame is replaced by what it is
  * handed, so the preview is read as the HTML it would run.
  *
- * The popover is a double: where the focus goes inside a step is checked here,
- * Esc and the return to the button are HeroUI's own and are not.
+ * The popover and the full page's modal are doubles: where the focus goes
+ * inside a step, and what Esc leads to, are checked here; that Esc reaches them
+ * and that the focus returns to the button are HeroUI's own and are not.
  *
  * Every state is COUNTED (rule ui-composition §0.3): at most 15 controls,
  * exactly ONE filled button.
@@ -37,6 +38,8 @@ const h = vi.hoisted(() => ({
   /** What makePage does: answer, refuse with a code, or not answer yet. */
   make: "ok" as
     "ok" | "FORBIDDEN" | "CONFLICT" | "INTERNAL_SERVER_ERROR" | "waits",
+  /** While it `waits`: the pod's answer, when the test gives it. */
+  answer: (() => {}) as (make: "ok" | "CONFLICT" | "FORBIDDEN") => void,
   /** `documents.madePages`: the pages the pod holds. */
   pages: { isError: false, list: [] as unknown[] },
   engine: "ok",
@@ -230,26 +233,57 @@ vi.mock("../../../lib/trpc", async () => {
                 }
               ) => {
                 h.sent.push(input);
-                if (h.make === "waits") return;
-                // As the pod: said once, the changes are replaced.
-                const refuses =
-                  h.make === "CONFLICT" ? !input.replaceEdits : h.make !== "ok";
-                if (refuses) {
-                  const refusal = { data: { code: h.make } };
-                  setError(refusal);
-                  o?.onError?.(refusal);
-                  return;
-                }
-                setError(null);
-                const made: Made = { pageId: PAGE, outcome: "created" };
-                opts?.onSuccess?.(made);
-                o?.onSuccess?.(made);
+                const answer = (make: string) => {
+                  // As the pod: said once, the changes are replaced.
+                  const refuses =
+                    make === "CONFLICT" ? !input.replaceEdits : make !== "ok";
+                  if (refuses) {
+                    const refusal = { data: { code: make } };
+                    setError(refusal);
+                    o?.onError?.(refusal);
+                    return;
+                  }
+                  setError(null);
+                  const made: Made = { pageId: PAGE, outcome: "created" };
+                  opts?.onSuccess?.(made);
+                  o?.onSuccess?.(made);
+                };
+                if (h.make === "waits") h.answer = answer;
+                else answer(h.make);
               },
             };
           },
         },
       },
     },
+  };
+});
+
+/** The address, followed as Next follows it: `pushState`, `replaceState`, Back. */
+vi.mock("next/navigation", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const heard = new Set<() => void>();
+  const tell = () => heard.forEach((f) => f());
+  for (const name of ["pushState", "replaceState"] as const) {
+    const real = window.history[name].bind(window.history);
+    window.history[name] = (...args) => {
+      real(...args);
+      tell();
+    };
+  }
+  window.addEventListener("popstate", tell);
+  return {
+    ...(await importOriginal<object>()),
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (f) => {
+            heard.add(f);
+            return () => heard.delete(f);
+          },
+          () => window.location.search
+        )
+      ),
   };
 });
 
@@ -290,6 +324,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
         type={p.type === "submit" ? "submit" : "button"}
         data-color={(p.color as string) ?? "default"}
         aria-label={p["aria-label"] as string}
+        className={p.className as string}
+        aria-expanded={p["aria-expanded"] as boolean}
         disabled={(p.isDisabled as boolean) || undefined}
         onClick={() => void p.onPress?.()}
       >
@@ -320,8 +356,32 @@ vi.mock("@heroui/react", async (importOriginal) => {
       </span>
     );
   };
-  const PopoverContent = (p: P) =>
-    useContext(Pop).open ? <div role="dialog">{p.children}</div> : null;
+  const PopoverContent = (p: P) => {
+    const { open, set } = useContext(Pop);
+    return open ? (
+      <div
+        role="dialog"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") set(false);
+        }}
+      >
+        {p.children}
+      </div>
+    ) : null;
+  };
+  /** `Modal`: drawn only while open; Esc asks it to close. */
+  const Modal = (p: P) =>
+    p.isOpen ? (
+      <div
+        role="dialog"
+        data-full-page=""
+        onKeyDown={(e) => {
+          if (e.key === "Escape") (p.onClose as () => void)();
+        }}
+      >
+        {p.children}
+      </div>
+    ) : null;
   /** One change handler shared by a group's options. */
   const Group = createContext<{ value: unknown; set: (v: string) => void }>({
     value: null,
@@ -433,6 +493,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
     Popover,
     PopoverTrigger,
     PopoverContent,
+    Modal,
+    ModalContent: Pass,
     Tabs,
     Tab: () => null,
     Select,
@@ -523,6 +585,7 @@ async function open() {
 
 beforeEach(() => {
   setAmbientCatalogLocale("en");
+  window.history.replaceState(null, "", `/open/document/${DOC}`);
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -607,12 +670,12 @@ describe("personalize", () => {
 
   it("the preview is the page the pod would store, in the document's brand, reading nothing", async () => {
     await open();
-    const frame = panel().querySelector("[data-frame]")!;
     expect(preview()).toContain("<h1>Launch plan</h1>");
     // Nobody is named until the person asks for it.
     expect(preview()).not.toContain("Camille Roy");
     await type(select("Cover"), "byline");
     expect(preview()).toContain("Camille Roy · 26 Dec 2026");
+    const frame = panel().querySelector("[data-frame]")!;
     expect(frame.getAttribute("data-brand-of")).toBe(DOC);
     expect(frame.getAttribute("data-reads")).toBe("none");
     expect(frame.closest("[inert]")).toBeTruthy();
@@ -977,60 +1040,74 @@ describe("share, in the same panel", () => {
     expect(who().textContent).not.toContain("invited");
   });
 
-  it("the fullest Share: public, many people, a changed source: 15 controls at most, whatever is under way", async () => {
-    h.pages.list = [held()];
-    h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    h.source = {
-      isError: false,
-      data: {
-        madeFrom: {
-          documentId: DOC,
-          revision: 2,
-          recipe: defaultRecipe("page"),
-          lang: "en",
+  it.each([
+    ["as made", false],
+    // "Make it again" takes the place of Regenerate, which would bring back
+    // the older settings.
+    ["with other settings since", true],
+  ])(
+    "the fullest Share (public, many people, a changed source), %s: 15 controls at most, whatever is under way",
+    async (_, moved) => {
+      h.pages.list = [held()];
+      h.publicCopy = { ...h.publicCopy, publication: LIVE };
+      h.source = {
+        isError: false,
+        data: {
+          madeFrom: {
+            documentId: DOC,
+            revision: 2,
+            recipe: defaultRecipe("page"),
+            lang: "en",
+          },
+          source: { id: DOC, title: "Launch plan", revision: 5 },
+          changed: true,
         },
-        source: { id: DOC, title: "Launch plan", revision: 5 },
-        changed: true,
-      },
-    };
-    h.people = Array.from({ length: 5 }, (_, i) => ({
-      shareId: `s${i}`,
-      email: `p${i}@x.io`,
-      name: null,
-      status: "joined",
-      expiresAt: new Date(2099, 5, 1),
-    }));
-    await open();
-    await click(named("Share…"));
-    const email = () =>
-      panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
-    const counts: Record<string, number> = { atRest: controls().length };
-    // Somebody who has it already, with an end date: the longest form.
-    await type(email(), "p0@x.io");
-    counts.inviting = controls().length;
-    await click(named("Invite", panel()));
-    expect(named("Copy invite link", panel())).toBeTruthy();
-    counts.linkGiven = controls().length;
-    // The clipboard refuses here (no such door in this document).
-    await click(named("Copy invite link", panel()));
-    expect(
-      panel().querySelector("[aria-label='Invite link for p0@x.io']")
-    ).toBeTruthy();
-    counts.linkByHand = controls().length;
-    const stop = [...panel().querySelectorAll("[hidden] button")].find(
-      (b) => b.textContent === "Stop sharing"
-    );
-    await click(stop);
-    counts.stopping = controls().length;
-    expect(counts).toEqual({
-      atRest: 14,
-      inviting: 15,
-      linkGiven: 15,
-      linkByHand: 15,
-      stopping: 15,
-    });
-    expect(filled()).toEqual(["Copy link"]);
-  });
+      };
+      h.people = Array.from({ length: 5 }, (_, i) => ({
+        shareId: `s${i}`,
+        email: `p${i}@x.io`,
+        name: null,
+        status: "joined",
+        expiresAt: new Date(2099, 5, 1),
+      }));
+      await open();
+      if (moved) await type(select("Cover"), "none");
+      await click(named("Share…"));
+      const email = () =>
+        panel().querySelector<HTMLInputElement>(
+          "[aria-label='Email address']"
+        )!;
+      expect(Boolean(named("Make it again", panel()))).toBe(moved);
+      expect(Boolean(named("Regenerate", panel()))).toBe(!moved);
+      expect(panel().textContent).toContain("changed since this page was made");
+      const counts: Record<string, number> = { atRest: controls().length };
+      // Somebody who has it already, with an end date: the longest form.
+      await type(email(), "p0@x.io");
+      counts.inviting = controls().length;
+      await click(named("Invite", panel()));
+      expect(named("Copy invite link", panel())).toBeTruthy();
+      counts.linkGiven = controls().length;
+      // The clipboard refuses here (no such door in this document).
+      await click(named("Copy invite link", panel()));
+      expect(
+        panel().querySelector("[aria-label='Invite link for p0@x.io']")
+      ).toBeTruthy();
+      counts.linkByHand = controls().length;
+      const stop = [...panel().querySelectorAll("[hidden] button")].find(
+        (b) => b.textContent === "Stop sharing"
+      );
+      await click(stop);
+      counts.stopping = controls().length;
+      expect(counts).toEqual({
+        atRest: 14,
+        inviting: 15,
+        linkGiven: 15,
+        linkByHand: 15,
+        stopping: 15,
+      });
+      expect(filled()).toEqual(["Copy link"]);
+    }
+  );
 
   it.each([
     ["not published", null, 0, 9],
@@ -1166,6 +1243,501 @@ describe("share, in the same panel", () => {
     await click(named("Share…"));
     await click(named("Make it again"));
     expect(panel().textContent).toContain("shows the writer’s name");
+  });
+});
+
+describe("the full page", () => {
+  const full = () => host.querySelector("[data-full-page]");
+  /** The browser's history answers a moment later. */
+  const settled = (go: () => void) =>
+    act(async () => {
+      go();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  const press = (name: string) =>
+    settled(() => (named(name) as HTMLElement).click());
+  const mountDoor = () =>
+    mount(
+      <PageMenu
+        documentId={DOC}
+        title="Launch plan"
+        workspaceId={SPACE}
+        spaceName="Menteo"
+      />
+    );
+  const openFull = async () => {
+    await open();
+    await click(named("Open as full page"));
+    expect(full()).toBeTruthy();
+  };
+
+  /** On a wide window, or a narrow one; a place in the list is a door, not a control. */
+  const counted = (hiddenAt: "lg" | "max-lg") =>
+    controls().filter(
+      (c) =>
+        c.getAttribute("role") !== "option" &&
+        !c.closest(`[class~="${hiddenAt}:hidden"]`)
+    );
+  const wide = () => counted("lg");
+  const narrow = () => counted("max-lg");
+  const places = () => [
+    ...panel().querySelectorAll<HTMLElement>("[role=option]"),
+  ];
+  const place = () =>
+    places().find((o) => o.getAttribute("aria-selected") === "true")
+      ?.textContent;
+
+  it.each([
+    ["Page", 14],
+    ["Slides", 14],
+    ["PDF", 14],
+  ])(
+    "%s: %i controls, ONE filled, a preview to scroll",
+    async (name, count) => {
+      await openFull();
+      await click(named(name, panel()));
+      // Instead of the panel, never over it.
+      expect(host.querySelectorAll("[role=dialog]")).toHaveLength(1);
+      expect(wide()).toHaveLength(count);
+      expect(filled()).toEqual(["Share…"]);
+      expect(preview()).toContain("Launch plan");
+      expect(
+        panel().querySelector("[data-frame]")!.closest("[inert]")
+      ).toBeNull();
+      expect(h.sent).toEqual([]);
+      expect(h.asked).toEqual([]);
+    }
+  );
+
+  it("is the panel's settings, both ways, and only Just save makes anything", async () => {
+    await open();
+    await click(named("Update", panel()));
+    await type(select("Width"), "wide");
+    await click(named("Open as full page"));
+    expect(full()).toBeTruthy();
+    expect(select("Width").value).toBe("wide");
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Update");
+    await type(select("Cover"), "none");
+    await press("Back to document");
+    expect(full()).toBeNull();
+    // The panel is there again, as the full page left it.
+    expect(select("Cover").value).toBe("none");
+    expect(h.sent).toEqual([]);
+    await click(named("Just save"));
+    expect(h.sent).toEqual([
+      expect.objectContaining({
+        template: "update",
+        settings: {
+          theme: "paper",
+          width: "wide",
+          cover: "none",
+          contents: false,
+        },
+      }),
+    ]);
+  });
+
+  it("the address follows the settings in place, so one Back leaves it", async () => {
+    await open();
+    const entries = window.history.length;
+    await click(named("Open as full page"));
+    expect(window.location.search).toBe("?make=page.report");
+    const frame = panel().querySelector("[data-frame]")!;
+    await type(select("Width"), "wide");
+    // Another page is another frame: a frame handed new HTML may add an entry.
+    expect(frame.isConnected).toBe(false);
+    await click(named("Slides", panel()));
+    await click(named("Recap", panel()));
+    expect(window.location.search).toBe("?make=slides.recap");
+    expect(window.history.length).toBeLessThanOrEqual(entries + 1);
+    await settled(() => window.history.back());
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(
+      panel().querySelector("[role=tab][aria-selected=true]")?.textContent
+    ).toBe("Slides");
+  });
+
+  const forward = () => settled(() => window.history.forward());
+
+  it("Forward over Saved: settings moved there are never said to be saved", async () => {
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    expect(named("Edit settings")).toBeTruthy();
+    await forward();
+    expect(full()).toBeTruthy();
+    await type(select("Width"), "wide");
+    await settled(() => window.history.back());
+    expect(named("Edit settings")).toBeUndefined();
+    expect(panel().textContent).not.toContain("Saved");
+    expect(select("Width").value).toBe("wide");
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("Forward over changed by hand: the yes is for that page alone", async () => {
+    h.make = "CONFLICT";
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    expect(named("Replace the changes")).toBeTruthy();
+    await forward();
+    await click(named("Update", panel()));
+    await settled(() => window.history.back());
+    expect(named("Replace the changes")).toBeUndefined();
+    // The other page is asked about by itself, before anything is replaced.
+    await click(named("Just save"));
+    expect(h.sent.map((m) => [m.template, m.replaceEdits])).toEqual([
+      ["report", false],
+      ["update", false],
+    ]);
+    expect(named("Replace the changes")).toBeTruthy();
+  });
+
+  it("a save refused while the settings move: both places say nothing was saved", async () => {
+    const line = () => panel().textContent!.includes("nothing was saved");
+    h.make = "waits";
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Just save"));
+    await forward();
+    await type(select("Width"), "wide");
+    expect(line()).toBe(false);
+    await act(async () => h.answer("CONFLICT"));
+    expect(line()).toBe(true);
+    // One line, no control.
+    expect(wide()).toHaveLength(14);
+    await settled(() => window.history.back());
+    expect(line()).toBe(true);
+    expect(controls()).toHaveLength(15);
+    // The next try is a new one.
+    h.make = "ok";
+    await click(named("Just save"));
+    await click(named("Edit settings"));
+    expect(line()).toBe(false);
+  });
+
+  it("two Escs before the browser went back leave the full page once", async () => {
+    await openFull();
+    const went = vi.spyOn(window.history, "back");
+    const esc = () =>
+      void select("Width").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    await settled(() => {
+      esc();
+      esc();
+    });
+    expect(went).toHaveBeenCalledTimes(1);
+    expect(full()).toBeNull();
+    // Opened again, it can be left again.
+    await forward();
+    await settled(esc);
+    expect(went).toHaveBeenCalledTimes(2);
+    expect(full()).toBeNull();
+    went.mockRestore();
+  });
+
+  it("Forward over a closed panel: Share… still leads to its step", async () => {
+    await openFull();
+    await settled(() => window.history.back());
+    await click(named("Close", panel()));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await forward();
+    expect(full()).toBeTruthy();
+    await press("Share…");
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Who can see it now");
+  });
+
+  it("after a reload, Back to document leaves no second entry of it", async () => {
+    await openFull();
+    const entries = window.history.length;
+    await type(select("Width"), "wide");
+    // The page is gone and comes back; its history entry is the browser's.
+    act(() => root.unmount());
+    root = createRoot(host);
+    mountDoor();
+    expect(full()).toBeTruthy();
+    const went = vi.spyOn(window.history, "back");
+    await press("Back to document");
+    expect(went).toHaveBeenCalledTimes(1);
+    went.mockRestore();
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("nothing in the preview is a link, in the full page or the panel", async () => {
+    h.body =
+      "See [the plan](https://example.com/plan).\n\n## Goals\n\nA.\n\n## Next\n\nB.\n";
+    await open();
+    expect(preview()).toContain("the plan</a>");
+    expect(preview()).not.toMatch(/<a [^>]*href/);
+    await click(named("Open as full page"));
+    await click(named("PDF", panel()));
+    // A PDF report lists its own contents, as links in the made page.
+    expect(preview()).toContain("Goals</a>");
+    expect(preview()).not.toMatch(/<a [^>]*href/);
+  });
+
+  it("a reload opens it as it was, and Back to document still leaves it", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/open/document/${DOC}?make=slides.recap.notes_true`
+    );
+    mountDoor();
+    expect(full()).toBeTruthy();
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Recap");
+    expect(
+      panel().querySelector<HTMLInputElement>("input[type=checkbox]")!.checked
+    ).toBe(true);
+    expect(h.sent).toEqual([]);
+    await press("Back to document");
+    expect(full()).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(panel().textContent).toContain("Make a page");
+  });
+
+  it("an address that cannot be read opens on the defaults, and is put right", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/open/document/${DOC}?make=slides.recap.theme_plaid`
+    );
+    mountDoor();
+    expect(
+      panel().querySelector("[role=radio][aria-checked=true]")?.textContent
+    ).toBe("Pitch");
+    expect(window.location.search).toBe("?make=slides.pitch");
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a narrow window: the preview, and the settings behind one button", async () => {
+    await openFull();
+    // Back, the three types, Settings, More, Share.
+    expect(narrow()).toHaveLength(7);
+    expect(named("Settings")?.getAttribute("aria-expanded")).toBe("false");
+    await click(named("Settings"));
+    expect(named("Settings")?.getAttribute("aria-expanded")).toBe("true");
+    expect(narrow()).toHaveLength(15);
+    await click(named("Settings"));
+    // The name is typed there, so it is shown for that.
+    await click(named("Save as my template"));
+    expect(
+      narrow().some((c) => c.getAttribute("aria-label") === "Template name")
+    ).toBe(true);
+    expect(narrow()).toHaveLength(15);
+  });
+
+  /** A frame in the preview's box, as the mocked one is none. */
+  const fakeFrame = () => {
+    const frame = document.createElement("iframe");
+    panel().querySelector("[data-made-page-preview]")!.append(frame);
+    const asked: unknown[] = [];
+    frame.contentWindow!.postMessage = ((m: unknown) =>
+      void asked.push(m)) as typeof window.postMessage;
+    const posts = (
+      data: unknown,
+      over: { origin?: string; source?: Window } = {}
+    ) =>
+      act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: frame.contentWindow,
+            origin: "null",
+            data,
+            ...over,
+          })
+        );
+      });
+    const says = (id: string, first = false, origin = "null") =>
+      posts({ type: "synap:preview:at", id, first }, { origin });
+    return { frame, asked, says, posts };
+  };
+
+  it("lists the slides: a press shows one, and the list follows the page", async () => {
+    h.body = "Lead.\n\n## Goals\n\nShip it.\n\n## Numbers\n\nTwo.\n";
+    await openFull();
+    await click(named("Slides", panel()));
+    expect(places().map((o) => o.textContent)).toEqual([
+      "1Launch plan",
+      "2Goals",
+      "3Numbers",
+    ]);
+    expect(place()).toBe("1Launch plan");
+    const { frame, asked, says } = fakeFrame();
+    const seen: (string | null)[] = [];
+    for (const o of places())
+      o.scrollIntoView = () => void seen.push(o.textContent);
+    await click(places()[2]);
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "slide-3" }]);
+    // The marked row stays in sight in a long list.
+    expect(seen).toEqual(["3Numbers"]);
+    expect(place()).toBe("3Numbers");
+    await says("slide-2");
+    expect(place()).toBe("2Goals");
+    // Only its own frame, and only a place of this page.
+    await says("slide-3", false, "https://evil.example");
+    await says("slide-99");
+    expect(place()).toBe("2Goals");
+    // Drawn again, by a setting or the theme, it goes back to where the reader
+    // was; scrolled there, it stays.
+    asked.length = 0;
+    await says("slide-1", true);
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "slide-2" }]);
+    expect(place()).toBe("2Goals");
+    await says("slide-1");
+    expect(asked).toHaveLength(1);
+    expect(place()).toBe("1Launch plan");
+    frame.remove();
+  });
+
+  it("a heading with no words is numbered as what it is", async () => {
+    // A picture is not drawn, so its heading says nothing.
+    h.body = "## Goals\n\nA.\n\n## ![](x.png)\n\nB.\n";
+    await openFull();
+    expect(places().map((o) => o.textContent)).toEqual([
+      "Launch plan",
+      "Goals",
+      "Section 2",
+    ]);
+    await click(named("Slides", panel()));
+    expect(places().map((o) => o.textContent)).toEqual([
+      "1Launch plan",
+      "2Goals",
+      "3Slide 3",
+    ]);
+  });
+
+  it("lists a page's sections, one tab stop, the arrows move", async () => {
+    h.body = "Lead.\n\n## Goals\n\nShip it.\n\n## Numbers\n\nTwo.\n";
+    await openFull();
+    expect(places().map((o) => o.textContent)).toEqual([
+      "Launch plan",
+      "Goals",
+      "Numbers",
+    ]);
+    expect(places().map((o) => o.tabIndex)).toEqual([0, -1, -1]);
+    const { frame, asked } = fakeFrame();
+    await act(async () => {
+      places()[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(asked).toEqual([{ type: "synap:preview:show", id: "section-2" }]);
+    expect(document.activeElement).toBe(places()[1]);
+    frame.remove();
+  });
+
+  it("Esc leads back to the panel", async () => {
+    await openFull();
+    await settled(() =>
+      select("Width").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      )
+    );
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Make a page");
+  });
+
+  it("Share… leads to the panel's own sharing step, and makes nothing", async () => {
+    await openFull();
+    await click(named("Slides", panel()));
+    await press("Share…");
+    expect(full()).toBeNull();
+    expect(panel().textContent).toContain("Who can see it now");
+    expect(named("The slides", panel())).toBeTruthy();
+    expect(filled()).toEqual(["Make it"]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("Esc inside the preview's frame leaves too, asked by that frame alone", async () => {
+    await openFull();
+    const { frame, posts } = fakeFrame();
+    const leave = { type: "synap:preview:leave" };
+    await posts(leave, { origin: "https://evil.example" });
+    await posts(leave, { source: window });
+    await settled(() => {});
+    expect(full()).toBeTruthy();
+    await posts(leave);
+    await settled(() => {});
+    expect(full()).toBeNull();
+    frame.remove();
+  });
+
+  it("Esc while naming a template ends the naming only, in both places", async () => {
+    const esc = (el: Element) =>
+      settled(
+        () =>
+          void el.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+          )
+      );
+    const name = () =>
+      panel().querySelector("input[aria-label='Template name']");
+    await openFull();
+    await click(named("Save as my template"));
+    await esc(name()!);
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    // The field is gone: the focus goes to the title, inside the page.
+    expect(document.activeElement?.tagName).toBe("H1");
+    // From another control, and from the frame.
+    await click(named("Save as my template"));
+    await esc(select("Width"));
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    await click(named("Save as my template"));
+    const { frame, posts } = fakeFrame();
+    await posts({ type: "synap:preview:leave" });
+    expect(name()).toBeNull();
+    expect(full()).toBeTruthy();
+    frame.remove();
+    await press("Back to document");
+    await click(named("Save as my template"));
+    await esc(name()!);
+    expect(name()).toBeNull();
+    expect(panel().textContent).toContain("Make a page");
+  });
+
+  it("says the document's facts beside the settings, each with its value", async () => {
+    await openFull();
+    const facts = panel().querySelector("dl")!;
+    expect([...facts.children].map((c) => c.textContent)).toEqual([
+      "{{title}}",
+      "Launch plan",
+      "{{owner}}",
+      "Camille Roy",
+      "{{date}}",
+      "26 Dec 2026",
+    ]);
+    // Once, not under the preview too.
+    expect(panel().textContent!.split("{{owner}}")).toHaveLength(2);
+  });
+
+  it("naming a template: the rest waits, ONE filled", async () => {
+    await openFull();
+    await click(named("Save as my template"));
+    expect(filled()).toEqual(["Save"]);
+    expect(wide()).toHaveLength(15);
+    await click(named("Cancel", panel()));
+    expect(filled()).toEqual(["Share…"]);
+  });
+
+  it("Undo and Redo are in the menu once there is something to walk", async () => {
+    await openFull();
+    expect(named("Undo")).toBeUndefined();
+    await type(select("Width"), "wide");
+    await click(named("Undo"));
+    expect(select("Width").value).toBe("narrow");
+    await click(named("Redo"));
+    expect(select("Width").value).toBe("wide");
   });
 });
 

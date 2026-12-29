@@ -227,7 +227,7 @@ const NAMED_PROJECT = randomUUID();
 describe("a proposal-less import apply under a run session that has a project", () => {
   it("files no record into the session's project; an op that names a project still files there", async () => {
     await q(
-      `insert into projects (id, user_id, name) values ($1,$2,'Hashguard')`,
+      `insert into projects (id, user_id, name) values ($1,$2,'Lantern')`,
       [NAMED_PROJECT, OWNER]
     );
     // No proposalId: this is the DIRECT path (`apply` with a proposalId goes

@@ -312,7 +312,7 @@ describe("a connected AI", () => {
     expect(radios().map((r) => r.value)).not.toContain("ask-first");
     const writes = document.querySelector('[data-testid="chooser-writes"]')!;
     expect(writes.textContent).toContain("How its writes land");
-    expect(writes.textContent).toContain("Asks first");
+    expect(writes.textContent).toContain("Checks with you");
     expect(body()).toContain("Nothing changes yet.");
     expect(button(/^Save$/)).toBeUndefined();
     await press(radio("ask-first"));

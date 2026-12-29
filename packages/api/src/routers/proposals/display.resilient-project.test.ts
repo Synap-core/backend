@@ -66,7 +66,7 @@ function vaultImport(): CompositeProposalData {
       {
         op: "create_project",
         ref: "vproject1",
-        name: "WineSafe",
+        name: "TrailMate",
         resilient: true,
       },
     ],
@@ -78,7 +78,7 @@ describe("buildProposalGraph — an import's resilient projects", () => {
     const graph = buildProposalGraph(vaultImport());
     expect(graph.projects).toEqual([
       { ref: "vproject0", name: "Smart contract dev", subjectRef: "c0_src0" },
-      { ref: "vproject1", name: "WineSafe" },
+      { ref: "vproject1", name: "TrailMate" },
     ]);
   });
 
@@ -88,7 +88,7 @@ describe("buildProposalGraph — an import's resilient projects", () => {
     Object.assign(op, { existingProjectId: SPACE });
     expect(buildProposalGraph(data).projects?.at(-1)).toEqual({
       ref: "vproject1",
-      name: "WineSafe",
+      name: "TrailMate",
       existingProjectId: SPACE,
     });
   });

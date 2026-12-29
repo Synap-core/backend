@@ -132,6 +132,8 @@ export interface BoardSceneArrow {
   end: BoardArrowEnd;
   /** The arrow's label. */
   text?: string;
+  /** How far it curves from a straight line; absent = straight. */
+  bend?: number;
   style?: BoardShapeStyle;
   /** `meta.relationId`: the pod relation this arrow draws. */
   relationId?: string;
@@ -522,6 +524,8 @@ export function buildBoardScene(records: unknown): BoardScene {
       };
       const text = shapeText(s.type, s.props);
       if (text) arrow.text = text.slice(0, BOARD_TEXT_MAX_CHARS);
+      const bend = num(s.props.bend);
+      if (bend) arrow.bend = bend;
       const arrowStyle = shapeStyle(s.props);
       if (arrowStyle) arrow.style = arrowStyle;
       const relationId = str(s.meta.relationId);

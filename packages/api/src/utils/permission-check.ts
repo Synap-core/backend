@@ -50,6 +50,7 @@ import {
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
+  runWithoutBoundingKey,
   callingKeyAttribution,
   computeProposalDedupHash,
   podGovernanceModeOf,
@@ -1129,13 +1130,23 @@ function judgedWriteOf(opts: {
   subjectType: string;
   action: string;
   releasesSessionBlocker?: SessionBlockerRelease;
+  changesOwnPendingPieces?: boolean;
 }): {
   subjectType: string;
   action: string;
   /** Rung 0's write for a release: the session update door's, exactly. */
   grantWrite?: GrantWriteInput;
   subjectEntityId?: string;
+  /** The door's own act, whose stricter rule still wins (`alsoRuledAs`). */
+  alsoRuledAs?: { subjectType: string; action: string };
 } {
+  if (opts.changesOwnPendingPieces && opts.subjectType === "whiteboard") {
+    return {
+      subjectType: "whiteboard",
+      action: "place",
+      alsoRuledAs: { subjectType: opts.subjectType, action: opts.action },
+    };
+  }
   const release = opts.releasesSessionBlocker;
   if (!release) return { subjectType: opts.subjectType, action: opts.action };
   return {
@@ -1220,6 +1231,17 @@ export interface PermissionCheckBaseOpts {
    * Any other link type has no cover and is judged as the delete it is.
    */
   releasesSessionBlocker?: SessionBlockerRelease;
+  /**
+   * This `whiteboard/update_shapes` or `delete_shapes` touches ONLY pieces the
+   * acting agent placed for this person and the person has not kept (founder,
+   * 28 Dec 2026). Set ONLY by `placeOnBoard`, from the board itself
+   * (`ownPendingBlockers`), and judged again under the board's lock. Revising a
+   * piece nobody kept is still PLACING it, so every rung (the key's grant, its
+   * spaces, the role, the agent's limit, floors, rules, the ceiling) judges it
+   * as `whiteboard/place`; a person's stricter rule on the act itself wins
+   * (`alsoRuledAs`). What is FILED keeps the door's own act.
+   */
+  changesOwnPendingPieces?: boolean;
   /**
    * The workspace a proposal or auto-approve receipt is FILED in, when it is
    * not the governance home: a shared role's row names no space, so its write
@@ -1570,7 +1592,10 @@ export async function checkPermissionOrPropose(
 export async function previewPermissionDecision(
   opts: PermissionCheckOpts
 ): Promise<PermissionDecisionPreview> {
-  const result = await evaluatePermission(withNamedSession(opts), true);
+  // A dry run records no refusal on a delegated turn's bounding key.
+  const result = await runWithoutBoundingKey(() =>
+    evaluatePermission(withNamedSession(opts), true)
+  );
   if ("__dryRunPropose" in result) return { decision: "propose" };
   if ("denied" in result) return { decision: "deny", reason: result.reason };
   if (result.granted === true) return { decision: "execute" };
@@ -1890,8 +1915,8 @@ async function evaluatePermission(
   // (`judged.grantWrite`); every other write as its own door.
   const grantDenied = await grantWriteDenial({
     ...(judged.grantWrite ?? {
-      subjectType,
-      action,
+      subjectType: judged.subjectType,
+      action: judged.action,
       workspaceId:
         opts.grantWorkspaceId !== undefined
           ? opts.grantWorkspaceId
@@ -2523,6 +2548,7 @@ async function evaluatePermission(
         // A blocker release is judged as its session's update (`judged`).
         subjectType: judged.subjectType,
         action: judged.action,
+        ...(judged.alsoRuledAs ? { alsoRuledAs: judged.alsoRuledAs } : {}),
         channelCapabilities,
         subjectProfileSlug,
         subjectEntityId:

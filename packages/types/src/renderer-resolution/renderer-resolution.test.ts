@@ -9,6 +9,7 @@ import {
   ENGINE_OBJECT_KINDS,
   HOME_OWNER_KINDS,
   HOST_SLOTS,
+  INSTALLED_UNKNOWN,
   PREFER_LOCAL_FALLBACK_OVER_SYSTEM_DEFAULT,
   RENDERER_RESOLUTION_CASES,
   pickEffectiveRenderer,
@@ -441,6 +442,128 @@ describe("the command bar slot (contract 22): a bundle cell, otherwise the fallb
     expect(resolve({ state: "failed" }, null)).toEqual({
       kind: "builtin",
       readFailed: true,
+    });
+  });
+});
+
+describe("an uninstalled or unknown look: installed is an input of the rule", () => {
+  const KEY = "cell:acme:gone";
+  const SUBJECT_CARD = {
+    kind: "entity" as const,
+    slot: "entity-card" as const,
+    entityId: "e1",
+    profileSlug: "deal",
+  };
+  const bound = (slot: string, source: string) => ({
+    state: "ok" as const,
+    result: {
+      [slot]: { kind: "cell", cellKey: KEY, props: {} },
+      sources: { [slot]: source },
+    },
+  });
+  const run = (
+    subject: Parameters<typeof resolveObjectRenderer>[0]["subject"],
+    effective: Parameters<typeof resolveObjectRenderer>[0]["effective"],
+    installed: Parameters<typeof resolveObjectRenderer>[0]["installed"],
+    localFallback:
+      "builtin" | { kind: "cell"; cellKey: string; props: object } | null
+  ) =>
+    resolveObjectRenderer({
+      subject,
+      effective,
+      installed,
+      host: { localFallback: () => localFallback as never },
+    });
+  const nothing = () => undefined;
+  const unknown = () => INSTALLED_UNKNOWN;
+  const CARD_PACK = {
+    kind: "cell" as const,
+    cellKey: "cell:pack:card",
+    props: {},
+  };
+
+  // Fails when the `installed(bound.ref.cellKey) !== undefined` line of the
+  // card branch is removed.
+  it("card: a bound look that is not installed falls to the host's card", () => {
+    expect(
+      run(SUBJECT_CARD, bound("entity-card", "workspace"), nothing, "builtin")
+    ).toEqual({
+      kind: "builtin",
+      readFailed: false,
+    });
+  });
+
+  // Same line: the system default is a binding too (pod admin has no such cell).
+  it("card: a system default that is not installed falls to the pack's card", () => {
+    expect(
+      run(SUBJECT_CARD, bound("entity-card", "default"), nothing, CARD_PACK)
+    ).toEqual({
+      kind: "cell",
+      ref: CARD_PACK,
+      via: "host-fallback",
+      readFailed: false,
+    });
+  });
+
+  // Fails when the new `installed(picked.ref.cellKey) === undefined` block of
+  // the entity-detail branch is removed.
+  it("page: a bound look that is not installed falls to the host's fallback", () => {
+    const page = { ...SUBJECT_CARD, slot: "entity-detail" as const };
+    expect(
+      run(page, bound("entity-detail", "profile"), nothing, "builtin")
+    ).toEqual({
+      kind: "builtin",
+      readFailed: false,
+    });
+    expect(run(page, bound("entity-detail", "profile"), nothing, null)).toEqual(
+      {
+        kind: "none",
+        readFailed: false,
+      }
+    );
+  });
+
+  // Fails when the `installed(bound.cellKey) !== undefined` line in
+  // `resolveObjectPage` is removed.
+  it("engine page: a bound look that is not installed falls to the host's fallback", () => {
+    const engine = {
+      kind: "engine" as const,
+      objectKind: "playbook" as const,
+      slot: "detail" as const,
+      objectId: "p1",
+    };
+    expect(
+      run(engine, bound("entity-detail", "workspace"), nothing, null)
+    ).toEqual({ kind: "none", readFailed: false });
+  });
+
+  // Fails when "unknown" is read as "nothing installed" (e.g. a check that
+  // only accepts an object answer), on all three paths.
+  it("an UNKNOWN installed set keeps the pod's look; it is not 'nothing installed'", () => {
+    const page = { ...SUBJECT_CARD, slot: "entity-detail" as const };
+    const engine = {
+      kind: "engine" as const,
+      objectKind: "playbook" as const,
+      slot: "detail" as const,
+      objectId: "p1",
+    };
+    expect(
+      run(SUBJECT_CARD, bound("entity-card", "workspace"), unknown, "builtin")
+    ).toMatchObject({
+      kind: "cell",
+      via: "binding",
+    });
+    expect(
+      run(page, bound("entity-detail", "profile"), unknown, "builtin")
+    ).toMatchObject({
+      kind: "cell",
+      via: "binding",
+    });
+    expect(
+      run(engine, bound("entity-detail", "workspace"), unknown, null)
+    ).toMatchObject({
+      kind: "cell",
+      via: "binding",
     });
   });
 });

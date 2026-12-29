@@ -138,6 +138,7 @@ import {
   entities,
   podSettings,
   messages,
+  users,
   eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
@@ -278,6 +279,8 @@ describe("a proposed decision asks the person (W3)", () => {
       entities,
       podSettings,
       messages,
+      // A decision's card speaks its owner's language (room-projector).
+      users,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -502,12 +505,12 @@ describe("a proposed decision asks the person (W3)", () => {
     });
   });
 
-  // Founder D1 (21 Dec 2026, plan aad5dabc S5): a card only when there is
-  // something to choose between. Accept / Reject is a person-only status
-  // move on the decision itself, its needs-you row derived from its status.
-  it("NO real alternatives ⇒ no card and no session: the person decides on the decision itself", async () => {
-    const sid = await session();
-    const homed = await decision(
+  // Founder D1 (21 Dec 2026, plan aad5dabc S5): outside a session, a card
+  // only when there is something to choose between. Accept / Reject is a
+  // person-only status move on the decision itself, its needs-you row
+  // derived from its status.
+  it("NO real alternatives and no open session ⇒ no card and no session: the person decides on the decision itself", async () => {
+    const bare = await decision(
       { decisionStatus: "proposed", summary: "Seats until usage data." },
       "ai_agent",
       { bare: true }
@@ -518,12 +521,87 @@ describe("a proposed decision asks the person (W3)", () => {
       decisionOptions: [OPTIONS[0]],
       alternatives: "We looked at usage pricing but it was too early.",
     });
-    await fire(homed, "create", sid);
+    // A session that ended is no home either.
+    const ended = await session();
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [
+      ended,
+    ]);
+    await fire(bare, "create", ended);
     await fire(one, "create");
-    expect(await slotsCarrying(homed)).toEqual([]);
+    expect(await slotsCarrying(bare)).toEqual([]);
     expect(await slotsCarrying(one)).toEqual([]);
     expect(h.createdSessions).toEqual([]);
     expect(h.notified).toEqual([]);
+  });
+
+  // Founder, 28 Dec 2026: an AI asking the person to decide inside a session
+  // asks in its room, even a plain yes / no.
+  it("NO real alternatives inside an open session ⇒ ONE Accept / Reject confirm there", async () => {
+    const sid = await session();
+    const homed = await decision(
+      { decisionStatus: "proposed", summary: "Seats until usage data." },
+      "ai_agent",
+      { bare: true }
+    );
+    await fire(homed, "create", sid);
+    const slots = await slotsCarrying(homed);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      sessionId: sid,
+      kind: "decision",
+      label: "Pricing model",
+      decisionId: homed,
+      ask: {
+        mode: "confirm",
+        yes: { label: "Accept", description: "Marks the decision accepted" },
+        no: { label: "Reject", description: "Marks the decision rejected" },
+      },
+    });
+    // Nothing recommends it but its own field: no mark here.
+    expect(JSON.stringify(slots[0]!.ask)).not.toContain("recommended");
+    expect(h.createdSessions).toEqual([]);
+  });
+
+  it("the confirm marks Accept recommended only from `recommendedOption`, and its answer accepts or rejects", async () => {
+    const sid = await session();
+    const id = await decision(
+      { decisionStatus: "proposed", recommendedOption: "yes" },
+      "ai_agent",
+      { bare: true }
+    );
+    // The writing session, by its `sourceSessionId` alone.
+    await setProps(id, {
+      decisionStatus: "proposed",
+      recommendedOption: "yes",
+      sourceSessionId: sid,
+    });
+    await fire(id, "create");
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.ask).toMatchObject({
+      mode: "confirm",
+      yes: { label: "Accept", recommended: true },
+      no: { label: "Reject" },
+    });
+    expect((slot!.ask as { no: object }).no).not.toHaveProperty("recommended");
+
+    const r = await answerExpectedOutput({
+      sessionId: sid,
+      userId: OWNER,
+      expectedLabel: "Pricing model",
+      text: "No",
+      messageId: null,
+      value: { type: "confirm", confirmed: false },
+    });
+    expect(r.status).toBe("answered");
+    expect(h.updates).toEqual([
+      {
+        id,
+        properties: expect.objectContaining({
+          decisionStatus: "rejected",
+          chosenOption: "no",
+        }),
+      },
+    ]);
   });
 
   it("an `alternatives` LIST ⇒ a choose: the decision itself (recommended) against each listed alternative", async () => {

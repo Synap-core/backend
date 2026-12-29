@@ -52,14 +52,14 @@ describe("deepStructureImportItems: what the model is told", () => {
   it("names the note as already kept (rule 11c)", async () => {
     const { client, hints } = recordingClient();
     await deepStructureImportItems(
-      [note("La République Numérique", "Un essai sur le vote direct.")],
+      [note("La Ville Marchable", "Un essai sur la marche en ville.")],
       client,
       { validSlugs: new Set(["note"]) },
       { logger: { warn: () => {} } }
     );
     expect(hints[0].sourceNote).toEqual({
       profileSlug: "note",
-      title: "La République Numérique",
+      title: "La Ville Marchable",
     });
   });
 

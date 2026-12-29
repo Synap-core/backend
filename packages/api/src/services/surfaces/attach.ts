@@ -78,6 +78,7 @@ import {
   type ProfilePresentation,
 } from "@synap-core/types/presentation";
 import { isLikelyUUID } from "@synap-core/types/proposals";
+import { homeDocumentTypeProblem } from "@synap-core/types/workspaces";
 import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
@@ -607,6 +608,23 @@ export function hasHome(anchor: SurfaceAnchor): boolean {
 }
 
 /**
+ * Why this document cannot be a Home, or null: only an HTML page or a
+ * markdown document is (`HOME_DOCUMENT_TYPES`, founder, 29 Dec 2026). An id
+ * with no row answers null: the floor (`validateSurfaceLink`) refuses it in
+ * its own words.
+ */
+export async function homeDocumentProblem(
+  documentId: string
+): Promise<string | null> {
+  const [doc] = await db
+    .select({ type: documents.type })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+    .limit(1);
+  return doc ? homeDocumentTypeProblem(doc.type) : null;
+}
+
+/**
  * Who may set, replace or clear the Home of a project, or of a goal in it,
  * when the project has NO SPACE: whoever may edit the project (its owner, the
  * write floor of `assertMayBindProjectRenderer` and of the goals doors). The
@@ -714,6 +732,14 @@ export async function attachSurface(
     actor.userId
   );
   if (!("ok" in valid)) return valid;
+  if (
+    hasHome(input.anchor) &&
+    input.slot === "detail" &&
+    input.surface.type === "document"
+  ) {
+    const notAHome = await homeDocumentProblem(input.surface.id);
+    if (notAHome) return refuse(400, notAHome);
+  }
   const homeRefusal = await homeWriteRefusal(
     input.anchor,
     input.slot,

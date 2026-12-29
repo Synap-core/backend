@@ -149,6 +149,26 @@ export async function applySetupOffers(
       ...(asked.slug ? { slug: asked.slug } : {}),
     };
     if (!offer) {
+      // Already on (a second apply of the same offer, a double tap): the
+      // person's intent holds, so it is `applied`, not a false failure. Only
+      // what the read still names as ON counts; an unknown id stays `failed`.
+      const on =
+        asked.kind !== "package" && listed.inPod.ok
+          ? listed.inPod.alreadyOn?.find(
+              (o) => o.kind === asked.kind && o.id === asked.id
+            )
+          : undefined;
+      if (on) {
+        results.push({
+          ...base,
+          name: on.name,
+          readOnly: false,
+          // Nothing was stamped by THIS call: never claimed.
+          writesApplied: false,
+          status: "applied",
+        });
+        continue;
+      }
       results.push({
         ...base,
         name: null,

@@ -1958,6 +1958,55 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
     });
   });
 
+  /** A later run of the goal, closed, carrying `checks` as its criteria. */
+  async function laterRun(
+    w: { trackId: string; projectId: string },
+    checks: unknown[]
+  ) {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'closed', 'work', $6::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [id, OWNER, A, w.projectId, w.trackId, JSON.stringify(checks)]
+    );
+    return { sessionId: id };
+  }
+
+  it("a goal's bar raised after a grade: a new run that closes ungraded is counted against the new bar; against the same bar it is not", async () => {
+    const raised = await work((t) => [atLeastPaid(t, 1)], {
+      runStatus: "closed",
+    });
+    const same = await work((t) => [atLeastPaid(t, 1)], {
+      runStatus: "closed",
+    });
+    await oldGrade(raised, atLeastPaid(raised.trackId, 1), "pass", 60);
+    await oldGrade(same, atLeastPaid(same.trackId, 1), "pass", 60);
+    await record(raised.projectId, B, "paid");
+    await record(raised.projectId, B, "paid");
+    await record(same.projectId, B, "paid");
+    await record(same.projectId, B, "paid");
+    const bar = atLeastPaid(raised.trackId, 2);
+    await q(`update project_tracks set criteria = $2::jsonb where id = $1`, [
+      raised.trackId,
+      JSON.stringify([bar]),
+    ]);
+    const next = await laterRun(raised, [bar]);
+    const again = await laterRun(same, [atLeastPaid(same.trackId, 1)]);
+    await hour();
+    expect(await verdictsOf(next)).toEqual(["pass"]);
+    expect(await verdictsOf(again)).toEqual([]);
+  });
+
+  it("an approval's count makes the first count of a run that closed ungraded", async () => {
+    const w = await work((t) => [paid(t)], { runStatus: "closed" });
+    await record(w.projectId, B, "paid");
+    const out = await recheckGoal(w.trackId);
+    expect(out.failed).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    await recheckGoal(w.trackId);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+  });
+
   it("it spends no try, and from then on the re-check has it", async () => {
     const w = await work((t) => [paid(t)], { runStatus: "paused" });
     const invoice = await record(w.projectId, B, "paid");

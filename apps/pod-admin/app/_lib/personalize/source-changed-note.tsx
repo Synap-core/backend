@@ -18,7 +18,14 @@ import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { useMakePage } from "./use-make-page";
 
-export function SourceChangedNote({ pageId }: { pageId: string }) {
+export function SourceChangedNote({
+  pageId,
+  canRegenerate = true,
+}: {
+  pageId: string;
+  /** False where the page is made again by another button (new settings). */
+  canRegenerate?: boolean;
+}) {
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
   const read = trpc.documents.pageSource.useQuery(
@@ -80,20 +87,22 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
           <span role={edited ? "alert" : undefined}>
             {t(edited ? "edited.line" : "source.changed")}
           </span>
-          <Button
-            size="sm"
-            variant="light"
-            isLoading={make.isPending}
-            onPress={() => regenerate(edited)}
-          >
-            {t(
-              make.isPending
-                ? "source.regenerating"
-                : edited
-                  ? "edited.replace"
-                  : "source.regenerate"
-            )}
-          </Button>
+          {canRegenerate && (
+            <Button
+              size="sm"
+              variant="light"
+              isLoading={make.isPending}
+              onPress={() => regenerate(edited)}
+            >
+              {t(
+                make.isPending
+                  ? "source.regenerating"
+                  : edited
+                    ? "edited.replace"
+                    : "source.regenerate"
+              )}
+            </Button>
+          )}
           {make.isError && !edited && (
             <span role="alert" className="text-danger">
               {t("failed.line")}
