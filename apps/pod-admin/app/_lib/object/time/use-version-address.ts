@@ -10,6 +10,7 @@
 
 import { useCallback } from "react";
 import { useSearchParams } from "next/navigation";
+import { leaveBy } from "../content/leave-holds";
 import {
   parseVersionAddress,
   versionHref,
@@ -23,7 +24,14 @@ export function useVersionAddress(): {
   const params = useSearchParams();
   const address = parseVersionAddress(params);
   const go = useCallback((next: VersionAddress) => {
-    window.history.pushState(null, "", versionHref(window.location.href, next));
+    // A version is drawn in place of the body: an editor there may hold it.
+    leaveBy(() =>
+      window.history.pushState(
+        null,
+        "",
+        versionHref(window.location.href, next)
+      )
+    );
   }, []);
   return { address, go };
 }

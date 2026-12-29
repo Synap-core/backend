@@ -213,7 +213,8 @@ function ReaderFrame({
               options={modes.options}
               active={modes.active}
               onSelect={modes.onSelect}
-              className="shrink-0"
+              // A phone's bar scrolls them, never under Share.
+              className="max-sm:min-w-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-0.5 sm:shrink-0"
             />
           )}
         </div>

@@ -8,7 +8,10 @@
  *                             itself; asked first when the save does not come
  *   closing, reloading        the browser's own question
  *
- *   an app opened from ⌘K     as a link (`leave-holds.ts`)
+ *   an app opened from ⌘K,    as a link (`leave-holds.ts`)
+ *   Read or Source, a
+ *   version, a waiting
+ *   change, Regenerate
  *
  * Back and Forward are held where the browser has the Navigation API. Another
  * page the console opens by code (the router) is not held.
