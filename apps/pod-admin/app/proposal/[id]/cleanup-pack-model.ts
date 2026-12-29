@@ -131,7 +131,14 @@ export interface CleanupPackReview {
    * Many records to delete: what goes and what stays, in sentences. They take
    * the place of the pack's counts, and an item's words are Delete and Keep.
    */
-  removal?: { lines: string[] };
+  removal?: {
+    lines: string[];
+    /**
+     * It never finished (failed, rejected, withdrawn, expired) and records are
+     * gone: its own Undo. A finished one is undone from its decided line.
+     */
+    undoes: boolean;
+  };
 }
 
 const APPLIED_STATUSES: ReadonlySet<string> = new Set([

@@ -79,13 +79,23 @@ describe("a removal of many records", () => {
   };
 
   it("is read from the envelope, its records left out one by one, and never as an update pack", () => {
+    // The counts are its records', never the stored ones, while it has them.
     expect(readDeletePack(removal)).toMatchObject({
-      total: 3,
+      total: 2,
+      kinds: [
+        { kind: null, count: 1 },
+        { kind: "note", count: 1 },
+      ],
       items: [
         { ref: "a", name: "A", kind: "note" },
         { ref: "b", name: null, kind: null },
       ],
       unreadable: 1,
+    });
+    const { items: _left, ...lean } = removal.data;
+    expect(readDeletePack(lean)).toMatchObject({
+      total: 3,
+      kinds: [{ kind: "note", count: 3 }],
     });
     expect(readItemPackRefs(removal)).toEqual(["a", "b"]);
     expect(readUpdatePackItems(removal).batchId).toBeNull();

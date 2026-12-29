@@ -44,11 +44,14 @@ import {
   min,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { documentVersions, documents } from "../schema/documents.js";
 import { entities } from "../schema/entities.js";
 import { entityFacets } from "../schema/entity-facets.js";
+import { eventOutbox } from "../schema/event-outbox.js";
 import { events } from "../schema/events.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { ProposalStatus, proposals } from "../schema/proposals.js";
@@ -313,19 +316,26 @@ function byAPersonWhere() {
   return and(
     sql`COALESCE(${events.isAgent}, false) = false`,
     isNull(events.agentUserId),
-    sql`COALESCE(${events.source}, 'api') NOT IN (${sql.join(
-      NON_PERSON_SOURCES.map((s) => sql`${s}`),
-      sql`, `
-    )})`
+    notAMachineSource(sql`${events.source}`)
   );
+}
+
+function notAMachineSource(source: SQL): SQL {
+  return sql`COALESCE(${source}, 'api') NOT IN (${sql.join(
+    NON_PERSON_SOURCES.map((s) => sql`${s}`),
+    sql`, `
+  )})`;
 }
 
 /**
  * Which of `entityIds` a PERSON changed since `since`: the record itself, its
  * body document, a role on it, or a link made to or from it. The SAME reading
  * of "a person" as {@link personTouchedSubjectIds}, so a sync refreshing the
- * record, or an agent's write, is not a change by a person. THROWS on a failed
- * read. NOT SEEN: a link a person took away (its row is gone).
+ * record, or an agent's write, is not a change by a person. A write's fact is
+ * owed in its own transaction and logged only after it, so the OWED facts are
+ * read too; and a body is typed long before its version is saved, so an open
+ * draft and a version a person wrote count. THROWS on a failed read. NOT SEEN:
+ * a link a person took away (its row is gone).
  */
 export async function personChangedRecordsSince(
   db: Pick<DbHandle, "select" | "selectDistinct">,
@@ -335,8 +345,17 @@ export async function personChangedRecordsSince(
   if (entityIds.length === 0) return new Set();
   const ids = [...entityIds];
   const bodies = await db
-    .select({ part: entities.documentId, record: entities.id })
+    .select({
+      part: entities.documentId,
+      record: entities.id,
+      typed: sql<boolean>`(${documents.workingState} IS NOT NULL AND COALESCE(${documents.workingStateUpdatedAt} >= ${since.toISOString()}::timestamptz, false))
+        OR EXISTS (SELECT 1 FROM ${documentVersions}
+          WHERE ${documentVersions.documentId} = ${entities.documentId}
+            AND ${documentVersions.author} = 'user'
+            AND ${documentVersions.createdAt} >= ${since.toISOString()}::timestamptz)`,
+    })
     .from(entities)
+    .leftJoin(documents, eq(documents.id, entities.documentId))
     .where(and(inArray(entities.id, ids), isNotNull(entities.documentId)));
   const roles = await db
     .select({ part: entityFacets.id, record: entityFacets.entityId })
@@ -386,7 +405,33 @@ export async function personChangedRecordsSince(
         byAPersonWhere()
       )
     );
-  return new Set(touched.flatMap((r) => recordsOf.get(r.id) ?? []));
+  const KIND = [
+    ["entity", ids],
+    ["document", bodies.map((b) => b.part)],
+    ["entity_facet", roles.map((r) => r.part)],
+    ["relation", links.map((l) => l.part)],
+  ] as const;
+  const owed = await db
+    .selectDistinct({ id: sql<string>`${eventOutbox.payload}->>'subjectId'` })
+    .from(eventOutbox)
+    .where(
+      and(
+        gte(eventOutbox.createdAt, since),
+        inArray(
+          eventOutbox.subjectKey,
+          KIND.flatMap(([kind, parts]) => parts.map((id) => `${kind}:${id}`))
+        ),
+        sql`${eventOutbox.type} LIKE '%.completed'`,
+        sql`${eventOutbox.payload}->>'agentUserId' IS NULL`,
+        sql`COALESCE((${eventOutbox.payload}->>'automationRun')::boolean, false) = false`,
+        sql`${eventOutbox.payload}->>'origin' IS DISTINCT FROM 'sync'`,
+        notAMachineSource(sql`${eventOutbox.payload}->>'source'`)
+      )
+    );
+  return new Set([
+    ...[...touched, ...owed].flatMap((r) => recordsOf.get(r.id) ?? []),
+    ...bodies.filter((b) => b.typed).map((b) => b.record),
+  ]);
 }
 
 /**

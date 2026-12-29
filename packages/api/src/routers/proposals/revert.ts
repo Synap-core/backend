@@ -668,6 +668,11 @@ export function wouldBeRevertable(
  *     nothing was applied, or it was already undone.
  */
 export function revertableForRow(row: RevertPlannerInput): boolean {
+  // Records it removed can be put back whatever became of the request: a
+  // removal that stopped midway may be failed, rejected, withdrawn or expired.
+  if (row.status !== "reverted" && removedByDeletePack(row.data).length > 0) {
+    return readDeletePack(row.data) !== null;
+  }
   if (row.status === "approved" || row.status === "auto_approved") {
     return planProposalRevert(row).kind !== "unsupported";
   }

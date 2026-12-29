@@ -83,6 +83,7 @@ import {
   type FailureHandlingOwner,
   type FailureHandlingWhy,
 } from "@synap-core/types/proposals/failure-handling";
+import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import {
   wakeSessionHolder,
@@ -257,6 +258,12 @@ async function handBack(
         : {}),
       providerRef,
     });
+
+  // Part of it applied: the AI has nothing to fix, and "nothing was applied"
+  // would be false. The person finishes it, or takes back what it did.
+  if (decision.owner === "ai" && hasAppliedItems(row.data)) {
+    decision = { owner: "person", why: "not_fixable" };
+  }
 
   // A temporary failure: the pod tries again on its own, later.
   let retry: { attempt: number; nextAt: Date } | undefined;

@@ -388,6 +388,45 @@ function Glance({ review, t }: { review: Review; t: T }) {
   );
 }
 
+/** Puts back what a removal that never finished did delete. */
+function UndoRemoval({ proposalId, t }: { proposalId: string; t: T }) {
+  const utils = trpc.useUtils();
+  const revert = trpc.proposals.revert.useMutation();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="flat"
+        radius="md"
+        data-verb="undo-removal"
+        data-item-ref={proposalId}
+        isLoading={revert.isPending}
+        onPress={() => {
+          setFailed(false);
+          revert.mutate(
+            { proposalId },
+            {
+              onSuccess: () => void utils.proposals.invalidate(),
+              onError: () => {
+                setFailed(true);
+                void utils.proposals.invalidate();
+              },
+            }
+          );
+        }}
+      >
+        {t("pack.undo")}
+      </Button>
+      {failed && (
+        <span role="alert" className="type-meta text-status-down">
+          {t("pack.undoFailed")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function CleanupPackReview({
   proposalId,
   review,
@@ -454,6 +493,7 @@ export function CleanupPackReview({
       ) : (
         <Glance review={review} t={t} />
       )}
+      {review.removal?.undoes && <UndoRemoval proposalId={proposalId} t={t} />}
       {groups.map((group) => (
         <div key={group.action} data-pack-group={group.action}>
           <h3 className="pt-1 type-meta font-medium text-foreground/80">

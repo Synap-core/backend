@@ -41,6 +41,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     jobs: [] as Array<{ queue: string; data: Record<string, unknown> }>,
+    /** Runs before each search job: something else happening mid-run. */
+    onJob: null as null | (() => Promise<void>),
     audits: [] as Array<Record<string, unknown>>,
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -90,6 +92,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({
     send: async (queue: string, data: Record<string, unknown>) => {
       h.jobs.push({ queue, data });
+      if (queue === "search-index") await h.onJob?.();
       return globalThis.crypto.randomUUID();
     },
   }),
@@ -125,6 +128,7 @@ import {
 import { proposalsRouter } from "../../../routers/proposals.js";
 import { applyProposalApproval } from "../../../routers/proposals/apply-approval.js";
 import { runApprovalJob } from "../../proposals/approval-runs.js";
+import { revertableForRow } from "../../../routers/proposals/revert.js";
 import { recordGate } from "../../proposals/record-gate.js";
 import type { Context } from "../../../context.js";
 
@@ -318,6 +322,7 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(() => {
+  h.onJob = null;
   h.jobs.length = 0;
   h.audits.length = 0;
 });
@@ -449,6 +454,72 @@ describe("approving", () => {
     expect((await proposalRow(filed.proposalId)).status).toBe("approved");
   });
 
+  it("keeps a record whose change is not logged yet, or whose body is still being typed", async () => {
+    const ids = await seed(6);
+    const at = {
+      owed: ids[0]!,
+      typing: ids[1]!,
+      saved: ids[2]!,
+      byAgent: ids[3]!,
+      bySync: ids[4]!,
+      before: ids[5]!,
+    };
+    const body = async (record: string, draftAt: string | null) => {
+      const doc = randomUUID();
+      await q(
+        `insert into documents (id, user_id, title, type, working_state, working_state_updated_at)
+         values ($1, $2, 'Body', 'markdown', $3, $4::timestamptz)`,
+        [doc, OWNER, draftAt ? "draft" : null, draftAt]
+      );
+      await q(`update entities set document_id = $1 where id = $2`, [
+        doc,
+        record,
+      ]);
+      return doc;
+    };
+    const soon = () => new Date(Date.now() + 1_000).toISOString();
+    const saved = await body(at.saved, null);
+    await body(at.before, "2020-01-01T00:00:00Z");
+    const filed = await ask(ids);
+    await body(at.typing, soon());
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id, created_at)
+       values (gen_random_uuid(), $1, 2, 'x', 'user', $2, $3::timestamptz)`,
+      [saved, OWNER, soon()]
+    );
+    // Committed with its write; its history row comes with the delivery.
+    const owe = (id: string, more: Record<string, unknown> = {}) =>
+      q(
+        `insert into event_outbox (id, seq, type, subject_key, payload, user_id, attempts, created_at)
+         values (gen_random_uuid(), 1, 'entity.update.completed', $1, $2::jsonb, $3, 0, $4::timestamptz)`,
+        [
+          `entity:${id}`,
+          JSON.stringify({
+            subjectType: "entity",
+            subjectId: id,
+            action: "update",
+            data: {},
+            delivery: "full",
+            ...more,
+          }),
+          OWNER,
+          soon(),
+        ]
+      );
+    await owe(at.owed);
+    await owe(at.byAgent, { agentUserId: AGENT });
+    await owe(at.bySync, { origin: "sync" });
+    await approve(filed.proposalId);
+    expect(await outcomesOf(filed.proposalId, at)).toEqual({
+      owed: "refused:changed",
+      typing: "refused:changed",
+      saved: "refused:changed",
+      byAgent: "applied",
+      bySync: "applied",
+      before: "applied",
+    });
+  });
+
   it("keeps what the person left out, and counts what is gone already", async () => {
     const ids = await seed(3);
     const at = { plain: ids[0]!, out: ids[1]!, gone: ids[2]! };
@@ -533,6 +604,113 @@ describe("approving", () => {
       await person().revert({ proposalId: filed.proposalId })
     ).toMatchObject({ restoredCount: 450 });
     expect(await removedOf(ids)).toEqual([]);
+  });
+});
+
+describe("a removal that does not finish", () => {
+  /** Approve 450 records; the third chunk of 200 fails. */
+  async function stoppedMidway() {
+    const ids = await seed(450);
+    const filed = await ask(ids);
+    await h.client!.exec(`
+      create or replace function fail_here() returns trigger as $$
+      begin raise exception 'stopped'; end $$ language plpgsql;
+      create trigger fail_here before update on entities for each row
+        when (old.id = '${ids[430]}') execute function fail_here();`);
+    const { approvalRun } = await approve(filed.proposalId);
+    await runApprovalJob({ runId: approvalRun!.runId });
+    await h.client!.exec(`drop trigger fail_here on entities`);
+    expect(await removedOf(ids)).toHaveLength(400);
+    return { ids, proposalId: filed.proposalId };
+  }
+  const agent = () =>
+    proposalsRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+      agentUserId: AGENT,
+      workspaceId: null,
+    } as unknown as Context);
+
+  it.each([
+    [
+      "rejected",
+      (proposalId: string) => person().reject({ proposalId, reason: "Wait" }),
+    ],
+    ["withdrawn", (proposalId: string) => agent().withdraw({ proposalId })],
+  ])(
+    "%s while it runs, it stops, says how far it got, and can be undone",
+    async (status, close) => {
+      const ids = await seed(450);
+      const { proposalId } = await ask(ids);
+      const { approvalRun } = await approve(proposalId);
+      let jobs = 0;
+      h.onJob = async () => {
+        // Between the first chunk's commit and the second's.
+        if (++jobs === 200) await close(proposalId);
+      };
+      expect(await runApprovalJob({ runId: approvalRun!.runId })).toEqual({
+        status: "failed",
+      });
+      h.onJob = null;
+
+      expect(await removedOf(ids)).toEqual(ids.slice(0, 200));
+      const row = await proposalRow(proposalId);
+      expect(row.status).toBe(status);
+      expect(String((await lastRun(proposalId)).error)).toContain(
+        "200 of 450 records were deleted"
+      );
+      expect(revertableForRow(row as never)).toBe(true);
+      expect(await person().revert({ proposalId })).toMatchObject({
+        success: true,
+        restoredCount: 200,
+      });
+      expect(await removedOf(ids)).toEqual([]);
+      const after = await proposalRow(proposalId);
+      // Undone, and still what was decided.
+      expect(after.status).toBe(status);
+      expect(revertableForRow(after as never)).toBe(false);
+    }
+  );
+
+  it("failed midway: no sweep ends it and its agent cannot close it; a person undoes it", async () => {
+    const { ids, proposalId } = await stoppedMidway();
+    expect((await proposalRow(proposalId)).status).toBe("approval_failed");
+    const { transitionProposal, NOT_PARTLY_APPLIED, and, eq, proposals } =
+      await import("@synap/database");
+    const sweep = () =>
+      transitionProposal(
+        h.db as never,
+        {
+          to: "expired",
+          ended: { reason: "lapsed" },
+          where: and(eq(proposals.id, proposalId), NOT_PARTLY_APPLIED),
+        } as never
+      ).returning({ id: proposals.id });
+    expect(await sweep()).toEqual([]);
+    await expect(agent().withdraw({ proposalId })).rejects.toThrow(
+      /already applied/
+    );
+    await expect(
+      agent().reject({ proposalId, reason: "Not needed" })
+    ).rejects.toThrow();
+    expect((await proposalRow(proposalId)).status).toBe("approval_failed");
+
+    expect(await person().revert({ proposalId })).toMatchObject({
+      restoredCount: 400,
+    });
+    expect(await removedOf(ids)).toEqual([]);
+    // Nothing of it stands any more: a sweep may end it now.
+    expect(await sweep()).toHaveLength(1);
+  });
+
+  it("is not undone while it is being applied", async () => {
+    const { ids, proposalId } = await stoppedMidway();
+    await approve(proposalId);
+    await expect(person().revert({ proposalId })).rejects.toThrow(
+      /being applied right now/
+    );
+    expect(await removedOf(ids)).toHaveLength(400);
   });
 });
 

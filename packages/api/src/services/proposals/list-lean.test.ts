@@ -8,6 +8,7 @@ import {
   LIST_SUMMARY_TEXT_MAX,
   leanListRow,
 } from "./list-lean.js";
+import { withProposalClass } from "../../routers/hub-protocol/rest/_codecs/proposal.js";
 
 const LONG = "x".repeat(LIST_SUMMARY_TEXT_MAX + 1);
 
@@ -105,6 +106,30 @@ describe("leanListRow: a removal of many records", () => {
       kinds: [{ kind: "note", count: LIST_LEAN_OPERATIONS_MAX + 1 }],
     });
     expect(row.data.data.items).toHaveLength(LIST_LEAN_OPERATIONS_MAX + 1);
+  });
+
+  it("a list of whole proposals leaves them out too, and nothing else", () => {
+    const row = { ...rowWith(LIST_LEAN_OPERATIONS_MAX + 1), status: "pending" };
+    const sent = JSON.stringify(withProposalClass(row));
+    expect(sent).not.toContain("Record 5");
+    expect(sent).toContain(`"total":${LIST_LEAN_OPERATIONS_MAX + 1}`);
+    const operations = Array.from(
+      { length: LIST_LEAN_OPERATIONS_MAX + 1 },
+      (_, i) => ({ op: "create_entity", ref: `e${i}` })
+    );
+    expect(
+      withProposalClass({ status: "pending", data: { operations } }).data
+    ).toEqual({ operations });
+  });
+
+  it("the counts a list shows are its records', whatever the row says", () => {
+    const row = rowWith(LIST_LEAN_OPERATIONS_MAX + 1);
+    row.data.data.total = 1;
+    row.data.data.kinds = [];
+    expect(leanListRow(row).data.data).toMatchObject({
+      total: LIST_LEAN_OPERATIONS_MAX + 1,
+      kinds: [{ kind: "note", count: LIST_LEAN_OPERATIONS_MAX + 1 }],
+    });
   });
 
   it("a small one is whole", () => {

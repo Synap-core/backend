@@ -14,7 +14,9 @@
  *     chunk, each chunk ONE transaction holding its rows: checked again, then
  *     soft-deleted together with their outcomes on the request. So a chunk is
  *     wholly done or not at all, a second run skips what is done, and undo
- *     knows exactly what this act removed. A large pack goes through the
+ *     knows exactly what this act removed. Each chunk also holds the request:
+ *     one rejected or withdrawn meanwhile stops there, and says how far it got.
+ *     A large pack goes through the
  *     approval worker (`approval-runs.ts`), which reports its progress.
  *   UNDO (`restoreDeletePack`): the records this act removed come back
  *     together, only where they are still as it left them.
@@ -42,9 +44,12 @@ import {
   type DeletePackItem,
   type DeletePackKeptReason,
   type DeletePackKindCount,
+  outcomesAfterRestore,
+  removedByDeletePack,
   type RemovedRecord,
   type StoredItemOutcome,
 } from "@synap-core/types/proposals/item-pack";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   db,
   and,
@@ -72,7 +77,13 @@ import {
   previewPermissionDecision,
 } from "../../utils/permission-check.js";
 import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
-import { recordItemOutcomes } from "../proposals/item-pack.js";
+import { auditLog } from "../../utils/audit-log.js";
+import { keepRowAsRecorded } from "../../routers/proposals/failure-classification.js";
+import { readLatestApprovalRun } from "../proposals/approval-runs.js";
+import {
+  recordItemOutcomes,
+  withProposalApplyLock,
+} from "../proposals/item-pack.js";
 import type { UpdateEntitiesSource } from "./update-entities.js";
 
 const logger = createLogger({ module: "delete-pack" });
@@ -410,7 +421,7 @@ export async function applyDeletePack(args: {
       .map((item) => item.ref)
       .filter((ref) => isItemRejected(args.data, ref));
     const settled = new Set([...removedBefore, ...rejected]);
-    const { removed, kept } = await removeChunk({
+    const step = await removeChunk({
       proposalId: args.proposalId,
       refs: chunk.map((item) => item.ref).filter((ref) => !settled.has(ref)),
       rejected: rejected.filter((ref) => !removedBefore.includes(ref)),
@@ -418,6 +429,16 @@ export async function applyDeletePack(args: {
       filedAt,
       mayRemove,
     });
+    if (step === "stopped") {
+      // The request is as its decision left it: nothing is written over it.
+      throw keepRowAsRecorded(
+        new TRPCError({
+          code: "CONFLICT",
+          message: `Stopped: this request was closed while it ran. ${result.removed} of ${pack.items.length} records were deleted, and Undo puts them back.`,
+        })
+      );
+    }
+    const { removed, kept } = step;
     // What an interrupted run removed may not have reached the index.
     await indexRecords([...removedBefore, ...removed], "delete");
     result.removed += removedBefore.length + removed.length;
@@ -445,7 +466,9 @@ async function removeChunk(args: {
   userId: string;
   filedAt: Date;
   mayRemove: (row: RecordRow) => Promise<boolean>;
-}): Promise<{ removed: string[]; kept: Map<string, DeletePackKeptReason> }> {
+}): Promise<
+  "stopped" | { removed: string[]; kept: Map<string, DeletePackKeptReason> }
+> {
   const { refs, userId } = args;
   const kept = new Map<string, DeletePackKeptReason>();
   const columns = {
@@ -475,6 +498,14 @@ async function removeChunk(args: {
 
   const at = new Date();
   const removed = await db.transaction(async (tx) => {
+    // The request first, held to the commit: a no said now waits for this
+    // chunk, and one said before it is read here.
+    const [request] = await tx
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, args.proposalId))
+      .for("update");
+    if (!request || !isProposalUndecided(request.status)) return null;
     // Held to the commit: nobody edits a record between its check and its end.
     const held =
       allowed.length === 0
@@ -531,7 +562,7 @@ async function removeChunk(args: {
     );
     return going;
   });
-  return { removed, kept };
+  return removed ? { removed, kept } : "stopped";
 }
 
 // ── Undo ─────────────────────────────────────────────────────────────────────
@@ -577,6 +608,78 @@ export async function restoreDeletePack(
     notRestored: records.map((r) => r.id).filter((id) => !live.has(id)),
   };
 }
+
+/**
+ * Undo a removal that never finished: put back what it removed and leave the
+ * request where it stands (failed, rejected, withdrawn, expired), since that
+ * was decided apart. Under the request's apply lock, on what it holds then.
+ */
+export async function undoUnfinishedRemoval(args: {
+  proposalId: string;
+  workspaceId: string | null;
+  userId: string;
+  reason?: string;
+}) {
+  const { proposalId, userId } = args;
+  const run = await readLatestApprovalRun(proposalId);
+  if (run && (run.state === "queued" || run.state === "running")) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `This request is being applied right now (${run.done} of ${run.total}). Wait for it to stop, then undo.`,
+    });
+  }
+  return withProposalApplyLock(proposalId, async () => {
+    const [row] = await db
+      .select({ outcomes: drizzleSql<unknown>`${proposals.data}->'outcomes'` })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId));
+    const current = { outcomes: row?.outcomes };
+    const records = removedByDeletePack(current);
+    const { restored, notRestored } = await restoreDeletePack(records);
+    const after = outcomesAfterRestore(current, {
+      restored,
+      userId,
+      reopen: false,
+    });
+    await db
+      .update(proposals)
+      .set({
+        data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ outcomes: after })}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(proposals.id, proposalId));
+    await auditLog({
+      subjectType: "proposal",
+      action: "restore",
+      phase: "completed",
+      subjectId: proposalId,
+      userId,
+      workspaceId: args.workspaceId ?? undefined,
+      data: {
+        reverted: true,
+        sourceProposalId: proposalId,
+        revertReason: args.reason,
+        restoredCount: restored.length,
+      },
+      source: "api",
+    });
+    return {
+      success: true,
+      reverted: { entityIds: [], relationIds: [], documentIds: [] },
+      restoredCount: restored.length,
+      ...(notRestored.length > 0
+        ? {
+            partialFailures: [
+              notRestoredSentence(notRestored.length, records.length),
+            ],
+          }
+        : {}),
+    };
+  });
+}
+
+export const notRestoredSentence = (lost: number, of: number): string =>
+  `${lost} of ${of} records could not be put back: they were removed again or deleted for good since`;
 
 // ── Search ───────────────────────────────────────────────────────────────────
 

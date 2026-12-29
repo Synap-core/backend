@@ -244,8 +244,16 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
-import { outcomesAfterRestore } from "@synap-core/types/proposals/item-pack";
-import { restoreDeletePack } from "../services/entities/delete-pack.js";
+import {
+  hasAppliedItems,
+  outcomesAfterRestore,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
+import {
+  notRestoredSentence,
+  restoreDeletePack,
+  undoUnfinishedRemoval,
+} from "../services/entities/delete-pack.js";
 import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
@@ -562,6 +570,9 @@ export type OwnWithdrawEnd =
    * request ends "Cleared by a cleanup you approved", never as their words. */
   | { reason: "cleanup_pack" };
 
+const PARTLY_DONE =
+  "Part of this request was already applied. The person who reviews it finishes it, undoes it or rejects it.";
+
 export async function withdrawOwnProposal(
   ctx: Pick<Context, "userId" | "agentUserId">,
   proposalId: string,
@@ -651,6 +662,16 @@ export async function withdrawOwnProposal(
       code: "FORBIDDEN",
       message: "Only the proposer can withdraw this proposal.",
     });
+  }
+
+  // Its approval removed some records and stopped: withdrawing would close the
+  // request over them. While it runs the request is pending, and withdrawing
+  // stops it (`applyDeletePack`).
+  if (
+    from === ProposalStatus.APPROVAL_FAILED &&
+    hasAppliedItems(proposal.data)
+  ) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: PARTLY_DONE });
   }
 
   const now = new Date();
@@ -3198,6 +3219,20 @@ export const proposalsRouter = router({
       // so a revision count is never told to one who may not decide it.
       assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
 
+      // An agent may not close a request that already removed records: what
+      // becomes of them is a person's to say. A person's no stops it there,
+      // and Undo stays (`revertableForRow`).
+      if (
+        proposal.status === ProposalStatus.APPROVAL_FAILED &&
+        (ctx.agentUserId ?? getActingAgentUserId()) &&
+        hasAppliedItems(proposal.data)
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: PARTLY_DONE,
+        });
+      }
+
       const reviewer = rejectionReviewer(ctx, userId);
       const rejected = await transitionProposal(db, {
         to: ProposalStatus.REJECTED,
@@ -3871,11 +3906,21 @@ export const proposalsRouter = router({
       const isRevertedReopen =
         proposal.status === ProposalStatus.REVERTED && input.reopen === true;
 
+      // A removal that stopped midway (or was rejected, withdrawn, expired with
+      // records already gone): what it removed can be put back all the same.
+      const isUnfinishedRemoval =
+        proposal.status !== ProposalStatus.APPROVED &&
+        proposal.status !== ProposalStatus.AUTO_APPROVED &&
+        proposal.status !== ProposalStatus.REVERTED &&
+        readDeletePack(proposal.data) !== null &&
+        hasAppliedItems(proposal.data);
+
       // Only an applied proposal can be reverted (or a reverted one re-proposed).
       if (
         proposal.status !== ProposalStatus.APPROVED &&
         proposal.status !== ProposalStatus.AUTO_APPROVED &&
-        !isRevertedReopen
+        !isRevertedReopen &&
+        !isUnfinishedRemoval
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -4211,6 +4256,14 @@ export const proposalsRouter = router({
         });
       }
       await assertMayPutRecordsBack(plan, userId);
+      if (isUnfinishedRemoval) {
+        return undoUnfinishedRemoval({
+          proposalId: input.proposalId,
+          workspaceId: proposal.workspaceId,
+          userId,
+          reason: input.reason,
+        });
+      }
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a
@@ -4426,9 +4479,7 @@ export const proposalsRouter = router({
         restoredRecords = await restoreDeletePack(plan.records);
         const lost = restoredRecords.notRestored.length;
         if (lost > 0) {
-          failures.push(
-            `${lost} of ${plan.records.length} records could not be put back: they were removed again or deleted for good since`
-          );
+          failures.push(notRestoredSentence(lost, plan.records.length));
         }
       } else if (plan.kind === "move-status-back") {
         // FB1020 B3: a status move is undone by moving it BACK through the

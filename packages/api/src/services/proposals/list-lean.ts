@@ -41,7 +41,10 @@
  * from list rows (finding 9b2f9d5f).
  */
 
-import { isDeletePackData } from "@synap-core/types/proposals/item-pack";
+import {
+  isDeletePackData,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
 
 /** Operations a list row carries before it leaves them out. */
 export const LIST_LEAN_OPERATIONS_MAX = 100;
@@ -113,7 +116,13 @@ export function leanRemoval(data: Obj): { data: Obj; items: number } | null {
   const items = pastBound((pack ?? inner)?.items);
   if (!items) return null;
   const { outcomes: _each, ...rest } = data;
-  const without = (p: object) => ({ ...p, items: undefined });
+  const read = readDeletePack(data)!;
+  const without = (p: object) => ({
+    ...p,
+    total: read.total,
+    kinds: read.kinds,
+    items: undefined,
+  });
   return {
     data: pack ? without(rest) : { ...rest, data: without(inner!) },
     items,
@@ -252,4 +261,27 @@ export function leanListRow<
     listDetail: "lean",
     listOmitted: omitted,
   } as R & { listDetail: "lean"; listOmitted: ListOmitted };
+}
+
+/**
+ * A row of a list that answers with whole proposals (Hub `view=full`, MCP
+ * `detail: "full"`), whole but for a large removal's records: thousands of ids
+ * a caller reads through the proposal itself. Marked like a lean row.
+ */
+export function withoutRemovalItems<R extends Record<string, unknown>>(
+  row: R
+): R {
+  const lean = isObj(row.data) ? leanRemoval(row.data) : null;
+  if (!lean) return row;
+  const request = isObj(row.request) ? row.request : null;
+  const asked = request && isObj(request.data) ? request.data : null;
+  return {
+    ...row,
+    data: lean.data,
+    ...(asked
+      ? { request: { ...request, data: leanRemoval(asked)?.data ?? asked } }
+      : {}),
+    listDetail: "lean",
+    listOmitted: { items: lean.items },
+  };
 }

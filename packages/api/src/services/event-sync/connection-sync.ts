@@ -53,7 +53,12 @@ import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
   db,
+  drizzleSql,
+  entities,
+  entityExternalLinks,
   getDb,
+  isNotNull,
+  proposals,
   tools,
   eq,
   and,
@@ -778,6 +783,65 @@ function linkIdempotency(owner: string, source: string) {
 }
 
 /**
+ * The records of a graph a person removed from the pod: this source's link to
+ * them is known, and what it names is gone. They are not proposed again as new
+ * (a write the rule applies already lands on the removed record and brings
+ * nothing back, `EntityUpsertService`). A record removed because its import was
+ * UNDONE is not one of them: that import may be asked again. Nor is one that
+ * still has a live copy here.
+ */
+async function removedRefs(
+  entitiesRead: readonly SyncGraphEntity[],
+  ctx: SyncKindContext
+): Promise<ReadonlySet<string>> {
+  if (entitiesRead.length === 0) return new Set();
+  const L = entityExternalLinks;
+  const rows = await db
+    .select({ provider: L.provider, externalId: L.externalId })
+    .from(L)
+    .innerJoin(entities, eq(entities.id, L.entityId))
+    .where(
+      and(
+        inArray(L.provider, [
+          ...new Set(entitiesRead.map((e) => e.identity.source)),
+        ]),
+        inArray(L.externalId, [
+          ...new Set(entitiesRead.map((e) => e.identity.externalId)),
+        ]),
+        isNotNull(entities.deletedAt),
+        or(
+          eq(entities.userId, ctx.owner),
+          eq(L.nangoConnectionId, ctx.connectionId)
+        ),
+        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.id} = ${entities.sourceProposalId} AND ${proposals.status} = 'reverted')`
+      )
+    );
+  const removed = new Set(rows.map((r) => `${r.provider}\n${r.externalId}`));
+  const refs = new Set<string>();
+  for (const { ref, identity } of entitiesRead) {
+    if (!removed.has(`${identity.source}\n${identity.externalId}`)) continue;
+    const live = await linkIdempotency(ctx.owner, identity.source).lookup(
+      identity.source,
+      identity.externalId
+    );
+    if (!live) refs.add(ref);
+  }
+  return refs;
+}
+
+/** The graph without these records, nor the links they were an end of. */
+function withoutRefs(graph: SyncGraph, refs: ReadonlySet<string>): SyncGraph {
+  if (refs.size === 0) return graph;
+  return {
+    ...graph,
+    entities: graph.entities.filter((e) => !refs.has(e.ref)),
+    relations: graph.relations.filter(
+      (r) => !refs.has(r.sourceRef) && !refs.has(r.targetRef)
+    ),
+  };
+}
+
+/**
  * Graph → composite operations for ONE proposal. Events that are the same event
  * (title + start) are folded into one first (`foldEventTwins`). An entity
  * already in the pod (external link → kind dedup → strong identity signal) is
@@ -799,7 +863,8 @@ export async function buildSyncGraphOperations(
   /** Refs matched by a universal code that still need their own link written. */
   newLinkRefs: Set<string>;
 }> {
-  const graph = foldSameAsTwins(foldEventTwins(input));
+  const read = foldSameAsTwins(foldEventTwins(input));
+  const graph = withoutRefs(read, await removedRefs(read.entities, ctx));
   const operations: CompositeProposalOperation[] = [];
   const existingIds = new Map<string, string>();
   /**
@@ -1503,6 +1568,8 @@ export async function upsertSyncGraph(
     }
   };
 
+  /** Read when a create first needs review: what a person removed is not asked for again. */
+  let gone: ReadonlySet<string> | null = null;
   const deferEntity = (e: SyncGraphEntity) => {
     if (!deferred.entities.some((d) => d.ref === e.ref))
       deferred.entities.push(e);
@@ -1583,7 +1650,8 @@ export async function upsertSyncGraph(
     // A write that would CREATE needs the rule's create verdict.
     if (!knownId && !(await strongIdentityMatch(e, ctx.owner))) {
       if (!(await gate("entity", "create"))) {
-        deferEntity(e);
+        gone ??= await removedRefs(graph.entities, ctx);
+        if (!gone.has(e.ref)) deferEntity(e);
         continue;
       }
     }
@@ -1626,6 +1694,7 @@ export async function upsertSyncGraph(
   for (const r of graph.relations) {
     const sourceDeferred = !refToId.has(r.sourceRef);
     const targetDeferred = !refToId.has(r.targetRef);
+    if (gone?.has(r.sourceRef) || gone?.has(r.targetRef)) continue;
     if (sourceDeferred || targetDeferred) {
       // An endpoint was deferred: the edge goes to review with it, and the
       // landed endpoint rides along (pinned as existing when the proposal is built).

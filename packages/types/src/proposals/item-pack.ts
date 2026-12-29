@@ -414,13 +414,27 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
       kind: typeof item.kind === "string" ? item.kind : null,
     });
   }
+  // What is shown is what would go: the stored counts speak only for a copy
+  // that left its records out (a list row).
+  const counted = Array.isArray(pack.items);
   return {
     filedAt: typeof pack.filedAt === "string" ? pack.filedAt : null,
-    total: typeof pack.total === "number" ? pack.total : items.length,
-    kinds: Array.isArray(pack.kinds) ? pack.kinds : countDeletePackKinds(items),
+    total:
+      !counted && typeof pack.total === "number" ? pack.total : items.length,
+    kinds:
+      !counted && Array.isArray(pack.kinds)
+        ? pack.kinds
+        : countDeletePackKinds(items),
     items,
     unreadable: raw.length - items.length,
   };
+}
+
+/** Did an approval apply part of this pack, whatever became of the request? */
+export function hasAppliedItems(data: unknown): boolean {
+  return Object.values(readItemOutcomes(data)).some(
+    (o) => o.outcome === "applied"
+  );
 }
 
 /** A record the act removed, and the instant it wrote on it. */

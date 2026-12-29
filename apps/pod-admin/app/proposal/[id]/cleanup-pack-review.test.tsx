@@ -115,6 +115,7 @@ vi.mock("../../../lib/trpc", async () => ({
       rejectItem: door("rejectItem"),
       restoreItem: door("restoreItem"),
       revertItem: door("revertItem"),
+      revert: door("revert"),
       offers: {
         useQuery: () => ({
           data: undefined,
@@ -600,6 +601,24 @@ describe("many records to delete with one approval", () => {
     );
     expect(said).toContain("1 not deleted: it was already gone");
   });
+
+  it.each(["approval_failed", "rejected", "withdrawn", "expired"])(
+    "%s with records gone: it offers its own Undo; none gone, none offered",
+    (status) => {
+      const at = "2026-12-29T00:01:00.000Z";
+      const outcomes = { [recordId(0)]: { outcome: "applied", at } };
+      state.proposal = { ...removal(3, { outcomes }), status };
+      expect(text(render())).toContain("1 deleted");
+      presses.get(`undo-removal:${PACK_IDS.PROPOSAL}`)!();
+      expect(calls).toEqual([
+        { door: "revert", input: { proposalId: PACK_IDS.PROPOSAL } },
+      ]);
+      presses.clear();
+      state.proposal = { ...removal(3), status };
+      render();
+      expect(presses.has(`undo-removal:${PACK_IDS.PROPOSAL}`)).toBe(false);
+    }
+  );
 
   it("in French", () => {
     setAmbientCatalogLocale("fr");

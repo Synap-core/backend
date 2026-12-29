@@ -140,6 +140,13 @@ export function deriveDeletePackReview(proposal: {
     willApply: total - leftOut,
     unreadable: pack?.unreadable ?? 0,
     readFailed: total === 0,
-    removal: { lines },
+    removal: {
+      lines,
+      undoes:
+        !applied &&
+        status !== "pending" &&
+        status !== "reverted" &&
+        done.some((o) => o.outcome === "applied"),
+    },
   };
 }
