@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   trusted: true,
   canReview: true,
   app: null as null | Record<string, unknown>,
+  db: null as unknown,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -47,6 +48,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema: schema as never });
+  h.db = db;
   class RecordingEventRepository {
     constructor(_sql?: unknown) {}
     async append(event: unknown) {
@@ -61,6 +63,16 @@ vi.mock("@synap/database", async (importOriginal) => {
     EventRepository: RecordingEventRepository,
   };
 });
+// The access layer's visibility floor (workspace membership) has its own
+// suites; here the read is a plain row read, so the rule under test is ours.
+vi.mock("../../access/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  scopedDb: () => ({
+    findFirst: async (table: unknown, o: { where: unknown }) =>
+      (await (h.db as any).select().from(table).where(o.where).limit(1))[0] ??
+      null,
+  }),
+}));
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
