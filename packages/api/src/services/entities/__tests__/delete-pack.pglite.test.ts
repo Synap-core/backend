@@ -990,8 +990,8 @@ describe("a removal that does not finish", () => {
     expect(await person().revert({ proposalId })).toMatchObject({
       restoredCount: 399,
     });
-    expect(revertableForRow((await proposalRow(proposalId)) as never)).toBe(
-      false
+    await expect(person().revert({ proposalId })).rejects.toThrow(
+      /Only approved/
     );
     expect(await sweep(proposalId)).toHaveLength(1);
   });
