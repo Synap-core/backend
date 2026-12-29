@@ -38,7 +38,17 @@ const h = vi.hoisted(() => {
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, db: h.db, getDb: async () => h.db };
+  return {
+    ...actual,
+    db: h.db,
+    getDb: async () => h.db,
+    // The role check (its own suites test it): an editor, who writes.
+    teamRoleAllows: vi.fn(async () => ({
+      allowed: true,
+      role: "editor",
+      answer: "goes_ahead",
+    })),
+  };
 });
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: async () => false,

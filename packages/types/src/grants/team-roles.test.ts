@@ -75,7 +75,8 @@ describe("what a role answers", () => {
     expect(table.owner!["record.delete"]).toBe("goes_ahead");
     expect(table.admin!["record.delete"]).toBe("asks_first");
     expect(table.editor!["record.delete"]).toBe("asks_first");
-    expect(table.viewer!["record.delete"]).toBe("asks_first");
+    // "Viewer can only view": a viewer never deletes a record.
+    expect(table.viewer!["record.delete"]).toBe("never");
     expect(table.editor!["record.change"]).toBe("goes_ahead");
     // A viewer asks first for everything it may not do outright, except that
     // it never interacts; every other base goes ahead for an interaction.
@@ -202,8 +203,11 @@ describe("what a role answers", () => {
   });
 
   it("a role never answers looser than its base can carry: stored data is clamped", () => {
-    // A viewer base asks first for a record act at most, goes ahead for interaction.
-    expect(maxRoleAnswer("viewer", "record.delete")).toBe("asks_first");
+    // A viewer base never changes or deletes a record, asks first for any
+    // other record act at most, goes ahead for interaction.
+    expect(maxRoleAnswer("viewer", "record.delete")).toBe("never");
+    expect(maxRoleAnswer("viewer", "record.change")).toBe("never");
+    expect(maxRoleAnswer("viewer", "record.restore")).toBe("asks_first");
     expect(maxRoleAnswer("viewer", "message.post")).toBe("goes_ahead");
     for (const base of ["owner", "admin", "editor"] as const)
       for (const act of ROLE_ACTS)
@@ -213,7 +217,7 @@ describe("what a role answers", () => {
         { base: "viewer", acts: { "record.delete": "goes_ahead" } },
         "record.delete"
       )
-    ).toBe("asks_first");
+    ).toBe("never");
     // Below the max it is the role's own; the interaction acts keep their go-ahead.
     expect(
       roleAnswer(
