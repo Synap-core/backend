@@ -11,7 +11,12 @@
  *  - S9: "is the pod owner" is `podRoleOf`'s answer, never `pod_members`
  *    alone: a pod-admin-space owner is never limited;
  *  - S6: the projects a record is filed in, for a write that has no key grant
- *    to derive them from (`recordRoleRequest`), are the LIVE ones.
+ *    to derive them from (`recordRoleRequest`), are the LIVE ones;
+ *  - a default row follows the CODE until an owner or admin edits it: an area
+ *    the code adds (its stored copy, seeded before, lacks it) reaches an
+ *    untouched Editor and narrows nobody; an edited row keeps its edit (rules
+ *    out "an edit is inferred by comparing the stored copy with the code",
+ *    which reads every untouched row as edited once the code grows).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
@@ -119,6 +124,7 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
   await h.client!.exec(migration("0597_team_roles.sql"));
+  await h.client!.exec(migration("0601_default_role_edits.sql"));
   await h.client!.exec(`
     insert into users (id, name, user_type) values
       ('${OWNER}', 'Owner', 'human'), ('${DRIFT}', 'Drift', 'human'),
@@ -174,6 +180,35 @@ describe("an edited default row narrows its holders, reads and writes", () => {
     await editEditorRow(EDITOR_JOBS_ONLY);
     // DRIFT's pod_members row says member, the pod-admin space says owner.
     expect(await personGrantOf(h.db as never, DRIFT)).toBeNull();
+  });
+});
+
+describe("a default row follows the code until an owner or admin edits it", () => {
+  it("an area the code adds reaches an untouched Editor; an edited row keeps its edit", async () => {
+    // The stored copy lacks one permission the code grants Editor: a pod
+    // seeded before the code added that area (0597 stored a copy).
+    const code = systemRolePermissions("editor");
+    const added = code.find((p) => p.startsWith("document."))!;
+    expect(added).toBeTruthy();
+    await q(
+      `update grant_roles set permissions = $1::text[], edited_at = null where system_key = 'editor'`,
+      [code.filter((p) => p !== added)]
+    );
+    const editorRow = async () =>
+      (await repo().listVisible(OWNER)).find((r) => r.systemKey === "editor")!;
+
+    // Untouched: it holds the code's permissions, the new area included,
+    // and narrows nobody.
+    expect((await editorRow()).permissions).toContain(added);
+    expect(await personGrantOf(h.db as never, ED)).toBeNull();
+    expect(await refusal(ED, "deal", "update")).toBeNull();
+
+    // CONTROL: an edit through the write door is kept, and narrows.
+    await editEditorRow(EDITOR_JOBS_ONLY);
+    expect((await editorRow()).permissions.sort()).toEqual(
+      [...EDITOR_JOBS_ONLY].sort()
+    );
+    expect(await reads(ED, "deal")).toBe(false);
   });
 });
 

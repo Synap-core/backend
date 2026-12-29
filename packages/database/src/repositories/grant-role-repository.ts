@@ -69,6 +69,15 @@ import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 import { podSeatRoleWrite, seatRoleWrite } from "../utils/seat-role-write.js";
 import { membershipHolderIds } from "../utils/owner-person.js";
+import { heldPermissions } from "../utils/team-roles.js";
+
+/**
+ * A role as read: a default row nobody edited holds its member role's
+ * permissions from the code (`heldPermissions`), never its stored copy.
+ */
+function asHeld(row: GrantRoleRecord): GrantRoleRecord {
+  return row.systemKey ? { ...row, permissions: heldPermissions(row) } : row;
+}
 
 /** A team role rule refused the write; nothing was stored. */
 export class TeamRoleRefusal extends Error {
@@ -189,11 +198,12 @@ export class GrantRoleRepository {
 
   /** The active roles a person sees: the pod's, plus any of their own, by name. */
   async listVisible(userId: string): Promise<GrantRoleRecord[]> {
-    return this.db
+    const rows: GrantRoleRecord[] = await this.db
       .select()
       .from(grantRoles)
       .where(visibleTo(userId))
       .orderBy(asc(grantRoles.name));
+    return rows.map(asHeld);
   }
 
   /**
@@ -209,7 +219,7 @@ export class GrantRoleRepository {
       .from(grantRoles)
       .where(and(eq(grantRoles.id, id), visibleTo(userId)))
       .limit(1);
-    return row ?? null;
+    return row ? asHeld(row) : null;
   }
 
   /**
@@ -311,9 +321,15 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         `A default role can only narrow its member role: ${wider.slice(0, 3).join(", ")} is more than ${current.name} allows. Make a new role for more.`
       );
+    // The edit is marked, never inferred (`isEditedDefault`); saving exactly
+    // the member role's permissions is no edit: the row follows the code again.
+    const same =
+      new Set(content.permissions).size === new Set(member).size &&
+      member.every((p) => content.permissions.includes(p));
     return this.write(current.id, {
       description: content.description,
       permissions: content.permissions,
+      editedAt: same ? null : new Date(),
       ...(input.acts === undefined
         ? {}
         : {
@@ -371,7 +387,7 @@ export class GrantRoleRepository {
       .set(set)
       .where(eq(grantRoles.id, id))
       .returning();
-    return row ?? null;
+    return row ? asHeld(row) : null;
   }
 
   /** How many seats hold a team role (pod, spaces and projects together). */

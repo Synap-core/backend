@@ -43,6 +43,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
 const FILE = "0597_team_roles.sql";
+const EDITS = "0601_default_role_edits.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 
@@ -124,6 +125,8 @@ beforeAll(async () => {
       ('${id(5)}', 'pod',    NULL,    'Field crew',  '2026-01-05', NULL);
   `);
   await pg.exec(MIGRATION);
+  // The later migration of this table: a default row's explicit edit.
+  await pg.exec(read(EDITS));
 }, 60_000);
 
 describe("0597 — team roles", () => {
@@ -243,6 +246,20 @@ describe("0597 — team roles", () => {
     }
   });
 
+  it("0601 marks as edited only a default row whose permissions differ from 0597's seed, once", async () => {
+    await pg.exec(
+      `UPDATE grant_roles SET edited_at = NULL WHERE system_key IS NOT NULL;
+       UPDATE grant_roles SET permissions = ARRAY['entity.*.read']::text[] WHERE system_key = 'viewer';`
+    );
+    await pg.exec(read(EDITS));
+    await pg.exec(read(EDITS)); // re-runnable
+    const marked = await pg.query<{ system_key: string }>(
+      `SELECT system_key FROM grant_roles WHERE edited_at IS NOT NULL ORDER BY system_key`
+    );
+    // CONTROL: the untouched rows (Admin, Editor, Member) and Owner are not.
+    expect(marked.rows.map((r) => r.system_key)).toEqual(["viewer"]);
+  });
+
   it("the drizzle schema declares exactly the live columns", async () => {
     const live = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'grant_roles'`
@@ -270,6 +287,7 @@ describe("0597 — team roles", () => {
     await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
     await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it
     await fresh.exec(MIGRATION); // and so does 0597
+    await fresh.exec(read(EDITS)); // and 0601
     const shape = async (db: PGlite) => ({
       columns: (
         await db.query<{ c: string }>(

@@ -5921,6 +5921,9 @@ ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "cannot_see" text[];
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_slug" text;
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_key" text;
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "came_from" text;
+-- 0601: a default row's explicit edit; NULL = it holds its member role's
+-- permissions as the code says (its stored copy is not read).
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "edited_at" timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_system_key_uniq"
   ON "grant_roles" ("system_key");
 DO $$ BEGIN

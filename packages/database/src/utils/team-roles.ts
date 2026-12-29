@@ -84,7 +84,10 @@ export interface TeamRoleView {
   base: MemberRole;
   acts: TeamRoleActs;
   systemKey: TeamRoleSystemKey | null;
+  /** What it holds (`heldPermissions`): a default row's from the code unless edited. */
   permissions: string[];
+  /** A default row an owner or admin edited (`edited_at`); false otherwise. */
+  edited: boolean;
 }
 
 /** The role a person holds at a place, and the seat it comes from. */
@@ -210,6 +213,7 @@ type RoleRow = {
   systemKey: string | null;
   permissions: string[];
   forPeople: boolean;
+  editedAt: Date | null;
 };
 
 const roleColumns = {
@@ -220,7 +224,27 @@ const roleColumns = {
   systemKey: grantRoles.systemKey,
   permissions: grantRoles.permissions,
   forPeople: grantRoles.forPeople,
+  editedAt: grantRoles.editedAt,
 };
+
+/**
+ * THE permissions a role holds. A DEFAULT row nobody edited (`edited_at`
+ * NULL) holds its member role's as the code says today
+ * (`systemRolePermissions`), whatever its stored copy says: a permission the
+ * code adds reaches every untouched default row, with no migration, and never
+ * makes one look edited. An edited default row, and every other role, holds
+ * what it stores. The Owner row is never edited.
+ */
+export function heldPermissions(row: {
+  systemKey: string | null;
+  editedAt: Date | string | null;
+  permissions: readonly string[];
+}): string[] {
+  const key = row.systemKey;
+  if (key && isTeamRoleSystemKey(key) && (key === "owner" || !row.editedAt))
+    return systemRolePermissions(key);
+  return [...row.permissions];
+}
 
 function view(row: RoleRow, base: MemberRole): TeamRoleView {
   return {
@@ -229,7 +253,8 @@ function view(row: RoleRow, base: MemberRole): TeamRoleView {
     base,
     acts: row.acts ?? {},
     systemKey: (row.systemKey as TeamRoleSystemKey | null) ?? null,
-    permissions: row.permissions,
+    permissions: heldPermissions(row),
+    edited: isEditedDefault(row),
   };
 }
 
@@ -254,7 +279,8 @@ export async function systemTeamRole(
         base,
         acts: systemRoleActs(key),
         systemKey: key,
-        permissions: [],
+        permissions: systemRolePermissions(key),
+        edited: false,
       };
 }
 
@@ -610,20 +636,21 @@ export async function projectSeatsOf(
 }
 
 /**
- * Are a default row's stored permissions the seed's (`systemRolePermissions`)?
- * An owner or admin edits a default row only within its seed (it can only
- * narrow, `GrantRoleRepository.update`), so a row that differs narrows its
- * holders. The Owner row is locked: never edited, never narrowing.
+ * Did an owner or admin edit this default row? Their explicit mark
+ * (`edited_at`, set by `GrantRoleRepository.update`), never a comparison of
+ * the stored copy with the code: the code's defaults grow, an untouched row
+ * does not change. An owner or admin edits a default row only within its
+ * member role (it can only narrow), so an edited row narrows its holders. The
+ * Owner row is locked: never edited, never narrowing.
  */
 export function isEditedDefault(role: {
   systemKey: string | null;
-  permissions: readonly string[];
+  editedAt?: Date | string | null;
+  edited?: boolean;
 }): boolean {
   const key = role.systemKey;
   if (!key || !isTeamRoleSystemKey(key) || key === "owner") return false;
-  const seed = new Set(systemRolePermissions(key));
-  const stored = new Set(role.permissions);
-  return seed.size !== stored.size || [...seed].some((p) => !stored.has(p));
+  return role.edited ?? !!role.editedAt;
 }
 
 /**
@@ -634,14 +661,20 @@ export function isEditedDefault(role: {
 async function editedDefaults(
   database: Database
 ): Promise<Map<TeamRoleSystemKey, string[]>> {
-  const rows: Array<{ systemKey: string | null; permissions: string[] }> =
-    await database
-      .select({
-        systemKey: grantRoles.systemKey,
-        permissions: grantRoles.permissions,
-      })
-      .from(grantRoles)
-      .where(isNotNull(grantRoles.systemKey));
+  const rows: Array<{
+    systemKey: string | null;
+    permissions: string[];
+    editedAt: Date | null;
+  }> = await database
+    .select({
+      systemKey: grantRoles.systemKey,
+      permissions: grantRoles.permissions,
+      editedAt: grantRoles.editedAt,
+    })
+    .from(grantRoles)
+    .where(
+      and(isNotNull(grantRoles.systemKey), isNotNull(grantRoles.editedAt))
+    );
   return new Map(
     rows
       .filter(isEditedDefault)
