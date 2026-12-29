@@ -39,6 +39,14 @@ export function isGoalTemplate(playbook: Pick<Playbook, "stages">): boolean {
   return !Array.isArray(playbook.stages) || playbook.stages.length === 0;
 }
 
+/** The space (template slug) a goal template moves forward, if it names one. */
+export function readTemplatePillar(
+  playbook: Pick<Playbook, "metadata">
+): string | undefined {
+  const read = readGoalTemplate(playbook.metadata);
+  return ("goal" in read && read.goal?.pillar) || undefined;
+}
+
 /**
  * The playbook a goal was started from: its method, or the template it was
  * copied from. `null` = started from neither.

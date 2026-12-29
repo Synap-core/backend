@@ -49,6 +49,12 @@ export const goalTemplateSchema = z.looseObject({
     })
     .optional(),
   /**
+   * The space (template slug) the goal moves forward: at start it becomes the
+   * goal's primary `advances` pillar. It must be a space of the goal's
+   * project (`subProject.uses` or one the project already uses).
+   */
+  pillar: z.string().trim().min(1).max(200).optional(),
+  /**
    * The record the goal is about, and what goes along with it: filed into the
    * goal's own project, and missed by its checks when it is not
    * (`services/tracks/goal-job-records.ts`).

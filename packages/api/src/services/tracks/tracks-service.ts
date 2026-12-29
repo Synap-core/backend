@@ -155,6 +155,7 @@ import {
   goalStartedFrom,
   isGoalTemplate,
   readGoalOrigin,
+  readTemplatePillar,
   recountForGoal,
   type GoalOrigin,
 } from "./goal-template.js";
@@ -1305,9 +1306,30 @@ export async function startTrack(
     actor.agentUserId ? null : actor.userId
   );
   // Where it sits — refused here, to the author, before anything is filed.
-  const placement = parseGoalPlacementInput(
-    pickGoalPlacementInput(input as unknown as Record<string, unknown>)
+  const placementBag = pickGoalPlacementInput(
+    input as unknown as Record<string, unknown>
   );
+  // A template that names the space it moves forward (`metadata.goal.pillar`)
+  // places the goal there, unless the caller placed it itself.
+  const pillarSlug =
+    template && !opening && placementBag.pillars === undefined
+      ? readTemplatePillar(template)
+      : undefined;
+  if (pillarSlug) {
+    const space = await resolveStageDomainWorkspace(db, {
+      slug: pillarSlug,
+      projectId: project.id,
+      userId: actor.userId,
+    });
+    if (!space.resolved) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `"${template!.name}" moves the "${pillarSlug}" space forward, and no usable one was found (${space.reason}). Nothing was started.`,
+      });
+    }
+    placementBag.pillars = [{ workspaceId: space.workspaceId, primary: true }];
+  }
+  const placement = parseGoalPlacementInput(placementBag);
   await checkGoalPlacement(placement, {
     projectId: project.id,
     userId: actor.userId,

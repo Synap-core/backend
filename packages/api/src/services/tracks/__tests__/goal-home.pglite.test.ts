@@ -850,3 +850,68 @@ describe("a person whose project creates are reviewed", () => {
     expect(await homesIn(synap)).toEqual([]);
   });
 });
+
+describe("a template that names the space it moves forward (metadata.goal.pillar)", () => {
+  const PILLAR_TEMPLATE = randomUUID();
+
+  beforeAll(async () => {
+    await q(
+      `insert into playbooks (id, name, status, scope, version, workspace_id, created_by, stages, goal_template, params, criteria, metadata, subject_profile)
+       values ($1,'Grow the brand','active','project',1,$2,$3,'[]'::jsonb,'The brand is known.','[]'::jsonb,$4::jsonb,$5::jsonb,'{}'::jsonb)`,
+      [
+        PILLAR_TEMPLATE,
+        W,
+        U,
+        JSON.stringify([
+          { key: "live", statement: "It is live.", check: { kind: "judge" } },
+          { key: "clear", statement: "It is clear.", check: { kind: "human" } },
+        ]),
+        JSON.stringify({ goal: { pillar: "brand-library" } }),
+      ]
+    );
+  });
+
+  const useSpace = (projectId: string, spaceId: string) =>
+    q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state) values ($1,'project',$2,'workspace',$3,'uses','{}'::jsonb,'active')`,
+      [randomUUID(), projectId, spaceId]
+    );
+  const advances = (goalId: string) =>
+    q<{ to_id: string; metadata: Record<string, unknown> }>(
+      `select to_id, metadata from links where from_type = 'track' and from_id = $1 and link_type = 'advances'`,
+      [goalId]
+    );
+  const goalCount = async () =>
+    (
+      await q<{ n: string }>(`select count(*)::text as n from project_tracks`)
+    )[0]!.n;
+
+  it("the start writes the primary advances edge to the named space", async () => {
+    const p = await project("Pillar ok");
+    await useSpace(p, BRAND);
+    const out = await caller().start({
+      projectId: p,
+      playbookId: PILLAR_TEMPLATE,
+    });
+    expect(out.status).toBe("created");
+    const goalId = (out as { track: { id: string } }).track.id;
+    const edges = await advances(goalId);
+    expect(edges.map((e) => e.to_id)).toEqual([BRAND]);
+    expect(edges[0]!.metadata).toMatchObject({ primary: true });
+  });
+
+  it("a pillar the project does not use refuses the start and writes nothing", async () => {
+    const p = await project("Pillar unused");
+    const before = await goalCount();
+    await expect(
+      caller().start({ projectId: p, playbookId: PILLAR_TEMPLATE })
+    ).rejects.toThrow();
+    expect(await goalCount()).toBe(before);
+    expect(
+      await q(
+        `select 1 from links where link_type = 'advances' and to_id = $1 and from_id in (select id::text from project_tracks where project_id = $2)`,
+        [BRAND, p]
+      )
+    ).toEqual([]);
+  });
+});
