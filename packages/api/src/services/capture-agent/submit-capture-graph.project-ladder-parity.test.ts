@@ -59,6 +59,12 @@ async function ladder(input: {
   return placement.projectId;
 }
 
+// The role check reads the person's team role; this file pins other rungs, so
+// nobody's role says anything. The check: submit-capture-graph.team-role.pglite.test.ts.
+vi.mock("../../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  teamRoleCaptureDenial: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {

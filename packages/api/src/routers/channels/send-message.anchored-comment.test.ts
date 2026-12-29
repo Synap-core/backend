@@ -34,6 +34,14 @@ const m = vi.hoisted(() => ({
   channel: null as Record<string, unknown> | null,
 }));
 
+// A person's team role (interaction acts) is not under test here: nobody's
+// role says anything. Pinned in role-interaction.pglite.test.ts.
+vi.mock("../../utils/role-interaction.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertRoleMayInteract: async () => undefined,
+  assertRoleMayPostToChannel: async () => undefined,
+  assertRoleMayAnswerSession: async () => undefined,
+}));
 vi.mock("../../trpc.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../trpc.js")>();
   return { ...actual, protectedProcedure: actual.t.procedure };

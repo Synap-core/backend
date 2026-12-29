@@ -30,6 +30,13 @@ const h = vi.hoisted(() => ({
   inArrayCalls: [] as unknown[][],
 }));
 
+// The team-role write check reads the person's team role; this file pins other
+// rungs, so nobody's role says anything. The check itself:
+// team-role-writes.real-gate.pglite.test.ts.
+vi.mock("./team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  teamRoleWriteDenial: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const select = () => {

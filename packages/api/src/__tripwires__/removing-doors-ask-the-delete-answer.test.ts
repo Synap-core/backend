@@ -14,7 +14,8 @@ import { join, relative } from "path";
  * (`update(entities)…set({ deletedAt: <a value> })`). Each must be classified
  * below; a new one fails until it is:
  *   - "self":    the file asks (`assertRoleMayRemove(` or `recordDeleteAnswer(`);
- *   - "gate":    the file's write sits behind `checkPermissionOrPropose` with
+ *   - "gate":    the file's write sits behind `checkPermissionOrPropose` (or
+ *                `previewPermissionDecision`, the many-records removal) with
  *                the action "delete", which asks (the deletion door);
  *   - callers:   a data-plane function; every file that calls it asks;
  *   - exempt:    no role in a space answers for it, and why.
@@ -34,6 +35,7 @@ const DOORS: Record<string, Door> = {
   "api/src/routers/entities/mutate.ts": { kind: "gate" },
   "api/src/routers/entities/admin.ts": { kind: "self" },
   "api/src/services/entities/purge-entity.ts": { kind: "self" },
+  "api/src/services/entities/delete-pack.ts": { kind: "gate" },
   "api/src/services/reversibility/safe-revert.ts": { kind: "self" },
   "database/src/services/entity-merge-service.ts": {
     kind: "callers",
@@ -69,7 +71,8 @@ const HARD = /\.delete\(\s*entities\s*\)/;
 const SOFT =
   /update\(\s*entities\s*\)\s*\.set\(\s*\{[^}]*?\bdeletedAt:\s*(?!null\b|undefined\b)[^\s,}]/s;
 const ASKS = /\b(assertRoleMayRemove|recordDeleteAnswer)\(/;
-const GATE_DELETE = /checkPermissionOrPropose\(\s*\{[^}]*?action:\s*"delete"/s;
+const GATE_DELETE =
+  /(?:checkPermissionOrPropose|previewPermissionDecision)\(\s*\{[^}]*?action:\s*"delete"/s;
 
 function tsFiles(dir: string, acc: string[] = []): string[] {
   if (!existsSync(dir)) return acc;

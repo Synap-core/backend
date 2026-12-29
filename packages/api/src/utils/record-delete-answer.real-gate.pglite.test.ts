@@ -188,7 +188,7 @@ beforeAll(async () => {
   await h.client!.exec(MIGRATION_0597);
   const { rows: crew } = await q<{ id: string }>(
     `insert into grant_roles (name, permissions, for_people, base, came_from)
-     values ('Crew', array['entity.*.read','entity.*.create','entity.*.update'], true, 'editor', 'person')
+     values ('Crew', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', 'person')
      returning id`
   );
   CREW = crew[0]!.id;
