@@ -27,7 +27,13 @@
  *    worker on a project creates no deal there and changes no invoice filed
  *    there, yet creates a deal elsewhere in the space; a Field worker
  *    holding a plain editor seat on that project creates a deal there; a
- *    role given at the pod answers a write in no space.
+ *    role given at the pod answers a write in no space;
+ *  - the other write doors ask too, each with its NEGATIVE CONTROL: an
+ *    update pack item by item (engagements pass, one invoice refuses the
+ *    pack), a capture or import graph op by op, a merge;
+ *  - a role copied from Editor asks before deleting, as Editor does, rather
+ *    than being refused (NEGATIVE CONTROL: seed Editor without
+ *    `entity.*.delete`, and the copy is refused).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -102,7 +108,8 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "./permission-check.js";
-import { roleRefusal } from "./team-role-write-check.js";
+import { roleRefusal, teamRoleCaptureDenial } from "./team-role-write-check.js";
+import { applyEntityMerge } from "../services/entities/entity-merge.js";
 import { entitiesRouter } from "../routers/entities.js";
 
 const OWNER = randomUUID();
@@ -112,6 +119,7 @@ const EDITOR = randomUUID();
 const FIELD_AGENT = randomUUID();
 const OFFICE_AGENT = randomUUID();
 const CLERK = randomUUID();
+const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
@@ -261,6 +269,7 @@ beforeAll(async () => {
     [OFFICE, "office@x.test"],
     [EDITOR, "editor@x.test"],
     [CLERK, "clerk@x.test"],
+    [COPY, "copy@x.test"],
   ] as const)
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -322,6 +331,16 @@ beforeAll(async () => {
       `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
       [PROJECT, userId, teamRole]
     );
+  // A role copied from the Editor row, as pod admin's "Duplicate" makes it.
+  const { rows: copy } = await q<{ id: string }>(
+    `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+     select 'Editor copy', permissions, true, base, acts, 'person'
+       from grant_roles where system_key = 'editor' returning id`
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+    [SPACE, COPY, copy[0]!.id]
+  );
   // A role given at the pod: a member of no space.
   await q(
     `insert into pod_members (user_id, pod_role, team_role_id) values ($1, 'member', $2)`,
@@ -560,5 +579,117 @@ describe("where a write lands decides: the nearest seat wins", () => {
         reason: roleRefusal("Pod clerk", "entity.deal.create"),
       });
     expect(await filed()).toBe(0);
+  });
+});
+
+describe("the other write doors ask the role too", () => {
+  const pack = async (items: string[], type?: string) =>
+    checkPermissionOrPropose({
+      userId: FIELD,
+      workspaceId: SPACE,
+      subjectType: "entity",
+      action: "update_pack",
+      source: "user",
+      forcePropose: true,
+      data: {
+        id: randomUUID(),
+        ...(type ? { type } : {}),
+        items: items.map((id) => ({ id, ref: id })),
+      },
+    });
+
+  it("an update pack, item by item", async () => {
+    const jobs = [await seed("engagement"), await seed("engagement")];
+    expect(await pack(jobs, "engagement")).not.toMatchObject({
+      denied: true,
+    });
+    await h.client!.exec(`delete from proposals;`);
+    expect(await pack([...jobs, await seed("invoice")])).toEqual({
+      denied: true,
+      reason: roleRefusal("Field worker", "entity.invoice.update"),
+    });
+    expect(await filed()).toBe(0);
+  });
+
+  it("a capture or an import graph, op by op", async () => {
+    const op = (o: Record<string, unknown>) => o as never;
+    expect(
+      await teamRoleCaptureDenial(
+        FIELD,
+        [op({ op: "create_entity", profileSlug: "engagement", ref: "a" })],
+        SPACE
+      )
+    ).toBeNull();
+    expect(
+      await teamRoleCaptureDenial(
+        FIELD,
+        [
+          op({ op: "create_entity", profileSlug: "engagement", ref: "a" }),
+          op({ op: "create_entity", profileSlug: "deal", ref: "b" }),
+        ],
+        SPACE
+      )
+    ).toBe(roleRefusal("Field worker", "entity.deal.create"));
+    expect(
+      await teamRoleCaptureDenial(
+        FIELD,
+        [op({ op: "create_document", title: "Site notes" })],
+        SPACE
+      )
+    ).toBe(roleRefusal("Field worker", "document.create"));
+    // Linking an existing invoice is changing it.
+    expect(
+      await teamRoleCaptureDenial(
+        FIELD,
+        [
+          op({
+            op: "create_entity",
+            profileSlug: "invoice",
+            existingEntityId: await seed("invoice"),
+          }),
+        ],
+        SPACE
+      )
+    ).toBe(roleRefusal("Field worker", "entity.invoice.update"));
+    // A plain editor's graph passes.
+    expect(
+      await teamRoleCaptureDenial(
+        EDITOR,
+        [op({ op: "create_entity", profileSlug: "deal", ref: "b" })],
+        SPACE
+      )
+    ).toBeNull();
+  });
+
+  it("a merge: refused, both records kept", async () => {
+    const winner = await seed("invoice");
+    const loser = await seed("invoice");
+    await expect(
+      applyEntityMerge({
+        winnerId: winner,
+        loserId: loser,
+        ownerUserId: OWNER,
+        deciderId: FIELD,
+      })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: roleRefusal("Field worker", "entity.invoice.update"),
+    });
+    const { rows } = await q<{ n: number }>(
+      `select count(*)::int as n from entities where id in ($1, $2) and deleted_at is null`,
+      [winner, loser]
+    );
+    expect(rows[0]!.n).toBe(2);
+  });
+});
+
+describe("a role copied from Editor behaves like Editor", () => {
+  it("asks before deleting, rather than being refused", async () => {
+    expect(
+      await gate({ person: COPY, action: "delete", kind: "invoice" })
+    ).toMatchObject({ granted: false, proposalId: expect.any(String) });
+    expect(
+      await gate({ person: COPY, action: "create", kind: "deal" })
+    ).toEqual({ granted: true });
   });
 });

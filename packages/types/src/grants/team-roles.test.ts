@@ -9,6 +9,7 @@ import {
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
+  systemRolePermissions,
   teamRoleBase,
 } from "./team-roles.js";
 
@@ -35,8 +36,20 @@ describe("a team role's base: the lowest member role whose permissions cover it"
     expect(teamRoleBase([])).toBe("viewer");
   });
 
-  it("deleting, or anything Editor lacks, sits on Admin; never on Owner", () => {
-    expect(teamRoleBase(["entity.job.delete"])).toBe("admin");
+  it("deleting a record sits on Editor, which asks first for it: a copy of Editor stays an Editor", () => {
+    expect(teamRoleBase(["entity.job.delete"])).toBe("editor");
+    expect(teamRoleBase(systemRolePermissions("editor"))).toBe("editor");
+    expect(systemRolePermissions("editor")).toEqual([
+      ...memberRolePermissions("editor"),
+      "entity.*.delete",
+    ]);
+    expect(systemRolePermissions("viewer")).toEqual(
+      memberRolePermissions("viewer")
+    );
+  });
+
+  it("anything else Editor lacks sits on Admin; never on Owner", () => {
+    expect(teamRoleBase(["document.delete"])).toBe("admin");
     expect(teamRoleBase(["secret.read"])).toBe("admin");
     expect(teamRoleBase(["*"])).toBe("admin");
   });

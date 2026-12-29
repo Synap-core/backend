@@ -143,6 +143,7 @@ import {
   fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
+import { teamRoleCaptureDenial } from "../../utils/team-role-write-check.js";
 import { fillPlanGoalTemplates } from "./plan-goal-templates.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
@@ -1752,6 +1753,16 @@ export async function submitCaptureGraph(
     workspaceId,
     bindingCount: bindings.length,
   });
+  // The person's team role, op by op (design 0c7c93e2, step 4): approval
+  // writes every op AS the person, so what their role may not write is
+  // refused here, a capture's and an import's alike.
+  const roleDenied = await teamRoleCaptureDenial(
+    userId,
+    builtOperations,
+    workspaceId
+  );
+  if (roleDenied)
+    throw new TRPCError({ code: "FORBIDDEN", message: roleDenied });
 
   // ── PREFLIGHT: never queue what can't materialize ────────────────────────
   // Required-property validation runs only at MATERIALIZE (EntityRepository.
