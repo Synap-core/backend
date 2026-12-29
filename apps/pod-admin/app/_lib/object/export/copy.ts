@@ -293,8 +293,6 @@ export const en = {
   "share.view.stop.consequence":
     "They can’t open their copy any more, and an unused invitation stops working. A copy already open in their browser can’t be taken back.",
   "share.view.col.title": "Title",
-  "share.view.col.kind": "Type",
-  "share.view.col.status": "Status",
   "share.view.col.created": "Created",
   "share.view.col.updated": "Updated",
 } as const;
@@ -593,8 +591,6 @@ export const fr: Catalog<typeof en> = {
   "share.view.stop.consequence":
     "Cette personne ne pourra plus ouvrir sa copie, et une invitation non utilisée ne fonctionnera plus. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
   "share.view.col.title": "Titre",
-  "share.view.col.kind": "Type",
-  "share.view.col.status": "Statut",
   "share.view.col.created": "Création",
   "share.view.col.updated": "Modification",
 };

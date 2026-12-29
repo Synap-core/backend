@@ -1,0 +1,76 @@
+{
+  "id": "0c000000-0000-4000-8000-000000000001",
+  "proposalType": "create",
+  "targetType": "share",
+  "targetId": "0c000000-0000-4000-8000-000000000002",
+  "data": {
+    "id": "0c000000-0000-4000-8000-000000000002",
+    "op": "share_view",
+    "audience": "person",
+    "resourceType": "view",
+    "resourceId": "0c000000-0000-4000-8000-000000000003",
+    "workspaceId": "0c000000-0000-4000-8000-000000000004",
+    "viewName": "Open deals",
+    "inviteEmail": "zoe@example.com",
+    "columns": [
+      "title",
+      "stage",
+      "budget",
+      "due"
+    ],
+    "copy": {
+      "rows": 42,
+      "more": false,
+      "columns": [
+        "Title",
+        "Stage",
+        "Budget",
+        "Due"
+      ],
+      "leftOut": [
+        "Company"
+      ]
+    }
+  },
+  "review": {
+    "changes": [
+      {
+        "path": "inviteEmail",
+        "label": "Sent to",
+        "operation": "create",
+        "after": "zoe@example.com"
+      },
+      {
+        "path": "viewName",
+        "label": "A copy of",
+        "operation": "create",
+        "after": "Open deals"
+      },
+      {
+        "path": "copy.rows",
+        "label": "Rows now (read again when you approve)",
+        "operation": "create",
+        "after": 42
+      },
+      {
+        "path": "copy.columns",
+        "label": "Columns sent",
+        "operation": "create",
+        "after": [
+          "Title",
+          "Stage",
+          "Budget",
+          "Due"
+        ]
+      },
+      {
+        "path": "copy.leftOut",
+        "label": "Not sent (private, or points to other records)",
+        "operation": "create",
+        "after": [
+          "Company"
+        ]
+      }
+    ]
+  }
+}

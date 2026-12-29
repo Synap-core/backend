@@ -66,6 +66,8 @@
  *   - shareViewCopy  send the view's rows as they are now to somebody who is
  *                  not on this pod (same gate as sharePage); again = replace.
  *   - listViewCopies  who holds a copy of a view. Signed-in owner/admin only.
+ *   - listLooseViewCopies  the copies people sent of views in no space, for
+ *                  the pod's owner to stop (`unsharePage`).
  *   - listPageShares  who a page is shared with by name, and its newest
  *                  version (the one to send). Signed-in owner/admin only.
  *   - configureSite / publishSite / rotateSiteToken / unpublishSite /
@@ -131,6 +133,7 @@ import {
   updatePageShare,
 } from "../services/sharing/page-share.js";
 import {
+  listLooseViewCopies,
   listViewCopies,
   openViewCopy,
   shareViewWithPerson,
@@ -377,6 +380,10 @@ export const sharesRouter = router({
     .query(({ input, ctx }) =>
       listPageShares(shareActorFromCtx(ctx), input.documentId)
     ),
+
+  listLooseViewCopies: protectedProcedure.query(({ ctx }) =>
+    listLooseViewCopies(shareActorFromCtx(ctx))
+  ),
 
   // The config is validated (strictly) by the service, which owns its schema.
   configureSite: credentialProcedure

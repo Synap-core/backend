@@ -39120,7 +39120,7 @@ export interface PageShareListing {
 	truncated: boolean;
 }
 /** A column every record has, named by the reader's language. */
-export type CoreColumn = "created" | "kind" | "status" | "title" | "updated";
+export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
 export interface ViewCopyPreview {
 	rows: number;
@@ -39194,6 +39194,15 @@ export interface ViewCopyPerson {
 	name: string | null;
 	/** `invite_expired`: never joined, and their link no longer works. */
 	status: "invite_expired" | "invited" | "joined";
+	sharedAt: Date | null;
+}
+/** One copy somebody sent of a view that is in no space. */
+export interface LooseViewCopy {
+	shareId: string;
+	/** Who has it. */
+	email: string;
+	/** Who sent it, by name; null when the account has none. */
+	sentBy: string | null;
 	sharedAt: Date | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
@@ -80637,6 +80646,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PublicDoorsState;
+		}>;
+		listLooseViewCopies: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				copies: LooseViewCopy[];
+				truncated: boolean;
+			};
 		}>;
 		listPageShares: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

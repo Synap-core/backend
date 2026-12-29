@@ -99,7 +99,11 @@ export function pageInviteWhere(pageId: string, email: string) {
   );
 }
 
-/** Revoke rows for good (the 0588 trigger freezes them) with their open invites. */
+/**
+ * Revoke rows for good (the 0588 trigger freezes them) with their open invites.
+ * What they held is emptied in the same write: after it, the trigger keeps the
+ * row as it is, and a stopped copy must not sit in the pod for ever.
+ */
 export async function revokeRows(
   tx: Tx,
   where: ReturnType<typeof and>,
@@ -108,7 +112,13 @@ export async function revokeRows(
   const now = new Date();
   const rows = await tx
     .update(resourceShares)
-    .set({ revokedAt: now, revokedBy, state: "draft", updatedAt: now })
+    .set({
+      revokedAt: now,
+      revokedBy,
+      state: "draft",
+      publishedProperties: {},
+      updatedAt: now,
+    })
     .where(
       and(
         eq(resourceShares.audience, "person"),
@@ -128,8 +138,11 @@ export async function revokeRows(
 }
 
 /**
- * Every page sent to a person, taken back: their access to the pod ended. By
- * account, and by their address for the ones they have not accepted yet.
+ * A person's access to the pod ended. Every page and copy sent TO them is taken
+ * back, by account and by their address for the ones not accepted yet; and every
+ * copy of a view sent BY them, which holds what they alone could see and, for a
+ * view in no space, nobody else could stop. A made page they sent stays: it is
+ * always in a space, and its admins see it and can stop it.
  */
 export async function revokePageSharesOf(
   userId: string,
@@ -152,7 +165,11 @@ export async function revokePageSharesOf(
               isNull(resourceShares.granteeUserId),
               eq(resourceShares.granteeEmail, email)
             )
-          : undefined
+          : undefined,
+        and(
+          eq(resourceShares.resourceType, "view"),
+          eq(resourceShares.publishedBy, userId)
+        )
       ),
       revokedBy
     )

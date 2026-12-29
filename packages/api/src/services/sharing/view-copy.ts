@@ -13,8 +13,10 @@
  * never becomes a reader of the view or of any record in it.
  *
  * WHAT IS SENT IS WHAT WAS SHOWN. The sharer names the columns they were told
- * about; a column that was added since is refused, never sent quietly. The rows
- * are the ones of the moment it is sent.
+ * about, and they must be the ones a copy holds now, no more and no fewer. A
+ * proposal stores the columns the POD read, never the agent's list, and they are
+ * what the reviewer sees; one that appears before the approval is refused then.
+ * The rows are the ones of the moment it is sent.
  *
  * WHO IS HERE is said to a signed-in person who may share the view and is no
  * guest, a bounded number of times ({@link mayAskWhoIsHere}), and only as
@@ -59,6 +61,9 @@ import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import type { Locale } from "@synap-core/types/i18n";
 import { AccessContext } from "../../access/index.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
+import { projectLensWhere } from "../../utils/project-scope.js";
+import { viewPinFor } from "../../utils/view-share-pin.js";
+import { getPodAdminRole } from "../../utils/workspace-role.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolveExposurePolicy } from "./exposure-policy.js";
 import {
@@ -305,6 +310,9 @@ async function liveStanding(
 > {
   if (await opensNow(view, memberId)) {
     const { entityLensWhereForViews } = await import("../../routers/views.js");
+    // The project the view is held to FOR THEM (`viewPinFor`): it may filter
+    // them and not the sharer.
+    const pin = await viewPinFor(view, memberId);
     // Counted among the SHARER's rows only: a number of rows the sharer can't
     // see themselves would tell them those exist.
     const seen = await recordsOf(database, sharerId, view);
@@ -321,7 +329,8 @@ async function liveStanding(
                   memberId,
                   view.workspaceId ?? undefined,
                   true
-                )
+                ),
+                pin ? projectLensWhere(entities.id, pin) : undefined
               )
             )
         : [{ n: 0 }];
@@ -466,6 +475,9 @@ export async function shareViewWithPerson(
     agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
   };
   const freeze = await freezePlan(database, plan, by);
+  if (plan.columns.some((key) => !freeze.columnKeys.includes(key))) {
+    throw columnsChanged();
+  }
   const copy = previewOf(freeze);
 
   const perm = await checkPermissionOrPropose({
@@ -488,7 +500,8 @@ export async function shareViewWithPerson(
       // What the reviewer decides on: the view, the person, and what of it goes.
       viewName: plan.view.name,
       inviteEmail: plan.email,
-      columns: plan.columns,
+      // The pod's own list, and the labels beside it name exactly these.
+      columns: freeze.columnKeys,
       copy: {
         rows: copy.rows,
         more: copy.more,
@@ -509,7 +522,14 @@ export async function shareViewWithPerson(
   });
 }
 
-/** Freeze an authorized plan, and refuse a column the sharer was not shown. */
+const columnsChanged = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This view shows other columns now. Check what will be sent, then share it again.",
+  });
+
+/** Freeze an authorized plan, and refuse a column that was not agreed to. */
 async function freezePlan(
   database: Db,
   plan: ViewCopyPlan,
@@ -536,11 +556,7 @@ async function freezePlan(
   });
   const agreed = new Set(plan.columns);
   if (freeze.columnKeys.some((key) => !agreed.has(key))) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "This view shows other columns now. Check what will be sent, then share it again.",
-    });
+    throw columnsChanged();
   }
   return freeze;
 }
@@ -706,6 +722,62 @@ export async function listViewCopies(
           ? "invited"
           : "invite_expired",
       sharedAt: r.sharedAt,
+    })),
+    truncated: rows.length > PAGE_SHARE_LIST_CAP,
+  };
+}
+
+/** One copy somebody sent of a view that is in no space. */
+export interface LooseViewCopy {
+  shareId: string;
+  /** Who has it. */
+  email: string;
+  /** Who sent it, by name; null when the account has none. */
+  sentBy: string | null;
+  sharedAt: Date | null;
+}
+
+/**
+ * The copies nobody else could find: of a view in no space, only its owner sees
+ * who has one. For the pod's owner, signed in, to stop (`unsharePage`). It says
+ * who sent what to whom and when, never the view's name nor anything in it.
+ */
+export async function listLooseViewCopies(
+  actor: ShareActor
+): Promise<{ copies: LooseViewCopy[]; truncated: boolean }> {
+  assertHumanSession(actor, "Seeing the copies people sent");
+  if ((await getPodAdminRole(actor.userId)) !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the pod's owner can see the copies people sent.",
+    });
+  }
+  const database = await getDb();
+  const rows = await database
+    .select({
+      shareId: resourceShares.id,
+      email: resourceShares.granteeEmail,
+      sentBy: users.name,
+      sharedAt: resourceShares.publishedAt,
+    })
+    .from(resourceShares)
+    .leftJoin(views, eq(views.id, resourceShares.resourceId))
+    .leftJoin(users, eq(users.id, resourceShares.publishedBy))
+    .where(
+      and(
+        eq(resourceShares.audience, "person"),
+        eq(resourceShares.resourceType, "view"),
+        isNull(resourceShares.revokedAt),
+        isNull(views.workspaceId)
+      )
+    )
+    .orderBy(desc(resourceShares.publishedAt))
+    .limit(PAGE_SHARE_LIST_CAP + 1);
+  return {
+    copies: rows.slice(0, PAGE_SHARE_LIST_CAP).map((r) => ({
+      ...r,
+      email: r.email!,
+      sentBy: r.sentBy?.trim() || null,
     })),
     truncated: rows.length > PAGE_SHARE_LIST_CAP,
   };

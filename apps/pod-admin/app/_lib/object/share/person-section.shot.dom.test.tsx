@@ -73,7 +73,12 @@ function person(over: Partial<PersonShare>): PersonShare {
 const asked = (email: string, standing: ViewStanding, hasNextMove = true) =>
   person({ email, standing: { state: "read", standing }, hasNextMove });
 
-const draw = (state: string, share: PersonShare, shows: string[]) => {
+const draw = (
+  state: string,
+  share: PersonShare,
+  shows: string[],
+  over: { locale?: "en" | "fr"; width?: number } = {}
+) => {
   const all: ShareState = {
     said: "",
     copyFailed: false,
@@ -86,11 +91,12 @@ const draw = (state: string, share: PersonShare, shows: string[]) => {
   return renderShot({
     screen: "share-view",
     state,
-    width: 400,
+    width: over.width ?? 400,
     height: 640,
+    locale: over.locale,
     reads: reads(),
     element: (
-      <div className="w-80 p-4">
+      <div className={over.width ? "w-full p-4" : "w-80 p-4"}>
         <ShareSections
           link="https://example.com/open/view/v1"
           audience="page"
@@ -127,18 +133,35 @@ describe("Share on a view: shots", () => {
     );
   });
 
+  const notInSpace = asked("max@example.com", {
+    mode: "live_blocked",
+    copy: COPY,
+    space: { id: "w1", name: "Sales" },
+    add: { userId: "u1" },
+    admins: [],
+  });
+
   it("a teammate who can't: the whole space, or the smaller choice", async () => {
+    await draw("teammate-not-in-space", notInSpace, [
+      "the Viewer role in Sales",
+      "Add to Sales as Viewer",
+      "Send a copy",
+    ]);
+  });
+
+  it("the same in French", async () => {
     await draw(
-      "teammate-not-in-space",
-      asked("max@example.com", {
-        mode: "live_blocked",
-        copy: COPY,
-        space: { id: "w1", name: "Sales" },
-        add: { userId: "u1" },
-        admins: [],
-      }),
-      ["the Viewer role in Sales", "Add to Sales as Viewer", "Send a copy"]
+      "teammate-not-in-space-fr",
+      notInSpace,
+      ["le rôle Lecteur dans Sales", "Envoyer une copie"],
+      { locale: "fr" }
     );
+  });
+
+  it("the same on a phone", async () => {
+    await draw("teammate-not-in-space-phone", notInSpace, ["Send a copy"], {
+      width: 360,
+    });
   });
 
   it("sent: what went, and the invite link", async () => {

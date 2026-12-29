@@ -55,6 +55,7 @@ import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { getPodAdminRole } from "../../utils/workspace-role.js";
 import {
   inviteTokenColumns,
   newInviteToken,
@@ -491,6 +492,9 @@ export async function writePersonShare(
             .set({
               ...(frozen ?? {}),
               ...(frozen ? { publishedAt: now, publishedBy: args.userId } : {}),
+              // A row in no space is read by its creator only: it follows whose
+              // rows it holds now.
+              ...(resource.type === "view" ? { createdBy: args.userId } : {}),
               expiresAt,
               updatedAt: now,
             })
@@ -540,6 +544,11 @@ export async function writePersonShare(
       )
       .limit(1);
     if (open) {
+      // The invitation names who sent what it opens now.
+      await tx
+        .update(invites)
+        .set({ invitedBy: args.userId })
+        .where(eq(invites.id, open.id));
       return { shareId, invite: open, status: "already_invited" as const };
     }
     // A dead link leaves with the new one: one invite per page and address.
@@ -669,7 +678,8 @@ export async function updatePageShare(
 /**
  * A share the caller may manage, of a page or of a view. An id that names no
  * share and one the caller may not manage are the SAME answer: the person it
- * was sent to knows its id.
+ * was sent to knows its id. A copy of a view may also be stopped by the pod's
+ * owner: what left the pod is theirs to end, whoever sent it.
  */
 async function loadManagedShare(
   database: Db,
@@ -707,7 +717,9 @@ async function loadManagedShare(
   if (!row || row.audience !== "person" || !row.email) throw shareNotFound();
   const isView = row.resourceType === "view";
   try {
-    if (isView) {
+    if (isView && (await getPodAdminRole(userId)) === "owner") {
+      // Nothing of the view itself is said to them.
+    } else if (isView) {
       // A deleted view leaves its shares to the person who made them.
       await assertMayShareView(database, userId, {
         workspaceId: row.viewWorkspaceId,

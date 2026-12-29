@@ -9,14 +9,14 @@
  * Stood in: the gate (a person is granted, an agent proposes), the audit log,
  * the mailer's network, the brand, the split-brain guard.
  *
- * What this CANNOT see: a browser drawing the copy, the app's own table (its
- * column rule is mirrored in `shownColumns`, not imported), real Postgres
+ * What this CANNOT see: a browser drawing the copy, whether the app shows the
+ * same columns (`shown-columns-parity.tripwire.test.ts` does), real Postgres
  * locking.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -99,7 +99,14 @@ import { sharesRouter } from "../../../routers/shares.js";
 import { viewsRouter } from "../../../routers/views.js";
 import { workspacesRouter } from "../../../routers/workspaces.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
-import { cellOf, drawFrozenView, shownColumns } from "../view-freeze.js";
+import {
+  cellOf,
+  cleanText,
+  drawFrozenView,
+  mayCopy,
+  shownColumns,
+} from "../view-freeze.js";
+import { revokePageSharesOf } from "../page-share-rows.js";
 
 const A = randomUUID(); // owns W and the views
 const AG = randomUUID(); // an agent acting for A
@@ -110,6 +117,8 @@ const OUT = randomUUID(); // an account that takes part in nothing
 const W = randomUUID();
 const CLOSED = randomUUID(); // lets no view out
 const KIND = randomUUID();
+const LEAD = randomUUID(); // a kind that shares field names with KIND
+const OWNER = randomUUID(); // the pod's owner: no seat in W
 const KEY = randomUUID();
 const TARGET = randomUUID(); // a record another record points at
 
@@ -208,7 +217,7 @@ const TABLE_CONFIG = {
   columns: [
     "title",
     { id: "stage", field: "properties.stage" },
-    { id: "budget", field: "budget", title: "Budget (k€)" },
+    { id: "budget", field: "budget" },
     { id: "due", field: "due" },
     { id: "company", field: "company" },
     { id: "apiToken", field: "apiToken" },
@@ -240,6 +249,7 @@ beforeAll(async () => {
     [FAR, "Fay Faraway", "human"],
     [OUT, "Otto Outside", "human"],
     [AG, "Agent", "agent"],
+    [OWNER, "Olga Owner", "human"],
   ]) {
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,$3,$4)`,
@@ -251,6 +261,15 @@ beforeAll(async () => {
     FAR,
     "member",
   ]);
+  const POD_ADMIN = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, settings, system_slug) values ($1,'Pod Admin',$2,'{}'::jsonb,'pod-admin')`,
+    [POD_ADMIN, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), POD_ADMIN, OWNER]
+  );
   const closed = { read: "denied", create: "denied" };
   const cell = {
     guest: closed,
@@ -292,9 +311,25 @@ beforeAll(async () => {
   );
 
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, is_active) values ($1,'deal','Deal','kind','system',true)`,
-    [KIND]
+    `insert into profiles (id, slug, display_name, profile_kind, scope, is_active) values ($1,'deal','Deal','kind','system',true),($2,'lead','Lead','kind','system',true)`,
+    [KIND, LEAD]
   );
+  // LEAD: the same names, other types. `stage` is a secret there, `due` a link.
+  for (const [slug, valueType] of [
+    ["stage", "secret"],
+    ["budget", "number"],
+    ["due", "entity_id"],
+  ]) {
+    const def = randomUUID();
+    await q(
+      `insert into property_defs (id, slug, value_type, constraints, ui_hints) values ($1,$2,$3,'{}'::jsonb,'{}'::jsonb)`,
+      [def, slug, valueType]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id) values ($1,$2)`,
+      [LEAD, def]
+    );
+  }
   for (const [slug, valueType, constraints] of [
     ["stage", "string", { enum: ["in_talks", "won"] }],
     ["budget", "number", {}],
@@ -362,7 +397,7 @@ describe("what sharing with an address does, said before it is done", () => {
         columns: [
           { key: "title", label: "Title", core: "title" },
           { key: "stage", label: "Stage", core: null },
-          { key: "budget", label: "Budget (k€)", core: null },
+          { key: "budget", label: "Budget", core: null },
           { key: "due", label: "Due", core: null },
         ],
         leftOut: ["Company", "API token", "Ghost"],
@@ -469,6 +504,43 @@ describe("what sharing with an address does, said before it is done", () => {
     expect(
       await shares(A).viewPerson({ viewId: BOARD, email: "ana@x.test" })
     ).toEqual({ mode: "no_copy", here: false, why: "type" });
+  });
+
+  it("counts only the rows a project's filter leaves them", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, name, status) values ($1,$2,'P','active')`,
+      [project, A]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), project, FAR]
+    );
+    const id = randomUUID();
+    await insertView(id, A, W, "table", TABLE_CONFIG);
+    // Opened to the project by sharing: it filters FAR, and never A.
+    await q(
+      `update views set project_id=$2, exposed_at=now(), metadata='{"exposurePinnedProject":true}'::jsonb where id=$1`,
+      [id, project]
+    );
+    const shown = await insertDeal("Shown to FAR", W, { stage: "won" });
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'visible_to')`,
+      [randomUUID(), A, W, shown, project]
+    );
+    const ask = () => shares(A).viewPerson({ viewId: id, email: mail(FAR) });
+    // They may read the record, but it is not in the project.
+    expect(await ask()).toMatchObject({
+      mode: "live",
+      rows: { seen: 0, of: 3 },
+    });
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'belongs_to_project')`,
+      [randomUUID(), A, W, shown, project]
+    );
+    expect(await ask()).toMatchObject({ rows: { seen: 1, of: 3 } });
+    await q(`delete from entities where id=$1`, [shown]);
+    await q(`delete from project_members where project_id=$1`, [project]);
   });
 
   it("somebody on the pod who can't open it: the space's owner may add them", async () => {
@@ -650,6 +722,83 @@ describe("the copy", () => {
     expect(rows).toEqual([]);
   });
 
+  it("leaves out a field ANY kind in the view declares secret or a link, whichever kind comes first", async () => {
+    const lead = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, title, properties) values ($1,$2,$3,$4,'Lead one',$5::jsonb)`,
+      [
+        lead,
+        A,
+        W,
+        LEAD,
+        JSON.stringify({ stage: "pin-4711", budget: 7, due: TARGET }),
+      ]
+    );
+    for (const scope of [
+      [KIND, LEAD],
+      [LEAD, KIND],
+    ]) {
+      const id = randomUUID();
+      await insertView(id, A, W, "table", {
+        visibleColumns: ["stage", "budget", "due"],
+      });
+      await q(`update views set scope_profile_ids=$2::uuid[] where id=$1`, [
+        id,
+        `{${scope.join(",")}}`,
+      ]);
+      expect(
+        await shares(A).viewPerson({ viewId: id, email: "ana@x.test" })
+      ).toMatchObject({
+        copy: {
+          rows: 3,
+          columns: [{ key: "title" }, { key: "budget" }],
+          leftOut: ["Stage", "Due"],
+        },
+      });
+      const email = `${randomUUID()}@x.test`;
+      await shares(A).shareViewCopy({
+        viewId: id,
+        email,
+        columns: ["title", "budget"],
+      });
+      const { rows } = await q<{ kept: unknown }>(
+        `select published_properties as kept from resource_shares where grantee_email=$1`,
+        [email]
+      );
+      const kept = JSON.stringify(rows[0]!.kept);
+      expect(kept).toContain("Lead one"); // non-vacuity: its row is there
+      expect(kept).not.toContain("pin-4711");
+    }
+    await q(`delete from entities where id=$1`, [lead]);
+  });
+
+  it("is ordered as the app orders the table: by its own sort", async () => {
+    const id = randomUUID();
+    await insertView(id, A, W, "table", {
+      visibleColumns: ["budget"],
+      defaultSort: { field: "budget", direction: "desc" },
+    });
+    const first = async (direction: string) => {
+      await q(
+        `update views set config = jsonb_set(config, '{defaultSort,direction}', to_jsonb($2::text)) where id=$1`,
+        [id, direction]
+      );
+      const email = `${randomUUID()}@x.test`;
+      await shares(A).shareViewCopy({
+        viewId: id,
+        email,
+        columns: ["title", "budget"],
+      });
+      const { rows } = await q<{ row: unknown[] }>(
+        `select published_properties #> '{@view,rows,0}' as row from resource_shares where grantee_email=$1`,
+        [email]
+      );
+      return rows[0]!.row[1];
+    };
+    expect(await first("desc")).toBe(1200);
+    expect(await first("asc")).toBe(5);
+  });
+
   it("is refused to those who may not share, and by a space that lets no view out", async () => {
     const send = (by: string, viewId: string) =>
       codeOf(
@@ -720,6 +869,108 @@ describe("the copy", () => {
       shareId,
     });
     expect(await codeOf(shares(id).openPage({ shareId }))).toBe("NOT_FOUND");
+    // Nothing of what it held stays in the pod.
+    const { rows } = await q(
+      `select published_properties as kept from resource_shares where id=$1`,
+      [shareId]
+    );
+    expect(rows).toEqual([{ kept: {} }]);
+  });
+
+  it("sent again by somebody else is theirs: whose rows it holds, whose invitation it is, who may read the row", async () => {
+    const other = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'Adam Admin','human')`,
+      [other, mail(other)]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), W, other]
+    );
+    const email = "handed.over@x.test";
+    const send = async (by: string) => {
+      const res = await shares(by).shareViewCopy({
+        viewId: TABLE,
+        email,
+        columns: KEPT,
+      });
+      if (res.status === "proposed") throw new Error("unreachable");
+      return res;
+    };
+    const first = await send(A);
+    expect(first.copy.rows).toBe(2);
+    expect((await send(other)).copy.rows).toBe(1);
+    const { rows } = await q(
+      `select s.published_by, s.created_by, i.invited_by from resource_shares s join invites i on i.email = s.grantee_email where s.id=$1`,
+      [first.shareId]
+    );
+    expect(rows).toEqual([
+      { published_by: other, created_by: other, invited_by: other },
+    ]);
+  });
+
+  it("ends when the person who SENT it leaves; a bystander's copy stays", async () => {
+    const left = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      left,
+      mail(left),
+    ]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), left]
+    );
+    await insertDeal("Theirs alone", null, { stage: "won" }, left);
+    const own = randomUUID();
+    await insertView(own, left, null, "table", TABLE_CONFIG);
+    const sent = await shares(left).shareViewCopy({
+      viewId: own,
+      email: "of.a.leaver@x.test",
+      columns: KEPT,
+    });
+    if (sent.status === "proposed") throw new Error("unreachable");
+    const bystander = await joined();
+    expect(await revokePageSharesOf(left, OWNER)).toBe(1);
+    const { rows } = await q(
+      `select published_properties as kept, revoked_at is not null as ended from resource_shares where id=$1`,
+      [sent.shareId]
+    );
+    expect(rows).toEqual([{ kept: {}, ended: true }]);
+    expect(
+      await codeOf(
+        shares(bystander.id).openPage({ shareId: bystander.shareId })
+      )
+    ).toBe("OK");
+  });
+
+  it("of a view in no space is found and stopped by the pod's owner, who learns nothing of the view", async () => {
+    const email = "loose@x.test";
+    const sent = await shares(A).shareViewCopy({
+      viewId: LOOSE,
+      email,
+      columns: KEPT,
+    });
+    if (sent.status === "proposed") throw new Error("unreachable");
+    const list = await shares(OWNER).listLooseViewCopies();
+    expect(list.copies).toContainEqual({
+      shareId: sent.shareId,
+      email,
+      sentBy: "Ada Owner",
+      sharedAt: expect.any(Date),
+    });
+    // A view in a space is its admins' to look after, and is not listed.
+    expect(list.copies.map((c) => c.email)).not.toContain("ana@x.test");
+    expect(JSON.stringify(list)).not.toContain("Open deals");
+    for (const who of [A, ED, FAR])
+      expect(await codeOf(shares(who).listLooseViewCopies()), who).toBe(
+        "FORBIDDEN"
+      );
+    expect(
+      await codeOf(shares(OWNER).viewPerson({ viewId: LOOSE, email }))
+    ).toBe("NOT_FOUND");
+    expect(await shares(OWNER).unsharePage({ shareId: sent.shareId })).toEqual({
+      status: "revoked",
+      shareId: sent.shareId,
+    });
   });
 
   it("a person it was sent to can't manage it, nor can an editor of the space", async () => {
@@ -833,7 +1084,7 @@ describe("an agent", () => {
       inviteEmail: email,
       copy: {
         rows: 2,
-        columns: ["Title", "Stage", "Budget (k€)", "Due"],
+        columns: ["Title", "Stage", "Budget", "Due"],
         leftOut: ["Company", "API token", "Ghost"],
       },
     });
@@ -851,6 +1102,36 @@ describe("an agent", () => {
     });
     expect(JSON.stringify(applied)).not.toMatch(/[0-9a-f]{64}/);
     expect(await count()).toBe(1);
+  });
+
+  it("can't have a column agreed to that the reviewer never saw", async () => {
+    // `salary` is hidden today: named now, it would be let through later.
+    expect(
+      await codeOf(
+        runWithCallingKey(KEY, () =>
+          agent().shareViewCopy({
+            viewId: TABLE,
+            email: "early@x.test",
+            columns: [...KEPT, "salary"],
+          })
+        )
+      )
+    ).toBe("CONFLICT");
+    expect(h.gateCalls).toEqual([]);
+    await runWithCallingKey(KEY, () =>
+      agent().shareViewCopy({
+        viewId: TABLE,
+        email: "early@x.test",
+        columns: [...KEPT].reverse(),
+      })
+    );
+    // Stored: the pod's own list, one key per label the reviewer reads.
+    const data = h.gateCalls[0]!.data as {
+      columns: string[];
+      copy: { columns: string[] };
+    };
+    expect(data.columns).toEqual(KEPT);
+    expect(data.copy.columns).toHaveLength(KEPT.length);
   });
 
   it("approval refuses a column added since the review", async () => {
@@ -900,26 +1181,69 @@ describe("an agent", () => {
 });
 
 describe("the columns and cells a view shows", () => {
-  const props = [
-    { slug: "stage", valueType: "string" as const },
-    { slug: "budget", valueType: "number" as const },
-  ];
-  const keys = (type: "table" | "list", cfg: unknown) =>
-    shownColumns(type, cfg, props).map((c) => c.key);
+  const field = (slug: string, valueType: string) =>
+    [slug, { slug, valueType: valueType as "string" }] as const;
+  const fields = new Map([
+    ["k1", new Map([field("stage", "string"), field("budget", "number")])],
+  ]);
+  const keys = (type: "table" | "list", cfg: unknown, row?: string[]) =>
+    shownColumns(type, cfg, ["k1"], fields, row).map((c) => c.key);
 
-  it("follow the saved columns, else every property of the kind", () => {
+  it("follow the saved columns, else every property of the kind; the name always leads", () => {
     expect(keys("table", {})).toEqual(["title", "stage", "budget"]);
     expect(keys("table", { columns: ["budget"] })).toEqual(["title", "budget"]);
-    expect(
-      keys("table", { columns: [{ field: "title", visible: false }, "stage"] })
-    ).toEqual(["stage"]);
+    expect(keys("table", { visibleColumns: ["budget"] })).toEqual([
+      "title",
+      "budget",
+    ]);
     expect(keys("table", { hiddenColumns: ["properties.budget"] })).toEqual([
       "title",
       "stage",
     ]);
-    expect(keys("table", { visibleColumns: ["budget"] })).toEqual(["budget"]);
+  });
+
+  it("of a list: what a row has room for, and only its name when nothing is chosen", () => {
     expect(keys("list", { cardFields: ["stage"] })).toEqual(["title", "stage"]);
-    expect(keys("list", { cardFields: [] })).toEqual(["title"]);
+    expect(keys("list", { cardFields: ["a", "b", "c"] })).toEqual([
+      "title",
+      "a",
+      "b",
+    ]);
+    expect(keys("list", {})).toEqual(["title"]);
+    expect(keys("list", {}, ["budget"])).toEqual(["title", "budget"]);
+  });
+
+  it("copy a field only when every kind says it may be, and its type is known", () => {
+    const two = (a: string, b: string) =>
+      new Map([
+        ["k1", new Map([field("x", a)])],
+        ["k2", new Map([field("x", b)])],
+      ]);
+    expect(mayCopy("x", two("string", "number"))).toBe(true);
+    for (const no of ["secret", "entity_id", "object", "something_new"]) {
+      expect(mayCopy("x", two("string", no)), no).toBe(false);
+      expect(mayCopy("x", two(no, "string")), no).toBe(false);
+    }
+    expect(mayCopy("nobody declares it", two("string", "string"))).toBe(false);
+  });
+
+  it("a text loses what opens a door and what hides", () => {
+    expect(cleanText("see https://a.test/p?token=abc#k now")).toBe(
+      "see https://a.test/p now"
+    );
+    expect(cleanText("https://user:pw@a.test/p")).toBe("https://a.test/p");
+    expect(cleanText("https://a.test/plain/page")).toBe(
+      "https://a.test/plain/page"
+    );
+    const stored = cleanText(
+      "file: https://b.s3.amazonaws.com/x.pdf?X-Amz-Signature=abc"
+    );
+    expect(stored).toBe("file: ");
+    expect(cleanText("abc\u202Egnp.exe\u200B\u0000")).toBe("abcgnp.exe");
+    // A line break and a joined emoji are the person's own.
+    expect(cleanText("a\nb \u{1F469}\u200D\u{1F4BB}")).toBe(
+      "a\nb \u{1F469}\u200D\u{1F4BB}"
+    );
   });
 
   it("an id or an object is no cell; an id inside a text is hidden", () => {
@@ -960,5 +1284,40 @@ describe("the columns and cells a view shows", () => {
     );
     expect(drawn).toContain("<li><p>Beta</p></li>");
     expect(list([])).toContain("This view had no rows.");
+  });
+
+  it("a table is one static page, every name escaped", () => {
+    const page = drawFrozenView(
+      {
+        v: 1,
+        type: "table",
+        columns: [
+          { label: "Title", core: "title" },
+          { label: "Stage", core: null },
+          { label: "Budget", core: null },
+          { label: "Due", core: null },
+        ],
+        rows: [
+          ["Atelier <Nord>", "In talks", 1200, { at: "2027-01-15" }],
+          ["Maison Leroy", "Won", 48000, { at: "2027-02-03" }],
+          ["Studio Ondes", "In talks", 7500.5, null],
+        ],
+        more: false,
+        brandCss: null,
+        takenAt: "2026-12-29T00:00:00.000Z",
+      },
+      "en"
+    );
+    expect(page).toContain("<td>Atelier &lt;Nord&gt;</td>");
+    expect(page).toContain("<td>7,500.5</td>");
+    expect(page).toContain("<td>15 Jan 2027</td>");
+    // The console's picture of an outsider's page is drawn from this one.
+    if (process.env.SHOTS_OUT) {
+      mkdirSync(process.env.SHOTS_OUT, { recursive: true });
+      writeFileSync(
+        path.join(process.env.SHOTS_OUT, "shared-copy.source.html"),
+        page
+      );
+    }
   });
 });

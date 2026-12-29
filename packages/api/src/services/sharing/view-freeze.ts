@@ -5,22 +5,26 @@
  *
  * WHAT IS KEPT. Only cells of the columns the view shows, in its order.
  * `views.execute` answers whole records, every property included, so the
- * columns are chosen HERE and nothing else of a record is copied: no id, no
- * filter, no hidden column, no description. The columns follow the app's own
- * table and list (`view-renderer`: the saved `columns`, else every property of
- * the kinds shown; a list shows `cardFields`, else the kind's projection).
+ * columns are chosen HERE, by the one rule of `@synap-core/types/views`
+ * (`shown-columns.ts`, held to the app's own by a tripwire), and nothing else
+ * of a record is copied: no id, no filter, no hidden column, no description.
  *
  * WHAT IS LEFT OUT, whole columns at a time and by name, so the person is told
- * before they send: a secret, and a column whose values point at another record
- * or a person (it would be an id, or the name of something not in the copy).
- * A column no kind of the view declares is left out too: its type is unknown.
+ * before they send: a column that ANY kind of the view, or of its rows,
+ * declares secret or pointing at another record; one whose type is not known;
+ * one no kind declares; one whose values turn out to be ids. Two kinds can
+ * share a field's name and not its type, so no one kind answers for the others,
+ * and a row whose own kind does not declare the field has an empty cell.
+ *
+ * TEXT IS CLEANED. An id inside a text is hidden, an address loses its query
+ * (it can carry a key) and a stored file's is dropped, and characters that
+ * hide or reorder text are taken out.
  */
 
 import { TRPCError } from "@trpc/server";
 import {
   eq,
-  inArray,
-  PropertyMergingService,
+  ProfileResolutionService,
   runWithGrant,
   type getDb,
 } from "@synap/database";
@@ -32,7 +36,13 @@ import {
   type PropertyDef,
   type PropertyKind,
 } from "@synap-core/types/property-render";
-import { resolveKindProjection } from "@synap-core/types/projection";
+import { classifyEmbedUrl } from "@synap-core/types/embed-url";
+import {
+  listColumnKeys,
+  listFieldChoice,
+  readTableColumnsConfig,
+  tableColumnKeys,
+} from "@synap-core/types/views";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
   formatAbsoluteDate,
@@ -76,12 +86,8 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const DAY = /^\d{4}-\d{2}-\d{2}/;
 
 /** A column every record has, named by the reader's language. */
-export type CoreColumn = "title" | "kind" | "status" | "created" | "updated";
+export type CoreColumn = "title" | "created" | "updated";
 const CORE: Readonly<Record<string, CoreColumn>> = {
-  title: "title",
-  type: "kind",
-  profile: "kind",
-  status: "status",
   createdAt: "created",
   updatedAt: "updated",
 };
@@ -114,95 +120,104 @@ interface Column {
   key: string;
   label: string;
   core: CoreColumn | null;
-  /** Null: no kind of the view declares it, so it is never copied. */
-  kind: PropertyKind | null;
 }
 
-const slugOf = (path: string) => path.replace(/^properties\./, "");
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+/** A field as one kind declares it. */
+type Field = Omit<PropertyDef, "id">;
+/** Kind id → its fields by slug. */
+export type FieldsByKind = ReadonlyMap<string, ReadonlyMap<string, Field>>;
 
 /** The columns the view shows, in its order. Pure. */
 export function shownColumns(
   type: CopyableViewType,
-  rawConfig: unknown,
-  properties: readonly Omit<PropertyDef, "id">[]
+  config: unknown,
+  scopeKindIds: readonly string[],
+  fields: FieldsByKind,
+  /** What a list shows when the view names no field: its kind's own choice. */
+  rowFields: readonly string[] = []
 ): Column[] {
-  const config = asRecord(rawConfig) ?? {};
-  const bySlug = new Map(properties.map((p) => [p.slug, p]));
-  const columnOf = (path: string, title?: unknown): Column => {
-    const key = slugOf(path);
-    const declared = bySlug.get(key);
-    // The record's own name, whatever property shares the word.
-    const core =
-      key === "title" ? "title" : declared ? null : (CORE[key] ?? null);
-    return {
-      key,
-      core,
-      label:
-        typeof title === "string" && title.trim()
-          ? title.trim()
-          : resolvePropertyLabel(declared ?? { slug: key }),
-      kind: core
-        ? "text"
-        : declared
-          ? classifyBuiltinProperty({ ...declared, id: "" })
-          : null,
-    };
-  };
-
-  const hidden = new Set(strings(config.hiddenColumns).map(slugOf));
-  const only = new Set(strings(config.visibleColumns).map(slugOf));
-  let columns: Column[];
-  if (type === "list") {
-    const chosen = Array.isArray(config.cardFields)
-      ? strings(config.cardFields)
-      : resolveKindProjection({
-          properties: properties.map((p) => ({
-            ...p,
-            uiHints: { ...p.uiHints },
-          })),
-        }).lineItem;
-    columns = chosen.map((path) => columnOf(path));
-  } else {
-    const saved = (Array.isArray(config.columns) ? config.columns : []).flatMap(
-      (raw) => {
-        if (typeof raw === "string") return [{ path: raw, title: undefined }];
-        const column = asRecord(raw);
-        const path = column?.field ?? column?.id;
-        if (!column || typeof path !== "string") return [];
-        if (column.visible === false) hidden.add(slugOf(path));
-        return [{ path, title: column.title }];
-      }
-    );
-    columns =
-      saved.length > 0
-        ? saved.map((c) => columnOf(c.path, c.title))
-        : properties.map((p) => columnOf(p.slug));
+  const declared = new Map<string, Field>();
+  for (const id of scopeKindIds) {
+    for (const [slug, field] of fields.get(id) ?? []) {
+      if (!declared.has(slug)) declared.set(slug, field);
+    }
   }
-
-  // The record's name leads, as in the app, whatever the view saved.
-  const seen = new Set<string>();
-  return [columnOf("title"), ...columns].filter((column) => {
-    if (seen.has(column.key) || hidden.has(column.key)) return false;
-    if (only.size > 0 && !only.has(column.key)) return false;
-    seen.add(column.key);
-    return true;
-  });
+  const keys =
+    type === "table"
+      ? tableColumnKeys(readTableColumnsConfig(config), [...declared.keys()])
+      : listColumnKeys(listFieldChoice(config) ?? rowFields);
+  return keys.map((key) => ({
+    key,
+    // The record's own name, whatever property shares the word.
+    core:
+      key === "title"
+        ? "title"
+        : declared.has(key)
+          ? null
+          : (CORE[key] ?? null),
+    label: resolvePropertyLabel(declared.get(key) ?? { slug: key }),
+  }));
 }
 
+/** The value types a cell can be made of; any other is not copied. */
+const COPYABLE_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "number",
+  "boolean",
+  "date",
+  "array",
+]);
 const POINTS_ELSEWHERE: ReadonlySet<PropertyKind> = new Set([
   "secret",
   "entity-link",
   "reference",
   "object",
 ]);
+const kindOf = (field: Field) => classifyBuiltinProperty({ ...field, id: "" });
+
+/** May this column be copied, as EVERY kind here declares it? */
+export function mayCopy(key: string, fields: FieldsByKind): boolean {
+  const all = [...fields.values()].flatMap((f) => f.get(key) ?? []);
+  return (
+    all.length > 0 &&
+    all.every(
+      (f) => COPYABLE_TYPES.has(f.valueType) && !POINTS_ELSEWHERE.has(kindOf(f))
+    )
+  );
+}
+
 const CHOICES: ReadonlySet<PropertyKind> = new Set([
   "status",
   "priority",
   "enum",
   "multiselect",
 ]);
+
+// Written as escapes: characters that hide or reorder the text around them.
+const HIDING =
+  // eslint-disable-next-line no-control-regex -- taking them out is the point
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/** An address with nothing in it that opens a door; a stored file's is dropped. */
+function cleanAddress(raw: string): string {
+  try {
+    if (classifyEmbedUrl(raw, { podUrl: null }).kind === "stored-file") {
+      return "";
+    }
+    const url = new URL(raw);
+    if (!url.search && !url.hash && !url.username && !url.password) return raw;
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return "";
+  }
+}
+
+/** A person's text as it may leave the pod. */
+export function cleanText(text: string): string {
+  return redactInternalIds(
+    text.replace(HIDING, "").replace(/\bhttps?:\/\/[^\s<>"']+/gi, cleanAddress)
+  );
+}
 
 /** One value as copied, or `undefined` when it cannot be (an id, an object). */
 export function cellOf(
@@ -220,9 +235,7 @@ export function cellOf(
       return undefined;
     }
     if (kind === "date" && DAY.test(text)) return { at: text };
-    const words = redactInternalIds(
-      CHOICES.has(kind) ? humanizeToken(text) : text
-    );
+    const words = cleanText(CHOICES.has(kind) ? humanizeToken(text) : text);
     return words.length > MAX_CELL_CHARS
       ? `${words.slice(0, MAX_CELL_CHARS)}…`
       : words;
@@ -255,24 +268,65 @@ interface ExecutedView {
   hasMore: boolean;
 }
 
-/** The app orders a table or list by the saved column, after the pod's order. */
+/** The app orders a table or list by its own sort, after the pod's order. */
 function inShownOrder(
   rows: ExecutedView["entities"],
-  rawConfig: unknown
+  type: CopyableViewType,
+  config: unknown
 ): ExecutedView["entities"] {
-  const config = asRecord(rawConfig) ?? {};
-  if (typeof config.sortColumn !== "string" || !config.sortColumn) return rows;
-  const key = slugOf(config.sortColumn);
-  const of = (row: ExecutedView["entities"][number]) =>
-    String(
-      asRecord(row.properties)?.[key] ??
-        (row as unknown as Record<string, unknown>)[key] ??
-        ""
-    );
-  const sign = config.sortDirection === "desc" ? -1 : 1;
+  const bag = asRecord(config) ?? {};
+  const sort =
+    type === "table"
+      ? readTableColumnsConfig(config).sort
+      : typeof bag.sortColumn === "string" && bag.sortColumn
+        ? {
+            field: bag.sortColumn,
+            direction: bag.sortDirection === "desc" ? "desc" : "asc",
+          }
+        : null;
+  if (!sort) return rows;
+  const of = (row: ExecutedView["entities"][number]) => {
+    const value =
+      asRecord(row.properties)?.[sort.field] ??
+      (row as unknown as Record<string, unknown>)[sort.field] ??
+      "";
+    return value instanceof Date ? value.toISOString() : String(value);
+  };
+  const sign = sort.direction === "desc" ? -1 : 1;
   return [...rows].sort(
     (a, b) => sign * of(a).localeCompare(of(b), undefined, { numeric: true })
   );
+}
+
+/** The fields of each kind, through the view's space. */
+async function fieldsOf(
+  database: Db,
+  kindIds: Iterable<string>,
+  workspaceId: string | null
+): Promise<FieldsByKind> {
+  const resolver = new ProfileResolutionService(database as never);
+  const out = new Map<string, Map<string, Field>>();
+  for (const id of new Set(kindIds)) {
+    const defs = await resolver.getEffectiveProperties(id, workspaceId);
+    out.set(id, new Map(defs.map((d) => [d.slug, d as unknown as Field])));
+  }
+  return out;
+}
+
+/** What a kind says its rows show, when the view is of that one kind. */
+async function rowFieldsOf(
+  database: Db,
+  kindIds: readonly string[]
+): Promise<string[]> {
+  if (kindIds.length !== 1) return [];
+  const [kind] = await database
+    .select({ uiHints: profiles.uiHints })
+    .from(profiles)
+    .where(eq(profiles.id, kindIds[0]!))
+    .limit(1);
+  const presentation = asRecord(asRecord(kind?.uiHints)?.presentation);
+  const row = asRecord(presentation?.fields)?.row;
+  return Array.isArray(row) ? row.filter((f) => typeof f === "string") : [];
 }
 
 /**
@@ -326,73 +380,53 @@ export async function freezeView(
     );
   }
 
-  const merged = await new PropertyMergingService(
-    database as never
-  ).mergePropertiesFromProfiles(
-    view.scopeProfileIds ?? [],
-    database as never,
+  const records = inShownOrder(read.entities, view.type, view.config);
+  const scope = view.scopeProfileIds ?? [];
+  // The rows' own kinds too: a view of a role shows records of several.
+  const fields = await fieldsOf(
+    database,
+    [...scope, ...records.flatMap((r) => r.profileId ?? [])],
     view.workspaceId
   );
   const shown = shownColumns(
     view.type,
     view.config,
-    [...merged.values()].map((p) => ({
-      slug: p.slug,
-      valueType: p.valueType as PropertyDef["valueType"],
-      constraints: p.constraints,
-      uiHints: p.uiHints as PropertyDef["uiHints"],
-    }))
+    scope,
+    fields,
+    view.type === "list" ? await rowFieldsOf(database, scope) : []
   );
 
-  const records = inShownOrder(read.entities, view.config);
-  const kindIds = shown.some((c) => c.core === "kind")
-    ? [...new Set(records.flatMap((r) => (r.profileId ? [r.profileId] : [])))]
-    : [];
-  const kindNames = new Map(
-    kindIds.length > 0
-      ? (
-          await database
-            .select({ id: profiles.id, name: profiles.displayName })
-            .from(profiles)
-            .where(inArray(profiles.id, kindIds))
-        ).map((p) => [p.id, p.name])
-      : []
-  );
-  const valueOf = (
+  const cellAt = (
     record: ExecutedView["entities"][number],
     column: Column
-  ): unknown => {
+  ): FrozenCell | undefined => {
     switch (column.core) {
       case "title":
-        return record.title;
-      case "kind":
-        return record.profileId ? kindNames.get(record.profileId) : null;
-      case "status":
-        return record.status && humanizeToken(record.status);
+        // A name that is an id is hidden, never the whole column.
+        return cellOf(record.title, "text") ?? null;
       case "created":
-        return record.createdAt;
+        return cellOf(record.createdAt, "date");
       case "updated":
-        return record.updatedAt;
-      case null:
-        return asRecord(record.properties)?.[column.key];
+        return cellOf(record.updatedAt, "date");
+      case null: {
+        const field =
+          record.profileId && fields.get(record.profileId)?.get(column.key);
+        return field
+          ? cellOf(asRecord(record.properties)?.[column.key], kindOf(field))
+          : null;
+      }
     }
   };
 
   const kept: Array<{ column: Column; cells: FrozenCell[] }> = [];
   const leftOut: string[] = [];
   for (const column of shown) {
-    const { kind } = column;
     const cells =
-      kind === null || POINTS_ELSEWHERE.has(kind)
-        ? null
-        : records.map((record) =>
-            // A name that happens to be an id is hidden, never the whole column.
-            column.core === "title"
-              ? (cellOf(record.title, "text") ?? null)
-              : cellOf(valueOf(record, column), kind)
-          );
+      column.core || mayCopy(column.key, fields)
+        ? records.map((record) => cellAt(record, column))
+        : null;
     if (!cells || cells.some((c) => c === undefined)) {
-      leftOut.push(column.label);
+      leftOut.push(cleanText(column.label));
     } else {
       kept.push({ column, cells: cells as FrozenCell[] });
     }
@@ -428,7 +462,7 @@ export async function freezeView(
       v: 1,
       type: view.type,
       columns: kept.map(({ column }) => ({
-        label: redactInternalIds(column.label),
+        label: cleanText(column.label),
         core: column.core,
       })),
       rows,
@@ -473,8 +507,6 @@ export function readFrozenView(raw: unknown): FrozenView | null {
 const WORDS = {
   en: {
     title: "Title",
-    kind: "Type",
-    status: "Status",
     created: "Created",
     updated: "Updated",
     yes: "Yes",
@@ -484,8 +516,6 @@ const WORDS = {
   },
   fr: {
     title: "Titre",
-    kind: "Type",
-    status: "Statut",
     created: "Créé le",
     updated: "Modifié le",
     yes: "Oui",
