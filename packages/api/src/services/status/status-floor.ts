@@ -222,6 +222,7 @@ async function listeningUserIds(): Promise<string[] | null> {
       userIds.every((id) => typeof id === "string")
       ? userIds
       : null;
+    // empty-ok: null is "unknown", and every account is then asked
   } catch {
     return null;
   }
