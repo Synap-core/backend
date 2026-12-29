@@ -759,6 +759,8 @@ const ACTION_VERB_ROWS = {
   // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
   update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
   delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
+  // Many records removed with one approval (`entity/delete_pack`).
+  delete_pack: { imperative: "Delete records", past: "Deleted records" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =

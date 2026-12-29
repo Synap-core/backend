@@ -113,7 +113,44 @@ export function applyDocumentRoomPlan(
 // with edits is left alone (the client's own `document:content-replaced`
 // banner, which blocks write-back, owns that case).
 
-const roomEdits = new WeakMap<Y.Doc, { dirty: boolean }>();
+const roomEdits = new WeakMap<
+  Y.Doc,
+  {
+    dirty: boolean;
+    /** Edited since {@link takeRoomEdited} last asked. */
+    edited: boolean;
+    /** It waits for the stored markdown: content arriving now is that seed. */
+    seeding: boolean;
+  }
+>();
+
+/** The room asks for a revision it does not hold yet. */
+function waitsForSeed(meta: Y.Map<unknown>): boolean {
+  const asked = meta.get(ROOM_META_KEYS.seedRevision);
+  const have = meta.get(ROOM_META_KEYS.revision);
+  return (
+    typeof asked === "number" && (typeof have !== "number" || have < asked)
+  );
+}
+
+/**
+ * Has somebody EDITED this room since the last call? Loading the cache, seeding
+ * the stored markdown and the room's own bookkeeping are not edits, so a
+ * document that was only opened answers no. An untracked room answers yes.
+ */
+export function takeRoomEdited(ydoc: Y.Doc): boolean {
+  const state = roomEdits.get(ydoc);
+  if (!state) return true;
+  const { edited } = state;
+  state.edited = false;
+  return edited;
+}
+
+/** The save that took the edit failed: the next one must still say so. */
+export function keepRoomEdited(ydoc: Y.Doc): void {
+  const state = roomEdits.get(ydoc);
+  if (state) state.edited = true;
+}
 
 /**
  * Watch a room for content edits since its last seed / write-back. Edits are
@@ -123,9 +160,9 @@ const roomEdits = new WeakMap<Y.Doc, { dirty: boolean }>();
  */
 export function trackRoomEdits(ydoc: Y.Doc): void {
   if (roomEdits.has(ydoc)) return;
-  const state = { dirty: false };
-  roomEdits.set(ydoc, state);
   const meta = roomMeta(ydoc);
+  const state = { dirty: false, edited: false, seeding: waitsForSeed(meta) };
+  roomEdits.set(ydoc, state);
   ydoc.on("afterTransaction", (tr: Y.Transaction) => {
     let content = false;
     let settled = false;
@@ -138,6 +175,8 @@ export function trackRoomEdits(ydoc: Y.Doc): void {
     }
     if (content) state.dirty = true;
     else if (settled) state.dirty = false;
+    if (content && !state.seeding) state.edited = true;
+    state.seeding = waitsForSeed(meta);
   });
 }
 
