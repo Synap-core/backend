@@ -122,7 +122,7 @@ beforeAll(async () => {
       {
         key: "subs",
         statement: "{n} new subscribers in {days} days",
-        check: { capability: "manual" },
+        check: { kind: "judge" },
       },
     ],
     params: [

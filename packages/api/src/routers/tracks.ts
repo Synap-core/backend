@@ -304,6 +304,13 @@ export const tracksRouter = router({
   readyTemplates: podProcedure
     .input(z.object({ projectId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
+      const found = await readStartables(actorOf(ctx));
+      if (!found) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This key does not read playbooks.",
+        });
+      }
       const project = await loadVisibleProject(
         await getDb(),
         input.projectId,
@@ -313,13 +320,6 @@ export const tracksRouter = router({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Project not found",
-        });
-      }
-      const found = await readStartables(actorOf(ctx));
-      if (!found) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "This key does not read playbooks.",
         });
       }
       const fits = matchStartables(found.goals, project.name);
