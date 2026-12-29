@@ -94,6 +94,7 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionTitle } from "../../components/section-title";
+import { HiddenFieldsSection } from "./hidden-fields-section";
 import { PERMISSIONS_CATALOGS } from "./copy";
 import type { useRolesData } from "./use-roles";
 
@@ -369,6 +370,18 @@ export function TeamRolePage({
           />
         )}
       </section>
+
+      <HiddenFieldsSection
+        roleId={role.id}
+        roleName={shownName}
+        cannotSee={role.cannotSee ?? []}
+        isOwner={systemKey === "owner"}
+        canManage={canManage}
+        kinds={kinds}
+        kindsLoading={profiles.isLoading}
+        kindsFailed={profiles.isError}
+        onRetryKinds={() => void profiles.refetch()}
+      />
 
       <ActsSection
         role={{ base, acts: role.acts as TeamRoleActs, systemKey }}

@@ -509,6 +509,46 @@ describe("a default row's permissions", () => {
     expect(document.querySelectorAll('input[type="checkbox"]').length).toBe(0);
     expect(document.body.textContent).toContain("The Owner role is fixed");
   });
+
+  it("lists the hidden fields with a way to show one again, and one Hide a field button", () => {
+    answerRoles();
+    const list = h.answers.get("grantRoles.list") as Array<
+      Record<string, unknown>
+    >;
+    h.answers.set(
+      "grantRoles.list",
+      list.map((r) =>
+        r.id === ID.field ? { ...r, cannotSee: ["task.value"] } : r
+      )
+    );
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", kinds);
+    h.answers.set("profiles.get", {
+      effectiveProperties: [{ slug: "value", uiHints: { label: "Price" } }],
+    });
+    mount(<RolePage />);
+    expect(document.body.textContent).toContain("Price");
+    expect(document.body.textContent).toContain("Task");
+    expect(button("Hide a field")).not.toBeNull();
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label^="Show Price"]')!
+        .click()
+    );
+    expect(h.sent).toContainEqual({
+      path: "grantRoles.setHiddenFields",
+      input: { id: ID.field, cannotSee: [] },
+    });
+  });
+
+  it("gives the Owner row no Hide a field button", () => {
+    answerRoles();
+    h.params = { id: ID.owner };
+    h.answers.set("profiles.list", kinds);
+    mount(<RolePage />);
+    expect(document.body.textContent).toContain("An owner sees every field.");
+    expect(button("Hide a field")).toBeNull();
+  });
 });
 
 describe("a custom role's page: kinds, acts, delete", () => {
