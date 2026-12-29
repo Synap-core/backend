@@ -26491,6 +26491,21 @@ export interface Context {
 	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A server door that composes a run's input itself, from what it already
+	 * floored for the caller, sets it before calling `automations.trigger`:
+	 * the channel re-run (`signal.ts`: an automation that fires for the
+	 * channel, over that channel) and Allow running a blocked run again
+	 * (`access-requests.ts`: that run's own subject). The trigger door accepts
+	 * exactly these values from a member who is not the automation's owner
+	 * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+	 * in the input stays the owner's to give.
+	 */
+	runInputFromDoor?: {
+		subjectEntityId?: string | null;
+		payload?: Record<string, unknown>;
+	};
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
