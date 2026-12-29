@@ -136,6 +136,8 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     expect(tool("pdfinfo", file)).toMatch(/Page size:\s+9(59|60)[.\d]* x 540/);
   }, 60_000);
 
+  // Without the pod's frame policy, which it adds on top (`page-print.ts`):
+  // scripts off and the refused requests hold on their own.
   /** What a hostile page may hold, each alone, so one cannot hide another. */
   const HOSTILE: Record<string, (reach: string) => string> = {
     script: (at) =>

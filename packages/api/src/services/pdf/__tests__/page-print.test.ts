@@ -29,6 +29,23 @@ describe("the pod's browser as an engine", () => {
     expect(await print(answer(200, "%PDF-1.4"))).toBe("PDF_ENGINE_OFF");
   });
 
+  it("the pod's frame policy is read before anything the page wrote", async () => {
+    let body = "";
+    const deps = {
+      fetch: async (_url: string, init?: RequestInit) => {
+        body = String(init?.body);
+        return new Response("%PDF-1.4");
+      },
+    };
+    await printPage(
+      { html: "<!doctype html>\n<p>x</p>", title: "T", paper: null },
+      deps
+    );
+    expect((JSON.parse(body) as { html: string }).html).toMatch(
+      /^<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'/
+    );
+  });
+
   it("a page over the page door's 2 MB is refused, and nothing is sent", async () => {
     let sent = 0;
     const deps = {

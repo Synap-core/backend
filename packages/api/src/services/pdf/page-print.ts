@@ -12,7 +12,10 @@ import {
   printRequest,
   type PageSettings,
 } from "@synap-core/markdown-core/made-page";
-import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
+import {
+  buildCellFrameCsp,
+  CELL_FRAME_MAX_BYTES,
+} from "@synap-core/types/cell-bridge";
 import { pdfText } from "./copy.js";
 import { pageRenderBaseUrl } from "./engine-config.js";
 import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
@@ -32,6 +35,12 @@ import {
 
 /** Its own 15 s, and a turn behind another page. */
 export const PAGE_PRINT_TIMEOUT_MS = 60_000;
+
+/** The pod's one frame policy, where the parser reads it first. */
+function withFramePolicy(html: string): string {
+  const doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? "";
+  return `${doctype}<meta http-equiv="Content-Security-Policy" content="${buildCellFrameCsp()}">${html.slice(doctype.length)}`;
+}
 
 /** `off` = not configured; `down` = configured and not answering. */
 export async function probePageRender(
@@ -73,12 +82,16 @@ export async function printPage(
       PDF_REFUSAL_CODES.fileTooLarge
     );
   }
+  const request = printRequest(page.html, page.paper, page.title);
   let res: Response;
   try {
     res = await (deps.fetch ?? fetch)(`${base}/pdf`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(printRequest(page.html, page.paper, page.title)),
+      body: JSON.stringify({
+        ...request,
+        html: withFramePolicy(request.html),
+      }),
       signal: AbortSignal.timeout(PAGE_PRINT_TIMEOUT_MS),
       redirect: "error",
     });

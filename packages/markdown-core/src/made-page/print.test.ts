@@ -36,10 +36,6 @@ describe("a page as the pod's browser prints it", () => {
   it("runs nothing and loads nothing", () => {
     const request = printRequest(PAGE, paper(), "T");
     expect(request.setJavaScriptEnabled).toBe(false);
-    // The policy is read before anything the page wrote.
-    expect(request.html).toMatch(
-      /^<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'/
-    );
     const refused = new RegExp(request.rejectRequestPattern[0]!);
     for (const url of [
       "http://a",
