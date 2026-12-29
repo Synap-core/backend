@@ -166,6 +166,25 @@ describe("a goal template in a package", () => {
       expect(problems(windowed(30))).toEqual([]);
     });
 
+    it("is the only value of a check's params that may name a param", () => {
+      const r = problems({
+        criteria: [
+          human("aim"),
+          {
+            ...counted,
+            check: {
+              ...counted.check,
+              params: {
+                ...counted.check.params,
+                params: { profileSlug: { param: "days" } },
+              },
+            },
+          },
+        ],
+      });
+      expect(r).toContain("criteria.1.check.params.params");
+    });
+
     it("is refused when the param is not declared, is not a number, or has a default out of range", () => {
       const at = "criteria.1.check.params.params.windowDays";
       expect(problems(windowed({ param: "days" }))).toContain(at);
