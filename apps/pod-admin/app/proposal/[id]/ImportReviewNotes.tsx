@@ -2,14 +2,18 @@
 
 /**
  * Quiet lines of an import's review, each one rung from the default view:
- * the import's quality (one line, its findings behind a disclosure), the
- * passages it left out (one line, the list behind it) and, on a card the
+ * its header (what it adds, a door to what it left out, what to check behind
+ * a disclosure), the passages it left out (one line, the list behind it) and, on a card the
  * import changed, why it changed it (one disclosure).
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Accordion, AccordionItem, Button } from "@heroui/react";
 import { ShieldAlert } from "lucide-react";
 import type { ImportChange } from "@synap-core/types/imports";
+import {
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { DISCLOSURE_INDICATOR_PROPS } from "../../_lib/object/disclosure";
 import { proposalPageT } from "./copy";
 import type {
@@ -24,56 +28,89 @@ const TRIGGER = {
   content: "pt-0 pb-2",
 };
 
-/** The import's score as the pod filed it; its findings open on demand. */
-export function ImportQualityLine({ quality }: { quality: ImportQualityView }) {
+/**
+ * The top of an import's review: what approving adds, by kind, then a door to
+ * what it left out, then what to check (the findings open on demand). The
+ * pod's score and summary sentence are not said.
+ */
+export function ImportReviewHeader({
+  quality,
+  additions,
+  leftOutCount,
+  onShowLeftOut,
+}: {
+  quality: ImportQualityView;
+  /** Empty once nothing is to be added (decided, or not decided here). */
+  additions: readonly { kind: string | null; n: number }[];
+  leftOutCount: number;
+  onShowLeftOut: () => void;
+}) {
   const t = proposalPageT();
-  if (quality.findings.length === 0) {
-    return (
-      <p data-import-quality="" className="type-meta text-foreground/70">
-        {quality.summary}
-      </p>
-    );
-  }
-  const blocked = quality.findings.some((f) => f.severity === "blocker");
+  const list = additions
+    .map(({ kind, n }) => {
+      const noun = (n === 1 ? resolveObjectNoun : resolveObjectNounPlural)(
+        kind ?? "record"
+      );
+      return `${n} ${noun.toLowerCase()}`;
+    })
+    .join(" · ");
+  const { findings } = quality;
+  const blocked = findings.some((f) => f.severity === "blocker");
+  const check = t("import.quality.check", { n: findings.length });
   return (
-    <div data-import-quality="">
-      <Accordion className="px-0" variant="light">
-        <AccordionItem
-          key="quality"
-          aria-label={
-            blocked
-              ? `${t("import.quality.blocker")} · ${quality.summary}`
-              : quality.summary
-          }
-          {...DISCLOSURE_INDICATOR_PROPS}
-          classNames={TRIGGER}
-          title={
-            <span className="type-meta text-foreground/70">
-              {blocked && (
-                <ShieldAlert
-                  data-import-blocker=""
-                  aria-label={t("import.quality.blocker")}
-                  className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-status-down"
-                />
-              )}
-              {quality.summary}
-              <span className="text-foreground/55">
-                {" · "}
-                {t("import.quality.findings", { n: quality.findings.length })}
-              </span>
-            </span>
-          }
+    <div data-import-header="" className="flex min-w-0 flex-col items-start">
+      {list && (
+        <p data-import-adds="" className="type-caption text-foreground">
+          {t("import.adds", { list })}
+        </p>
+      )}
+      {leftOutCount > 0 && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          data-import-left-out-door=""
+          className="-ml-3 type-meta text-foreground underline decoration-foreground/30 underline-offset-2"
+          onPress={onShowLeftOut}
         >
-          <ul
-            data-import-findings=""
-            className="flex flex-col gap-1 type-meta text-foreground/75"
-          >
-            {quality.findings.map((f) => (
-              <li key={f.id}>{f.message}</li>
-            ))}
-          </ul>
-        </AccordionItem>
-      </Accordion>
+          {t("import.leftOut.count", { n: leftOutCount })}
+        </Button>
+      )}
+      {findings.length > 0 && (
+        <div data-import-quality="" className="w-full">
+          <Accordion className="px-0" variant="light">
+            <AccordionItem
+              key="quality"
+              aria-label={
+                blocked ? `${t("import.quality.blocker")} · ${check}` : check
+              }
+              {...DISCLOSURE_INDICATOR_PROPS}
+              classNames={TRIGGER}
+              title={
+                <span className="type-meta text-foreground/70">
+                  {blocked && (
+                    <ShieldAlert
+                      data-import-blocker=""
+                      aria-label={t("import.quality.blocker")}
+                      className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-status-down"
+                    />
+                  )}
+                  {check}
+                </span>
+              }
+            >
+              <ul
+                data-import-findings=""
+                className="flex flex-col gap-1 type-meta text-foreground/75"
+              >
+                {findings.map((f) => (
+                  <li key={f.id}>{f.message}</li>
+                ))}
+              </ul>
+            </AccordionItem>
+          </Accordion>
+        </div>
+      )}
     </div>
   );
 }
@@ -85,7 +122,9 @@ function LeftOutHead({ item }: { item: ImportLeftOutItem }) {
   return (
     <span className="flex min-w-0 flex-col break-words">
       <span className="type-caption text-foreground/85">{item.title}</span>
-      <span className="type-meta text-foreground/70">{item.reason}</span>
+      {item.reason && (
+        <span className="type-meta text-foreground/70">{item.reason}</span>
+      )}
       <span className="type-meta text-foreground/55">{item.file}</span>
     </span>
   );
@@ -114,16 +153,39 @@ function LeftOutRow({ item }: { item: ImportLeftOutItem }) {
 /** The passages the import left out: one closed line, the list behind it. */
 export function ImportLeftOut({
   leftOut,
+  open,
+  onOpenChange,
+  reveal,
+  onRevealed,
 }: {
   leftOut: NonNullable<ReturnType<typeof readImportLeftOut>>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The header's door was pressed: bring the list to the reader, once. */
+  reveal: boolean;
+  onRevealed: () => void;
 }) {
   const [all, setAll] = useState(false);
+  const here = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    here.current?.querySelector("button")?.focus();
+    here.current?.scrollIntoView?.({ block: "start" });
+    onRevealed();
+  }, [reveal, onRevealed]);
   const t = proposalPageT();
   const count = t("import.leftOut.count", { n: leftOut.count });
   const shown = all ? leftOut.items : leftOut.items.slice(0, LEFT_OUT_SHOWN);
   return (
-    <div data-import-left-out="">
-      <Accordion className="px-0" variant="light">
+    <div data-import-left-out="" ref={here}>
+      <Accordion
+        className="px-0"
+        variant="light"
+        selectedKeys={open ? ["leftOut"] : []}
+        onSelectionChange={(keys) =>
+          onOpenChange(keys === "all" || keys.has("leftOut"))
+        }
+      >
         <AccordionItem
           key="leftOut"
           aria-label={count}

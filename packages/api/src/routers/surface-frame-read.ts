@@ -71,7 +71,7 @@ export const frameReadInput = z.object({
    */
   projectFilter: z.string().uuid().nullable().optional(),
   /**
-   * The host's DOCUMENT (frame contract 67): the document it draws a cell or
+   * The host's DOCUMENT (frame contract 68): the document it draws a cell or
    * a draft for (pod admin's document page: its own id, whose room it
    * relays). A read about the frame's document (`comments.threads`) reads
    * this one, never a document the frame names; a page is its own document

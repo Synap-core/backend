@@ -99,7 +99,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "lifecycle.moving": ["limit"],
   "documents.get": ["documentId", "format"],
   // The comment threads of THE document the frame is drawn for (frame
-  // contract 67, `document-threads.ts`): the viewer's own `comments.list`,
+  // contract 68, `document-threads.ts`): the viewer's own `comments.list`,
   // LEAN (`documentThreadsAnswer`): each thread's place, author, text,
   // replies and the question it asks. The document is the surface's (an html
   // page's own id, or the one the host draws a cell for), never a param: a
@@ -475,6 +475,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // Answered to who may EDIT the document alone: it holds the notes its page
   // does not print. `revision` goes back in `save_slides`.
   "slides.get": ["documentId"],
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -610,7 +615,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "sessions.openAsks",
     // Frame contract 66: a deck's structure and its notes, for the editor.
     "slides.get",
-    // Frame contract 67: what was said about a document is the person's
+    // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
   ]);
@@ -842,7 +847,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.get": "unaffected",
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
-  // One document's threads, by the surface's document (frame contract 67).
+  // One document's threads, by the surface's document (frame contract 68).
   "comments.threads": "unaffected",
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
@@ -970,6 +975,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "source.image": "unaffected",
   // One deck by its document's id.
   "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

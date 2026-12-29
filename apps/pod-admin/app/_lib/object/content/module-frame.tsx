@@ -238,7 +238,7 @@ export function createModuleFrameHost(options: {
   /**
    * The document the page draws this cell for: the one whose room it relays
    * (`room.documentId`). A read about it (`comments.threads`, frame contract
-   * 67) names it to the door; the frame never does.
+   * 68) names it to the door; the frame never does.
    */
   documentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */

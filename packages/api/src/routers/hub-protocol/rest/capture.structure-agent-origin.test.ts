@@ -76,11 +76,28 @@ vi.mock("../../capture.js", async (importOriginal) => {
   };
 });
 
+// A person's words are stored before the structurer runs (`submitPersonCapture`):
+// no database here, so the store answers a row.
+const stored = vi.hoisted(() => vi.fn());
+vi.mock(
+  "../../../services/intake/stage-intake-source.js",
+  async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+      ...actual,
+      stageIntakeSource: async () => {
+        stored();
+        return { documentId: "22222222-2222-4222-8222-222222222222" };
+      },
+    };
+  }
+);
+
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerCaptureRoutes } from "./capture.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
-function buildApp(agentUserId?: string): HubHono {
+function buildApp(agentUserId?: string, keyType?: string): HubHono {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("/*", async (c, next) => {
     c.set("userId", USER_ID);
@@ -89,6 +106,11 @@ function buildApp(agentUserId?: string): HubHono {
       (c as unknown as { set: (k: string, v: unknown) => void }).set(
         "agentUserId",
         agentUserId
+      );
+    if (keyType)
+      (c as unknown as { set: (k: string, v: unknown) => void }).set(
+        "keyType",
+        keyType
       );
     await next();
   });
@@ -108,6 +130,7 @@ async function post(app: HubHono) {
 }
 
 beforeEach(() => {
+  stored.mockClear();
   receivedCtx.length = 0;
   resolveActingContextMock.mockResolvedValue({
     ok: true,
@@ -131,5 +154,16 @@ describe("POST /capture/structure — the caller context names the acting agent"
     expect(res.status).toBe(200);
     expect(receivedCtx).toHaveLength(1);
     expect(receivedCtx[0]!.agentUserId).toBeNull();
+  });
+
+  it("a connected app is refused before anything is stored or structured; a person's words are stored first", async () => {
+    const app = await post(buildApp(undefined, "app_person"));
+    expect(app.status).toBe(403);
+    expect(await app.json()).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
+    expect(stored).not.toHaveBeenCalled();
+    expect(receivedCtx).toHaveLength(0);
+
+    expect((await post(buildApp())).status).toBe(200);
+    expect(stored).toHaveBeenCalledTimes(1);
   });
 });

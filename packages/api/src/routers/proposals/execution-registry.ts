@@ -182,6 +182,12 @@ export interface ProposalExecutorArgs {
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
+  /**
+   * The approval is a tap inside a trusted app (`ordinary-pass.ts`): it allows
+   * this one act and renews no standing right. Read by `playbook/run`, which
+   * then leaves the pin of the rule that asked as it was.
+   */
+  thisRunOnly?: true;
   /** A background approval's progress writer (`approval-runs.ts`); absent in a request. */
   onProgress?: (progress: MaterializeProgress) => Promise<void> | void;
 }

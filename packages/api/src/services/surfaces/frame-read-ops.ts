@@ -647,7 +647,7 @@ export async function runFrameReadOp(
     /** The reader is the command bar: `palette.search` names every space. */
     commandBar?: boolean;
     /**
-     * The document the frame is drawn for (frame contract 67), as the door
+     * The document the frame is drawn for (frame contract 68), as the door
      * took it from the surface (`frameSurfaceDocumentId`), never a param.
      */
     documentId?: string;
@@ -923,8 +923,17 @@ export async function runFrameReadOp(
       });
       return read;
     }
+    // The picture of an HTML page (frame contract 67): the procedure's own
+    // floor, `documents.get`'s; a refused document answers as it does there.
+    case "documents.picture": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).picture({
+        documentId: required(op, "a documentId", str(p.documentId)),
+        theme: str(p.theme) === "light" ? "light" : "dark",
+      });
+    }
     // The comment threads of the document the frame is drawn for (frame
-    // contract 67): the SURFACE's document, never a param (a frame does not
+    // contract 68): the SURFACE's document, never a param (a frame does not
     // read another object's comments); a surface with none is refused.
     case "comments.threads": {
       if (!surface?.documentId) {
@@ -2114,7 +2123,7 @@ async function readOpenAsks(
 }
 
 /**
- * The document a frame is drawn for (frame contract 67), from its SURFACE
+ * The document a frame is drawn for (frame contract 68), from its SURFACE
  * only: an html page (`{kind: "document", id}`) is its own; a cell or a
  * draft takes the host's `documentId` (the document page's own, whose room
  * it relays); any other surface has none. Never the frame's params. PURE.
@@ -2131,7 +2140,7 @@ export function frameSurfaceDocumentId(
 }
 
 /**
- * `comments.threads` (frame contract 67): ONE document's threads in `state`,
+ * `comments.threads` (frame contract 68): ONE document's threads in `state`,
  * through the viewer's own `comments.list` (`listObjectComments`: the
  * document's read floor and its room's visibility; a document the viewer
  * cannot read is its NOT_FOUND, never an empty list), each author named

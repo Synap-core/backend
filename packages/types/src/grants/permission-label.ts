@@ -11,6 +11,7 @@
  */
 
 import { intentRunLabel } from "../capability-intents/index.js";
+import { resolveGrantPermissionSentence } from "../vocabulary/index.js";
 import {
   grantActionLabel,
   grantKindLabel,
@@ -143,10 +144,11 @@ export function permissionLabel(permission: string): string {
   const { subject, kind, action } = permissionParts(permission);
   if (subject === "*") return FULL_ACCESS_LABEL;
   // The narrow in-app right (founder, 29 Dec 2026): a trusted app lets the
-  // person approve an everyday change with a tap. Never sending, deleting,
+  // person approve an everyday change, or start a playbook that cannot act
+  // outside the pod, with a tap. Never sending, deleting,
   // sharing or paying: those keep the pod's own confirm page.
   if (subject === "proposal" && action === "approve_ordinary") {
-    return "Approve everyday changes with a tap in the app (never sending, deleting or sharing)";
+    return "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)";
   }
   if (subject === "proposal" && action && isDecisionPermission(permission)) {
     return `${grantActionLabel(action)} changes waiting for your review`;
@@ -160,6 +162,12 @@ export function permissionLabel(permission: string): string {
   if (subject === "event" && action) {
     const family = resolveEventFamilyPermissionLabel(permission);
     if (family) return family;
+  }
+  // "Add to your Library", never "Create library groups": the act is keeping
+  // a link, not making a group (founder, 29 Dec 2026).
+  if (subject === "library" && action === "create") {
+    const said = resolveGrantPermissionSentence(permission);
+    if (said) return said;
   }
   if (subject === "facet" && action && ROLE_ON_RECORD_WORDS[action]) {
     return ROLE_ON_RECORD_WORDS[action];

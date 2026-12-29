@@ -20,7 +20,10 @@ import {
   TRACK_WORK_KINDS,
 } from "@synap-core/types/units";
 import { readPlaybookParams } from "@synap/playbooks";
-import { MEASURE_CHECK_VERB } from "../services/capabilities/measure-check.js";
+import {
+  MEASURE_CHECK_VERB,
+  filterValueParam,
+} from "../services/capabilities/measure-check.js";
 import { findGoalPlaceholderProblems } from "../services/playbooks/goal-references.js";
 
 const criterionKey = z.string().min(1).max(80);
@@ -234,6 +237,20 @@ export function goalTemplateStartProblems(
         message: `windowDays reads "${name}", whose default ${windowDaysProblem(param.default)}`,
       });
   });
+  checksOf(pb).forEach((c, i) => {
+    const filters = (c.check?.params as { filters?: unknown } | undefined)
+      ?.filters;
+    if (!Array.isArray(filters)) return;
+    filters.forEach((f, j) => {
+      const name = filterValueParam(f);
+      if (name === null) return; // a literal (or a "{practice}" text) keeps working
+      if (!declaredParams.some((p) => p.name === name))
+        problems.push({
+          path: ["criteria", i, "check", "params", "filters", j, "value"],
+          message: `The filter reads "${name}", which must be a param the template declares. ${known}`,
+        });
+    });
+  });
   const read = readGoalTemplate(pb.metadata);
   if ("problems" in read) return [...problems, ...read.problems];
   const byKey = new Map(checksOf(pb).map((c) => [c.key, c]));
@@ -251,6 +268,36 @@ export function goalTemplateStartProblems(
         message: `thresholds reads "${name}", which must be a required number param: the person gives the number`,
       });
   }
+  return problems;
+}
+
+/**
+ * Where a playbook that is NO goal template names a param in a check: nothing
+ * would ever fill it (only a goal's start does), so the check could never be
+ * measured. A goal template has none of these.
+ */
+export function criteriaParamProblems(
+  pb: GoalTemplateInput
+): GoalTemplateProblem[] {
+  if (
+    (pb.metadata as { goal?: unknown } | null | undefined)?.goal !== undefined
+  )
+    return [];
+  const message =
+    "names a param, which only a goal template (metadata.goal) fills: write the value itself";
+  const problems: GoalTemplateProblem[] = [];
+  checksOf(pb).forEach((c, i) => {
+    const at = ["criteria", i, "check", "params"];
+    const measure = c.check?.params as
+      { params?: { windowDays?: unknown }; filters?: unknown } | undefined;
+    if (windowDaysParam(measure?.params?.windowDays) !== null)
+      problems.push({ path: [...at, "params", "windowDays"], message });
+    if (Array.isArray(measure?.filters))
+      measure.filters.forEach((f, j) => {
+        if (filterValueParam(f) !== null)
+          problems.push({ path: [...at, "filters", j, "value"], message });
+      });
+  });
   return problems;
 }
 

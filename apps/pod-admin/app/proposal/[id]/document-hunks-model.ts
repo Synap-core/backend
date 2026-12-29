@@ -277,6 +277,22 @@ export type HunkReview =
   { kind: "hunks"; hunks: DocumentHunk[] } | { kind: "whole"; why: WholeOnly };
 
 /**
+ * The document was written to after this edit was drafted: its revision is no
+ * longer the one the edit names. False when either is unknown (nothing is
+ * claimed). `payload` is the request's own data.
+ */
+export function movedSinceDraft(
+  payload: unknown,
+  liveRevision: number | null
+): boolean {
+  const base = (payload as { baseRevision?: unknown } | null | undefined)
+    ?.baseRevision;
+  return (
+    typeof base === "number" && liveRevision !== null && base !== liveRevision
+  );
+}
+
+/**
  * Whether this request is decided hunk by hunk on the document as it is now
  * (`live`, with its `contentRevision`), and its hunks. `payload` is the
  * request's own data (`ops`, `baseRevision`); `regions` its `documentChanges`.

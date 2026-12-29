@@ -3,10 +3,15 @@
  * the picture under the content's checksum; a failure or a timeout records
  * `pagePreviewError` and ends without throwing (no retry loop, the save has
  * already happened); the render request has the network off.
+ *
+ * The LOOK: a page that draws with the console's tokens is drawn with the
+ * console's own tokens and fonts, in dark and in light; a picture drawn in
+ * another look is drawn again; with no look to read, no picture is kept.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
+import { documentContentChecksum } from "@synap/database";
 
 const mocks = vi.hoisted(() => ({
   doc: undefined as Record<string, unknown> | undefined,
@@ -14,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   remove: vi.fn(),
   download: vi.fn(),
+  look: "2:",
 }));
 
 vi.mock("@synap/database", (importOriginal) => {
@@ -46,6 +52,7 @@ vi.mock("@synap/database", (importOriginal) => {
       update,
       transaction: async (fn: (t: unknown) => unknown) => fn(tx),
     },
+    pagePreviewLook: async () => mocks.look,
     // The SQL writes become their parameters, readable by the assertions.
     drizzleSql: (_strings: TemplateStringsArray, ...values: unknown[]) =>
       values.filter((v) => typeof v === "string").join(" "),
@@ -63,11 +70,7 @@ vi.mock("@synap/storage", async (importOriginal) => ({
   },
 }));
 
-import {
-  handlePagePreview,
-  screenshotRequest,
-  withFrameCsp,
-} from "./page-preview.js";
+import { handlePagePreview, screenshotRequest } from "./page-preview.js";
 
 /** The page as the browser reads it out of the wrapper's `srcdoc`. */
 const innerPage = (wrapper: string) =>
@@ -170,6 +173,21 @@ describe("handlePagePreview", () => {
     expect(written()).toContain("pagePreviewError");
   });
 
+  // Revert: the `frameNetworkCodeRefusal` line of the worker: it draws a blank.
+  it("does not draw a page whose code is on the network, and says why", async () => {
+    mocks.download.mockResolvedValue(
+      Buffer.from(
+        '<!doctype html><script src="https://cdn.example.com/a.js"></script>'
+      )
+    );
+    await expect(handlePagePreview(job)).resolves.toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("cdn.example.com"),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(written()).toContain("pagePreviewError");
+  });
+
   it("renders nothing for markdown", async () => {
     mocks.doc = { ...mocks.doc, type: "markdown", mimeType: "text/markdown" };
     await expect(handlePagePreview(job)).resolves.toMatchObject({
@@ -179,8 +197,92 @@ describe("handlePagePreview", () => {
   });
 
   it("keeps the doctype first", () => {
-    expect(withFrameCsp("<!DOCTYPE html><p/>")).toMatch(
-      /^<!DOCTYPE html><meta http-equiv/
+    const { html } = screenshotRequest("<!DOCTYPE html><p/>");
+    expect(innerPage(html)).toMatch(/^<!DOCTYPE html><meta http-equiv/);
+  });
+});
+
+describe("the look of a picture", () => {
+  const LOOK = {
+    dark: ":root{--synap-color:#eee}",
+    light: ":root{--synap-color:#111}",
+    fonts: '@font-face{font-family:"Geist"}',
+  };
+  const themed = "<!doctype html><p style='color:var(--synap-color)'>hi</p>";
+  const pictures = () =>
+    fetchMock.mock.calls
+      .filter(([url]) => String(url).endsWith("/screenshot"))
+      .map(([, init]) => innerPage(JSON.parse(init.body).html));
+  const pod = (look: () => Response) =>
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith("/api/frame-look")
+        ? look()
+        : new Response(new Uint8Array([1]))
     );
+
+  beforeEach(() => {
+    vi.stubEnv("POD_ADMIN_INTERNAL_URL", "http://console:3000/");
+    pod(() => Response.json(LOOK));
+  });
+
+  it("is the console's, in dark and in light, for a page that draws with its tokens", async () => {
+    mocks.download.mockResolvedValue(Buffer.from(themed));
+    await expect(handlePagePreview(job)).resolves.toEqual({
+      status: "rendered",
+    });
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "http://console:3000/api/frame-look"
+    );
+    const [dark, light] = pictures();
+    expect(dark).toContain(LOOK.dark);
+    expect(dark).toContain(LOOK.fonts);
+    expect(light).toContain(LOOK.light);
+    expect(light).toContain(LOOK.fonts);
+    expect(mocks.upload.mock.calls.map(([key]) => key)).toEqual([
+      expect.stringMatching(/preview-[0-9a-f]{16}\.jpg$/),
+      expect.stringMatching(/preview-[0-9a-f]{16}-light\.jpg$/),
+    ]);
+    expect(written()).toContain("lightKey");
+    expect(written()).toContain('"look":"2:"');
+  });
+
+  it("is a plain white page's for a page that reads no token, drawn once", async () => {
+    await handlePagePreview(job);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pictures()[0]).not.toContain("--synap-color:");
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps no picture when the console does not give its look", async () => {
+    mocks.download.mockResolvedValue(Buffer.from(themed));
+    pod(() => new Response("no", { status: 404 }));
+    await expect(handlePagePreview(job)).resolves.toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("the console's look"),
+    });
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(written()).toContain('"contentRevision":3');
+  });
+
+  it("draws again a picture kept in another look, and not one in this look", async () => {
+    const page = "<!doctype html><p>hi</p>";
+    const checksum = documentContentChecksum(Buffer.from(page));
+    const kept = { key: "old.jpg", renderedAt: "x", contentRevision: 3 };
+    mocks.doc = {
+      ...mocks.doc,
+      metadata: { pagePreviews: { [checksum]: { ...kept, look: "2:" } } },
+    };
+    await expect(handlePagePreview(job)).resolves.toEqual({
+      status: "current",
+    });
+    // Kept before looks were stamped: drawn with a browser's defaults.
+    mocks.doc = {
+      ...mocks.doc,
+      metadata: { pagePreviews: { [checksum]: kept } },
+    };
+    await expect(handlePagePreview(job)).resolves.toEqual({
+      status: "rendered",
+    });
   });
 });

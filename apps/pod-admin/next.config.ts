@@ -18,10 +18,14 @@ const BUILD_ID = randomUUID();
 const nextConfig: NextConfig = {
   output: "standalone",
   // The theme compiler (lib/theme-source.ts) reads the token SSOT mirror and the
-  // bundled example themes at request time; the standalone trace would otherwise
-  // leave them out of the image.
+  // bundled example themes at request time, and `lib/frame-look.ts` the font
+  // files; the standalone trace would otherwise leave them out of the image.
   outputFileTracingIncludes: {
-    "/**": ["./app/synap-tokens.css", "./themes/*.theme.css"],
+    "/**": [
+      "./app/synap-tokens.css",
+      "./app/fonts/*.woff2",
+      "./themes/*.theme.css",
+    ],
   },
   env: { POD_ADMIN_BUILD_ID: BUILD_ID },
   experimental: {

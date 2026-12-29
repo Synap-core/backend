@@ -4,6 +4,7 @@
  * name and open what an approval made. The id is the proposal's `targetId`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   materialize: vi.fn(),
@@ -24,30 +25,19 @@ vi.mock("../../../../services/document-scope/document-scope.js", () => ({
 vi.mock("../../../../services/document-patch/apply-document-patch.js", () => ({
   applyApprovedDocumentPatch: vi.fn(),
 }));
-vi.mock("@synap/database", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/database")>()),
-  // The re-approval lookup (a page this proposal already wrote): none.
-  db: {
-    select: () => ({
-      from: () => ({ where: () => ({ limit: async () => [] }) }),
-    }),
-  },
-  proposals: { id: "id", status: "status" },
-  documents: {
-    id: "id",
-    userId: "user_id",
-    sourceProposalId: "source_proposal_id",
-    deletedAt: "deleted_at",
-  },
-  eq: () => true,
-  and: () => true,
-  transitionProposal: async (_db: unknown, args: unknown) => {
-    h.updates.push(args);
-  },
-}));
-vi.mock("@synap/database/schema", () => ({
-  ProposalStatus: { APPROVED: "approved" },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The re-approval lookup (a page this proposal already wrote): none.
+    db: {
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }),
+    },
+    transitionProposal: async (_db: unknown, args: unknown) => {
+      h.updates.push(args);
+    },
+  })
+);
 vi.mock("../shared.js", () => ({
   reportApproved: vi.fn(),
   storedProposalFields: (p: { data: { data: Record<string, unknown> } }) =>

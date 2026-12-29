@@ -261,6 +261,7 @@ Frame contract 67. Every op a frame may declare in `reads` and ask with `window.
 - `source.live`: `provider`, `kind`, `parentId`, `cursor`
 - `source.image`: `provider`, `kind`, `parentId`, `id`
 - `slides.get`: `documentId`
+- `documents.picture`: `documentId`, `theme`
 
 <!-- generated:frame-read-ops:end -->
 

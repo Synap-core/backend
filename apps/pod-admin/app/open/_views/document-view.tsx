@@ -101,6 +101,7 @@ import {
   documentContent,
   isLivingDocument,
 } from "../../_lib/object/content/document-model";
+import { leaveBy } from "../../_lib/object/content/leave-holds";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import {
   RenderedObject,
@@ -117,6 +118,7 @@ import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
 import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
+import { DocumentMoreMenu } from "../../_lib/object/document-delete/document-more-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
@@ -350,7 +352,11 @@ export function DocumentView({
         active: showing,
         onSelect: (key: string) => {
           if (key === "edit") setEdited(true);
-          setMode(key === "source" || key === "edit" ? key : "read");
+          const next = key === "source" || key === "edit" ? key : "read";
+          // Out of the slides: held while they have changes not saved.
+          if (showing === "edit" && next !== "edit")
+            leaveBy(() => setMode(next));
+          else setMode(next);
         },
       }
     : null;
@@ -513,7 +519,18 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <VersionChip documentId={id} />
+            <VersionChip
+              documentId={id}
+              reading={
+                past && version.address.compare === null
+                  ? version.address.at
+                  : null
+              }
+            />
+            {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
+            {query.data?.canEdit === true && (
+              <DocumentMoreMenu documentId={id} />
+            )}
           </>
         ),
       }}

@@ -44,6 +44,7 @@
 
 import Link from "next/link";
 import {
+  useCallback,
   Fragment,
   useEffect,
   useState,
@@ -55,6 +56,7 @@ import {
   deriveDuplicateReview,
   isItemPackProposal,
   needsIdentityChoice,
+  proposalOpenTarget,
   proposalRequesterParts,
   readPlaceDoubles,
   type ProposalPrincipalView,
@@ -187,6 +189,7 @@ import {
 } from "./vault-steps-model";
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
+  importAdditions,
   importApproveCount,
   importChangesOf,
   readImportLeftOut,
@@ -195,7 +198,7 @@ import {
 import {
   ChangedByNote,
   ImportLeftOut,
-  ImportQualityLine,
+  ImportReviewHeader,
 } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
@@ -1121,6 +1124,10 @@ export function ProposalReviewBody({
   >({});
   // The step a vault import's review stands on, once the person moved.
   const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
+  // An import's left-out list: open or not, and whether its door was pressed.
+  const [leftOutOpen, setLeftOutOpen] = useState(false);
+  const [leftOutAsked, setLeftOutAsked] = useState(false);
+  const leftOutShown = useCallback(() => setLeftOutAsked(false), []);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1470,6 +1477,12 @@ export function ProposalReviewBody({
     <UpdatedDoor
       updated={objectDoor}
       kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+      // A waiting document edit: the page opens in review, on this change.
+      changeId={
+        status === "pending" && docChanges
+          ? (proposalOpenTarget({ ...boardRequest, status })?.change ?? null)
+          : null
+      }
     />
   ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */
@@ -1934,6 +1947,14 @@ export function ProposalReviewBody({
           structure: vault?.structure ?? null,
         })
       : null;
+  const importAdds = importCount
+    ? importAdditions({
+        records,
+        dispositions: (p.data as { dispositions?: unknown } | null)
+          ?.dispositions,
+        structure: vault?.structure ?? null,
+      })
+    : [];
   const importVerbs = importCount
     ? {
         approve: pt("import.approveCount", {
@@ -2275,7 +2296,19 @@ export function ProposalReviewBody({
           )
         }
       >
-        {importQuality && <ImportQualityLine quality={importQuality} />}
+        {importQuality && (
+          <ImportReviewHeader
+            quality={importQuality}
+            additions={importAdds}
+            leftOutCount={importLeftOut?.count ?? 0}
+            onShowLeftOut={() => {
+              // The list stands with the records: a vault step moves there.
+              if (vault) setVaultChosen("records");
+              setLeftOutOpen(true);
+              setLeftOutAsked(true);
+            }}
+          />
+        )}
         {vaultIndicator}
         {vault && vaultBefore ? (
           <VaultStepBody
@@ -2337,7 +2370,15 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
-            {importLeftOut && <ImportLeftOut leftOut={importLeftOut} />}
+            {importLeftOut && (
+              <ImportLeftOut
+                leftOut={importLeftOut}
+                open={leftOutOpen}
+                onOpenChange={setLeftOutOpen}
+                reveal={leftOutAsked}
+                onRevealed={leftOutShown}
+              />
+            )}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}

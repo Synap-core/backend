@@ -15,6 +15,7 @@ import { Button, addToast } from "@heroui/react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
+import { leaveBy } from "../object/content/leave-holds";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { useMakePage } from "./use-make-page";
 
@@ -87,7 +88,7 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
               size="sm"
               variant="light"
               isLoading={make.isPending}
-              onPress={() => regenerate(edited)}
+              onPress={() => leaveBy(() => regenerate(edited))}
             >
               {t(
                 make.isPending

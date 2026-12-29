@@ -243,10 +243,12 @@ embed, and the project is named with an inline marker.
 
 **A new version is an edit, never a new document.** `synap_update_document` makes a
 draft revision, the person validating it makes release N, and
-`synap_list_document_versions` lists both. `synap_create_document` refuses a title
-that is a version of a document the person has ("Plan v2", "… revised", "… final")
-and names that document: edit it. If yours really is another document, create it
-again with `whyNew`, one line saying why.
+`synap_list_document_versions` lists both. Every create door that makes a document
+(`synap_create_document`, `synap_create_surface`, a long `content` in
+`synap_create_entity` or `synap_capture`) refuses a title that is a version of a
+document the person has ("Plan v2", "… revised", "… final") and names that document:
+edit it. If yours really is another document, create it again with `whyNew`, one line
+saying why.
 
 Never rewrite a whole document to change part of it. Read it, then patch it:
 

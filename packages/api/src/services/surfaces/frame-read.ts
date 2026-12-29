@@ -177,7 +177,7 @@
  *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
  *      hash, never an answer.
  *
- *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 67): a read
+ *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 68): a read
  *      about the document a frame is drawn for takes that document from the
  *      SURFACE, never from the frame's params
  *      (`frameSurfaceDocumentId`): an html page is its own id; a cell or a
@@ -1151,7 +1151,7 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
-     * The host's DOCUMENT (frame contract 67, 19): the document it draws a
+     * The host's DOCUMENT (frame contract 68, 19): the document it draws a
      * cell or a draft for (pod admin's document page: its route's id, whose
      * room it relays), never the frame's word. Only a read about the
      * surface's document uses it (`comments.threads`); a page is its own

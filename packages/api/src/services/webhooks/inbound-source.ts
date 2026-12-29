@@ -59,6 +59,7 @@ import {
   readWebhookSourceDeclaration,
   INBOUND_WEBHOOK_SOURCE_COLUMNS,
   WebhookSourceDeclarationError,
+  ownedByPersonSql,
   type InboundSourceService,
   type InboundWebhookSourceRow,
 } from "@synap/database";
@@ -67,7 +68,6 @@ import {
   storeWebhookSecret,
   type WebhookSecretTx,
 } from "./webhook-secret-vault.js";
-import { ownedBySql } from "../automations/owner-rule.js";
 
 /** The generic inbound door (apps/api mounts `webhooksInboundRouter` at `/api/webhooks`). */
 export const INBOUND_WEBHOOK_PATH_PREFIX = "/api/webhooks/inbound/";
@@ -393,7 +393,7 @@ async function bindDeclaringAutomations(
         // automation runs as its owner: a source binds only its creator's
         // automations (`owner-rule.ts`). Another member's binds when its
         // owner saves it (`bindDeclaredWebhookSource` in the update door).
-        ownedBySql(automations.createdBy, creatorId)
+        ownedByPersonSql(automations.createdBy, creatorId)
       )
     )
     .returning({ id: automations.id });

@@ -86,6 +86,8 @@ export type ProposalRevertPlan =
       documentEdits?: DocumentEditRecord[];
     }
   | { kind: "restore-delete"; entityId: string }
+  /** An approved `document/delete`: the document comes back (`restoreDocument`). */
+  | { kind: "restore-document"; documentId: string }
   /** Many records one approval removed (`entity/delete_pack`), put back together. */
   | { kind: "restore-records"; records: RemovedRecord[] }
   /**
@@ -299,8 +301,12 @@ export function planProposalRevert(
   // survives) — so an entity delete can be reverted by clearing `deletedAt`.
   // Whether the row is STILL restorable (not later hard-purged) is checked at
   // execution time in the `revert` mutation, since that requires a DB read.
-  // Document/relation deletes are hard deletes today — no recoverable target.
+  // A document delete is soft too (`document/delete`): `restoreDocument`.
+  // A relation delete is a hard delete: no recoverable target.
   if (isDelete) {
+    if (proposal.targetType === "document" && proposal.targetId) {
+      return { kind: "restore-document", documentId: proposal.targetId };
+    }
     if (proposal.targetType === "entity" && proposal.targetId) {
       return { kind: "restore-delete", entityId: proposal.targetId };
     }

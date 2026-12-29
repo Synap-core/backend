@@ -498,7 +498,7 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
-        // Frame contract 67.
+        // Frame contract 68.
         "comments.threads",
         "flow.of",
         "sessions.get",
@@ -574,6 +574,8 @@ describe("the read allowlist", () => {
         "source.image",
         // Frame contract 66: a deck edited by hand.
         "slides.get",
+        // Frame contract 67: the picture of an HTML page.
+        "documents.picture",
       ].sort()
     );
   });

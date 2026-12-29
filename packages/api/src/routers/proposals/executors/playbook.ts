@@ -13,6 +13,7 @@ import {
   ownerOfProposal,
   automations,
   pinAutomationPlaybooks,
+  ownedByPerson,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
@@ -663,7 +664,7 @@ export function registerPlaybookExecutors(): void {
   // is "propose" re-proposed on approval and could never be applied.)
   registerProposalExecutor({
     key: "playbook/run",
-    async execute({ proposal, userId, input, deps }) {
+    async execute({ proposal, userId, input, deps, thisRunOnly }) {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? {}) as Record<string, unknown>;
       // `playbookId`, not `id` — and NOT `proposal.targetId`, which for this
@@ -1021,8 +1022,11 @@ export function registerPlaybookExecutors(): void {
 
       // A rule's run its OWNER approves re-approves the playbook as it is now:
       // the rule starts it on its own again, until someone else edits or
-      // moves it (`automation-playbook-pin.ts`).
+      // moves it (`automation-playbook-pin.ts`). Not a tap inside an app: that
+      // allows this run only, and the rule asks again until the person approves
+      // one on the pod's own sheet.
       if (
+        !thisRunOnly &&
         typeof raw.automationId === "string" &&
         isLikelyUUID(raw.automationId)
       ) {
@@ -1033,9 +1037,7 @@ export function registerPlaybookExecutors(): void {
           })
           .from(automations)
           .where(eq(automations.id, raw.automationId));
-        const { isAutomationOwner } =
-          await import("../../../services/automations/owner-rule.js");
-        if (rule && (await isAutomationOwner(db, userId, rule.createdBy))) {
+        if (rule && (await ownedByPerson(db, rule.createdBy, userId))) {
           await pinAutomationPlaybooks(
             db,
             raw.automationId,
