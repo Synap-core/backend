@@ -18,10 +18,12 @@
  *    the AI acting for them neither;
  *  - a plain editor (a system row) writes exactly as before: creates a
  *    deal, changes an invoice, and a deletion still asks first;
- *  - EVERY write is asked, not only records: a Field worker files no
- *    document and makes no view, nor does their AI; Office, which lists
- *    documents, files one; a plain editor too (NEGATIVE CONTROL: check
- *    records only, and these go red);
+ *  - a role narrows only along what it NAMES: a Field worker (records, and
+ *    documents to read) files no document, nor does their AI (NEGATIVE
+ *    CONTROL: check records only, and this goes red), yet makes a view,
+ *    starts a session and posts a message, which it does not name, as its
+ *    base (Editor) does (NEGATIVE CONTROL: refuse what a role does not name,
+ *    and these go red); Office, which lists documents, files one;
  *  - WHERE it lands decides, the nearest seat wins (NEGATIVE CONTROL: ask
  *    only the space seat, and these go red): a plain editor holding Field
  *    worker on a project creates no deal there and changes no invoice filed
@@ -30,7 +32,8 @@
  *    role given at the pod answers a write in no space;
  *  - the other write doors ask too, each with its NEGATIVE CONTROL: an
  *    update pack item by item (engagements pass, one invoice refuses the
- *    pack), a capture or import graph op by op, a merge;
+ *    pack), a merge, the app built from a playbook (its app record's kind);
+ *    a capture or import graph: `submit-capture-graph.team-role.pglite.test.ts`;
  *  - a role copied from Editor asks before deleting, as Editor does, rather
  *    than being refused (NEGATIVE CONTROL: seed Editor without
  *    `entity.*.delete`, and the copy is refused).
@@ -108,7 +111,8 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "./permission-check.js";
-import { roleRefusal, teamRoleCaptureDenial } from "./team-role-write-check.js";
+import { roleRefusal, teamRoleWriteDenial } from "./team-role-write-check.js";
+import { proposePlaybookApp } from "../services/playbook-app/propose-app-from-playbook.js";
 import { applyEntityMerge } from "../services/entities/entity-merge.js";
 import { entitiesRouter } from "../routers/entities.js";
 
@@ -197,14 +201,14 @@ async function gate(w: Write) {
 /** A write of something that is no record, through the real gate. */
 async function gateOther(
   person: string,
-  subjectType: "document" | "view",
+  subjectType: "document" | "view" | "focus_session",
   agent?: string
 ) {
   return checkPermissionOrPropose({
     userId: person,
     ...(agent ? { agentUserId: agent } : {}),
     workspaceId: SPACE,
-    subjectType,
+    subjectType: subjectType as "document",
     action: "create",
     source: agent ? "intelligence" : "user",
     data: { title: "Site notes", name: "Site notes" },
@@ -250,6 +254,7 @@ beforeAll(async () => {
     "entity.engagement.update",
     "entity.deal.read",
     "entity.invoice.read",
+    "document.read",
   ]);
   const office = await role("Office", [
     "entity.*.read",
@@ -489,19 +494,31 @@ describe("a system role writes exactly as before", () => {
   });
 });
 
-describe("every write is asked, not only records", () => {
-  it("a Field worker files no document and makes no view, nor does their AI", async () => {
-    for (const agent of [undefined, FIELD_AGENT]) {
+describe("a role narrows only along what it names", () => {
+  it("a Field worker files no document, which it names, nor does their AI", async () => {
+    for (const agent of [undefined, FIELD_AGENT])
       expect(await gateOther(FIELD, "document", agent)).toEqual({
         denied: true,
         reason: roleRefusal("Field worker", "document.create"),
       });
-      expect(await gateOther(FIELD, "view", agent)).toEqual({
-        denied: true,
-        reason: roleRefusal("Field worker", "view.create"),
-      });
-    }
     expect(await filed()).toBe(0);
+  });
+
+  it("what it does not name follows its base: a view, a session, a message", async () => {
+    expect(await gateOther(FIELD, "view")).not.toMatchObject({
+      denied: true,
+    });
+    expect(await gateOther(FIELD, "focus_session")).not.toMatchObject({
+      denied: true,
+    });
+    // Posting passes no gate today; the role would not refuse it either.
+    expect(
+      await teamRoleWriteDenial(FIELD, {
+        subjectType: "message",
+        action: "create",
+        workspaceId: SPACE,
+      })
+    ).toBeNull();
   });
 
   it("a role that lists documents files one; a plain editor too", async () => {
@@ -611,54 +628,17 @@ describe("the other write doors ask the role too", () => {
     expect(await filed()).toBe(0);
   });
 
-  it("a capture or an import graph, op by op", async () => {
-    const op = (o: Record<string, unknown>) => o as never;
+  it("the app built from a playbook: its app record, by kind", async () => {
     expect(
-      await teamRoleCaptureDenial(
-        FIELD,
-        [op({ op: "create_entity", profileSlug: "engagement", ref: "a" })],
-        SPACE
-      )
-    ).toBeNull();
-    expect(
-      await teamRoleCaptureDenial(
-        FIELD,
-        [
-          op({ op: "create_entity", profileSlug: "engagement", ref: "a" }),
-          op({ op: "create_entity", profileSlug: "deal", ref: "b" }),
-        ],
-        SPACE
-      )
-    ).toBe(roleRefusal("Field worker", "entity.deal.create"));
-    expect(
-      await teamRoleCaptureDenial(
-        FIELD,
-        [op({ op: "create_document", title: "Site notes" })],
-        SPACE
-      )
-    ).toBe(roleRefusal("Field worker", "document.create"));
-    // Linking an existing invoice is changing it.
-    expect(
-      await teamRoleCaptureDenial(
-        FIELD,
-        [
-          op({
-            op: "create_entity",
-            profileSlug: "invoice",
-            existingEntityId: await seed("invoice"),
-          }),
-        ],
-        SPACE
-      )
-    ).toBe(roleRefusal("Field worker", "entity.invoice.update"));
-    // A plain editor's graph passes.
-    expect(
-      await teamRoleCaptureDenial(
-        EDITOR,
-        [op({ op: "create_entity", profileSlug: "deal", ref: "b" })],
-        SPACE
-      )
-    ).toBeNull();
+      await proposePlaybookApp({
+        facts: { workspaceId: SPACE } as never,
+        userId: FIELD,
+      })
+    ).toEqual({
+      status: "denied",
+      error: roleRefusal("Field worker", "entity.app.create"),
+    });
+    expect(await filed()).toBe(0);
   });
 
   it("a merge: refused, both records kept", async () => {

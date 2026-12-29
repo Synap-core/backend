@@ -682,7 +682,8 @@ export async function proposePlaybookApp(input: {
       workspaceId: facts.workspaceId,
       ...pair,
       source: "api",
-      data: {},
+      // The app record's kind, so a team role is asked for that kind.
+      data: pair.subjectType === "entity" ? { profileSlug: APP_KIND } : {},
     });
     if (preview.decision === "deny") {
       return { status: "denied", error: preview.reason };

@@ -1253,7 +1253,10 @@ export async function dryRunCaptureGraph(
   planProblems: CapturePlanProblem[];
   /** Connected plan only: the steps as they would be filed (pending). */
   planSteps?: CapturePlanStepReceipt[];
-  /** The key's fence refused the whole graph (no step named): its words. */
+  /**
+   * The key's fence, or the person's team role, refused the whole graph (no
+   * step named): its words.
+   */
   fenceRefusal?: string;
 }> {
   const collapsed = collapseDuplicateEntities(
@@ -1292,6 +1295,14 @@ export async function dryRunCaptureGraph(
       fenceRefusal = err.message;
     } else throw err;
   }
+  // The person's team role, as filing asks it: never OK here where filing
+  // refuses.
+  fenceRefusal ??=
+    (await teamRoleCaptureDenial(
+      input.userId,
+      builtOperations,
+      input.workspaceId
+    )) ?? undefined;
   const {
     invalidEntities,
     unmodeledProperties,

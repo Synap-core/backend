@@ -11,7 +11,7 @@
  *  - a Field worker's automation changes an engagement: rules out "a custom
  *    role refuses every automation";
  *  - it creates no deal, changes no invoice, moves no invoice's status, files
- *    no document: refused in the role's words (NEGATIVE CONTROL: drop the
+ *    no document (the role names documents, to read): refused in the role's words (NEGATIVE CONTROL: drop the
  *    check from `judgeAutomationWrite` and these go red);
  *  - a plain editor's (a system row) creates a deal and a document as before.
  */
@@ -114,7 +114,7 @@ beforeAll(async () => {
   await h.client!.exec(MIGRATION_0595);
   const { rows } = await q<{ id: string }>(
     `insert into grant_roles (name, permissions, for_people, base, came_from)
-     values ('Field worker', array['entity.engagement.read','entity.engagement.update','entity.invoice.read'], true, 'editor', 'person')
+     values ('Field worker', array['entity.engagement.read','entity.engagement.update','entity.invoice.read','document.read'], true, 'editor', 'person')
      returning id`
   );
   const fieldWorker = rows[0]!.id;

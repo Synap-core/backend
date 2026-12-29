@@ -7,7 +7,9 @@
  * against them as a key's grant is: the same server-derived requests
  * (`grantRequestsForWrite`: the STORED kind of a record, both kinds of a
  * convert, the space and the projects the row lives in), the same match.
- * What the role does not list, it may not write. The check itself is the
+ * A role narrows only along what it names: on a resource it names (records,
+ * documents, ...) what it does not list is refused; a resource it does not
+ * name follows its base (`teamRoleWriteRefusal`). The check itself is the
  * database's (`teamRoleWriteRefusal`), shared with the automation door.
  *
  *  - Where: each project the row is filed in, else its space, else the pod;

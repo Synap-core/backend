@@ -271,6 +271,14 @@ export async function holdsCustomTeamRole(
   return !!row;
 }
 
+/** Does a role name this resource: `*`, or any permission on its subject? */
+export function namesSubject(
+  permissions: readonly string[],
+  subject: string
+): boolean {
+  return permissions.some((p) => p === "*" || p.split(".")[0] === subject);
+}
+
 /** What a team role refused: the role's name and the permission it lacks. */
 export interface TeamRoleWriteRefusal {
   role: string;
@@ -286,9 +294,15 @@ export interface TeamRoleWriteRefusal {
  * grant is asked. Where it lands: each project it is filed in, else its
  * space, else the pod; the nearest seat the person holds there answers
  * (`teamRoleOf`). Only a role a person made or a template shipped is asked: a
- * system row answers as the seat's member role always has. EVERY write is
- * asked, of every kind: a permission the role does not list is a write it
- * may not make, as for a key.
+ * system row answers as the seat's member role always has.
+ *
+ * A role narrows only along what it NAMES (founder, 29 Dec 2026): a role that
+ * names a resource (any permission on its subject: `entity.job.update` names
+ * records, `document.read` names documents; `*` names all) is asked for every
+ * write on it, and a write it does not list is refused, as for a key; a
+ * resource it does not name (channels, sessions, messages, views, ... for a
+ * role that names only records) follows the role's BASE, which the seat's
+ * member role already enforced (`teamRoleBase`).
  *
  * `actions`: the spellings any one of which permits the request (a door
  * folded onto update is also permitted by its own name, `grantRequestKeys`);
@@ -319,6 +333,8 @@ export async function teamRoleWriteRefusal(
       const held = await teamRoleOf(database, args.personId, place);
       if (!held || held.role.systemKey !== null || held.role.id === null)
         continue;
+      // A resource the role does not name follows its base.
+      if (!namesSubject(held.role.permissions, req.subject)) continue;
       const scope = { permissions: held.role.permissions };
       const actions = args.actions?.length ? args.actions : [req.action];
       if (actions.some((action) => permits(scope, { ...req, action })))
