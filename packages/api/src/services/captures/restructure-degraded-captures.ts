@@ -1,7 +1,7 @@
 /**
  * The degraded-capture sweep: a text capture the AI could not structure (the
- * IS was down, refused the pod's credentials, or the account was out of budget
- * or quota) was saved raw, as a note, with a `degraded` marker on its intake
+ * IS was down, refused the pod's credentials, or the account was out of credits,
+ * budget or quota) was saved raw, as a note, with a `degraded` marker on its intake
  * source. Once the AI answers again, this sweep structures it (founder answer
  * 8, 21 Nov 2026; ticket 1fed22a3).
  *
