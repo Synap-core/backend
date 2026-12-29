@@ -98,8 +98,8 @@ request (tRPC, Hub REST, MCP)
   and scope-changing actions, so no rule can auto-approve a delete.
   Each agent follows one write mode (`AGENT_WRITE_MODES`,
   `packages/types/src/agents/index.ts`): `pod-default` (creates and edits apply
-  with Undo; the person sees "Normal", pre-selected when adding an agent),
-  `create-with-undo` ("Creates only") or `ask-first` ("Asks first"). An agent
+  with Undo; the person sees "Acts, with Undo", pre-selected when adding an agent),
+  `create-with-undo` ("Creates only") or `ask-first` ("Checks with you"). An agent
   on a computer follows the stricter of its own mode and the computer's. In
   every mode these always ask: deleting for good, connecting an account or an
   app, sharing, adding a member and handing out a credential.

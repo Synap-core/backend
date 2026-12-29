@@ -22,8 +22,8 @@ and each release becomes Apache-2.0 two years after it ships.
   `pg_dump`, self-host, or have hosted for you.
 - **Your AI asks before it acts on what matters.** It does the safe, undoable
   things for you and asks first for the rest; you approve with one tap. Pick
-  how much it may do on its own per AI: Normal (the default), Creates only, or
-  Asks first. Deleting for good, connecting an account, sharing, adding a
+  how much it may do on its own per AI: Acts, with Undo (the default), Creates only, or
+  Checks with you. Deleting for good, connecting an account, sharing, adding a
   member and credentials always ask, whatever the setting.
 - **Bring your own agent.** Claude, ChatGPT, Cursor or any MCP client connects
   to the pod with permissions you grant. The pod does not meter or proxy your
@@ -106,8 +106,8 @@ the same records, which you own, with you deciding what changes.
   `pg_dump`, self-host it, or have it hosted.
 - **Governed writes.** Your AI asks before it acts on what matters, and you
   approve with one tap. Creates and edits that Undo can reverse apply at once
-  under the default setting (Normal); Creates only and Asks first are
-  stricter. Deletes, admin changes and scope changes always come to you; no
+  under the default setting (Acts, with Undo); Creates only and Checks with you
+  are stricter. Deletes, admin changes and scope changes always come to you; no
   rule can auto-approve them.
 - **An append-only history.** Changes to the core records land on an
   append-only event chain, whether they were proposed or applied under a rule.
@@ -178,7 +178,7 @@ Optional services (monitoring, RSS, tunnels) are Compose profiles; see
   event, a schedule, a webhook or by hand.
 - **Governance.** Agent writes go through one policy engine. Each agent follows
   one write mode (`pod-default`, `create-with-undo` or `ask-first`, shown to
-  people as Normal, Creates only and Asks first); an agent on a computer
+  people as Acts, with Undo, Creates only and Checks with you); an agent on a computer
   follows the stricter of the two. Rules you grant can auto-approve some
   changes; deletes, admin changes and scope changes always come to you.
 
