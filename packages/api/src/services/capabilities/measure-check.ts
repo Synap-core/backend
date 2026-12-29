@@ -61,6 +61,13 @@ const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
   "entities.aggregate",
 ]);
 
+/**
+ * A goal template's check names the param its window reads: `windowDays:
+ * { param: "days" }`. Only the WRITE schema takes it (a template's criteria);
+ * the start writes a number in its place, and the verb's own parse refuses it.
+ */
+const windowParam = z.strictObject({ param: z.string().trim().min(1).max(80) });
+
 const measureShape = {
   /** The read op (`MEASURE_OPS`). */
   op: z.enum(MEASURE_OPS),
@@ -77,11 +84,21 @@ const measureShape = {
   comparator: z.enum(MEASURE_COMPARATORS).optional(),
 };
 
-type MeasureSpecShape = z.infer<z.ZodObject<typeof measureShape>>;
+type MeasureSpecShape = {
+  op: MeasureOp;
+  params?: Record<string, unknown> | undefined;
+};
 
 function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
   const allowed = CELL_BRIDGE_READ_OPS[m.op] as readonly string[];
-  for (const name of Object.keys(m.params ?? {})) {
+  for (const [name, value] of Object.entries(m.params ?? {})) {
+    if (typeof value === "object" && name !== "windowDays") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["params", name],
+        message: `"${name}" takes a text, a number or a yes/no; only windowDays may name a param`,
+      });
+    }
     // A misspelled param would measure something else, silently: refuse it.
     if (!allowed.includes(name)) {
       ctx.addIssue({
@@ -132,7 +149,20 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
  * the default.
  */
 export const measureSpecSchema = z
-  .strictObject(measureShape)
+  .strictObject({
+    ...measureShape,
+    params: z
+      .record(
+        z.string(),
+        z.union([
+          z.string().min(1).max(200),
+          z.number(),
+          z.boolean(),
+          windowParam,
+        ])
+      )
+      .optional(),
+  })
   .superRefine(refineMeasure);
 
 /**
