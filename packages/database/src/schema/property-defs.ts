@@ -252,7 +252,16 @@ export const propertyDefs = pgTable(
   })
 );
 
-export type PropertyDef = typeof propertyDefs.$inferSelect;
+/**
+ * A property def row. `targetProfileIds` (0598) is OPTIONAL here although the
+ * column is always selected: the type is shared with the apps (sample world,
+ * fixtures), which build rows by hand, and an additive column must not make
+ * every hand-built row a type error. Read it through `targetsOf`.
+ */
+export type PropertyDef = Omit<
+  typeof propertyDefs.$inferSelect,
+  "targetProfileIds"
+> & { targetProfileIds?: string[] | null };
 export type NewPropertyDef = typeof propertyDefs.$inferInsert;
 
 /**
