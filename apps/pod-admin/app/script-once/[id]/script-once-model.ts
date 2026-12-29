@@ -52,9 +52,7 @@ export interface ScriptOnceStatusFacts {
 
 /** A read of the pod: in flight, failed, or answered (null = nothing there). */
 export type Read<T> =
-  | { state: "loading" }
-  | { state: "failed" }
-  | { state: "ok"; data: T };
+  { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
 
 export type AfterState = Exclude<
   ScriptOnceStatusFacts["state"],

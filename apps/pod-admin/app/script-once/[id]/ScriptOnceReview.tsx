@@ -69,10 +69,7 @@ import {
 type TrpcErrorLike = { data?: { code?: string | null } | null };
 
 /** A read of the pod, as the model takes it. */
-function readOf<T>(q: {
-  isError: boolean;
-  data: T | undefined;
-}): Read<T> {
+function readOf<T>(q: { isError: boolean; data: T | undefined }): Read<T> {
   if (q.data !== undefined) return { state: "ok", data: q.data };
   return q.isError ? { state: "failed" } : { state: "loading" };
 }
@@ -169,8 +166,7 @@ export function ScriptOnceReview({
         card: waiting
           ? readOf<ScriptOnceCardFacts | null>({
               isError: awaiting.isError,
-              data:
-                awaiting.data === undefined ? undefined : (found ?? null),
+              data: awaiting.data === undefined ? undefined : (found ?? null),
             })
           : { state: "loading" },
         shownBinding: shown.current,
@@ -371,8 +367,7 @@ export function ScriptOnceReview({
 
   if (view.kind === "after") {
     const card = seen.current;
-    const computer =
-      card?.computer.name ?? t("after.computerFallback");
+    const computer = card?.computer.name ?? t("after.computerFallback");
     const secs = seconds(view.durationMs);
     const body =
       view.state === "queued"
@@ -430,7 +425,9 @@ export function ScriptOnceReview({
               </Button>
             </div>
           ) : null}
-          <p className="type-meta text-foreground/65">{t("after.agentLearns")}</p>
+          <p className="type-meta text-foreground/65">
+            {t("after.agentLearns")}
+          </p>
         </CardBody>
       </ReceiverShell>
     );

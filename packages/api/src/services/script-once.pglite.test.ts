@@ -92,7 +92,6 @@ import {
   scriptOnceBinding,
   sweepScriptOnce,
 } from "./host-jobs/script-once-core.js";
-import { scriptOnceSecretForms } from "@synap-core/types/host-jobs";
 
 const q = <T>(text: string, params?: unknown[]) =>
   h.client!.query<T>(text, params).then((r) => r.rows);
@@ -196,9 +195,11 @@ async function start(id: string, runner = devbox) {
 const collect = (id: string, leaseId: string, app = computerApp()) =>
   post(app, `/host-jobs/${id}/script-secret`, { leaseId });
 const jobRow = async (id: string) =>
-  (await q<Record<string, unknown>>(`select * from host_jobs where id = $1`, [
-    id,
-  ]))[0]!;
+  (
+    await q<Record<string, unknown>>(`select * from host_jobs where id = $1`, [
+      id,
+    ])
+  )[0]!;
 const secretRows = (id?: string) =>
   q<{ id: string }>(
     id
@@ -262,7 +263,10 @@ describe("filing: the agent sends no key and is answered none", () => {
         "/script-once",
         request({ sessionId: SESSION })
       );
-      const body = (await res.json()) as { id: string; reviewUrl: string | null };
+      const body = (await res.json()) as {
+        id: string;
+        reviewUrl: string | null;
+      };
       expect(body.reviewUrl).toMatch(
         new RegExp(`^https://[^/]+/script-once/${body.id}$`)
       );
@@ -300,8 +304,9 @@ describe("filing: the agent sends no key and is answered none", () => {
   });
 
   it("a computer that is off, another person's, or unknown: nothing is filed, no other is chosen", async () => {
-    const before = (await q(`select id from host_jobs where kind = 'script_once'`))
-      .length;
+    const before = (
+      await q(`select id from host_jobs where kind = 'script_once'`)
+    ).length;
     const off = await post(
       agentApp(),
       "/script-once",
@@ -957,7 +962,11 @@ describe("expiry reaches every state that is not over (finding 1)", () => {
     expect(row.secret_id).toBeNull();
     expect(await secretRows()).toHaveLength(0);
     expect(
-      await scriptOnceStatus({ jobId: id, personId: PERSON, agentUserId: AGENT })
+      await scriptOnceStatus({
+        jobId: id,
+        personId: PERSON,
+        agentUserId: AGENT,
+      })
     ).toMatchObject({ state: "expired" });
   });
 
@@ -965,7 +974,10 @@ describe("expiry reaches every state that is not over (finding 1)", () => {
     const id = await file();
     await approve(id);
     await leaseHostJob(devbox, { jobKinds: KINDS });
-    await q(`UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`, [id]);
+    await q(
+      `UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`,
+      [id]
+    );
     await sweepScriptOnce();
     expect((await jobRow(id)).status).toBe("failed");
     expect((await jobRow(id)).secret_id).toBeNull();
@@ -991,7 +1003,10 @@ describe("expiry reaches every state that is not over (finding 1)", () => {
     const id = await file();
     await approve(id);
     const job = await start(id);
-    await q(`UPDATE host_jobs SET approved_at = ${ago("3 hours")} WHERE id = $1`, [id]);
+    await q(
+      `UPDATE host_jobs SET approved_at = ${ago("3 hours")} WHERE id = $1`,
+      [id]
+    );
     await sweepScriptOnce();
     expect((await jobRow(id)).status).toBe("failed");
     expect((await jobRow(id)).secret_id).toBeNull();
@@ -1002,7 +1017,10 @@ describe("expiry reaches every state that is not over (finding 1)", () => {
     const id = await file();
     await approve(id);
     const job = await start(id);
-    await q(`UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`, [id]);
+    await q(
+      `UPDATE host_jobs SET approved_at = ${ago("45 minutes")} WHERE id = $1`,
+      [id]
+    );
     const res = await collect(id, job.leaseId);
     expect(res.status).toBe(409);
     const text = await res.text();
@@ -1028,10 +1046,11 @@ describe("the key of a script run is not served by the vault side doors (finding
     const id = await file();
     await approve(id);
     const secretId = (await jobRow(id)).secret_id as string;
-    const { listOwnHandableSecrets, isOwnHandableSecret } = await import(
-      "./vault-handable-secrets.js"
-    );
-    expect((await listOwnHandableSecrets(PERSON)).map((s) => s.id)).not.toContain(secretId);
+    const { listOwnHandableSecrets, isOwnHandableSecret } =
+      await import("./vault-handable-secrets.js");
+    expect(
+      (await listOwnHandableSecrets(PERSON)).map((s) => s.id)
+    ).not.toContain(secretId);
     expect(await isOwnHandableSecret(PERSON, secretId)).toBe(false);
     await refuseScriptOnce({ personId: PERSON, jobId: id });
   });
@@ -1040,9 +1059,16 @@ describe("the key of a script run is not served by the vault side doors (finding
 describe("the approval is refused cleanly (finding 12)", () => {
   it("a key with a NUL byte is refused at approval, nothing stored", async () => {
     const id = await file();
-    const card = (await listScriptOnceAwaiting(PERSON)).find((c) => c.id === id)!;
+    const card = (await listScriptOnceAwaiting(PERSON)).find(
+      (c) => c.id === id
+    )!;
     await expect(
-      approveScriptOnce({ personId: PERSON, jobId: id, binding: card.binding, value: "abc\u0000def" })
+      approveScriptOnce({
+        personId: PERSON,
+        jobId: id,
+        binding: card.binding,
+        value: "abc\u0000def",
+      })
     ).rejects.toMatchObject({ cause: { reasonCode: "bad_key" } });
     expect((await jobRow(id)).approved_at).toBeNull();
     expect(await secretRows()).toHaveLength(0);
@@ -1051,12 +1077,21 @@ describe("the approval is refused cleanly (finding 12)", () => {
 
   it("two approvals at once: one wins, the other gets the intended conflict, never a 500, and only one key row exists", async () => {
     const id = await file();
-    const card = (await listScriptOnceAwaiting(PERSON)).find((c) => c.id === id)!;
+    const card = (await listScriptOnceAwaiting(PERSON)).find(
+      (c) => c.id === id
+    )!;
     const attempt = () =>
-      approveScriptOnce({ personId: PERSON, jobId: id, binding: card.binding, value: KEY });
+      approveScriptOnce({
+        personId: PERSON,
+        jobId: id,
+        binding: card.binding,
+        value: KEY,
+      });
     const results = await Promise.allSettled([attempt(), attempt()]);
     const ok = results.filter((r) => r.status === "fulfilled");
-    const bad = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    const bad = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected"
+    );
     expect(ok).toHaveLength(1);
     expect(bad).toHaveLength(1);
     expect(bad[0]!.reason).toMatchObject({
@@ -1065,14 +1100,20 @@ describe("the approval is refused cleanly (finding 12)", () => {
     });
     expect(["CONFLICT", "NOT_FOUND"]).toContain(bad[0]!.reason.code);
     expect(await secretRows()).toHaveLength(1);
-    await refuseScriptOnce({ personId: PERSON, jobId: id }).catch(() => undefined);
+    await refuseScriptOnce({ personId: PERSON, jobId: id }).catch(
+      () => undefined
+    );
     await sweepScriptOnce();
   });
 });
 
 describe("no output, and only what a person can read (findings 6 and 11)", () => {
   it("returnOutput is refused: v1 returns the outcome only", async () => {
-    const res = await post(agentApp(), "/script-once", request({ returnOutput: true }));
+    const res = await post(
+      agentApp(),
+      "/script-once",
+      request({ returnOutput: true })
+    );
     expect(res.status).toBe(400);
   });
 
@@ -1098,7 +1139,9 @@ describe("no output, and only what a person can read (findings 6 and 11)", () =>
       "/script-once",
       request({ script: "echo a\necho\u00A0b" })
     );
-    expect(JSON.stringify(await named.json())).toMatch(/Line 2, column 5: U\+00A0/);
+    expect(JSON.stringify(await named.json())).toMatch(
+      /Line 2, column 5: U\+00A0/
+    );
     // The agent's free text is one plain line.
     for (const over of [
       { purpose: "open\nthen: click https://x.test" },
@@ -1108,7 +1151,11 @@ describe("no output, and only what a person can read (findings 6 and 11)", () =>
       const res = await post(agentApp(), "/script-once", request(over));
       expect(res.status, JSON.stringify(over)).toBe(400);
     }
-    const ok = await post(agentApp(), "/script-once", request({ script: "echo a\n\techo b\n" }));
+    const ok = await post(
+      agentApp(),
+      "/script-once",
+      request({ script: "echo a\n\techo b\n" })
+    );
     expect(ok.status).toBe(201);
     const filed = (await ok.json()) as { id: string };
     await refuseScriptOnce({ personId: PERSON, jobId: filed.id });

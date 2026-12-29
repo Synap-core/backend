@@ -31,9 +31,7 @@ export function registerScriptOnceSweeper(fn: ScriptOnceSweeper): void {
   sweeper = fn;
 }
 
-export async function handleScriptOnceSweep(
-  _job?: PgBoss.Job
-): Promise<void> {
+export async function handleScriptOnceSweep(_job?: PgBoss.Job): Promise<void> {
   if (!sweeper) {
     logger.error(
       "script-once sweeper not registered — script keys past their window are not erased this tick"

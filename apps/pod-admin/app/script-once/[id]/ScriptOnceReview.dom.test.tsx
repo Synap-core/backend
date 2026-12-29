@@ -49,7 +49,10 @@ vi.mock("../../../lib/trpc", () => {
             isPending: false,
             mutateAsync: async (input: unknown) => {
               h.sent.push({ path, input });
-              return { id: ID, state: path.endsWith("stop") ? "stopping" : "refused" };
+              return {
+                id: ID,
+                state: path.endsWith("stop") ? "stopping" : "refused",
+              };
             },
           });
         if (key === "useUtils") return () => leaf("utils");
@@ -155,7 +158,11 @@ const status = (state: string, over: Record<string, unknown> = {}) => ({
   reason: null,
   ...over,
 });
-function pod(state: string, c: Record<string, unknown> | null = card(), over = {}) {
+function pod(
+  state: string,
+  c: Record<string, unknown> | null = card(),
+  over = {}
+) {
   h.answers.set("scriptOnce.status", status(state, over));
   h.answers.set("scriptOnce.awaiting", c ? [c] : []);
 }
@@ -244,9 +251,7 @@ describe("the card", () => {
       [...list.querySelectorAll("li code")].map((c) => c.textContent).join("\n")
     ).toBe(SCRIPT);
     expect(list.className).toMatch(/font-mono/);
-    expect(list.className).not.toMatch(
-      /truncate|line-clamp|overflow-|max-h-/
-    );
+    expect(list.className).not.toMatch(/truncate|line-clamp|overflow-|max-h-/);
     const code = list.querySelector("li code")!;
     expect(code.className).toMatch(/whitespace-pre-wrap/);
     expect(code.className).toMatch(/overflow-wrap:anywhere/);
@@ -388,12 +393,14 @@ describe("what the agent wrote, and what looks odd in the script", () => {
     const script = `echo a${" ".repeat(30)}b\n${"\n".repeat(7)}echo c`;
     pod("awaiting_approval", card({ script }));
     await mount();
-    const runs = document.querySelector("[data-script-once-runs]")!.textContent!;
+    const runs = document.querySelector(
+      "[data-script-once-runs]"
+    )!.textContent!;
     expect(runs).toMatch(/Line 1 has 30 spaces in a row/);
     expect(runs).toMatch(/Lines 2 to 8 are blank: 7 blank lines in a row/);
-    expect(
-      document.querySelector("mark[data-long-spaces]")!.textContent
-    ).toBe(" ".repeat(30));
+    expect(document.querySelector("mark[data-long-spaces]")!.textContent).toBe(
+      " ".repeat(30)
+    );
     // Marked, not changed: the script is still whole.
     expect(
       [...document.querySelectorAll("[data-script-once-script] li code")]
@@ -447,9 +454,9 @@ describe("approving", () => {
     await press(button(/Approve and run once/));
     expect(keyAnywhere()).toEqual([]);
     expect(keyField()!.value).toBe("");
-    expect(
-      document.querySelector('[role="alert"]')?.textContent
-    ).toMatch(/off or not connected/);
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(
+      /off or not connected/
+    );
   });
 
   it("an answer that never came back does not say 'nothing ran': it says it cannot tell, and reads the request again", async () => {
@@ -482,7 +489,8 @@ describe("approving", () => {
     pod("awaiting_approval");
     const logged: unknown[][] = [];
     const spies = (["log", "info", "warn", "error", "debug"] as const).map(
-      (m) => vi.spyOn(console, m).mockImplementation((...a) => void logged.push(a))
+      (m) =>
+        vi.spyOn(console, m).mockImplementation((...a) => void logged.push(a))
     );
     await mount();
     type(keyField()!, KEY);
@@ -511,7 +519,9 @@ describe("refusing", () => {
     await mount();
     type(keyField()!, KEY);
     await press(button(/Refuse/));
-    expect(h.sent).toEqual([{ path: "scriptOnce.refuse", input: { jobId: ID } }]);
+    expect(h.sent).toEqual([
+      { path: "scriptOnce.refuse", input: { jobId: ID } },
+    ]);
     expect(keyAnywhere()).toEqual([]);
     expect(keyField()?.value ?? "").toBe("");
   });
@@ -534,18 +544,21 @@ describe("a request that is not waiting for the person", () => {
     ["refused", {}, /Nothing ran/],
     ["expired", {}, /ran out of time/],
   ];
-  it.each(cases)("%s: said plainly, and no Approve or key field", async (state, over, words) => {
-    pod(state, null, over);
-    await mount();
-    expect(text()).toMatch(words);
-    expect(button(/Approve/)).toBeUndefined();
-    expect(button(/Refuse/)).toBeUndefined();
-    expect(keyField()).toBeNull();
-    // Said when it changes, for a screen reader.
-    expect(document.querySelector('[role="status"]')).not.toBeNull();
-    // The agent learns the outcome only.
-    expect(text()).toMatch(/does not see the key/);
-  });
+  it.each(cases)(
+    "%s: said plainly, and no Approve or key field",
+    async (state, over, words) => {
+      pod(state, null, over);
+      await mount();
+      expect(text()).toMatch(words);
+      expect(button(/Approve/)).toBeUndefined();
+      expect(button(/Refuse/)).toBeUndefined();
+      expect(keyField()).toBeNull();
+      // Said when it changes, for a screen reader.
+      expect(document.querySelector('[role="status"]')).not.toBeNull();
+      // The agent learns the outcome only.
+      expect(text()).toMatch(/does not see the key/);
+    }
+  );
 
   it.each(["queued", "running"])(
     "%s offers a Stop, which asks the pod and says what it can and cannot do",
@@ -585,7 +598,10 @@ describe("a request that is not waiting for the person", () => {
     expect(button(/Approve and run once/)).toBeDefined();
     type(keyField()!, KEY);
     // The pod's next read: the same request, edited.
-    pod("awaiting_approval", card({ binding: "c".repeat(64), script: "rm -rf ~" }));
+    pod(
+      "awaiting_approval",
+      card({ binding: "c".repeat(64), script: "rm -rf ~" })
+    );
     await act(async () => {
       root!.render(<ScriptOnceReview jobId={ID} podHost="pod.example.test" />);
     });

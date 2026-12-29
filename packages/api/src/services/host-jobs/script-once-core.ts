@@ -11,7 +11,17 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "@synap/database";
 import {
   hostJobs,
@@ -79,18 +89,30 @@ export async function eraseScriptOnceSecrets(
   const held = await db
     .select({ id: hostJobs.id, secretId: hostJobs.secretId })
     .from(hostJobs)
-    .where(and(eq(hostJobs.kind, "script_once"), isNotNull(hostJobs.secretId), where));
+    .where(
+      and(eq(hostJobs.kind, "script_once"), isNotNull(hostJobs.secretId), where)
+    );
   const ids = held.map((j) => j.secretId).filter((s): s is string => !!s);
   if (ids.length === 0) return 0;
   // Only ever a row made for a job (its category): this never touches the
   // person's own vault, whatever a job row says.
   await db
     .delete(secrets)
-    .where(and(inArray(secrets.id, ids), eq(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY)));
+    .where(
+      and(
+        inArray(secrets.id, ids),
+        eq(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY)
+      )
+    );
   await db
     .update(hostJobs)
     .set({ secretId: null, updatedAt: sql`now()` })
-    .where(inArray(hostJobs.id, held.map((j) => j.id)));
+    .where(
+      inArray(
+        hostJobs.id,
+        held.map((j) => j.id)
+      )
+    );
   return ids.length;
 }
 
@@ -120,7 +142,10 @@ export const approvalWindowOpen = () =>
 /** How long a running job may go without a heartbeat before it is settled. */
 export const SCRIPT_ONCE_STALL_SECONDS = 120;
 
-const endedEvidence = (verdict: "failed" | "infra", why?: string): HostJobEvidence => ({
+const endedEvidence = (
+  verdict: "failed" | "infra",
+  why?: string
+): HostJobEvidence => ({
   verdict,
   durationMs: null,
   ...(why ? { infraReason: why } : {}),
@@ -144,7 +169,10 @@ const endedEvidence = (verdict: "failed" | "infra", why?: string): HostJobEviden
  * on the `script-once-sweeper` cron (@synap/jobs, every minute), so a computer
  * that stays off, or a pod where nobody looks, never leaves a key behind.
  */
-export async function sweepScriptOnce(): Promise<{ ended: number; erased: number }> {
+export async function sweepScriptOnce(): Promise<{
+  ended: number;
+  erased: number;
+}> {
   const ended = await db
     .update(hostJobs)
     .set({
@@ -164,7 +192,9 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
             isNull(hostJobs.approvedAt),
             lt(
               hostJobs.queuedAt,
-              sql.raw(`now() - interval '${SCRIPT_ONCE_APPROVAL_MINUTES} minutes'`)
+              sql.raw(
+                `now() - interval '${SCRIPT_ONCE_APPROVAL_MINUTES} minutes'`
+              )
             )
           ),
           and(
@@ -172,7 +202,9 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
             isNotNull(hostJobs.approvedAt),
             lt(
               hostJobs.approvedAt,
-              sql.raw(`now() - interval '${SCRIPT_ONCE_QUEUED_MINUTES} minutes'`)
+              sql.raw(
+                `now() - interval '${SCRIPT_ONCE_QUEUED_MINUTES} minutes'`
+              )
             )
           )
         )
@@ -213,7 +245,10 @@ export async function sweepScriptOnce(): Promise<{ ended: number; erased: number
   );
   const total = ended.length + stalled.length;
   if (total > 0 || erased > 0)
-    logger.info({ ended: ended.length, stalled: stalled.length, erased }, "script-once sweep");
+    logger.info(
+      { ended: ended.length, stalled: stalled.length, erased },
+      "script-once sweep"
+    );
   return { ended: total, erased };
 }
 
@@ -245,14 +280,21 @@ export function sanitizeScriptOnceFinish<
   const output: ScriptOnceJobOutput = {
     exitCode: typeof raw.exitCode === "number" ? raw.exitCode : null,
     durationMs: typeof raw.durationMs === "number" ? raw.durationMs : 0,
-    ...(typeof raw.signal === "string" ? { signal: raw.signal.slice(0, 32) } : {}),
+    ...(typeof raw.signal === "string"
+      ? { signal: raw.signal.slice(0, 32) }
+      : {}),
     ...(raw.timedOut === true ? { timedOut: true } : {}),
   };
   return {
     log: undefined,
     output,
     // A step keeps its name and verdict; its detail is free text.
-    steps: (input.steps ?? []).map((s) => ({ name: mask(s.name).slice(0, 80), ok: s.ok })),
-    ...(input.infraReason ? { infraReason: mask(input.infraReason).slice(0, 300) } : {}),
+    steps: (input.steps ?? []).map((s) => ({
+      name: mask(s.name).slice(0, 80),
+      ok: s.ok,
+    })),
+    ...(input.infraReason
+      ? { infraReason: mask(input.infraReason).slice(0, 300) }
+      : {}),
   };
 }

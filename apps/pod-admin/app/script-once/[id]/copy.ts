@@ -40,8 +40,7 @@ export const en = {
   scriptLabel: "The script, {n, plural, one {# line} other {# lines}}",
   scriptLines: "{n, plural, one {# line} other {# lines}}",
   "runs.spaces": "Line {line} has {count} spaces in a row.",
-  "runs.blank":
-    "Lines {from} to {to} are blank: {count} blank lines in a row.",
+  "runs.blank": "Lines {from} to {to} are blank: {count} blank lines in a row.",
   "runs.title": "Look closely at:",
   touchesTitle: "What the agent says it touches",
   touchesNone: "The agent named nothing.",
@@ -90,7 +89,8 @@ export const en = {
   "after.refused.title": "Refused",
   "after.refused.body": "Nothing ran. The agent was told no.",
   "after.expired.title": "It ran out of time",
-  "after.expired.body": "It was not run in time, so nothing ran. Any key was erased.",
+  "after.expired.body":
+    "It was not run in time, so nothing ran. Any key was erased.",
   "after.computerFallback": "the computer",
   "after.agentLearns":
     "The agent learns only how it ended: done or failed, an exit code and how long it took. It does not see the key or what the script printed.",

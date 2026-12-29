@@ -583,10 +583,7 @@ interface LeasedCliUpdateJob {
 
 /** What `POST /host-jobs/lease` answers in `job`. */
 export type LeasedJob =
-  | LeasedHostJob
-  | LeasedAgentAddJob
-  | LeasedCliUpdateJob
-  | LeasedScriptOnceJob;
+  LeasedHostJob | LeasedAgentAddJob | LeasedCliUpdateJob | LeasedScriptOnceJob;
 
 /** `POST /host-jobs/:id/agent-key`: the lease the runner holds. */
 export const HostJobAgentKeyBodySchema = z.object({ leaseId: LeaseId });

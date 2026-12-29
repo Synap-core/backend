@@ -157,18 +157,17 @@ export function isScriptOnceLineText(text: string): boolean {
 }
 
 const OneLine = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .refine(isScriptOnceLineText, {
-      message:
-        "Write this on one line, in plain text: no new line, control, direction-changing, zero-width or other invisible character.",
-    });
+  z.string().trim().max(max).refine(isScriptOnceLineText, {
+    message:
+      "Write this on one line, in plain text: no new line, control, direction-changing, zero-width or other invisible character.",
+  });
 
 const EnvName = z
   .string()
-  .regex(SCRIPT_ONCE_ENV_NAME, "Use UPPER_CASE letters, digits and underscores.")
+  .regex(
+    SCRIPT_ONCE_ENV_NAME,
+    "Use UPPER_CASE letters, digits and underscores."
+  )
   .refine((n) => !(SCRIPT_ONCE_ENV_DENIED as readonly string[]).includes(n), {
     message: "That variable steers the program that runs the script.",
   });
@@ -182,9 +181,12 @@ export const ScriptOnceRequestBodySchema = z
     script: z
       .string()
       .min(1)
-      .refine((s) => new TextEncoder().encode(s).length <= SCRIPT_ONCE_MAX_BYTES, {
-        message: `The script is over ${SCRIPT_ONCE_MAX_BYTES} bytes: keep it short enough to read.`,
-      })
+      .refine(
+        (s) => new TextEncoder().encode(s).length <= SCRIPT_ONCE_MAX_BYTES,
+        {
+          message: `The script is over ${SCRIPT_ONCE_MAX_BYTES} bytes: keep it short enough to read.`,
+        }
+      )
       .superRefine((s, ctx) => {
         const bad = scriptOnceScriptProblem(s);
         if (bad)
@@ -207,7 +209,9 @@ export const ScriptOnceRequestBodySchema = z
      */
     useMyLogins: z.boolean().default(false),
     /** What the key is for, in the person's words. */
-    purpose: OneLine(300).refine((v) => v.length > 0, { message: "Say what the key is for." }),
+    purpose: OneLine(300).refine((v) => v.length > 0, {
+      message: "Say what the key is for.",
+    }),
     /** Where the person finds the key. */
     whereToFind: OneLine(300).optional(),
     /**
@@ -216,7 +220,11 @@ export const ScriptOnceRequestBodySchema = z
      * script, not this list.
      */
     touches: z
-      .array(OneLine(200).refine((v) => v.length > 0, { message: "Name what it touches." }))
+      .array(
+        OneLine(200).refine((v) => v.length > 0, {
+          message: "Name what it touches.",
+        })
+      )
       .max(20)
       .default([]),
     /** The room the card and the answer appear in. */
@@ -388,10 +396,10 @@ export function scriptOnceSecretForms(value: string): string[] {
   forms.add(encodeURIComponent(value));
   forms.add(encodeURI(value));
   forms.add(JSON.stringify(value).slice(1, -1));
-  forms.add(
-    Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
-  );
-  return [...forms].filter((f) => f.length > 0).sort((a, b) => b.length - a.length);
+  forms.add(Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""));
+  return [...forms]
+    .filter((f) => f.length > 0)
+    .sort((a, b) => b.length - a.length);
 }
 
 export const SCRIPT_ONCE_MASK = "[hidden]";
@@ -399,6 +407,7 @@ export const SCRIPT_ONCE_MASK = "[hidden]";
 /** `text` with the key and every encoded form of it replaced. */
 export function maskScriptOnceSecret(text: string, value: string): string {
   let out = text;
-  for (const form of scriptOnceSecretForms(value)) out = out.split(form).join(SCRIPT_ONCE_MASK);
+  for (const form of scriptOnceSecretForms(value))
+    out = out.split(form).join(SCRIPT_ONCE_MASK);
   return out;
 }

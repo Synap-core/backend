@@ -1149,8 +1149,9 @@ export function canonicalJson(value: unknown): string {
  * still names the call's path and every other field (for `scriptOnce.approve`:
  * the job and the card's binding), and a challenge is single-use.
  */
-export const PRESENCE_DIGEST_OMITS: Readonly<Record<string, readonly string[]>> =
-  { "scriptOnce.approve": ["secret"] };
+export const PRESENCE_DIGEST_OMITS: Readonly<
+  Record<string, readonly string[]>
+> = { "scriptOnce.approve": ["secret"] };
 
 /**
  * The digest that binds a proof to ONE call: hex SHA-256 of

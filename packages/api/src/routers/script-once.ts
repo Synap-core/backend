@@ -76,7 +76,10 @@ export const scriptOnceRouter = router({
         jobId: z.string().uuid(),
         /** The card's `binding`: the approval is for exactly what it showed. */
         binding: z.string().length(64),
-        secret: z.string().min(1).max(SCRIPT_ONCE_SECRET_MAX_CHARS * 2),
+        secret: z
+          .string()
+          .min(1)
+          .max(SCRIPT_ONCE_SECRET_MAX_CHARS * 2),
       })
     )
     .mutation(async ({ ctx, input }) => {

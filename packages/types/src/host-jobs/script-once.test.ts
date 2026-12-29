@@ -75,7 +75,7 @@ describe("the request an agent may file", () => {
     expect(
       ScriptOnceRequestBodySchema.safeParse({
         ...base,
-        script: "if true; then\n\techo hi ~ \"$X\" | tr a-z A-Z\nfi\n",
+        script: 'if true; then\n\techo hi ~ "$X" | tr a-z A-Z\nfi\n',
       }).success
     ).toBe(true);
   });
@@ -92,7 +92,9 @@ describe("the request an agent may file", () => {
       script: "echo a\necho\uFE0F b",
     });
     expect(r.success).toBe(false);
-    expect(JSON.stringify(r.error?.issues)).toMatch(/Line 2, column 5: U\+FE0F/);
+    expect(JSON.stringify(r.error?.issues)).toMatch(
+      /Line 2, column 5: U\+FE0F/
+    );
   });
 
   it("purpose, where to find the key and touches are one plain line: accents fine; no newline, control, bidi, invisible or look-alike space", () => {
@@ -119,7 +121,8 @@ describe("the request an agent may file", () => {
     expect(
       ScriptOnceRequestBodySchema.safeParse({
         ...base,
-        purpose: "Ouvrir un tunnel \u00E0 l\u2019\u00E9cole (clé API: https://x.test)",
+        purpose:
+          "Ouvrir un tunnel \u00E0 l\u2019\u00E9cole (clé API: https://x.test)",
         whereToFind: "Tableau de bord \u2014 jetons d\u2019acc\u00E8s",
         touches: ["/etc/caf\u00E9/config.yml", "r\u00E9seau"],
       }).success
@@ -152,11 +155,13 @@ describe("the request an agent may file", () => {
 describe("the agent's choice of HOME", () => {
   it("is a boolean the agent may set; anything else is refused", () => {
     expect(
-      ScriptOnceRequestBodySchema.parse({ ...base, useMyLogins: true }).useMyLogins
+      ScriptOnceRequestBodySchema.parse({ ...base, useMyLogins: true })
+        .useMyLogins
     ).toBe(true);
     for (const bad of ["true", 1, null])
       expect(
-        ScriptOnceRequestBodySchema.safeParse({ ...base, useMyLogins: bad }).success
+        ScriptOnceRequestBodySchema.safeParse({ ...base, useMyLogins: bad })
+          .success
       ).toBe(false);
   });
   it("the binding is versioned v3 and reads the flag as strictly true", () => {
@@ -169,11 +174,20 @@ describe("the agent's choice of HOME", () => {
       useMyLogins: true,
     };
     expect(JSON.parse(scriptOnceBindingInput(p))).toEqual([
-      "script_once/v3", "a".repeat(64), "sh", "m1", "X", 10, true,
+      "script_once/v3",
+      "a".repeat(64),
+      "sh",
+      "m1",
+      "X",
+      10,
+      true,
     ]);
-    expect(scriptOnceBindingInput({ ...p, useMyLogins: undefined as unknown as boolean })).toBe(
-      scriptOnceBindingInput({ ...p, useMyLogins: false })
-    );
+    expect(
+      scriptOnceBindingInput({
+        ...p,
+        useMyLogins: undefined as unknown as boolean,
+      })
+    ).toBe(scriptOnceBindingInput({ ...p, useMyLogins: false }));
   });
 });
 

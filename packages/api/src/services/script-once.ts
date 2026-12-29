@@ -64,7 +64,10 @@ import {
   type ScriptOnceStatusAnswer,
 } from "@synap-core/types/host-jobs";
 import { auditLog } from "../utils/audit-log.js";
-import { agentDisplayName, postSessionNotice } from "./agent-dispatch/binding-call.js";
+import {
+  agentDisplayName,
+  postSessionNotice,
+} from "./agent-dispatch/binding-call.js";
 import { scriptOnceReviewUrl } from "../utils/pod-admin-origin.js";
 import { hostRunnerSeat } from "./agent-add.js";
 import { loadManageableMachine } from "./machine-roster.js";
@@ -137,7 +140,8 @@ async function checkComputer(
   try {
     seat = await hostRunnerSeat(machine);
   } catch (err) {
-    const reason = (err as { cause?: { reasonCode?: string } }).cause?.reasonCode;
+    const reason = (err as { cause?: { reasonCode?: string } }).cause
+      ?.reasonCode;
     throw refused(
       "PRECONDITION_FAILED",
       reason === "several_users" ? "several_users" : "installs_off",
@@ -186,7 +190,9 @@ export async function fileScriptOnce(args: {
   if (!parsed.success)
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+      message: parsed.error.issues
+        .map((i) => `${i.path.join(".")}: ${i.message}`)
+        .join("; "),
     });
   const body = parsed.data;
   if (body.sessionId) {
@@ -402,7 +408,11 @@ export async function approveScriptOnce(args: {
 }): Promise<{ id: string; state: "queued" }> {
   const value = args.value.trim();
   if (!value || value.length > SCRIPT_ONCE_SECRET_MAX_CHARS)
-    throw refused("BAD_REQUEST", "bad_key", "Paste the key in the field: it is empty or too long.");
+    throw refused(
+      "BAD_REQUEST",
+      "bad_key",
+      "Paste the key in the field: it is empty or too long."
+    );
   // A NUL cannot travel in an environment variable (the process would see the
   // key cut at it): refused now, never approved and then failing at the computer.
   if (value.includes("\u0000"))
@@ -482,7 +492,8 @@ export async function approveScriptOnce(args: {
         name: `Key for one script (${job.id.slice(0, 8)})`,
         type: "api_key",
         category: SCRIPT_ONCE_SECRET_CATEGORY,
-        description: "Made for one script run; erased when it ends. No agent can read it.",
+        description:
+          "Made for one script run; erased when it ends. No agent can read it.",
         encryptedData: blob.encryptedData,
         iv: blob.iv,
         authTag: blob.authTag,
@@ -768,9 +779,12 @@ export async function noticeScriptOnceFinished(job: HostJobRow): Promise<void> {
         : state === "expired"
           ? `The script for ${where} expired before it ran. Nothing ran.`
           : `The script failed on ${where}${out?.exitCode != null ? ` (exit code ${out.exitCode})` : ""}${seconds}. The key was erased.`;
-  await postSessionNotice(job.sessionId, content, `script-once:${job.id}:finished`).catch(
-    (err: unknown) =>
-      logger.warn({ err, id: job.id }, "script-once: the room was not told")
+  await postSessionNotice(
+    job.sessionId,
+    content,
+    `script-once:${job.id}:finished`
+  ).catch((err: unknown) =>
+    logger.warn({ err, id: job.id }, "script-once: the room was not told")
   );
 }
 

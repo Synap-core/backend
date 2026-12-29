@@ -35,16 +35,23 @@ describe("script-once sweeper", () => {
     expect(SCRIPT_ONCE_SWEEPER_CRON).toBe("* * * * *");
     expect(SCHEDULED_ONLY_QUEUES.has(SCRIPT_ONCE_SWEEPER_QUEUE)).toBe(true);
     const cron = readFileSync(join(__dirname, "../cron.ts"), "utf8");
-    expect(cron).toMatch(/scheduleSafe\(\s*boss,\s*SCRIPT_ONCE_SWEEPER_QUEUE,\s*SCRIPT_ONCE_SWEEPER_CRON/);
+    expect(cron).toMatch(
+      /scheduleSafe\(\s*boss,\s*SCRIPT_ONCE_SWEEPER_QUEUE,\s*SCRIPT_ONCE_SWEEPER_CRON/
+    );
     const workers = readFileSync(join(__dirname, "index.ts"), "utf8");
     expect(workers).toMatch(/boss\.work\(SCRIPT_ONCE_SWEEPER_QUEUE/);
   });
 
   it("the api fills its slot at boot", () => {
     const boot = readFileSync(
-      join(__dirname, "../../../../apps/api/src/process-role/background-starters.ts"),
+      join(
+        __dirname,
+        "../../../../apps/api/src/process-role/background-starters.ts"
+      ),
       "utf8"
     );
-    expect(boot).toContain("registerScriptOnceSweeper(() => api.sweepScriptOnce())");
+    expect(boot).toContain(
+      "registerScriptOnceSweeper(() => api.sweepScriptOnce())"
+    );
   });
 });

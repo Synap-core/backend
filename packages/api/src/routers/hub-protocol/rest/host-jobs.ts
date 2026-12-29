@@ -215,7 +215,8 @@ const SCRIPT_SECRET_REFUSAL = {
   },
   ALREADY_COLLECTED: {
     status: 409,
-    error: "This job's key was already collected. It is never handed out twice.",
+    error:
+      "This job's key was already collected. It is never handed out twice.",
   },
   APPROVAL_CHANGED: {
     status: 409,

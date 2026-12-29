@@ -1735,9 +1735,14 @@ export async function claimScriptOnceSecret(input: {
   if (!held.ok) return held;
   if (held.job.kind !== "script_once")
     return { ok: false, code: "NOT_A_SCRIPT_ONCE" };
-  if (held.job.secretCollectedAt) return { ok: false, code: "ALREADY_COLLECTED" };
+  if (held.job.secretCollectedAt)
+    return { ok: false, code: "ALREADY_COLLECTED" };
   if (held.job.status !== "running") return { ok: false, code: "NOT_STARTED" };
-  if (!held.job.approvedAt || held.job.approvedAt.getTime() < Date.now() - SCRIPT_ONCE_QUEUED_MINUTES * 60_000) {
+  if (
+    !held.job.approvedAt ||
+    held.job.approvedAt.getTime() <
+      Date.now() - SCRIPT_ONCE_QUEUED_MINUTES * 60_000
+  ) {
     // Too late: the approval's window has passed. Nothing is handed over and
     // the job ends with its key erased.
     await db

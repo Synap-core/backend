@@ -11,7 +11,17 @@
  * backward compatibility but no longer written.
  */
 
-import { eq, and, isNull, ilike, desc, sql, inArray, or, ne } from "drizzle-orm";
+import {
+  eq,
+  and,
+  isNull,
+  ilike,
+  desc,
+  sql,
+  inArray,
+  or,
+  ne,
+} from "drizzle-orm";
 import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import {
   secrets,
@@ -35,7 +45,10 @@ import type { EventRepository } from "./event-repository.js";
  * the job's own erasure deletes it.
  */
 export const notAScriptOnceKey = () =>
-  or(isNull(secrets.category), ne(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY))!;
+  or(
+    isNull(secrets.category),
+    ne(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY)
+  )!;
 
 export class ScriptOnceCategoryError extends Error {
   constructor() {
