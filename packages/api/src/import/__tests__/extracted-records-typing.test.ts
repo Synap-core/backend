@@ -8,18 +8,18 @@ import { reviewExtractedRecord, sourceText } from "../extracted-records.js";
 const SLUGS = new Set(["note", "knowledge", "decision", "task"]);
 
 const NOTE = [
-  "## Paymaster",
-  "- Transactions need to be paid, so a Paymaster is needed",
-  "- Possible solutions: HGuard pays, full-gas token, third party entity",
+  "## Treasurer",
+  "- Bookings need to be paid, so a Treasurer is needed",
+  "- Possible solutions: Lantern pays, prepaid token, third party entity",
   "",
-  "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC",
+  "C'est dans cette optique que nous avons opté pour la création d'un carnet de prêt",
   "",
   "## Web",
   "runtime: bun",
   "for API : ?? (try Hono)",
   "",
   "### Needs:",
-  "- education for mass and for regulators",
+  "- education for members and for volunteers",
   "- Build a simpler onboarding for new users",
   "",
   "## Mine",
@@ -27,7 +27,7 @@ const NOTE = [
   "- Call the accountant about the VAT",
   "",
   // Over ATOMIC_NOTE_MAX_CHARS: a shorter note folds its knowledge records.
-  "Filler about wallets, fees and storage, so the note is not atomic. ".repeat(
+  "Filler about memberships, fees and storage, so the note is not atomic. ".repeat(
     10
   ),
 ].join("\n");
@@ -50,8 +50,8 @@ describe("rule 9: typing is checked after the AI", () => {
     expect(
       kindOf(
         "decision",
-        "- Transactions need to be paid, so a Paymaster is needed\n- Possible solutions: HGuard pays, full-gas token, third party entity",
-        "Paymaster solutions"
+        "- Bookings need to be paid, so a Treasurer is needed\n- Possible solutions: Lantern pays, prepaid token, third party entity",
+        "Treasurer solutions"
       )
     ).toBe("knowledge");
     expect(
@@ -63,8 +63,8 @@ describe("rule 9: typing is checked after the AI", () => {
     expect(
       kindOf(
         "decision",
-        "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC",
-        "Portefeuille SC"
+        "C'est dans cette optique que nous avons opté pour la création d'un carnet de prêt",
+        "Carnet de prêt"
       )
     ).toBe("decision");
     expect(kindOf("decision", "runtime: bun", "Bun runtime")).toBe("decision");
@@ -74,8 +74,8 @@ describe("rule 9: typing is checked after the AI", () => {
     expect(
       kindOf(
         "task",
-        "- education for mass and for regulators",
-        "Education for regulators"
+        "- education for members and for volunteers",
+        "Education for volunteers"
       )
     ).toBe("knowledge");
     expect(

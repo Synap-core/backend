@@ -784,7 +784,7 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
   ] as const)(
     "%s links the record a note already gave and files no link again",
     async (door, name) => {
-      const passage = `Gravity of ${name} is the only force that has no similar equation in the quantum world.`;
+      const passage = `Hydration of ${name} is the only dough that has no similar formula in the cold room.`;
       // Over ATOMIC_NOTE_MAX_CHARS, so its record is not folded into it.
       const body = [
         `See [[${name}Hub]].`,
@@ -830,13 +830,13 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
         ).rows;
 
       h.matchedReads.mockClear();
-      draws(`Gravity of ${name} has no similar quantum equation`);
+      draws(`Hydration of ${name} has no similar cold formula`);
       const first = await read(1, "old");
       expect(h.matchedReads).not.toHaveBeenCalled();
       await apply(first.proposalId!);
       expect(await records()).toHaveLength(1);
 
-      draws(`No quantum equation for gravity of ${name}`);
+      draws(`No cold formula for hydration of ${name}`);
       const second = await read(2, "new");
       const ops = (
         await q<{
@@ -888,12 +888,12 @@ describe("a note read again that gives fewer records than before", () => {
     async (door, name) => {
       const records = [
         {
-          title: `Gravity of ${name} has no quantum equation`,
-          passage: `Gravity of ${name} is the only force that has no similar equation in the quantum world.`,
+          title: `Hydration of ${name} has no cold formula`,
+          passage: `Hydration of ${name} is the only dough that has no similar formula in the cold room.`,
         },
         {
-          title: `${name} paymaster settles telecom invoices`,
-          passage: `A paymaster for ${name} could settle every telecom invoice on behalf of the merchants.`,
+          title: `${name} treasurer settles telecom invoices`,
+          passage: `A treasurer for ${name} could settle every telecom invoice on behalf of the merchants.`,
         },
       ] as const;
       const [kept, dropped] = records;

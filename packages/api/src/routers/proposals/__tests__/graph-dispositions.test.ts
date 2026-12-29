@@ -247,7 +247,7 @@ describe("applyGraphDispositions — an import's projects and views", () => {
       op: "create_entity",
       ref: "src0",
       profileSlug: "note",
-      title: "WineSafe",
+      title: "TrailMate",
       projectRef: "vproject0",
     },
     {
@@ -260,17 +260,17 @@ describe("applyGraphDispositions — an import's projects and views", () => {
     {
       op: "create_project",
       ref: "vproject0",
-      name: "WineSafe",
+      name: "TrailMate",
       subjectRef: "src0",
       resilient: true,
     },
     {
       op: "create_view",
       ref: "vview0",
-      name: "WineSafe",
+      name: "TrailMate",
       viewType: "list",
       projectRef: "vproject0",
-      stableKey: "import-view:project:winesafe",
+      stableKey: "import-view:project:trailmate",
     },
     {
       op: "create_view",
@@ -329,7 +329,7 @@ describe("applyGraphDispositions — an update of an existing record", () => {
       op: "create_entity",
       ref: "src0",
       profileSlug: "note",
-      title: "Hashguard",
+      title: "Lantern",
       existingEntityId: "11111111-1111-4111-8111-111111111111",
     },
     {

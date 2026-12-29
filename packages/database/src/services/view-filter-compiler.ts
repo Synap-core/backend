@@ -650,7 +650,7 @@ export class ViewFilterCompiler {
           usesIndex: false,
         };
       // A prefix, matched as written (case-sensitive, wildcards escaped): a
-      // folder path is `Projects/WineSafe/`, never `projects%`.
+      // folder path is `Projects/TrailMate/`, never `projects%`.
       case "starts_with":
         return { sql: startsWith(text, value), usesIndex: false };
       // "Empty" = absent, JSON null, "" or []: what a reader means by a

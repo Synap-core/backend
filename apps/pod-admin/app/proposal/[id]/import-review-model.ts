@@ -52,6 +52,47 @@ export function readImportQuality(data: unknown): ImportQualityView | null {
   return { score: q.score, summary: q.summary, findings };
 }
 
+/** A passage the import left out, as the reviewer reads it. */
+export interface ImportLeftOutItem {
+  title: string;
+  reason: string;
+  file: string;
+  /** Null: filed before passages were kept. */
+  text: string | null;
+}
+
+/**
+ * The passages the import left out (`data.quality.foldedRecords` that name a
+ * unit; a record folded into its note names none), or null when there is none.
+ */
+export function readImportLeftOut(
+  data: unknown
+): { count: number; items: ImportLeftOutItem[] } | null {
+  const q = isRecord(data) ? data.quality : null;
+  const raw = isRecord(q) ? q.foldedRecords : null;
+  if (!Array.isArray(raw)) return null;
+  const items = raw.flatMap<ImportLeftOutItem>((r) => {
+    if (!isRecord(r) || typeof r.unit !== "number") return [];
+    const { title, reason, file, text } = r;
+    if (
+      typeof title !== "string" ||
+      typeof reason !== "string" ||
+      typeof file !== "string"
+    )
+      return [];
+    return [
+      {
+        title,
+        file,
+        // The line above says "left out": the row gives only why.
+        reason: reason.replace(/^left out: /, ""),
+        text: typeof text === "string" && text ? text : null,
+      },
+    ];
+  });
+  return items.length > 0 ? { count: items.length, items } : null;
+}
+
 /**
  * How many of an import's items the approval applies: those not left out
  * (a `reject` disposition on the ref), a view whose project is left out
