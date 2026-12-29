@@ -38,7 +38,7 @@
  *
  * A proposal type nobody classified is refused until someone does: the shape
  * test reads the two tables by key, and a key missing from either is not
- * ordinary (tripwire `ordinary-approval-classified`).
+ * ordinary (tripwire `ordinary-approval-one-door`).
  */
 
 import { getRequestGrant } from "@synap/database";
@@ -89,7 +89,7 @@ export type OrdinaryRefusal =
  * record, creating or editing a document's text. The product's choice; each
  * must ALSO be `reversible` and `internal` in the pod's own tables, and
  * undoable by its planner (checked in the verdict, pinned by tripwire
- * `ordinary-approval-classified`), so a reclassified door falls out of it.
+ * `ordinary-approval-one-door`), so a reclassified door falls out of it.
  */
 export const ORDINARY_DOORS: ReadonlySet<string> = new Set([
   "entity/create",
