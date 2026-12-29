@@ -308,13 +308,15 @@ describe("a rule's run, approved by its owner", () => {
   const automationId = "3b7c1f0e-0000-4000-8000-000000000001";
 
   it("on the pod's sheet: renews the rule's right to start it on its own", async () => {
-    await approve({}, { automationId });
+    await approve({ subjectId: "lead-0" }, { automationId });
     expect(h.runs).toHaveLength(1);
     expect(h.pinned).toEqual([automationId]);
   });
 
   it("by a tap inside an app: starts this run and renews nothing", async () => {
-    await approve({}, { automationId }, null, { thisRunOnly: true });
+    await approve({ subjectId: "lead-0" }, { automationId }, null, {
+      thisRunOnly: true,
+    });
     expect(h.runs).toHaveLength(1);
     expect(h.pinned).toEqual([]);
   });
