@@ -26657,6 +26657,21 @@ export interface Context {
 	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A server door that composes a run's input itself, from what it already
+	 * floored for the caller, sets it before calling `automations.trigger`:
+	 * the channel re-run (`signal.ts`: an automation that fires for the
+	 * channel, over that channel) and Allow running a blocked run again
+	 * (`access-requests.ts`: that run's own subject). The trigger door accepts
+	 * exactly these values from a member who is not the automation's owner
+	 * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+	 * in the input stays the owner's to give.
+	 */
+	runInputFromDoor?: {
+		payload?: Record<string, unknown>;
+		subjectEntityId?: string | null;
+	};
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -26725,19 +26740,6 @@ export interface RefusedProperty {
 	/** Word for word as it was sent. */
 	value: unknown;
 	why: string;
-}
-export interface PersistedCaptureResult {
-	messageId: string;
-	channelId: string;
-	round: number;
-}
-export interface DismissCaptureResultRowResult {
-	messageId: string;
-	round: number;
-	tempId: string;
-	dismissed: boolean;
-	/** False when the row was already in the requested state (idempotent no-op). */
-	changed: boolean;
 }
 /**
  * Structured follow-up the IS `structure` endpoint may emit instead of a plain
@@ -26825,42 +26827,6 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
-/**
- * A COMMITTED PARTIAL turn — the client-shaped verdict.
- *
- * The IS commits the text produced before a mid-stream provider death and ends
- * the stream NORMALLY (no `error` frame), so nothing on the terminal path can
- * tell a truncated answer from a finished one. This is that missing signal.
- *
- * FIELD NAMES ARE THE CLIENT'S, not this module's: the streaming codec
- * (`turn-decode.ts` → `resolveStreamingError` → `StreamError`) reads
- * `code` / `message` / `recoverable` / `needsOperator`. Emitting `retryable`
- * here instead would typecheck, ship, and render nothing — the same defect
- * `chat-turn-sse.ts` documents for the error frame.
- */
-export interface PartialTurnFailure {
-	readonly code: AiFailureCode;
-	readonly message: string;
-	/** Client spelling of `retryable`. Drives whether Retry may be offered. */
-	readonly recoverable: boolean;
-	readonly needsOperator: boolean;
-}
-/** An existing record the raw text names by a strong atom. */
-export interface DegradedCaptureMention {
-	entityId: string;
-	title: string;
-	profileSlug: string;
-	/** The atom in the text that matched it. */
-	signal: "email" | "phone";
-}
-/** Same shape as the structured lane's `dedupCandidates` entries. */
-export interface DegradedDedupCandidate {
-	entityId: string;
-	title: string;
-	profileSlug: string;
-	score: number;
-}
 /**
  * The ONE shape of the AI's pending "move to X?" suggestion on every
  * `capture.execute` outcome (applied AND proposed). Nothing was moved: the
@@ -26916,6 +26882,139 @@ export interface WorkspaceRuleOffer {
 	installable: boolean;
 	/** Why it cannot be installed yet, in the pod's own words. */
 	reason: string;
+}
+export type IntakeSourceKind = "file" | "import_item" | "text" | "url";
+/**
+ * Why structuring did not run on a source, and who captured it: the sweep
+ * re-structures a source saved without AI as the same actor, so the result
+ * goes through the governance the first capture would have taken.
+ */
+export interface IntakeDegradedMarker {
+	reason: string;
+	/** The failure class the pod read (`utils/ai-failure.ts`), when it read one. */
+	failureClass?: string;
+	/** The agent that captured it; null for a person. Absent on older rows. */
+	agentUserId?: string | null;
+}
+/** See {@link IntakeSourceMetadata.restructureSweep}. */
+export interface RestructureSweepRecord {
+	/** Attempts that failed for a reason other than AI being unavailable. */
+	failures: number;
+	lastAttemptAt: string;
+	lastOutcome: string;
+	lastReason?: string;
+	/** The UTC day of `dayAttempts` (YYYY-MM-DD): the sweep's daily cap reads it. */
+	day: string;
+	dayAttempts: number;
+}
+export interface IntakeSourceMetadata {
+	version: 1;
+	kind: IntakeSourceKind;
+	/** sha256 over kind + url + path + body (or the file bytes). */
+	contentHash: string;
+	sessionId: string | null;
+	door: string;
+	url?: string;
+	path?: string;
+	filename?: string;
+	mimeType?: string;
+	/**
+	 * Plain sha256 of the file BYTES (no kind/path folded in, unlike
+	 * `contentHash`) — the "already imported" ledger key
+	 * (`known-source-hashes.ts`). Set for every file source, kept or text-only.
+	 */
+	fileSha256?: string;
+	/**
+	 * Client-declared sha256 of the ORIGINAL asset, when the client re-encoded
+	 * before sending (a re-encode is not byte-stable). Second ledger key.
+	 */
+	sourceSha256?: string;
+	degraded?: IntakeDegradedMarker & {
+		at: string;
+	};
+	restructuredAt?: string;
+	/**
+	 * The degraded-capture sweep's record of its attempts on this source
+	 * (`services/captures/restructure-degraded-captures.ts`). Kept after a
+	 * re-structure clears `degraded`, as its provenance.
+	 */
+	restructureSweep?: RestructureSweepRecord;
+	/**
+	 * The caller asked for text only (`keepRaw: false`) but nothing could be
+	 * read from the file, so its ORIGINAL bytes were kept anyway — raw is never
+	 * lost before it has been structured. Records the declined retention so a
+	 * later purge can honour it. (No purge exists yet.)
+	 */
+	retainedUntilStructured?: true;
+	/**
+	 * `capturePlanKey`s of the plans structured FROM this source in its session
+	 * (a clarification answer re-structures the same raw into a new plan, so a
+	 * list). `capture.execute` finds the raw its plan was made from by these —
+	 * the session alone is too coarse: a person's own session holds many captures.
+	 */
+	planKeys?: string[];
+	/** The `messages.id` the raw came from (a chat message interpreted). */
+	sourceMessageId?: string;
+	/** The outside system's own id for the raw (a Cal.com booking uid). */
+	externalRef?: string;
+	/**
+	 * A STAGED import item (Import → Curate → Build): nothing has read it yet
+	 * and nobody has decided what it is. Every capture/document list and the
+	 * search reindex skip it (`notStagedImportItemWhere`, @synap/database);
+	 * Build clears it. See `@synap-core/types/imports` IMPORT_STAGED_MARKER.
+	 */
+	pending?: "awaiting_curation";
+}
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
+/**
+ * A COMMITTED PARTIAL turn — the client-shaped verdict.
+ *
+ * The IS commits the text produced before a mid-stream provider death and ends
+ * the stream NORMALLY (no `error` frame), so nothing on the terminal path can
+ * tell a truncated answer from a finished one. This is that missing signal.
+ *
+ * FIELD NAMES ARE THE CLIENT'S, not this module's: the streaming codec
+ * (`turn-decode.ts` → `resolveStreamingError` → `StreamError`) reads
+ * `code` / `message` / `recoverable` / `needsOperator`. Emitting `retryable`
+ * here instead would typecheck, ship, and render nothing — the same defect
+ * `chat-turn-sse.ts` documents for the error frame.
+ */
+export interface PartialTurnFailure {
+	readonly code: AiFailureCode;
+	readonly message: string;
+	/** Client spelling of `retryable`. Drives whether Retry may be offered. */
+	readonly recoverable: boolean;
+	readonly needsOperator: boolean;
+}
+/**
+ * The capture receipt's honesty words — PURE, and deliberately in their own
+ * module rather than inside `submit-capture-graph.ts`.
+ *
+ * Every caller of `submitCaptureGraph` reaches it through a dynamic import, and
+ * the ones under test replace that whole module with a `vi.mock`. A pure helper
+ * living in there would be mocked away with it — the derivation would vanish at
+ * exactly the moment a test believed it was exercising the door. Kept here, it
+ * is imported statically and can never be stubbed out.
+ *
+ * `partial` is NOT a new word: it is the Hub Protocol receipt state defined on
+ * `CreateWriteReceipt` (routers/hub-protocol/write-receipt.ts) and already
+ * carried by `HubWriteReceipt` in @synap-core/hub-rest-client — "storage changed for
+ * SOME sub-writes and failed for others; never a claim of rollback".
+ */
+/** The three states a capture graph's write receipt can carry. */
+export type CaptureReceiptState = "applied" | "partial" | "pending";
+/** A reviewer/agent-facing line for one plan step. */
+export interface PlanStepSummary {
+	ref: string | null;
+	opIndex: number;
+	kind: "automation" | "binding" | "cell" | "document" | "entity" | "kind" | "lifecycle" | "link" | "playbook" | "project" | "relation" | "rule" | "session" | "skill" | "track" | "view" | "workspace";
+	label: string;
+	/** Set on a step that CHANGES an existing row (a Library rebuild). */
+	update?: {
+		targetId: string;
+	};
+	/** A skill step's slug — the ref `synap_load_skill` resolves. */
+	slug?: string;
 }
 declare const identityResolutionInput: z.ZodObject<{
 	existingEntityId: z.ZodOptional<z.ZodString>;
@@ -27384,230 +27483,6 @@ export interface MaterializeResult {
 	crossLinks?: MaterializeCrossLinkResult[];
 	sessionUpdates?: MaterializeSessionUpdateResult[];
 	linkRemovals?: MaterializeLinkRemovalResult[];
-}
-/** Per-op outcome, mirrored into `capture.execute`'s response as `updated[]`. */
-export interface CaptureUpdateResult {
-	tempId: string;
-	entityId: string;
-	/** "applied" = patched now; "proposed" = filed for review, nothing written. */
-	status: "applied" | "failed" | "proposed";
-	proposalId?: string;
-	reviewUrl?: string;
-	reason?: string;
-}
-export interface KnownSourceHash {
-	/** The hash as ASKED (matched against either ledger key). */
-	hash: string;
-	sessionId: string | null;
-	documentId: string;
-	/**
-	 * `analyzed` — structuring ran on it. `kept_unanalyzed` — stored with a
-	 * degraded marker (vision down, budget): the bytes are on the pod, but
-	 * nothing was extracted, so re-sending it re-analyzes rather than dedups.
-	 */
-	status: "analyzed" | "kept_unanalyzed";
-	/**
-	 * The run still stands: its session holds a pending or applied proposal.
-	 * False once every proposal was reverted / rejected / withdrawn / expired
-	 * (an undone run), or when the run filed nothing at all.
-	 */
-	inEffect: boolean;
-	/** The workspace the source was captured into (`null` = pod-wide). */
-	workspaceId: string | null;
-}
-/**
- * Route suggestions — the router's SUGGEST half (intake plan §3.5 / W6, B15).
- *
- * Founder decision: routing is suggest-and-confirm with VISIBLE reasoning
- * (Linear triage shape), inline, never auto-run. So this module only RANKS and
- * EXPLAINS; nothing here runs a playbook or triggers an automation.
- *
- * PURE: candidates are loaded through the access layer and handed in —
- * playbooks by `playbooks.matchForEntity` (which also calls
- * `rankRouteCandidates`), propose-mode rules by `match-rules-for-entity.ts` —
- * and the capture followUp combines both lists per entity with
- * `suggestRoutesForEntities`, so the ranking rule exists once.
- *
- * SIGNALS ARE LEXICAL + STRUCTURAL ONLY. Embeddings have no fallback provider
- * (a pod without one would rank differently from a pod with one, silently), so
- * the rank depends on nothing that can be unavailable:
- *   - intent  — words of the user's intent text found in the candidate's name /
- *               description / goal (strongest: it is what the user SAID)
- *   - kind    — the candidate is built for the entity's own kind
- *   - facet   — the candidate is built for a role the entity plays
- *   - anyKind — the candidate has no kind filter (fires for everything new)
- *
- * ── RARITY (founder decision 2026-09-28, space-brief plan item 8) ───────────
- * An intent term is weighted by how RARE it is in THIS candidate pool, using
- * the pod's ONE IDF formula (`rarityWeight`, `utils/term-match.ts`). Measured
- * defect it fixes: the intent "design and build a feature … fix MCP discovery
- * gaps" ranked "CRM Hygiene" first on generic words shared by many candidates
- * ("agent", "each": "each" sat in 7 of the 20 live candidates) — and the flat
- * 3-points-per-word sum tied it with "AI Dev Session" (which alone says
- * "build"), the tie then going to whichever candidate was edited last. The most generic of those words are now
- * stopped outright (`GENERIC_WORK_WORDS`, this ranker only); rarity weighs the
- * rest. A word most candidates share is weak evidence; a word only one
- * candidate has is strong evidence. The pool is whatever the caller
- * passes, so pass it AFTER every gate (rows a caller cannot see must never
- * move the ranking — same rule as `rankByTerms`).
- *
- * WHY NOT `rankByTerms` ITSELF: it caps a query at `MAX_QUERY_TERMS` (8 — a
- * bound for its SQL twin) and matches substrings, so a session goal would
- * lose every word after the eighth and "fix" would hit "prefix". The ranker
- * here keeps its whole-word stems and reuses only the rarity formula, so
- * there is still ONE IDF rule in the pod.
- *
- * ── WHAT IS RETURNED ────────────────────────────────────────────────────────
- * A candidate is returned only when it carries a signal ABOUT THIS REQUEST:
- * an intent word, the entity's kind, or one of its roles. `anyKind` is a
- * modifier, not evidence — "runs for anything new" is true of every
- * subject-less candidate for every request — so it is recorded (and scores)
- * only alongside an intent match, and a candidate with no real signal is not
- * returned at all. On the same live call, 9 of the 20 candidates returned
- * matched no word at all and rode back as "Runs for anything new" at 0.5.
- *
- * ── THE NAME IS THE EVIDENCE (tickets b2ba4b6b, 84d2add0, 9753144a) ───────
- * A candidate's body (description, goal template, stage names) holds so many
- * words that common ones always hit somewhere, so:
- *   - a word that is also in the candidate's NAME counts twice
- *     (`WEIGHT.nameTerm` on top of `WEIGHT.intentTerm`);
- *   - RELEVANCE FLOOR (`FLOOR`): a candidate whose only evidence is words (no
- *     subject, kind or facet signal) is returned only when its NAME holds one
- *     of the request's words per five words asked, or its DESCRIPTION holds
- *     half of them. Body matches score but never admit a candidate alone.
- *     With nothing better, nothing is offered.
- * A structural signal (subject, kind, facet) is evidence about the ENTITY, so
- * a candidate carrying one is never cut by the floor.
- *
- * ── DECLARED TRIGGERS (plan a640c5bb) ───────────────────────────────────────
- * A playbook DECLARES `triggers`, phrases it is for (`metadata.triggers`). A
- * trigger the request holds whole (every word, with the request's stems,
- * stopwords and generic work words) ADMITS the candidate, and its words score
- * like name words (`WEIGHT.nameTerm`). A trigger held only in part is body
- * text: it scores, never admits.
- *
- * ── TIES ────────────────────────────────────────────────────────────────────
- * Broken by relevance, never by recency: more distinct intent words, then the
- * rarest word matched, then the structural signal (kind > facet), then the
- * name (a stable, edit-independent order). Editing a playbook must never
- * promote it.
- */
-/**
- * - playbook     — start this process for the entity (`playbooks.run`)
- * - automation   — a propose-mode rule this capture fires
- * - session      — an OPEN session the entity belongs in: confirm attaches it
- *                  as an input (`focusSessions.attachInput`)
- * - draft_process — no process exists for this kind yet, and the kind has a
- *                  lifecycle: confirm drafts one (`create_playbook`, draft)
- */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
-export interface RouteCandidate {
-	kind: RouteCandidateKind;
-	id: string;
-	name: string;
-	/** Other searchable text: description, goal template… */
-	text?: ReadonlyArray<string | null | undefined>;
-	/**
-	 * The candidate's own "when to use me". Searched like `text`, and the one
-	 * body field that can admit a word-only candidate (the relevance floor).
-	 */
-	description?: string | null;
-	/**
-	 * Phrases the candidate declares it is for (a playbook's
-	 * `metadata.triggers`): one whose every word is in the request admits it,
-	 * and those words score like name words (header, DECLARED TRIGGERS).
-	 */
-	triggers?: ReadonlyArray<string>;
-	/** The kind the candidate is built for; `null` = fires for any kind. */
-	subjectProfileSlug: string | null;
-	/**
-	 * A RULE that PROPOSES (propose-mode `playbook_run`): confirming it files a
-	 * proposal, never a run. Only rules of this mode are suggested.
-	 */
-	proposes?: true;
-	/**
-	 * A PLAYBOOK built for a kind with no standing propose rule yet: a host may
-	 * offer "Always propose this", creating one through `skills.createRule`.
-	 */
-	alwaysProposeOffer?: true;
-	/**
-	 * A SESSION candidate that is ABOUT this very entity (its subject). The
-	 * ranker reports it as a `subject` signal — the strongest structural one.
-	 */
-	subjectEntityId?: string;
-	/**
-	 * A DRAFT_PROCESS candidate: the kind's lifecycle property (a select whose
-	 * slug names a status/stage) the draft would advance.
-	 */
-	statusProperty?: string;
-}
-export type RouteSignal = {
-	terms: string[];
-	type: "intent";
-} | {
-	profileSlug: string;
-	type: "subject";
-} | {
-	profileSlug: string;
-	type: "kind";
-} | {
-	profileSlug: string;
-	type: "facet";
-} | {
-	type: "anyKind";
-};
-export interface RankedRoute<C extends RouteCandidate = RouteCandidate> {
-	candidate: C;
-	score: number;
-	/** One human-readable line: why this is suggested. */
-	reason: string;
-	signals: RouteSignal[];
-}
-export interface EntityRouteSuggestions {
-	entityId?: string;
-	profileSlug: string;
-	suggestions: RankedRoute[];
-}
-export type RouteSuggestionsEcho = {
-	entities: EntityRouteSuggestions[];
-	status: "ok";
-	truncated?: true;
-} | {
-	reason: "no_entities" | "no_workspace";
-	status: "skipped";
-} | {
-	error: string;
-	status: "failed";
-};
-/**
- * The capture receipt's honesty words — PURE, and deliberately in their own
- * module rather than inside `submit-capture-graph.ts`.
- *
- * Every caller of `submitCaptureGraph` reaches it through a dynamic import, and
- * the ones under test replace that whole module with a `vi.mock`. A pure helper
- * living in there would be mocked away with it — the derivation would vanish at
- * exactly the moment a test believed it was exercising the door. Kept here, it
- * is imported statically and can never be stubbed out.
- *
- * `partial` is NOT a new word: it is the Hub Protocol receipt state defined on
- * `CreateWriteReceipt` (routers/hub-protocol/write-receipt.ts) and already
- * carried by `HubWriteReceipt` in @synap-core/hub-rest-client — "storage changed for
- * SOME sub-writes and failed for others; never a claim of rollback".
- */
-/** The three states a capture graph's write receipt can carry. */
-export type CaptureReceiptState = "applied" | "partial" | "pending";
-/** A reviewer/agent-facing line for one plan step. */
-export interface PlanStepSummary {
-	ref: string | null;
-	opIndex: number;
-	kind: "automation" | "binding" | "cell" | "document" | "entity" | "kind" | "lifecycle" | "link" | "playbook" | "project" | "relation" | "rule" | "session" | "skill" | "track" | "view" | "workspace";
-	label: string;
-	/** Set on a step that CHANGES an existing row (a Library rebuild). */
-	update?: {
-		targetId: string;
-	};
-	/** A skill step's slug — the ref `synap_load_skill` resolves. */
-	slug?: string;
 }
 /** A space the caller can see that holds an active kind with the slug. */
 export interface KindElsewhere {
@@ -28214,6 +28089,233 @@ export interface SubmitCaptureGraphResult {
 		state: CaptureReceiptState;
 	};
 }
+/** How AI stands for this capture, in the words the whole product uses. */
+export interface PersonCaptureAi {
+	kind: AiAvailabilityKind | "unknown";
+	message: string;
+}
+export interface PersistedCaptureResult {
+	messageId: string;
+	channelId: string;
+	round: number;
+}
+export interface DismissCaptureResultRowResult {
+	messageId: string;
+	round: number;
+	tempId: string;
+	dismissed: boolean;
+	/** False when the row was already in the requested state (idempotent no-op). */
+	changed: boolean;
+}
+/** An existing record the raw text names by a strong atom. */
+export interface DegradedCaptureMention {
+	entityId: string;
+	title: string;
+	profileSlug: string;
+	/** The atom in the text that matched it. */
+	signal: "email" | "phone";
+}
+/** Same shape as the structured lane's `dedupCandidates` entries. */
+export interface DegradedDedupCandidate {
+	entityId: string;
+	title: string;
+	profileSlug: string;
+	score: number;
+}
+/** Per-op outcome, mirrored into `capture.execute`'s response as `updated[]`. */
+export interface CaptureUpdateResult {
+	tempId: string;
+	entityId: string;
+	/** "applied" = patched now; "proposed" = filed for review, nothing written. */
+	status: "applied" | "failed" | "proposed";
+	proposalId?: string;
+	reviewUrl?: string;
+	reason?: string;
+}
+export interface KnownSourceHash {
+	/** The hash as ASKED (matched against either ledger key). */
+	hash: string;
+	sessionId: string | null;
+	documentId: string;
+	/**
+	 * `analyzed` — structuring ran on it. `kept_unanalyzed` — stored with a
+	 * degraded marker (vision down, budget): the bytes are on the pod, but
+	 * nothing was extracted, so re-sending it re-analyzes rather than dedups.
+	 */
+	status: "analyzed" | "kept_unanalyzed";
+	/**
+	 * The run still stands: its session holds a pending or applied proposal.
+	 * False once every proposal was reverted / rejected / withdrawn / expired
+	 * (an undone run), or when the run filed nothing at all.
+	 */
+	inEffect: boolean;
+	/** The workspace the source was captured into (`null` = pod-wide). */
+	workspaceId: string | null;
+}
+/**
+ * Route suggestions — the router's SUGGEST half (intake plan §3.5 / W6, B15).
+ *
+ * Founder decision: routing is suggest-and-confirm with VISIBLE reasoning
+ * (Linear triage shape), inline, never auto-run. So this module only RANKS and
+ * EXPLAINS; nothing here runs a playbook or triggers an automation.
+ *
+ * PURE: candidates are loaded through the access layer and handed in —
+ * playbooks by `playbooks.matchForEntity` (which also calls
+ * `rankRouteCandidates`), propose-mode rules by `match-rules-for-entity.ts` —
+ * and the capture followUp combines both lists per entity with
+ * `suggestRoutesForEntities`, so the ranking rule exists once.
+ *
+ * SIGNALS ARE LEXICAL + STRUCTURAL ONLY. Embeddings have no fallback provider
+ * (a pod without one would rank differently from a pod with one, silently), so
+ * the rank depends on nothing that can be unavailable:
+ *   - intent  — words of the user's intent text found in the candidate's name /
+ *               description / goal (strongest: it is what the user SAID)
+ *   - kind    — the candidate is built for the entity's own kind
+ *   - facet   — the candidate is built for a role the entity plays
+ *   - anyKind — the candidate has no kind filter (fires for everything new)
+ *
+ * ── RARITY (founder decision 2026-09-28, space-brief plan item 8) ───────────
+ * An intent term is weighted by how RARE it is in THIS candidate pool, using
+ * the pod's ONE IDF formula (`rarityWeight`, `utils/term-match.ts`). Measured
+ * defect it fixes: the intent "design and build a feature … fix MCP discovery
+ * gaps" ranked "CRM Hygiene" first on generic words shared by many candidates
+ * ("agent", "each": "each" sat in 7 of the 20 live candidates) — and the flat
+ * 3-points-per-word sum tied it with "AI Dev Session" (which alone says
+ * "build"), the tie then going to whichever candidate was edited last. The most generic of those words are now
+ * stopped outright (`GENERIC_WORK_WORDS`, this ranker only); rarity weighs the
+ * rest. A word most candidates share is weak evidence; a word only one
+ * candidate has is strong evidence. The pool is whatever the caller
+ * passes, so pass it AFTER every gate (rows a caller cannot see must never
+ * move the ranking — same rule as `rankByTerms`).
+ *
+ * WHY NOT `rankByTerms` ITSELF: it caps a query at `MAX_QUERY_TERMS` (8 — a
+ * bound for its SQL twin) and matches substrings, so a session goal would
+ * lose every word after the eighth and "fix" would hit "prefix". The ranker
+ * here keeps its whole-word stems and reuses only the rarity formula, so
+ * there is still ONE IDF rule in the pod.
+ *
+ * ── WHAT IS RETURNED ────────────────────────────────────────────────────────
+ * A candidate is returned only when it carries a signal ABOUT THIS REQUEST:
+ * an intent word, the entity's kind, or one of its roles. `anyKind` is a
+ * modifier, not evidence — "runs for anything new" is true of every
+ * subject-less candidate for every request — so it is recorded (and scores)
+ * only alongside an intent match, and a candidate with no real signal is not
+ * returned at all. On the same live call, 9 of the 20 candidates returned
+ * matched no word at all and rode back as "Runs for anything new" at 0.5.
+ *
+ * ── THE NAME IS THE EVIDENCE (tickets b2ba4b6b, 84d2add0, 9753144a) ───────
+ * A candidate's body (description, goal template, stage names) holds so many
+ * words that common ones always hit somewhere, so:
+ *   - a word that is also in the candidate's NAME counts twice
+ *     (`WEIGHT.nameTerm` on top of `WEIGHT.intentTerm`);
+ *   - RELEVANCE FLOOR (`FLOOR`): a candidate whose only evidence is words (no
+ *     subject, kind or facet signal) is returned only when its NAME holds one
+ *     of the request's words per five words asked, or its DESCRIPTION holds
+ *     half of them. Body matches score but never admit a candidate alone.
+ *     With nothing better, nothing is offered.
+ * A structural signal (subject, kind, facet) is evidence about the ENTITY, so
+ * a candidate carrying one is never cut by the floor.
+ *
+ * ── DECLARED TRIGGERS (plan a640c5bb) ───────────────────────────────────────
+ * A playbook DECLARES `triggers`, phrases it is for (`metadata.triggers`). A
+ * trigger the request holds whole (every word, with the request's stems,
+ * stopwords and generic work words) ADMITS the candidate, and its words score
+ * like name words (`WEIGHT.nameTerm`). A trigger held only in part is body
+ * text: it scores, never admits.
+ *
+ * ── TIES ────────────────────────────────────────────────────────────────────
+ * Broken by relevance, never by recency: more distinct intent words, then the
+ * rarest word matched, then the structural signal (kind > facet), then the
+ * name (a stable, edit-independent order). Editing a playbook must never
+ * promote it.
+ */
+/**
+ * - playbook     — start this process for the entity (`playbooks.run`)
+ * - automation   — a propose-mode rule this capture fires
+ * - session      — an OPEN session the entity belongs in: confirm attaches it
+ *                  as an input (`focusSessions.attachInput`)
+ * - draft_process — no process exists for this kind yet, and the kind has a
+ *                  lifecycle: confirm drafts one (`create_playbook`, draft)
+ */
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
+export interface RouteCandidate {
+	kind: RouteCandidateKind;
+	id: string;
+	name: string;
+	/** Other searchable text: description, goal template… */
+	text?: ReadonlyArray<string | null | undefined>;
+	/**
+	 * The candidate's own "when to use me". Searched like `text`, and the one
+	 * body field that can admit a word-only candidate (the relevance floor).
+	 */
+	description?: string | null;
+	/**
+	 * Phrases the candidate declares it is for (a playbook's
+	 * `metadata.triggers`): one whose every word is in the request admits it,
+	 * and those words score like name words (header, DECLARED TRIGGERS).
+	 */
+	triggers?: ReadonlyArray<string>;
+	/** The kind the candidate is built for; `null` = fires for any kind. */
+	subjectProfileSlug: string | null;
+	/**
+	 * A RULE that PROPOSES (propose-mode `playbook_run`): confirming it files a
+	 * proposal, never a run. Only rules of this mode are suggested.
+	 */
+	proposes?: true;
+	/**
+	 * A PLAYBOOK built for a kind with no standing propose rule yet: a host may
+	 * offer "Always propose this", creating one through `skills.createRule`.
+	 */
+	alwaysProposeOffer?: true;
+	/**
+	 * A SESSION candidate that is ABOUT this very entity (its subject). The
+	 * ranker reports it as a `subject` signal — the strongest structural one.
+	 */
+	subjectEntityId?: string;
+	/**
+	 * A DRAFT_PROCESS candidate: the kind's lifecycle property (a select whose
+	 * slug names a status/stage) the draft would advance.
+	 */
+	statusProperty?: string;
+}
+export type RouteSignal = {
+	terms: string[];
+	type: "intent";
+} | {
+	profileSlug: string;
+	type: "subject";
+} | {
+	profileSlug: string;
+	type: "kind";
+} | {
+	profileSlug: string;
+	type: "facet";
+} | {
+	type: "anyKind";
+};
+export interface RankedRoute<C extends RouteCandidate = RouteCandidate> {
+	candidate: C;
+	score: number;
+	/** One human-readable line: why this is suggested. */
+	reason: string;
+	signals: RouteSignal[];
+}
+export interface EntityRouteSuggestions {
+	entityId?: string;
+	profileSlug: string;
+	suggestions: RankedRoute[];
+}
+export type RouteSuggestionsEcho = {
+	entities: EntityRouteSuggestions[];
+	status: "ok";
+	truncated?: true;
+} | {
+	reason: "no_entities" | "no_workspace";
+	status: "skipped";
+} | {
+	error: string;
+	status: "failed";
+};
 /**
  * Who drafted the draft a repeat confirm landed on. Drafts are workspace-shared
  * by design, so the receipt must say whose it is: `isYou` ⇒ "You already
@@ -32027,88 +32129,6 @@ declare const CAPTURE_STATUSES: readonly [
 	"not_structured"
 ];
 export type CaptureStatus = (typeof CAPTURE_STATUSES)[number];
-export type IntakeSourceKind = "file" | "import_item" | "text" | "url";
-/**
- * Why structuring did not run on a source, and who captured it: the sweep
- * re-structures a source saved without AI as the same actor, so the result
- * goes through the governance the first capture would have taken.
- */
-export interface IntakeDegradedMarker {
-	reason: string;
-	/** The failure class the pod read (`utils/ai-failure.ts`), when it read one. */
-	failureClass?: string;
-	/** The agent that captured it; null for a person. Absent on older rows. */
-	agentUserId?: string | null;
-}
-/** See {@link IntakeSourceMetadata.restructureSweep}. */
-export interface RestructureSweepRecord {
-	/** Attempts that failed for a reason other than AI being unavailable. */
-	failures: number;
-	lastAttemptAt: string;
-	lastOutcome: string;
-	lastReason?: string;
-	/** The UTC day of `dayAttempts` (YYYY-MM-DD): the sweep's daily cap reads it. */
-	day: string;
-	dayAttempts: number;
-}
-export interface IntakeSourceMetadata {
-	version: 1;
-	kind: IntakeSourceKind;
-	/** sha256 over kind + url + path + body (or the file bytes). */
-	contentHash: string;
-	sessionId: string | null;
-	door: string;
-	url?: string;
-	path?: string;
-	filename?: string;
-	mimeType?: string;
-	/**
-	 * Plain sha256 of the file BYTES (no kind/path folded in, unlike
-	 * `contentHash`) — the "already imported" ledger key
-	 * (`known-source-hashes.ts`). Set for every file source, kept or text-only.
-	 */
-	fileSha256?: string;
-	/**
-	 * Client-declared sha256 of the ORIGINAL asset, when the client re-encoded
-	 * before sending (a re-encode is not byte-stable). Second ledger key.
-	 */
-	sourceSha256?: string;
-	degraded?: IntakeDegradedMarker & {
-		at: string;
-	};
-	restructuredAt?: string;
-	/**
-	 * The degraded-capture sweep's record of its attempts on this source
-	 * (`services/captures/restructure-degraded-captures.ts`). Kept after a
-	 * re-structure clears `degraded`, as its provenance.
-	 */
-	restructureSweep?: RestructureSweepRecord;
-	/**
-	 * The caller asked for text only (`keepRaw: false`) but nothing could be
-	 * read from the file, so its ORIGINAL bytes were kept anyway — raw is never
-	 * lost before it has been structured. Records the declined retention so a
-	 * later purge can honour it. (No purge exists yet.)
-	 */
-	retainedUntilStructured?: true;
-	/**
-	 * `capturePlanKey`s of the plans structured FROM this source in its session
-	 * (a clarification answer re-structures the same raw into a new plan, so a
-	 * list). `capture.execute` finds the raw its plan was made from by these —
-	 * the session alone is too coarse: a person's own session holds many captures.
-	 */
-	planKeys?: string[];
-	/** The `messages.id` the raw came from (a chat message interpreted). */
-	sourceMessageId?: string;
-	/** The outside system's own id for the raw (a Cal.com booking uid). */
-	externalRef?: string;
-	/**
-	 * A STAGED import item (Import → Curate → Build): nothing has read it yet
-	 * and nobody has decided what it is. Every capture/document list and the
-	 * search reindex skip it (`notStagedImportItemWhere`, @synap/database);
-	 * Build clears it. See `@synap-core/types/imports` IMPORT_STAGED_MARKER.
-	 */
-	pending?: "awaiting_curation";
-}
 declare function revertSkipView(skip: RevertSkip | DocumentEditSkip): {
 	detail: string;
 	id: string;
@@ -53798,6 +53818,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetWorkspaceReason: string | null;
 			};
 		}>;
+		submit: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				applied: boolean;
+				proposalId: string | null;
+				result: "structured";
+				sessionId: string | null;
+			} | {
+				ai: PersonCaptureAi | null;
+				result: "kept_as_typed";
+				sessionId: string | null;
+				sourceDocumentId: string;
+				why: "ai_unavailable" | "filing_failed" | "nothing_found" | "question";
+			};
+		}>;
 	}> & import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		analyzeBulkMapping: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -54782,31 +54824,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetWorkspaceId: string | null;
 				targetWorkspaceName: string | null;
 				targetWorkspaceReason: string | null;
-			};
-		}>;
-		submit: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				text: string;
-				viewContext?: {
-					typeKey?: string | undefined;
-					viewId?: string | undefined;
-				} | undefined;
-			};
-			meta: object;
-			output: {
-				applied: boolean;
-				proposalId: string | null;
-				result: "structured";
-				sessionId: string | null;
-			} | {
-				ai: {
-					kind: "budget_paused" | "credits_empty" | "credits_low" | "limit_reached" | "not_entitled" | "ok" | "provider_issue" | "service_down" | "suspended" | "unknown";
-					message: string;
-				} | null;
-				result: "kept_as_typed";
-				sessionId: string | null;
-				sourceDocumentId: string;
-				why: "ai_unavailable" | "filing_failed" | "nothing_found" | "question";
 			};
 		}>;
 		thought: import("@trpc/server").TRPCMutationProcedure<{
