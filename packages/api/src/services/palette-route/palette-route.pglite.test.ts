@@ -31,22 +31,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { focusSessions, links } from "@synap/database";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { defaultPaletteRouteDeps } from "./palette-route.deps.js";
 import type { Principal } from "../../access/door.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const ME = "user-me";
@@ -100,7 +89,7 @@ async function link(
 
 beforeAll(async () => {
   for (const t of [focusSessions, links]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t));
   }
   await session("newest", { ageHours: 1 });
   await session("paused", { status: "paused", ageHours: 2 });
