@@ -163,6 +163,8 @@ import type { WorkspaceDefinitionInput } from "./create-workspace-from-definitio
 import {
   resolvePropertyTargetProfiles,
   ownPropertyDef,
+  declaredTargetConstraints,
+  declaredTargetSlugs,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
 import {
@@ -849,6 +851,7 @@ function templateTypeKeys(type: {
     role?: unknown;
     relation?: string;
     targetProfileSlug?: string;
+    targetProfileSlugs?: readonly string[];
     constraints?: unknown;
     enumOptions?: unknown;
     enumValues?: unknown;
@@ -869,7 +872,12 @@ function templateTypeKeys(type: {
         ? [templateItemKey.starts(kind, p.slug)]
         : []),
       ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
-      ...(p.targetProfileSlug ? [templateItemKey.points(kind, p.slug)] : []),
+      ...(declaredTargetSlugs(p).length > 0
+        ? [templateItemKey.points(kind, p.slug)]
+        : []),
+      ...(declaredTargetSlugs(p).length > 1
+        ? [templateItemKey.alsoPoints(kind, p.slug)]
+        : []),
       ...(p.relation ? [templateItemKey.links(kind, p.slug)] : []),
       ...(
         normalizeEnumOptions(p.enumOptions) ??
@@ -2702,9 +2710,7 @@ export async function reconcileWorkspaceFromDefinition(
         // never ran.
         const propConstraints: Record<string, unknown> = buildStoredConstraints(
           prop,
-          prop.targetProfileSlug
-            ? { targetProfileSlug: prop.targetProfileSlug }
-            : undefined
+          declaredTargetConstraints(prop)
         );
         const propDef = await writeItem(
           `Field ${fieldName(profile.slug, prop.slug)}`,
@@ -3038,6 +3044,30 @@ export async function reconcileWorkspaceFromDefinition(
     hold(key, t.targetProfileSlug);
     return mayChange(line);
   };
+  /**
+   * The other kinds a field points to, beside its first: a value like any
+   * other (`follow`), so kinds a person took off stay off, and an update adds
+   * only what the template gives anew. Never a removal: the pass only adds.
+   */
+  const mayWiden: NonNullable<
+    Parameters<typeof resolvePropertyTargetProfiles>[0]["widen"]
+  > = (t, here, says, onType) => {
+    const key = templateItemKey.alsoPoints(t.profile, t.slug);
+    const line = `${fieldName(t.profile, t.slug)} also points to ${says
+      .map((k) => `"${kindName(k)}"`)
+      .join(", ")}`;
+    if (ofAdded(t.profile)(t)) return comesWith(key, says.join(","));
+    if (!takesAll)
+      return follow(
+        key,
+        line,
+        here.join(","),
+        says.join(","),
+        onType ? sharedKindOf(t.profile) : undefined
+      );
+    hold(key, says.join(","));
+    return here.join(",") === says.join(",") ? false : mayChange(line);
+  };
   /** A start says nothing of the fields it does not complete. */
   const completes = (p: { profile: string; slug: string }) =>
     !!accepted || ofAdded(p.profile)(p);
@@ -3048,6 +3078,7 @@ export async function reconcileWorkspaceFromDefinition(
     profileRepo,
     propDefRepo,
     decide: mayPoint,
+    widen: mayWiden,
     dryRun,
   });
   report.properties.targets = {
@@ -3058,8 +3089,11 @@ export async function reconcileWorkspaceFromDefinition(
     const key = templateItemKey.points(u.profile, u.slug);
     // Not written: it is not on the record, and the next update tries again.
     if (u.reason === "write-failed") {
-      delete report.items.held[key];
-      delete report.items.added[key];
+      const also = templateItemKey.alsoPoints(u.profile, u.slug);
+      for (const k of [key, also]) {
+        delete report.items.held[k];
+        delete report.items.added[k];
+      }
     }
     // A type this dry run would create has no row to point to yet.
     if (

@@ -27,6 +27,8 @@
  *   headless/src/property-renderer/utils/statusSemantics.ts   → ./enum-tone (pure half)
  */
 
+export { targetsOf, linkedSlugsOf } from "./link-targets.js";
+export type { LinkTargetColumns } from "./link-targets.js";
 export type {
   EffectivePropertyDef,
   PropertyRenderKind,

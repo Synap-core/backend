@@ -9455,6 +9455,8 @@ export interface PropertyUIHints {
 	format?: "compact" | "currency" | "locale" | "percent";
 	includeTime?: boolean;
 	linkedProfileSlug?: string;
+	/** A link to several kinds: all of them, first = `linkedProfileSlug`. */
+	linkedProfileSlugs?: string[];
 	linkedTable?: "free_text" | "workspace_members";
 	itemValueType?: "boolean" | "date" | "entity_id" | "number" | "string" | "url";
 	pluginHints?: Record<string, unknown>;
@@ -9630,6 +9632,49 @@ declare const propertyDefs: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "property_defs";
 		}, {}, {}>;
+		targetProfileIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "target_profile_ids";
+				notNull: false;
+				tableName: "property_defs";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "target_profile_ids";
+			notNull: false;
+			tableName: "property_defs";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "target_profile_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
 		uiHints: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgJsonb";
@@ -9714,7 +9759,15 @@ declare const propertyDefs: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	name: "property_defs";
 	schema: undefined;
 }>;
-export type PropertyDef = typeof propertyDefs.$inferSelect;
+/**
+ * A property def row. `targetProfileIds` (0598) is OPTIONAL here although the
+ * column is always selected: the type is shared with the apps (sample world,
+ * fixtures), which build rows by hand, and an additive column must not make
+ * every hand-built row a type error. Read it through `targetsOf`.
+ */
+export type PropertyDef = Omit<typeof propertyDefs.$inferSelect, "targetProfileIds"> & {
+	targetProfileIds?: string[] | null;
+};
 declare enum ProfileScope {
 	SYSTEM = "system",// Available to all users (pod-wide)
 	SHARED = "shared",// Explicitly shared with specific workspaces via space_access
@@ -19610,7 +19663,10 @@ export type PropertyTargetUnresolvedReason =
 export interface PropertyTargetEntry {
 	profile: string;
 	slug: string;
+	/** The first (or only) kind the field points to. */
 	targetProfileSlug: string;
+	/** A field that points at several kinds: all of them, first included. */
+	targetProfileSlugs?: string[];
 }
 export interface PropertyTargetResolutionReport {
 	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
@@ -19618,6 +19674,20 @@ export interface PropertyTargetResolutionReport {
 	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
 	unresolved: Array<PropertyTargetEntry & {
 		reason: PropertyTargetUnresolvedReason;
+	}>;
+	/**
+	 * Fields that already pointed somewhere and got the template's other kinds
+	 * added to their list (`added`); never a move, never a removal.
+	 */
+	widened?: Array<PropertyTargetEntry & {
+		added: string[];
+	}>;
+	/**
+	 * Fields of several kinds some of which resolve to no kind in this space:
+	 * the field points to the rest; `missing` names the ones left out.
+	 */
+	partial?: Array<PropertyTargetEntry & {
+		missing: string[];
 	}>;
 }
 /** One name the template changed: a choice for the person, or theirs, kept. */
@@ -37734,6 +37804,8 @@ export interface EffectivePropertyDef {
 	constraints?: Record<string, unknown> | null;
 	uiHints?: Record<string, unknown> | null;
 	targetProfileId?: string | null;
+	/** Every kind the link points to, first = `targetProfileId` (read with `targetsOf`). */
+	targetProfileIds?: string[] | null;
 	required?: boolean;
 	defaultValue?: unknown;
 	displayOrder?: number;
@@ -77389,34 +77461,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				existing: boolean;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			} | {
 				existing?: undefined;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -77436,19 +77484,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -77457,19 +77493,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				propertyDefs: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				}[];
+				propertyDefs: PropertyDef[];
 			};
 		}>;
 		proposeRetire: import("@trpc/server").TRPCMutationProcedure<{
@@ -77499,19 +77523,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
@@ -86052,6 +86064,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {
@@ -86304,6 +86317,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {
@@ -87740,6 +87754,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {

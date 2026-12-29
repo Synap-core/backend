@@ -289,6 +289,12 @@ export interface WorkspaceDefinitionInput {
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
       /**
+       * entity_id properties that link to SEVERAL kinds (an invoice billed to
+       * a company or a person): every kind, first = `targetProfileSlug` when
+       * both are given. An update adds kinds to a field's list, never removes.
+       */
+      targetProfileSlugs?: string[];
+      /**
        * entity_id properties: the relation (a relation_def slug) a value of
        * this field creates, e.g. `part_of_campaign`. Written to
        * `property_defs.relation_def_id`, so the property sync links the
