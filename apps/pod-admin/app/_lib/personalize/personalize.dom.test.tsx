@@ -501,7 +501,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
   const Input = (p: P) => (
     <input
-      type="text"
+      type={(p.type as string) ?? "text"}
       aria-label={p["aria-label"] as string}
       value={p.value as string}
       onChange={(e) => (p.onValueChange as (v: string) => void)(e.target.value)}
@@ -1690,7 +1690,7 @@ describe("the full page", () => {
     const alert = panel().querySelector("[role=alert]")!;
     expect(alert.textContent).toContain("Nothing was changed");
     expect(alert.closest('[class~="max-lg:hidden"]')).toBeNull();
-    expect(wide()).toHaveLength(14);
+    expect(wide()).toHaveLength(15);
     expect(filled()).toEqual(["Save"]);
   });
 
@@ -1726,7 +1726,7 @@ describe("the full page", () => {
     await act(async () => h.answer("CONFLICT"));
     expect(line()).toBe(true);
     // One line, no control.
-    expect(wide()).toHaveLength(14);
+    expect(wide()).toHaveLength(15);
     await settled(() => window.history.back());
     expect(line()).toBe(true);
     expect(count()).toBe(9);
