@@ -57,6 +57,8 @@ export interface WorkspaceMember {
   role: string;
   joinedAt: Date;
   invitedBy: string | null;
+  /** The team role the seat holds (0595); null = the system row of `role`. */
+  teamRoleId: string | null;
 }
 
 export interface NewWorkspaceMember {
@@ -66,6 +68,7 @@ export interface NewWorkspaceMember {
   role: string;
   joinedAt?: Date;
   invitedBy?: string | null;
+  teamRoleId?: string | null;
 }
 
 /**
