@@ -300,7 +300,7 @@ describe("Share with a person: the invitation", () => {
   });
 
   it.each([
-    ["no_mailer", "This pod can’t send email."],
+    ["no_mailer", "Email can’t be sent from here."],
     ["no_answer", "The email may still arrive, but nothing confirmed it."],
     ["not_sent", "The email didn’t go."],
   ])(

@@ -18,7 +18,7 @@ export const en = {
   "approve.already": "Already approved: nothing changed",
   // An approved share: what is known of the invitation's email.
   "approve.mail.no_mailer":
-    "The person invited hasn’t been told: this pod can’t send email.",
+    "The person invited hasn’t been told: email can’t be sent from here.",
   "approve.mail.no_answer":
     "The invitation email may still arrive, but nothing confirmed it.",
   "approve.mail.not_sent":
@@ -88,7 +88,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
   "approve.already": "Déjà approuvée : rien n’a changé",
   "approve.mail.no_mailer":
-    "La personne invitée n’est pas prévenue : ce pod ne peut pas envoyer d’e-mail.",
+    "La personne invitée n’est pas prévenue : l’envoi d’e-mails n’est pas possible ici.",
   "approve.mail.no_answer":
     "L’e-mail d’invitation peut encore arriver, mais rien ne le confirme.",
   "approve.mail.not_sent":

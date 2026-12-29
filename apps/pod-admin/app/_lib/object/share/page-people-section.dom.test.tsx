@@ -328,7 +328,7 @@ afterEach(() => {
 
 describe("inviting one person", () => {
   it.each([
-    ["no_mailer", "This pod can’t send email", /No email was sent|may still/],
+    ["no_mailer", "Email can’t be sent from here", /No email was sent|may still/],
     ["no_answer", "The email may still arrive", /No email was sent|can’t send/],
     ["not_sent", "No email was sent", /can’t send|may still/],
   ])(

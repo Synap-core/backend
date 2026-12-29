@@ -132,7 +132,7 @@ describe.each([
   ["Change the owner", own, /No email went out \(pod detail\)/],
 ] as const)("%s says what is known of the email", (_name, send, notSent) => {
   const WORDS = {
-    no_mailer: /This pod can’t send email/,
+    no_mailer: /Email can’t be sent from here/,
     no_answer: /The email may still arrive, but nothing confirmed it/,
     not_sent: notSent,
   };

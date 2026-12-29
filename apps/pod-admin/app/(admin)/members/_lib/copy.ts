@@ -17,7 +17,7 @@ export const en = {
     "The people who can sign in, what they can do, and the invitations still open.",
   add: "Add people",
   "add.mail.sent": "Email sent. The link is a backup.",
-  "add.mail.no_mailer": "This pod can’t send email. Share this link directly.",
+  "add.mail.no_mailer": "Email can’t be sent from here. Share this link directly.",
   "add.mail.no_answer":
     "The email may still arrive, but nothing confirmed it. Share this link to be sure.",
   "add.mail.not_sent": "The email didn’t go. Share this link directly.",
@@ -33,7 +33,7 @@ export const en = {
   "owner.dialog.done": "Done",
   "owner.dialog.sent": "Invitation sent to {email}.",
   "owner.dialog.mail.no_mailer":
-    "This pod can’t send email. Send them this link yourself:",
+    "Email can’t be sent from here. Send them this link yourself:",
   "owner.dialog.mail.no_answer":
     "The email may still arrive, but nothing confirmed it. To be sure, send them this link yourself:",
   "owner.dialog.mail.not_sent":
@@ -111,7 +111,7 @@ export const fr: Catalog<typeof en> = {
   add: "Ajouter des personnes",
   "add.mail.sent": "E-mail envoyé. Le lien sert de secours.",
   "add.mail.no_mailer":
-    "Ce pod ne peut pas envoyer d’e-mail. Partagez ce lien directement.",
+    "L’envoi d’e-mails n’est pas possible ici. Partagez ce lien directement.",
   "add.mail.no_answer":
     "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, partagez ce lien.",
   "add.mail.not_sent":
@@ -129,7 +129,7 @@ export const fr: Catalog<typeof en> = {
   "owner.dialog.done": "Terminé",
   "owner.dialog.sent": "Invitation envoyée à {email}.",
   "owner.dialog.mail.no_mailer":
-    "Ce pod ne peut pas envoyer d’e-mail. Envoyez-lui ce lien vous-même :",
+    "L’envoi d’e-mails n’est pas possible ici. Envoyez-lui ce lien vous-même :",
   "owner.dialog.mail.no_answer":
     "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, envoyez-lui ce lien vous-même :",
   "owner.dialog.mail.not_sent":
