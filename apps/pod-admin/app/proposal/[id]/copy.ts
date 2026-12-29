@@ -240,6 +240,16 @@ export const en = {
   "removalPack.records": "{n, plural, one {# record} other {# records}}",
   "removalPack.leftOut":
     "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
+  "removalPack.synced":
+    "{n, plural, one {# record came} other {# records came}} from a connected source ({sources}). Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
+  "removalPack.spaces": "{n, plural, one {In # space} other {In # spaces}}",
+  "removalPack.spaces.list": "{head}: {parts}",
+  "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
+  "removalPack.spaces.more":
+    "{spaces, plural, one {# more} other {# more}} ({n, plural, other {#}})",
+  "removalPack.spaces.closed":
+    "{spaces, plural, one {# you can’t open} other {# you can’t open}} ({n, plural, other {#}})",
+  "removalPack.spaces.none": "in no space ({n, plural, other {#}})",
   "removalPack.stays":
     "Everything else stays. A record a person changes before you approve is kept too. One Undo puts them all back.",
   "removalPack.removed": "{n, plural, one {# deleted} other {# deleted}}",
@@ -679,6 +689,17 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
   "removalPack.leftOut":
     "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
+  "removalPack.synced":
+    "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une source connectée ({sources}). Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
+  "removalPack.spaces":
+    "{n, plural, one {Dans # espace} other {Dans # espaces}}",
+  "removalPack.spaces.list": "{head} : {parts}",
+  "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
+  "removalPack.spaces.more":
+    "{spaces, plural, one {# autre} other {# autres}} ({n, plural, other {#}})",
+  "removalPack.spaces.closed":
+    "{spaces, plural, one {# que vous ne pouvez pas ouvrir} other {# que vous ne pouvez pas ouvrir}} ({n, plural, other {#}})",
+  "removalPack.spaces.none": "dans aucun espace ({n, plural, other {#}})",
   "removalPack.stays":
     "Tout le reste est conservé. Une fiche modifiée par une personne avant votre approbation est gardée aussi. Un seul Annuler les remet toutes.",
   "removalPack.removed": "{n, plural, one {# supprimée} other {# supprimées}}",

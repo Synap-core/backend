@@ -44,6 +44,7 @@ import {
   type DeletePackItem,
   type DeletePackKeptReason,
   type DeletePackKindCount,
+  type DeletePackSynced,
   outcomesAfterRestore,
   removedByDeletePack,
   type RemovedRecord,
@@ -55,12 +56,14 @@ import {
   and,
   drizzleSql,
   entities,
+  entityExternalLinks,
   eq,
   getRequestGrant,
   inArray,
   isFullAccessGrant,
   isNotNull,
   isNull,
+  ne,
   personChangedRecordsSince,
   proposals,
   verifyPermission,
@@ -84,6 +87,7 @@ import {
   recordItemOutcomes,
   withProposalApplyLock,
 } from "../proposals/item-pack.js";
+import { DIRECT_IMPORT_CONNECTION_ID } from "../../utils/entity-link-idempotency.js";
 import type { UpdateEntitiesSource } from "./update-entities.js";
 
 const logger = createLogger({ module: "delete-pack" });
@@ -244,7 +248,7 @@ export async function proposeEntityDeletions(
   };
 
   const items: DeletePackItem[] = [];
-  const homes = new Set<string | null>();
+  const homes = new Map<string | null, number>();
   const left = new Map<string, string[]>();
   const leave = (reason: string, id: string) => {
     const list = left.get(reason);
@@ -276,7 +280,7 @@ export async function proposeEntityDeletions(
       name: name ? name.slice(0, DELETE_PACK_NAME_MAX) : null,
       kind: row.type,
     });
-    homes.add(row.workspaceId);
+    homes.set(row.workspaceId, (homes.get(row.workspaceId) ?? 0) + 1);
   }
 
   const kinds = countDeletePackKinds(items);
@@ -292,6 +296,7 @@ export async function proposeEntityDeletions(
   if (items.length === 0) return { status: "nothing_to_remove", ...answer };
 
   const batchId = randomUUID();
+  const synced = await syncedOf(items.map((item) => item.ref));
   const onlyKind = kinds.length === 1 ? kinds[0]!.kind : null;
   const data: DeletePackData & { id: string; type?: string } = {
     id: batchId,
@@ -302,6 +307,14 @@ export async function proposeEntityDeletions(
     filedAt,
     total: items.length,
     kinds,
+    ...(homes.size > 1
+      ? {
+          spaces: [...homes]
+            .map(([id, count]) => ({ id, count }))
+            .sort((a, b) => b.count - a.count),
+        }
+      : {}),
+    ...(synced ? { synced } : {}),
     items,
   };
   const perm = await checkPermissionOrPropose({
@@ -309,7 +322,7 @@ export async function proposeEntityDeletions(
     agentUserId,
     // One home when every record shares one, else pod scope (the approver's
     // own rights then decide per record).
-    workspaceId: homes.size === 1 ? [...homes][0]! : null,
+    workspaceId: homes.size === 1 ? [...homes.keys()][0]! : null,
     subjectType: "entity",
     action: "delete_pack",
     source: params.source,
@@ -336,6 +349,40 @@ export async function proposeEntityDeletions(
     ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
     ...answer,
   };
+}
+
+/**
+ * The records a connected source brought and still syncs. The review says what
+ * its next sync does with them: nothing, a removed record is not brought back
+ * (`removedExternalIds`). A file import is no such source: it has no next sync.
+ */
+async function syncedOf(
+  ids: readonly string[]
+): Promise<DeletePackSynced | null> {
+  const records = new Set<string>();
+  const providers = new Set<string>();
+  for (const chunk of chunksOf(ids, 1_000)) {
+    const rows = await db
+      .selectDistinct({
+        entityId: entityExternalLinks.entityId,
+        provider: entityExternalLinks.provider,
+      })
+      .from(entityExternalLinks)
+      .where(
+        and(
+          inArray(entityExternalLinks.entityId, chunk),
+          eq(entityExternalLinks.status, "active"),
+          ne(entityExternalLinks.nangoConnectionId, DIRECT_IMPORT_CONNECTION_ID)
+        )
+      );
+    for (const row of rows) {
+      records.add(row.entityId);
+      providers.add(row.provider);
+    }
+  }
+  return records.size > 0
+    ? { count: records.size, providers: [...providers].sort() }
+    : null;
 }
 
 /**
@@ -478,21 +525,34 @@ async function removeChunk(args: {
     workspaceId: entities.workspaceId,
   };
   // Read outside the transaction: the rule reads seats through the pool.
-  const rows =
+  // The live ones first, whoever may see them: a record out of the approver's
+  // reach is theirs to be told about as refused, never as already gone.
+  const [live, rows] =
     refs.length === 0
-      ? []
-      : await db
-          .select({ ...columns, deletedAt: entities.deletedAt })
-          .from(entities)
-          .where(
-            and(inArray(entities.id, refs), entityWriteVisibleWhere(userId))
-          );
+      ? [[], []]
+      : await Promise.all([
+          db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(inArray(entities.id, refs), isNull(entities.deletedAt))),
+          db
+            .select(columns)
+            .from(entities)
+            .where(
+              and(
+                inArray(entities.id, refs),
+                isNull(entities.deletedAt),
+                entityWriteVisibleWhere(userId)
+              )
+            ),
+        ]);
+  const stillThere = new Set(live.map((r) => r.id));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const allowed: RecordRow[] = [];
   for (const ref of refs) {
     const row = byId.get(ref);
-    if (!row || row.deletedAt) kept.set(ref, "gone");
-    else if (await args.mayRemove(row)) allowed.push(row);
+    if (!stillThere.has(ref)) kept.set(ref, "gone");
+    else if (row && (await args.mayRemove(row))) allowed.push(row);
     else kept.set(ref, "not_allowed");
   }
 

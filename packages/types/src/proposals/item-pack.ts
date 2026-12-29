@@ -348,6 +348,18 @@ export interface DeletePackKindCount {
   count: number;
 }
 
+/** The records of one space (`id` null: in no space). Named by the reader. */
+export interface DeletePackSpaceCount {
+  id: string | null;
+  count: number;
+}
+
+/** The records a connected source brought and still syncs, and which sources. */
+export interface DeletePackSynced {
+  count: number;
+  providers: string[];
+}
+
 /** The gate payload of an `entity/delete_pack` proposal (`proposals.data.data`). */
 export interface DeletePackData {
   schema: typeof DELETE_PACK_SCHEMA;
@@ -358,6 +370,10 @@ export interface DeletePackData {
   total: number;
   /** Most records first. */
   kinds: DeletePackKindCount[];
+  /** Most records first; absent when they all share one place. */
+  spaces?: DeletePackSpaceCount[];
+  /** Absent when no source syncs any of them. */
+  synced?: DeletePackSynced;
   items: DeletePackItem[];
 }
 
@@ -386,6 +402,9 @@ export interface ReadDeletePack {
   filedAt: string | null;
   total: number;
   kinds: DeletePackKindCount[];
+  /** Empty when they all share one place. */
+  spaces: DeletePackSpaceCount[];
+  synced: DeletePackSynced | null;
   items: DeletePackItem[];
   /** Entries present but unreadable: counted, never dropped silently. */
   unreadable: number;
@@ -425,6 +444,8 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
       !counted && Array.isArray(pack.kinds)
         ? pack.kinds
         : countDeletePackKinds(items),
+    spaces: Array.isArray(pack.spaces) ? pack.spaces : [],
+    synced: Array.isArray(pack.synced?.providers) ? pack.synced : null,
     items,
     unreadable: raw.length - items.length,
   };

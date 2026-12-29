@@ -49,6 +49,7 @@ import {
   type CleanupPackRow,
   type PackItemDecision,
 } from "./cleanup-pack-model";
+import { removalSpacesLine } from "./delete-pack-model";
 import { proposalPageT } from "./copy";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { readableError } from "../../../lib/format";
@@ -388,6 +389,26 @@ function Glance({ review, t }: { review: Review; t: T }) {
   );
 }
 
+/** The spaces a removal spans, by the names this reader may see. */
+function RemovalSpaces({
+  spaces,
+}: {
+  spaces: NonNullable<Review["removal"]>["spaces"];
+}) {
+  const listed = trpc.workspaces.list.useQuery(
+    { includeArchived: true },
+    { retry: false }
+  );
+  const names = listed.data
+    ? new Map(listed.data.map((s) => [s.id, s.name]))
+    : null;
+  return (
+    <p data-removal-spaces="" className="type-caption text-foreground/80">
+      {removalSpacesLine(spaces, names)}
+    </p>
+  );
+}
+
 /** Puts back what a removal that never finished did delete. */
 function UndoRemoval({ proposalId, t }: { proposalId: string; t: T }) {
   const utils = trpc.useUtils();
@@ -492,6 +513,9 @@ export function CleanupPackReview({
         ))
       ) : (
         <Glance review={review} t={t} />
+      )}
+      {review.removal && review.removal.spaces.length > 1 && (
+        <RemovalSpaces spaces={review.removal.spaces} />
       )}
       {review.removal?.undoes && <UndoRemoval proposalId={proposalId} t={t} />}
       {groups.map((group) => (

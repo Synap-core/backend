@@ -14,6 +14,7 @@ import {
   readItemDispositions,
   readItemOutcomes,
   type DeletePackKeptReason,
+  type DeletePackSpaceCount,
   type StoredItemOutcome,
 } from "@synap-core/types/proposals/item-pack";
 import {
@@ -21,6 +22,7 @@ import {
   resolveNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import type { CleanupPackReview, CleanupPackRow } from "./cleanup-pack-model";
 import { UPDATE_PACK_DECISIONS } from "./update-pack-model";
@@ -42,6 +44,50 @@ const KEPT_KEY = {
 
 const isKeptReason = (v: unknown): v is DeletePackKeptReason =>
   typeof v === "string" && Object.hasOwn(KEPT_KEY, v);
+
+/** Spaces named on the line; the rest are counted. */
+const SPACES_NAMED = 6;
+
+/**
+ * PURE: "In 3 spaces: Studio (400) · No space (20) · 1 you can’t open (3)".
+ * `names`: the spaces the READER may open, null while unread or unreadable
+ * (then only how many are said, never that they cannot be opened).
+ */
+export function removalSpacesLine(
+  spaces: readonly DeletePackSpaceCount[],
+  names: ReadonlyMap<string, string> | null
+): string | null {
+  if (spaces.length < 2) return null;
+  const t = proposalPageT();
+  const real = spaces.filter((s) => s.id !== null);
+  const head = t("removalPack.spaces", { n: real.length });
+  if (!names) return head;
+  const total = (of: readonly DeletePackSpaceCount[]) =>
+    of.reduce((n, s) => n + s.count, 0);
+  const named = real.filter((s) => names.has(s.id!));
+  const closed = real.filter((s) => !names.has(s.id!));
+  const loose = spaces.filter((s) => s.id === null);
+  const more = named.slice(SPACES_NAMED);
+  const parts = named
+    .slice(0, SPACES_NAMED)
+    .map((s) =>
+      t("removalPack.spaces.named", { name: names.get(s.id!)!, n: s.count })
+    );
+  if (more.length > 0)
+    parts.push(
+      t("removalPack.spaces.more", { spaces: more.length, n: total(more) })
+    );
+  if (closed.length > 0)
+    parts.push(
+      t("removalPack.spaces.closed", {
+        spaces: closed.length,
+        n: total(closed),
+      })
+    );
+  if (loose.length > 0)
+    parts.push(t("removalPack.spaces.none", { n: total(loose) }));
+  return t("removalPack.spaces.list", { head, parts: parts.join(" · ") });
+}
 
 /** PURE: a stored removal → its review. Never throws. */
 export function deriveDeletePackReview(proposal: {
@@ -92,7 +138,17 @@ export function deriveDeletePackReview(proposal: {
     );
     if (kinds.length > 0) lines.push(kinds.join(" · "));
     if (leftOut > 0) lines.push(t("removalPack.leftOut", { n: leftOut }));
-    if (status === "pending") lines.push(t("removalPack.stays"));
+    if (status === "pending") {
+      if (pack?.synced) {
+        lines.push(
+          t("removalPack.synced", {
+            n: pack.synced.count,
+            sources: pack.synced.providers.map(resolveServiceName).join(", "),
+          })
+        );
+      }
+      lines.push(t("removalPack.stays"));
+    }
   } else {
     const count = (o: StoredItemOutcome["outcome"]) =>
       done.filter((d) => d.outcome === o).length;
@@ -142,6 +198,7 @@ export function deriveDeletePackReview(proposal: {
     readFailed: total === 0,
     removal: {
       lines,
+      spaces: status === "pending" ? (pack?.spaces ?? []) : [],
       undoes:
         !applied &&
         status !== "pending" &&

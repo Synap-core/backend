@@ -32,6 +32,7 @@ import {
 import {
   readItemDispositions,
   readItemOutcomes,
+  type DeletePackSpaceCount,
   type StoredItemOutcome,
 } from "@synap-core/types/proposals/item-pack";
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -133,6 +134,8 @@ export interface CleanupPackReview {
    */
   removal?: {
     lines: string[];
+    /** The spaces a waiting one spans, named where it is drawn; else empty. */
+    spaces: DeletePackSpaceCount[];
     /**
      * It never finished (failed, rejected, withdrawn, expired) and records are
      * gone: its own Undo. A finished one is undone from its decided line.

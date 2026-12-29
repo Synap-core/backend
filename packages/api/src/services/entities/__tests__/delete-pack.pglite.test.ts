@@ -118,6 +118,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   DELETE_PACK_MAX_ITEMS,
+  UPDATE_PACK_SCHEMA,
   readDeletePack,
 } from "@synap-core/types/proposals/item-pack";
 import { entityHandlers } from "../../../routers/mcp/handlers/entity.js";
@@ -126,6 +127,7 @@ import {
   type McpToolContext,
 } from "../../../routers/mcp/handlers/shared.js";
 import { proposalsRouter } from "../../../routers/proposals.js";
+import { signalsRouter } from "../../../routers/signals.js";
 import { applyProposalApproval } from "../../../routers/proposals/apply-approval.js";
 import { runApprovalJob } from "../../proposals/approval-runs.js";
 import { revertableForRow } from "../../../routers/proposals/revert.js";
@@ -387,6 +389,47 @@ describe("asking: one request, nothing removed", () => {
     expect(await removedOf(mine)).toEqual([]);
   });
 
+  it("counts the spaces it spans, and what a connected source still syncs", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Studio', $2)`,
+      [space, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+      [space, OWNER]
+    );
+    const inSpace = await seed(3, { space });
+    const loose = await seed(1);
+    const link = (id: string, connection: string, status = "active") =>
+      q(
+        `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id, status)
+         values (gen_random_uuid(), $1, 'github', $2, $3, $4)`,
+        [id, randomUUID(), connection, status]
+      );
+    await link(inSpace[0]!, "connection-a");
+    // The same record through a second person's connection: still one record.
+    await link(inSpace[0]!, "connection-b");
+    await link(inSpace[1]!, "direct-import");
+    await link(inSpace[2]!, "connection-a", "disconnected");
+
+    const spanning = await ask([...inSpace, ...loose]);
+    expect(
+      readDeletePack((await proposalRow(spanning.proposalId)).data)
+    ).toMatchObject({
+      spaces: [
+        { id: space, count: 3 },
+        { id: null, count: 1 },
+      ],
+      synced: { count: 1, providers: ["github"] },
+    });
+
+    const plain = await ask(loose);
+    expect(
+      readDeletePack((await proposalRow(plain.proposalId)).data)
+    ).toMatchObject({ spaces: [], synced: null });
+  });
+
   it("files nothing when no record can be asked for", async () => {
     const filed = await ask([randomUUID()]);
     expect(filed).toMatchObject({ status: "nothing_to_remove", count: 0 });
@@ -394,6 +437,28 @@ describe("asking: one request, nothing removed", () => {
       `select id from proposals where status = 'pending'`
     );
     expect(rows).toEqual([]);
+  });
+});
+
+describe("the pages that count or list it", () => {
+  it("needs-you names the request, never its records", async () => {
+    const ids = await seed(30);
+    const { proposalId } = await ask(ids);
+    const caller = {
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+      workspaceId: null,
+    } as unknown as Context;
+    const said = JSON.stringify([
+      await proposalsRouter.createCaller(caller).groups({}),
+      await signalsRouter
+        .createCaller(caller)
+        .needsYou({ include: ["context"] }),
+    ]);
+    expect(said.split(proposalId).length).toBeGreaterThan(2);
+    expect(said).toContain("30 notes");
+    expect(ids.filter((id) => said.includes(id))).toEqual([]);
   });
 });
 
@@ -537,6 +602,22 @@ describe("approving", () => {
     });
     expect(await removedOf([at.plain, at.out])).toEqual([at.plain]);
     expect(result.refusals).toEqual(["Already gone: 1."]);
+  });
+
+  it("a record out of the approver's reach is refused as such, never called gone", async () => {
+    const ids = await seed(2);
+    const at = { plain: ids[0]!, theirs: ids[1]! };
+    const filed = await ask(ids);
+    await q(`update entities set user_id = $1 where id = $2`, [
+      OTHER,
+      at.theirs,
+    ]);
+    await approve(filed.proposalId);
+    expect(await outcomesOf(filed.proposalId, at)).toEqual({
+      plain: "applied",
+      theirs: "refused:not_allowed",
+    });
+    expect(await removedOf(ids)).toEqual([at.plain]);
   });
 
   it("is ONE act: no fact and no history line per record; the search index follows", async () => {
@@ -723,6 +804,60 @@ describe("a removal that does not finish", () => {
       /being applied right now/
     );
     expect(await removedOf(ids)).toHaveLength(400);
+  });
+});
+
+describe("an UPDATE pack whose approval fails", () => {
+  it("keeps what it applied, and approving again finishes it", async () => {
+    const ids = await seed(2);
+    const id = randomUUID();
+    const batchId = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, agent_user_id)
+       values ($1, 'pending', 'update_pack', 'entity', $2, $3::jsonb, $4, $5, $4)`,
+      [
+        id,
+        batchId,
+        JSON.stringify({
+          changeType: "update_pack",
+          targetType: "entity",
+          data: {
+            id: batchId,
+            schema: UPDATE_PACK_SCHEMA,
+            batchId,
+            items: ids.map((ref, i) => ({
+              ref,
+              id: ref,
+              subject: { kind: "note", name: `Record ${i + 1}` },
+              patch: { title: `Renamed ${i + 1}` },
+              before: { title: `Record ${i + 1}` },
+            })),
+          },
+        }),
+        AGENT,
+        OWNER,
+      ]
+    );
+    // Both items land; the request's own move to approved is what fails.
+    await h.client!.exec(`
+      create function fail_approval() returns trigger as $$
+      begin raise exception 'stopped'; end $$ language plpgsql;
+      create trigger fail_approval before update on proposals for each row
+        when (new.status = 'approved') execute function fail_approval();`);
+    await expect(approve(id)).rejects.toThrow();
+    await h.client!.exec(`drop trigger fail_approval on proposals`);
+
+    const named = { first: ids[0]!, second: ids[1]! };
+    const both = { first: "applied", second: "applied" };
+    const failed = await proposalRow(id);
+    expect(failed.status).toBe("approval_failed");
+    expect(failed.data).toHaveProperty("failure");
+    expect(await outcomesOf(id, named)).toEqual(both);
+
+    // Without them, each item would now read as changed since it was asked.
+    await approve(id);
+    expect((await proposalRow(id)).status).toBe("approved");
+    expect(await outcomesOf(id, named)).toEqual(both);
   });
 });
 

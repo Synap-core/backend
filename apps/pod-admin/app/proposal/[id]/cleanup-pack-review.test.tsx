@@ -34,7 +34,11 @@ const { state, presses, actions, calls, door } = vi.hoisted(() => {
   /** Every per-item door called: which, and with what. */
   const calls: Array<{ door: string; input: unknown }> = [];
   return {
-    state: { proposal: null as unknown },
+    state: {
+      proposal: null as unknown,
+      /** The spaces the reader may open; undefined = not read. */
+      spaces: undefined as Array<{ id: string; name: string }> | undefined,
+    },
     /** Button presses, by `<data-verb>:<data-item-ref>` or their text. */
     presses: new Map<string, () => void>(),
     /** Each decision menu's `onAction`, by its accessible name. */
@@ -159,7 +163,10 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      list: { useQuery: () => ({ data: state.spaces }) },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: door("governanceRules.create"),
@@ -217,6 +224,7 @@ beforeEach(() => {
   presses.clear();
   actions.clear();
   calls.length = 0;
+  state.spaces = undefined;
 });
 
 describe("a cleanup pack waiting for its owner", () => {
@@ -526,7 +534,11 @@ describe("many records to delete with one approval", () => {
   const REMOVAL_ID = "77777777-7777-4777-8777-777777777777";
   const recordId = (n: number) =>
     `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
-  const removal = (count: number, extra: Record<string, unknown> = {}) => {
+  const removal = (
+    count: number,
+    extra: Record<string, unknown> = {},
+    more: Record<string, unknown> = {}
+  ) => {
     const pack = {
       id: REMOVAL_ID,
       schema: "delete_pack/1",
@@ -542,6 +554,7 @@ describe("many records to delete with one approval", () => {
         name: `Old record ${i}`,
         kind: i === 0 ? "task" : "note",
       })),
+      ...more,
     };
     const data = {
       data: pack,
@@ -620,12 +633,59 @@ describe("many records to delete with one approval", () => {
     }
   );
 
+  const SPANNING = {
+    spaces: [
+      { id: "s-studio", count: 4 },
+      { id: "s-closed", count: 2 },
+      { id: null, count: 1 },
+    ],
+  };
+
+  it("names the spaces it spans, and only the ones the reader may open", () => {
+    state.proposal = removal(7, {}, SPANNING);
+    state.spaces = [{ id: "s-studio", name: "Studio" }];
+    expect(text(packSection(render()))).toContain(
+      "In 2 spaces: Studio (4) · 1 you can’t open (2) · in no space (1)"
+    );
+    // Not read yet, or not readable: how many, never "you can't open".
+    state.spaces = undefined;
+    const unread = text(packSection(render()));
+    expect(unread).toContain("In 2 spaces");
+    expect(unread).not.toContain("open (");
+    // One place: nothing to tell apart.
+    state.proposal = removal(7);
+    expect(packSection(render())).not.toContain("data-removal-spaces");
+  });
+
+  it("says what the next sync does with records a connected source brought", () => {
+    state.proposal = removal(
+      7,
+      {},
+      { synced: { count: 5, providers: ["github"] } }
+    );
+    expect(text(packSection(render()))).toContain(
+      "5 records came from a connected source (GitHub). Its next sync will not bring them back; Undo does."
+    );
+    state.proposal = removal(7);
+    expect(text(packSection(render()))).not.toContain("connected source");
+  });
+
   it("in French", () => {
     setAmbientCatalogLocale("fr");
     try {
-      state.proposal = removal(3);
-      expect(text(packSection(render()))).toContain(
-        "Tout le reste est conservé."
+      state.proposal = removal(
+        7,
+        {},
+        { ...SPANNING, synced: { count: 5, providers: ["github"] } }
+      );
+      state.spaces = [{ id: "s-studio", name: "Studio" }];
+      const said = text(packSection(render()));
+      expect(said).toContain("Tout le reste est conservé.");
+      expect(said).toContain(
+        "Dans 2 espaces : Studio (4) · 1 que vous ne pouvez pas ouvrir (2) · dans aucun espace (1)"
+      );
+      expect(said).toContain(
+        "5 fiches viennent d’une source connectée (GitHub). Sa prochaine synchronisation ne les ramènera pas ; Annuler le fait."
       );
     } finally {
       setAmbientCatalogLocale("en");

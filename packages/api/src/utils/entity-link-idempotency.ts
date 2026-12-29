@@ -63,7 +63,7 @@ function movedAwayImportKeySql(externalId: unknown) {
 }
 
 /** nangoConnectionId sentinel for non-OAuth imports (mirrors entity-upsert-service). */
-const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+export const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
 
 /**
  * The other half of `lookup`, which answers for LIVE records only: of these
