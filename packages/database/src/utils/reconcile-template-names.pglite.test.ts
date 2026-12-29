@@ -559,3 +559,73 @@ describe("a type and a path arrive on a kind that has records", () => {
     expect(await row()).toEqual(before);
   });
 });
+
+describe("a template renames its Home bento", () => {
+  const home = (name: string, blocks: unknown[] = []) =>
+    q(
+      `insert into views (id, workspace_id, user_id, name, type, config, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, 'bento', $5::jsonb, '{"homeScope":"workspace"}'::jsonb, now(), now())`,
+      [
+        randomUUID(),
+        WS,
+        USER,
+        name,
+        JSON.stringify({ layout: "bento", blocks }),
+      ]
+    );
+  const bentos = () =>
+    q<{ name: string; config: { blocks: unknown[] } }>(
+      `select name, config from views where workspace_id=$1 and type='bento'`,
+      [WS]
+    );
+  const BLOCKS = [{ id: "b1", kind: "widget", widgetType: "x", pos: {} }];
+  const RENAMED = {
+    ...BEFORE,
+    bentoViewName: "Money",
+    formerBentoNames: ["Finance Command Center"],
+  };
+
+  it("ends with ONE bento named Money, its blocks kept", async () => {
+    await home("Finance Command Center", BLOCKS);
+    const report = await run(RENAMED);
+    expect((await bentos()).map((b) => b.name)).toEqual([
+      "Finance Command Center",
+    ]);
+    expect(templateNamesOffered(report)).toContain(
+      "view: Finance Command Center → Money"
+    );
+    await accept(RENAMED);
+    const after = await bentos();
+    expect(after.map((b) => b.name)).toEqual(["Money"]);
+    expect(after[0]!.config.blocks).toEqual(BLOCKS);
+  });
+
+  it("without the old name listed the bento is left as it is, and none is made", async () => {
+    await home("Finance Command Center", BLOCKS);
+    await run({ ...BEFORE, bentoViewName: "Money" });
+    expect((await bentos()).map((b) => b.name)).toEqual([
+      "Finance Command Center",
+    ]);
+  });
+
+  it("a name a person's own view holds is never overwritten", async () => {
+    await home("Finance Command Center", BLOCKS);
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, config, created_at, updated_at)
+       values ($1, $2, $3, 'Money', 'table', '{}'::jsonb, now(), now())`,
+      [randomUUID(), WS, USER]
+    );
+    await run(RENAMED);
+    await accept(RENAMED);
+    expect(await viewNames()).toEqual(
+      ["Apps", "Finance Command Center", "Money"].sort()
+    );
+  });
+
+  it("a name the person gave the bento is theirs", async () => {
+    await home("My money", BLOCKS);
+    await run(RENAMED);
+    await accept(RENAMED);
+    expect((await bentos()).map((b) => b.name)).toEqual(["My money"]);
+  });
+});

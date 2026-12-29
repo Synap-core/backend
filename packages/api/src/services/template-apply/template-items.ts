@@ -336,6 +336,7 @@ export async function readTemplateItems(input: {
   };
   const named =
     !!template.formerWorkspaceNames ||
+    !!template.formerBentoNames ||
     [template.profiles, template.views, template.playbooks].some((l) =>
       l?.some(renames)
     );

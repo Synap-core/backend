@@ -222,6 +222,8 @@ export interface PackageDefinition {
   workspaceName?: string;
   /** Names this template gave its space before (`template-item-name.ts`). */
   formerWorkspaceNames?: string[];
+  /** Names this template gave the Home bento before. */
+  formerBentoNames?: string[];
   /** Names of the items this template no longer ships. */
   removedItems?: { playbooks?: string[]; views?: string[] };
   description?: string;
