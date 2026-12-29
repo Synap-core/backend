@@ -255,6 +255,21 @@ export type InviteEmailIssue = "no_mailer" | "no_answer" | "not_sent";
 export type CpInviteEmailResult =
   { sent: true } | { sent: false; reason: string; issue: InviteEmailIssue };
 
+/**
+ * What an invite door answers about its email. `emailIssue` is always sent; it
+ * is typed optional so a client written before it still typechecks.
+ */
+export function emailAnswer(email: CpInviteEmailResult): {
+  emailSent: boolean;
+  /** Why no email went; null when it did. The invite link still works. */
+  emailError: string | null;
+  emailIssue?: InviteEmailIssue | null;
+} {
+  return email.sent
+    ? { emailSent: true, emailError: null, emailIssue: null }
+    : { emailSent: false, emailError: email.reason, emailIssue: email.issue };
+}
+
 /** How long the inviter waits: the invite's link comes with this answer. */
 const INVITE_EMAIL_TIMEOUT_MS = 10_000;
 

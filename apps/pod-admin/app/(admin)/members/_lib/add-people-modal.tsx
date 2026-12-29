@@ -46,7 +46,7 @@ const ROLE_OPTIONS: Array<{
 type InviteResultItem = {
   token: string;
   emailSent: boolean;
-  emailIssue: InviteMailIssue | null;
+  emailIssue?: InviteMailIssue | null;
   workspaceName?: string;
 };
 

@@ -56,7 +56,7 @@ export function ChangeOwnerModal({
     token: string;
     emailSent: boolean;
     emailError: string | null;
-    emailIssue: InviteMailIssue | null;
+    emailIssue: InviteMailIssue;
   } | null>(null);
 
   const change = trpc.workspaces.changeOwner.useMutation({
@@ -66,7 +66,7 @@ export function ChangeOwnerModal({
         token: data.token,
         emailSent: data.emailSent,
         emailError: data.emailError,
-        emailIssue: data.emailIssue,
+        emailIssue: data.emailIssue ?? "not_sent",
       });
       void utils.workspaces.ownerChange.invalidate();
     },
@@ -110,9 +110,11 @@ export function ChangeOwnerModal({
             ) : (
               <div className="flex flex-col gap-2">
                 <p className="type-meta text-foreground/80">
-                  {t(`owner.dialog.mail.${result.emailIssue ?? "not_sent"}`, {
-                    reason: result.emailError ?? "",
-                  })}
+                  {result.emailIssue === "not_sent"
+                    ? t("owner.dialog.mail.not_sent", {
+                        reason: result.emailError ?? "",
+                      })
+                    : t(`owner.dialog.mail.${result.emailIssue}`)}
                 </p>
                 <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
                   <span className="flex-1 truncate font-mono type-label text-foreground/65">
