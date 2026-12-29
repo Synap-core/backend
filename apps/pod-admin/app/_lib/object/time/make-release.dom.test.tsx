@@ -44,8 +44,8 @@ vi.mock("../../../../lib/trpc", () => ({
   },
 }));
 
-import { TIME_CATALOGS, en } from "./copy";
-import { MakeRelease } from "./make-release";
+import { TIME_CATALOGS, en, fr } from "./copy";
+import { MakeRelease, releaseFailure } from "./make-release";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -128,5 +128,23 @@ describe("a conflict", () => {
         .click()
     );
     expect(onRead).toHaveBeenCalledWith("v-3");
+  });
+});
+
+describe("a refused release", () => {
+  it("says the pod's refusal under our words; any other failure says nothing was released", () => {
+    const reason =
+      "Only an owner or admin of this document's space can make a release.";
+    expect(
+      releaseFailure({ message: reason, data: { code: "FORBIDDEN" } }, t)
+    ).toEqual({ headline: en["release.refused"], detail: reason });
+    expect(fr["release.refused"]).not.toBe(en["release.refused"]);
+    expect(
+      releaseFailure(
+        { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } },
+        t
+      )
+    ).toEqual({ headline: en["release.failed"], detail: null });
+    expect(releaseFailure(null, t)).toBeNull();
   });
 });
