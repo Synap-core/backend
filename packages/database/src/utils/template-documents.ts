@@ -25,7 +25,10 @@
  * THE ONE CREATE DOOR. Bodies are written by `createDocumentWithContent`
  * (`claim-document-revision.ts`, tripwire `document-content-one-door`), with
  * system provenance (the template wrote it, like seed entities), owned by the
- * installing user, in the space.
+ * installing user, in the space. An HTML page (`type: "html"`, founder,
+ * 29 Dec 2026: a template's Home may be a page it ships) goes through the HTML
+ * page door (`createHtmlPage`: size cap, its declared `reads` checked and
+ * stored on `metadata.reads`), which then calls the same create door.
  *
  * SCOPE. A template cannot name ids, so its scope is a hint: `space` stores
  * `{kind:"workspace", workspaceId: <this space>}`, `pod` stores `{kind:"pod"}`.
@@ -46,6 +49,7 @@ import type {
 import { documents } from "../schema/documents.js";
 import type { EventRepository } from "../repositories/event-repository.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
+import { createHtmlPage } from "./html-page.js";
 
 /** The `documents.metadata` key that stamps a template document's identity. */
 export const TEMPLATE_DOCUMENT_METADATA_KEY = "templateDocument";
@@ -123,9 +127,10 @@ export async function installTemplateDocuments(opts: {
   userId: string;
   documents: readonly WorkspaceDocumentInput[] | undefined;
   /**
-   * The sidebar items the caller resolves with `idBySlug`. With no document
-   * and no `kind:"document"` item there is nothing to install or resolve, and
-   * the space is not read (every template without documents).
+   * The sidebar items the caller resolves with `idBySlug` (and the Home, a
+   * `kind:"document"` primary surface). With no document and no
+   * `kind:"document"` item there is nothing to install or resolve, and the
+   * space is not read (every template without documents).
    */
   sidebarItems?: ReadonlyArray<{ kind?: string }>;
   dryRun?: boolean;
@@ -159,21 +164,29 @@ export async function installTemplateDocuments(opts: {
     if (report.added.includes(doc.slug)) continue;
     report.added.push(doc.slug);
     if (opts.dryRun) continue;
-    const created = await createDocumentWithContent(
-      opts.dbConn,
-      opts.eventRepo,
-      {
-        ownerUserId: opts.userId,
-        workspaceId: opts.workspaceId,
-        title: doc.title,
-        type: "markdown",
-        content: doc.content ?? "",
-        mimeType: "text/markdown",
-        metadata: { [TEMPLATE_DOCUMENT_METADATA_KEY]: { slug: doc.slug } },
-        scope: templateDocumentScope(doc.scope, opts.workspaceId),
-        provenance: { createdByKind: "system", createdByUserId: opts.userId },
-      }
-    );
+    const common = {
+      ownerUserId: opts.userId,
+      workspaceId: opts.workspaceId,
+      title: doc.title,
+      content: doc.content ?? "",
+      metadata: { [TEMPLATE_DOCUMENT_METADATA_KEY]: { slug: doc.slug } },
+      scope: templateDocumentScope(doc.scope, opts.workspaceId),
+      provenance: {
+        createdByKind: "system" as const,
+        createdByUserId: opts.userId,
+      },
+    };
+    const created =
+      doc.type === "html"
+        ? await createHtmlPage(opts.dbConn, opts.eventRepo, {
+            ...common,
+            reads: doc.reads,
+          })
+        : await createDocumentWithContent(opts.dbConn, opts.eventRepo, {
+            ...common,
+            type: "markdown",
+            mimeType: "text/markdown",
+          });
     report.idBySlug[doc.slug] = created.id;
   }
   return report;
