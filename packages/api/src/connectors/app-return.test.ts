@@ -5,6 +5,7 @@
  * `registeredRedirectUrisOf` (proven below against a stubbed app row).
  */
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   app: null as null | Record<string, unknown>,
@@ -14,17 +15,17 @@ const h = vi.hoisted(() => ({
 vi.mock("../routers/oauth/app-client.js", () => ({
   loadPersonTokenApp: vi.fn(async () => h.app),
 }));
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({ limit: async () => (h.client ? [h.client] : []) }),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: async () => (h.client ? [h.client] : []) }),
+        }),
       }),
-    }),
-  },
-  eq: () => null,
-}));
-vi.mock("@synap/database/schema", () => ({ oauthClients: {} }));
+    },
+  })
+);
 
 import {
   allowedAppReturn,
