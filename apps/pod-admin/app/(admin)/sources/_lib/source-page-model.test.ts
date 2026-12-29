@@ -759,6 +759,13 @@ describe("skips a read failed on are named as such", () => {
       "Its last run skipped 1 item: 1 by Promotions"
     );
     expect(lastRunSkippedLine({ "skip_when:labelIds": 0 }, why, t)).toBeNull();
+    // What a person removed from the pod is said as such, never as a rule.
+    expect(lastRunSkippedLine({ removed_from_pod: 1148 }, why, t)).toBe(
+      "Its last run skipped 1,148 items: 1,148 left out because you removed them from the pod"
+    );
+    expect(skipWhyWords(why("removed_from_pod"), t)).toBe(
+      "because you removed it from the pod"
+    );
   });
 
   it("in French too, the counts agree", () => {

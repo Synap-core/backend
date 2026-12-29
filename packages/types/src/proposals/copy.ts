@@ -117,6 +117,10 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // Many records removed at once (`./readings/delete-pack.ts`), of three
+  // kinds or more.
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# record} other {# records}}",
   // An import (`./readings/import.ts`): the files it brings in.
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# file} other {# files}}",
@@ -285,6 +289,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",

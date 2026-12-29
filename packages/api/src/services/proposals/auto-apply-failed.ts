@@ -556,6 +556,7 @@ export async function runAutoApplyJob(
   } as unknown as Context;
   let outcome: "applied" | "partial" | "failed" = "failed";
   let errorClass: string | null = null;
+  let decidedApart = false;
   try {
     const result = await completeProposalApproval(
       {
@@ -579,9 +580,10 @@ export async function runAutoApplyJob(
   } catch (err) {
     // The approval door already recorded the failure and handed it to whoever
     // fixes it (another retry, the AI, or the person).
-    const meta = (
-      await import("../../routers/proposals/failure-classification.js")
-    ).classifyThrownFailure(err);
+    const { classifyThrownFailure, keepsRowAsRecorded } =
+      await import("../../routers/proposals/failure-classification.js");
+    const meta = classifyThrownFailure(err);
+    decidedApart = keepsRowAsRecorded(err);
     errorClass = meta.errorClass ?? null;
     logger.warn(
       { proposalId: row.id, trigger, errorClass },
@@ -598,6 +600,8 @@ export async function runAutoApplyJob(
     answered: errorId,
     ...(errorClass ? { errorClass } : {}),
   });
+  // Undone or decided while this run waited: they were there, nobody is rung.
+  if (decidedApart) return { status: "skipped" };
   if (outcome !== "applied") {
     // Nobody watched it fail: ring the person when it is theirs now (it does
     // nothing while the pod or the AI still holds it).

@@ -244,6 +244,16 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import {
+  hasAppliedItems,
+  outcomesAfterRestore,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
+import {
+  notRestoredSentence,
+  restoreDeletePack,
+  undoUnfinishedRemoval,
+} from "../services/entities/delete-pack.js";
 import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
@@ -560,6 +570,9 @@ export type OwnWithdrawEnd =
    * request ends "Cleared by a cleanup you approved", never as their words. */
   | { reason: "cleanup_pack" };
 
+const PARTLY_DONE =
+  "Part of this request was already applied. The person who reviews it finishes it, undoes it or rejects it.";
+
 export async function withdrawOwnProposal(
   ctx: Pick<Context, "userId" | "agentUserId">,
   proposalId: string,
@@ -649,6 +662,16 @@ export async function withdrawOwnProposal(
       code: "FORBIDDEN",
       message: "Only the proposer can withdraw this proposal.",
     });
+  }
+
+  // Its approval removed some records: withdrawing would close the request over
+  // them, whether it failed or a crashed run left it pending. A PERSON may
+  // still withdraw a pending one, which stops the run (`applyDeletePack`).
+  if (
+    (from === ProposalStatus.APPROVAL_FAILED || actingAgentUserId) &&
+    hasAppliedItems(proposal.data)
+  ) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: PARTLY_DONE });
   }
 
   const now = new Date();
@@ -3196,6 +3219,19 @@ export const proposalsRouter = router({
       // so a revision count is never told to one who may not decide it.
       assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
 
+      // An agent may not close a request that already removed records: what
+      // becomes of them is a person's to say. A person's no stops it there,
+      // and Undo stays (`revertableForRow`).
+      if (
+        (ctx.agentUserId ?? getActingAgentUserId()) &&
+        hasAppliedItems(proposal.data)
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: PARTLY_DONE,
+        });
+      }
+
       const reviewer = rejectionReviewer(ctx, userId);
       const rejected = await transitionProposal(db, {
         to: ProposalStatus.REJECTED,
@@ -3869,11 +3905,21 @@ export const proposalsRouter = router({
       const isRevertedReopen =
         proposal.status === ProposalStatus.REVERTED && input.reopen === true;
 
+      // A removal that stopped midway (or was rejected, withdrawn, expired with
+      // records already gone): what it removed can be put back all the same.
+      const isUnfinishedRemoval =
+        proposal.status !== ProposalStatus.APPROVED &&
+        proposal.status !== ProposalStatus.AUTO_APPROVED &&
+        proposal.status !== ProposalStatus.REVERTED &&
+        readDeletePack(proposal.data) !== null &&
+        hasAppliedItems(proposal.data);
+
       // Only an applied proposal can be reverted (or a reverted one re-proposed).
       if (
         proposal.status !== ProposalStatus.APPROVED &&
         proposal.status !== ProposalStatus.AUTO_APPROVED &&
-        !isRevertedReopen
+        !isRevertedReopen &&
+        !isUnfinishedRemoval
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -4209,6 +4255,14 @@ export const proposalsRouter = router({
         });
       }
       await assertMayPutRecordsBack(plan, userId);
+      if (isUnfinishedRemoval) {
+        return undoUnfinishedRemoval({
+          proposalId: input.proposalId,
+          workspaceId: proposal.workspaceId,
+          userId,
+          reason: input.reason,
+        });
+      }
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a
@@ -4253,7 +4307,7 @@ export const proposalsRouter = router({
         revertCtx as unknown as Context
       );
 
-      // Apply the inverse. Three shapes:
+      // Apply the inverse. These shapes:
       //   - "delete-creations": the proposal CREATED rows — undo by deleting
       //     them through the SAME canonical routers approve uses, so the undo
       //     is governed and emits its own delete events. Idempotent (entities
@@ -4263,6 +4317,8 @@ export const proposalsRouter = router({
       //     undo by clearing `deletedAt` directly, guarded against the row
       //     having since been hard-purged. Also the legacy fallback for merge
       //     proposals that only stamped loserId (partial unmerge).
+      //   - "restore-records": the proposal removed MANY records in one act —
+      //     they come back together, where still as it left them.
       //   - "unmerge": full entity-merge inverse via unmergeEntities.
       let deleted: CompleteMaterializedRecord = {
         entityIds: [],
@@ -4276,6 +4332,8 @@ export const proposalsRouter = router({
       let remainingRecord: CompleteMaterializedRecord | undefined;
       let undoneRecord: CompleteMaterializedRecord | undefined;
       let restoredEntityId: string | undefined;
+      let restoredRecords:
+        Awaited<ReturnType<typeof restoreDeletePack>> | undefined;
       let unmerged: { winnerId: string; loserId: string } | undefined;
 
       if (plan.kind === "unmerge") {
@@ -4416,6 +4474,12 @@ export const proposalsRouter = router({
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
         restoredEntityId = plan.entityId;
+      } else if (plan.kind === "restore-records") {
+        restoredRecords = await restoreDeletePack(plan.records);
+        const lost = restoredRecords.notRestored.length;
+        if (lost > 0) {
+          failures.push(notRestoredSentence(lost, plan.records.length));
+        }
       } else if (plan.kind === "move-status-back") {
         // FB1020 B3: a status move is undone by moving it BACK through the
         // one status door, as the person undoing it — its checks, its event
@@ -4606,6 +4670,16 @@ export const proposalsRouter = router({
         revertedBy: userId,
         revertedAt: revertedAt.toISOString(),
         revertReason: input.reason,
+        ...(restoredRecords
+          ? {
+              outcomes: outcomesAfterRestore(existingData, {
+                restored: restoredRecords.restored,
+                lost: restoredRecords.notRestored,
+                userId,
+                reopen: input.reopen,
+              }),
+            }
+          : {}),
         // The record keeps naming only what is still live (the skipped items);
         // what was undone moves to `revertedMaterialized` for audit. A
         // re-accept after `reopen` then merges onto the leftovers, never onto
@@ -4710,7 +4784,7 @@ export const proposalsRouter = router({
       // subject for attribution.
       await auditLog({
         subjectType: "proposal",
-        action: restoredEntityId ? "restore" : "delete",
+        action: restoredEntityId || restoredRecords ? "restore" : "delete",
         phase: "completed",
         subjectId: input.proposalId,
         userId,
@@ -4723,6 +4797,10 @@ export const proposalsRouter = router({
           deletedRelationIds: deleted.relationIds,
           deletedDocumentIds: deleted.documentIds,
           ...(restoredEntityId ? { restoredEntityId } : {}),
+          // One line for the act, never one per record.
+          ...(restoredRecords
+            ? { restoredCount: restoredRecords.restored.length }
+            : {}),
           ...(unmerged
             ? {
                 unmergeWinnerId: unmerged.winnerId,
@@ -4775,6 +4853,9 @@ export const proposalsRouter = router({
         reverted: deleted,
         ...(input.reopen ? { reopened: true } : {}),
         ...(restoredEntityId ? { restoredEntityId } : {}),
+        ...(restoredRecords
+          ? { restoredCount: restoredRecords.restored.length }
+          : {}),
         ...(failures.length > 0 ? { partialFailures: failures } : {}),
         // Items left alone because they were changed since — structured, so a
         // surface can say WHY each one is still there.

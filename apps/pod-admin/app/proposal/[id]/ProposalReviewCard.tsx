@@ -116,6 +116,7 @@ import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { CleanupPackReview } from "./CleanupPackReview";
 import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
+import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
@@ -855,13 +856,16 @@ export function ProposalReviewBody({
      decision written through the pod's per-item doors, its outcome and Undo
      once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
      the decision bar's. An update pack (a batch update's items) is reviewed
-     the same way; its target is the pack's own id, no object to read. */
+     the same way, and so are many records to delete; its target is the
+     pack's own id, no object to read. */
   const itemPack = !appConnect && isItemPackProposal(p);
   const cleanupPack = !itemPack
     ? null
     : isCleanupPack(p)
       ? deriveCleanupPackReview({ status, data: p.data }, new Date())
-      : deriveUpdatePackReview({ status, data: p.data });
+      : isDeletePack(p)
+        ? deriveDeletePackReview({ status, data: p.data })
+        : deriveUpdatePackReview({ status, data: p.data });
   const deferredWrites =
     appConnect || cleanupPack
       ? null

@@ -47,6 +47,7 @@ import {
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
+import { deletePackTitle } from "./delete-pack.js";
 import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
 import {
@@ -226,6 +227,8 @@ export function proposalHeading(
       data: payload,
     })?.title ??
     toolRunTitle ??
+    // Many records removed at once: what goes, counted by kind.
+    deletePackTitle(p.data, payload) ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
     null;

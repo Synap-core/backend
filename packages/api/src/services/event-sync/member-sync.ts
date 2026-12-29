@@ -180,6 +180,7 @@ export interface MemberEnv {
     created: number;
     merged: number;
     byProfile: SyncProfileCounts;
+    leftOut: string[];
     deferred: ReturnType<typeof emptySyncGraph>;
     entityIds: ReadonlyMap<string, string>;
   }>;
@@ -340,6 +341,8 @@ export interface MemberPassResult {
   stop: unknown;
   /** Member records created or matched by this pass, per kind. */
   byProfile: SyncProfileCounts;
+  /** Members a person removed from the pod, each once whatever lists it. */
+  leftOut: Set<string>;
 }
 
 /** A parent whose members are to be read in this run. */
@@ -387,7 +390,11 @@ export async function runMemberPass(
   parentGate: SyncWriteGate,
   env: MemberEnv
 ): Promise<MemberPassResult> {
-  const result: MemberPassResult = { stop: null, byProfile: {} };
+  const result: MemberPassResult = {
+    stop: null,
+    byProfile: {},
+    leftOut: new Set(),
+  };
   const linkSpace = linkSpaceOf(run);
   const linkCtx: SyncKindContext = { ...run.ctx, workspaceId: linkSpace };
   const state: MemberState = {
@@ -667,6 +674,7 @@ export async function runMemberPass(
       );
       entityIds = landed.entityIds;
       pageHeld += landed.deferred.entities.length;
+      for (const key of landed.leftOut) result.leftOut.add(key);
       for (const [slug, t] of Object.entries(landed.byProfile)) {
         const into = (result.byProfile[slug] ??= { created: 0, merged: 0 });
         into.created += t.created;
