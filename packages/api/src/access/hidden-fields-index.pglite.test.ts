@@ -59,6 +59,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { db, fieldsHiddenByAnyRole } from "@synap/database";
 import { markServedRequest } from "./guest-containment.js";
 import { handleEntityEmbedding } from "@synap/jobs/workers/entity-embedding.js";
 import { indexingService } from "@synap/search";
@@ -189,11 +190,22 @@ describe("changing a role's hidden fields (grantRoles.setHiddenFields)", () => {
       req,
     } as never) as unknown as {
       setHiddenFields: (i: unknown) => Promise<{
-        cannotSee: string[];
+        cannotSee?: string[];
         reindex: { kinds: string[]; records: number; queued: boolean };
       }>;
     };
   };
+
+  it("absent means nothing hidden: a role that hides nothing answers no cannotSee, and hides nothing", async () => {
+    const cleared = await owner().setHiddenFields({ id: ROLE, cannotSee: [] });
+    // Absent, never `[]` beside `undefined`: the one reading is "nothing hidden".
+    expect("cannotSee" in cleared).toBe(false);
+    expect((cleared as { cannotSee?: string[] }).cannotSee ?? []).toEqual([]);
+    // The mask reads a stored NULL and an empty list alike: nothing hidden.
+    expect([...(await fieldsHiddenByAnyRole(db))]).toEqual([]);
+    await setHidden([]);
+    expect([...(await fieldsHiddenByAnyRole(db))]).toEqual([]);
+  });
 
   it("refuses a field the kind does not have", async () => {
     await expect(
