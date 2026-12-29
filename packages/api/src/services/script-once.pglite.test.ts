@@ -250,6 +250,30 @@ describe("filing: the agent sends no key and is answered none", () => {
     await refuseScriptOnce({ personId: PERSON, jobId: body.id as string });
   });
 
+  it("answers with the card's address and the room's notice carries it, so both lead to the page that answers", async () => {
+    const before = process.env.PUBLIC_URL;
+    process.env.PUBLIC_URL = "https://pod.example.test";
+    try {
+      h.notices.length = 0;
+      const res = await post(
+        agentApp(),
+        "/script-once",
+        request({ sessionId: SESSION })
+      );
+      const body = (await res.json()) as { id: string; reviewUrl: string | null };
+      expect(body.reviewUrl).toMatch(
+        new RegExp(`^https://[^/]+/script-once/${body.id}$`)
+      );
+      expect(h.notices.map((n) => n.content).join("\n")).toContain(
+        body.reviewUrl!
+      );
+      await refuseScriptOnce({ personId: PERSON, jobId: body.id });
+    } finally {
+      if (before === undefined) delete process.env.PUBLIC_URL;
+      else process.env.PUBLIC_URL = before;
+    }
+  });
+
   it("a body that carries a key (or any unknown field) is refused", async () => {
     for (const extra of [{ secret: KEY }, { value: KEY }, { apiKey: KEY }]) {
       const res = await post(agentApp(), "/script-once", request(extra));

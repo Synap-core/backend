@@ -367,6 +367,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action installations.request",
         // A removed built-in tool made again, on (Tools › Removed).
         "action capabilities.putBackBuiltIn",
+        // A script an agent filed, run once with a key the person pastes.
+        "action scriptOnce.approve",
       ].sort()
     );
   });

@@ -63,6 +63,7 @@ import {
 } from "@synap-core/types/host-jobs";
 import { auditLog } from "../utils/audit-log.js";
 import { agentDisplayName, postSessionNotice } from "./agent-dispatch/binding-call.js";
+import { scriptOnceReviewUrl } from "../utils/pod-admin-origin.js";
 import { hostRunnerSeat } from "./agent-add.js";
 import { loadManageableMachine } from "./machine-roster.js";
 import { signalHostJobQueued } from "./host-jobs/host-job-signals.js";
@@ -169,6 +170,8 @@ export interface ScriptOnceFiled {
   id: string;
   state: "awaiting_approval";
   expiresInMinutes: number;
+  /** The card in pod admin, where the person reads, pastes the key and answers. */
+  reviewUrl: string | null;
 }
 
 export async function fileScriptOnce(args: {
@@ -264,19 +267,25 @@ export async function fileScriptOnce(args: {
       envName: spec.envName,
     },
   });
+  const reviewUrl = scriptOnceReviewUrl(id);
   if (body.sessionId) {
     const who = args.agentUserId
       ? await agentDisplayName(args.agentUserId)
       : "An agent";
     await postSessionNotice(
       body.sessionId,
-      `${who} asks to run a short script once on ${computer.name ?? "your computer"} with a key you paste. Read the script, then approve or refuse: ${spec.purpose}`,
+      `${who} asks to run a short script once on ${computer.name ?? "your computer"} with a key you paste. Read the script, then approve or refuse: ${spec.purpose}${reviewUrl ? `\nOpen it: ${reviewUrl}` : ""}`,
       `script-once:${id}:asked`
     ).catch((err: unknown) =>
       logger.warn({ err, id }, "script-once: the room was not told")
     );
   }
-  return { id, state: "awaiting_approval", expiresInMinutes: SCRIPT_ONCE_APPROVAL_MINUTES };
+  return {
+    id,
+    state: "awaiting_approval",
+    expiresInMinutes: SCRIPT_ONCE_APPROVAL_MINUTES,
+    reviewUrl,
+  };
 }
 
 // ── 2. The person reads it, pastes the key, approves ───────────────────────

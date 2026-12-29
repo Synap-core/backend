@@ -28,6 +28,14 @@ agent cannot get the key". See [The limit, in plain words](#the-limit-in-plain-w
    presence names the job and the binding but not the key (the key is left out
    of the digest that is stored as the challenge's subject:
    `PRESENCE_DIGEST_OMITS`).
+   The card is a page of pod admin, `/script-once/<id>`. The filing route's
+   answer (`reviewUrl`) and the room's notice both carry its address
+   (`scriptOnceReviewUrl`). The page reads where the request stands with
+   `scriptOnce.status` (the person's own read of what the agent may read: a
+   state, an exit code, a duration), shows the card while it waits, offers
+   Approve only for the card that was read (its `binding`), and afterwards
+   shows waiting, running, done, failed, refused or expired. The key leaves
+   the field's state when Approve is pressed.
 3. **Run.** The computer's runner (`jobKinds: ["script_once"]`) leases the job
    (no key in it), sends the `running` heartbeat, re-checks the script against
    its fingerprint and the approval, then collects the key

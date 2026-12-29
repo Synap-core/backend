@@ -74,9 +74,18 @@ export function usePresenceDoor<M extends DoorMutation<never, unknown>>(
   subjectOf: (
     input: DoorInput<M>
   ) => PresenceSubject | null | Promise<PresenceSubject | null>,
-  defaults: DoorHandlers<OutputOf<M>, DoorInput<M>> = {}
+  defaults: DoorHandlers<OutputOf<M>, DoorInput<M>> = {},
+  options: {
+    /**
+     * Keep the call's input as `variables`, like a tRPC mutation (default).
+     * A door whose input carries a secret (a key pasted for one script) keeps
+     * none: the value lives only in the call in flight.
+     */
+    keepVariables?: boolean;
+  } = {}
 ) {
   const { prove } = usePresence();
+  const keepVariables = options.keepVariables ?? true;
   // W5: a sensitive action a pod admin switched off is not proved up front.
   const choice = usePodSensitivity();
   // The session's grace window: a covered act is tried with no proof first.
@@ -125,7 +134,7 @@ export function usePresenceDoor<M extends DoorMutation<never, unknown>>(
         ) as Promise<OutputOf<M>>;
       const subject = await subjectOf(input);
       setRunning(true);
-      setVariables(input);
+      if (keepVariables) setVariables(input);
       let result: OutputOf<M>;
       try {
         result = subject
@@ -150,7 +159,7 @@ export function usePresenceDoor<M extends DoorMutation<never, unknown>>(
       (handlers.onSuccess ?? defaults.onSuccess)?.(result, input);
       return result;
     },
-    []
+    [keepVariables]
   );
   const mutate = useCallback(
     (

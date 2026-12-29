@@ -4,6 +4,8 @@
  *
  *   awaiting   the cards waiting for me: the script in clear, the computer,
  *              what it touches, the masked field's label
+ *   status     where one request stands (waiting, running, done, failed,
+ *              refused, expired): a state, an exit code, a duration, no output
  *   approve    paste the key and approve, bound to exactly what the card showed
  *   refuse     turn it down
  *
@@ -23,6 +25,7 @@ import {
   approveScriptOnce,
   listScriptOnceAwaiting,
   refuseScriptOnce,
+  scriptOnceStatus,
 } from "../services/script-once.js";
 import { SCRIPT_ONCE_SECRET_MAX_CHARS } from "@synap-core/types/host-jobs";
 
@@ -45,6 +48,22 @@ export const scriptOnceRouter = router({
     .query(async ({ ctx, input }) => {
       assertPerson(ctx);
       return listScriptOnceAwaiting(ctx.userId, input?.sessionId);
+    }),
+
+  /**
+   * The person's own read of one request: what the agent may read, and no
+   * more (`scriptOnceStatus`), so the card can say how it ended. Null when it
+   * is not this person's.
+   */
+  status: protectedProcedure
+    .input(z.object({ jobId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      assertPerson(ctx);
+      return scriptOnceStatus({
+        jobId: input.jobId,
+        personId: ctx.userId,
+        agentUserId: null,
+      });
     }),
 
   approve: credentialProcedure
