@@ -3700,7 +3700,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       const caller = await getCaller(c, {
         workspaceId: getConfinedWorkspace(c, body.workspaceId ?? null) ?? null,
         userId,
-        sessionId: body.sessionId ?? c.get("sessionId") ?? null,
+        sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
       });
       const resolvedAgentUserId =
         body.agentUserId ?? (c.get("agentUserId") as string | undefined);
