@@ -11,6 +11,11 @@ import { listSourceFiles, REPO } from "./source-scope.js";
  * and SQL text (`INSERT INTO` / `UPDATE` / `DELETE FROM` by table name or
  * `${T}`) in a template or string literal.
  *
+ * An UPDATE with no `.set(...)` chained on it is marked `unreadableSet`; a
+ * guard that reads `sets` must treat that as "cannot tell", not "no values".
+ * (An INSERT held in a variable whose `.onConflictDoUpdate` comes later is not
+ * marked: it is NOT seen.)
+ *
  * NOT seen: a table passed in as a parameter or re-exported under another name
  * from another module, `db[op](T)`, SQL assembled from separate strings,
  * migrations, and rows removed by a database cascade.
@@ -25,6 +30,12 @@ export interface TableWrite {
   within?: string;
   /** The values a write SETs (`.set(x)`, `.onConflictDoUpdate({ set })`). */
   sets: ts.Expression[];
+  /**
+   * An UPDATE whose `.set(...)` is not chained on the call (`const q =
+   * tx.update(T); await q.set(x)`): its values could not be read, so `sets` is
+   * empty and means "unknown", not "none".
+   */
+  unreadableSet?: boolean;
   /** Set for a SQL-text write: the text. */
   sql?: string;
 }
@@ -45,8 +56,12 @@ const sqlWrite = (t: Table) =>
   );
 
 /** The `.set(x)` / `.onConflictDoUpdate({ set })` values chained on a write. */
-function chainedSets(call: ts.CallExpression): ts.Expression[] {
+function chainedSets(call: ts.CallExpression): {
+  sets: ts.Expression[];
+  sawSet: boolean;
+} {
   const out: ts.Expression[] = [];
+  let sawSet = false;
   let node: ts.Node = call;
   while (
     node.parent &&
@@ -57,7 +72,10 @@ function chainedSets(call: ts.CallExpression): ts.Expression[] {
     const method = node.parent.name.text;
     const next: ts.CallExpression = node.parent.parent;
     const arg = next.arguments[0];
-    if (method === "set" && arg) out.push(arg);
+    if (method === "set" && arg) {
+      out.push(arg);
+      sawSet = true;
+    }
     if (method === "onConflictDoUpdate" && arg) {
       if (ts.isObjectLiteralExpression(arg)) {
         for (const p of arg.properties) {
@@ -70,7 +88,7 @@ function chainedSets(call: ts.CallExpression): ts.Expression[] {
     }
     node = next;
   }
-  return out;
+  return { sets: out, sawSet };
 }
 
 function enclosingName(node: ts.Node): string | undefined {
@@ -116,12 +134,15 @@ export function writesIn(
       OPS.has(node.expression.name.text) &&
       isTable(node.arguments[0])
     ) {
+      const op = node.expression.name.text as WriteOp;
+      const { sets, sawSet } = chainedSets(node);
       out.push({
         file,
         line: line(node.expression.name),
-        op: node.expression.name.text as WriteOp,
+        op,
         within: enclosingName(node),
-        sets: chainedSets(node),
+        sets,
+        ...(op === "update" && !sawSet ? { unreadableSet: true } : {}),
       });
     }
     if (

@@ -17,7 +17,7 @@ export const en = {
   "list.currentCount":
     "{n, plural, one {# package already matches the catalog: {names}.} other {# packages already match the catalog: {names}.}}",
   "list.applyNothing":
-    "{n, plural, one {Apply # update that needs nothing from you} other {Apply # updates that need nothing from you}}",
+    "{n, plural, one {Accept # update with nothing to choose} other {Accept # updates with nothing to choose}}",
   "list.applying": "Applying {done} of {n}…",
   "list.applied":
     "{n, plural, one {# update applied.} other {# updates applied.}}",
@@ -27,8 +27,6 @@ export const en = {
   "group.choice.meta": "You edited what the catalog changed",
   "group.consent.meta": "The update changes existing records",
   "group.review.meta": "Nothing changes until you say yes",
-  "group.auto": "Updates by itself, unless you edited it",
-  "group.auto.meta": "At the pod’s next start, or now",
   "group.elsewhere": "Not yours to accept",
   "group.elsewhere.meta": "Private spaces no pod admin is in",
   "group.approval.meta": "Approve the proposals first, then update",
@@ -38,6 +36,8 @@ export const en = {
   "holds.failed":
     "Couldn’t check whether any update waits on a proposal or on your OK.",
   "group.nothing.meta": "You edited it; the catalog has not changed it",
+  "list.others":
+    "{n, plural, one {One more item has a new version, and is} other {# more items have a new version, and are}} in private spaces or somebody’s own: not yours to update, so nothing changes there.",
   "group.unreadable": "Can’t check",
   "group.unreadable.meta":
     "The pod could not compare these packages with the catalog: each says why",
@@ -46,10 +46,29 @@ export const en = {
     "The pod cannot tell, so it offers no update. Your answer changes nothing in the space",
   "toName.ask": "{name} comes from",
   "toName.failed": "Your answer was not saved.",
+  "setup.fold": "Waits for your setup ({n})",
+  "setup.needs": "Waits for: {needs}",
+  "setup.finish":
+    "Once {n, plural, one {it is} other {they are}} there, update here to finish.",
+  "setup.mark": "Waits for your setup",
+  "setup.readyMark": "Ready to finish",
+  "setup.readySummary": "Everything it needed is set up.",
+  "setup.summary":
+    "Everything is installed except what needs {n, plural, one {this account} other {these accounts}}.",
+  "setup.heading": "Finish the setup",
+  "setup.rail": "Finishing {name}",
+  "setup.done": "Finished",
+  "setup.waits": "Waits for:",
+  "setup.unchecked":
+    "The pod could not check whether {n, plural, one {this is there; if it is} other {these are there; if they are}}, update here to finish:",
+  "setup.open": "Set up {name}",
+  "setup.there": "What it waited for is there now: update to finish.",
+  "stopped.mark": "Not finished",
+  "stopped.summary":
+    "Updating again finishes it {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}.",
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
-  "mark.auto": "Ready",
   "mark.owner": "Its owner accepts",
   "mark.nobody": "Nobody can accept it",
   "mark.nothing": "Yours",
@@ -57,7 +76,7 @@ export const en = {
   "mark.current": "Up to date",
   "count.both": "{n, plural, one {# to choose} other {# to choose}}",
   "count.updates":
-    "{n, plural, one {# field updates on its own} other {# fields update on their own}}",
+    "{n, plural, one {# field is new in the catalog} other {# fields are new in the catalog}}",
   "count.yours": "{n, plural, one {# stays yours} other {# stay yours}}",
   "count.same": "{n, plural, one {# the same} other {# the same}}",
   "count.data":
@@ -108,7 +127,7 @@ export const en = {
   "review.summary.consent":
     "This update changes records on your pod. Read what it does, then give your OK.",
   "review.summary.auto":
-    "The catalog changed this {kind}; nobody edited what changed, so it can update on its own.",
+    "The catalog changed this {kind}; nobody edited what changed. Untick what you do not want.",
   "review.summary.yours":
     "You edited this {kind}; the catalog has not changed what you edited.",
   "review.version": "Version",
@@ -131,7 +150,9 @@ export const en = {
   "tab.result": "Result",
   "tabs.aria": "Read this field as",
   "reading.same": "No difference here.",
-  "field.updates": "Updates to the catalog’s value on its own.",
+  "field.take": "Take the catalog’s",
+  "field.take.no":
+    "It stays as it is. Synap asks again only when the catalog changes it again.",
   "field.yours": "Stays as you wrote it: the catalog did not change it.",
   "choice.question": "What should {field} be?",
   "choice.recommended": "Recommended",
@@ -151,7 +172,7 @@ export const en = {
   "choice.mine.hint": "Stay on your text, without the catalog’s change.",
   "choice.edit.hint": "Start from both, write it yourself.",
   "consequence.catalog":
-    "{field} becomes the catalog’s. Future catalog changes reach it on their own again, until someone edits it.",
+    "{field} becomes the catalog’s. Synap asks you before the next catalog change reaches it.",
   "consequence.catalogOverlap":
     "{field} becomes the catalog’s. You lose nothing: your change is in it.",
   "consequence.combine":
@@ -163,7 +184,9 @@ export const en = {
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
   "space.choices": "Tick what you want changed",
-  "space.saidNo": "You said no before ({n})",
+  "space.saidNo": "Said no before ({n})",
+  "space.unread":
+    "What there is to choose here could not be read. Nothing here is taken as a no.",
   "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
@@ -203,13 +226,13 @@ export const en = {
     "Records the catalog’s version as the new starting point: the update leaves the list, and the next catalog change is compared with it.",
   "after.undo": "Keeps what it replaced: Undo puts it back for 30 days.",
   "after.package.add":
-    "Applies the new version as you, through the {kind}’s own update: it adds what is new and {edits, select, replaced {keeps what you edited (a playbook or a rule you changed is merged, never overwritten), except in what is listed as replaced or as following the template} unread {merges a playbook or a rule you changed, but may replace other edits: a space could not be read, so what it replaces there is not known} other {keeps what you edited (a playbook or a rule you changed is merged, never overwritten)}}.",
+    "Applies this version as you, through the {kind}’s own update: it adds what is new and {edits, select, replaced {keeps what you edited (a playbook or a rule you changed is merged, never overwritten), except in what is listed as replaced or as following the template} unread {merges a playbook or a rule you changed, but may replace other edits: a space could not be read, so what it replaces there is not known} other {keeps what you edited (a playbook or a rule you changed is merged, never overwritten)}}.",
   "after.package.stamp":
-    "Records the new version once all of it applied: the update leaves the list.",
+    "Records this version once all of it applied: the update leaves the list.",
   "after.package.noUndo":
     "There is no Undo: {edits, select, replaced {what you changed in what is listed as replaced or as following the template is lost} unread {a space could not be read, so what it replaces there is not known} other {nothing you edited is replaced}}.",
   "after.agents":
-    "Agents get the new version the next time they load it; a run already going keeps what it loaded.",
+    "Agents get it the next time they load it; a run already going keeps what it loaded.",
   "bar.update":
     "{changing, plural, one {# field changes} other {# fields change}}",
   "bar.keep":
@@ -229,7 +252,7 @@ export const en = {
   "bar.version": "The catalog named no version: reload the update.",
   "bar.applying": "Applying…",
   "bar.package":
-    "Applies the catalog’s new version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
+    "Applies the catalog’s version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
   "bar.ticked":
     "Adds what is new {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}. Only what you tick is renamed, moved or archived.",
   "bar.records": "Agree to each change to your records first.",
@@ -247,13 +270,16 @@ export const en = {
   "receipt.partly.detail":
     "{n, plural, one {One change waits} other {# changes wait}} for a pod admin, so the update stays open. Your edits were kept.",
   "receipt.applied": "Updated. {name} follows the catalog’s version {version}.",
+  "receipt.open": "The update of {name} stays open.",
+  "receipt.unread":
+    "Your answer was sent to {name}. Whether the update is finished could not be read.",
   "receipt.changed": "Changed: {fields}. What it replaced is kept for 30 days.",
   "receipt.nothing": "Your choice is recorded; nothing on the pod changed.",
   "receipt.package":
     "What the new version brings was added; {edits, select, replaced {your edits were kept, except in what was listed as replaced or as following the template} unread {some of your edits may have been replaced: a space could not be read before it} other {your edits were kept}}.",
   "receipt.proposed":
     "Sent for approval. It applies once someone with access approves it.",
-  "receipt.newChoices": "See the new choices",
+  "receipt.newChoices": "See the choices left",
   "receipt.openRequest": "Open the request",
   "receipt.next": "Next update",
   "receipt.all": "Back to updates",
@@ -270,11 +296,14 @@ export const en = {
   "installed.stop": "Stop updates for this {kind}",
   "installed.stop.hint":
     "It becomes fully yours; the catalog never changes it again",
+  "installed.lastYes": "Last update: {name} said yes, {when}.",
+  "installed.lastUndone":
+    "Last update: {name} said yes, {when}. It was undone since.",
   "installed.title": "Your installed copy",
   "installed.failed": "Couldn’t compare your installed copy with the catalog.",
   "installed.current": "Matches the catalog.",
   "installed.promise":
-    "When the catalog changes it, what nobody edited follows on its own and what you edit waits for your choice in Updates.",
+    "When the catalog changes it, the change waits for your yes in Updates.",
   "actions.title": "Its actions",
   "actions.added": "{n, plural, one {Adds # action} other {Adds # actions}}",
   "actions.changed":
@@ -302,7 +331,7 @@ export const fr: Catalog<typeof en> = {
   "list.currentCount":
     "{n, plural, one {# paquet correspond déjà au catalogue : {names}.} other {# paquets correspondent déjà au catalogue : {names}.}}",
   "list.applyNothing":
-    "{n, plural, one {Appliquer # mise à jour qui ne demande rien} other {Appliquer # mises à jour qui ne demandent rien}}",
+    "{n, plural, one {Accepter # mise à jour sans choix à faire} other {Accepter # mises à jour sans choix à faire}}",
   "list.applying": "Application {done} sur {n}…",
   "list.applied":
     "{n, plural, one {# mise à jour appliquée.} other {# mises à jour appliquées.}}",
@@ -313,8 +342,6 @@ export const fr: Catalog<typeof en> = {
   "group.choice.meta": "Vous avez modifié ce que le catalogue a changé",
   "group.consent.meta": "La mise à jour modifie des fiches existantes",
   "group.review.meta": "Rien ne change sans votre accord",
-  "group.auto": "Se met à jour seul, sauf si vous l’avez modifié",
-  "group.auto.meta": "Au prochain démarrage du pod, ou maintenant",
   "group.elsewhere": "Pas à vous d’accepter",
   "group.elsewhere.meta":
     "Des espaces privés dont aucun administrateur du pod n’est membre",
@@ -326,13 +353,14 @@ export const fr: Catalog<typeof en> = {
   "holds.failed":
     "Impossible de vérifier si une mise à jour attend une proposition ou votre accord.",
   "group.nothing.meta": "Vous l’avez modifié ; le catalogue ne l’a pas changé",
+  "list.others":
+    "{n, plural, one {Un autre élément a une nouvelle version, mais il est} other {# autres éléments ont une nouvelle version, mais ils sont}} dans des espaces privés ou à quelqu’un d’autre : ce n’est pas à vous de les mettre à jour, rien n’y change.",
   "group.unreadable": "Vérification impossible",
   "group.unreadable.meta":
     "Le pod n’a pas pu comparer ces paquets au catalogue : chacun dit pourquoi",
   "mark.choice": "Votre modification et celle du catalogue",
   "mark.consent": "Modifie vos fiches",
   "mark.review": "Prête",
-  "mark.auto": "Prête",
   "mark.owner": "À son propriétaire",
   "mark.nobody": "Personne ne peut l’accepter",
   "mark.nothing": "À vous",
@@ -341,11 +369,31 @@ export const fr: Catalog<typeof en> = {
     "Le pod ne peut pas le savoir, il ne propose donc aucune mise à jour. Votre réponse ne change rien dans l’espace",
   "toName.ask": "{name} vient de",
   "toName.failed": "Votre réponse n’a pas été enregistrée.",
+  "setup.fold": "En attente de votre configuration ({n})",
+  "setup.needs": "En attente de : {needs}",
+  "setup.finish":
+    "Une fois {n, plural, one {qu’il est là} other {qu’ils sont là}}, mettez à jour ici pour terminer.",
+  "setup.mark": "En attente de votre configuration",
+  "setup.readyMark": "Prêt à terminer",
+  "setup.readySummary": "Tout ce qu’il lui fallait est configuré.",
+  "setup.summary":
+    "Tout est installé, sauf ce qui a besoin de {n, plural, one {ce compte} other {ces comptes}}.",
+  "setup.heading": "Terminer la configuration",
+  "setup.rail": "Terminer {name}",
+  "setup.done": "Terminé",
+  "setup.waits": "En attente de :",
+  "setup.unchecked":
+    "Le pod n’a pas pu vérifier {n, plural, one {s’il est déjà là} other {s’ils sont déjà là}} ; si oui, mettez à jour ici pour terminer :",
+  "setup.open": "Configurer {name}",
+  "setup.there": "Ce qu’il attendait est là : mettez à jour pour terminer.",
+  "stopped.mark": "Pas terminé",
+  "stopped.summary":
+    "Une nouvelle mise à jour le termine {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}.",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
   "count.both": "{n, plural, one {# à choisir} other {# à choisir}}",
   "count.updates":
-    "{n, plural, one {# champ se met à jour seul} other {# champs se mettent à jour seuls}}",
+    "{n, plural, one {# champ est nouveau au catalogue} other {# champs sont nouveaux au catalogue}}",
   "count.yours": "{n, plural, one {# reste à vous} other {# restent à vous}}",
   "count.same": "{n, plural, one {# identique} other {# identiques}}",
   "count.data":
@@ -400,7 +448,7 @@ export const fr: Catalog<typeof en> = {
   "review.summary.consent":
     "Cette mise à jour modifie des fiches sur votre pod. Lisez ce qu’elle fait, puis donnez votre accord.",
   "review.summary.auto":
-    "Le catalogue a changé cet élément ({kind}) ; personne n’a modifié ce qui a changé, il peut donc se mettre à jour seul.",
+    "Le catalogue a changé cet élément ({kind}) ; personne n’a modifié ce qui a changé. Décochez ce dont vous ne voulez pas.",
   "review.summary.yours":
     "Vous avez modifié cet élément ({kind}) ; le catalogue n’a pas changé ce que vous avez modifié.",
   "review.version": "Version",
@@ -423,7 +471,9 @@ export const fr: Catalog<typeof en> = {
   "tab.result": "Résultat",
   "tabs.aria": "Lire ce champ comme",
   "reading.same": "Aucune différence ici.",
-  "field.updates": "Prend seul la valeur du catalogue.",
+  "field.take": "Prendre celle du catalogue",
+  "field.take.no":
+    "Il reste tel quel. Synap ne redemande que si le catalogue le change encore.",
   "field.yours":
     "Reste tel que vous l’avez écrit : le catalogue ne l’a pas changé.",
   "choice.question": "Que doit devenir {field} ?",
@@ -446,7 +496,7 @@ export const fr: Catalog<typeof en> = {
     "Rester sur votre texte, sans la modification du catalogue.",
   "choice.edit.hint": "Partir des deux, l’écrire vous-même.",
   "consequence.catalog":
-    "{field} prend la valeur du catalogue. Les prochains changements du catalogue s’y appliquent seuls, jusqu’à ce que quelqu’un le modifie.",
+    "{field} prend la valeur du catalogue. Synap vous demande avant d’y appliquer le prochain changement du catalogue.",
   "consequence.catalogOverlap":
     "{field} prend la valeur du catalogue. Vous ne perdez rien : votre modification y est.",
   "consequence.combine":
@@ -458,7 +508,9 @@ export const fr: Catalog<typeof en> = {
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
   "space.choices": "Cochez ce que vous voulez changer",
-  "space.saidNo": "Vous aviez dit non ({n})",
+  "space.saidNo": "Déjà refusé ({n})",
+  "space.unread":
+    "Les choix de cet espace n’ont pas pu être lus. Rien ici n’est pris pour un non.",
   "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
@@ -499,13 +551,13 @@ export const fr: Catalog<typeof en> = {
   "after.undo":
     "Garde ce qu’elle remplace : Annuler le remet en place pendant 30 jours.",
   "after.package.add":
-    "Applique la nouvelle version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et {edits, select, replaced {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé), sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {fusionne un playbook ou une règle que vous avez changé, mais peut remplacer d’autres modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé)}}.",
+    "Applique cette version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et {edits, select, replaced {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé), sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {fusionne un playbook ou une règle que vous avez changé, mais peut remplacer d’autres modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé)}}.",
   "after.package.stamp":
-    "Enregistre la nouvelle version une fois tout appliqué : la mise à jour quitte la liste.",
+    "Enregistre cette version une fois tout appliqué : la mise à jour quitte la liste.",
   "after.package.noUndo":
     "Pas d’annulation : {edits, select, replaced {ce que vous avez changé dans ce qui est indiqué comme remplacé ou comme suivant le modèle est perdu} unread {un espace n’a pas pu être lu, on ne sait donc pas ce qui y est remplacé} other {rien de ce que vous avez modifié n’est remplacé}}.",
   "after.agents":
-    "Les agents reçoivent la nouvelle version au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
+    "Les agents la reçoivent au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
   "bar.update":
     "{changing, plural, one {# champ change} other {# champs changent}}",
   "bar.keep":
@@ -526,7 +578,7 @@ export const fr: Catalog<typeof en> = {
     "Le catalogue n’a pas donné de version : rechargez la mise à jour.",
   "bar.applying": "Application…",
   "bar.package":
-    "Applique la nouvelle version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
+    "Applique la version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
   "bar.ticked":
     "Ajoute ce qui est nouveau {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}. Seul ce que vous cochez est renommé, déplacé ou archivé.",
   "bar.records":
@@ -546,6 +598,9 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Un changement attend} other {# changements attendent}} un administrateur du pod : la mise à jour reste donc ouverte. Vos modifications sont conservées.",
   "receipt.applied":
     "Mis à jour. {name} suit la version {version} du catalogue.",
+  "receipt.open": "La mise à jour de {name} reste ouverte.",
+  "receipt.unread":
+    "Votre réponse a été envoyée à {name}. Impossible de lire si la mise à jour est terminée.",
   "receipt.changed":
     "Modifié : {fields}. Ce qui a été remplacé est gardé 30 jours.",
   "receipt.nothing": "Votre choix est enregistré ; rien n’a changé sur le pod.",
@@ -553,7 +608,7 @@ export const fr: Catalog<typeof en> = {
     "Ce qu’apporte la nouvelle version a été ajouté ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui était indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications ont pu être remplacées : un espace n’avait pas pu être lu} other {vos modifications sont gardées}}.",
   "receipt.proposed":
     "Envoyée pour approbation. Elle s’applique dès qu’une personne autorisée l’approuve.",
-  "receipt.newChoices": "Voir les nouveaux choix",
+  "receipt.newChoices": "Voir les choix restants",
   "receipt.openRequest": "Ouvrir la demande",
   "receipt.next": "Mise à jour suivante",
   "receipt.all": "Retour aux mises à jour",
@@ -571,12 +626,15 @@ export const fr: Catalog<typeof en> = {
   "installed.stop": "Arrêter les mises à jour ({kind})",
   "installed.stop.hint":
     "Il devient entièrement le vôtre ; le catalogue ne le change plus jamais",
+  "installed.lastYes": "Dernière mise à jour : acceptée par {name}, {when}.",
+  "installed.lastUndone":
+    "Dernière mise à jour : acceptée par {name}, {when}. Annulée depuis.",
   "installed.title": "Votre copie installée",
   "installed.failed":
     "Impossible de comparer votre copie installée avec le catalogue.",
   "installed.current": "Correspond au catalogue.",
   "installed.promise":
-    "Quand le catalogue le change, ce que personne n’a modifié suit seul, et ce que vous modifiez attend votre choix dans Mises à jour.",
+    "Quand le catalogue le change, le changement attend votre accord dans Mises à jour.",
   "actions.title": "Ses actions",
   "actions.added":
     "{n, plural, one {Ajoute # action} other {Ajoute # actions}}",

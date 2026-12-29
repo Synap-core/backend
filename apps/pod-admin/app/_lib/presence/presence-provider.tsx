@@ -512,10 +512,14 @@ function PresenceDialog({
       onClose={decline}
       isDismissable={phase.kind !== "signing"}
       size="md"
+      // At the top on a phone: its keyboard covers the bottom half, the code
+      // field with it.
+      placement="top-center"
+      scrollBehavior="inside"
       data-presence-dialog=""
     >
       <ModalContent>
-        <ModalHeader className="flex items-center gap-2 text-[15px] font-semibold">
+        <ModalHeader className="flex items-center gap-2 type-body font-semibold">
           <Fingerprint aria-hidden className="h-4 w-4 text-primary" />
           {progress && progress.total > 1
             ? t("title.progress", {
@@ -524,7 +528,7 @@ function PresenceDialog({
               })
             : t("title")}
         </ModalHeader>
-        <ModalBody className="gap-3 text-[13px] text-foreground/85">
+        <ModalBody className="gap-3 type-caption text-foreground/85">
           {view.panel ? (
             <DeviceLinkPanel
               onDone={setUpDone}
@@ -533,14 +537,35 @@ function PresenceDialog({
           ) : (
             <>
               {doing ? (
-                <p>{t("act", { doing })}</p>
+                <p>{t(view.codeField ? "act.code" : "act", { doing })}</p>
               ) : challenge ? (
                 <ApprovingWhat
                   proposalId={challenge.proposalId}
                   label={ask?.subject.label}
+                  byCode={view.codeField}
                 />
               ) : (
                 <p>{t("action.unnamed")}</p>
+              )}
+              {view.codeField && challenge && (
+                <Input
+                  autoFocus
+                  size="sm"
+                  label={t("code.label")}
+                  description={t("code.help")}
+                  value={typedCode}
+                  onValueChange={setTypedCode}
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck="false"
+                  enterKeyHint="done"
+                  isDisabled={view.busy}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void submitCode(challenge);
+                  }}
+                  data-presence-code=""
+                />
               )}
               <div className="flex flex-col items-start gap-1">
                 <button
@@ -548,7 +573,7 @@ function PresenceDialog({
                   aria-expanded={whyOpen}
                   aria-controls="presence-dialog-why"
                   onClick={() => toggle("why", !whyOpen)}
-                  className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                  className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                 >
                   {t("whyToggle")}
                 </button>
@@ -578,7 +603,7 @@ function PresenceDialog({
                 {status}
               </p>
               {view.detail && (
-                <p className="-mt-2 text-[12px] text-foreground/45">
+                <p className="-mt-2 type-meta text-foreground/45">
                   {view.detail}
                 </p>
               )}
@@ -592,22 +617,6 @@ function PresenceDialog({
                   />
                 </div>
               )}
-              {view.codeField && challenge && (
-                <Input
-                  autoFocus
-                  size="sm"
-                  label={t("code.label")}
-                  description={t("code.help")}
-                  value={typedCode}
-                  onValueChange={setTypedCode}
-                  autoComplete="one-time-code"
-                  isDisabled={view.busy}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitCode(challenge);
-                  }}
-                  data-presence-code=""
-                />
-              )}
               {view.relayDevice !== null && (
                 <p className="text-foreground/55">
                   {view.relayDevice
@@ -620,7 +629,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("codeMode", true)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {t("presence.useCode")}
                   </button>
@@ -629,7 +638,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("codeMode", false)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {t("usePasskey")}
                   </button>
@@ -639,7 +648,7 @@ function PresenceDialog({
                     href={RECOVERY_PATH}
                     target="_blank"
                     rel="noopener"
-                    className="inline-flex min-h-8 items-center text-[12.5px] text-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta text-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
                     data-presence-lost=""
                   >
                     {t("presence.lost")}
@@ -649,7 +658,7 @@ function PresenceDialog({
                   <button
                     type="button"
                     onClick={() => toggle("setUp", true)}
-                    className="inline-flex min-h-8 items-center text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="inline-flex min-h-8 items-center type-meta font-medium text-primary underline-offset-2 hover:underline"
                     data-presence-set-up=""
                   >
                     {t("setUp")}
@@ -754,26 +763,37 @@ const TONE = {
 function ApprovingWhat({
   proposalId,
   label,
+  byCode,
 }: {
   proposalId: string;
   /** The page's heading for a request no proposal names. */
   label?: string;
+  /** The person types a code: the sentence no longer says "passkey". */
+  byCode: boolean;
 }) {
   const t = presenceT();
-  if (label) return <p>{t("action", { action: label })}</p>;
-  return <ProposalHeading proposalId={proposalId} />;
+  if (label) {
+    return <p>{t(byCode ? "action.code" : "action", { action: label })}</p>;
+  }
+  return <ProposalHeading proposalId={proposalId} byCode={byCode} />;
 }
 
-function ProposalHeading({ proposalId }: { proposalId: string }) {
+function ProposalHeading({
+  proposalId,
+  byCode,
+}: {
+  proposalId: string;
+  byCode: boolean;
+}) {
   const t = presenceT();
   const query = trpc.proposals.get.useQuery(
     { proposalId },
     { enabled: isUuid(proposalId), retry: false }
   );
   const p = query.data;
-  if (!p) return <p>{t("action.unnamed")}</p>;
+  if (!p) return <p>{t(byCode ? "action.unnamed.code" : "action.unnamed")}</p>;
   const payload =
     (p as { request?: { data?: unknown } | null }).request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
-  return <p>{t("action", { action: heading })}</p>;
+  return <p>{t(byCode ? "action.code" : "action", { action: heading })}</p>;
 }

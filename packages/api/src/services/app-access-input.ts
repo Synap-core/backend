@@ -23,7 +23,14 @@ export const AppAccessInputSchema = z.object({
       })
       .optional(),
   }),
-  write: z.object({ spaces: ids, projects: ids }),
+  write: z.object({
+    spaces: ids,
+    projects: ids,
+    // The writes also given at the POD PLACE, the rows in no space (decision
+    // 097415a5). Shape only: the ceiling refuses one the app did not declare
+    // there, or that the person (not the pod's owner) may not give.
+    podPlace: z.array(z.string().min(1).max(200)).max(512).optional(),
+  }),
 });
 
 /** Q4: where a short ask's first write lands. */

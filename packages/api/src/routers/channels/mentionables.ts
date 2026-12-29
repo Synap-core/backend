@@ -590,9 +590,9 @@ export async function listMentionables(
     id: row.id,
     name:
       row.name?.trim() ||
-      (kind === "ai_agent"
-        ? UNNAMED_AGENT_NAME
-        : (!input.rosterOnly && row.email?.trim()) || "Member"),
+      // Never the person's address: it finds them (`also`), it is not their
+      // name to others.
+      (kind === "ai_agent" ? UNNAMED_AGENT_NAME : "Member"),
     kind,
     ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
   });

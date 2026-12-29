@@ -340,15 +340,15 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain("4 need you");
   });
 
-  it("a card says how many of its pillars are moving, read from the cards themselves", async () => {
+  it("a card says how many of its spaces are moving, read from the cards themselves", async () => {
     const html = await drawHome();
-    expect(html).toContain("2 of 3 pillars moving");
-    // Project 1 came with no health: it says nothing about pillars.
-    expect(html.match(/pillars? moving/g)).toHaveLength(1);
+    expect(html).toContain("2 of 3 spaces moving");
+    // Project 1 came with no health: it says nothing about spaces.
+    expect(html.match(/spaces? moving/g)).toHaveLength(1);
     expect(callsTo("projects.get")).toEqual([]);
   });
 
-  it("one pillar reads in the singular", async () => {
+  it("one space reads in the singular", async () => {
     pod.reads["projects.adminList"] = {
       data: [
         project(1, {
@@ -356,16 +356,16 @@ describe("the projects Home, at rest", () => {
         }),
       ],
     };
-    expect(await drawHome()).toContain("1 of 1 pillar moving");
+    expect(await drawHome()).toContain("1 of 1 space moving");
   });
 
-  it("pillars that could not be read are said so, never as none moving", async () => {
+  it("spaces that could not be read are said so, never as none moving", async () => {
     pod.reads["projects.adminList"] = {
       data: [project(1, { rootHealth: { status: "unavailable" } })],
     };
     const html = await drawHome();
     expect(html).toContain(en["projects.pillarsFailed"]);
-    expect(html).not.toMatch(/pillars? moving/);
+    expect(html).not.toMatch(/spaces? moving/);
   });
 
   it("each request is a door into Requests, on that request", async () => {

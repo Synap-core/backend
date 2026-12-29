@@ -1,5 +1,5 @@
 /**
- * The needs-you FACT, through the real door, outbox and reactor: an agent
+ * The needs-you FACT, through the real door, outbox, reactions reactor and job: an agent
  * hands the person a slot → one owed fact → one push; delivering the fact
  * again pushes nothing; a push that fails leaves the fact owed and the retry
  * pushes once; a write that rolls back owes and pushes nothing.
@@ -90,10 +90,15 @@ vi.mock("../../../notifications/NotificationService.js", async (orig) => {
 import { db } from "@synap/database";
 import { dispatchOwed } from "@synap/events";
 import { blockExpectedOutput } from "../block-output.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
-  oweSessionNeedsYou,
-  registerSessionNeedsYouReactor,
-} from "../needs-you-raised.js";
+  handleReactions,
+  registerReactionsReactor,
+  REACTIONS_QUEUE,
+  type ReactionsJobData,
+} from "@synap/jobs/workers/reactions.js";
+import { pushNeedsYouReactionEffect } from "../../reactions/push-needs-you-effect.js";
+import { oweSessionNeedsYou } from "../needs-you-raised.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -110,15 +115,23 @@ const TYPE = "focus_session.needs_you_raised.completed";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
+const jobs: ReactionsJobData[] = [];
+/** Run the reactions job of this fact, as the worker would. */
+const runJob = (eventId: string) => handleReactions({ eventId });
+
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
-    send: async () => "job",
+    send: async (queue: string, data: ReactionsJobData) => {
+      if (queue === REACTIONS_QUEUE) jobs.push(data);
+      return "job";
+    },
   };
-  registerSessionNeedsYouReactor();
+  registerReactionEffect(pushNeedsYouReactionEffect);
+  registerReactionsReactor();
 }, 180_000);
 
 beforeEach(() => {
@@ -162,6 +175,8 @@ describe("the needs-you fact", () => {
     expect(await facts(id)).toHaveLength(1);
     expect(fact!.emitted).toBe(true);
     await dispatchOwed(fact!.id);
+    expect(jobs.filter((j) => j.eventId === fact!.id)).toHaveLength(1);
+    await runJob(fact!.id);
     expect(h.notified).toHaveLength(1);
     expect(h.notified[0]).toMatchObject({
       type: "session.needs_you",
@@ -170,18 +185,15 @@ describe("the needs-you fact", () => {
     });
   });
 
-  it("a push that fails leaves the fact owed, and the retry pushes once", async () => {
+  it("a push that fails fails the job, and its retry pushes once", async () => {
     const id = await session();
     h.fail = true;
     await block(id);
     const [fact] = await facts(id);
-    expect(fact!.emitted).toBe(false);
+    await expect(runJob(fact!.id)).rejects.toThrow("push write failed");
     expect(h.notified).toHaveLength(0);
     h.fail = false;
-    await q(`update event_outbox set claimed_until = null where id = $1`, [
-      fact!.id,
-    ]);
-    await dispatchOwed(fact!.id);
+    await runJob(fact!.id);
     expect(h.notified).toHaveLength(1);
   });
 

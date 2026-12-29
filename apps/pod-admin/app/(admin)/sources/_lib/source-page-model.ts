@@ -14,13 +14,41 @@
  * door, the sentences from `source-copy.ts`.
  */
 
-import { humanizeToken } from "@synap-core/types/vocabulary";
+import {
+  humanizeToken,
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { remedyWaits, type SourceRemedy } from "@synap-core/types/failures";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { en as sourceCopy } from "./source-copy";
 
 // ─── The connection's state ─────────────────────────────────────────
+
+/** How far the records inside a kind's records are (`syncStatus` → `members`). */
+export interface SourceMembers {
+  /** The members' own intake key. */
+  kind: string;
+  parents: { done: number; known: number };
+  read: number;
+  announced: number | null;
+  filling: boolean;
+  failed: number;
+  /** The raw reason they stopped: the detail, never the headline. */
+  error?: string;
+}
+
+/** A kind whose members are still missing, with the kind that lists them. */
+export interface MissingMembers {
+  parentKind: string;
+  /** How far they are, without the raw reason: a sentence never prints it. */
+  members: Omit<SourceMembers, "error">;
+  /** They stopped, for the reason in `detail`. */
+  stopped: boolean;
+  /** The raw reason: shown only behind "Details". */
+  detail: string | null;
+}
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
 export interface SyncRowInput {
@@ -44,7 +72,13 @@ export interface SyncRowInput {
   lastImport?: { proposalId: string; decision: "approved" | "declined" };
   /** The first import stopped at its item limit: its window was not covered. */
   firstImportTruncated?: { itemLimit: number; windowDays: number };
+  /** With the above: every later run reads the list on, so the rest arrives by itself. */
+  firstImportContinues?: boolean;
+  /** The person paused this kind's sync: nothing is read or written until they resume. */
+  paused?: boolean;
   counts?: { unchanged?: number };
+  /** The records inside this kind's records: how far bringing them in is. */
+  members?: SourceMembers;
   failure?: {
     remedy?: SourceRemedy;
     retryAt?: string;
@@ -125,6 +159,11 @@ export interface SourceStateView {
   lastRunAt: string | null;
   /** What failed and what to do about it; null unless the source is failing. */
   failure: SourceFailureView | null;
+  /**
+   * What is still missing inside the records it brought, when nothing more
+   * pressing is to be said (a failure, a review, a pause).
+   */
+  missing: MissingMembers | null;
   primary: SourcePrimary;
 }
 
@@ -133,6 +172,19 @@ function connectHref(
   next: { kind: string; url?: string } | undefined
 ): string | null {
   return next?.kind === "connect" && next.url ? next.url : null;
+}
+
+/**
+ * A reconnect's connect link, naming the ONE broker connection it replaces.
+ * Only Add a source's connect step reads it: any other door is left as is.
+ */
+export function replacingHref(href: string, replaces: string | null): string {
+  const url = new URL(href, "http://relative.invalid");
+  if (!replaces || !url.pathname.endsWith("/sources/add")) return href;
+  url.searchParams.set("replaces", replaces);
+  return url.host === "relative.invalid"
+    ? `${url.pathname}${url.search}`
+    : url.toString();
 }
 
 /**
@@ -171,9 +223,11 @@ export function sourceFailure(row: SyncRowInput): SourceFailureView {
 /** This connection's rows, in the provider's kind order. */
 export function connectionRows<T extends SyncRowInput>(
   rows: readonly T[],
-  connectionId: string
+  connectionIds: readonly string[]
 ): T[] {
-  return rows.filter((r) => r.connectionId === connectionId);
+  return rows.filter(
+    (r) => !!r.connectionId && connectionIds.includes(r.connectionId)
+  );
 }
 
 /** One of the caller's source connections, with its rows (one per kind). */
@@ -244,6 +298,11 @@ export function sourceState(
   let phase: SourcePhase;
   if (rows.some((r) => r.connectionState === "needs_reauth")) {
     phase = "needs_reauth";
+  } else if (
+    rows.some((r) => r.paused) &&
+    rows.every((r) => r.paused || !r.enabled)
+  ) {
+    phase = "paused";
   } else if (failedRow) {
     phase = remedyWaits(sourceFailure(failedRow).remedy) ? "waiting" : "failed";
   } else if (rows.some((r) => r.phase === "review_ready")) {
@@ -258,6 +317,14 @@ export function sourceState(
     phase = "synced";
   } else {
     phase = "not_started";
+  }
+
+  // "Up to date" is said only when what is inside the records is here too. One
+  // that stopped is waiting (its reason is the detail), else it is coming in.
+  const missing =
+    phase === "synced" || phase === "fetching" ? missingMembers(rows) : null;
+  if (missing && phase === "synced") {
+    phase = missing.stopped ? "waiting" : "fetching";
   }
 
   // A dead sign-in is the connection's, whichever kind said it: reconnecting
@@ -295,8 +362,50 @@ export function sourceState(
     tone: TONE[phase],
     lastRunAt,
     failure,
+    missing,
     primary,
   };
+}
+
+/** The first kind still missing members, one that stopped before one coming in. */
+function missingMembers(rows: readonly SyncRowInput[]): MissingMembers | null {
+  const open = rows.flatMap((r) => (r.enabled ? (missingIn(r) ?? []) : []));
+  return open.find((m) => m.stopped) ?? open[0] ?? null;
+}
+
+/** What one kind's records still miss inside them; null when nothing is missing. */
+export function missingIn(
+  row: Pick<SyncRowInput, "kind" | "members">
+): MissingMembers | null {
+  if (!row.members || !(row.members.error || row.members.filling)) return null;
+  const { error, ...members } = row.members;
+  return {
+    parentKind: row.kind,
+    members,
+    stopped: !!error,
+    detail: error?.trim() || null,
+  };
+}
+
+/** Where the members are, in one or two plain sentences. */
+export function membersSentence(
+  { parentKind, members, stopped }: MissingMembers,
+  t: TFunction<typeof sourceCopy>
+): string {
+  const words = {
+    members: resolveObjectNounPlural(members.kind).toLowerCase(),
+    parents: resolveObjectNounPlural(parentKind).toLowerCase(),
+    ...members.parents,
+  };
+  const { read, announced, failed } = members;
+  const where = stopped
+    ? t("members.stopped", words)
+    : members.parents.known === 0
+      ? t("members.notStarted", words)
+      : announced !== null && announced > read
+        ? t("members.progressOf", { ...words, read, announced })
+        : t("members.progress", { ...words, read });
+  return failed > 0 ? `${where} ${t("members.failed", { n: failed })}` : where;
 }
 
 // ─── What comes in, per kind ────────────────────────────────────────
@@ -328,11 +437,19 @@ export function landsIn(row: SyncRowInput): LandsIn {
  */
 export type RereadInvitation =
   | { reason: "truncated"; itemLimit: number; windowDays: number }
+  | { reason: "continues"; itemLimit: number }
   | { reason: "rate_limited" }
   | null;
 
 export function rereadInvitation(row: SyncRowInput): RereadInvitation {
   if (row.firstImportTruncated) {
+    // A list read by offset keeps coming at each run: nothing was left out.
+    if (row.firstImportContinues) {
+      return {
+        reason: "continues",
+        itemLimit: row.firstImportTruncated.itemLimit,
+      };
+    }
     return { reason: "truncated", ...row.firstImportTruncated };
   }
   if (
@@ -750,6 +867,8 @@ export interface FeedRowInput {
     id: string;
     title: string | null;
     profileSlug: string | null;
+    /** The record kind's own name ("Track"), as its kind says it. */
+    kindName?: string | null;
     workspaceId: string | null;
     gone?: true;
     /** A recurring series landed as one record: its next occurrence (ISO). */
@@ -760,6 +879,23 @@ export interface FeedRowInput {
   reason?: string;
   proposalId?: string;
   waitingItems?: number;
+}
+
+/**
+ * The noun of a landed record: its kind's OWN name. A record kind's slug is
+ * never an object noun (the declared kind `track` is not the goal the
+ * vocabulary calls `track`), so a slug never goes to `resolveObjectNoun`: the
+ * vocabulary answers only for a channel, and a row answered without
+ * `kindName` reads its slug humanized.
+ */
+export function landedNoun(
+  landed: NonNullable<FeedRowInput["landed"]>
+): string {
+  const named = landed.kindName?.trim();
+  if (named) return named;
+  return landed.profileSlug
+    ? humanizeToken(landed.profileSlug)
+    : resolveObjectNoun(landed.type);
 }
 
 /** A feed outcome's mark: what landed is healthy, what waits needs you. */

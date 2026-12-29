@@ -131,6 +131,10 @@ export function isSelfService(path: string): boolean {
     // need a valid Kratos session here — requiring pod_admin would 403 every
     // non-admin reviewer landing from an AI-sent /open/<id> link.
     path.startsWith("/proposal/") ||
+    // A page shared with this person by name (`/shared/<id>`).
+    // `shares.openPage` answers only the account the share names; requiring
+    // pod_admin would 403 every person a page was sent to.
+    /^\/shared\/[^/]+$/.test(path) ||
     // Signed-in `/open` is the compact web host for one entity or view.
     // `entities.get` / `views.get` re-check access server-side; requiring
     // pod_admin would 403 every non-admin operator landing from a share link.
@@ -175,11 +179,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
   // personal rows named to their person only, exceptions counted through
   // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
-  // Know-how › Skills, read-only: the instruction skills they can see, the
-  // reads Tools makes (`skills.list {allSpaces}`, floored by
-  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
-  // makes no write; a member's row opens `/open/skill/<id>`, which
-  // re-checks. So it grants no reach.
+  // Know-how › Skills, read-only: the instruction skills they can see, from
+  // `knowhow.overview` (floored as above; `workspaces.list`, their
+  // memberships, names the spaces). The page makes no write; a member's row
+  // opens `/open/skill/<id>`, which re-checks. So it grants no reach.
   "/knowhow/skills",
   // Know-how › Rules, read-only: the rules that apply to their work.
   // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,
@@ -192,7 +195,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
   // spaces, entities they may read, projects they may see), never the pod
   // admin's `adminOverview`. A member's card opens `/open/workspace/<id>`
-  // (the space's map, user-floored), and create / archive / delete are not
+  // (the space's Home, its map a tab away, user-floored), and create / archive / delete are not
   // drawn for them (each is re-checked server-side anyway). No reach.
   "/workspaces",
   // Projects, as a member's grid: `projects.cards`, floored like
@@ -220,8 +223,9 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // not drawn for a member. No reach.
   "/members",
   // Marketplace, Catalog only: `marketplace.list` is `readableBy` the
-  // caller. Its Updates and Sources views (pod admin reads) are not drawn
-  // for a member, and a member's install is a request
+  // caller. Its Sources view (pod admin reads) is not drawn for a member; its
+  // Updates view lists a member's own items (`packageUpdates.list` is floored
+  // on what they may write). A member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
   // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
@@ -263,8 +267,8 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
  * Member pages one segment under a member list: the page of one catalog
  * package (`/marketplace/<slug>`, its reads are `marketplace.get` /
  * `marketplace.list`, `readableBy` the caller; its install is a request for
- * a member). Never a sibling page the list also holds (`except`): the
- * Marketplace's Updates (`/marketplace/updates`) stays admin.
+ * a member). Never a sibling page the list also holds (`except`):
+ * `/marketplace/updates` is no package, and only sends on to the Marketplace.
  */
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
@@ -287,8 +291,20 @@ export function isOwnSpaceUpdatePath(path: string): boolean {
   return OWN_SPACE_UPDATE.test(path);
 }
 
+/**
+ * The update of a package (`/marketplace/updates/<slug>`): `packageUpdates.get`
+ * / `applyUpdate` / `undo` / `detach` answer a member for the items they may
+ * write themselves, and for no other (`whose-update.ts`). No reach.
+ */
+const OWN_ITEMS_UPDATE = /^\/marketplace\/updates\/[^/]+$/;
+
 export function isMemberConsolePath(path: string): boolean {
-  if (MEMBER_CONSOLE_PATHS.has(path) || isOwnSpaceUpdatePath(path)) return true;
+  if (
+    MEMBER_CONSOLE_PATHS.has(path) ||
+    isOwnSpaceUpdatePath(path) ||
+    OWN_ITEMS_UPDATE.test(path)
+  )
+    return true;
   return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
     if (!path.startsWith(`${parent}/`)) return false;
     const rest = path.slice(parent.length + 1);
@@ -334,6 +350,7 @@ const BANNED_ADMIN_PREFIXES = [
   "d/",
   "open/",
   "proposal/",
+  "shared/",
   "connect",
   "connection-requests/",
   "device",

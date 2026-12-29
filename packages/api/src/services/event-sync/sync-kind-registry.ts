@@ -80,6 +80,12 @@ export type SyncCounts = {
   /** Absent on state written before it existed. */
   byProfile?: SyncProfileCounts;
   /**
+   * Records whose universal code another record the owner can see already
+   * holds (`same-as.ts`): neither was changed and they were not merged. Absent
+   * when none.
+   */
+  sameAsHeld?: number;
+  /**
    * Of `skipped`, the records each intake rule skipped, by rule key (the
    * person's rules, applied before anything is written). Absent when no rule
    * skipped anything.
@@ -110,6 +116,12 @@ export interface SyncKindContext {
   owner: string;
   /** Effective workspace lens of the connection's tool row (null = pod-wide). */
   workspaceId: string | null;
+  /**
+   * The space the tool row itself is used in (null = pod-wide), kept when a
+   * kind's own landing replaces `workspaceId`: another kind landed by the same
+   * run (a parent's members) starts its own search from it.
+   */
+  toolWorkspaceId?: string | null;
   /** The `secrets` connection row id. */
   connectionId: string;
   /**
@@ -140,6 +152,13 @@ export interface SyncKindContext {
 export interface KindLanding {
   /** The space the records land in (null: a pod-level kind). */
   workspaceId: string | null;
+  /**
+   * The space a record of a POD-LEVEL kind is filed for (`home_workspace_id`):
+   * the one space the owner can write in that homes the kind. Only for filing:
+   * `workspaceId` stays null, it scopes the connection's rule, the proposal and
+   * the dedup. Null/absent = the kind has no single home space.
+   */
+  homeWorkspaceId?: string | null;
   /** The declared type of each property the mapping fills, by slug. */
   valueTypes: ReadonlyMap<string, DeclaredValueType>;
 }
@@ -250,8 +269,27 @@ export interface SyncKindHandler {
    * What the source wrote into a record it is about to create, as the text a
    * link's `sync_hash` keeps (`declared-record-kinds.ts`): carried on the first
    * import's operations, so the approval stamps it when it creates the link.
+   * `fillOnly`: the link is a SECOND link of a record another source already
+   * holds (matched by a universal code, `same-as.ts`): it writes nothing now
+   * and later fills only what is empty, so its digests claim no value.
    */
-  linkSyncHash?(entity: SyncGraphEntity): string | undefined;
+  linkSyncHash?(
+    entity: SyncGraphEntity,
+    opts?: { fillOnly?: boolean }
+  ): string | undefined;
+  /**
+   * Register the universal codes a record carries (`same-as.ts`) on the entity
+   * it landed on, in the landing's transaction: a record just created, or an
+   * existing one matched by its link. `registered` = codes newly written;
+   * `held` = codes another record the owner can see already holds (nothing is
+   * changed on either, and the two are never merged: that needs a person).
+   */
+  registerCodes?(
+    entityId: string,
+    entity: SyncGraphEntity,
+    ctx: SyncKindContext,
+    tx: SyncWriteTx
+  ): Promise<{ registered: number; held: number }>;
   /**
    * A record this run just CREATED (a steady write), in the same transaction:
    * the kind records what the source wrote, so a later refresh can tell the
@@ -270,6 +308,19 @@ export interface SyncKindHandler {
    * keeps `recordsSince` (the earliest time whose records are not stored).
    */
   writesRecords?: boolean;
+  /**
+   * The kind is read live: the person sees its list read on demand
+   * (`connectors.liveRecords`) and the engine never copies it (no lease, no
+   * read, no queue, no re-read). Declared by the mapping's `mode: "live"`.
+   */
+  live?: boolean;
+  /**
+   * The kind reads a list by offset: a first import that stopped at its item
+   * limit is not final, every later run reads on from where it stopped. The
+   * Source page then says the rest arrives in the next runs, not that it was
+   * left out.
+   */
+  continuesAfterFirstImport?: boolean;
   /**
    * Whether the provider's connections live with the connection broker (Nango):
    * a failed run is then reported to the broker's operator as well as recorded
@@ -437,13 +488,22 @@ export function classifySyncRead(
  * "this page was empty".
  */
 export async function readVerbPage(
-  ctx: SyncKindContext,
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "owner" | "workspaceId" | "connectionId" | "toolId"
+  >,
   verbId: string,
-  parameters: Record<string, unknown>
+  parameters: Record<string, unknown>,
+  /** The live read of a source: the one caller of a live source's verbs. */
+  opts: { liveRead?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   const cap = await executeCapability({
     verbId,
     parameters,
+    ...(opts.liveRead ? { liveRead: true } : {}),
+    // A source is only ever read: a mapping is data, so the verb it names is
+    // refused at the run door unless that verb changes nothing.
+    requireReadOnly: true,
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
     connectionSelector: { connectionId: ctx.connectionId },

@@ -424,7 +424,7 @@ describe("tripwire: currentStage advances go through ONE door", () => {
  * wave 5: gate executor + routers, with L7.
  *
  * NOT counted (named in the door's header, not debt): a subject that already
- * holds the value, a failed subject write, a kind with no declared lifecycle.
+ * holds the value, a refused subject write, a kind with no declared lifecycle.
  */
 describe("shrink-only: direct current_stage writers that bypass step = status", () => {
   /** Lower these when a writer is retired; never raise them. */

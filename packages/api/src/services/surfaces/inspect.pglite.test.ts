@@ -90,7 +90,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => randomUUID() }),
 }));
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -421,6 +420,28 @@ describe("GET /surfaces/inspect", () => {
         { source: `cell:${LIST}`, reason: expect.stringContaining("built-in") },
       ])
     );
+  });
+
+  it("a whiteboard: its layout, and never `places no cells`; another view has none", async () => {
+    // Revert: `target.board ? boardLayout(...)` in `inspectSurface`, or
+    // `BOARD_CELLS_NOT_INSPECTED`.
+    const board = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, category, config)
+       values ($1,$2,$3,'Map','whiteboard','composed','{}'::jsonb)`,
+      [board, WA, A]
+    );
+    const { status, body } = await inspect({ kind: "view", id: board });
+    expect(status).toBe(200);
+    // This board has no document: the check could not run, and says so.
+    expect(body.layout).toMatchObject({
+      status: "unavailable",
+      reason: expect.stringContaining("could not be read"),
+    });
+    expect(body.reads.reason).toContain("synap_read_board");
+    expect(body.tokens.reason).not.toContain("places no cells");
+    const other = await inspect({ kind: "view", id: VIEW });
+    expect(other.body).not.toHaveProperty("layout");
   });
 
   it("a built-in cell type alone: every check unavailable, never ok with nothing in it", async () => {

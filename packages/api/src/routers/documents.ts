@@ -38,9 +38,9 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
-  eventRepository,
   createDocumentWithContent,
   createHtmlPage,
+  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -48,6 +48,16 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
+import {
+  isSourceChanged,
+  makePageFromDocument,
+  PageEditedError,
+  pageVariables,
+  readMadeFrom,
+} from "../services/make-page/make-page.js";
+import { madePagesOf } from "../services/make-page/made-pages.js";
+import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
@@ -57,6 +67,7 @@ import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   canEditDocument,
+  isReleasedOnlyReader,
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
@@ -78,6 +89,7 @@ import {
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
 import {
+  assertGuestMayReadVersion,
   readCurrentDocumentBody,
   readDocumentAt,
 } from "../services/document-patch/read-document-at.js";
@@ -86,6 +98,7 @@ import {
   servedRevision,
 } from "../services/document-patch/document-at.js";
 import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { createDocumentOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -335,16 +348,20 @@ export const documentsRouter = router({
         docType === "html"
           ? assertHtmlPage({ content: createInput.content, reads: input.reads })
           : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...createInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...createInput,
-            type: docType,
-            mimeType: mimeTypeForDocType(docType),
-          });
+      // The document and its `document.create` fact commit together.
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...createInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...createInput,
+                type: docType,
+                mimeType: mimeTypeForDocType(docType),
+              }),
+        (doc) => doc.id
+      );
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -407,22 +424,180 @@ export const documentsRouter = router({
       const page = isPage
         ? assertHtmlPage({ content: input.content, reads: input.reads })
         : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...uploadInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...uploadInput,
-            type: docType,
-            language: input.language || undefined,
-            mimeType,
-          });
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...uploadInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...uploadInput,
+                type: docType,
+                language: input.language || undefined,
+                mimeType,
+              }),
+        (doc) => doc.id
+      );
 
       return {
         status: "created",
         message: "Document uploaded",
         documentId: document.id,
+      };
+    }),
+
+  /**
+   * MAKE A PAGE FROM A DOCUMENT: a plain template fill of the document's text
+   * by a recipe (a type, a template, its settings), written through the ONE
+   * html page door as a page that remembers its source (`metadata.madeFrom`).
+   * Again for the same document, type and template = a NEW VERSION of that
+   * page, the old one kept in its history. A person's write: it applies. An agent is
+   * refused here (`isAgentCaller`): it writes pages through the Hub door,
+   * where a write is a proposal.
+   */
+  makePage: podProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        type: z.string(),
+        template: z.string(),
+        /** A setting left out takes its default; an unknown one is refused. */
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+        /** The language of the words the template adds. */
+        lang: z.enum(["en", "fr"]).default("en"),
+        /**
+         * Replace changes made to the page by hand since it was made. Without
+         * it they answer CONFLICT and nothing is written.
+         */
+        replaceEdits: z.boolean().default(false),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      // A person's door (the library's rule, `agent-door.ts`): an agent's page
+      // is written through `create_document`, where a write is a proposal; it
+      // never makes one here, so nothing it does skips governance.
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A person makes a page from a document. An agent writes a page with create_document, where the write is a proposal.",
+        });
+      }
+      const userId = requireUserId(ctx.userId);
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
+      const source = await loadReadableDocument(userId, input.documentId);
+      // The page lands where its document lives; writing there is checked on
+      // that space, never on a request-supplied id.
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: source.workspaceId,
+        ownerId: userId,
+      });
+      const body = await readCurrentDocumentBody(source);
+      if (body.omitted || !readsAsMarkdown(source, body.content)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+        });
+      }
+      const result = await makePageFromDocument({
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        source: {
+          id: source.id,
+          title: source.title,
+          workspaceId: source.workspaceId,
+          contentRevision: source.contentRevision,
+          variables: await pageVariables(source),
+        },
+        markdown: readableMarkdown(body.content),
+        recipe: parsed.recipe,
+        lang: input.lang,
+        replaceEdits: input.replaceEdits,
+      }).catch((error: unknown) => {
+        throw error instanceof PageEditedError
+          ? new TRPCError({ code: "CONFLICT", message: error.message })
+          : error;
+      });
+      return result;
+    }),
+
+  /**
+   * The document's own facts a made page may show (`{{owner}}`, `{{date}}`),
+   * as `makePage` reads them: the panel's preview draws with the same ones.
+   */
+  pageVariables: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) =>
+      pageVariables(
+        await loadReadableDocument(requireUserId(ctx.userId), input.documentId)
+      )
+    ),
+
+  /**
+   * The pages made from this document that the caller may read, and which of
+   * them anyone can open (`services/make-page/made-pages.ts`).
+   */
+  madePages: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      await loadReadableDocument(userId, input.documentId);
+      return madePagesOf(
+        {
+          userId,
+          agentUserId: ctx.agentUserId ?? null,
+          source: ctx.source ?? null,
+          keyType: ctx.keyType ?? null,
+        },
+        input.documentId
+      );
+    }),
+
+  /**
+   * Where a made page came from: its source document (when the caller may
+   * read it) and whether the source moved on since the page was made.
+   * `madeFrom: null` = this page was not made from a document.
+   */
+  pageSource: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const page = await loadReadableDocument(userId, input.documentId);
+      const madeFrom = readMadeFrom(page.metadata);
+      if (!madeFrom) return { madeFrom: null };
+      let source: { id: string; title: string; revision: number } | null = null;
+      try {
+        const row = await loadReadableDocument(userId, madeFrom.documentId);
+        source = {
+          id: row.id,
+          title: row.title,
+          revision: row.contentRevision,
+        };
+      } catch (error) {
+        // Only "you cannot read it / it is gone" reads as no source; any
+        // other failure fails the read.
+        if (!(error instanceof TRPCError && error.code === "NOT_FOUND")) {
+          throw error;
+        }
+      }
+      return {
+        madeFrom: {
+          documentId: madeFrom.documentId,
+          revision: madeFrom.revision,
+          recipe: madeFrom.recipe,
+          lang: madeFrom.lang,
+        },
+        source,
+        changed: source
+          ? isSourceChanged(madeFrom.revision, source.revision)
+          : false,
       };
     }),
 
@@ -460,7 +635,11 @@ export const documentsRouter = router({
       //     never downloaded (`readOmitsStoredBody`): `content` is "" and
       //     `contentOmitted` says so, with the file door that signs them.
       // One reader with the `at` read (`readCurrentDocumentBody`).
-      const current = await readCurrentDocumentBody(document);
+      // A project guest reads the document as RELEASED, never its working
+      // draft (no release: NO_RELEASE, as `getAt`).
+      const current = (await isReleasedOnlyReader(userId, document))
+        ? await readDocumentAt(userId, input.documentId, "released")
+        : await readCurrentDocumentBody(document);
       const omitted = current.omitted;
       let content = current.content;
 
@@ -788,6 +967,7 @@ export const documentsRouter = router({
       await Promise.allSettled(
         versions
           .map((version) => version.storageKey)
+          .concat(pagePreviewKeys(document.metadata))
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );
@@ -847,8 +1027,23 @@ export const documentsRouter = router({
         input.documentId
       );
 
+      // A project guest lists RELEASES at or before the current one only.
+      const guestCeiling = (await isReleasedOnlyReader(
+        requireUserId(ctx.userId),
+        document
+      ))
+        ? document.releasedVersionId
+          ? drizzleSql`${documentVersions.kind} = 'release' and ${documentVersions.releaseNumber} <= (
+              select r.release_number from document_versions r
+               where r.id = ${document.releasedVersionId}
+                 and r.document_id = ${document.id} and r.kind = 'release')`
+          : drizzleSql`false`
+        : undefined;
       const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
+        where: and(
+          eq(documentVersions.documentId, input.documentId),
+          guestCeiling
+        ),
         orderBy: desc(documentVersions.createdAt),
         limit: input.limit,
       });
@@ -960,7 +1155,13 @@ export const documentsRouter = router({
 
       // Verify the caller may read the parent document before returning
       // content (the version row carries no user/workspace of its own).
-      await loadReadableDocument(requireUserId(ctx.userId), version.documentId);
+      const reader = requireUserId(ctx.userId);
+      const document = await loadReadableDocument(reader, version.documentId);
+      // A project guest previews RELEASED versions only (a draft answers as a
+      // missing version).
+      if (await isReleasedOnlyReader(reader, document)) {
+        await assertGuestMayReadVersion(document, version.id);
+      }
 
       const content = await readDocumentVersionContent(version);
 

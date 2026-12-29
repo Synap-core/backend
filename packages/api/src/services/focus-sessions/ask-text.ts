@@ -11,7 +11,7 @@
  * that only restates the label earns the writer a hint.
  */
 
-import { askTextRestates } from "@synap-core/types/ask";
+import { askPromptOf, askTextRestates } from "@synap-core/types/ask";
 
 /** The same words, once case, punctuation and a verb prefix are folded. */
 function sameAskText(a: string, b: string): boolean {
@@ -24,17 +24,13 @@ interface AskTextSlot {
   ask?: { mode: string; prompt?: string | null } | null;
 }
 
-function confirmPrompt(slot: AskTextSlot): string {
-  return slot.ask?.mode === "confirm" ? (slot.ask.prompt?.trim() ?? "") : "";
-}
-
 /**
  * The slot without a `why` that repeats its confirm prompt: dropped when it is
  * the prompt, cut when it ends with it. The same object when nothing repeats.
  * Pure.
  */
 export function withoutRestatedWhy<T extends AskTextSlot>(slot: T): T {
-  const prompt = confirmPrompt(slot);
+  const prompt = askPromptOf(slot.ask);
   const why = slot.why?.trim() ?? "";
   if (!prompt || !why) return slot;
   if (sameAskText(why, prompt)) {
@@ -59,7 +55,7 @@ export function restatedAskHints(
   const hints: string[] = [];
   for (const slot of slots) {
     if (slot?.owner !== "human") continue;
-    const prompt = confirmPrompt(slot);
+    const prompt = askPromptOf(slot.ask);
     if (!prompt || !sameAskText(prompt, slot.label)) continue;
     hints.push(
       `"${slot.label}": the prompt repeats the label. Make the label a short key (a few words) and the prompt the question, with what each answer does (yes / no descriptions).`

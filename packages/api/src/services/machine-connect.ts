@@ -49,13 +49,10 @@ import {
   isNull,
   lt,
   or,
-  sql,
   drizzleSql,
   notAnAppAgent,
   newAgentPostureForPod,
   readReversibleDefault,
-  ApiKeyRepository,
-  EventRepository,
 } from "@synap/database";
 import {
   BOX_RUNNER_SCOPE,
@@ -118,6 +115,7 @@ import {
   wearDecidedRole,
 } from "./agent-identity-service.js";
 import { createAndVerifyHubInboundKey } from "./external-registration.js";
+import { owingKeyStore } from "./owing-key-create.js";
 import { ensureComputerDevice } from "./fleet/devices.js";
 import {
   AGENT_KEY_ROTATION_LEAD_DAYS,
@@ -1531,8 +1529,10 @@ async function mintForApprovedRequest(
     reason: MACHINE_RECONNECTED_REPLACED,
   });
   const nowMs = Date.now();
+  // The key and its `apiKey.create` fact commit together.
+  const keys = owingKeyStore();
   const registration = await createAndVerifyHubInboundKey(
-    new ApiKeyRepository(db, new EventRepository(sql)),
+    keys.store,
     {
       keyName: `${computerName} (computer)`,
       scope: [
@@ -1556,6 +1556,7 @@ async function mintForApprovedRequest(
     approverId,
     machineId
   );
+  await keys.deliver(approverId);
   if (registration.outcome !== "CONNECTED_VERIFIED")
     throw new Error(
       `Computer key failed verification: ${registration.verificationError ?? registration.outcome}`

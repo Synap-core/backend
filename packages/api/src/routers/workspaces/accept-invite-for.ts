@@ -11,8 +11,9 @@
  * CP's invite row stayed pending forever. Both now call this.
  *
  * Kept from the access rules it must not bend (console-security #72): a pod
- * invite fans out over ORDINARY spaces only (`listPodInviteFanOutWorkspaceIds`,
- * never a system space such as pod-admin), and `pod_members` records the
+ * invite seats the person in the spaces open to the pod only
+ * (`listPodInviteSpaces`: never a members-only space, never a system space such
+ * as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role.
  *
  * A PROJECT invite (0529: a record shared with a person by email, written only
@@ -23,6 +24,14 @@
  * existing membership of any role is kept as it is (an invite never demotes
  * or promotes). A project invite is pod-local: the CP is told nothing of it
  * (it only emailed the link).
+ *
+ * A PAGE invite (0588: one page shared with one person) gives the account that
+ * page and NOTHING else: no seat of any kind (`acceptPageInvite`). It needs the
+ * exact invited email, is spent in the same transaction, and like a project
+ * invite is pod-local.
+ *
+ * An invite of any OTHER type (written by a newer version, read after a
+ * rollback) is refused and stays unspent: it is never taken for a pod invite.
  *
  * One exception, by design: an OWNERSHIP invite ("Change the owner", a pod
  * invite whose role is `owner`; only the pod's owner makes one with
@@ -43,8 +52,7 @@ import {
   WorkspaceMemberRepository,
   ensureTeamPersonForMember,
   recordInviteAcceptance,
-  listPodInviteFanOutWorkspaceIds,
-  ProjectMemberRepository,
+  listPodInviteSpaces,
   projectMembers,
   projects,
   inArray,
@@ -59,6 +67,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { addProjectMemberOwing } from "../../services/project-member-fact.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
 import {
   backfillManagedPodSynapAiReach,
@@ -69,6 +78,8 @@ import {
   notifyCpInviteLifecycle,
   type CpOwnershipChange,
 } from "./helpers.js";
+import { unknownInviteTypeError } from "./invite-type.js";
+import { acceptPageInvite } from "../../services/sharing/page-share-rows.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -78,7 +89,10 @@ export type InviteAccepted =
   | {
       status: "accepted";
       type: "pod";
+      /** The seats this accept made (one already held is not counted). */
       workspacesJoined: number;
+      /** The spaces open to the pod, which the person is now in. */
+      spaces?: Array<{ id: string; name: string }>;
       /** An ownership invite: the person now owns the pod. */
       becameOwner?: true;
     }
@@ -90,6 +104,12 @@ export type InviteAccepted =
       seated: boolean;
       /** The record the share named: where the person lands. */
       resource: { type: "entity" | "document" | "view"; id: string } | null;
+    }
+  | {
+      status: "accepted";
+      type: "page";
+      /** Where the person lands: `/shared/<shareId>`. */
+      shareId: string;
     };
 
 /**
@@ -111,6 +131,26 @@ export async function acceptInviteFor(
 ): Promise<InviteAccepted> {
   if (isOwnershipInvite(invite)) {
     return acceptOwnershipInvite(invite, user);
+  }
+  if (invite.type === "page") {
+    const { shareId, workspaceId } = await acceptPageInvite(
+      invite,
+      user,
+      async (tx) => {
+        await recordInviteAcceptance(invite, user.id, tx);
+        await tx.delete(invites).where(eq(invites.id, invite.id));
+      }
+    );
+    await auditLog({
+      subjectType: "sharing",
+      action: "update",
+      phase: "completed",
+      subjectId: shareId,
+      userId: user.id,
+      workspaceId: workspaceId ?? undefined,
+      data: { op: "page_share_joined", shareId, inviteId: invite.id },
+    });
+    return { status: "accepted", type: "page", shareId };
   }
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so
@@ -177,10 +217,11 @@ export async function acceptInviteFor(
     };
   } else if (invite.type === "project") {
     accepted = await seatProjectGuest(invite, user.id);
-  } else {
+  } else if (invite.type === "pod") {
     // Pod invite: durable pod membership (always a plain member), then the
-    // ordinary spaces only — a system space (pod-admin) is never fanned into,
-    // so an invite's role can never become pod admin. A person removed before
+    // spaces open to the pod only — a members-only space is entered by its own
+    // invite, and a system space (pod-admin) never, so an invite's role can
+    // never become pod admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
     await db
@@ -199,13 +240,18 @@ export async function acceptInviteFor(
       );
     // `db` named on purpose: the helpers default to the database package's
     // own client, and the accept reads and writes through ONE connection.
-    const fanOutIds = await listPodInviteFanOutWorkspaceIds(db);
-    for (const workspaceId of fanOutIds) await joinSpace(workspaceId);
+    const spaces = await listPodInviteSpaces(db);
+    let seated = 0;
+    for (const space of spaces) if (await joinSpace(space.id)) seated += 1;
     accepted = {
       status: "accepted",
       type: "pod",
-      workspacesJoined: fanOutIds.length,
+      workspacesJoined: seated,
+      spaces,
     };
+  } else {
+    // Nothing is written before this line: the invite stays as it was.
+    throw unknownInviteTypeError();
   }
 
   await recordInviteAcceptance(invite, user.id, db);
@@ -272,19 +318,13 @@ async function seatProjectGuest(
       resource,
     };
   }
-  const dbConn = await getDb();
-  const member = await new ProjectMemberRepository(dbConn, eventRepository).add(
-    { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
-    userId
-  );
-  await auditLog({
-    subjectType: "projectMember",
-    action: "create",
-    phase: "completed",
-    subjectId: member.id,
-    userId,
-    workspaceId: project.workspaceId ?? undefined,
-    data: {
+  // The seat and its `projectMember.create` fact commit together; the log row
+  // is the fact's one events row.
+  await addProjectMemberOwing({
+    member: { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
+    actingUserId: userId,
+    workspaceId: project.workspaceId ?? null,
+    auditData: {
       projectId,
       role: "guest",
       inviteId: invite.id,
@@ -423,17 +463,22 @@ async function acceptOwnershipInvite(
   // 2026: optimistic, no friction for the new owner), whatever its builder
   // used while setting it up. Through the one mode writer, in the managing
   // admin's name, so Approvals shows who chose it. The new owner changes it
-  // in Settings › Approvals. Non-fatal: the hand-over has committed.
-  try {
-    await setPodGovernanceMode(db, {
-      mode: DEFAULT_POD_GOVERNANCE_MODE,
-      userId: invite.invitedBy,
-    });
-  } catch (err) {
-    logger.warn(
-      { err },
-      "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
-    );
+  // in Settings › Approvals. Only at the FIRST hand-over: when the owner
+  // passes an already managed pod on, the mode they chose stays, and the
+  // mode is never set in the name of the one who is handing over (who is
+  // not its manager). Non-fatal: the hand-over has committed.
+  if (handover.firstHandover) {
+    try {
+      await setPodGovernanceMode(db, {
+        mode: DEFAULT_POD_GOVERNANCE_MODE,
+        userId: handover.managedBy.userId,
+      });
+    } catch (err) {
+      logger.warn(
+        { err },
+        "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
+      );
+    }
   }
   // The pod is managed from now on: every member's AI gets the same default,
   // once (stamped; a failed member is retried at the next boot).
@@ -503,5 +548,8 @@ async function tellCpOwnershipChanged(
     actorEmail: user.email ?? undefined,
     actorUserId: user.id,
     ownership,
+    // The CP learns the new owner from this notice alone: a failed try is
+    // queued and tried again.
+    retryIfFailed: true,
   });
 }

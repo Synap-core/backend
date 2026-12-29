@@ -8,7 +8,8 @@
  * slots, the read floor of a notification's container, the needs-you session
  * populations), as one `IN (...)` read bounded by the page: never one query
  * per row (`rules/read-performance`). The same exposure as the Next-moves
- * read (`next-moves.ts`): a session the viewer reads names its goal.
+ * read (`next-moves.ts`): a session the viewer reads names its goal, unless
+ * the calling key may not read goals (its grant): the row then names none.
  *
  * A failed read THROWS: the caller decides (a row without its goal name is
  * still the row; see `withGoals` in `routers/signals.ts`).
@@ -21,6 +22,7 @@ import {
   isNotNull,
   projectTracks,
 } from "@synap/database";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import type { Signal, SignalGoal } from "./needs-you-union.js";
 
 /** The session a needs-you row belongs to: its group, else its source or door. */
@@ -55,7 +57,12 @@ export async function readSessionGoals(
   const tracks = await database
     .select({ id: projectTracks.id, name: projectTracks.name })
     .from(projectTracks)
-    .where(inArray(projectTracks.id, trackIds));
+    .where(
+      and(
+        inArray(projectTracks.id, trackIds),
+        grantReadPredicate(projectTracks)
+      )
+    );
   const nameOf = new Map(
     tracks.flatMap((t) => {
       const name = t.name?.trim();

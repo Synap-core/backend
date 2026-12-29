@@ -24,7 +24,7 @@ export function HistoryPage() {
       {subject && (
         <p
           data-history-narrowed=""
-          className="flex flex-wrap items-baseline gap-x-2 text-[12.5px] text-foreground/70"
+          className="flex flex-wrap items-baseline gap-x-2 type-meta text-foreground/70"
         >
           <span>{t("narrowed")}</span>
           <Link

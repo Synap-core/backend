@@ -14,7 +14,12 @@ import { entitiesRouter } from "../entities.js";
 import { createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 import { db } from "@synap/database";
-import { entities, documents, channels } from "@synap/database/schema";
+import {
+  channelContextItems,
+  channels,
+  documents,
+  entities,
+} from "@synap/database/schema";
 import { inArray, eq, and } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -43,6 +48,12 @@ export const contextRouter = router({
         limit: z.number().int().min(1).max(100).optional(),
         /** The page before this message (a previous read's `nextCursor`): older messages. */
         cursor: z.string().uuid().optional(),
+        /**
+         * `false`: the caller's 10 recent entities are not read, and
+         * `recentEntities` is empty. For an AI turn, which never uses them
+         * and waits for this answer. Omitted ⇒ read, as always.
+         */
+        includeRecentEntities: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -56,8 +67,12 @@ export const contextRouter = router({
       // legitimately-visible channels to membership-only.
       const thread = await db
         .select({
+          id: channels.id,
           userId: channels.userId,
           workspaceId: channels.workspaceId,
+          projectId: channels.projectId,
+          assignedAgentId: channels.assignedAgentId,
+          senderAgentId: channels.senderAgentId,
           contextSummary: channels.contextSummary,
           metadata: channels.metadata,
           contextObjectType: channels.contextObjectType,
@@ -102,27 +117,30 @@ export const contextRouter = router({
       );
       const asCaller = scopedDb(AccessContext.from(ctx));
 
-      // Get channel with context (includes channel_context_items rows)
-      const threadResult = await chatCaller.getChannel({
-        channelId: input.threadId,
-        includeContext: true,
-        includeBranches: false,
-      });
+      // Independent of each other, so they run together: every AI turn waits
+      // for this door before its first word. `getMessages` checks the owner's
+      // own channel floor (`queryChannelMessages`), so no separate channel read
+      // is made for it.
+      const [messagesResult, contextItems, recentEntities] = await Promise.all([
+        chatCaller.getMessages({
+          threadId: input.threadId,
+          limit: input.limit ?? 50,
+          cursor: input.cursor,
+        }),
+        // What is attached to the channel: ids only, resolved below as the CALLER.
+        db
+          .select({
+            objectType: channelContextItems.objectType,
+            objectId: channelContextItems.objectId,
+          })
+          .from(channelContextItems)
+          .where(eq(channelContextItems.channelId, input.threadId)),
+        // The caller's own recent entities (floored by the caller and its grant).
+        input.includeRecentEntities === false
+          ? []
+          : entitiesCaller.list({ limit: 10 }).then((r) => r.entities),
+      ]);
 
-      // Get messages
-      const messagesResult = await chatCaller.getMessages({
-        threadId: input.threadId,
-        limit: input.limit ?? 50,
-        cursor: input.cursor,
-      });
-
-      // The caller's own recent entities (floored by the caller and its grant).
-      const entitiesResult = await entitiesCaller.list({
-        limit: 10,
-      });
-
-      // Linked entities/documents from channel_context_items
-      const contextItems = threadResult.contextItems ?? [];
       const linkedEntityIds: string[] = contextItems
         .filter((i: { objectType: string }) => i.objectType === "entity")
         .map((i: { objectId: string }) => i.objectId);
@@ -193,7 +211,8 @@ export const contextRouter = router({
             db,
           });
           linkedProposal = await renderProposalForPrompt(
-            thread.contextObjectId
+            thread.contextObjectId,
+            { readerUserId: threadUserId }
           );
         } catch {
           linkedProposal = null;
@@ -202,16 +221,14 @@ export const contextRouter = router({
 
       return {
         thread: {
-          id: threadResult.channel.id,
-          userId: threadResult.channel.userId,
+          id: thread.id,
+          userId: thread.userId,
           // `channels.project_id` has existed since the project lens landed and
           // the full row is already in hand here — this projection hardcoded
           // `undefined`, so every agent turn read the thread as project-less.
-          projectId: threadResult.channel.projectId ?? undefined,
+          projectId: thread.projectId ?? undefined,
           agentId:
-            (threadResult.channel.assignedAgentId ??
-              threadResult.channel.senderAgentId) ||
-            undefined,
+            (thread.assignedAgentId ?? thread.senderAgentId) || undefined,
         },
         ...(linkedProposal
           ? { proposalId: linkedProposal.id, linkedProposal }
@@ -249,7 +266,7 @@ export const contextRouter = router({
         // Older messages exist: read them with `cursor: nextCursor`.
         hasMore: messagesResult.hasMore,
         nextCursor: messagesResult.nextCursor ?? null,
-        recentEntities: entitiesResult.entities.slice(0, 10).map((e) => ({
+        recentEntities: recentEntities.slice(0, 10).map((e) => ({
           id: e.id,
           type: e.type,
           title: e.title || null,

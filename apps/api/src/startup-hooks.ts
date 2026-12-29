@@ -30,12 +30,10 @@ import { randomUUID, randomBytes } from "crypto";
 import { sql as drizzleSql } from "drizzle-orm";
 import {
   setDynamicCorsOrigins,
-  ensureSynapCoreCapability,
-  ensureSystemSkills,
+  seedForOwner,
+  resolvePodOwnerUserId,
   adoptLegacyAppKeys,
   ensureCoreRenderers,
-  ensureCaptureAgent,
-  ensureImportPlaybookSafely,
   ensureSessionNarrativeRule,
   ensureDocumentRefresherRule,
   convergeActivatorsAtBoot,
@@ -47,12 +45,12 @@ import {
   installOfficialAgentTemplates,
   selfHealAgentTemplateLinks,
   backfillCapabilityEmits,
-  notifyCapabilityUpdatesAvailable,
   syncSpaceUpdateNotices,
   normalizeIssuerUrl,
   fetchFederationMetadata,
   syncTrustedIssuerScopeRequest,
 } from "@synap/api";
+import { seedForOwnerAtStart } from "./startup/owner-seeds.js";
 import { reconcileWorkspacesToTemplates } from "./startup/reconcile-workspaces-to-templates.js";
 import { backfillAllWorkspacesTeamPersonBridge } from "./startup/backfill-team-person-bridge.js";
 import {
@@ -711,6 +709,22 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // Pending proposals filed before every proposal bound a session get one,
+  // through the live filing's door. Idempotent: a bound row is never read
+  // again. Non-fatal; what is left is retried at the next boot.
+  try {
+    const { bindLegacyPendingProposals } = await import("@synap/api");
+    const result = await bindLegacyPendingProposals();
+    if (result.scanned > 0) {
+      logger.info(result, "Bound pending proposals that had no session");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to bind pending proposals with no session (non-fatal; retried at the next boot)"
+    );
+  }
+
   // Seed system profiles and property definitions on every startup.
   // This is idempotent — it only creates what's missing.
   // Ensures existing installations pick up new property defs added in code updates.
@@ -851,18 +865,14 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // Seed the synap-core built-in capability (Tier-0 verbs). Idempotent +
-  // non-fatal; runs after the pod-owner invariant so an owner exists to attribute
-  // the pod-wide skills to (pre-bootstrap pods are skipped and retried next boot).
-  await ensureSynapCoreCapability();
-
-  // Seed the AI-teaching-substrate baseline skills (the disk skill packages, as DB
-  // rows) — idempotent + drift-healing + non-fatal, same shape as the seeder above.
-  try {
-    await ensureSystemSkills();
-  } catch (err) {
-    logger.warn({ err }, "Failed to seed system skills on startup (non-fatal)");
-  }
+  // What belongs to the pod's owner: the built-in tools (synap-core), Synap's own
+  // skills, the capture agent, the Import playbook. Idempotent + non-fatal. After
+  // the pod-owner invariant; a pod with no owner yet gets them as soon as it
+  // has one, never at a next boot.
+  await seedForOwnerAtStart({
+    owner: resolvePodOwnerUserId,
+    seed: seedForOwner,
+  });
 
   // Move pre-0313 app keys onto their app's own agent now, so the owner can set
   // its write mode before the app's first call. Idempotent + non-fatal; a key
@@ -889,24 +899,6 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to ensure core renderers on startup (non-fatal)"
     );
   }
-
-  // Seed the pod-level CAPTURE AGENT — substrate, not surface. Fundamental
-  // capture (text/photo → governed structured entity) needs a least-privilege
-  // human-owned agent to attribute its writes to. Idempotent + drift-healing +
-  // non-fatal; runs after ensureSynapCoreCapability so a pod owner exists to
-  // own it (pre-bootstrap pods are skipped and retried next boot).
-  try {
-    await ensureCaptureAgent();
-  } catch (err) {
-    logger.warn({ err }, "Failed to seed capture agent on startup (non-fatal)");
-  }
-
-  // Seed the pod-wide Import playbook every import run follows (intake waves
-  // 3+6, decision 1ca54306). Create-only: a person's edit or archive is never
-  // overwritten. After ensureSynapCoreCapability, so a pod owner exists to
-  // own it (a pre-bootstrap pod is skipped and seeded on a later boot).
-  // Never throws.
-  await ensureImportPlaybookSafely();
 
   // Seed the D10 governance rule: an agent's update to a narrative section of
   // its OWN session's document auto-applies (with undo). A stored rule, so a
@@ -1150,20 +1142,13 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // What still waits after the pass above: the pod's admins are told. Never throws.
-  await syncSpaceUpdateNotices();
-
-  // Converge every installed capability CONTAINER to its Control-Plane template
-  // (the capability-layer counterpart to reconcileWorkspacesToTemplates above) —
-  // additively re-projects drifted skills (e.g. a `providerSpec.baseUrlOverride`
-  // fix) onto pods that already installed an older version of the template.
-  // Must run AFTER ensureSynapCoreCapability so synap-core itself is present to
+  // Compare every installed capability CONTAINER with its Control-Plane template
+  // (the capability-layer counterpart to reconcileWorkspacesToTemplates above):
+  // a new version waits for a person's yes, on Updates.
+  // Must run AFTER seedForOwner so synap-core itself is present to
   // be enumerated (though it self-converges via its own guard either way).
   try {
-    const report = await reconcileCapabilitiesToTemplates();
-    // Drift the engine deferred to a human (`updatePolicy:"notify"`) surfaces as
-    // ONE grouped bell item. Idempotent — no duplicate on an unchanged restart.
-    await notifyCapabilityUpdatesAvailable(report);
+    await reconcileCapabilitiesToTemplates();
   } catch (err) {
     logger.warn(
       { err },
@@ -1187,13 +1172,9 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // Converge every standalone-installed VIEW / SKILL / AUTOMATION to its source
-  // marketplace template (the lighter-config counterpart to the capability +
-  // workspace reconciles above). Field-level 3-way merge — never overwrites a
-  // user-edited field; a cache miss (private package) is skipped, not an error.
-  // Idempotent + non-fatal, same stance as every reconcile here.
-  // Each package it updates gets a receipt marked "on its own", so History
-  // shows what changed and offers Undo (D3).
+  // Compare every standalone-installed VIEW / SKILL / AUTOMATION / AGENT with
+  // its marketplace template. It writes no field: what changed waits for a
+  // person's yes, on Updates. Idempotent + non-fatal, as every reconcile here.
   try {
     await reconcileStandaloneConfigsToTemplates({
       receipt: { source: "automatic" },
@@ -1204,6 +1185,10 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to reconcile standalone configs to templates on startup (non-fatal)"
     );
   }
+
+  // What waits after the passes above: the people who can say yes are told, in
+  // one line. Never throws.
+  await syncSpaceUpdateNotices();
 
   // The catalog installs every official agent template on every pod (founder
   // decision D8) — from the cached catalog, so a restart installs what the

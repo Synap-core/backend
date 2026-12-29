@@ -30,10 +30,14 @@ import { INTENT_SLUG_RE } from "@synap/database/schema";
 import {
   fencedRawVerbPermission,
   GRANT_PERMISSION_MISSING_CODE,
+  intentRunPermission,
   isFencedGrant,
 } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
-import { HEALTH_READ_PERMISSION } from "../../../services/access-requests/decider.js";
+import {
+  HEALTH_READ_PERMISSION,
+  PERF_READ_PERMISSION,
+} from "../../../services/access-requests/decider.js";
 import { noteAccessRefusal } from "../../../services/access-requests/refusals.js";
 import {
   filedRequestSentence,
@@ -41,6 +45,7 @@ import {
   type RefusalRequest,
 } from "../../../services/access-requests/refusal-envelope.js";
 import { holdsHealthRead } from "../../../services/diagnose/fenced-modes.js";
+import { perfReadRefusal } from "../../../services/perf/perf-report.js";
 import { assertUserRateLimit } from "../../../middleware/ai-rate-limit.js";
 import {
   intentError,
@@ -55,7 +60,8 @@ export function takesIntentForm(): boolean {
 
 /**
  * The verb a fenced key asks for BY NAME (`FENCED_RAW_VERB_PERMISSIONS`:
- * `market.search`, `market.install`, `pod_health.read_section`), or null.
+ * `market.search`, `market.install`, `pod_health.read_section`,
+ * `perf.report`), or null.
  * Only a plain `{ verbId, … }` body: one that also names a skill, a tool or
  * an intent action is not one. The route still checks the key holds that
  * verb's permission (`admitFencedRawVerb`).
@@ -96,14 +102,34 @@ export interface FencedRawVerbRefusal {
  *    reads it (`holdsHealthRead`: pod-wide numbers, so a space pin does not
  *    narrow it, and a bare `*` never counts). Refused with
  *    `GRANT_PERMISSION_MISSING` and `missing: ['health.read']`.
+ *  - `perf.report`: the read's own rule (`perfReadRefusal`), so the route and
+ *    the read never disagree. `missing: ['perf.read']` only when granting it
+ *    would open the report.
  */
 export async function admitFencedRawVerb(
   verbId: string,
-  workspaceId: string | null | undefined
+  workspaceId: string | null | undefined,
+  /** The person the key acts for. */
+  userId: string
 ): Promise<FencedRawVerbRefusal | null> {
   const permission = fencedRawVerbPermission(verbId);
   if (permission === HEALTH_READ_PERMISSION)
     return admitHealthRead(verbId, permission);
+  if (permission === PERF_READ_PERMISSION) {
+    const refusal = await perfReadRefusal(userId);
+    if (!refusal) return null;
+    return {
+      error: refusal.message,
+      ...(refusal.permission
+        ? {
+            code: GRANT_PERMISSION_MISSING_CODE,
+            missing: [refusal.permission],
+            permission: refusal.permission,
+          }
+        : {}),
+      ...(refusal.request ? { request: refusal.request } : {}),
+    };
+  }
   const dot = verbId.indexOf(".");
   const denial = await grantWriteDenial({
     subjectType: verbId.slice(0, dot),
@@ -198,8 +224,7 @@ export const IntentUnavailableSchema = z.object({
 });
 
 /** The permission the intent doors need for `intent`, in the grant grammar. */
-export const intentRunPermission = (intent: string) =>
-  `capability.${intent}.run`;
+export { intentRunPermission };
 
 /** The run body of the intent form: nothing else is accepted from such a key. */
 export const IntentRunRequestSchema = z

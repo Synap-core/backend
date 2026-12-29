@@ -112,7 +112,7 @@ function open({ records = 0, name = "Setlist" } = {}) {
       },
       effectiveProperties: [{ slug: "venue", valueType: "string" }],
     },
-    "entities.adminListProfiles": [{ profileSlug: "setlist", count: records }],
+    "entities.countByProfileAll": { counts: { setlist: records } },
     "profiles.adminKindsOverview": [
       {
         profileId: "p1",
@@ -208,6 +208,17 @@ describe("a kind with no records", () => {
     open();
     expect(group("Works on it")).toBe("Works on itTidy a setlist");
     expect(group("Made by")).toBe("Made byPlan a show");
+  });
+
+  it("one side at a time: a record open beside the page replaces the kind's panel", () => {
+    open();
+    expect(group("Works on it")).toBeDefined();
+    act(() => root!.unmount());
+    document.body.innerHTML = "";
+    h.search = `beside=entity:${SPACE}`;
+    open();
+    expect(group("Works on it")).toBeUndefined();
+    expect(host.querySelector("aside")).toBeNull();
   });
 
   it("its ⋯ menu holds How it looks and Ask the AI to set it up", async () => {

@@ -414,7 +414,7 @@ export class ChannelRepository {
   async ensureAutomationRunChannel(
     automationId: string,
     ownerId: string,
-    workspaceId?: string,
+    workspaceId?: string | null,
     title?: string
   ): Promise<Channel> {
     const existing = await this.findAutomationRunChannel(automationId);
@@ -422,7 +422,7 @@ export class ChannelRepository {
 
     return await this.create({
       userId: ownerId,
-      workspaceId,
+      workspaceId: workspaceId ?? undefined,
       title: title ? `Runs · ${title}` : undefined,
       channelType: ChannelType.FEED,
       scope: workspaceId ? ChannelScope.WORKSPACE : ChannelScope.POD,

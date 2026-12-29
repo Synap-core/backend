@@ -41,14 +41,17 @@
  * every record the import creates carries it (`IMPORT_SOURCE_PROPERTY`), and
  * the kind, calendar and folder lists show only that vault's records, their
  * keys naming it: another vault, or the space's own records of that kind,
- * are not listed (finding 2757a0e9). Made: one list per kind with 5+ new records, one list
+ * are not listed (finding 2757a0e9). A kind list counts what it will show:
+ * the new records and the pod records this run stamps with the source. Made:
+ * one list per kind with 5+ new records, one list
  * per proposed project (pinned to it: unticking the project unticks it), a
  * calendar of the dated notes (a `date` read from `YYYY-MM-DD` names), and a
  * list per outermost `resource` / `collection` folder (a project's list
  * already covers its folder). Kind, calendar and folder lists live in the
  * import's space and need one; a project's list is pinned to its project.
- * Project lists start ticked; kind, folder and calendar lists start
- * unticked (a list of every record of one kind is offered, not assumed). A
+ * A project's list follows its project; a kind list starts ticked, so a
+ * default apply leaves a way to find what was imported; folder and calendar
+ * lists start unticked. A
  * kind, calendar or folder list that TWINS a view the space
  * already holds (`existingViews`: the same kinds and an equivalent filter or
  * folder scope, whoever made it) is proposed unticked, its reason naming the
@@ -71,7 +74,10 @@ import {
   type VaultViewProposal,
 } from "@synap-core/types/imports";
 import type { CorpusFolderEntry, CorpusMap } from "./corpus-map.js";
-import { IMPORT_SOURCE_PROPERTY } from "./import-stable-identity.js";
+import {
+  IMPORT_SOURCE_PROPERTY,
+  REFERENCE_LINK_RANK,
+} from "./import-stable-identity.js";
 import { DRAWN_FROM_NOTE_RELATION } from "./extracted-records.js";
 
 /** A folder needs this many notes to become a proposed project. */
@@ -436,7 +442,8 @@ export function planVaultStructure(
 
   // A note OUTSIDE every project whose title is a project's name joins it;
   // when that name is also its hub note's title it links to the hub (both
-  // records stay: a re-import tracks each file by its path).
+  // records stay: a re-import tracks each file by its path). The name is all
+  // that ties them, so the note `mentions` the hub.
   const titleOf = (ref: string): string => {
     const t = entityOpByRef.get(ref)?.title;
     return typeof t === "string" ? fold(t) : "";
@@ -455,16 +462,19 @@ export function planVaultStructure(
       members.push(n.ref);
       claimed.add(n.ref);
       if (!hubSameTitle || hub === n.ref) continue;
+      // The hub's own link to the note already says it, the other way round.
       const held = ops.some(
         (o) =>
           o.op === "create_relation" &&
-          o.sourceRef === n.ref &&
-          o.targetRef === hub
+          ((o.sourceRef === n.ref && o.targetRef === hub) ||
+            (REFERENCE_LINK_RANK.has(o.type) &&
+              o.sourceRef === hub &&
+              o.targetRef === n.ref))
       );
       if (!held)
         hubLinks.push({
           op: "create_relation",
-          type: "references",
+          type: "mentions",
           sourceRef: n.ref,
           targetRef: hub,
         });
@@ -619,6 +629,24 @@ export function planVaultStructure(
         const slug = entityOpByRef.get(r)?.profileSlug;
         if (slug) byKind.set(slug, (byKind.get(slug) ?? 0) + 1);
       }
+      // Pod records this run stamps with its source: its list shows them too.
+      const podKind = new Map<string, string>();
+      for (const o of entityOpByRef.values())
+        if (o.existingEntityId) podKind.set(o.existingEntityId, o.profileSlug);
+      const stampedIds = new Set(
+        ops.flatMap((o) =>
+          source &&
+          o.op === "update_entity" &&
+          o.patch.properties?.[IMPORT_SOURCE_PROPERTY] === source
+            ? [o.entityId]
+            : []
+        )
+      );
+      const stamped = new Map<string, number>();
+      for (const id of stampedIds) {
+        const slug = podKind.get(id);
+        if (slug) stamped.set(slug, (stamped.get(slug) ?? 0) + 1);
+      }
       [...byKind]
         .filter(([, n]) => n >= VAULT_KIND_VIEW_MIN)
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -635,8 +663,8 @@ export function planVaultStructure(
             {
               basis: "kind",
               kind: slug,
-              records: n,
-              tickedByDefault: false,
+              records: n + (stamped.get(slug) ?? 0),
+              tickedByDefault: true,
             },
             vaultViewKey("kind", sourced(slug))
           );

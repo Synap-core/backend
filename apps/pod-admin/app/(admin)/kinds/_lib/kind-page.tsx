@@ -36,6 +36,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
 import { openPath } from "../../../open/open-shell";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
+import { BESIDE_PARAM } from "../../../_lib/beside/beside-model";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import {
@@ -63,8 +64,8 @@ import {
   type KindOverviewLike,
   type WireFieldLike,
 } from "./kind-cards-model";
-import { HowItLooks, KindRail, RecordInspector } from "./kind-rail";
-import { KindRecordsTab, type KindRecord } from "./kind-records";
+import { HowItLooks, KindRail } from "./kind-rail";
+import { KindRecordsTab } from "./kind-records";
 import { useKindReads } from "./kind-reads";
 import { MarkSheet, NewRecordSheet } from "./kind-sheets";
 import { KindWorkTab, StageInspector } from "./kind-work";
@@ -77,10 +78,7 @@ import {
 } from "../../../_lib/kind-home/model";
 
 /** What the side panel shows: the facts, or ONE inspector in their place. */
-type Side =
-  | { type: "facts" }
-  | { type: "record"; record: KindRecord }
-  | { type: "stage"; key: string };
+type Side = { type: "facts" } | { type: "stage"; key: string };
 
 export function KindPage() {
   const t = kindsT();
@@ -94,10 +92,11 @@ export function KindPage() {
     { identifier: slug },
     { enabled: slug.length > 0, retry: false, staleTime: 60_000 }
   );
-  const counts = trpc.entities.adminListProfiles.useQuery(
-    {},
-    { staleTime: 60_000 }
-  );
+  // The ONE count door ("how many X"): the listing rule and the read floor,
+  // as the Home total and the Records frame apply them.
+  const counts = trpc.entities.countByProfileAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const overview = trpc.profiles.adminKindsOverview.useQuery(undefined, {
     staleTime: 60_000,
   });
@@ -146,6 +145,9 @@ export function KindPage() {
     // The space its views are listed in: the kind's own, else the first that
     // uses it (a pod-wide kind has no home space of its own).
     workspaceId: profile?.workspaceId ?? mine?.spaceIds[0] ?? null,
+    // Drawn, it counts the kind across the whole pod, as Records does
+    // (founder, 27 Dec 2026): never the one space its views are listed in.
+    readsIn: null,
   };
   const homeControl = useKindHomeControl(homeScope);
 
@@ -190,12 +192,12 @@ export function KindPage() {
         >
           {missing ? (
             <SectionCard title={t("page.notFound")}>
-              <p className="text-[13px] text-foreground/70">
+              <p className="type-caption text-foreground/70">
                 {t("page.notFoundHint")}
               </p>
               <Link
                 href={navHref("kinds")}
-                className="self-start text-[12.5px] font-medium text-primary hover:underline"
+                className="self-start type-meta font-medium text-primary hover:underline"
               >
                 {t("page.back")}
               </Link>
@@ -204,7 +206,7 @@ export function KindPage() {
             <ResourceRowError
               message={t("failed.title")}
               hint={
-                <p className="text-[12.5px] text-foreground/70">
+                <p className="type-meta text-foreground/70">
                   {t("failed.body")}
                 </p>
               }
@@ -233,7 +235,7 @@ export function KindPage() {
     },
   });
   const recordCount = counts.isSuccess
-    ? (counts.data.find((c) => c.profileSlug === profile.slug)?.count ?? 0)
+    ? (counts.data.counts[profile.slug] ?? 0)
     : null;
   const shapeUnknown = !role && recordCount === null && counts.isLoading;
   const shape = kindShape(role, recordCount);
@@ -440,14 +442,11 @@ export function KindPage() {
     workspaceId: profile.workspaceId ?? null,
     profileKind: profile.profileKind ?? null,
   };
+  // One side at a time: a record open beside the page (`?beside=`, the admin
+  // shell's panel, whose state is the address) takes the kind panel's place.
+  const recordBeside = Boolean(search.get(BESIDE_PARAM));
   const rail: ReactNode =
-    side.type === "record" && shownTab === "records" ? (
-      <RecordInspector
-        ctx={ctx}
-        record={side.record}
-        onClose={() => setSide({ type: "facts" })}
-      />
-    ) : side.type === "stage" && shownTab === "work" ? (
+    side.type === "stage" && shownTab === "work" ? (
       <StageInspector
         ctx={ctx}
         stageKey={side.key}
@@ -496,16 +495,20 @@ export function KindPage() {
           overflow,
           breadcrumb: crumbs,
         }}
-        rail={rail}
+        strip={
+          <>
+            {overview.isError && (
+              <ResourceRowError
+                message={t("section.failed")}
+                onRetry={() => void overview.refetch()}
+              />
+            )}
+            {tabStrip}
+          </>
+        }
+        rail={recordBeside ? undefined : rail}
         railLabel={t("rail.label", { name })}
       >
-        {overview.isError && (
-          <ResourceRowError
-            message={t("section.failed")}
-            onRetry={() => void overview.refetch()}
-          />
-        )}
-        {tabStrip}
         {body}
       </ObjectPage>
       <HomePicker scope={homeScope} control={homeControl} />

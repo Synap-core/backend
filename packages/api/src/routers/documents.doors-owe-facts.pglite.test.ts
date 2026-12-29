@@ -11,6 +11,13 @@
  *     back: the row reads as before the call, nothing is owed or logged, and
  *     an update's new body is never uploaded (the owe precedes the claim).
  *
+ * The body door (`setBodyOwingFact`) and a rename-only patch are held to the
+ * same two cases.
+ *
+ * The HUB create (content and url variants): the owed row names the space the
+ * document is saved in and the caller's session (a fact with no space starts
+ * no automation).
+ *
  * NEGATIVE CONTROLS: owe after the commit (outside the door's transaction)
  * and the rollback cases go red (the write stays); owe after the content
  * claim and "never uploaded" goes red; drop `id: owed.id` from the audit row
@@ -84,13 +91,41 @@ vi.mock("../utils/audit-log.js", async (importOriginal) => ({
     return null;
   },
 }));
+// The hub door: its key scope check, and an AI's write granted by the gate.
+vi.mock("../middleware/api-key-auth.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { t } =
+    await vi.importActual<typeof import("../trpc.js")>("../trpc.js");
+  return { ...actual, scopedProcedure: () => t.procedure };
+});
+vi.mock("../utils/permission-check.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../utils/permission-check.js")>();
+  return {
+    ...actual,
+    checkPermissionOrPropose: async (
+      o: Parameters<typeof actual.checkPermissionOrPropose>[0]
+    ) =>
+      o.source === "intelligence"
+        ? { granted: true as const }
+        : actual.checkPermissionOrPropose(o),
+  };
+});
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: async () => false,
 }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { db } from "@synap/database";
 import { documentsRouter } from "./documents.js";
+import { documentsRouter as hubDocumentsRouter } from "./hub-protocol/documents.js";
+import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
+import { materializeApprovedDocument } from "../services/proposals/materialize-approved-document.js";
+import {
+  writePatch,
+  type PatchDocumentRow,
+} from "../services/document-patch/apply-document-patch.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0502 = readFileSync(
@@ -212,6 +247,116 @@ describe("documents.update owes its fact in the update's transaction", () => {
   });
 });
 
+describe("a new body document owes its create in the create's transaction", () => {
+  const write = (title: string) =>
+    setBodyOwingFact(
+      db,
+      {
+        entityId: randomUUID(),
+        userId: USER,
+        workspaceId: WS,
+        title,
+        provenance: { createdByKind: "human", createdByUserId: USER },
+        text: "A long enough body.",
+        forceDocument: true,
+      },
+      null
+    );
+  const titled = async (title: string) =>
+    q<{ id: string }>(`select id from documents where title = $1`, [title]);
+
+  it("one owed row", async () => {
+    const made = await write("Body kept");
+    expect((await titled("Body kept")).map((r) => r.id)).toEqual([
+      made.documentId,
+    ]);
+    expect((await owedOf(made.documentId!)).map((o) => o.type)).toEqual([
+      "document.create.completed",
+    ]);
+  });
+
+  it("a failed owe leaves no document", async () => {
+    h.failOwe = "document.create.completed";
+    await expect(write("Body refused")).rejects.toThrow("owe failed");
+    expect(await titled("Body refused")).toEqual([]);
+  });
+});
+
+describe("the hub create names the saved document's space and the session", () => {
+  const session = randomUUID();
+
+  it.each([
+    ["content", { content: "# Hub\n\nBody." }],
+    ["url", { url: "https://example.test/a.pdf" }],
+  ])("%s", async (_kind, body) => {
+    const made = (await hubDocumentsRouter
+      .createCaller({ userId: USER, scopes: [], sessionId: session } as never)
+      .createDocument({
+        userId: USER,
+        workspaceId: WS,
+        title: `Hub ${_kind}`,
+        ...body,
+      })) as { documentId: string };
+    const [saved] = await q<{ workspace_id: string }>(
+      `select workspace_id from documents where id = $1`,
+      [made.documentId]
+    );
+    expect(saved!.workspace_id).toBe(WS);
+    const owed = await q<{
+      workspace_id: string | null;
+      session_id: string | null;
+    }>(
+      `select workspace_id, payload->>'sessionId' as session_id
+         from event_outbox where subject_key = $1`,
+      [`document:${made.documentId}`]
+    );
+    expect(owed).toEqual([{ workspace_id: WS, session_id: session }]);
+  });
+});
+
+describe("a rename-only patch owes its fact in the rename's transaction", () => {
+  const rename = (id: string, key: string) =>
+    writePatch({
+      doc: {
+        id,
+        title: "Seeded",
+        type: "markdown",
+        mimeType: "text/markdown",
+        workspaceId: WS,
+        userId: USER,
+        storageKey: key,
+        metadata: {},
+      } as unknown as PatchDocumentRow,
+      base: { revision: 1 },
+      baseContent: "# Seeded",
+      newContent: "# Seeded",
+      author: { kind: "user", id: USER },
+      message: "Rename",
+      diagnostics: { items: [] },
+      rename: { before: "Seeded", after: "Renamed" },
+    });
+
+  it("one owed row", async () => {
+    const doc = await seedDocument();
+    await rename(doc.id, doc.key);
+    expect((await owedOf(doc.id)).map((o) => o.type)).toEqual([
+      "document.update.completed",
+    ]);
+  });
+
+  it("a failed owe rolls the rename back, nothing owed", async () => {
+    const doc = await seedDocument();
+    h.failOwe = "document.update.completed";
+    await expect(rename(doc.id, doc.key)).rejects.toThrow();
+    const [row] = await q<{ title: string }>(
+      `select title from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row!.title).toBe("Seeded");
+    expect(await owedOf(doc.id)).toEqual([]);
+  });
+});
+
 describe("documents.delete owes its fact in the delete's transaction", () => {
   it("one owed row, and its ONE events row is the audit row under the owed id", async () => {
     const doc = await seedDocument();
@@ -274,6 +419,137 @@ describe("documents.versions.promote owes its fact in the release's transaction"
     expect(version!.kind).not.toBe("release");
     expect(await owedOf(doc.id)).toEqual([]);
     expect(completedAudits("release")).toEqual([]);
+  });
+});
+
+/**
+ * A PERSON'S (or an approved agent's) new document owes its create in the
+ * create's transaction, whichever door wrote it: the router's `create`
+ * (markdown and html page) and `upload`, `makePage`, and the approval writer
+ * (`materializeApprovedDocument`: a body, an html page, an external link).
+ * Each: exactly one owed `document.create.completed` row, and a failed owe
+ * leaves no document. Red without the fix: the row is written, nothing owed.
+ */
+describe("a new document owes its create in the create's transaction", () => {
+  const html = "<!doctype html><html><body><h1>Hi</h1></body></html>";
+  const titled = (title: string) =>
+    q<{ id: string }>(`select id from documents where title = $1`, [title]);
+
+  const doors: Array<{
+    name: string;
+    title: string;
+    write: (title: string) => Promise<void>;
+  }> = [
+    {
+      name: "documents.create (markdown)",
+      title: "Created md",
+      write: async (title) => {
+        await caller().create({ title, content: "# Body" } as never);
+      },
+    },
+    {
+      name: "documents.create (html page)",
+      title: "Created page",
+      write: async (title) => {
+        await caller().create({ title, type: "html", content: html } as never);
+      },
+    },
+    {
+      name: "documents.upload",
+      title: "Uploaded",
+      write: async (title) => {
+        await caller().upload({
+          title,
+          content: "plain words",
+          type: "markdown",
+        } as never);
+      },
+    },
+    {
+      name: "approved body (materializeApprovedDocument)",
+      title: "Approved body",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          content: "# Approved",
+          userId: USER,
+          workspaceId: WS,
+          sessionId: null,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "approved html page (materializeApprovedDocument)",
+      title: "Approved page",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          type: "html",
+          content: html,
+          userId: USER,
+          workspaceId: WS,
+          sessionId: null,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "approved external link (materializeApprovedDocument)",
+      title: "Approved link",
+      write: async (title) => {
+        await materializeApprovedDocument({
+          documentId: randomUUID(),
+          title,
+          url: "https://example.test/page",
+          userId: USER,
+          workspaceId: WS,
+          sessionId: null,
+          sourceProposalId: null,
+          draftedByAgentUserId: null,
+        });
+      },
+    },
+    {
+      name: "documents.makePage (a new page)",
+      title: "Seeded",
+      write: async () => {
+        const source = await seedDocument();
+        await caller().makePage({
+          documentId: source.id,
+          type: "page",
+          template: "blank",
+        });
+      },
+    },
+  ];
+
+  it.each(doors)("$name owes exactly one create fact", async (door) => {
+    const before = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where type = 'document.create.completed'`
+    );
+    await door.write(door.title);
+    const after = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where type = 'document.create.completed'`
+    );
+    expect(after[0]!.n - before[0]!.n).toBe(1);
+  });
+
+  it.each(doors)("$name: a failed owe leaves no document", async (door) => {
+    const rows = () =>
+      q<{ n: number }>(`select count(*)::int as n from documents`);
+    const before = (await rows())[0]!.n;
+    h.failOwe = "document.create.completed";
+    await expect(door.write(door.title + " refused")).rejects.toThrow();
+    h.failOwe = null;
+    // makePage's source is seeded first (one row), the others write nothing.
+    const seeded = door.name.startsWith("documents.makePage") ? 1 : 0;
+    expect((await rows())[0]!.n).toBe(before + seeded);
+    expect(await titled(door.title + " refused")).toEqual([]);
   });
 });
 

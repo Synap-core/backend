@@ -73,24 +73,12 @@ vi.mock("../apply-approval.js", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
 import { assertMessageAnchorAllowed } from "../../../utils/message-anchor.js";
 import { buildHandlers } from "../../mcp/handlers/build.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -167,11 +155,7 @@ const statusOf = async (id: string) =>
   ).rows[0]!.status;
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   const roles: Array<[string, string]> = [
     [OWNER, "editor"],
@@ -669,6 +653,80 @@ describe("(2) a proposal filed in a session owned by the viewer's own agent", ()
       code: "FORBIDDEN",
       message: expect.stringContaining("Only people in this session"),
     });
+    expect(h.applied).toEqual([]);
+  });
+});
+
+// ── Pod care never blocks deciding (founder, 24 Dec 2026) ──────────────────
+describe("a proposal filed in a person's Pod care session", () => {
+  const ADMIN = randomUUID();
+  const CARE = randomUUID();
+  const PLAIN = randomUUID();
+
+  /** A scanner's row for OWNER, filed in `sessionId`: no agent, no sourceId. */
+  async function fileScannerProposal(sessionId: string): Promise<string> {
+    const id = randomUUID();
+    const entityId = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, session_id, subject_user_id, data, revision_history, created_at, updated_at)
+       values ($1, 'pending', 'create', 'entity', $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, now(), now())`,
+      [
+        id,
+        entityId,
+        WS,
+        sessionId,
+        OWNER,
+        JSON.stringify({ data: { id: entityId, title: "Merge twins" } }),
+      ]
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [ADMIN]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+      [randomUUID(), WS, ADMIN]
+    );
+    for (const [id, metadata] of [
+      [CARE, '{"standing":"pod-care"}'],
+      [PLAIN, "{}"],
+    ] as const) {
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+         values ($1, $2, 'Review what the pod proposes on its own', 'active', $3::jsonb, '[]'::jsonb, now(), now(), now())`,
+        [id, OWNER, metadata]
+      );
+    }
+  });
+
+  it("an admin who is not the subject approves it", async () => {
+    const id = await fileScannerProposal(CARE);
+    await caller(human(ADMIN)).approve({ proposalId: id });
+    expect(h.applied).toEqual([id]);
+  });
+
+  it("list says the same", async () => {
+    const id = await fileScannerProposal(CARE);
+    const listed = (await caller(human(ADMIN)).list({
+      workspaceId: WS,
+      limit: 50,
+      offset: 0,
+    } as never)) as {
+      items: Array<{ id: string; viewerCanReview: boolean }>;
+    };
+    expect(listed.items.find((r) => r.id === id)?.viewerCanReview).toBe(true);
+  });
+
+  it("control: the same private session without the marker refuses on the session rule", async () => {
+    const id = await fileScannerProposal(PLAIN);
+    const got = (await caller(human(ADMIN)).get({ proposalId: id })) as {
+      viewerCanReviewReason: string;
+    };
+    expect(got.viewerCanReviewReason).toBe("session-only");
+    await expect(
+      caller(human(ADMIN)).approve({ proposalId: id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(h.applied).toEqual([]);
   });
 });

@@ -43,6 +43,10 @@ import {
   type ProposalFacts,
   type ReviewSignal,
 } from "../app/(admin)/review/_lib/review-rows";
+import {
+  proposedRecord,
+  recordHasContent,
+} from "../app/proposal/[id]/proposal-record-model";
 
 const APP_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const BODY = "app/proposal/[id]/ProposalReviewCard.tsx";
@@ -151,5 +155,26 @@ describe("TRIPWIRE: no Approve from a list over a change its row cannot name", (
     const row = reviewRowOf(named);
     expect(row.inlineApprove).toBe(true);
     expect(keepAllOf([row]).proposalIds).toEqual(["named"]);
+  });
+});
+
+describe("TRIPWIRE: what counts as a drawn change", () => {
+  const draws = (path: string, after: unknown) => {
+    const record = proposedRecord({
+      changes: [{ path, label: path, operation: "update", after }],
+      action: "update",
+      kind: "person",
+    });
+    return !!record && recordHasContent(record);
+  };
+  const ID = "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e11";
+
+  it("a change of home space is drawn, so it can be approved", () => {
+    expect(draws("homeWorkspaceId", ID)).toBe(true);
+  });
+
+  it("plumbing alone is still not a change (no bar)", () => {
+    expect(draws("batchId", ID)).toBe(false);
+    expect(draws("properties.sessionId", ID)).toBe(false);
   });
 });

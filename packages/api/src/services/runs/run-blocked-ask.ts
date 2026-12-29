@@ -43,7 +43,7 @@ import type { PlaybookRun } from "@synap/database/schema";
 import { a2aiTurnPendingIn } from "@synap/jobs";
 import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
-import type { RunHolder } from "@synap-core/types/units";
+import { isOwedByYouIn, type RunHolder } from "@synap-core/types/units";
 import {
   askOptionForChip,
   askOptionKey,
@@ -175,8 +175,10 @@ async function askFor(
 }
 
 /**
- * Ask the person about a run that just moved to `blocked` — unless another
- * session of the same automation already holds the open card.
+ * Ask the person about a run that just moved to `blocked`, unless its session
+ * or another of the same automation already holds the open card. `false`:
+ * nothing to ask. Throws when the question could not be handed over, so the
+ * job that asks is retried.
  */
 export async function askAboutBlockedRun(
   runId: string,
@@ -195,10 +197,21 @@ export async function askAboutBlockedRun(
     .limit(1);
   if (!run || run.status !== "blocked" || !run.sessionId) return false;
   const session = await db.query.focusSessions.findFirst({
-    columns: { id: true, userId: true, channelId: true },
+    columns: { id: true, userId: true, channelId: true, expectedOutputs: true },
     where: eq(focusSessions.id, run.sessionId),
   });
   if (!session) return false;
+  const outputs = (session.expectedOutputs ?? []) as ExpectedOutput[];
+  const label = normalizeExpectedLabel(RUN_BLOCKED_SLOT_LABEL);
+  // Handed over by a try that failed after it: that card stands.
+  if (
+    outputs.some(
+      (o) =>
+        normalizeExpectedLabel(o?.label) === label && isOwedByYouIn(o, outputs)
+    )
+  ) {
+    return false;
+  }
   const [carded] = await db
     .select({ id: focusSessions.id })
     .from(focusSessions)
@@ -221,9 +234,13 @@ export async function askAboutBlockedRun(
     { playbookId: run.playbookId, holder: run.holder ?? null },
     session.userId
   );
-  return raiseRunAsk({
+  const asked = await raiseRunAsk({
     runId: run.id,
-    session,
+    session: {
+      id: session.id,
+      userId: session.userId,
+      channelId: session.channelId,
+    },
     askingAgentUserId: null,
     slot: {
       kind: "decision",
@@ -237,6 +254,8 @@ export async function askAboutBlockedRun(
     ask,
     idempotencyKey: `run-blocked:${run.id}`,
   });
+  if (!asked) throw new Error(`Could not ask about blocked run ${run.id}`);
+  return true;
 }
 
 type BlockedAnswer =

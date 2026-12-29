@@ -23,6 +23,10 @@ import { isSourcePath, REPO } from "./source-scope.js";
  * is not a call. NOT counted, for every such ratchet: a call through an alias
  * or an injected function (`const f = name; f(x)`, `deps.notify(x)`) — only
  * the place that names it is.
+ *
+ * NOT covered: where in a file the call sits. The count is per FILE, so a call
+ * moved from one function to another in the same file passes, and so does a
+ * call swapped for another in a file that already makes the same number.
  */
 export interface CallSiteRatchet {
   noun: string;
@@ -71,6 +75,14 @@ export function describeCallSiteRatchet(r: CallSiteRatchet): void {
       );
       for (const name of Object.keys(r.forms)) {
         expect(r.expected[name], `${name} has no sample`).toBeGreaterThan(0);
+        // The sample proves the counter works, not that the real tree has any
+        // call: a changed regex or scope that counts zero would pass at ceiling 0.
+        let real = 0;
+        for (const forms of found.counts.values()) real += forms[name] ?? 0;
+        expect(
+          real,
+          `the scan found no \`${name}\` in the real tree: the form regex or the scope no longer reaches the code (if the last call is truly gone, delete this ratchet)`
+        ).toBeGreaterThan(0);
       }
     });
 

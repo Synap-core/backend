@@ -43,7 +43,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 describe("an on-demand queue works its backlog without sleeping between jobs", () => {
   it("drains 5 queued jobs in far less than its 30 s idle poll; a scheduled-only queue works 1", async () => {
     const ON_DEMAND = "search-index";
-    const SCHEDULED = "automation-cron-scheduler";
+    const SCHEDULED = "automation-run-reaper";
     expect(SCHEDULED_ONLY_QUEUES.has(ON_DEMAND)).toBe(false);
     expect(SCHEDULED_ONLY_QUEUES.has(SCHEDULED)).toBe(true);
 
@@ -120,7 +120,7 @@ describe("the options each queue's work() receives", () => {
 
   it("a scheduled-only queue polls every SCHEDULED_ONLY_POLLING_SECONDS", async () => {
     const { boss, work } = captured();
-    await boss.work("automation-cron-scheduler", async () => undefined);
+    await boss.work("automation-run-reaper", async () => undefined);
     expect(work.mock.calls[0][1]).toEqual({
       pollingIntervalSeconds: SCHEDULED_ONLY_POLLING_SECONDS,
     });

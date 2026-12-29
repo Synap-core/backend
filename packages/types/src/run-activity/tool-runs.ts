@@ -76,7 +76,10 @@ export interface ToolRunCard {
  */
 function labelFor(step: ToolRunStep, toolName: string): string {
   const raw = step.title?.trim() || step.content?.trim();
-  if (raw) return raw.replace(/[.…]+$/u, "").trim() || humanizeToken(toolName);
+  if (raw)
+    return (
+      raw.replace(/(?<![.…])[.…]+$/u, "").trim() || humanizeToken(toolName)
+    );
   return humanizeToken(toolName);
 }
 

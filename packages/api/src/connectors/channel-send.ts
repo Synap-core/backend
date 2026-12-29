@@ -301,6 +301,25 @@ export async function resolveSendAccount(
   return rows.length === 1 ? rows[0]!.externalId : null;
 }
 
+/** Has the channel's owner any connected account on its tool? */
+export async function hasConnectedAccount(
+  channel: SendChannel
+): Promise<boolean> {
+  if (!channel.externalSource) return false;
+  const [row] = await db
+    .select({ id: messagingAccounts.id })
+    .from(messagingAccounts)
+    .where(
+      and(
+        eq(messagingAccounts.userId, channel.userId),
+        drizzleSql`lower(${messagingAccounts.provider}) = lower(${channel.externalSource})`,
+        eq(messagingAccounts.status, "connected")
+      )
+    )
+    .limit(1);
+  return !!row;
+}
+
 /** The property a person's id on a tool lives in: `linkedin` → `linkedinProviderId`. */
 const providerIdProperty = (provider: string) =>
   `${provider.toLowerCase().replace(/[^a-z0-9]/g, "")}ProviderId`;

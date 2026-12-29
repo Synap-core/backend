@@ -123,7 +123,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // Not about events: the fact an entity door owes in its write's
   // transaction is stubbed (durable events E-gamma).
   ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/intelligence-routing.js", () => ({
@@ -228,7 +227,7 @@ const NAMED_PROJECT = randomUUID();
 describe("a proposal-less import apply under a run session that has a project", () => {
   it("files no record into the session's project; an op that names a project still files there", async () => {
     await q(
-      `insert into projects (id, user_id, name) values ($1,$2,'Hashguard')`,
+      `insert into projects (id, user_id, name) values ($1,$2,'Lantern')`,
       [NAMED_PROJECT, OWNER]
     );
     // No proposalId: this is the DIRECT path (`apply` with a proposalId goes

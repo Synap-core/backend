@@ -39,7 +39,7 @@ import { objectViewsT } from "./copy";
 import { sessionAskRows, useSessionSignals } from "./session-needs-you";
 
 const DOOR =
-  "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-[13px] [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex min-w-0 items-center gap-1.5 rounded-sm type-caption [overflow-wrap:anywhere] text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** The hand-back the page leads with, read once (`HandBackCard` and the header share it). */
 export function useSessionHandBack(sessionId: string, enabled: boolean) {
@@ -74,13 +74,13 @@ export function HandBackCard({
       aria-label={t("session.handBack.title")}
       className="flex flex-col gap-3 rounded-xl bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10"
     >
-      <h2 className="text-[12px] font-medium text-foreground/65">
+      <h2 className="type-meta font-medium text-foreground/65">
         {t("session.handBack.title")}
       </h2>
       {handBack.handBack.did && (
         <p
           data-hand-back-did=""
-          className="text-[14px] leading-relaxed text-foreground"
+          className="type-row-title leading-relaxed text-foreground"
         >
           {handBack.handBack.did}
         </p>
@@ -88,7 +88,7 @@ export function HandBackCard({
       {handBack.hero && <HandBackHero item={handBack.hero} />}
       {handBack.others.length > 0 && (
         <div className="flex flex-col gap-1" data-hand-back-others="">
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("session.handBack.alsoLook")}
           </p>
           <ul className="flex flex-col gap-1">
@@ -110,10 +110,7 @@ export function HandBackCard({
         roomId={channelId}
       />
       {unblocks && (
-        <p
-          data-hand-back-unblocks=""
-          className="text-[12.5px] text-foreground/70"
-        >
+        <p data-hand-back-unblocks="" className="type-meta text-foreground/70">
           {t("session.handBack.unblocks", { what: unblocks })}
         </p>
       )}
@@ -139,7 +136,7 @@ function RefDoor({ item }: { item: HandBackRef }) {
           {name}
         </ObjectPageLink>
       ) : (
-        <span className="text-[13px] text-foreground/80">{name}</span>
+        <span className="type-caption text-foreground/80">{name}</span>
       )}
     </span>
   );

@@ -27,7 +27,7 @@ export function WaysInHeader({
   return (
     <header id={WAYS_IN_ANCHOR} className="flex scroll-mt-6 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <Heading className="text-[15px] font-semibold text-foreground">
+        <Heading className="type-body font-semibold text-foreground">
           {t("waysIn.title")}
         </Heading>
         {mark ? (
@@ -37,7 +37,7 @@ export function WaysInHeader({
           />
         ) : null}
       </div>
-      <p className="text-[13px] text-foreground/65">{t("waysIn.hint")}</p>
+      <p className="type-caption text-foreground/65">{t("waysIn.hint")}</p>
       {state.kind === "failed" ? (
         <ResourceRowError
           compact
@@ -48,8 +48,8 @@ export function WaysInHeader({
         <p
           className={
             mark.tone === "stale"
-              ? "text-[13px] font-medium text-warning"
-              : "text-[13px] text-foreground/80"
+              ? "type-caption font-medium text-warning"
+              : "type-caption text-foreground/80"
           }
         >
           {t(mark.line)}

@@ -11,12 +11,14 @@
  *  2. runs three sources TOGETHER (`Promise.allSettled`): the kind catalog,
  *     the index (`searchService`: entities, documents, views, channels, in
  *     one multi-search), and the database finds that are not indexed yet
- *     (`findForCaller`: skills, automations, sessions, goals, projects);
+ *     (`findForCaller`: skills, automations, sessions, goals, projects, and
+ *     the spaces by NAME, told under the same `find` source);
  *  3. re-checks every index hit through the DATABASE floor (the access door:
  *     space, key grant, pod-wide rows; the listing rule; a project's scope),
  *     because the index's own floor is a copy;
  *  4. scores every row on one 0..1 scale (`score.ts`), drops what is under
- *     the floor, pins the best as `top`.
+ *     the floor, orders name matches first, then bigger objects (project,
+ *     space, goal, the rest; score inside a tier), and pins the first as `top`.
  *
  * A kind the words (or the caller) NAMED carries `count`: its records among
  * the index's matches that pass the database floor and the score floor, so it
@@ -52,6 +54,7 @@
  * floor in the access registry yet, so it is not read here.
  */
 import {
+  comparePaletteRows,
   PALETTE_BROWSE_SCORE,
   PALETTE_DEFAULT_LIMIT,
   PALETTE_MAX_LIMIT,
@@ -89,7 +92,16 @@ import { passesFloor, rowScore, wantedWords } from "./score.js";
 /** The lens the door reads in. A pod-wide read is the viewer's whole floor. */
 export type PaletteScope =
   | { kind: "pod" }
-  | { kind: "space"; workspaceId: string }
+  | {
+      kind: "space";
+      workspaceId: string;
+      /**
+       * Name the person's other spaces too. The command bar's alone (the frame
+       * door decides): a space is a door there, and no other block in a space
+       * learns a name but its own.
+       */
+      everySpace?: boolean;
+    }
   | {
       kind: "project";
       projectId: string;
@@ -112,6 +124,14 @@ export interface PaletteSearchInput {
 /** What the index answers for one hit, before the floor. */
 export type IndexHit = SearchResponse["results"][number];
 
+/** A space as the door names it. */
+export interface PaletteSpace {
+  id: string;
+  name: string;
+  /** Its one-line purpose, when it has one. */
+  purpose?: string;
+}
+
 /** The reads the door makes; tests stand these in. */
 export interface PaletteDeps {
   kindCatalog(
@@ -133,6 +153,11 @@ export interface PaletteDeps {
     limit: number;
   }): Promise<SearchResponse>;
   find(args: FindByIntentInput): Promise<FindForCallerResult>;
+  /**
+   * The spaces the caller may be shown by name: the `workspaces.list` rows,
+   * narrowed to the key's grant and binding, system spaces left out.
+   */
+  spaces(principal: Principal): Promise<PaletteSpace[]>;
   /** The database floor over index hits: what the caller may read, in scope. */
   floor(
     principal: Principal,
@@ -335,6 +360,30 @@ export const defaultPaletteDeps: PaletteDeps = {
     const { findForCaller } = await import("../capabilities/find-intent.js");
     return findForCaller(args);
   },
+  async spaces(principal) {
+    const [{ listReadableWorkspaces }, { spacesWithinRequestGrant }, brief] =
+      await Promise.all([
+        import("../workspaces/readable-workspaces.js"),
+        import("../../utils/grant-spaces.js"),
+        import("../discover/space-brief.js"),
+      ]);
+    const listed = (await listReadableWorkspaces(principal.userId))
+      .map((l) => l.workspace)
+      // A system space ("Pod Admin") is reached by pod admin's own pages.
+      .filter(
+        (w) =>
+          !w.systemSlug &&
+          !(w.settings as { systemSlug?: unknown } | null)?.systemSlug
+      );
+    const granted = new Set(spacesWithinRequestGrant(listed.map((w) => w.id)));
+    const bound = principal.key?.workspaceId ?? null;
+    return listed
+      .filter((w) => granted.has(w.id) && (!bound || bound === w.id))
+      .map((w) => {
+        const purpose = brief.spacePurposeLine(w.description, w.settings);
+        return { id: w.id, name: w.name, ...(purpose ? { purpose } : {}) };
+      });
+  },
   async floor(principal, hits, scope) {
     const [{ readableIds }, schema, { withoutUnlistableEntityHits }] =
       await Promise.all([
@@ -368,8 +417,9 @@ export const defaultPaletteDeps: PaletteDeps = {
     );
     let kept = hits.filter((h) => readable.get(h.collection)?.has(idOf(h)));
     // The listing rule over records (probe and demo rows).
-    kept = (await withoutUnlistableEntityHits({ results: kept, found: 0 }))
-      .results;
+    kept = (
+      await withoutUnlistableEntityHits({ results: kept, found: 0 }, principal)
+    ).results;
     if (scope.kind === "project") {
       const { objectScopeOf } = await import("../retrieval/object-scope.js");
       const asItem = (h: IndexHit) => ({
@@ -587,10 +637,43 @@ export async function paletteSearch(
     const words = ` ${searchWords(title).join(" ")} `;
     return excluded.some((x) => words.includes(` ${x} `));
   };
+  /** Is this space in the lens' reach? */
+  const namedHere = (spaceId: string) => {
+    switch (input.scope.kind) {
+      case "pod":
+        return true;
+      case "space":
+        return (
+          input.scope.everySpace === true || spaceId === input.scope.workspaceId
+        );
+      case "project":
+        return input.scope.spaceIds.includes(spaceId);
+    }
+  };
+  const runSpaces = async (): Promise<PaletteRow[]> =>
+    (await deps.spaces(principal))
+      .filter((s) => namedHere(s.id) && !carriesExcluded(s.name))
+      .map((s) => ({
+        id: s.id,
+        kind: "space",
+        title: s.name.slice(0, 200),
+        profileSlug: null,
+        viewType: null,
+        workspaceId: s.id,
+        snippet: s.purpose ?? null,
+        // By name only: the purpose line is shown, never matched.
+        score: rowScore({ terms, title: s.name, signal: 1 }),
+        from: "find" as const,
+      }));
   const runFind = async (): Promise<{
     rows: PaletteRow[];
     status: PaletteSourceStatus;
   }> => {
+    // A failed space read is said (`find` partial), never an empty list.
+    const spaces = runSpaces().then(
+      (rows) => ({ rows, error: undefined }),
+      (err: unknown) => ({ rows: [] as PaletteRow[], error: errorText(err) })
+    );
     const found = await deps.find({
       // A phrase is searched as its words (the finds' substring match already
       // reads them together); an excluded word is not asked, its rows are
@@ -613,9 +696,10 @@ export async function paletteSearch(
         },
       };
     }
-    const rows: PaletteRow[] = [];
-    let errored = 0;
-    let firstError: string | undefined;
+    const named = await spaces;
+    const rows: PaletteRow[] = [...named.rows];
+    let errored = named.error === undefined ? 0 : 1;
+    let firstError: string | undefined = named.error;
     for (const catalogName of PALETTE_FIND_CATALOGS) {
       const block = found.result[catalogName];
       if (!block) continue;
@@ -649,7 +733,7 @@ export async function paletteSearch(
     const status: PaletteSourceStatus =
       errored === 0
         ? { source: "find", state: "ok" }
-        : errored >= PALETTE_FIND_CATALOGS.length
+        : errored > PALETTE_FIND_CATALOGS.length
           ? {
               source: "find",
               state: "failed",
@@ -718,21 +802,24 @@ export async function paletteSearch(
     }
   }
 
-  // 3. One list: dedupe by id (best score), drop under the floor, best first.
+  // 3. One list: dedupe by id (best score), drop under the floor, name
+  // matches first (score from `PALETTE_NAME_MATCH_FLOOR`), then bigger objects
+  // (project, space, goal, then the rest: `comparePaletteRows`), best score
+  // first inside a tier. `top` is the first row of that order that
+  // reaches `PALETTE_TOP_FLOOR`: a weak big object never cancels the pin. The
+  // pinned row stays in `rows` too (as before; the frame draws it once).
   const byId = new Map<string, PaletteRow>();
   for (const row of [...indexSide.rows, ...findSide.rows]) {
     if (!browse && !passesFloor(row.score)) continue;
     const had = byId.get(row.id);
     if (!had || row.score > had.score) byId.set(row.id, row);
   }
-  const rows = [...byId.values()]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
-  const best = rows[0];
+  const rows = [...byId.values()].sort(comparePaletteRows).slice(0, limit);
+  const pinned = rows.find((r) => r.score >= PALETTE_TOP_FLOOR);
   return {
     kinds: kindRows,
     rows,
-    top: best && best.score >= PALETTE_TOP_FLOOR ? best : null,
+    top: pinned ?? null,
     nothingMatched:
       rows.length === 0 &&
       kindRows.length === 0 &&

@@ -58,16 +58,22 @@ export function CloudPasskeyStep({
 
   useEffect(() => {
     let live = true;
-    void recoveryApi.status().then((status) => {
-      if (!live) return;
-      const next = cloudPasskeyOffer({
-        status,
-        passkeySupported: isPasskeySupported(),
-        skipped: readCloudPasskeySkip(browserStorage(), identityId),
+    void recoveryApi
+      .status()
+      .then((status) => {
+        if (!live) return;
+        const next = cloudPasskeyOffer({
+          status,
+          passkeySupported: isPasskeySupported(),
+          skipped: readCloudPasskeySkip(browserStorage(), identityId),
+        });
+        if (next === "offer") setOffered(true);
+        else goReturn();
+      })
+      .catch(() => {
+        // The offer is optional: a failed read never holds the person here.
+        if (live) goReturn();
       });
-      if (next === "offer") setOffered(true);
-      else goReturn();
-    });
     return () => {
       live = false;
     };
@@ -83,10 +89,10 @@ export function CloudPasskeyStep({
       {offered ? (
         <div className="flex flex-col gap-4" data-cloud-passkey-step="">
           <div className="flex flex-col gap-1.5">
-            <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+            <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
               {t("passkeys.cloudStep.title")}
             </h1>
-            <p className="text-[13.5px] leading-relaxed text-foreground/65">
+            <p className="type-caption leading-relaxed text-foreground/65">
               {t("passkeys.cloudStep.lead")}
             </p>
           </div>
@@ -105,7 +111,7 @@ export function CloudPasskeyStep({
         <p
           role="status"
           aria-live="polite"
-          className="text-[13.5px] text-foreground/65"
+          className="type-caption text-foreground/65"
         >
           {t("passkeys.cloudStep.checking")}
         </p>

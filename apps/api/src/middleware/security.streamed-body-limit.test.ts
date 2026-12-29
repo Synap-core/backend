@@ -404,6 +404,7 @@ describe("a door with a larger budget of its own keeps it", () => {
     ["/api/hub/media/transcribe", 32],
     ["/api/webhooks/mailgun/token-1", 40],
     ["/api/sync/receive", 20],
+    ["/api/sync/receive-file", 20],
     ["/api/code-host/events", 26],
     [
       "/api/hub-protocol/renderer-bundles/lab-preview",
@@ -463,6 +464,53 @@ describe("a door with a larger budget of its own keeps it", () => {
       expect(((await over.json()) as { message: string }).message).toBe(
         `Request body must be less than ${mb}MB`
       );
+    }
+  });
+
+  it.each([
+    "/api/hub/messaging/inbound",
+    "/api/hub-protocol/messaging/conversations/t1/send",
+  ])(
+    "%s: a messaging door holds to 1 MB, counted or declared",
+    async (path) => {
+      const door = await doorApp();
+      const send = (bytes: number) =>
+        door.request(path, {
+          method: "POST",
+          body: streamOf(bytes),
+          duplex: "half",
+        } as RequestInit);
+      const declare = (bytes: number) =>
+        door.request(path, {
+          method: "POST",
+          headers: { "content-length": String(bytes) },
+          body: "x",
+        });
+      const full = await send(MB);
+      expect([full.status, await full.json()]).toEqual([200, { length: MB }]);
+      expect((await declare(MB)).status).toBe(200);
+      for (const over of [await send(MB + 1), await declare(MB + 1)]) {
+        expect(over.status).toBe(413);
+        expect(((await over.json()) as { message: string }).message).toBe(
+          "Request body must be less than 1MB"
+        );
+      }
+    }
+  );
+
+  it("a path that only contains the messaging route keeps 10 MB", async () => {
+    const door = await doorApp();
+    for (const path of [
+      "/api/hub/entities/messaging/x",
+      "/api/webhooks/messaging",
+      "/.ory/kratos/public/api/hub/messaging/inbound",
+    ]) {
+      const res = await door.request(path, {
+        method: "POST",
+        body: streamOf(2 * MB),
+        duplex: "half",
+      } as RequestInit);
+      expect(res.status, path).toBe(200);
     }
   });
 

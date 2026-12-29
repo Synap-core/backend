@@ -16,12 +16,20 @@ export const IMPORT_SOURCE_PROPERTY = "importSource";
 /** The file's path in its source: the one provenance a reviewer may read. */
 export const IMPORT_SOURCE_PATH_PROPERTY = "sourcePath";
 
+/**
+ * The unit of its note a record was drawn from (segment-first import, plan
+ * 4ad38d8f): a hash of the note's path, the unit's headings and its text,
+ * written for keyed re-import, not yet read.
+ */
+export const IMPORT_UNIT_KEY_PROPERTY = "importUnitKey";
+
 export const IMPORT_PROVENANCE_PROPERTIES: ReadonlySet<string> = new Set([
   IMPORT_SOURCE_PATH_PROPERTY,
   "contentHash",
   "importFieldHashes",
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
   IMPORT_SOURCE_PROPERTY,
+  IMPORT_UNIT_KEY_PROPERTY,
 ]);
 
 /**

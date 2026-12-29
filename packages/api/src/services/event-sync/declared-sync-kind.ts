@@ -122,7 +122,12 @@ export function mappingVariables(
   ctx: Pick<SyncKindContext, "kindConfig">,
   req: SyncFetchRequest,
   pageMax: number,
-  extra: { pageToken: string | null; source: string | null }
+  extra: {
+    pageToken: string | null;
+    source: string | null;
+    /** An offset-paged read: the number to send (0 on the first page). */
+    offset?: number;
+  }
 ): MappingVariables {
   const sinceMs = req.since ? Date.parse(req.since) : Number.NaN;
   return {
@@ -136,7 +141,26 @@ export function mappingVariables(
     pageSize: Math.max(1, Math.min(req.pageSize, pageMax)),
     pageToken: extra.pageToken,
     source: extra.source,
+    ...(extra.offset !== undefined ? { offset: extra.offset } : {}),
   };
+}
+
+/**
+ * The offset an offset-paged read stored as its page token: a whole number,
+ * else the read FAILS (a token that is not one must never restart the list at
+ * 0 and write the first pages again).
+ */
+function offsetOfToken(token: string | null, verb: string): number {
+  if (token === null) return 0;
+  const offset = /^(0|[1-9]\d{0,14})$/.test(token) ? Number(token) : NaN;
+  if (!Number.isSafeInteger(offset)) {
+    throw new SyncReadError(
+      `${verb} pages by offset but its stored page token is not a whole number: nothing was read`,
+      verb,
+      { errorClass: "validation" }
+    );
+  }
+  return offset;
 }
 
 /** The verb params of one page: `params`, then on a steady run `steadyParams` over them. */
@@ -320,11 +344,31 @@ export async function fetchDeclaredPage(
   };
 }
 
-async function fetchListPage(
+/**
+ * One page of a mapping's list. `parentId` (a live read of one record's
+ * items): the mapping then carries the items' read, and `{id}` is the parent.
+ * A live mapping's verbs run as the live read (`liveRead`), the only run they
+ * allow (`live-verbs.ts`).
+ */
+export async function fetchListPage(
   ctx: SyncKindContext,
   req: SyncFetchRequest,
-  mapping: SyncKindMapping
+  mapping: SyncKindMapping,
+  parentId?: string
 ): Promise<SyncFetchPage> {
+  return (await fetchListPageWithResult(ctx, req, mapping, parentId)).page;
+}
+
+/**
+ * `fetchListPage`, and the verb's whole answer beside it: a reader that needs
+ * a field of the answer other than the collection (a list's announced total).
+ */
+export async function fetchListPageWithResult(
+  ctx: SyncKindContext,
+  req: SyncFetchRequest,
+  mapping: SyncKindMapping,
+  parentId?: string
+): Promise<{ page: SyncFetchPage; result: Record<string, unknown> }> {
   const read = mapping.read;
   const bySource = readUsesSources(read);
   // Unconfigured sources = one pass with NO source param (the provider default).
@@ -336,21 +380,35 @@ async function fetchListPage(
     ? decodeSourceCursor(req.pageToken)
     : { calendar: 0, token: req.pageToken };
 
+  const offset =
+    read.pageBy === "offset" ? offsetOfToken(cursor.token, read.verb) : null;
   const vars = mappingVariables(ctx, req, read.pageMax, {
     pageToken: cursor.token,
     source: sources[cursor.calendar] ?? null,
+    ...(offset !== null ? { offset } : {}),
   });
-  const result = await readVerbPage(
-    ctx,
-    read.verb,
-    mappingParams(mapping, req, vars)
-  );
+  if (parentId !== undefined) vars.id = parentId;
+  const params = mappingParams(mapping, req, vars);
+  const result =
+    mapping.form === "declared" && mapping.mode === "live"
+      ? await readVerbPage(ctx, read.verb, params, { liveRead: true })
+      : await readVerbPage(ctx, read.verb, params);
   const items = readCollection(result, read.collection, read.verb);
   const rawNext = result[read.nextPageToken];
+  const more = typeof rawNext === "string" && rawNext.length > 0;
+  // By offset the field only says whether more follows (a provider's `next` is
+  // a whole URL): the token is the offset after this page. An empty page ends
+  // the list, so a `next` that never empties cannot loop.
   const next =
-    typeof rawNext === "string" && rawNext.length > 0 ? rawNext : null;
+    offset !== null
+      ? more && items.length > 0
+        ? String(offset + Number(vars.pageSize))
+        : null
+      : more
+        ? rawNext
+        : null;
 
-  if (!bySource) return { items, nextPageToken: next };
+  if (!bySource) return { page: { items, nextPageToken: next }, result };
   // The cursor names the source as well as its page, byte-compatible with the
   // tokens checkpointed before mappings were declared.
   let nextPageToken: string | null = null;
@@ -362,7 +420,7 @@ async function fetchListPage(
       token: null,
     });
   }
-  return { items, nextPageToken };
+  return { page: { items, nextPageToken }, result };
 }
 
 // ── Write ───────────────────────────────────────────────────────────────────────

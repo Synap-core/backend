@@ -25,8 +25,9 @@
  * (`mayMakePlaceBoard`), a reader of a place with no board is told "none"; a project's existing board must also be readable
  * by the caller through the views floor (exposed to the project, read by its
  * members; 0573 exposed the boards made before). A key bound to one space reaches only that
- * space's places; a key whose grant names spaces reaches only those spaces,
- * and no place without a space (the pod's or a project's own board).
+ * space's places; a key's grant must permit `view.read` at the place: a
+ * grant reading views only in named spaces reaches no place without a space
+ * (the pod's or a project's own board), a pod-wide `view.read` reaches them.
  *
  * GOVERNANCE: making the empty board is a direct write (an empty container,
  * not content: "a place's board is infrastructure; its contents are
@@ -47,7 +48,6 @@ import {
   documentVersions,
   documentVersionIsDraft,
   getDb,
-  eventRepository,
   ViewRepository,
   storedVersionValues,
   uploadDocumentVersionSnapshot,
@@ -56,6 +56,8 @@ import {
   getRequestGrant,
 } from "@synap/database";
 import { storage } from "@synap/storage";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { getViewCategory } from "@synap-core/types";
 import {
   boardPlaceOf,
@@ -66,7 +68,7 @@ import {
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
-import { grantedWorkspaceIdsOf } from "../intake/capture-schema-linking.js";
+import { permits } from "@synap/governance-policy/grants";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import {
   PROJECT_WRITE_ROLES,
@@ -155,13 +157,31 @@ async function assertPlaceReadable(
       `This key is confined to workspace ${confinedWorkspaceId}: it reaches only the boards of that space.`
     );
   }
-  const granted = grantedWorkspaceIdsOf(getRequestGrant());
-  if (granted && (!workspaceId || !granted.has(workspaceId))) {
+  // The key's grant must READ views at this place (`view.read`, the
+  // permission `GET /views` and `/whiteboards/:id/state` read boards with).
+  // Asked of that one permission, never of the spaces the grant's OTHER
+  // scopes name: an app holds pod-wide reads beside writes pinned to the
+  // spaces the person picked, and its pinned writes must not hide the pod's
+  // or a project's board its pod-wide `view.read` reads (chat app, 25 Dec
+  // 2026: "Permission needed" after every consent). Making the board is
+  // bounded separately (`grantWriteDenial`, `view.create` in the place).
+  const grant = getRequestGrant();
+  if (
+    grant &&
+    !grant.scopes.some((scope) =>
+      permits(scope, {
+        subject: "view",
+        action: "read",
+        workspaceId,
+        projectIds: projectId ? [projectId] : null,
+      })
+    )
+  ) {
     throw new ScopedBoardError(
       "forbidden",
       workspaceId
-        ? "This key's grant does not reach that space, so it cannot reach its board."
-        : "This key's grant names spaces: it cannot reach a board outside them (the pod's or a project's own board)."
+        ? "This key's grant does not read views in that space, so it cannot reach its board."
+        : "This key's grant reads views only in the spaces it names: it cannot reach a board outside them (the pod's or a project's own board)."
     );
   }
   if (workspaceId) {
@@ -370,35 +390,61 @@ export async function resolveScopedSurface(
   }
 
   const yjsRoomId = docId ? `whiteboard-${docId}` : undefined;
-  // Shared singleton — a fresh EventRepository has no registered hooks, so
-  // its emitCompleted() append would silently never reach the
-  // realtime/materialization/sync hooks.
-  const viewRepo = new ViewRepository(await getDb(), eventRepository);
   // A project's own board is shared with the project's members: made exposed
   // to it, the read the view floor already grants them.
   const exposed = place.kind === "project";
 
   try {
-    const createdView = await viewRepo.create(
-      {
-        id: viewId,
-        type,
-        name: type,
-        documentId: docId,
-        yjsRoomId,
-        workspaceId,
-        projectId,
-        ...(exposed ? { exposedAt: new Date(), exposedBy: userId } : {}),
-        userId,
-        config: {},
-        metadata: {
-          scopedSurface: true,
-          createdBy: userId,
-          ...(sessionId ? { sessionId } : {}),
-        },
-      },
-      userId
+    // The board and its `view.create` fact commit together; the echo is the
+    // fact's one events row. A racing insert that loses rolls both back.
+    const fact = {
+      id: randomUUID(),
+      at: new Date(),
+      workspaceId: workspaceId ?? null,
+      sessionId: sessionId ?? null,
+    };
+    const committed = await commitEntityWrite(
+      await getDb(),
+      async (tx, events) => {
+        const row = await new ViewRepository(tx as never, events).create(
+          {
+            id: viewId,
+            type,
+            name: type,
+            documentId: docId,
+            yjsRoomId,
+            workspaceId,
+            projectId,
+            ...(exposed ? { exposedAt: new Date(), exposedBy: userId } : {}),
+            userId,
+            config: {},
+            metadata: {
+              scopedSurface: true,
+              createdBy: userId,
+              ...(sessionId ? { sessionId } : {}),
+            },
+          },
+          userId,
+          fact
+        );
+        const owed = await oweEvent(tx as never, {
+          id: fact.id,
+          at: fact.at,
+          subjectType: "view",
+          action: "create",
+          subjectId: row.id,
+          userId,
+          sessionId: fact.sessionId,
+          workspaceId: workspaceId ?? null,
+          data: { id: row.id, type, name: type },
+          delivery: "full",
+        });
+        return { row, owed };
+      }
     );
+    await committed.afterCommit();
+    await dispatchOwed(committed.result.owed);
+    const createdView = committed.result.row;
     return { view: createdView as ViewRow, status: "created" };
   } catch (err) {
     // Two concurrent resolvers can both pass the find above and race the

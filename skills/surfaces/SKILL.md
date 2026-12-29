@@ -122,7 +122,7 @@ An HTML artifact is a designed page or deck to present, explain, pitch or share 
 
 - **Create**: `synap_create_document` with `type: "html"`, a `title` and `content`, a whole self-contained page (inline every script, style, font and image; no CDN; at most 2 MB: a bigger page is refused and nothing is written). Pass `attachTo: {kind, id}` to make it for one object (the deal, the project), or `synap_create_surface` with `body: "html"`. The receipt's `warnings` name what will not run.
 - **Never an entity's body**: a body is read as markdown, so `entityId` is refused for html. Attach it instead.
-- **Edit**: `synap_update_document` (read it first for its `revision`). Replace the whole page with `replace_all`, or one block with `replace_block {blockId, html}`: it replaces the one element whose `data-block-id` (or slide id) is `blockId` and keeps the rest of the page. Mark blocks when you write the page: `data-block-id="<id>"` on a section, `data-slide` on a slide (its id is `data-block-id`, else the `data-slide` value, else `slide-<n>`), and `data-title` or a first heading for its title. An edit is a proposal; readers see the new page once it is approved.
+- **Edit**: `synap_update_document` (read it first for its `revision`). Change one block with `replace_block {blockId, html}`; keep `replace_all` (the whole page) for a real restructure. `replace_block` replaces the one element whose `data-block-id` (or slide id) is `blockId` and keeps the rest of the page. Mark blocks when you write the page: `data-block-id="<id>"` on a section, `data-slide` on a slide (its id is `data-block-id`, else the `data-slide` value, else `slide-<n>`), and `data-title` or a first heading for its title. A block edit applies at once, with Undo, when the person's rules allow; a whole-page replace is always a proposal, and readers see it once it is approved.
 - **Data**: read-only, through `window.synap.query(op, params)` on the ops you declared in `reads` (`[{op, params?}]`, `"*"` = any value of that param); every other read is refused. The page's context (anchor, space, project, goal, filters, brand, locale, theme) comes from `window.synap.context()`. Open an object with `window.synap.open(kind, id)` from a click. Never fetch the pod yourself, never write to it: the page's own buttons, tabs and local state are fine, and a change to pod data goes through a governed door, never through the page.
 - **Where it runs**: inside the pod, at `/open/<id>` (or on the object it is attached to), in an isolated frame, with the reader's own access.
 - **Brand**: draw with the `--synap-*` variables the host injects, then the brand's CSS; never hard-code colours. The host injects every `--synap-*` property its own stylesheets declare, at the reader's theme value (`frameTokensCss`). The names are `--synap-<leaf>`; the ones a brand can set are listed by the `SYNAP_BRAND_LEAVES` table in `packages/types/src/brand-kit/synap-css.ts` (read that table, do not copy names from memory): colour (`--synap-background`, `--synap-color`, `--synap-primary`, `--synap-success`, `--synap-error`, `--synap-border-color`), space (`--synap-space-100`), radius (`--synap-radius-card`), type (`--synap-font-body`, `--synap-text-base`, `--synap-weight-bold`) and the page grid. `synap_inspect_surface` reports the tokens a page uses, and warns on a name no host declares (`--synap-bg`, `--synap-fg`) with the nearest real one. A page that draws with the tokens and leaves `html` and `body` unpainted gets the reader's surface, text colour and body font from the host: the host owns the frame, the page owns its content. Shapes and the full list of reads: "Cell authoring" below (an HTML artifact reads through the same bridge as a cell drawn as a page).
@@ -272,7 +272,8 @@ synap cell define \
 
 # Document operations
 synap doc create --title "Q2 Report" --file ./report.md
-synap doc update <docId> --file ./updated-report.md
+synap doc update <docId> --replace "ships Friday" --with "ships Monday"  # one passage
+synap doc update <docId> --file ./updated-report.md   # whole rewrite: an agent's is reviewed
 
 # Arrange cells on an existing bento view
 echo '[{"key":"generated:my-chart","x":0,"y":0,"w":8,"h":6}]' | synap view arrange <viewId>
@@ -318,7 +319,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 60. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 64. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -337,6 +338,7 @@ Frame contract 60. Every op a frame may declare in `reads` and ask with `window.
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
+- `sessions.openAsks`: `limit`
 - `proposals.get`: `id`
 - `playbook.process`: `playbookId`, `playbookIds`
 - `playbook.scorecard`: `playbookId`
@@ -376,6 +378,7 @@ Frame contract 60. Every op a frame may declare in `reads` and ask with `window.
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
+- `relations.types`: no params
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
 - `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
 - `chat.channel`: `channelId`, `includeContext`, `includePlace`, `includeBranches`
@@ -398,8 +401,12 @@ Frame contract 60. Every op a frame may declare in `reads` and ask with `window.
 - `launcher.get`: no params
 - `cellInstances.get`: `id`
 - `page.read`: `documentId`, `op`, `params`
+- `source.live`: `provider`, `kind`, `parentId`, `cursor`
+- `source.image`: `provider`, `kind`, `parentId`, `id`
 
 <!-- generated:frame-read-ops:end -->
+
+**A live source** (`source.live`, frame contract 62): a service that may be shown but never kept. `provider` is the service's key and `kind` the source's kind (`record.playlist`); `parentId` lists the items of one record; `cursor` is the previous answer's `nextCursor`. The answer is `{ status: "ok", items: [{ id, title, url, image, fields }], nextCursor }`, `{ status: "not_connected" }`, `{ status: "paused" }` or `{ status: "failed", failure: { errorClass, remedy, retryAt } }`: draw each one, a failure is never an empty list. Name both reads in `reads`. They answer the signed-in person only, never an agent or a key; a published page carries none of it. `source.image` (the same `provider`, `kind` and `parentId`, and the item's `id`) answers one listed item's picture as `{ status: "ok", mimeType, base64 }`: draw it as a `blob:` image. Read only the pictures on screen, and one per different `image` address: each read counts against the frame's budget. When it is `not_connected`, ask the host to connect it, from a click in a module cell: `window.SynapView.bridge.openSurface({ kind: "connect-source", sourceKind: "record.playlist", provider })`.
 
 The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
 
@@ -483,7 +490,7 @@ A view per type of work (its state and plan, the work running now, what finished
 | `proposals.get`      | `id` (a request, required) | `{ id, status, heading, title, askedBy, createdAt, revision, decidedBy, decidedAt, viewerCanReview, viewerCanReviewReason, needsInput }`: ONE request (frame contract 36), drawn with `proposalEmbedRead`, never its payload; `decidedBy` is a display name (never an id or email), null while undecided. Approve and Reject: block actions `approve-proposal` (bound to `revision`), `reject-proposal`. NOT_FOUND when not the viewer's to see. Synap bundles only                                                                                                                                                                                                                                                                                                                                    |
 | `playbook.process`   | `playbookId` (required)    | `{ playbook, when, steps, checks: { criteria, gates }, moves, needs, skills, runs: { counts, recent }, health, unavailable }`: the playbook seen whole. A part named in `unavailable` was not read                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, pillar by pillar. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, space by space. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 #### Open an object from an HTML page
 
@@ -720,7 +727,7 @@ A whiteboard is a desktop to place things: cards, images, pages, short notes. Ma
 1. **Say the message.** One sentence a stranger repeats after ten seconds. One piece carries it, the focal point; everything else is smaller, around it.
 2. **Pick a layout.** Explain a system: the figure in the centre, sources around it. A process: 4 to 7 steps, left to right. Brainstorm: the question on top, notes grouped below. Plan: columns now, next, later. Compare: equal columns, the recommended one marked. Boxes all alike are a list: change the layout.
 3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made.
-4. **Place what draws.** Entity cards, images, text, notes, arrows and sections do. A live view, a cell, HTML or a web page may show an empty panel in pod admin: unless you have seen it draw there, place a picture of it with its link.
+4. **Place what draws.** Entity cards, images, text, notes, arrows and sections do. A view draws in pod admin when it is a list, grid, gallery, kanban or pipeline; a table, calendar, gantt, map, timeline, matrix or masonry view shows only a door that opens it, so place a picture or a card of it with its link instead. A cell, HTML, a deck, a document card or a web page may show an empty panel in pod admin: unless you have seen it draw there, place a picture of it with its link.
 5. **Design for the opening.** Start at the top left, and keep the main figure inside about 1320 x 640 so it is seen whole. Leave 24 to 40 between pieces and 80 between groups. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
 6. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
 7. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.

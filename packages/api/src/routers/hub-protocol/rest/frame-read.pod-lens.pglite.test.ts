@@ -34,7 +34,11 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
-    ran: [] as Array<{ op: string; workspaceId: string | null }>,
+    ran: [] as Array<{
+      op: string;
+      workspaceId: string | null;
+      commandBar?: boolean;
+    }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -78,7 +82,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => randomUUID() }),
 }));
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -90,8 +93,19 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     runFrameReadOp: vi.fn(
-      async (_ctx: unknown, op: string, _p: unknown, ws: string | null) => {
-        h.ran.push({ op, workspaceId: ws });
+      async (
+        _ctx: unknown,
+        op: string,
+        _p: unknown,
+        ws: string | null,
+        _projectFilter?: string | null,
+        surface?: { commandBar?: boolean }
+      ) => {
+        h.ran.push({
+          op,
+          workspaceId: ws,
+          ...(surface?.commandBar ? { commandBar: true } : {}),
+        });
         return { ran: op };
       }
     ),
@@ -186,6 +200,7 @@ beforeAll(async () => {
     { op: "search.records" },
     { op: "find.things" },
     { op: "entities.recent" },
+    { op: "palette.search" },
   ]);
   for (const [key, kind] of [
     [BAR, "command-bar"],
@@ -292,5 +307,27 @@ describe("the pod-wide lens: the command bar's host stamps it, the pod checks it
     expect(res.status).toBe(403);
     expect(await codeOf(res)).toBe("FRAME_SPACE_FORBIDDEN");
     expect(h.ran).toEqual([]);
+  });
+});
+
+describe("the spaces ⌘K names inside a space", () => {
+  const palette = (typeKey: string) =>
+    read({
+      surface: cell(typeKey),
+      op: "palette.search",
+      params: { query: "acme" },
+      workspaceId: WA,
+    });
+
+  it("the command bar is told to name every space; any other cell is not", async () => {
+    for (const key of [BAR, LEGACY_BAR, NOT_BAR]) {
+      const res = await palette(key);
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    }
+    expect(h.ran).toEqual([
+      { op: "palette.search", workspaceId: WA, commandBar: true },
+      { op: "palette.search", workspaceId: WA, commandBar: true },
+      { op: "palette.search", workspaceId: WA },
+    ]);
   });
 });

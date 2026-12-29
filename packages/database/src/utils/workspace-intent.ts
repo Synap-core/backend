@@ -122,3 +122,52 @@ export function readStoredIntent(settings: unknown): StoredSpaceIntent | null {
     helpers: strings(intent.helpers),
   };
 }
+
+/** The type slugs {@link intentChangeLines} may name. */
+export const intentSlugs = (
+  ...intents: Array<StoredSpaceIntent | null>
+): string[] => [
+  ...new Set(
+    intents.flatMap((i) =>
+      i ? [...(i.primary ? [i.primary] : []), ...i.produces, ...i.helpers] : []
+    )
+  ),
+];
+
+/**
+ * What an update's new intent means for the person, one line each: the update
+ * lists it, without a question. `nameOf` = the type's name as they read it;
+ * `counted` = a project's summary counts the type today: a kind (never a role)
+ * with a declared path, listed by the space or not (`pillar-health.ts`,
+ * `indicatorOf`). Never empty: a change no other line names still gets one.
+ */
+export function intentChangeLines(
+  before: StoredSpaceIntent | null,
+  after: StoredSpaceIntent | null,
+  nameOf: (slug: string) => string,
+  counted: (slug: string) => boolean
+): string[] {
+  const kept = "Your boards and records stay as they are";
+  const was = before?.primary ?? null;
+  const next = after?.primary ?? null;
+  const lines: string[] = [];
+  if (next && next !== was)
+    lines.push(
+      `This space becomes mainly about: ${nameOf(next)}${was ? `, not ${nameOf(was)}` : ""}. ${kept}`
+    );
+  else if (was && !next)
+    lines.push(`This space is no longer mainly about: ${nameOf(was)}. ${kept}`);
+  for (const slug of new Set(after?.helpers ?? []))
+    if (!before?.helpers.includes(slug) && counted(slug))
+      lines.push(
+        `In a project's summary, ${nameOf(slug)} no longer counts as this space's result`
+      );
+  if (before && after && after.label !== before.label)
+    lines.push(`This space's work takes a new name: ${after.label}`);
+  if (lines.length > 0) return lines;
+  const makes = (after?.produces ?? [])
+    .filter((slug) => !after!.helpers.includes(slug))
+    .map(nameOf)
+    .join(", ");
+  return [`What this space produces: ${makes || "not said any more"}`];
+}

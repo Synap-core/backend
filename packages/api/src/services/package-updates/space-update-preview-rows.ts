@@ -85,8 +85,15 @@ export interface SpaceUpdateChanges {
   alsoChanged?: string[];
   /** Left out with no choice to make, one line each with why. */
   notAdded?: string[];
+  /** What the space opens on after the update: the template's Home, given or offered. */
+  home?: string;
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
+  layerTwo?: {
+    applied: string[];
+    replaced: string[];
+    leftOut?: string[];
+    kept?: string[];
+  };
 }
 
 export interface SpaceUpdatePreview {
@@ -323,6 +330,10 @@ export function spaceUpdatePreviewRows(
     changed = true;
     row("alsoChanged", "Also added or changed", c.alsoChanged);
   }
+  if (c.home) {
+    changed = true;
+    row("home", "Home", c.home);
+  }
   if (c.notAdded?.length) {
     changed = true;
     row("notAdded", "Not added", c.notAdded);
@@ -342,6 +353,14 @@ export function spaceUpdatePreviewRows(
   if (c.layerTwo?.leftOut?.length) {
     changed = true;
     row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
+  if (c.layerTwo?.kept?.length) {
+    changed = true;
+    row(
+      "layerTwoKept",
+      "Already installed, left as they are (a new version has its own update)",
+      c.layerTwo.kept
+    );
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;

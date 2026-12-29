@@ -28,7 +28,8 @@
  *   Print           the print view (`printHref`), in a new tab. Nothing is
  *                   written.
  *
- * A body that is not text (a web page, a stored file) offers no item: one
+ * A page made from a document offers the pod's PDF alone. Any other body that
+ * is not text (a web page, a stored file) offers no item: one
  * line says why, as while the document is read or when that read failed. An
  * item that is off says why in its own line; a disabled item cannot take
  * focus (React Aria), so the list is also described by the reasons of the
@@ -82,7 +83,7 @@ export function DownloadSection({
       className="flex flex-col gap-2"
       data-download-section=""
     >
-      <h2 id={headingId} className="text-[13px] font-medium text-foreground">
+      <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.download.title")}
       </h2>
       {receipt?.kind === "ready" && (
@@ -108,7 +109,7 @@ export function DownloadSection({
       )}
       {state.unavailable ? (
         <p
-          className="text-[12.5px] leading-relaxed text-foreground/65"
+          className="type-meta leading-relaxed text-foreground/65"
           data-download-unavailable=""
         >
           {t(state.unavailable)}
@@ -217,7 +218,10 @@ export interface DocumentDownload {
  * outside every popover (`WithShare`): its run and its mark outlive a
  * popover that closes.
  */
-export function useDocumentDownload(documentId: string): DocumentDownload {
+export function useDocumentDownload(
+  documentId: string,
+  { madePage = false }: { madePage?: boolean } = {}
+): DocumentDownload {
   const t = exportT();
   const utils = trpc.useUtils();
   const doc = useCopyDocument(documentId);
@@ -234,19 +238,25 @@ export function useDocumentDownload(documentId: string): DocumentDownload {
       ? status.data.pdfEngine
       : "checking";
   const exportPdf = trpc.documents.exportPdf.useMutation();
-  const [receipt, setReceipt] = useState<PdfExportReceipt | null>(null);
+  // Kept with the document it is of (`usePublicCopy`, the same reason).
+  const [made, setMade] = useState<{
+    documentId: string;
+    receipt: PdfExportReceipt;
+  } | null>(null);
+  const receipt = made?.documentId === documentId ? made.receipt : null;
   const state = downloadState({
     document: doc,
+    madePage,
     engine,
     running: exportPdf.isPending,
     keep: status.data?.keep,
   });
 
   const runPod = async () => {
-    setReceipt(null);
+    setMade(null);
     try {
       const out = pdfExportReceipt(await exportPdf.mutateAsync({ documentId }));
-      setReceipt(out.kind === "failed" ? null : out);
+      if (out.kind !== "failed") setMade({ documentId, receipt: out });
       // Seen and heard wherever the person is: the popover may be closed.
       addToast({
         title: downloadOutcomeWords(t, out),

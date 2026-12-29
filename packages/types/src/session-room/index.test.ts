@@ -73,7 +73,7 @@ describe("isOpenQuestion", () => {
 });
 
 describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
-  const rows: Array<[string, RoomSlot, boolean]> = [
+  const rows: Array<[string, RoomSlot & { outputKey?: string }, boolean]> = [
     ["owed", open(), true],
     ["retired, empty stamp", open({ retiredAt: "" }), false],
     ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" }), false],
@@ -102,7 +102,13 @@ describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
       }),
       true,
     ],
-    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" }), true],
+    // A grade addressed to the person names the output it checks.
+    [
+      "a criterion's grade slot",
+      { ...open({ ...DECIDED, kind: "criterion" }), outputKey: "brief" },
+      true,
+    ],
+    ["a failed check's old slot", open({ kind: "criterion" }), false],
     [
       "a form answer",
       open({ ...DECIDED, answer: { askSnapshot: { mode: "form" } } }),
@@ -731,8 +737,8 @@ describe("roomCards: child", () => {
       state: "ended",
     });
     const now = runner({ firstSeenAt: ago(600_000), state: "busy" });
-    // A choose whose prompt differs from its label: the card's heading is
-    // askCardView's (the label, prefix stripped), never the prompt.
+    // A choose whose prompt differs from its label: the child's question is
+    // askCardView's heading, the prompt the agent wrote, as for a confirm.
     const asked = open({
       label: "Decide: which port",
       why: "The door needs one",
@@ -782,8 +788,7 @@ describe("roomCards: child", () => {
     );
     const askSlot = askCardSlotOf(asked as AskCardSlotSource);
     const heading = askCardView(askSlot, { now: NOW }).heading;
-    // The label with its "Decide:" prefix stripped, never the choose's prompt.
-    expect(heading).toBe("which port");
+    expect(heading).toBe("Which port should it use?");
     expect(cards.items).toEqual([
       {
         kind: "child",

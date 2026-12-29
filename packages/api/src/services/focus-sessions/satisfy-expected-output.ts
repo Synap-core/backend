@@ -103,6 +103,7 @@ import {
 } from "@synap/playbooks";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { normalizeExpectedLabel } from "./expected-label.js";
+import { askRevised } from "./ask-version.js";
 import {
   deriveSlotKeys,
   findClaimedSlotIndex,
@@ -463,6 +464,8 @@ export interface AttestExpectedOutputParams {
    * Omit ⇒ unbound.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }
 
 export type AttestExpectedOutputResult =
@@ -485,6 +488,8 @@ export type AttestExpectedOutputResult =
   | { status: "answer_required" }
   /** `askFingerprint` given and the slot's ask is no longer that one. */
   | { status: "ask_changed" }
+  /** The question was revised after the person saw it. */
+  | { status: "ask_revised" }
   | {
       status: "attested";
       expectedLabel: string;
@@ -545,6 +550,9 @@ export async function attestExpectedOutput(
     if ("refused" in chosen) return { status: chosen.refused };
     const { index } = chosen;
     const slot = current[index]!;
+    if (askRevised(slot, params.askVersion)) {
+      return { status: "ask_revised" as const };
+    }
     if (
       params.askFingerprint !== undefined &&
       askFingerprint(slot.ask ?? null) !== params.askFingerprint
@@ -615,8 +623,8 @@ export async function attestExpectedOutput(
     await linkSatisfiedOutputsToSubject({ sessionId: result.session.id });
     // The person DID what the criterion checks: their word is its grade,
     // through THE owner grade door (never throws: the stamp stands). Loaded
-    // on use: the grade door imports this module (it discharges an escalated
-    // criterion's slot through `attestExpectedOutput`).
+    // on use: the grade door imports this module (it discharges a criterion's
+    // grade slot through `attestExpectedOutput`).
     if (result.criterionMet) {
       const { gradeCriterionAfterAct } =
         await import("./evaluations/evaluate.js");
@@ -641,8 +649,8 @@ export async function attestExpectedOutput(
  * (`outcome-declarations.ts`: one slot and one criterion naming it, folded
  * into one outcome by the projection). The first such criterion when several
  * check the slot.
- * `criterionKey` stays the escalation's server stamp (`evaluations/record.ts`):
- * an escalated criterion slot is graded by its own pass/fail answer, never
+ * `criterionKey` stays the grade slot's server stamp (`evaluations/record.ts`):
+ * a criterion slot is graded by its own pass/fail answer, never
  * here. A confirm / choose / form is an answer, not a deed: `null`. A
  * machine-checked criterion (evidence / capability / judge) keeps its own
  * `verify`: the person saying "I did this" is not the measurement it
@@ -689,6 +697,7 @@ function slotAttestedEventData(
     // What the person's deed re-checks, as data (`SlotUnblocksTarget`), read
     // from the slot as it was: the attestation hands it on.
     ...(slot.unblocksTarget ? { unblocksTarget: slot.unblocksTarget } : {}),
+    ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
   };
 }
 

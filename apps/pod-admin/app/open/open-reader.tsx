@@ -16,7 +16,8 @@
  *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
- *         app"), and ⋯. The title is never a door: the mark is.
+ *         app"), and ⋯. A text document has the Page button in Share's
+ *         place (`shareDoor`), at every width: it is the page's next move. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
  *         holds Share and the doors, which leave the bar to the title.
@@ -31,6 +32,7 @@
  * (React Aria).
  */
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
@@ -84,8 +86,12 @@ type OpenReaderProps = Pick<
   modes?: ReaderModes | null;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
+  /** That document is a page made from another one (`WithShare`). */
+  shareMadePage?: boolean;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
+  /** The bar's one door to sharing, in Share's place (a document's Page button). */
+  shareDoor?: (share: ShareState) => ReactNode;
 };
 
 export function OpenReader(props: OpenReaderProps) {
@@ -96,6 +102,7 @@ export function OpenReader(props: OpenReaderProps) {
     <WithShare
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
+      madePage={props.shareMadePage}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>
@@ -109,6 +116,7 @@ function ReaderFrame({
   advanced,
   modes,
   shareDocumentId,
+  shareDoor,
   share: shareState,
   children,
 }: OpenReaderProps & { share: ShareState }) {
@@ -132,7 +140,7 @@ function ReaderFrame({
       className="shrink-0"
     />
   ) : null;
-  const share = (
+  const share = shareDoor ? null : (
     <ShareMenuView
       link={currentShareLink(null)}
       audience={shareDocumentId ? "document" : "page"}
@@ -162,12 +170,12 @@ function ReaderFrame({
                   {crumb.href ? (
                     <Link
                       href={crumb.href}
-                      className="min-w-0 truncate rounded-sm text-[13px] text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                      className="min-w-0 truncate rounded-sm type-caption text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                       {crumb.label}
                     </Link>
                   ) : (
-                    <span className="min-w-0 truncate text-[13px] text-foreground/65">
+                    <span className="min-w-0 truncate type-caption text-foreground/65">
                       {crumb.label}
                     </span>
                   )}
@@ -183,12 +191,12 @@ function ReaderFrame({
               technology (truncation is visual) and on hover. */}
           <h1
             title={header.title}
-            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+            className="min-w-16 truncate type-row-title font-medium text-foreground"
           >
             {header.title}
           </h1>
           {header.title !== noun && (
-            <span className="hidden shrink-0 text-[12.5px] text-foreground/60 sm:inline">
+            <span className="hidden shrink-0 type-meta text-foreground/60 sm:inline">
               {noun}
             </span>
           )}
@@ -212,6 +220,7 @@ function ReaderFrame({
           {share}
           {doors}
         </div>
+        {shareDoor?.(shareState)}
         <Popover placement="bottom-end">
           <PopoverTrigger>
             <Button
@@ -233,7 +242,7 @@ function ReaderFrame({
                 {doors}
               </div>
               {header.summary && (
-                <p className="text-[13px] leading-relaxed text-foreground/70">
+                <p className="type-caption leading-relaxed text-foreground/70">
                   {header.summary}
                 </p>
               )}
@@ -241,7 +250,7 @@ function ReaderFrame({
                 <FactsGrid facts={facts} columns={2} />
               )}
               {(podHost || identity) && (
-                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 text-[12px] text-foreground/65">
+                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 type-meta text-foreground/65">
                   {podHost && <HostName host={podHost} />}
                   {identity && (
                     <span className="truncate">

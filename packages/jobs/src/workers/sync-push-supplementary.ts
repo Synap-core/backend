@@ -402,7 +402,7 @@ async function pushTableToPeer(
   // Serialize rows for transport
   const serializedRows = admitted.map(serializeRow);
 
-  const url = `${peer.peerPodUrl.replace(/\/+$/, "")}/api/sync/receive-supplementary`;
+  const url = `${peer.peerPodUrl.replace(/(?<!\/)\/+$/, "")}/api/sync/receive-supplementary`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Source-Pod-Id": SOURCE_POD_ID,

@@ -68,6 +68,7 @@ import { getBoss } from "@synap/events";
 // test that stubs `@synap/events` still gets the real rule.
 import {
   WEBHOOK_OPT_IN_ONLY_TYPES,
+  isObservationFactType,
   patternReachesOptInTypes,
 } from "@synap/events/event-types";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
@@ -436,7 +437,7 @@ export function shouldSkipOrigin(
 
 /**
  * The two PHYSICAL message events the `message.received` synthetic alias covers.
- *   `external_message.received.completed` — inbound-recorder's emitSideEffects.
+ *   `external_message.received.completed` — owed by inbound-recorder.
  *   `channel_message.created.completed`   — an in-pod channel message.
  * `channel-automation-binding.ts` (@synap/api) keeps a HAND-MIRRORED copy of
  * this list (`CHANNEL_EVENT_TYPES`) so the Signal channel-Stack surface counts
@@ -627,7 +628,7 @@ function isMessageEvent(eventType: string): boolean {
 /**
  * Map EITHER physical message payload into ONE `MessageEnvelope`. Returns
  * undefined for a non-message event. Reads only fields the emitter actually
- * puts on the event `data` (inbound-recorder's emitSideEffects for external;
+ * puts on the event `data` (owed by inbound-recorder for external;
  * channels.ts for channel_message) — anything absent stays undefined.
  *
  * EXPORTED (with `matchTriggerSpecificFilters` below) so the rule DRY RUN
@@ -709,7 +710,7 @@ export function matchTriggerSpecificFilters(
 
   // ── external_message trigger ────────────────────────────────────────────
   // SYMMETRIC with channel_message above. `external_message.received` carries
-  // `data.channelId` (inbound-recorder's emitSideEffects), but without this
+  // `data.channelId` (owed by inbound-recorder), but without this
   // branch a `triggerConfig.channelId` was IGNORED for external messages — so an
   // extraction automation could not be bound to ONE inbound channel and fired
   // for every channel in the lens. Absent `channelId` still matches everything,
@@ -764,10 +765,10 @@ export function matchTriggerSpecificFilters(
 
   // ── entity_facet trigger (Kind + Facets, Wave 1B/1C) ────────────────────
   // Mirrors the relation_change branch above. TWO verb vocabularies reach
-  // this branch: the facet API doors emit semantic actions
-  // ("entity_facet.attach" / ".update" / ".detach" — routers/entities.ts
-  // emitFacetSideEffects) while FacetRepository's BaseRepository events use
-  // generic verbs ("entity_facet.create.completed" etc.). Both map below.
+  // this branch: the facet API doors name semantic actions
+  // ("entity_facet.attach" / ".update" / ".detach" — api
+  // routers/entities/helpers.ts) while FacetRepository's BaseRepository events
+  // use generic verbs ("entity_facet.create.completed" etc.). Both map below.
   if (eventType.startsWith("entity_facet.")) {
     // Filter by the attached role-profile.
     if (
@@ -1105,7 +1106,7 @@ export function legacyDependencyRelationViews(
     return {
       eventType: `relation.${m[1]}.completed`,
       // The relation door's automation payload (`routers/relations.ts`
-      // `recordDomainMutation` data), alongside the link's own keys.
+      // the facts' data), alongside the link's own keys.
       data: {
         ...data,
         relationType,
@@ -1295,18 +1296,45 @@ async function getAccessibleWorkspaceFloor(userId: string): Promise<string[]> {
 }
 
 /**
- * Drop each POD-WIDE candidate that answers to this event ONLY because its
- * `triggerConfig.audience` is `everyone` (its owner is not one of
- * `eventActorIds`) when the automation's person cannot see the event's space.
- * Such a run executes in the event's workspace (`fireAutomation`), and the
- * executor's offboarding check passes trivially for a pod-wide automation, so
- * this is the place the decision's "do not widen data access" holds.
+ * WHICH no-space events fan out to the automations of EVERY space in the
+ * actor's floor. Any other event that belongs to no space starts only
+ * automations that cover all spaces (`workspace_id IS NULL`): one that
+ * belongs to a space must not start on it (founder, 2026-12-28).
+ *
+ * The fan-out set: an inbound message (a pod-wide Discord turn), a role
+ * attach (a role is pod-wide when its record was captured outside a space,
+ * and its `created` activator fires on it), a pod-wide subject, and an
+ * observation (`dev.*`, `ci.*`), which has always reached every space.
+ */
+export function noSpaceEventReachesEverySpace(event: {
+  eventType: string;
+  podWideSubject?: boolean;
+}): boolean {
+  return (
+    event.podWideSubject === true ||
+    event.eventType.startsWith("external_message.") ||
+    event.eventType === "entity_facet.attach.completed" ||
+    isObservationFactType(event.eventType)
+  );
+}
+
+/**
+ * Drop each POD-WIDE candidate that must not run for this event.
+ *
+ * In a space: one that answers ONLY because its `triggerConfig.audience` is
+ * `everyone` (its owner is not one of `eventActorIds`), when the automation's
+ * person cannot see the space. Such a run executes in the event's space
+ * (`fireAutomation`) and the executor's offboarding check passes trivially for
+ * a pod-wide automation, so this is where "do not widen data access" holds.
+ *
+ * In NO space: every one whose owner is not one of `eventActorIds`, `everyone`
+ * included. There is no space to check them against, and one member's no-space
+ * things must never start another member's automation.
  *
  * Fails CLOSED: an owner that stands for no person (a system owner, an agent
- * nobody owns) has no floor to check and is dropped. A pod-wide EVENT (no
- * space) is left alone: `fireAutomation` already skips a pod-wide automation
- * there. Reads: one users read for all such candidates, then one floor per
- * distinct person (bounded by the pod's members, never per automation).
+ * nobody owns) has no floor to check and is dropped. Reads: one users read for
+ * all such candidates, then one floor per distinct person (bounded by the
+ * pod's members, never per automation).
  * Exported for the surfaces that replay the matcher (`channel-stack.ts`).
  */
 export async function dropAudienceOutsideOwnerFloor<
@@ -1321,8 +1349,12 @@ export async function dropAudienceOutsideOwnerFloor<
   eventActorIds: readonly string[],
   eventWorkspaceId: string | null
 ): Promise<T[]> {
-  if (eventWorkspaceId == null) return candidates;
   const actors = new Set(eventActorIds);
+  if (eventWorkspaceId == null) {
+    return candidates.filter(
+      (a) => a.workspaceId != null || actors.has(a.createdBy)
+    );
+  }
   const foreign = candidates.filter((a) => {
     if (a.workspaceId != null || actors.has(a.createdBy)) return false;
     const audience = readAutomationAudience(a.triggerConfig);
@@ -1424,6 +1456,15 @@ export async function handleAutomationTriggerMatch(job: {
     return;
   }
 
+  // A no-space event outside the fan-out set starts all-spaces automations
+  // only, and does nothing else it did not already do.
+  const allSpacesOnly =
+    workspaceId == null &&
+    !noSpaceEventReachesEverySpace({
+      eventType,
+      podWideSubject: job.data.podWideSubject,
+    });
+
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
   // rejected stage gate returns its run to `onFail`. Both advance through the
@@ -1431,20 +1472,24 @@ export async function handleAutomationTriggerMatch(job: {
   // events (process-sync.ts LOOP GUARD) — that, not the depth floor, is what
   // bounds a status↔stage chain: a user-started run has no chain context.
   // Non-fatal: never blocks the matching below.
-  try {
-    await syncProcessOnEvent({
-      eventType,
-      subjectId,
-      userId,
-      workspaceId,
-      data: data as Record<string, unknown> | undefined,
-      producerAgentUserId: producerAgentUserId ?? null,
-    });
-  } catch (err) {
-    logger.warn(
-      { err, eventType, subjectId },
-      "process sync failed (non-fatal)"
-    );
+  // Not for `allSpacesOnly`: a follow advances a session that may belong to a
+  // space, whose own automations would then start on a no-space thing.
+  if (!allSpacesOnly) {
+    try {
+      await syncProcessOnEvent({
+        eventType,
+        subjectId,
+        userId,
+        workspaceId,
+        data: data as Record<string, unknown> | undefined,
+        producerAgentUserId: producerAgentUserId ?? null,
+      });
+    } catch (err) {
+      logger.warn(
+        { err, eventType, subjectId },
+        "process sync failed (non-fatal)"
+      );
+    }
   }
 
   // ── Find matching automations ──────────────────────────────────────────
@@ -1469,13 +1514,9 @@ export async function handleAutomationTriggerMatch(job: {
   // workspace (`workspaceId ?? automationWorkspaceId`), and the executor scopes
   // every read to `workspaceId` ∪ pod-wide globals. A pod-wide automation firing
   // on workspace W's event therefore sees exactly what an automation defined in
-  // W sees — it gains no access to any other workspace.
+  // W sees — it gains no access to any other workspace. On an event in no
+  // space it runs in no space, and reads only things with no space.
   //
-  // The remaining case — a pod-wide EVENT matching a pod-wide AUTOMATION, where
-  // BOTH sides are NULL and `workspaceId ?? automationWorkspaceId` is itself
-  // NULL — has no workspace to run in at all. `fireAutomation` skips it with a
-  // warning rather than dispatching a NULL workspace into an executor that
-  // cannot scope one; see the guard there.
   // PERSON BOUND on the pod-wide branch (decision 782c862e, founder
   // 2026-11-16; finding 54095e11). A bare `isNull(workspace_id)` is bounded by
   // nothing: on a multi-member pod user A's pod-wide automation would fire on
@@ -1502,8 +1543,9 @@ export async function handleAutomationTriggerMatch(job: {
   // client »). Each match runs in its own space (`fireAutomation`), so no
   // space's rule reads another space.
   const podWideSubject = job.data.podWideSubject === true;
-  const workspaceMatch =
-    workspaceId != null && !podWideSubject
+  const workspaceMatch = allSpacesOnly
+    ? podWideMatch
+    : workspaceId != null && !podWideSubject
       ? or(eq(automations.workspaceId, workspaceId), podWideMatch)
       : or(
           inArray(
@@ -1581,6 +1623,8 @@ export async function handleAutomationTriggerMatch(job: {
             .where(
               and(
                 inArray(automations.id, playbookAutoIds),
+                // Composition names no space: hold the no-space rule here too.
+                allSpacesOnly ? podWideMatch : undefined,
                 eq(automations.status, "active"),
                 eq(automations.triggerType, "event")
               )
@@ -1777,29 +1821,11 @@ export async function handleAutomationTriggerMatch(job: {
     // OWN workspace; for the non-null path this equals `workspaceId`, unchanged.
     // A pod-wide SUBJECT announced from a space runs each match in its own
     // space too, and a pod-wide automation in that lens (as before).
+    // NULL = a no-space event and an all-spaces automation: the run is in no
+    // space, like a scheduled all-spaces run.
     const runWorkspaceId = podWideSubject
       ? (automationWorkspaceId ?? workspaceId)
       : (workspaceId ?? automationWorkspaceId);
-
-    // BOTH nulls = a pod-wide EVENT matching a pod-wide AUTOMATION. Neither side
-    // names a workspace, so there is no honest one to derive: the executor's
-    // payload is typed `workspaceId: string` and every downstream read scopes on
-    // `eq(<table>.workspaceId, workspaceId)`, so dispatching NULL would open a
-    // run that sits in `running` while executing against an empty scope —
-    // silently inert, which is worse than not firing. Skip loudly instead.
-    // (This case was unreachable while the workspace predicate used only
-    // `eq`/`inArray`; the `isNull` branch above makes it reachable. The same
-    // shape already exists on HEAD in automation-cron-scheduler.ts, which sends
-    // a nullable `automation.workspaceId`. The real fix is executor-side —
-    // `ExecutionPayload.workspaceId: string | null` with explicit pod-wide
-    // handling — and is owned by automation-executor.ts.)
-    if (runWorkspaceId == null) {
-      logger.warn(
-        { automationId, eventType, userId },
-        "Skipping pod-wide automation for pod-wide event — no workspace to run in; the executor cannot scope a NULL workspace"
-      );
-      return;
-    }
 
     // D5 event fingerprint: the exactly-once key of this event for this
     // automation (claimed by the one run-creation door, `fireAutomationRun`).

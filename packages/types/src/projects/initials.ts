@@ -1,19 +1,32 @@
 /**
- * A PROJECT'S INITIALS — the plate's fallback when it has no icon
- * (`parseProjectIcon` → null), one rule for every surface.
+ * A PLACE'S INITIALS: the plate's fallback when a project or a space has no
+ * icon (`parseProjectIcon` → null), one rule for every surface.
  *
- * The first letters of the first two words ("Launch The Architech" → "LT"),
- * else the first two letters of a single word, uppercased; "P" for a blank
- * name, so a plate is never empty. Moved verbatim from the browser rail
- * (`railProjects.ts`), so the rail plate reads exactly as before.
+ * The first letters of the first two words that carry the name ("Sail &
+ * harbour" → "SH", "Launch The Architech" → "LA"): signs and small words are
+ * passed over. One word left: its first two letters. A name of small words
+ * only keeps them; "P" for a name without a letter or a digit, so a plate is
+ * never empty.
  *
  * Pure and dependency-free: the browser, relay and the CLI draw the same plate.
  */
+
+/** English and French words that join a name, never carry it. */
+const SMALL_WORDS: ReadonlySet<string> = new Set(
+  "and the of for et de du des le la les pour".split(" ")
+);
+
 export function projectInitials(name: string | null | undefined): string {
-  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
-  const value =
-    parts.length > 1
-      ? `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`
-      : (parts[0] ?? "").slice(0, 2);
+  const words =
+    (name ?? "")
+      // French elision ("L'atelier" → "atelier"), then "Tom's" → "Toms".
+      .replace(/(?<![\p{L}\p{N}])(?:l|d|qu)['’](?=\p{L})/giu, "")
+      .replace(/['’]/g, "")
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const carrying = words.filter((w) => !SMALL_WORDS.has(w.toLowerCase()));
+  const [first, second] = carrying.length > 0 ? carrying : words;
+  const value = second
+    ? [...first!][0]! + [...second][0]!
+    : [...(first ?? "")].slice(0, 2).join("");
   return value.toUpperCase() || "P";
 }

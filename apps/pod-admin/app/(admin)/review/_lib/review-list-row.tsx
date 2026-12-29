@@ -13,6 +13,7 @@
  * ("Quick look", the dock), as do the batch and the inline Approve.
  */
 
+import { Fragment } from "react";
 import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
 import { Lock, MessageSquare } from "lucide-react";
@@ -21,6 +22,7 @@ import { externalProps } from "../../../../lib/exit-link";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { RequestRowLines } from "../../../_lib/request/request-row-lines";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
+import { CannotDecideText } from "../../../_lib/request/cannot-decide";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
@@ -32,6 +34,7 @@ import { objectViewsT } from "../../../_lib/object/views/copy";
 import { RowConfirmAnswers } from "./row-confirm-answers";
 import { DoorActs } from "../../../_lib/needs-you/door-acts";
 import { reviewRowView } from "./review-row-view";
+import { ReleaseLine } from "./review-release-line";
 
 /** An ask's "Review" when its door is another page. */
 function DoorButton({ exit }: { exit: Exit }) {
@@ -166,13 +169,22 @@ export function ReviewListRow({
                       {[
                         view.repeat,
                         // Why Approve all leaves it out: the session page's words.
-                        view.hold ? tv(`sweep.hold.${view.hold}`) : null,
+                        view.undecidable ? (
+                          <CannotDecideText request={view.undecidable} />
+                        ) : view.hold ? (
+                          tv(`sweep.hold.${view.hold}`)
+                        ) : null,
                         // Taken, marked as the session page marks it.
                         view.mark ? tv(`sweep.hold.${view.mark}`) : null,
                         view.ends,
                       ]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .map((note, i) => (
+                          <Fragment key={i}>
+                            {i > 0 ? " · " : null}
+                            {note}
+                          </Fragment>
+                        ))}
                     </span>
                   ) : undefined
                 }
@@ -207,6 +219,7 @@ export function ReviewListRow({
                 }
               />
               {wakeFix && <div className="relative z-10 mt-1.5">{wakeFix}</div>}
+              {row.release && <ReleaseLine release={row.release} />}
             </>
           )}
         </WithWakeReason>

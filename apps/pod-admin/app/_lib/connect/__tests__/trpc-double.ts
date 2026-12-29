@@ -16,7 +16,9 @@
  * call is only answered when one is set, so a test that never sets them
  * sees a call that never returns): `sessionAnswer` (the pod hands a sign-in
  * link), `sessionRefusal` / `disconnectRefusal` (the pod refuses, with its
- * own English and a code).
+ * own English and a code). `connectionsFor` is
+ * `connectors.connectionsFor`' answer (the shared connection row; undefined =
+ * still reading).
  */
 
 export interface ConnectorsDoubleState {
@@ -27,6 +29,7 @@ export interface ConnectorsDoubleState {
   sessionAnswer?: { connectLink: string };
   sessionRefusal?: DoubleRefusal;
   disconnectRefusal?: DoubleRefusal;
+  connectionsFor?: unknown;
 }
 
 /** A tRPC refusal as a page's `onError` receives it. */
@@ -80,6 +83,26 @@ export function connectorsTrpcDouble(
         },
         isPending: false,
       }),
+    },
+    // Read only for another account or a reconnect (`add` / `replaces`).
+    connections: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({ data: undefined, error: null }),
+      }),
+    },
+    connectionsFor: {
+      useQuery: () => {
+        const answer = read().connectionsFor;
+        return {
+          data: answer,
+          isLoading: answer === undefined,
+          isError: false,
+          error: null,
+          refetch: async () => ({ data: answer, error: null }),
+        };
+      },
     },
     disconnect: {
       useMutation: () => ({

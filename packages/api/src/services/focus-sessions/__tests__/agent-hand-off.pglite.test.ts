@@ -242,7 +242,6 @@ async function approveHandOff(
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
-      emitSideEffects: () => undefined,
       notify: async () => undefined,
     },
   } as never);

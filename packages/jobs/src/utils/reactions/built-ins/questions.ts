@@ -5,20 +5,19 @@
  */
 import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
 const ROOM_ASKS_ALWAYS_ON =
   "It is how a question reaches its session's room and closes there: paused, the room would show no question, or one already answered.";
 
 /**
  * The room projector's three triggers. It only reconciles the room's cards, so
- * it hears every move (a rule's own too) and no chain depth stops it: it moves
- * no status, so it cannot extend a chain.
+ * it hears every move (a rule's own too) and no chain depth stops it.
  */
 const ROOM_ASKS = {
   via: { link: "subject" },
   do: { effect: "converge_asks" },
-  hearsUnchained: true,
-  underChainGuard: false,
+  ...HEARS_EVERY_FACT,
   source: "built_in",
   area: "questions",
   enabled: true,
@@ -28,10 +27,23 @@ const ROOM_ASKS = {
 const SETTLE_MERGED_ALWAYS_ON =
   "Sessions that ask for the same thing share one card: paused, the others would wait on an answer that never reaches them.";
 
+/** What the two rules about a decision's question share: only WHEN and id differ. */
+const DECISION_ASK = {
+  via: { link: "subject" },
+  do: { effect: "ask_decision" },
+  // One question per decision, and asking it changes no decision: no loop.
+  ...HEARS_EVERY_FACT,
+  source: "built_in",
+  area: "questions",
+  enabled: true,
+  alwaysOn: {
+    why: "Without it a decision an agent proposes waits with nobody asked, and one you took goes on asking.",
+  },
+} as const;
+
 export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
   {
-    // R5c: was the `run-blocked-ask` reactor on the run's move. The run
-    // reaper moves a run nobody claimed to `blocked`; the question kind
+    // The run reaper moves a run nobody claimed to `blocked`; the question kind
     // re-reads the run (still blocked, no card of its automation open) and
     // asks through the one run ask door, keyed so a redelivery asks once.
     id: "builtin:blocked-run-asks-you",
@@ -40,8 +52,8 @@ export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
     via: { link: "subject" },
     do: { effect: "ask", question: "run_blocked" },
     order: 25,
-    // The reactor it replaces heard every move to blocked: an act, it
-    // moves no status.
+    // It hears every move to blocked, whoever made it: an act, it moves no
+    // status.
     hearsUnchained: true,
     source: "built_in",
     area: "questions",
@@ -49,6 +61,29 @@ export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
     alwaysOn: {
       why: "It is how a run nobody started reaches you: paused, such a run would sit blocked with no one asked about it.",
     },
+  },
+  {
+    // Only decisions: any other thing's write, by far the most, queues nothing.
+    // So every door that owes one of these facts must say the thing's kind.
+    id: "builtin:proposed-decision-asks-you",
+    title: "A decision an agent proposes asks you",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.ENTITY_CREATED.type,
+        OperationalEventTypes.ENTITY_UPDATED.type,
+      ],
+      where: { profileSlug: ["decision"] },
+    },
+    ...DECISION_ASK,
+    order: 26,
+  },
+  {
+    id: "builtin:moved-decision-asks-or-closes",
+    title: "A decision proposed again asks you; one that is decided stops",
+    when: { subjectType: "entity", profileSlug: ["decision"] },
+    ...DECISION_ASK,
+    order: 27,
   },
   {
     // R5c: was four reactors on the answer's event, each matching a slot

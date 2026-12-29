@@ -50,7 +50,7 @@ const COMMAND_RECEIVER_VERB = "ai.generate";
 export async function executeCommandStep(
   rawData: CommandNodeDef["data"] & LegacyCommandNodeData,
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. A `command` node spawns an
   // IS agent AS the owner (`userId: ownerId`), so an agent-produced trigger firing
@@ -128,7 +128,7 @@ export async function executeSkillNode(
   },
   context: StepContext,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     stepRun?: { id: string };
     // CONFUSED-DEPUTY GUARD (see executeCommandStep) — the causal-chain producer.
@@ -138,6 +138,8 @@ export async function executeSkillNode(
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {
@@ -311,7 +313,7 @@ export async function executeCapabilityNode(
   },
   context: StepContext,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     stepRun?: { id: string };
     // CONFUSED-DEPUTY GUARD (see executeCommandStep) — the causal-chain producer.
@@ -325,6 +327,8 @@ export async function executeCapabilityNode(
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {
@@ -418,13 +422,15 @@ async function runVerbOnRouter(
   verbId: string,
   parameters: Record<string, unknown>,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     connectionSelector?: ReturnType<typeof resolveCapabilityConnectionSelector>;
     automationRun?: {
       sessionId: string;
       agentUserId: string | null;
       authorAgentUserId?: string | null;
+      /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+      asksFirst?: boolean;
     } | null;
   }
 ): Promise<unknown> {

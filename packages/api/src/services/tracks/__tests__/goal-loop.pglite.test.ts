@@ -3,13 +3,13 @@
  * runs read (`loadGoalRuns` → `deriveGoalCriteria`), the REAL session start
  * door (`createFocusSession`, whose gate payload is what the person reviews),
  * the REAL goal write door (`setTrackDirection`, `startTrack`), the REAL
- * event reactor and the REAL sweep. Rows are read back from PGlite.
+ * rule effect and the REAL sweep. Rows are read back from PGlite.
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` — a
  * stand-in that PROPOSES for an agent or a forced proposal (inserting the
  * pending row the real door would, so the loop's own counts read it) and
  * GRANTS a person; the notification write (it inserts the row, so the once-
- * per-stop check reads it); `emitSideEffects`; realtime; the session channel.
+ * per-stop check reads it); the fan-out; realtime; the session channel.
  *
  * Each case names the WRONG rule it rules out.
  */
@@ -64,9 +64,46 @@ vi.mock("@synap/database", async (importOriginal) => {
 const workersOf = vi.hoisted(() => ({
   list: [] as Array<{ playbookId: string; state: "running" | "paused" }>,
 }));
+// What a sweep did, in order: the counts and the loop's own reads.
+const order = vi.hoisted(() => ({ calls: [] as string[] }));
 vi.mock("../../playbooks/workers.js", () => ({
-  listEnabledWorkers: vi.fn(async () => workersOf.list),
+  listEnabledWorkers: vi.fn(async () => {
+    order.calls.push("loop");
+    return workersOf.list;
+  }),
 }));
+vi.mock("../goal-recheck.js", async (orig) => {
+  const real = await orig<typeof import("../goal-recheck.js")>();
+  return {
+    ...real,
+    recheckGoalCounts: (...a: Parameters<typeof real.recheckGoalCounts>) => {
+      order.calls.push("recheck");
+      return real.recheckGoalCounts(...a);
+    },
+  };
+});
+vi.mock("../goal-first-count.js", async (orig) => {
+  const real = await orig<typeof import("../goal-first-count.js")>();
+  return {
+    ...real,
+    countUngradedChecks: (
+      ...a: Parameters<typeof real.countUngradedChecks>
+    ) => {
+      order.calls.push("first-count");
+      return real.countUngradedChecks(...a);
+    },
+  };
+});
+vi.mock("../goal-recount.js", async (orig) => {
+  const real = await orig<typeof import("../goal-recount.js")>();
+  return {
+    ...real,
+    recountGoalChecks: (...a: Parameters<typeof real.recountGoalChecks>) => {
+      order.calls.push("recount");
+      return real.recountGoalChecks(...a);
+    },
+  };
+});
 
 vi.mock("../../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
@@ -122,16 +159,14 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
-vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  // The goal's facts are owed in its transaction, recorded as the emit was.
+  oweEvent: async (_tx: unknown, p: Record<string, unknown>) => {
     h.emits.push(p);
-    return null;
+    return { id: "owed" };
   },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
+  dispatchOwed: async () => 0,
   registerReactor: () => {},
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
@@ -168,7 +203,13 @@ import {
 } from "@synap/database";
 import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
 import { asRunCriterion } from "../goal-run-criteria.js";
-import { goalLoopReactor } from "../goal-loop-reactor.js";
+import { goalLoopReactionEffect } from "../../reactions/goal-loop-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
+import { listEnabledWorkers } from "../../playbooks/workers.js";
+import {
+  BUILT_IN_REACTIONS,
+  factReactionMatches,
+} from "@synap/jobs/utils/reactions.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
 const OWNER = "user-owner";
@@ -259,8 +300,8 @@ async function run(
   status: string,
   grades: Array<{
     key: string;
-    verdict: "pass" | "fail";
-    kind?: "judge" | "human";
+    verdict: "pass" | "fail" | "unmeasured";
+    kind?: "judge" | "human" | "capability";
     at?: string;
   }> = []
 ): Promise<string> {
@@ -454,6 +495,44 @@ describe("runGoalLoop — proposes the next run", () => {
     };
     expect(data.criteria.map((c) => c.key)).toEqual(["links", "polish"]);
     expect(data.goal).not.toContain("All 12 pages migrated");
+  });
+
+  it("a check a person accepted is not proposed again because a later count could not be made", async () => {
+    const minutesAgo = (n: number) =>
+      new Date(Date.now() - n * 60_000).toISOString();
+    const accepted = CRITERIA.map((c) =>
+      c.key === "pages"
+        ? {
+            ...c,
+            acceptance: { by: OWNER, at: minutesAgo(60), decision: "accepted" },
+          }
+        : c
+    );
+    const rows = (last: "unmeasured" | "fail") => [
+      { key: "links", verdict: "pass" as const, kind: "human" as const },
+      {
+        key: "pages",
+        verdict: "pass" as const,
+        kind: "capability" as const,
+        at: minutesAgo(90),
+      },
+      {
+        key: "pages",
+        verdict: last,
+        kind: "capability" as const,
+        at: minutesAgo(10),
+      },
+    ];
+    const kept = await goal({ criteria: accepted });
+    await run(kept, "closed", rows("unmeasured"));
+    expect(await runGoalLoop(kept)).toMatchObject({ hold: "nothing_unmet" });
+    // A count that was made and fell still is.
+    const fell = await goal({ criteria: accepted });
+    await run(fell, "closed", rows("fail"));
+    expect(await runGoalLoop(fell)).toMatchObject({
+      status: "proposed",
+      carry: expect.arrayContaining(["pages"]),
+    });
   });
 
   it("holds while a run filed into the goal is open", async () => {
@@ -790,19 +869,55 @@ describe("the seams that run it", () => {
   it("a run of the goal closing makes it propose its next run", async () => {
     const id = await goal({});
     const closed = await run(id, "closed", [{ key: "pages", verdict: "fail" }]);
-    await goalLoopReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: closed,
-        userId: OWNER,
-        workspaceId: null,
-        data: { sessionId: closed },
-      } as never,
-      {} as never
-    );
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
     expect(loopCalls()).toHaveLength(1);
     expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
+    // The same fact again: the pending proposal holds it (one outcome).
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
+    expect(loopCalls()).toHaveLength(1);
+  });
+
+  /** The goal's own change, as the outbox delivers it. */
+  const changed = (goalId: string) => ({
+    type: "track.update.completed",
+    subjectType: "track",
+    subjectId: goalId,
+    sessionId: null,
+    data: { trackId: goalId, loop: "on" },
+  });
+
+  it("a changed goal proposes its next run through its rule, once however often it is delivered", async () => {
+    const id = await goal({});
+    // Rules out: the effect working while no rule sends it a goal's change.
+    expect(
+      BUILT_IN_REACTIONS.filter(
+        (r) =>
+          r.do.effect === "run_goal_loop" && factReactionMatches(r, changed(id))
+      ).map((r) => r.id)
+    ).toEqual(["builtin:changed-goal-looks-for-next"]);
+
+    expect(
+      await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).toMatchObject([{ status: "applied" }]);
+    expect(loopCalls()).toHaveLength(1);
+    expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
+    expect(
+      await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).toEqual([{ status: "unchanged" }]);
+    expect(loopCalls()).toHaveLength(1);
+  });
+
+  it("a loop that fails throws, so the job is retried; the retry proposes", async () => {
+    const id = await goal({});
+    vi.mocked(listEnabledWorkers).mockRejectedValueOnce(
+      new Error("connection terminated")
+    );
+    await expect(
+      runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id))
+    ).rejects.toThrow(/connection terminated/);
+    expect(loopCalls()).toHaveLength(0);
+    await runSessionRule(goalLoopReactionEffect, id, OWNER, changed(id));
+    expect(loopCalls()).toHaveLength(1);
   });
 
   it("the hourly sweep re-checks every active goal whose loop is on", async () => {
@@ -815,6 +930,18 @@ describe("the seams that run it", () => {
     );
     expect(proposedFor).toContain(id);
     expect(proposedFor).not.toContain(off);
+  });
+
+  it("the counts come first: a goal's loop decides after the re-check, the first count and the recount", async () => {
+    await goal({ name: "Counted first" });
+    order.calls.length = 0;
+    expect((await sweepGoalLoops()).failed).toBe(0);
+    expect(order.calls.slice(0, 3)).toEqual([
+      "recheck",
+      "first-count",
+      "recount",
+    ]);
+    expect(order.calls).toContain("loop");
   });
 
   it("F5 — the sweep pages on past its page size: no goal is starved", async () => {

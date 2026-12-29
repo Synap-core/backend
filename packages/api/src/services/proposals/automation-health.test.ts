@@ -28,7 +28,6 @@ const {
   callCounts,
   mockInsertPendingProposal,
   mockNotifyPodWideProposal,
-  mockEmitSideEffects,
 } = vi.hoisted(() => ({
   queues: {
     automations: [] as unknown[][],
@@ -41,7 +40,6 @@ const {
   >,
   mockInsertPendingProposal: vi.fn(),
   mockNotifyPodWideProposal: vi.fn().mockResolvedValue(undefined),
-  mockEmitSideEffects: vi.fn().mockResolvedValue(undefined),
 }));
 
 // PARTIAL mock, not a total replacement. A total `vi.mock("@synap/database")`
@@ -155,7 +153,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: mockEmitSideEffects }));
+vi.mock("@synap/events", () => ({}));
 
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: mockNotifyPodWideProposal,

@@ -45,7 +45,7 @@ export function stateCountLabel(
   }
 }
 
-/** "1 to choose · 4 update on their own · 2 stay yours" (+ records). */
+/** "1 to choose · 4 new in the catalog · 2 stay yours" (+ records). */
 export function countsLine(
   t: T,
   s: Pick<PackageUpdateSummary, "counts" | "dataChanges">,
@@ -78,8 +78,6 @@ export function groupMarkLabel(
   waitsFor?: PackageUpdateSummary["waitsFor"]
 ): string {
   switch (group) {
-    case "auto":
-      return t("mark.auto");
     case "elsewhere":
       return t(waitsFor === "owner" ? "mark.owner" : "mark.nobody");
     case "choice":
@@ -110,7 +108,6 @@ export function summaryMark(
 
 /** A group's heading: the pod's words for what it needs, or the step's. */
 export function groupHeading(t: T, group: UpdateGroup): string {
-  if (group === "auto") return t("group.auto");
   if (group === "elsewhere") return t("group.elsewhere");
   return group === "approval"
     ? resolveTemplateStepLabel("awaiting-approval")

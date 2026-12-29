@@ -22,7 +22,7 @@ export {
 export { documentRailPinKey } from "./rail-pin.js";
 
 // Which documents pod admin's public copy page draws (Share › Public copy).
-export { isPublicCopyText } from "./public-copy.js";
+export { isPublicCopyDrawn, isPublicCopyText } from "./public-copy.js";
 
 // Document rows, declared in ./rows.js; @synap/database proves its inferred
 // rows equal (packages/database/src/wire-parity/documents.ts). The Zod schemas

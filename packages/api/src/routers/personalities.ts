@@ -21,7 +21,7 @@
  *   personalities.removeFromAgent({ agentUserId, slug }) → { status, agent }
  *     status: "added" | "removed" | "unchanged". The agent's person, signed in.
  *   personalities.usedBy({ slug }) → PersonalityUsage
- *     { slug, agents: [{ agentUserId, name, isDefault }],
+ *     { slug, agents: [{ agentUserId, name, isDefault, delivery }],
  *       playbookSteps: [{ playbookId, playbookName, stageKey, stageName }] }
  *
  * A personality NEVER grants access: holding or wearing one changes no

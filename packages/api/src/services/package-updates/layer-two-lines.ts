@@ -25,6 +25,7 @@ import {
 } from "@synap/database";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
+import { capabilityHere, notMadeHere } from "../capabilities/installed-here.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
@@ -45,6 +46,8 @@ export interface LayerTwoLines {
   replaced: string[];
   /** Not made: the person took away what it needs. With why. */
   leftOut?: string[];
+  /** Installed already, and left as it is. */
+  kept?: string[];
 }
 
 interface At {
@@ -71,16 +74,15 @@ const nameOf = (v: unknown): string => {
 const line = (kind: string, name: string, more = ""): string =>
   `${resolveObjectNoun(kind)} "${name}"${more}`;
 const UP_TO_DATE = ": brought up to date";
+/** Its definition is the template's own: it has no update anywhere else. */
+const SKILLS_ASK_AGAIN =
+  ". A skill you approved asks for your approval again if what it runs changes";
 
 /** Does the version applied differ from the capability set up here? */
 async function movesCapability(
-  slug: string,
-  item: unknown,
+  definition: Record<string, unknown> | null,
   containerIds: string[]
 ): Promise<boolean> {
-  const definition =
-    (itemOf(item).definition as Record<string, unknown> | undefined) ??
-    (await catalogCapability(slug));
   // Not compared is not "nothing changes".
   if (!definition) return true;
   const { added, changed, removed } = await capabilityUpdateActions(
@@ -124,19 +126,49 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
         ),
     ]);
     const applied: string[] = [];
+    const kept: string[] = [];
     for (const [n, item] of items.entries()) {
+      const own = itemOf(item).definition as
+        Record<string, unknown> | undefined;
+      const installed = own
+        ? undefined
+        : await capabilityHere(keys[n]!, at.workspaceId);
+      if (installed) {
+        const definition = await catalogCapability(keys[n]!);
+        const missing = definition
+          ? await notMadeHere(definition, installed, at.workspaceId)
+          : [];
+        if (
+          missing.length > 0 ||
+          (await movesCapability(definition, [installed.id]))
+        )
+          kept.push(
+            line(
+              "capability",
+              installed.name,
+              missing.length > 0 ? `. Not made here: ${missing.join(", ")}` : ""
+            )
+          );
+        continue;
+      }
       const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
-      if (here.length > 0 && !(await movesCapability(keys[n]!, item, here)))
+      if (
+        here.length > 0 &&
+        !(await movesCapability(
+          own ?? (await catalogCapability(keys[n]!)),
+          here
+        ))
+      )
         continue;
       applied.push(
         line(
           "capability",
           named.find((c) => c.slug === keys[n])?.name ?? nameOf(item),
-          here.length > 0 ? UP_TO_DATE : ""
+          here.length > 0 ? `${UP_TO_DATE}${SKILLS_ASK_AGAIN}` : ""
         )
       );
     }
-    return { applied };
+    return { applied, ...(kept.length > 0 ? { kept } : {}) };
   },
 
   // A loop reuses the playbooks that are here: with all of them, it adds none.
@@ -285,6 +317,7 @@ export async function layerTwoLines(
       applied = [],
       replaced = [],
       leftOut = [],
+      kept = [],
     } = await read(items, {
       ...at,
       automations: body.automations as DeclaredAutomation[] | undefined,
@@ -292,6 +325,7 @@ export async function layerTwoLines(
     out.applied.push(...applied);
     out.replaced.push(...replaced);
     if (leftOut.length > 0) out.leftOut = [...(out.leftOut ?? []), ...leftOut];
+    if (kept.length > 0) out.kept = [...(out.kept ?? []), ...kept];
   }
   return out;
 }

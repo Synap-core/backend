@@ -20,7 +20,7 @@
  * implementation example.
  */
 
-import type { z } from "zod";
+import { z } from "zod";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Normalized Item Shape
@@ -73,6 +73,40 @@ export interface FetchResult {
    * Useful when a source exposes rate-limit headers or cache-control.
    */
   pollAfterSeconds?: number;
+}
+
+/**
+ * A fetch the source answered with a refusal. `lasting`: asking again later
+ * gets the same answer (it is gone, it refuses the credentials, it is not a
+ * feed), so the subscription stops. Any other failure is tried again.
+ */
+export class SourceFetchError extends Error {
+  constructor(
+    message: string,
+    readonly lasting: boolean
+  ) {
+    super(message);
+    this.name = "SourceFetchError";
+  }
+}
+
+/** An answer other than 2xx: a refused credential or a missing page lasts. */
+export function sourceAnswerError(
+  what: string,
+  response: { status: number; statusText: string }
+): SourceFetchError {
+  return new SourceFetchError(
+    `${what}: ${response.status} ${response.statusText}`.trim(),
+    [401, 403, 404, 410].includes(response.status)
+  );
+}
+
+/** Will this fetch fail the same way until a person changes something? */
+export function isLastingFetchFailure(err: unknown): boolean {
+  // A `ZodError` is the source's own settings, refused before any request.
+  return err instanceof SourceFetchError
+    ? err.lasting
+    : err instanceof z.ZodError;
 }
 
 export interface TestConnectionResult {

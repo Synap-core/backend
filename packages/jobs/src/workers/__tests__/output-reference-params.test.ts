@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   entityUpdate: vi.fn(),
   insertChannelMessage: vi.fn(),
   ensureAutomationRunChannel: vi.fn(),
-  emitSideEffects: vi.fn(),
   gate: vi.fn(),
   /** Rows the `select().from().where().limit()` chain resolves to. */
   selectRows: [] as Array<Record<string, unknown>>,
@@ -45,6 +44,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     ensureProactiveFeedChannel = vi.fn();
   }
   const db = {
+    transaction: (write: (tx: unknown) => unknown) => write({}),
     select: () => ({
       from: () => ({
         where: () => ({ limit: () => Promise.resolve(mocks.selectRows) }),
@@ -65,7 +65,11 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
-  return { ...actual, emitSideEffects: mocks.emitSideEffects };
+  return {
+    ...actual,
+    oweEvent: async () => ({ id: "f", at: new Date(), type: "t" }),
+    dispatchOwed: async () => 0,
+  };
 });
 
 vi.mock("../../utils/automation-governance.js", async (importOriginal) => {
@@ -117,7 +121,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.gate.mockResolvedValue({ allowed: true });
   mocks.entityUpdate.mockResolvedValue({ id: ENTITY });
-  mocks.emitSideEffects.mockResolvedValue(undefined);
   mocks.insertChannelMessage.mockResolvedValue({});
   mocks.ensureAutomationRunChannel.mockResolvedValue({ id: "ch-run" });
   mocks.selectRows = [{ type: "note" }];
@@ -130,7 +133,10 @@ describe("(1) additive guarantee — a bare id string is untouched", () => {
     expect(mocks.entityUpdate).toHaveBeenCalledWith(
       ENTITY,
       expect.objectContaining({ properties: { status: "done" } }),
-      OWNER
+      OWNER,
+      // A run in a space passes no write decision of its own.
+      undefined,
+      undefined
     );
     expect(result).toMatchObject({ status: "updated", entityId: ENTITY });
   });
@@ -184,7 +190,9 @@ describe("(2) a bound reference resolves to its target", () => {
     expect(mocks.entityUpdate).toHaveBeenCalledWith(
       ENTITY,
       expect.anything(),
-      OWNER
+      OWNER,
+      undefined,
+      undefined
     );
     expect(result).toMatchObject({ status: "updated", entityId: ENTITY });
   });

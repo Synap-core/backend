@@ -15,7 +15,7 @@
  *     its conversation is replied to in place, a check handed to the reader
  *     is graded, the work's own next move is offered; only what belongs to
  *     ANOTHER object opens that object's page.
- *   • A criterion's grade (`CriterionGrade`) — an escalated criterion's slot
+ *   • A criterion's grade (`CriterionGrade`) — a criterion's grade slot
  *     is graded under the criterion in the page's rail, through that same
  *     `AskAnswer`, and Needs you then leaves it out (`gradedInRail`), so the
  *     reader meets each grade once.
@@ -35,7 +35,7 @@
  */
 
 import { useViewerId } from "../../../../lib/viewer-id";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { Button, Input, Textarea, addToast } from "@heroui/react";
@@ -65,6 +65,7 @@ import {
 } from "../../../(admin)/review/_lib/ask-answer";
 import {
   answerCall,
+  withSlotLabel,
   askView,
   type AskSlot,
 } from "../../../(admin)/review/_lib/ask-detail";
@@ -86,6 +87,7 @@ import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useBatchApproveProposals } from "../../presence/use-approve";
+import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import {
   batchApproveReceipt,
   batchFailureReceipt,
@@ -101,7 +103,11 @@ import { NotRunningReason, WithWakeReason } from "./session-run";
 import { DoorActs } from "../../needs-you/door-acts";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
-import type { SessionMove, SessionMoveKey } from "../session-status";
+import type {
+  CriterionRow,
+  SessionMove,
+  SessionMoveKey,
+} from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
@@ -126,7 +132,7 @@ const PROPOSALS_SHOWN = 5;
 const UNDER_TILE = "pl-10";
 
 const DOOR =
-  "rounded-sm text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const BOX =
   "rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10";
 
@@ -138,7 +144,7 @@ export function sessionAskRows(signals: SessionSignals): ReviewRow[] {
 }
 
 /**
- * Each escalated criterion the person grades in place: criterion key → the
+ * Each criterion the person was asked to grade, graded in place: criterion key → the
  * signal id of its owed slot. Only a slot whose ask IS the grade
  * (`isCriterionGradeAsk`) — the one `askSlotOf` lets the answer door take;
  * any other ask on a criterion slot stays a Needs you row that opens where it
@@ -339,22 +345,73 @@ export function NeedsYouSection({
  * stale. Drawn only for a slot whose ask IS the grade (`criterionGradeSignals`,
  * `isCriterionGradeAsk`); nothing when no grade waits on the person. Its read
  * is Needs you's own (one query key, one request).
+ *
+ * `spent`: the AI's automatic checks of it are used up and nobody graded it
+ * (`PacketEvaluationItem.checksSpent`). Nobody ASKS the owner then (decision
+ * 472bad3b: no card), but their grade is what still moves it, a run held at a
+ * check gate included, so the owner's own verdict (`CriterionVerdict`) is
+ * offered here, on the session's page only.
+ *
+ * `given`: the grade the owner already gave. It can be wrong, so it keeps a
+ * folded "Change grade" (founder, 28 Dec 2026): the pod appends the new grade
+ * and the latest one counts (`recordSessionEvaluation`).
  */
 export function CriterionGrade({
   sessionId,
   criterionKey,
+  held,
+  spent = false,
+  given,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** Its AI judge could not run: the owner may grade it with no ask filed. */
+  held?: CriterionRow["held"];
+  spent?: boolean;
+  given?: "pass" | "fail";
 }) {
   const signals = useSessionSignals(sessionId);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
+  // The owner's own verdict, once given: said, not silence.
+  const [gradedAs, setGradedAs] = useState<"pass" | "fail" | null>(null);
   const read = signals.data?.signals ?? [];
   const signalId = criterionGradeSignals(read, sessionId).get(criterionKey);
   const row = signalId
     ? sessionAskRows(read).find((r) => r.key === signalId)
     : undefined;
-  if (!row || row.detail?.kind !== "ask") return null;
+  if ((!row || row.detail?.kind !== "ask") && (gradedAs ?? given))
+    return (
+      <ChangeGradeDoor
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        said={gradedAs}
+        onGraded={setGradedAs}
+      />
+    );
+  // Only once the read says no ask of it waits: one set of buttons, never two.
+  if (!row && held && signals.data)
+    return (
+      <HeldGradeDoor
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        stopped={held === "stopped"}
+        onGraded={setGradedAs}
+      />
+    );
+  if (!row || row.detail?.kind !== "ask") {
+    if (!spent) return null;
+    return (
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        spent
+        onSettled={(verdict) => {
+          setAnsweredAt(Date.now());
+          if (verdict) setGradedAs(verdict);
+        }}
+      />
+    );
+  }
   // Answered here: gone until a read newer than the answer says otherwise.
   if (answeredAt !== null && answeredAt >= signals.dataUpdatedAt) return null;
   return (
@@ -362,6 +419,107 @@ export function CriterionGrade({
       key={`${row.detail.sessionId}:${row.detail.label}`}
       slot={row.detail.slot}
       onSettled={() => setAnsweredAt(Date.now())}
+    />
+  );
+}
+
+/** What the owner's grade did, said once it is given. */
+function GradedLine({ verdict }: { verdict: "pass" | "fail" }) {
+  const t = objectViewsT();
+  return (
+    <p
+      role="status"
+      data-graded={verdict}
+      className="mt-1 type-meta text-foreground/70"
+    >
+      {t(
+        verdict === "pass" ? "act.grade.receipt.pass" : "act.grade.receipt.fail"
+      )}
+    </p>
+  );
+}
+
+/**
+ * A grade the owner gave, and the way to correct it: folded at rest, it opens
+ * the same grade control. `said` is the grade just given here (its receipt);
+ * after a reload the row's own verdict says it, so only the door is drawn.
+ */
+function ChangeGradeDoor({
+  sessionId,
+  criterionKey,
+  said,
+  onGraded,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  said: "pass" | "fail" | null;
+  onGraded: (verdict: "pass" | "fail") => void;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (open)
+    return (
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        onSettled={(verdict) => {
+          setOpen(false);
+          if (verdict) onGraded(verdict);
+        }}
+      />
+    );
+  return (
+    <>
+      {said && <GradedLine verdict={said} />}
+      <Button
+        size="sm"
+        radius="md"
+        variant="light"
+        className="self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
+      >
+        {t("act.grade.change")}
+      </Button>
+    </>
+  );
+}
+
+/** Folded at rest: several checks can wait at once, and none is owed. */
+function HeldGradeDoor({
+  sessionId,
+  criterionKey,
+  stopped,
+  onGraded,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  stopped: boolean;
+  onGraded: (verdict: "pass" | "fail") => void;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        className="mt-1 self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
+      >
+        {t(stopped ? "act.grade.openStopped" : "act.grade.open")}
+      </Button>
+    );
+  return (
+    <CriterionVerdict
+      sessionId={sessionId}
+      criterionKey={criterionKey}
+      again={stopped}
+      asked={false}
+      onSettled={(verdict) => {
+        setOpen(false);
+        if (verdict) onGraded(verdict);
+      }}
     />
   );
 }
@@ -384,16 +542,14 @@ function CriterionVerdictButtons({
     },
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      const refusal = classifyAskRefusal(err.message);
+      const refusal = classifyAskRefusal(withSlotLabel(err.message, slot));
       if (refusal.kind === "failed") {
         setFailure(personError({ message: refusal.message }));
         return;
       }
       addToast({
         title:
-          refusal.kind === "ask_changed"
-            ? ASK_COPY.askChanged
-            : ASK_COPY.movedOn,
+          refusal.kind === "ask_changed" ? refusal.message : ASK_COPY.movedOn,
         color: "default",
       });
       refreshAfterAnswer(utils, slot.sessionId);
@@ -434,7 +590,7 @@ function CriterionVerdictButtons({
 
 /**
  * The ONE look of a Pass / Fail grade: its two buttons, a note on demand,
- * and the failure. The two grade doors stay apart (an escalated slot's
+ * and the failure. The two grade doors stay apart (a grade slot's
  * answer, `answerOutput`; the owner's own verdict, `grade`): only the UI and
  * its words are shared.
  */
@@ -466,6 +622,7 @@ function GradeButtons({
               radius="md"
               variant="flat"
               color={pass ? "success" : "danger"}
+              className="max-sm:h-10"
               startContent={
                 pass ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />
               }
@@ -481,6 +638,7 @@ function GradeButtons({
             size="sm"
             radius="md"
             variant="light"
+            className="max-sm:h-10"
             isDisabled={busy}
             onPress={() => onNote("")}
           >
@@ -613,7 +771,7 @@ function OwedRow({
 }
 
 function ActLine({ text }: { text: string }) {
-  return <p className="text-[12.5px] text-foreground/70">{text}</p>;
+  return <p className="type-meta text-foreground/70">{text}</p>;
 }
 
 /** The work's next move, the header's own (`sessionMoves`). */
@@ -695,10 +853,10 @@ function RoomReply({
         />
       ) : question ? (
         <div className="flex flex-col gap-0.5">
-          <span className="text-[12px] text-foreground/65">
+          <span className="type-meta text-foreground/65">
             {t("act.reply.asked")}
           </span>
-          <p className="whitespace-pre-wrap break-words text-[13px] text-foreground/85">
+          <p className="whitespace-pre-wrap break-words type-caption text-foreground/85">
             {question.content}
           </p>
         </div>
@@ -733,28 +891,57 @@ function RoomReply({
 
 /**
  * A check handed to the reader whose ask is not the plain Pass / Fail the
- * rail grades: the owner's verdict through `focusSessions.grade`, the door
- * that records it as final and discharges the escalation slot. Never the
- * answer door: that would mark the slot done while the verdict never moved.
+ * rail grades, or one whose automatic checks are spent: the owner's verdict
+ * through `focusSessions.grade`, the door that records it over every
+ * automatic check (and over the owner's own earlier grade) and discharges its
+ * grade slot, if it has one. Never the answer door: that would mark the slot
+ * done while the verdict never moved.
  */
-function CriterionVerdict({
+export function CriterionVerdict({
   sessionId,
   criterionKey,
+  again = false,
+  asked = true,
+  spent = false,
   onSettled,
 }: {
   sessionId: string;
   criterionKey: string;
-  onSettled: () => void;
+  /** The pod stopped asking its AI judge: the person may have it asked again. */
+  again?: boolean;
+  /** False where the control that opened this already said it. */
+  asked?: boolean;
+  /** The AI's automatic checks are used up: says why the owner grades it. */
+  spent?: boolean;
+  onSettled: (verdict?: "pass" | "fail") => void;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
   const [note, setNote] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Fail asks once before it is sent: it can hold the work.
+  const [confirmFail, setConfirmFail] = useState(false);
   const grade = trpc.focusSessions.grade.useMutation({
-    onSuccess: () => {
+    onSuccess: (_res, sent) => {
       refreshAfterAnswer(utils, sessionId);
-      onSettled();
+      showReceipt({
+        title: t(
+          sent.verdict === "pass"
+            ? "act.grade.receipt.pass"
+            : "act.grade.receipt.fail"
+        ),
+        tone: "success",
+        undo: false,
+      });
+      onSettled(sent.verdict);
     },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(personError(err));
+    },
+  });
+  const regrade = trpc.focusSessions.evaluate.useMutation({
+    onSuccess: () => refreshAfterAnswer(utils, sessionId),
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       setFailure(personError(err));
@@ -762,6 +949,7 @@ function CriterionVerdict({
   });
   const send = (verdict: "pass" | "fail") => {
     setFailure(null);
+    setConfirmFail(false);
     const rationale = note?.trim();
     grade.mutate({
       sessionId,
@@ -772,20 +960,76 @@ function CriterionVerdict({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
-        {t("act.grade.ask")}
-      </span>
-      <GradeButtons
-        options={[
-          { key: "pass", label: t("act.grade.pass") },
-          { key: "fail", label: t("act.grade.fail") },
-        ]}
-        busy={grade.isPending}
-        note={note}
-        onNote={setNote}
-        onGrade={(key) => send(key === "pass" ? "pass" : "fail")}
-        failure={failure}
-      />
+      {spent ? (
+        <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
+          {t("act.grade.spent")}
+        </span>
+      ) : (
+        asked && (
+          <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
+            {t("act.grade.ask")}
+          </span>
+        )
+      )}
+      {confirmFail ? (
+        <div role="group" className="flex flex-col gap-2">
+          <span className="text-[length:var(--synap-text-xs)] text-foreground">
+            {t("act.grade.failSure")}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              radius="md"
+              color="danger"
+              className="max-sm:h-10"
+              isLoading={grade.isPending}
+              onPress={() => send("fail")}
+            >
+              {t("act.grade.failConfirm")}
+            </Button>
+            <Button
+              size="sm"
+              radius="md"
+              variant="light"
+              className="max-sm:h-10"
+              isDisabled={grade.isPending}
+              onPress={() => setConfirmFail(false)}
+            >
+              {t("act.grade.cancel")}
+            </Button>
+          </div>
+          {failure && <ErrorNote message={failure} />}
+        </div>
+      ) : (
+        <GradeButtons
+          options={[
+            { key: "pass", label: t("act.grade.pass") },
+            { key: "fail", label: t("act.grade.fail") },
+          ]}
+          busy={grade.isPending || regrade.isPending}
+          note={note}
+          onNote={setNote}
+          onGrade={(key) =>
+            key === "pass" ? send("pass") : setConfirmFail(true)
+          }
+          failure={failure}
+        />
+      )}
+      {again && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          className="self-start max-sm:h-10"
+          isLoading={regrade.isPending}
+          onPress={() => {
+            setFailure(null);
+            regrade.mutate({ sessionId });
+          }}
+        >
+          {t("act.grade.again")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -877,7 +1121,7 @@ export function ProposedChangesSection({
   const gone = set && list.data ? set.length - items.length : 0;
   const goneLine =
     gone > 0 ? (
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("sweep.gone", { n: gone })}
       </p>
     ) : null;
@@ -940,12 +1184,12 @@ export function ProposedChangesSection({
       {goneLine}
       {failures.length > 0 && (
         <div role="alert" className="flex flex-col gap-1">
-          <span className="text-[12.5px] font-medium text-foreground">
+          <span className="type-meta font-medium text-foreground">
             {t("sweep.failed")}
           </span>
           <ul className="flex flex-col gap-0.5">
             {failures.map((f, i) => (
-              <li key={i} className="text-[12px] text-status-down">
+              <li key={i} className="type-meta text-status-down">
                 {f.title}: {personError({ message: f.error })}
               </li>
             ))}
@@ -994,7 +1238,13 @@ export function ProposedChangesSection({
               <ProposedRow
                 key={row.id}
                 proposal={row}
-                note={t(`sweep.hold.${reason}`)}
+                note={
+                  reason === "undecidable" && cannotDecide(row) ? (
+                    <CannotDecideText request={row} />
+                  ) : (
+                    t(`sweep.hold.${reason}`)
+                  )
+                }
               />
             ))}
           </ul>
@@ -1024,7 +1274,7 @@ function ProposedRow({
 }: {
   proposal: ListedProposal;
   /** Why it is not in Approve all. */
-  note?: string;
+  note?: ReactNode;
 }) {
   const viewerUserId = useViewerId();
   const payload = p.request?.data ?? p.data;
@@ -1044,28 +1294,28 @@ function ProposedRow({
         {href ? (
           <Link
             href={href}
-            className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {heading}
           </Link>
         ) : (
-          <span className="break-words text-[13px] text-foreground/85">
+          <span className="break-words type-caption text-foreground/85">
             {heading}
           </span>
         )}
-        <span className="text-[12px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {[
             kindLabel(kind),
             proposalRequester(p, { viewerUserId }),
             formatRelative(p.createdAt, { empty: "" }),
-            note,
           ]
             .filter(Boolean)
             .join(" · ")}
+          {note && <span data-row-note=""> · {note}</span>}
         </span>
       </div>
       {failed && (
-        <span className="shrink-0 text-[12px] text-warning">
+        <span className="shrink-0 type-meta text-warning">
           {resolveStatusLabel(p.status)}
         </span>
       )}

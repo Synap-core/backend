@@ -43,6 +43,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     getDb: async () => ({
       ...NO_USERS,
+      // The status door runs in a transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         ...(NO_USERS as { query?: Record<string, unknown> }).query,
         automations: { findFirst: async () => h.automation },

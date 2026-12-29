@@ -4,21 +4,20 @@
  * A door that hands the person something owes
  * `focus_session.needs_you_raised.completed` in its write's own transaction
  * ({@link oweSessionNeedsYou}), then delivers it after the commit
- * ({@link dispatchNeedsYou}). The fact's reactor here is what calls the push
- * producer (`notify-needs-you.ts`), so a hand-off that committed is never
- * silently missed: a failed push leaves the fact owed and the sweeper retries
- * it. A redelivery is skipped by the outbox once delivered, and a repeat
- * inside the window is one row anyway (the producer's group key).
+ * ({@link dispatchNeedsYou}). The built-in rule
+ * `builtin:handed-to-you-is-pushed` hears the fact and its effect
+ * (`services/reactions/push-needs-you-effect.ts`) calls
+ * {@link pushNeedsYouRaised}, the one caller of the push producer
+ * (`notify-needs-you.ts`): a failed push throws and the reactions job is
+ * retried. A repeat inside the window is one row (the producer's group key).
  */
 import { createHash } from "node:crypto";
 import { db, focusSessions, eq, drizzleSql } from "@synap/database";
 import {
   dispatchOwed,
   oweEvent,
-  registerReactor,
   type OwedEvent,
   type OweExecutor,
-  type Reactor,
 } from "@synap/events";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
@@ -111,7 +110,7 @@ export async function dispatchNeedsYou(
   if (owed) await dispatchOwed(owed);
 }
 
-interface NeedsYouRaised {
+export interface NeedsYouRaised {
   sessionId: string;
   reason: "slots" | "question" | "relay" | "back";
   labels: string[];
@@ -125,7 +124,9 @@ interface NeedsYouRaised {
  * Push one raised fact, reading the slots as they stand NOW: an ask answered
  * or withdrawn meanwhile is no longer news. Throws on a failure.
  */
-async function pushRaised(fact: NeedsYouRaised): Promise<void> {
+export async function pushNeedsYouRaised(
+  fact: NeedsYouRaised
+): Promise<boolean> {
   const tell = (reason: SessionNeedsYouInput["reason"]) =>
     notifySessionNeedsYou({
       sessionId: fact.sessionId,
@@ -136,12 +137,11 @@ async function pushRaised(fact: NeedsYouRaised): Promise<void> {
       rethrow: true,
     });
   if (fact.reason === "question") {
-    await tell({
+    return tell({
       kind: "question",
       text: fact.text ?? "",
       channelId: fact.channelId ?? "",
     });
-    return;
   }
   const [row] = await db
     .select({ expectedOutputs: focusSessions.expectedOutputs })
@@ -152,36 +152,15 @@ async function pushRaised(fact: NeedsYouRaised): Promise<void> {
   const raised = new Set(fact.labels.map(labelKey));
   const isRaised = (o: ExpectedOutput) => raised.has(labelKey(o.label));
   if (fact.reason === "slots") {
-    await tell({
+    return tell({
       kind: "slots",
       before: outputs.filter((o) => !isRaised(o)),
       after: outputs,
     });
-    return;
   }
   const kind = fact.reason;
   const slot = outputs.find(
     (o) => isRaised(o) && (kind === "relay" ? !!o.pendingRelay : !!o.laterUntil)
   );
-  if (slot) await tell({ kind, slot });
-}
-
-export const sessionNeedsYouReactor: Reactor = {
-  id: "session-needs-you",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_NEEDS_YOU_RAISE_ACTION &&
-    payload.owedDelivery === "full",
-  async handler(payload) {
-    await pushRaised(payload.data as unknown as NeedsYouRaised);
-  },
-};
-
-let registered = false;
-
-/** Register the reactor, in every process role. Idempotent. */
-export function registerSessionNeedsYouReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(sessionNeedsYouReactor);
+  return slot ? tell({ kind, slot }) : false;
 }

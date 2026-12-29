@@ -534,9 +534,9 @@ export interface AgentWriteModeChoice {
 }
 
 const AGENT_WRITE_MODE_LABEL: Record<AgentWriteMode, string> = {
-  "pod-default": "Normal",
+  "pod-default": "Acts, with Undo",
   "create-with-undo": "Creates only",
-  "ask-first": "Asks first",
+  "ask-first": "Checks with you",
 };
 
 /**
@@ -1059,6 +1059,8 @@ export function agentDisplayName(input: {
 
 // The reopenable agent conversation behind a piece of work.
 export * from "./conversation.js";
+// How a client names itself (`X-Synap-Client`).
+export * from "./client-header.js";
 export * from "./harnesses.js";
 // The model a run used and its provider: facts a client reports, not identity.
 export * from "./model-providers.js";

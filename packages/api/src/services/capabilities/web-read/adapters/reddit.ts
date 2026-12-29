@@ -47,7 +47,7 @@ export const redditAdapter: SiteAdapter = {
   name: "Reddit",
   urls: ["*.reddit.com/r/*/comments/*"],
   async read(url, ctx): Promise<SiteRead | null> {
-    const path = new URL(url).pathname.replace(/\/+$/, "");
+    const path = new URL(url).pathname.replace(/(?<!\/)\/+$/, "");
     if (!/^\/r\/[^/]+\/comments\/[a-z0-9]+/i.test(path)) return null;
     const got = await ctx.get(`https://www.reddit.com${path}/.rss`, {
       accept: "application/atom+xml, application/xml;q=0.9",

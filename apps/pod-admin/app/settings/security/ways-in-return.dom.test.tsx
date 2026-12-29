@@ -37,6 +37,8 @@ vi.mock("../../../lib/trpc", () => {
   const answers: Record<string, unknown> = {
     "presence.totp.get": null,
     "users.me": { id: "user-1" },
+    // Holds a passkey at the pod: "Sign in again" is the way on.
+    "presence.factors": { passkeys: 1, hasPassword: false },
   };
   const leaf = (path: string): unknown =>
     new Proxy(() => undefined, {
@@ -188,6 +190,10 @@ describe("ways to confirm it's you on /start/access", () => {
     expect(links).toHaveLength(2);
     for (const href of links) {
       expect(destinationOf(href), href).toEqual({ path: STEP, refresh: "1" });
+      // A first factor needs a credential at the pod: no Synap Cloud button.
+      expect(
+        new URL(href, window.location.origin).searchParams.get("credential")
+      ).toBe("pod");
     }
     expect(seen.passkeysReturnTo?.startsWith(`${STEP}#`)).toBe(true);
   });

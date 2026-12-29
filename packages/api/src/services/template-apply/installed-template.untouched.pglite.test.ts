@@ -1,5 +1,6 @@
 /**
- * Every real template, installed and left alone: nothing of it may read as
+ * A new, empty pod accepts every official template. And every real template,
+ * installed and left alone: nothing of it may read as
  * removed by the person, whatever the install does not make by itself.
  *
  * Real: the templates, the create door, the re-sync (PGlite).
@@ -47,6 +48,7 @@ vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 import {
   createWorkspaceFromDefinition,
   ensureSystemProfiles,
+  preflightWorkspaceFromDefinition,
   reconcileWorkspaceFromDefinition,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
@@ -105,6 +107,55 @@ function spaceTemplates(): string[] {
   for (const t of all) add(t.meta.slug);
   return out;
 }
+
+/** Every template a template needs first, whatever the relation. */
+function neededFirst(slug: string, seen = new Set<string>()): Set<string> {
+  const t = listWorkspaceTemplates().find((x) => x.meta.slug === slug);
+  for (const d of t?.dependencies ?? [])
+    if (!seen.has(d.slug)) {
+      seen.add(d.slug);
+      neededFirst(d.slug, seen);
+    }
+  return seen;
+}
+const profilesOf = (slug: string) =>
+  listWorkspaceTemplates().some((t) => t.meta.slug === slug)
+    ? ((toWorkspaceDefinition(slug).definition as WorkspaceDefinitionInput)
+        .profiles ?? [])
+    : [];
+
+// First in the file on purpose: the pod holds only what a start seeds.
+describe("a new, empty pod", () => {
+  it("accepts every official template", async () => {
+    const refused: Record<string, unknown> = {};
+    const all = listWorkspaceTemplates().map((t) => t.meta.slug);
+    for (const slug of all) {
+      const first = [...neededFirst(slug)].flatMap(profilesOf);
+      const composes = listWorkspaceTemplates()
+        .find((t) => t.meta.slug === slug)!
+        .dependencies?.some((d) => d.relation === "compose");
+      const report = await preflightWorkspaceFromDefinition({
+        definition: {
+          ...(toWorkspaceDefinition(slug).definition as object),
+          workspaceName: `Space ${slug}`,
+        } as unknown as WorkspaceDefinitionInput,
+        userId: OWNER,
+        ...(composes
+          ? { composeTarget: { baseProfileSlugs: first.map((p) => p.slug) } }
+          : { dependencyProfiles: first as never }),
+      });
+      if (!report.ok)
+        refused[slug] = {
+          errors: report.validationErrors,
+          conflicts: report.profiles.conflicts,
+          links: report.entityLinks.unresolved,
+          views: report.views.wouldOrphan,
+        };
+    }
+    expect(refused).toEqual({});
+    expect(all).toEqual(expect.arrayContaining(["crm", "marketing-campaign"]));
+  }, 120_000);
+});
 
 describe("a template installed and left alone", () => {
   it("nothing of any template reads as removed or changed by the person", async () => {
@@ -199,4 +250,23 @@ describe("a template installed and left alone", () => {
       expect.arrayContaining(["foundation", "crm", "content-os", "finance"])
     );
   }, 300_000);
+
+  it("crm and marketing share the one contact role", async () => {
+    expect(
+      await q(
+        `select profile_kind, applicable_kinds, scope from profiles where slug = 'contact'`
+      )
+    ).toEqual([
+      { profile_kind: "role", applicable_kinds: ["person"], scope: "system" },
+    ]);
+    const spaces = await q<{ name: string }>(
+      `select w.name from space_access a
+         join profiles p on p.id = a.object_id and a.object_type = 'profile'
+         join workspaces w on w.id = a.workspace_id
+        where p.slug = 'contact' order by w.name`
+    );
+    expect(spaces.map((s) => s.name)).toEqual(
+      expect.arrayContaining(["Space crm", "Space marketing-campaign"])
+    );
+  });
 });

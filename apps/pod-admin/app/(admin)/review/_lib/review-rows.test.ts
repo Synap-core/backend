@@ -10,6 +10,8 @@ import {
   keepAllOf,
   oldestAt,
   packageGroups,
+  projectGroups,
+  sweepAllOf,
   sessionGroups,
   focusedRow,
   isRemoval,
@@ -26,7 +28,9 @@ import {
   rowsInView,
   rejectedRows,
   summarizeBatch,
+  whereOf,
   NEEDS_YOU_PAGE_LIMIT,
+  unreadProposalIds,
   type ProposalFacts,
   type ReviewSignal,
 } from "./review-rows";
@@ -179,17 +183,28 @@ describe("reviewRows", () => {
       class: "access",
       title: 'Widen access for API key "Mac worker"',
       target: { kind: "access-request", id: "w1" },
-      access: { subject: "api_key", name: "Mac worker", from: "Mac" },
+      access: {
+        subject: "api_key",
+        name: "Mac worker",
+        from: "Mac",
+        asks: ["agent.read"],
+      },
       lifetimeHours: null,
     });
     const [row] = reviewRows([widen], new Map());
+    // A title that does not name all it asks (no `asks`): no Allow on the row.
+    const [unnamed] = reviewRows(
+      [{ ...widen, access: { ...widen.access!, asks: undefined } }],
+      new Map()
+    );
+    expect(unnamed!.inlineAllow).toBeNull();
     expect(row).toMatchObject({
       group: "access",
       nounKind: "api_key",
       where: "Mac",
       detail: { kind: "access-request", requestId: "w1" },
       inlineApprove: false,
-      inlineAllow: true,
+      inlineAllow: ["agent.read"],
       batchIds: null,
       expiresAt: null,
     });
@@ -200,12 +215,7 @@ describe("reviewRows", () => {
       [issuer, appRequest, cluster("c1"), ask],
       new Map([facts("c1-p1")])
     );
-    expect(others.map((r) => r.inlineAllow)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(others.map((r) => r.inlineAllow)).toEqual([null, null, null, null]);
     expect(others.map((r) => accessRequestPageOf(r.detail))).toEqual([
       null,
       null,
@@ -1268,5 +1278,177 @@ describe("Review reads the session page's sweep rule and title", () => {
     );
     expect(seen).toMatchObject({ inlineApprove: true, batchIds: ["u"] });
     expect(seen!.title).toContain("backend#1950");
+  });
+});
+
+describe("Group by Project", () => {
+  const inProject = (id: string, projectId?: string, at = "2026-12-20") =>
+    cluster(id, {
+      occurredAt: `${at}T10:00:00.000Z`,
+      ...(projectId ? { sessionProjectId: projectId } : {}),
+    });
+  const known = new Map([
+    facts("a-p1"),
+    facts("b-p1"),
+    facts("c-p1"),
+    facts("d-p1"),
+  ]);
+  const rows = reviewRows(
+    [
+      inProject("a", "p-1"),
+      inProject("b"),
+      inProject("c", "p-2", "2026-12-10"),
+      inProject("d", "p-1"),
+    ],
+    known
+  );
+  const names = new Map([
+    ["p-1", "Alpha"],
+    ["p-2", "Beta"],
+  ]);
+
+  it("carries the session's project onto the row", () => {
+    expect(rows.map((r) => r.projectId)).toEqual(["p-1", null, "p-2", "p-1"]);
+  });
+
+  it("files a request under its own project when its session has none", () => {
+    const own = (id: string, projectId: string) => facts(id, { projectId });
+    const pair = cluster("m", { count: 2, proposalIds: ["m-p1", "m-p2"] });
+    const seen = (second: string) =>
+      reviewRows(
+        [inProject("a", "p-1"), inProject("b"), pair],
+        new Map([
+          own("a-p1", "p-2"),
+          own("b-p1", "p-2"),
+          own("m-p1", "p-2"),
+          own("m-p2", second),
+        ])
+      ).map((r) => r.projectId);
+    // The session's project wins; a pair in two projects belongs to neither.
+    expect(seen("p-2")).toEqual(["p-1", "p-2", "p-2"]);
+    expect(seen("p-1")).toEqual(["p-1", "p-2", null]);
+  });
+
+  it("asks by id for the listed requests the first read did not carry", () => {
+    const listed = [
+      inProject("a"),
+      inProject("b"),
+      cluster("m", { count: 2, proposalIds: ["m-p2", "m-p1"] }),
+    ];
+    const read = new Set(["a-p1", "m-p1"]);
+    expect(unreadProposalIds(listed, read, 100)).toEqual(["b-p1", "m-p2"]);
+    expect(unreadProposalIds(listed, read, 1)).toEqual(["b-p1"]);
+    expect(
+      unreadProposalIds(listed, new Set([...read, "b-p1", "m-p2"]), 100)
+    ).toEqual([]);
+  });
+
+  it("one section per project, the rows with none last, each counted and aged", () => {
+    const groups = projectGroups(rows, names);
+    expect(groups.map((g) => [g.id, g.title])).toEqual([
+      ["p-1", "Alpha"],
+      ["p-2", "Beta"],
+      [null, null],
+    ]);
+    expect(groups.map((g) => itemCount(g.rows))).toEqual([2, 1, 1]);
+    expect(oldestAt(groups[1]!.rows)).toBe("2026-12-10T10:00:00.000Z");
+    expect(groups.every((g) => g.named)).toBe(true);
+  });
+
+  it("never names a project the viewer's own read does not hold", () => {
+    const groups = projectGroups(rows, new Map([["p-1", "Alpha"]]));
+    const beta = groups.find((g) => g.id === "p-2")!;
+    expect(beta.title).toBeNull();
+    expect(beta.named).toBe(false);
+    expect(JSON.stringify(groups)).not.toContain("Beta");
+  });
+
+  it("names nothing while the read has not answered (null) or failed", () => {
+    const groups = projectGroups(rows, null);
+    expect(groups.filter((g) => g.id !== null).every((g) => !g.named)).toBe(
+      true
+    );
+    // "No project" is never mistaken for an unreadable name.
+    expect(groups.at(-1)).toMatchObject({ id: null, named: true });
+  });
+
+  it("uses a name the pod put on the signal when the read lacks it", () => {
+    const withSource = reviewRows(
+      [
+        cluster("s", {
+          source: { kind: "project", id: "p-9", label: " Gamma " },
+        }),
+      ],
+      new Map([facts("s-p1")])
+    );
+    expect(withSource[0]).toMatchObject({
+      projectId: "p-9",
+      projectName: "Gamma",
+    });
+    expect(projectGroups(withSource, new Map())[0]).toMatchObject({
+      title: "Gamma",
+      named: true,
+    });
+  });
+
+  it("an empty list has no section", () => {
+    expect(projectGroups([], names)).toEqual([]);
+  });
+});
+
+describe("sweepAllOf: every row the sweep rule takes, uncapped", () => {
+  it("takes past one batch, and leaves out what needs the person", () => {
+    const ids = Array.from({ length: 70 }, (_, i) => `r${i}`);
+    const sigs = [...ids.map((id) => cluster(id)), cluster("imp", {})];
+    const f = new Map([
+      ...ids.map((id) => facts(`${id}-p1`)),
+      facts("imp-p1", {
+        proposalType: "capture.graph",
+        targetType: "entity",
+        data: {
+          source: "markdown",
+          sourceDocumentIds: ["d1"],
+          reimport: { files: 13 },
+          operations: [],
+        },
+      }),
+    ]);
+    const rows = reviewRows(sigs, f);
+    const all = sweepAllOf(rows);
+    expect(all.proposalIds).toHaveLength(70);
+    expect(all.proposalIds).not.toContain("imp-p1");
+    expect(all.left).toBe(1);
+    // The section's own "all" stays capped at one batch (unchanged).
+    expect(keepAllOf(rows).proposalIds.length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe("whereOf", () => {
+  it.each([
+    ["workspace", "Space: Garden"],
+    ["project", "Project: Garden"],
+    ["track", "Goal: Garden"],
+    ["session", "Garden"],
+    [null, "Garden"],
+  ])("a %s is said as %s", (whereKind, said) => {
+    expect(whereOf({ where: "Garden", whereKind }, "en")).toBe(said);
+  });
+
+  it("no place, no word", () => {
+    expect(whereOf({ where: null, whereKind: "project" }, "en")).toBeNull();
+  });
+
+  it("a request filed in a space names the space as one", () => {
+    const [row] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([facts("u", { workspaceName: "Garden" })])
+    );
+    expect(whereOf(row!, "en")).toBe("Space: Garden");
   });
 });

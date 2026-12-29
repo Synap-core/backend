@@ -127,6 +127,14 @@ describe("workReaperScope", () => {
     expect(ids).toContain(plain);
   });
 
+  it("never stales the person's standing Pod care session", async () => {
+    const care = await session({ metadata: { standing: "pod-care" } });
+    const plain = await session({});
+    const ids = await reached();
+    expect(ids).not.toContain(care);
+    expect(ids).toContain(plain);
+  });
+
   it("leaves runs to their run once the lifecycle sweeper is registered", async () => {
     const run = await session({ metadata: { automationRunId: randomUUID() } });
     const work = await session({});

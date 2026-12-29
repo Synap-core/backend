@@ -350,10 +350,25 @@ describe("the update plan of an agent template", () => {
 });
 
 describe("the start-up pass", () => {
+  it("writes no field of Synap's own template, the same program included: it stays listed", async () => {
+    const before = await row(HERMES_ID);
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "automatic" },
+    });
+    expect(report.updated).toEqual([]);
+    expect(await row(HERMES_ID)).toEqual(before);
+    expect(await listPackageUpdateReceipts({ slug: "hermes" })).toEqual([]);
+    expect((await listPackageUpdates()).updates.map((u) => u.slug)).toContain(
+      "hermes"
+    );
+  });
+});
+
+describe("an operator's own pass", () => {
   it("keeps the person's fields, applies the same-program wake on its own, and holds tried for a person", async () => {
     const report = await reconcileStandaloneConfigsToTemplates({
       packageSlugs: ["claude-code"],
-      receipt: { source: "automatic" },
+      receipt: { source: "person" },
     });
     expect(report.updated).toEqual([
       expect.objectContaining({ id: CLAUDE_ID, reason: "updated: [wake]" }),
@@ -396,6 +411,7 @@ describe("the start-up pass", () => {
 
   it("a catalog wake change alone (same program): applied with a receipt, version stamped, no longer listed", async () => {
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated.map((e) => e.reason)).toEqual(["updated: [wake]"]);
@@ -423,6 +439,7 @@ describe("the start-up pass", () => {
       hermes({ wake: { ...WAKE_HERMES, program: "hermes-agent" } })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -446,6 +463,7 @@ describe("the start-up pass", () => {
       fields: { wake: MINE },
     });
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -458,6 +476,7 @@ describe("the start-up pass", () => {
       HERMES_ID,
     ]);
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -467,7 +486,7 @@ describe("the start-up pass", () => {
     expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES);
   });
 
-  it("a catalog that gives Hermes a tool surface: applied at start-up, as an untouched field (d812debd)", async () => {
+  it("a catalog that gives Hermes a tool surface: applied as an untouched field (d812debd)", async () => {
     h.catalogs = {
       ...h.catalogs,
       hermes: catalog(
@@ -476,6 +495,7 @@ describe("the start-up pass", () => {
       ),
     };
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([
@@ -515,6 +535,7 @@ describe("the start-up pass", () => {
       ),
     };
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     // The template row did change…
@@ -551,6 +572,7 @@ describe("the start-up pass", () => {
     );
     await h.client!.exec(sql.slice(sql.indexOf("UPDATE")));
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.ownerOwnedSkipped).toEqual([]);
@@ -574,11 +596,12 @@ describe("the start-up pass", () => {
 });
 
 describe("review of #1757: tried and the person-only fields", () => {
-  it("a template another vendor publishes never takes tried from the catalog: the plan (a person's apply reads it) and the start-up pass", async () => {
+  it("a template another vendor publishes never takes tried from the catalog: the plan (a person's apply reads it) and the operator's pass", async () => {
     // Claude Code v2 says tried: true; here it is not Synap's own.
     h.catalogs["claude-code"] = thirdParty("h-2", CLAUDE_V2);
     expect((await fieldState("claude-code")).tried).toBe("same");
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["claude-code"],
     });
     expect(report.updated).toEqual([]);
@@ -589,7 +612,7 @@ describe("review of #1757: tried and the person-only fields", () => {
     expect((await fieldState("claude-code")).tried).toBe("updates");
   });
 
-  it("the start-up pass applies a first mcp on its own and holds run for a person; a person's apply writes run", async () => {
+  it("the pass applies a first mcp on its own and holds run for a person; a person's apply writes run", async () => {
     const RUN = {
       output: "text",
       verdict: "exit-code",
@@ -605,6 +628,7 @@ describe("review of #1757: tried and the person-only fields", () => {
       hermes({ run: RUN, mcp: MCP, timeoutSeconds: 3600 })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     // timeoutSeconds is no person's field; mcp is a person's only when its
@@ -674,6 +698,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       hermes({ mcp: NEXT, requires: { login: LOGIN } })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated.map((e) => e.reason)).toEqual(["updated: [mcp]"]);
@@ -706,6 +731,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -725,6 +751,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       })
     );
     let report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated.map((e) => e.reason)).toEqual([
@@ -739,6 +766,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       })
     );
     report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -765,6 +793,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -778,6 +807,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
       hermes({ aliases: ["hermes-x"], doors: ["account", "pod"], tried: false })
     );
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated).toEqual([]);
@@ -800,7 +830,10 @@ describe("0575 — connect is copy text, mark is a name (decision: official appl
     checked: "2026-12-20",
   };
   const reconcileHermes = () =>
-    reconcileStandaloneConfigsToTemplates({ packageSlugs: ["hermes"] });
+    reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+      packageSlugs: ["hermes"],
+    });
   const stored = async () =>
     (
       await q<{ mark: string | null; connect: unknown }>(
@@ -852,6 +885,7 @@ describe("0575 — connect is copy text, mark is a name (decision: official appl
       },
     });
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["chatgpt"],
     });
     expect(report.updated.map((e) => e.reason)).toEqual(["updated: [connect]"]);
@@ -1007,6 +1041,7 @@ describe("a person's apply", () => {
     expect((await row(HERMES_ID)).aliases).toEqual([]);
     // aliases is a person's field: the start-up pass holds it, never forces it.
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.skipped.map((e) => e.reason)).toEqual([
@@ -1115,6 +1150,7 @@ describe("an agent's apply", () => {
         forcePropose: true,
       });
       const report = await reconcileStandaloneConfigsToTemplates({
+        receipt: { source: "person" },
         packageSlugs: ["hermes"],
       });
       expect(report.updated).toEqual([]);
@@ -1213,6 +1249,7 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     const before = await mark();
     h.catalogs.hermes = thirdParty("h-2", hermes({ timeoutSeconds: 3600 }));
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["hermes"],
     });
     expect(report.updated.map((u) => u.id)).toEqual([HERMES_ID]);

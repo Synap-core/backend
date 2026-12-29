@@ -1,10 +1,12 @@
 /**
  * An import run whose every proposal was declined closes on the decision
- * (`closeDeclinedImportRun`, called by `import-run-declined-reactor.ts`),
+ * (`closeDeclinedImportRun`, called by `close-declined-import-run-effect.ts`),
  * instead of reading "Review" until the ended-run sweep's idle window.
  *
- * Through the REAL `closeDeclinedImportRun` on PGlite, and the REAL reactor's
- * match and handler (the close door is captured: its own suites). Each row
+ * Through the REAL `closeDeclinedImportRun` on PGlite, and the REAL rule's
+ * match, plan and apply (the rule
+ * `builtin:declined-import-run-closes`; the close door is captured: its own
+ * suites). Each row
  * rules a candidate rule out:
  *   - "any rejection closes": a run with one rejected and one PENDING
  *     proposal, or one APPROVED, stays open;
@@ -56,7 +58,16 @@ import {
   closeDeclinedImportRun,
   IMPORT_RUN_DECLINED_SUMMARY,
 } from "../session-lifecycle-sweep.js";
-import { importRunDeclinedReactor } from "../../import/import-run-declined-reactor.js";
+import { closeDeclinedImportRunEffect } from "../../reactions/close-declined-import-run-effect.js";
+import {
+  BUILT_IN_REACTIONS,
+  reactionMatches,
+} from "@synap/jobs/utils/reactions.js";
+import { DECLINED_IMPORT_RUN_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/imports.js";
+
+const RULE = BUILT_IN_REACTIONS.find(
+  (r) => r.id === DECLINED_IMPORT_RUN_REACTION_ID
+)!;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -206,47 +217,51 @@ describe("closeDeclinedImportRun", () => {
   });
 });
 
-describe("importRunDeclinedReactor", () => {
-  const transition = (to: string, sessionId: string | null) => ({
-    subjectType: "proposal",
-    action: "transition",
-    subjectId: randomUUID(),
-    userId: randomUUID(),
-    sessionId,
-    data: { to },
-  });
+describe("the declined-import rule (was importRunDeclinedReactor)", () => {
+  /** A proposal's move, as the reactions job reads it off the log. */
+  const transition = (to: string, sessionId: string | null) =>
+    ({
+      transitionId: randomUUID(),
+      subjectType: "proposal",
+      subjectId: randomUUID(),
+      userId: randomUUID(),
+      sessionId,
+      to,
+      category: to === "approved" ? "done" : "lost",
+    }) as unknown as Parameters<typeof closeDeclinedImportRunEffect.plan>[0];
 
-  it("matches a proposal's move that declines it, in a session; never an approval or a session-less proposal", () => {
+  /** Does the rule act on this move: it matches, and it plans a write? */
+  const acts = async (t: ReturnType<typeof transition>) =>
+    reactionMatches(RULE, t) &&
+    (await closeDeclinedImportRunEffect.plan(t, RULE)).length > 0;
+
+  it("matches a proposal's move that declines it, in a session; never an approval or a session-less proposal", async () => {
     const s = randomUUID();
-    expect(importRunDeclinedReactor.match!(transition("rejected", s))).toBe(
-      true
-    );
-    expect(importRunDeclinedReactor.match!(transition("withdrawn", s))).toBe(
-      true
-    );
-    expect(importRunDeclinedReactor.match!(transition("expired", s))).toBe(
-      true
-    );
-    expect(importRunDeclinedReactor.match!(transition("approved", s))).toBe(
-      false
-    );
-    expect(importRunDeclinedReactor.match!(transition("rejected", null))).toBe(
-      false
-    );
-    expect(
-      importRunDeclinedReactor.match!({
-        ...transition("rejected", s),
-        action: "rejected",
-      })
-    ).toBe(false);
+    expect(await acts(transition("rejected", s))).toBe(true);
+    expect(await acts(transition("withdrawn", s))).toBe(true);
+    expect(await acts(transition("expired", s))).toBe(true);
+    expect(await acts(transition("approved", s))).toBe(false);
+    expect(await acts(transition("rejected", null))).toBe(false);
+    // Not a move (the review door's `proposal.rejected` event): a rule on
+    // moves never hears it.
+    expect(RULE.when.on).toBeUndefined();
   });
 
   it("closes the run its delivery names, through the real rule", async () => {
     const s = await run({});
     await proposal(s, "rejected");
-    await importRunDeclinedReactor.handler(transition("rejected", s), {
-      boss: {} as never,
-    });
+    const t = transition("rejected", s);
+    for (const w of await closeDeclinedImportRunEffect.plan(t, RULE)) {
+      await closeDeclinedImportRunEffect.apply(w, {
+        transition: t,
+        reaction: RULE,
+        cause: {
+          transitionId: t.transitionId,
+          chainId: t.transitionId,
+          depth: 1,
+        },
+      });
+    }
     expect(h.closes.map((c) => c.sessionId)).toEqual([s]);
   });
 });

@@ -11,8 +11,10 @@ import {
   drizzleSql,
   eq,
   workspaces,
+  writeTemplateState,
   type WorkspaceSettings,
 } from "@synap/database";
+import { givenWhole } from "../template-apply/chosen-version.js";
 import { isFor, type AdminAsk } from "./admin-asks.js";
 
 /** One update of a template at a time, whoever accepts it. */
@@ -42,13 +44,34 @@ export async function readHalves(
   return said?.version === version ? said : {};
 }
 
-/** One statement, on its own key: the other half, written meanwhile, is kept. */
+/**
+ * One statement, on its own key: the other half, written meanwhile, is kept.
+ * `settles`: the space follows the catalog again (`givenWhole`), in the same
+ * transaction.
+ */
 export async function recordHalf(
+  at: { workspaceId: string; slug: string; version: string },
+  half: { owner: NonNullable<Halves["owner"]> } | { admin: AdminAnswer },
+  { settles = false }: { settles?: boolean } = {}
+): Promise<void> {
+  if (settles)
+    return db.transaction(async (tx) => {
+      await writeHalf(tx, at, half);
+      await writeTemplateState(tx, at.workspaceId, (current) => {
+        const given = givenWhole(current?.given, at.slug, at.version);
+        return given === current?.given ? null : { given };
+      });
+    });
+  await writeHalf(db, at, half);
+}
+
+async function writeHalf(
+  conn: Pick<typeof db, "update">,
   at: { workspaceId: string; slug: string; version: string },
   half: { owner: NonNullable<Halves["owner"]> } | { admin: AdminAnswer }
 ): Promise<void> {
   const key = drizzleSql`${workspaces.settings} #> array['updateParts', ${at.slug}::text]`;
-  await db
+  await conn
     .update(workspaces)
     .set({
       settings: drizzleSql`jsonb_set(
@@ -130,6 +153,19 @@ export async function answeredPart(id: string): Promise<boolean> {
     )
     .limit(1);
   return rows.length > 0;
+}
+
+/** Whoever was told of it before is told again. */
+export async function tellAnew(at: {
+  workspaceId: string;
+  slug: string;
+}): Promise<void> {
+  await db
+    .update(workspaces)
+    .set({
+      settings: drizzleSql`${workspaces.settings} #- array['updateNotices', ${at.slug}::text]`,
+    })
+    .where(eq(workspaces.id, at.workspaceId));
 }
 
 /** Their yes did not finish it: it is theirs again, and they are told anew. */

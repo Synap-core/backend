@@ -38,6 +38,7 @@ import {
 } from "@synap/governance-policy/grants";
 import {
   parseModelProvider,
+  normalizeClient,
   parseReportedModel,
   type ModelProviderSlug,
 } from "@synap-core/types/agents";
@@ -63,6 +64,13 @@ export interface RequestWriteContext {
    * per (client, project)); a session the client started is never re-keyed.
    */
   readonly derivedReceiptProjectId?: string | null;
+  /** That derived session is the one of the RUN this call comes from: known, not guessed. */
+  readonly derivedRunSession?: boolean;
+  /**
+   * The space of the caller's CONNECTION (the MCP URL's `?workspaceId=`), when
+   * the door filled it into a call that named none: a focus, not a choice.
+   */
+  readonly connectionSpaceId?: string;
   /** C1 — which CLIENT is calling (the key it authenticated with). */
   readonly clientKey?: string;
   /** C1 — where the calling conversation runs (a local agent's cwd). */
@@ -81,16 +89,22 @@ export interface RequestWriteContext {
   readonly writeSessions?: WriteSessionLedger;
   /** B7 — the `api_keys.id` the request authenticated with. */
   readonly apiKeyId?: string;
+  /** The key whose grant bounds a delegated AI turn (see below). */
+  readonly boundingKey?: BoundingKey;
   /** W-B1 — the held-writes pack a person approved, whose writes now replay. */
   readonly heldWritesApprovedBy?: string;
   /** 0466 — an automation run is executing: no person is present. */
   readonly insideAutomationRun?: true;
   /** 0466 — a person approved a switch, not a flow: nothing is approved. */
   readonly approvesNoDefinition?: true;
+  /** The act a person approved, while its door is replayed (see below). */
+  readonly approvedAct?: ApprovedAct;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
   readonly supersedes?: SupersedesSlot;
+  /** What the calling client names itself (`X-Synap-Client`, see below). */
+  readonly clientName?: string;
   /** The notices a write's transaction holds until it commits (see below). */
   readonly heldNotices?: HeldNotices;
 }
@@ -149,6 +163,40 @@ export function approvesNoDefinition(): boolean {
   const store = storage.getStore();
   return (
     store?.insideAutomationRun === true || store?.approvesNoDefinition === true
+  );
+}
+
+/** One act on one record in one space, as it was approved. */
+export interface ApprovedAct {
+  subjectType: string;
+  action: string;
+  targetId: string;
+  workspaceId: string;
+}
+
+/**
+ * Run `fn` as the replay of an act somebody who may decide it has approved.
+ * Entered only by the approval (`services/proposals/approved-act.ts`), never
+ * from a request's input.
+ */
+export function runWithApprovedAct<T>(act: ApprovedAct, fn: () => T): T {
+  return runWithPatch({ approvedAct: act }, fn);
+}
+
+/** Is this exactly the act being replayed from its approval? */
+export function isApprovedAct(act: {
+  subjectType: string;
+  action: string;
+  targetId: unknown;
+  workspaceId: string;
+}): boolean {
+  const approved = storage.getStore()?.approvedAct;
+  return (
+    !!approved &&
+    approved.subjectType === act.subjectType &&
+    approved.action === act.action &&
+    approved.targetId === act.targetId &&
+    approved.workspaceId === act.workspaceId
   );
 }
 
@@ -451,6 +499,50 @@ export function callingKeyAttribution(): { apiKeyId?: string } {
   return apiKeyId ? { apiKeyId } : {};
 }
 
+// ═══ Concern: BOUNDING KEY (delegated turns) ═════════════════════════════════
+//
+// A pod-signed AI-service turn authenticates with no key, yet ONE key's grant
+// bounds it: the one the person set on their Synap AI. A refusal inside the turn
+// files its access request on THAT key. Deliberately NOT the calling key above,
+// which drives attribution and own-work checks: nothing but the refusal and the
+// permission question reads this.
+
+export interface BoundingKey {
+  /** `api_keys.id` of the key that holds the grant. */
+  readonly keyId: string;
+  /**
+   * What that grant holds. An outside AI's turn is bounded by TWO grants: a
+   * permission this one holds was refused by the other, and is never asked here.
+   */
+  readonly permissions: readonly string[];
+}
+
+/** Run `fn` with the turn's bounding key recorded; none enters no scope. */
+export function runWithBoundingKey<T>(
+  boundingKey: BoundingKey | null | undefined,
+  fn: () => T
+): T {
+  return boundingKey ? runWithPatch({ boundingKey }, fn) : fn();
+}
+
+/** Run `fn` with no bounding key: a dry run records no refusal. */
+export function runWithoutBoundingKey<T>(fn: () => T): T {
+  return getBoundingKey() ? runWithPatch({ boundingKey: undefined }, fn) : fn();
+}
+
+/** The key whose grant bounds this delegated turn, if any. */
+export function getBoundingKey(): BoundingKey | undefined {
+  return storage.getStore()?.boundingKey;
+}
+
+/**
+ * Whose access a question or a refusal of this request is about: the calling
+ * key, else the key bounding a delegated turn.
+ */
+export function getAskingApiKeyId(): string | undefined {
+  return getRequestApiKeyId() ?? getBoundingKey()?.keyId;
+}
+
 // ═══ Concern: DERIVED SESSION (A1) ════════════════════════════════════════════
 //
 // The MCP adapter GUESSES a session when the caller names none (the newest open
@@ -478,17 +570,38 @@ export type SessionSource = "explicit" | "derived";
 export function runWithDerivedSession<T>(
   sessionId: string,
   fn: () => T,
-  receipt?: { projectId: string | null }
+  receipt?: { projectId: string | null },
+  /** It is the session of the run this call comes from. */
+  run = false
 ): T {
   return runWithPatch(
-    receipt
-      ? {
-          derivedSessionId: sessionId,
-          derivedReceiptProjectId: receipt.projectId,
-        }
-      : { derivedSessionId: sessionId, derivedReceiptProjectId: undefined },
+    {
+      derivedSessionId: sessionId,
+      derivedReceiptProjectId: receipt ? receipt.projectId : undefined,
+      derivedRunSession: run,
+    },
     fn
   );
+}
+
+/** Is this the session of the run the call comes from (never a guess)? */
+export function isRunSession(sessionId: string | null | undefined): boolean {
+  const store = storage.getStore();
+  return (
+    !!sessionId &&
+    store?.derivedSessionId === sessionId &&
+    store.derivedRunSession === true
+  );
+}
+
+/** Run `fn` with the space the door filled in from the connection. */
+export function runWithConnectionSpace<T>(spaceId: string, fn: () => T): T {
+  return runWithPatch({ connectionSpaceId: spaceId }, fn);
+}
+
+/** That space, when the call itself named none. */
+export function getConnectionSpaceId(): string | undefined {
+  return storage.getStore()?.connectionSpaceId;
 }
 
 /**
@@ -1184,8 +1297,8 @@ export function getHeldWritesApprovedBy(): string | undefined {
 //
 // A repository announces its write on the event bus (`emitCompleted`: the
 // `events` row and the realtime, SSE and peer-sync hooks) and a role attach
-// announces itself to the automation fan-out (`notifyFacetAttached`), each on
-// its OWN connection. Inside a caller's transaction that is a notice for a row
+// delivers the facts it owed (`insertOwingAttach`), each on its OWN
+// connection. Inside a caller's transaction that is a notice for a row
 // that may still roll back: a phantom. A door that runs repositories inside
 // its transaction (a connection sync owes each write's event in it) opens this
 // scope around the transaction: the notices are queued, dropped when the
@@ -1224,6 +1337,11 @@ export async function holdNoticesUntilCommit<T>(
   };
 }
 
+/** Is a write's transaction holding its notices until the commit? */
+export function holdsNotices(): boolean {
+  return storage.getStore()?.heldNotices !== undefined;
+}
+
 /** Send `notice` now, or queue it while a write's transaction holds notices. */
 export async function sendOrHoldNotice(
   notice: () => Promise<unknown>
@@ -1231,4 +1349,24 @@ export async function sendOrHoldNotice(
   const held = storage.getStore()?.heldNotices;
   if (held) held.queue.push(notice);
   else await notice();
+}
+
+// ═══ Concern: CLIENT NAME (K2 W3b) ═══════════════════════════════════════
+//
+// What the client says it is (`X-Synap-Client`), entered by the MCP door.
+// `synap_standing` labels its served stamp with it. Self-declared: it names a
+// delivery channel and nothing else, never an access decision.
+
+/** Run `fn` with the client's own name recorded; an unusable value enters none. */
+export function runWithClientName<T>(
+  raw: string | null | undefined,
+  fn: () => T
+): T {
+  const clientName = normalizeClient(raw);
+  return clientName ? runWithPatch({ clientName }, fn) : fn();
+}
+
+/** The calling client's `<name>/<version>`, when it names itself. */
+export function getRequestClientName(): string | undefined {
+  return storage.getStore()?.clientName;
 }

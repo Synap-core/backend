@@ -25,7 +25,7 @@
  * DEPRECATED aliases over the same storage — every door keeps accepting them.
  * Inputs (what the work needs from the person) are not declared here: they are
  * derived — a param the playbook asks for, a slot handed over with
- * `owner: "human"` + `blockedReason`, an escalated criterion.
+ * `owner: "human"` + `blockedReason`, a criterion the person grades.
  *
  * PURE except {@link resolveOutcomesUpdate}, which reads the stored row so an
  * update UPSERTS by key instead of replacing the lists wholesale.

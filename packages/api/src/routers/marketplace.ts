@@ -113,7 +113,10 @@ import {
   requiredAcknowledgements,
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
+import { kindsInTheWaySay } from "../services/template-apply/kinds-in-the-way.js";
+import { packNeedsSetup } from "../services/capabilities/pack-needs-setup.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import {
   planPackInstall,
@@ -361,6 +364,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   blockers: string[];
   /** Template only: the write-free workspace plan (profiles, links, views). */
   report: WorkspacePreflightReport | null;
+  /**
+   * template: its capabilities that need the person's own key or account, by
+   * name. They stop nothing: the rest is added, and they wait. Absent = none.
+   */
+  needsAccounts?: string[];
   /** Template only: the install order, each part and what it would do. */
   plan: PlanMember[];
   /** What the package brings: code, network reach, connectors. */
@@ -1112,6 +1120,7 @@ export const marketplaceRouter = router({
       // Required `params` are not blockers: the confirm step collects them.
 
       let report: WorkspacePreflightReport | null = null;
+      let needsAccounts: string[] = [];
       // The order the install would run in, and what it would refuse: every
       // dependency is checked before the first is written.
       let plan: PlanMember[] = [];
@@ -1133,21 +1142,40 @@ export const marketplaceRouter = router({
         for (const f of planned.failures) {
           blockers.push(`${f.kind} "${f.slug}": ${f.reason}`);
         }
+        const composeTarget = await resolvePreflightComposeTarget({
+          definition: definition as {
+            dependencies?: Array<{
+              slug: string;
+              kind?: string;
+              relation?: string;
+            }>;
+          },
+          userId: ctx.userId,
+          packageSlug: provenanceSlug(view.source, input.slug),
+          source: view.source.official ? undefined : view.source.id,
+        });
+        summary.notices.push(
+          ...(await automationsRefusedLines({
+            definition,
+            userId: ctx.userId,
+            workspaceId: composeTarget?.workspaceId,
+            fromSource: !view.source.official,
+          }))
+        );
+        const setupOf = await packNeedsSetup({
+          definition,
+          userId: ctx.userId,
+          workspaceId: composeTarget?.workspaceId,
+        });
+        needsAccounts = setupOf.accounts;
+        if (setupOf.unread.length > 0)
+          summary.notices.push(
+            `Could not check whether these need an account of yours: ${setupOf.unread.join(", ")}.`
+          );
         report = await preflightWorkspaceFromDefinition({
           definition: definition as unknown as WorkspaceDefinitionInput,
           userId: ctx.userId,
-          composeTarget: await resolvePreflightComposeTarget({
-            definition: definition as {
-              dependencies?: Array<{
-                slug: string;
-                kind?: string;
-                relation?: string;
-              }>;
-            },
-            userId: ctx.userId,
-            packageSlug: provenanceSlug(view.source, input.slug),
-            source: view.source.official ? undefined : view.source.id,
-          }),
+          composeTarget,
           dependencyProfiles: await resolveDependencyProfiles(definition, {
             source: view.source.official ? undefined : view.source.id,
           }),
@@ -1155,6 +1183,9 @@ export const marketplaceRouter = router({
         if (!report.ok) {
           blockers.push(
             "This package would not apply cleanly to your pod — see the conflicts below."
+          );
+          blockers.push(
+            ...(await kindsInTheWaySay(report.profiles.conflicts, ctx.userId))
           );
         }
       }
@@ -1172,6 +1203,7 @@ export const marketplaceRouter = router({
         blockers,
         report,
         plan,
+        ...(needsAccounts.length > 0 ? { needsAccounts } : {}),
         risks: { ...risks, connections: shownConnections },
         // The extra confirm is the trusted-source rule; Synap's own catalog
         // discloses the same facts without asking twice.

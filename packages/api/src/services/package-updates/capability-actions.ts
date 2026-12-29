@@ -16,8 +16,9 @@
  * backing skill's name) and a playbook's tools or a stage's tools (by name).
  */
 
-import { and, db, drizzleSql, eq, inArray, ne, or } from "@synap/database";
-import { automations, links, playbooks, skills } from "@synap/database/schema";
+import { and, db, eq, inArray } from "@synap/database";
+import { links, skills } from "@synap/database/schema";
+import { findProcessUsers } from "../capabilities/process-users.js";
 import type {
   CapabilityActionBreak,
   CapabilityActionChanges,
@@ -118,69 +119,13 @@ async function usersOf(
   names: string[]
 ): Promise<Map<string, CapabilityActionBreak["usedBy"]>> {
   const out = new Map<string, CapabilityActionBreak["usedBy"]>();
-  if (names.length === 0) return out;
-  const add = (name: string, user: CapabilityActionBreak["usedBy"][number]) =>
-    out.set(name, [...(out.get(name) ?? []), user]);
-
-  const [autos, books] = await Promise.all([
-    db
-      .select({
-        id: automations.id,
-        name: automations.name,
-        flow: automations.flowDefinition,
-      })
-      .from(automations)
-      .where(
-        and(
-          ne(automations.status, "archived"),
-          or(
-            ...names.map(
-              (n) =>
-                drizzleSql`${automations.flowDefinition} @> ${JSON.stringify({ nodes: [{ data: { verbId: n } }] })}::jsonb`
-            )
-          )
-        )
-      ),
-    db
-      .select({
-        id: playbooks.id,
-        name: playbooks.name,
-        tools: playbooks.tools,
-        stages: playbooks.stages,
-      })
-      .from(playbooks)
-      .where(
-        and(
-          ne(playbooks.status, "archived"),
-          or(
-            ...names.flatMap((n) => [
-              drizzleSql`${playbooks.tools} @> ${JSON.stringify([n])}::jsonb`,
-              drizzleSql`${playbooks.stages} @> ${JSON.stringify([{ tools: [n] }])}::jsonb`,
-            ])
-          )
-        )
-      ),
-  ]);
-
-  for (const a of autos) {
-    const nodes = (a.flow as { nodes?: Array<{ data?: { verbId?: unknown } }> })
-      ?.nodes;
-    for (const n of names)
-      if ((nodes ?? []).some((node) => node?.data?.verbId === n))
-        add(n, { kind: "automation", id: a.id, name: a.name });
-  }
-  for (const p of books) {
-    const tools = Array.isArray(p.tools) ? p.tools : [];
-    const stages = Array.isArray(p.stages)
-      ? (p.stages as Array<{ tools?: unknown }>)
-      : [];
-    for (const n of names)
-      if (
-        tools.includes(n) ||
-        stages.some((s) => Array.isArray(s?.tools) && s.tools.includes(n))
-      )
-        add(n, { kind: "playbook", id: p.id, name: p.name });
-  }
+  // The ONE derivation of "what uses these verbs", shared with the setup offers.
+  for (const u of await findProcessUsers({ verbs: names }))
+    for (const v of u.via)
+      out.set(v.value, [
+        ...(out.get(v.value) ?? []),
+        { kind: u.kind, id: u.id, name: u.name },
+      ]);
   return out;
 }
 

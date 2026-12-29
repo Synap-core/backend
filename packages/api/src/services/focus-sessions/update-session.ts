@@ -26,10 +26,13 @@ import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
 import { oweOwnAskWithdrawn } from "./own-ask-withdrawn.js";
 import {
+  armEventEndWait,
   db,
   focusSessions,
   eq,
   and,
+  or,
+  proposals,
   drizzleSql,
   LifecycleConflictError,
   oweSlotTransitions,
@@ -59,6 +62,7 @@ import {
   sessionCriterionSchema,
   storedSessionCriteriaSchema,
 } from "../../schemas/session-criteria.js";
+import { ObjectCommentAnchorSchema } from "../../utils/message-anchor.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -226,6 +230,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
@@ -857,7 +862,7 @@ export const expectedOutputWireSchema = z.object({
   // `.nullable()` because silence means KEEP (see `SERVER_OWNED_OUTPUT_FIELDS`)
   // and so "clear this pointer" needs an explicit way to say itself.
   ref: outputRefWireSchema.nullable().optional(),
-  // The criterion a criterion slot stands for — stamped by the escalation in
+  // The criterion a criterion slot stands for — stamped in
   // `evaluations/record.ts`, never authored by a client. On the wire for the
   // same round-trip reason as `owedSince`: a naive echo must not lose it.
   criterionKey: z.string().optional(),
@@ -891,6 +896,12 @@ export const expectedOutputWireSchema = z.object({
   // act urls. `.nullable()` for the same reason as `ref`: silence KEEPS it, so
   // "clear the ask" needs an explicit `null`.
   ask: AskSchema.nullable().optional(),
+  // WHERE it was asked — stamped by `slot-anchor.ts`, never authored. On the
+  // wire for the same round-trip reason as `owedSince`.
+  // The person's "Not mine" receipt — stamped by the unblock door only.
+  handedBackAt: z.string().optional(),
+  // Lazy: the anchor module sits in an import cycle with this one's graph.
+  anchor: z.lazy(() => ObjectCommentAnchorSchema).optional(),
   // WHO asked / WHAT raised the ask — stamped by the door that handed the slot
   // to the person (`stampAskProvenance`), never authored. On the wire for the
   // same round-trip reason as `owedSince`.
@@ -1092,7 +1103,7 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The close door's receipt that the agent kept the ask owed. An agent that
   // could author it would keep its own ask alive past every session's end.
   "keptOwedAt",
-  // Stamped by the escalation that files a criterion slot. SERVER-STAMPED, not
+  // Stamped by the door that files a criterion's grade slot. SERVER-STAMPED, not
   // merely erasure-protected: an agent that could author it would point the
   // scorecard at a criterion it did not fail.
   "criterionKey",
@@ -1127,6 +1138,12 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // dress its own as the person's decision note.
   "askedBy",
   "askCause",
+  // The hand-back receipt. An agent that could author it would close the
+  // person's card as handed back by them.
+  "handedBackAt",
+  // Where it was asked. An agent that could author it would pin its question
+  // to a passage of a document it may not read.
+  "anchor",
   // The ask's revision count (`stampAskProvenance`). An agent that could
   // author it would rewrite the room's card at will, or freeze it.
   "askVersion",
@@ -3140,10 +3157,71 @@ async function adoptionGoalCriteria(
   }
 }
 
+/**
+ * `ask.nextTime.proposalId` is the door "Automate this next time" opens, and
+ * an agent supplies it. Kept only when that proposal exists, is PENDING and was
+ * filed by this author on this session; otherwise just the proposalId is
+ * dropped (the card and its line stay) and the sentence names what was dropped.
+ * ONE check for every door that files an ask through `updateFocusSession`
+ * (synap_ask_person, synap_update_session).
+ */
+export async function vetAskNextTimeProposals(
+  params: UpdateFocusSessionParams
+): Promise<{ params: UpdateFocusSessionParams; notes: string[] }> {
+  const notes: string[] = [];
+  const author = params.agentUserId ?? params.userId;
+  const vet = async (item: OutputItem): Promise<OutputItem> => {
+    const ask = item?.ask;
+    if (!ask || ask.mode !== "act" || !ask.nextTime?.proposalId) return item;
+    const proposalId = ask.nextTime.proposalId;
+    const valid = z.string().uuid().safeParse(proposalId).success;
+    const [row] = valid
+      ? await db
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(
+            and(
+              eq(proposals.id, proposalId),
+              eq(proposals.status, "pending"),
+              eq(proposals.sessionId, params.sessionId),
+              or(
+                eq(proposals.agentUserId, author),
+                eq(proposals.createdBy, author)
+              )
+            )
+          )
+          .limit(1)
+      : [];
+    if (row) return item;
+    notes.push(
+      `"${item.label}": ask.nextTime.proposalId was dropped: ${proposalId} is not a pending proposal you filed on this session, so "Automate this next time" would open nothing of yours. The line stays on the card. File the proposal on this session first, then send its id.`
+    );
+    const { proposalId: _dropped, ...nextTime } = ask.nextTime;
+    return { ...item, ask: { ...ask, nextTime } };
+  };
+  const expectedOutputs = params.expectedOutputs
+    ? await Promise.all(params.expectedOutputs.map(vet))
+    : undefined;
+  const addOutput = params.addOutput ? await vet(params.addOutput) : undefined;
+  return {
+    params: {
+      ...params,
+      ...(expectedOutputs ? { expectedOutputs } : {}),
+      ...(addOutput ? { addOutput } : {}),
+    },
+    notes,
+  };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
   const goalNotes: string[] = [];
+  // An act's "Automate this next time" door opens a proposal: only one this
+  // author filed on this session (said back when dropped, never silent).
+  const vetted = await vetAskNextTimeProposals(params);
+  params = vetted.params;
+  goalNotes.push(...vetted.notes);
   const result = await applySessionUpdate(params, goalNotes);
   if (result.status !== "updated" && result.status !== "proposed") {
     return result;
@@ -3567,6 +3645,36 @@ const applySessionUpdate = async (
           ],
         })
       : undefined;
+
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that wrote it
+  // (`bare-permission-ask.ts`), before anything is filed.
+  if (agentUserId && askContext) {
+    const stored = Array.isArray(existing.expectedOutputs)
+      ? (existing.expectedOutputs as OutputItem[])
+      : [];
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId,
+      before: stored as ExpectedOutput[],
+      after: applyOutputMutations(
+        stored,
+        {
+          ...(params.expectedOutputs !== undefined
+            ? { expectedOutputs: params.expectedOutputs }
+            : {}),
+          ...(params.addOutput ? { addOutput: params.addOutput } : {}),
+        },
+        { keepUnlisted: true }
+      ).outputs as ExpectedOutput[],
+      knownRequestId: askContext.openAccessRequestId,
+    });
+    if (permissionAsk.refusal) {
+      return { status: "denied", reason: permissionAsk.refusal };
+    }
+    if (permissionAsk.requestId) {
+      askContext.openAccessRequestId = permissionAsk.requestId;
+      askContext.keepOwnCard = permissionAsk.keepOwnCard;
+    }
+  }
 
   // A title is ONE line of at most SESSION_TITLE_MAX — refused, never clipped.
   if (
@@ -4548,6 +4656,11 @@ const applySessionUpdate = async (
       workspaceId: updated.workspaceId ?? null,
       entityIds: params.targets,
     });
+  }
+
+  // Bound to another event: its end is awaited (`event-end-waits.ts`).
+  if (params.subjectEntityId) {
+    await armEventEndWait(db, params.subjectEntityId, new Date());
   }
 
   // A card this write made stale (a relay waiting on an ask that changed, the

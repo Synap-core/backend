@@ -28,6 +28,7 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -44,6 +45,8 @@ const h = vi.hoisted(() => ({
   toolWorkspace: null as string | null,
   /** The upstream's current records. */
   items: [] as unknown[],
+  /** Every row written on `events`: repository echoes and log rows. */
+  rows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -60,9 +63,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     // The connection's rule verdict (its own suites): a steady run is "auto".
     resolveConnectionSyncDecision: (...a: unknown[]) => h.decision(...a),
-    // Not about events: the entity-event bus is left out.
+    // The entity-event bus: each append recorded, none stored.
     eventRepository: {
-      append: async () => ({ id: randomUUID() }),
+      append: async (e: Record<string, unknown>) => {
+        h.rows.push(e);
+        return e;
+      },
       emitCompleted: async () => undefined,
     },
   };
@@ -124,9 +130,9 @@ vi.mock("../../connectors/index.js", () => ({
 vi.mock("../capabilities/execute-capability.js", () => ({
   executeCapability: h.executeCapability,
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
+  auditLog: vi.fn(async () => null),
 }));
 
 // The filing door: the proposal row, written as the SSOT insert writes it,
@@ -178,17 +184,27 @@ vi.mock(
   })
 );
 vi.mock("../../utils/audit-log.js", () => ({
-  auditLog: vi.fn(async () => ({ id: randomUUID() })),
+  auditLog: vi.fn(async (o: Record<string, unknown>) => {
+    if (o.phase === "completed") {
+      h.rows.push({ ...o, type: `${o.subjectType}.${o.action}.completed` });
+    }
+    return { id: randomUUID() };
+  }),
 }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
-  getBoss: () => ({ send: async () => null }),
-}));
+// The REAL event outbox (0502): a fact stays owed (its delivery stubbed).
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined),
+    dispatchOwed: async () => 0,
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -226,6 +242,16 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(
+    readFileSync(
+      new URL(
+        "../../../../database/migrations/0502_event_outbox.sql",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
   // The baseline's unique index the link door's ON CONFLICT names.
   for (const t of Object.values(schema) as unknown[]) {
     if (
@@ -271,12 +297,19 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  for (const t of ["entity_external_links", "entities", "proposals"]) {
+  h.rows = [];
+  for (const t of [
+    "entity_external_links",
+    "entities",
+    "proposals",
+    "event_outbox",
+  ]) {
     await h.client!.exec(`delete from "${t}"`);
   }
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
   h.state = {};
   h.toolWorkspace = WS;
+  recordKindLookup.homeSpaces = async () => [];
   h.connections = [{ id: CONN, userId: OWNER }];
   h.findApproved.mockResolvedValue(null);
   h.proposalStatus.mockResolvedValue("approved");
@@ -392,6 +425,26 @@ describe("a declared record's later source change lands, on the real writers", (
     expect(link!.nango_connection_id).toBe(CONN);
     // The creating run stamped what the source wrote, by value.
     expect(link!.sync_hash).toMatch(/"v":1/);
+    // ONE `events` row for the created record, under its outbox id, carrying
+    // what the run's log row carried.
+    const owed = await q<{ id: string }>(
+      `select id from event_outbox where type = 'entity.create.completed' and subject_key = $1`,
+      [`entity:${made.id}`]
+    );
+    const rows = h.rows.filter(
+      (r) => r.type === "entity.create.completed" && r.subjectId === made.id
+    );
+    expect(owed).toHaveLength(1);
+    expect(rows.map((r) => r.id)).toEqual([owed[0]!.id]);
+    expect(rows[0]).toMatchObject({
+      workspaceId: WS,
+      source: "sync",
+      data: {
+        profileSlug: "track",
+        source: PROVIDER,
+        sync: { connectionId: CONN, kind: KEY, externalId: "track:t1" },
+      },
+    });
 
     await new Promise((r) => setTimeout(r, 15));
     h.items = [track({ name: "Song A (remaster)", plays: 12 })];
@@ -401,6 +454,35 @@ describe("a declared record's later source change lands, on the real writers", (
       title: "Song A (remaster)",
       properties: { artist: "Ana", plays: 12 },
     });
+  });
+
+  it("a record the owner may no longer write is left as it is by the refresh", async () => {
+    h.items = [track()];
+    await steadyRun();
+    const made = await record();
+    // It moved to a space of someone else, where the owner only reads.
+    await q(
+      `update entities set user_id = $2, workspace_id = $3 where id = $1`,
+      [made.id, randomUUID(), randomUUID()]
+    );
+    const before = recordKindLookup.canWrite;
+    recordKindLookup.canWrite = async (_user, space) => space === WS;
+    try {
+      await new Promise((r) => setTimeout(r, 15));
+      h.items = [track({ name: "Renamed upstream", plays: 99 })];
+      await steadyRun();
+      expect(await record()).toMatchObject({
+        id: made.id,
+        title: "Song A",
+        properties: { plays: 10 },
+      });
+      // Allowed again, the same change lands.
+      recordKindLookup.canWrite = async () => true;
+      await steadyRun();
+      expect(await record()).toMatchObject({ title: "Renamed upstream" });
+    } finally {
+      recordKindLookup.canWrite = before;
+    }
   });
 
   it("b) a first run is proposed and approved through the real executor; the source changes; the next run updates", async () => {
@@ -480,4 +562,277 @@ describe("a declared record's later source change lands, on the real writers", (
       properties: { plays: 12 },
     });
   });
+});
+
+// ── A pod-level kind's record is filed for the space that homes the kind ───────
+
+describe("a pod-level kind: records stay pod-wide and are filed for the kind's home space", () => {
+  const WS2 = randomUUID();
+  const homeOf = async () => {
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Radio', $2)`,
+      [WS2, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`,
+      [WS2, OWNER]
+    );
+  });
+
+  beforeEach(() => {
+    // No tool space and no chosen space: the kind is looked up pod-wide.
+    h.toolWorkspace = null;
+    recordKindLookup.homeSpaces = async () => [WS];
+  });
+
+  it("one declaring space: a steady run files the new record for it, workspace_id stays null", async () => {
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("one declaring space: the approved first import files it for the space too", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("two declaring spaces: no home, on both paths, and nothing fails", async () => {
+    recordKindLookup.homeSpaces = async () => [WS, WS2];
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await h.client!.exec(`delete from "entity_external_links"`);
+    await h.client!.exec(`delete from "entities"`);
+    h.state = {};
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a record that already exists keeps the home it has (or none)", async () => {
+    // Made with no home, then the kind gains one: the next run leaves it.
+    recordKindLookup.homeSpaces = async () => [];
+    h.items = [track()];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBeNull();
+    recordKindLookup.homeSpaces = async () => [WS];
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (remaster)" })];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    // And a person's filing elsewhere is never overwritten.
+    await q(`update entities set home_workspace_id = $1 where type = 'track'`, [
+      WS2,
+    ]);
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (v3)" })];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBe(WS2);
+  });
+
+  it("the rule people gave under no space still applies: the run asks it with a null space and lands without asking", async () => {
+    h.decision.mockClear();
+    h.items = [track()];
+    await steadyRun();
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: null })
+    );
+    expect(await q(`select id from proposals`)).toHaveLength(0);
+    expect((await homeOf()).home_workspace_id).toBe(WS);
+  });
+});
+
+// ── A list longer than itemLimit, paged by offset ──────────────────────────────
+
+describe("a list paged by offset, longer than the item limit (450 records, itemLimit 200)", () => {
+  const TOTAL = 450;
+  const t0 = Date.parse("2026-01-01T00:00:00Z");
+  const library = Array.from({ length: TOTAL }, (_, i) => ({
+    id: `t${i}`,
+    name: `Song ${i}`,
+    artist: "Ana",
+    plays: i,
+    added_at: new Date(t0 + i * 60_000).toISOString(),
+  }));
+
+  /** Offsets each upstream read asked for, in order, per run. */
+  let offsets: number[] = [];
+
+  const offsetMapping = (extraParams: Record<string, string> = {}) => ({
+    ...MAPPING,
+    read: {
+      verb: "acme_list_tracks",
+      collection: "items",
+      nextPageToken: "next",
+      pageBy: "offset",
+      pageMax: 50,
+      params: { limit: "{pageSize}", offset: "{offset}", ...extraParams },
+    },
+  });
+
+  /** A provider that pages by limit/offset, `next` a whole URL; it filters on `since` when sent. */
+  function provider() {
+    offsets = [];
+    h.executeCapability.mockImplementation(
+      async ({ parameters }: { parameters: Record<string, unknown> }) => {
+        const offset = Number(parameters.offset ?? 0);
+        const limit = Number(parameters.limit);
+        offsets.push(offset);
+        const since =
+          typeof parameters.since === "string"
+            ? Date.parse(parameters.since)
+            : null;
+        const list =
+          since === null
+            ? library
+            : library.filter((r) => Date.parse(r.added_at) > since);
+        return {
+          kind: "run",
+          skillId: "s",
+          ackState: "applied",
+          result: {
+            items: list.slice(offset, offset + limit),
+            total: list.length,
+            next:
+              offset + limit < list.length
+                ? `https://api.example/v1/tracks?offset=${offset + limit}`
+                : null,
+          },
+        };
+      }
+    );
+  }
+
+  const count = async () =>
+    Number(
+      (
+        await q<{ n: string }>(
+          `select count(*) as n from entities where type = 'track' and deleted_at is null`
+        )
+      )[0]!.n
+    );
+
+  const names = async () =>
+    (
+      await q<{ title: string }>(
+        `select title from entities where type = 'track' and deleted_at is null order by title`
+      )
+    ).map((r) => r.title);
+
+  /** What the pod holds, row by row, as a run could have written it. */
+  const snapshot = () =>
+    q(
+      `select e.id, e.title, e.properties, e.updated_at, l.sync_hash, l.last_synced_at
+         from entities e join entity_external_links l on l.entity_id = e.id
+        where e.type = 'track' and e.deleted_at is null order by e.id`
+    );
+
+  /** One steady run under the connection's auto rule; the offsets it asked for. */
+  async function autoRun() {
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    offsets = [];
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.state[KEY], JSON.stringify(h.state[KEY])).toMatchObject({
+      phase: "synced",
+    });
+    return {
+      offsets: [...offsets],
+      token: (h.state[KEY]!.pageToken as string | null | undefined) ?? null,
+    };
+  }
+
+  /** Steady runs until the stored token clears. */
+  async function untilTokenClears(max = 10) {
+    const runs: Array<{ offsets: number[]; token: string | null }> = [];
+    do {
+      runs.push(await autoRun());
+    } while (runs.at(-1)!.token !== null && runs.length < max);
+    return runs;
+  }
+
+  it("no since in the read: the first import brings 200, later steady runs bring the rest with nobody asking, then a walk writes nothing", async () => {
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: offsetMapping() } } };
+    provider();
+    await firstRunApproved();
+    // The first import stopped at the limit: 200 of 450, nothing kept to resume.
+    expect(await count()).toBe(200);
+    expect(h.state[KEY]!.firstImportTruncated).toMatchObject({
+      itemLimit: 200,
+    });
+    expect(h.state[KEY]!.pageToken ?? null).toBeNull();
+
+    const runs = await untilTokenClears();
+    // What each run asked for: the first re-walks 0..199 (already there), the
+    // next continue from the checkpointed offset.
+    expect(runs.map((r) => [r.offsets[0], r.offsets.at(-1), r.token])).toEqual([
+      [0, 150, "200"],
+      [200, 350, "400"],
+      [400, 400, null],
+    ]);
+    expect(await count()).toBe(TOTAL);
+    // Every record exactly once: one title, one link, per source id.
+    expect(await names()).toEqual(library.map((r) => r.name).sort());
+    const links = await q<{ n: string; d: string }>(
+      `select count(*) as n, count(distinct external_id) as d from entity_external_links where provider = 'acme-music'`
+    );
+    expect(Number(links[0]!.n)).toBe(TOTAL);
+    expect(Number(links[0]!.d)).toBe(TOTAL);
+
+    // A whole further walk (the cleared token starts again at 0): nothing written.
+    const before = await snapshot();
+    const second = await untilTokenClears();
+    expect(second.map((r) => r.token)).toEqual(["200", "400", null]);
+    expect(await count()).toBe(TOTAL);
+    expect(await snapshot()).toEqual(before);
+  }, 240_000);
+
+  it("with {since} in the read: later runs only ask for what changed, so the rest of the list never arrives", async () => {
+    h.sync = {
+      enabled: true,
+      kinds: { [KEY]: { mapping: offsetMapping({ since: "{since}" }) } },
+    };
+    provider();
+    await firstRunApproved();
+    expect(await count()).toBe(200);
+
+    const runs = await untilTokenClears();
+    // One run, no token: the provider, asked for records since the cursor,
+    // answers none, so the walk ends and the cursor moves on.
+    expect(runs.map((r) => r.token)).toEqual([null]);
+    expect(await count()).toBe(200);
+    await autoRun();
+    await autoRun();
+    expect(await count()).toBe(200);
+  }, 240_000);
 });

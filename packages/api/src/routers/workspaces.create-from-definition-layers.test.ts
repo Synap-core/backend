@@ -116,8 +116,8 @@ vi.mock("../services/package-apply-post-workspace.js", () => ({
   }),
 }));
 
-vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn().mockResolvedValue(undefined),
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
   getBoss: vi.fn(() => ({ send: vi.fn().mockResolvedValue(undefined) })),
 }));
 

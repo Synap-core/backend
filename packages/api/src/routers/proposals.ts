@@ -30,7 +30,12 @@ import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js
 import { z } from "zod";
 import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
 import { randomUUID } from "crypto";
-import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
+import {
+  router,
+  podAdminProcedure,
+  protectedProcedure,
+  workspaceProcedure,
+} from "../trpc.js";
 import type { Context } from "../context.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -157,6 +162,7 @@ import {
   suggestDocumentPatch,
 } from "../services/document-patch/apply-document-patch.js";
 import { loadEditableDocument } from "../utils/document-edit-access.js";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   buildProposalScopeConditions,
   proposalIdsFilterSchema,
@@ -207,7 +213,13 @@ import {
   rosterReadFor,
   sessionReadableWhere,
 } from "../access/session-visibility.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../services/proposals/record-gate.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
+import { placeDoublesOf } from "../services/projects/place-double.js";
+import { roleUndoRefusal } from "../services/proposals/role-content-redaction.js";
 import {
   REVIEW_PACKAGES,
   reviewPackageOfRow,
@@ -232,6 +244,7 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
   markOpsReverted,
@@ -279,6 +292,8 @@ import {
   loadProposalStartWorkOffers,
   type StartWorkOffers,
 } from "../services/routing/start-work-offers.js";
+import { AccessContext } from "../access/context.js";
+import { scopedDb } from "../access/scoped-db.js";
 
 const logger = createLogger({ module: "proposals" });
 
@@ -874,7 +889,9 @@ async function approveOneOfMany(args: {
       throw new TRPCError({
         code: "FORBIDDEN",
         message:
-          batchReason === "session-only"
+          batchReason === "session-only" ||
+          batchReason === "record-only" ||
+          batchReason === "not-shown"
             ? reviewRefusalMessage(batchReason, "approve")
             : "Not authorized",
       });
@@ -886,7 +903,19 @@ async function approveOneOfMany(args: {
     // whose verb the caller sends (`resolutions`) was chosen, so it
     // may pass.
     const resolution = args.resolution;
-    const pageOnly = proposalPageOnlyReason(proposal);
+    // Asked for THIS person: the request itself never says it. Not checked is
+    // not "no twin": this one item waits, and the sentence tells nothing.
+    const placeDoubles = await placeDoublesOf(db, proposal, userId).catch(
+      (err: unknown) => {
+        logger.warn({ err, proposalId }, "batch approve: twin NOT checked");
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This could not be checked just now. Open it to approve it.",
+          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
+        });
+      }
+    );
+    const pageOnly = proposalPageOnlyReason({ ...proposal, placeDoubles });
     // An item that acts on its own may pass when bound to the revision the
     // person saw (session page, "Approve all": decision d3bf0b7b). A twin
     // still waits for the person's choice: that is input, not an approval.
@@ -1810,12 +1839,13 @@ export const proposalsRouter = router({
    * is the SAME canonical value `groups({ status: 'rejected' })` returns, so a
    * mute matches a cluster exactly and stops it surfacing there.
    *
-   * POD-SCOPED (no workspace) — a rejection shape is pod-wide, like the
+   * POD-SCOPED (no workspace), so a pod admin's: it stops surfacing for
+   * everybody. A rejection shape is pod-wide, like the
    * duplicate-cluster recommender. Idempotent: re-muting an already-active
    * fingerprint is a no-op (ON CONFLICT DO NOTHING against the partial unique
    * index). Mirrors the governance-rules door style.
    */
-  muteRejectionCluster: protectedProcedure
+  muteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
@@ -1836,7 +1866,7 @@ export const proposalsRouter = router({
    * resurfaces in the rejected-clusters read. Stamps `revoked_at` (never
    * deletes), keeping the audit trail. No-op if nothing is actively muted.
    */
-  unmuteRejectionCluster: protectedProcedure
+  unmuteRejectionCluster: podAdminProcedure
     .input(z.object({ fingerprint: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       requireUserId(ctx.userId);
@@ -2162,17 +2192,29 @@ export const proposalsRouter = router({
         }
       }
 
+      // As for the session: the person may see the request (the owner of the
+      // record it is about need not be in its space) without being told the
+      // name of a thread, a rule, a skill or a playbook they may not read.
+      const readable = scopedDb(AccessContext.operator({ userId }));
+
       if (proposal.threadId) {
         const [c] = await db
           .select({ title: channels.title })
           .from(channels)
-          .where(eq(channels.id, proposal.threadId))
+          .where(
+            and(
+              eq(channels.id, proposal.threadId),
+              readable.predicate(channels)
+            )
+          )
           .limit(1);
-        targets.push({
-          kind: "channel",
-          id: proposal.threadId,
-          label: c?.title || "Thread",
-        });
+        if (c) {
+          targets.push({
+            kind: "channel",
+            id: proposal.threadId,
+            label: c.title || "Thread",
+          });
+        }
       }
 
       // ── Automation-made: walk the stamped workflow chain ──────────────────
@@ -2193,7 +2235,12 @@ export const proposalsRouter = router({
             automations,
             eq(automations.id, automationRuns.automationId)
           )
-          .where(eq(automationStepRuns.id, proposal.stepRunId))
+          .where(
+            and(
+              eq(automationStepRuns.id, proposal.stepRunId),
+              readable.predicate(automations)
+            )
+          )
           .limit(1);
 
         if (chain) {
@@ -2220,16 +2267,20 @@ export const proposalsRouter = router({
                 typeof data.skillTitle === "string"
                   ? data.skillTitle
                   : undefined;
-              if (skillId && !label) {
+              let shown = true;
+              if (skillId) {
                 const [row] = await db
                   .select({ name: skills.name })
                   .from(skills)
-                  .where(eq(skills.id, skillId))
+                  .where(
+                    and(eq(skills.id, skillId), readable.predicate(skills))
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = skillId ?? skillName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "skill",
                   id,
@@ -2248,16 +2299,23 @@ export const proposalsRouter = router({
                   : undefined;
               let label =
                 typeof data.label === "string" ? data.label : undefined;
-              if (playbookId && !label) {
+              let shown = true;
+              if (playbookId) {
                 const [row] = await db
                   .select({ name: playbooks.name })
                   .from(playbooks)
-                  .where(eq(playbooks.id, playbookId))
+                  .where(
+                    and(
+                      eq(playbooks.id, playbookId),
+                      readable.predicate(playbooks)
+                    )
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = playbookId ?? playbookName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "playbook",
                   id,
@@ -3071,6 +3129,7 @@ export const proposalsRouter = router({
       {
         await assertCanReviewProposal({
           proposal: {
+            id: input.proposalId,
             workspaceId: proposal.workspaceId,
             projectId: proposal.projectId,
             data: proposal.data,
@@ -3118,6 +3177,15 @@ export const proposalsRouter = router({
           code: "CONFLICT",
           message: `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be rejected.`,
         });
+      }
+      if (
+        !ctx.agentUserId &&
+        (await decidesAsRecordOwner(
+          { id: input.proposalId, workspaceId: proposal.workspaceId },
+          userId
+        ))
+      ) {
+        await stampDecidedAsRecordOwner(input.proposalId);
       }
       // Same door the approve path uses — a rejected proposal's notification
       // used to stay unread forever (Approve/Reject still offered on a decided row).
@@ -3233,6 +3301,12 @@ export const proposalsRouter = router({
          * item pack never proposes an accepted item again.
          */
         reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
+        /**
+         * The `revisionHistory.length` the person saw, as on `reject`. An
+         * item's ref is its place in the list, so after a revise the same ref
+         * may name another item. Omit ⇒ no version assertion.
+         */
+        expectedRevision: z.number().int().nonnegative().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3252,6 +3326,7 @@ export const proposalsRouter = router({
           sessionId: true,
           projectId: true,
           proposalType: true,
+          revisionHistory: true,
         },
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -3263,6 +3338,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3276,6 +3352,7 @@ export const proposalsRouter = router({
         action: "reject",
         roster: rosterReadFor(ctx),
       });
+      assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
       assertItemDoorWritable(proposal, input.itemRef);
       // `accepted` ("keep it as it is") is a cleanup pack's don't-nag memory;
       // on any other pack it would be a code nothing reads.
@@ -3373,6 +3450,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3558,6 +3636,7 @@ export const proposalsRouter = router({
       // authenticated pod user could resurrect a rejected pod-wide proposal.
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3671,9 +3750,12 @@ export const proposalsRouter = router({
   /**
    * Revert an APPROVED / AUTO-APPROVED proposal — the undo half of
    * "reviewable AND reversible". Reads the proposal's own stored data to compute
-   * the inverse (no schema change): a create proposal's materialized entity /
-   * relation / document ids are deleted; update and delete proposals fail loud
-   * (no recoverable before-snapshot). Authority mirrors `approve`.
+   * the inverse (no schema change). A create: the rows it made are retired. A
+   * change to a record or to a role's fields: each field goes back to the value
+   * recorded when it was written, only while it still holds what the change put
+   * there; a field edited since stays and is named in the reply. An entity
+   * delete is restored. What has no such record is refused, with the reason
+   * (`planProposalRevert`). Authority mirrors `approve`.
    */
   revert: protectedProcedure
     .input(
@@ -3795,6 +3877,11 @@ export const proposalsRouter = router({
           message: reviewRefusalMessage(revertReason, "revert"),
         });
       }
+      // To decide here is not to change the role this would write.
+      const roleRefusal = await roleUndoRefusal(proposal.data, userId);
+      if (roleRefusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: roleRefusal });
+      }
 
       // Reverted → re-propose: the entities are ALREADY un-materialized (this
       // backend's earlier revert, or the OLD backend that stranded the proposal
@@ -3887,6 +3974,8 @@ export const proposalsRouter = router({
             reverted: emptyReverted,
           };
         }
+
+        await assertMayPutRecordsBack(opPlan.plan, userId);
 
         const recordSize = (r: CompleteMaterializedRecord) =>
           (r.entityIds?.length ?? 0) +
@@ -4075,6 +4164,7 @@ export const proposalsRouter = router({
           message: plan.reason,
         });
       }
+      await assertMayPutRecordsBack(plan, userId);
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a
@@ -4194,26 +4284,37 @@ export const proposalsRouter = router({
             materialized: mergeStamp as MergeMaterializedStamp,
             // The winner's update and the loser's restore are owed in the
             // unmerge's own transaction (durable events W-d1).
-            alsoOwe: async (tx): Promise<OwedEvent[]> => [
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "update",
-                subjectId: winnerId,
-                userId: ownerUserId,
-                workspaceId,
-                data: { reason: "entity.unmerge", loserId },
-                delivery: "full",
-              }),
-              await oweEvent(tx, {
-                subjectType: "entity",
-                action: "restore",
-                subjectId: loserId,
-                userId,
-                workspaceId,
-                data: { reason: "entity.unmerge", winnerId },
-                delivery: "full",
-              }),
-            ],
+            alsoOwe: async (tx): Promise<OwedEvent[]> => {
+              const [winner] = await tx
+                .select({ type: entities.type })
+                .from(entities)
+                .where(eq(entities.id, winnerId))
+                .limit(1);
+              return [
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "update",
+                  subjectId: winnerId,
+                  userId: ownerUserId,
+                  workspaceId,
+                  data: {
+                    reason: "entity.unmerge",
+                    loserId,
+                    profileSlug: winner?.type ?? undefined,
+                  },
+                  delivery: "full",
+                }),
+                await oweEvent(tx, {
+                  subjectType: "entity",
+                  action: "restore",
+                  subjectId: loserId,
+                  userId,
+                  workspaceId,
+                  data: { reason: "entity.unmerge", winnerId },
+                  delivery: "full",
+                }),
+              ];
+            },
           });
           unmerged = { winnerId: result.winnerId, loserId: result.loserId };
           await dispatchOwed(
@@ -4861,6 +4962,13 @@ export const proposalsRouter = router({
         reason: z.string().optional(),
         /** Structured rejection taxonomy — Phase 1 reasoned-rejection loop. */
         reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * `proposalId → the revision the person saw`, as on `batchApprove`: a
+         * row revised since is refused alone. An id left out is not bound.
+         */
+        expectedRevisions: z
+          .record(z.string(), z.number().int().nonnegative())
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4909,6 +5017,8 @@ export const proposalsRouter = router({
             projectId: true,
             // The agent reject rule reads it, as the single `reject` door.
             status: true,
+            // The revision a bound rejection is compared with.
+            revisionHistory: true,
           },
         });
         // Each item settles alone: a refusal (missing, foreign Library,
@@ -4925,6 +5035,7 @@ export const proposalsRouter = router({
           assertNotForeignLibraryProposal(target, userId);
           await assertCanReviewProposal({
             proposal: {
+              id: proposalId,
               workspaceId: target.workspaceId,
               projectId: target.projectId,
               data: target.data,
@@ -4939,6 +5050,11 @@ export const proposalsRouter = router({
             action: "reject",
             roster: rosterReadFor(ctx),
           });
+          // After the ladder, as the single `reject` door.
+          assertReviewedRevision(
+            input.expectedRevisions?.[proposalId],
+            target.revisionHistory
+          );
         } catch (error) {
           refusals.push(error);
           results.push(rejectItemFailure(proposalId, error));
@@ -4977,6 +5093,15 @@ export const proposalsRouter = router({
           // decided, so someone else's decision was silently un-badged).
           actionedIds.push(proposalId);
           results.push({ proposalId, success: true, outcome: "rejected" });
+          if (
+            !ctx.agentUserId &&
+            (await decidesAsRecordOwner(
+              { id: proposalId, workspaceId: target.workspaceId },
+              userId
+            ))
+          ) {
+            await stampDecidedAsRecordOwner(proposalId);
+          }
 
           // Parity with the single `reject` door — a staged source blob a
           // refused proposal was holding is discarded here too. Guarded by the
@@ -5114,6 +5239,14 @@ export const proposalsRouter = router({
 
       const workspaceId = (input.data.workspaceId as string) || null;
       const targetId = input.targetId || randomUUID();
+      // Filing is a write ask: the filer writes in the space it names, and a
+      // change to a document needs their edit floor on that document.
+      if (workspaceId) {
+        await assertWorkspaceWrite(db, userId, { workspaceId });
+      }
+      if (input.targetType === "document" && input.changeType !== "create") {
+        await loadEditableDocument(userId, targetId);
+      }
       const { proposal } = await createEventBackedProposal({
         userId,
         workspaceId,
@@ -5278,12 +5411,15 @@ async function repairProposalSetup(args: {
   if (setupRepairCreatesSecret(setup)) assertFreshAuthentication(ctx);
 
   const { secretsVaultRouter } = await import("./secrets-vault.js");
-  const vault = secretsVaultRouter.createCaller(ctx);
+  // Mounted under its key in the app router (`root.ts`), so the call runs at
+  // its full path, `secretsVault.create`, as it does from the app: the audit
+  // line reads that path (`redactPayloadForLog`).
+  const vault = router({ secretsVault: secretsVaultRouter }).createCaller(ctx);
   const { fields, secretsCreated } = await buildSetupRepair({
     source: proposal,
     userId,
     entries: setup,
-    createSecret: (input) => vault.create(input),
+    createSecret: (input) => vault.secretsVault.create(input),
   });
   await mergeProposalRevision({
     proposalId: proposal.id,

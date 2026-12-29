@@ -464,6 +464,29 @@ describe("rejected human gate → onFail", () => {
     ]);
   });
 
+  it("carries what the request said a no reopens; a proposal an agent took back is nobody's word", async () => {
+    const refusalReopens = { from: "paid", to: "draft", label: "Paid → Draft" };
+    for (const [reviewedBy, said, carried] of [
+      ["owner-1", { refusalReopens }, { saidReopens: refusalReopens }],
+      ["owner-1", {}, { saidReopens: null }],
+      [null, { refusalReopens }, undefined],
+    ] as const) {
+      h.advances.length = 0;
+      gate("publish");
+      h.proposal = {
+        ...h.proposal!,
+        reviewedBy,
+        data: { ...(h.proposal!.data as object), ...said },
+      };
+      h.sessions = [session("publish", { status: "paused" })];
+      await syncProcessOnEvent(proposalMoved("prop-1", "pending", "rejected"));
+      expect(h.advances).toHaveLength(1);
+      expect(
+        (h.advances[0] as { personRefused?: unknown }).personRefused
+      ).toEqual(carried);
+    }
+  });
+
   it("one rejection = its transition + the old `proposal.rejected` event ⇒ exactly ONE onFail", async () => {
     gate("publish");
     h.sessions = [session("publish", { status: "paused" })];

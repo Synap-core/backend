@@ -161,6 +161,7 @@ const ENTITY_A = randomUUID();
 const PROPOSAL_A = randomUUID();
 const PROPOSAL_B = randomUUID();
 const NOTE_A = "Heads up in space A";
+const GOAL_NAME = "Land the spring launch";
 const NOTE_B = "Heads up in space B";
 
 /** Keys by bearer: each one's grant is a real `grants` row. */
@@ -182,6 +183,17 @@ const KEYS = {
     id: randomUUID(),
     permissions: ["session.read", "proposal.read"],
     workspaceIds: [WS_A] as string[] | null,
+  },
+  // Every session, with and without the goals they serve.
+  sessions: {
+    id: randomUUID(),
+    permissions: ["session.read"],
+    workspaceIds: null as string[] | null,
+  },
+  sessionsAndGoals: {
+    id: randomUUID(),
+    permissions: ["session.read", "track.read"],
+    workspaceIds: null as string[] | null,
   },
   // A person's unscoped key: full access, nothing narrowed.
   full: { id: randomUUID(), permissions: ["*"], workspaceIds: null },
@@ -260,6 +272,21 @@ beforeAll(async () => {
   await session({ id: ASK_B, ws: WS_B, owes: true });
   await session({ id: REVIEW_A, ws: WS_A, review: true });
   await session({ id: REVIEW_B, ws: WS_B, review: true });
+  // The ask of space A serves a goal.
+  const project = randomUUID();
+  const goal = randomUUID();
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Launch','active')`,
+    [project, OWNER, WS_A]
+  );
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,$4,'active')`,
+    [goal, project, OWNER, GOAL_NAME]
+  );
+  await q(`update focus_sessions set track_id = $1 where id = $2`, [
+    goal,
+    ASK_A,
+  ]);
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1,$2,$3,'note','Note','{}'::jsonb,now())`,
     [ENTITY_A, OWNER, WS_A]
@@ -428,6 +455,22 @@ describe("GET /needs-you — a key bounded by a grant", () => {
     const own = await needsYou("appAProposals", `?workspaceId=${WS_A}`);
     expect(own.text).toContain(PROPOSAL_A);
   });
+
+  it.each<[KeyName, boolean]>([
+    ["full", true],
+    ["sessionsAndGoals", true],
+    ["sessions", false],
+    ["appA", false],
+  ])(
+    "a row names the goal its session serves to a key that may read goals: %s, %s",
+    async (key, named) => {
+      const { status, text } = await needsYou(key);
+      expect(status, text).toBe(200);
+      // The row is there either way.
+      expect(text).toContain(ASK_A);
+      expect(text.includes(GOAL_NAME)).toBe(named);
+    }
+  );
 
   it("REGRESSION: a full-access key reads exactly what the person reads, nothing withheld", async () => {
     const { status, body, text } = await needsYou("full");

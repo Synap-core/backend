@@ -7,19 +7,18 @@
  *      checks never reaches `done` by evidence, so the CLAIM is what makes the
  *      grade owed, in TypeScript and in SQL, and the same write hands it to
  *      the needs-you push (`notifySessionNeedsYou` → `newlyOwedSlots`).
- *   2. A judge criterion that names an output and failed its checks is
- *      escalated (`escalateFailingCriteria`): its slot carries no `outputKey`,
- *      so the escalation is owed at once, never hidden behind the output.
+ *   2. A judge criterion that names an output and failed its checks files
+ *      nothing for the person (decision 472bad3b).
  *   3. End to end from the answer door (`answerExpectedOutput`) through the
  *      unblock reactor with the real doors: the person's answer to an act
  *      that names a criterion they grade brings up that grade card, and no
  *      verdict is written for them.
  *
  * Stubbed, and why: the governance gate (granted; grants are not under test),
- * the side-effect fan-out (`emitSideEffects` needs pg-boss: the payload is
+ * the side-effect fan-out (it needs pg-boss: the owed fact is
  * captured and handed to the reactor by hand, the one hop not run), the push
  * itself (`notifySessionNeedsYou`: its arguments are recorded), the event
- * history row, the escalation's notification, the draft acceptance and the
+ * history row, the draft acceptance and the
  * hold re-check (their own tables).
  */
 
@@ -78,13 +77,10 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f);
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../notify-needs-you.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -122,11 +118,8 @@ import { updateFocusSession } from "../update-session.js";
 import { answerExpectedOutput } from "../answer-slot.js";
 import { isOwedSlot, owedSlotWhere } from "../owed-outputs.js";
 import { newlyOwedSlots } from "../notify-needs-you.js";
-import {
-  escalateFailingCriteria,
-  fileDeclaredGradeSlots,
-} from "../evaluations/record.js";
-import { sessionUnblockNotifyReactor } from "../../../notifications/session-unblock-reactor.js";
+import { fileDeclaredGradeSlots } from "../evaluations/record.js";
+import { hearUnblock, unblockHears } from "../../../__tests__/hear-unblock.js";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -251,7 +244,7 @@ describe("declared grades through the real doors (W5 review)", () => {
     ).toEqual(["copy-reads-well"]);
   });
 
-  it("2. a judge criterion's escalation is owed at once, never hidden behind its output", async () => {
+  it("2. a judge criterion that failed its checks files nothing for the person", async () => {
     const judged = {
       key: "copy-is-clear",
       statement: "The landing copy is clear",
@@ -269,22 +262,9 @@ describe("declared grades through the real doors (W5 review)", () => {
         evaluatorKind: "judge",
       });
     }
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual(["copy-is-clear"]);
-    const slots = await stored(id);
-    const escalated = gradeOf(slots)!;
-    expect(escalated).toMatchObject({ criterionKey: "copy-is-clear" });
-    expect(escalated).not.toHaveProperty("outputKey");
-    // The output is still in the making, and the escalation is owed anyway.
-    expect(slots.find((o) => o.key === "landing-copy")?.claimedDone).not.toBe(
-      true
-    );
-    expect(isOwedSlot(escalated, slots)).toBe(true);
-    expect(await sqlOwes(id)).toBe(true);
-    // The declared-grade reconcile leaves the escalation alone.
     await fileDeclaredGradeSlots(id);
-    expect(gradeOf(await stored(id))).toEqual(escalated);
+    expect(gradeOf(await stored(id))).toBeUndefined();
+    expect(await sqlOwes(id)).toBe(false);
   });
 
   it("3. answer → reactor, real doors: an act naming a criterion the person grades brings up its card, and writes no verdict", async () => {
@@ -320,8 +300,8 @@ describe("declared grades through the real doors (W5 review)", () => {
     });
 
     // The one hop not run for real: the fan-out hands it to the reactor.
-    expect(sessionUnblockNotifyReactor.match!(payload as never)).toBe(true);
-    await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+    expect(unblockHears(payload as never)).toBe(true);
+    await hearUnblock(payload as never);
 
     const after = await stored(id);
     expect(gradeOf(after)).toMatchObject({
@@ -341,7 +321,7 @@ describe("declared grades through the real doors (W5 review)", () => {
     expect(copy).not.toHaveProperty("attestedBy");
   });
 
-  it("A. a grade withdrawn when its check moved to judge comes back as the escalation, owed at once", async () => {
+  it("A. a grade withdrawn when its check moved to judge stays withdrawn when the judge fails it", async () => {
     const id = await seed([GRADED_BY_PERSON], [COPY]);
     await fileDeclaredGradeSlots(id);
     // The criterion's check moves to a judge: the declared grade is withdrawn.
@@ -354,7 +334,7 @@ describe("declared grades through the real doors (W5 review)", () => {
     expect(gradeOf(await stored(id))).toMatchObject({
       retiredReason: "withdrawn",
     });
-    // The judge fails its checks: the escalation must reach the person.
+    // The judge fails its checks: the agent's to prove, never a card.
     for (const attempt of [1, 2]) {
       await db.insert(sessionEvaluations).values({
         sessionId: id,
@@ -365,16 +345,11 @@ describe("declared grades through the real doors (W5 review)", () => {
         evaluatorKind: "judge",
       });
     }
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual(["copy-reads-well"]);
-    const slots = await stored(id);
-    const grades = slots.filter((o) => o.kind === "criterion");
+    await fileDeclaredGradeSlots(id);
+    const grades = (await stored(id)).filter((o) => o.kind === "criterion");
     expect(grades).toHaveLength(1);
-    expect(grades[0]!.retiredAt).toBeUndefined();
-    expect(grades[0]).not.toHaveProperty("outputKey");
-    expect(isOwedSlot(grades[0]!, slots)).toBe(true);
-    expect(await sqlOwes(id)).toBe(true);
+    expect(grades[0]).toMatchObject({ retiredReason: "withdrawn" });
+    expect(await sqlOwes(id)).toBe(false);
   });
 
   it("B. a later stage's grade is not owed before its output is declared, nor once declared, and is owed once claimed", async () => {
@@ -449,7 +424,7 @@ describe("declared grades through the real doors (W5 review)", () => {
     });
     const payload = h.emitted.find((p) => p.action === "slot_answered")!;
     const before = await stored(id);
-    await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+    await hearUnblock(payload as never);
     expect(await stored(id)).toEqual(before);
     const { rows } = await q<{ n: number }>(
       `select count(*)::int as n from session_evaluations where session_id = $1`,

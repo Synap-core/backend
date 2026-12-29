@@ -18,8 +18,8 @@
  *                      through `governanceRules`' own doors (`create` is the
  *                      human credential door — an agent can never set it).
  *   GitHub pushes      whether the person's AIs' code runs may push, and to
- *                      which repositories (`agent-github-push.tsx`; the
- *                      person-only door `preferences.setAgentGithubPush`).
+ *                      which repositories (`agent-code-push.tsx`; the
+ *                      person-only door `preferences.setAgentCodePush`).
  *
  * The first two read and write `uiPreferences.review` through
  * `useReviewPreferences` — the one door all three surfaces share.
@@ -64,7 +64,7 @@ import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
 import { PodModeCard } from "./pod-mode";
-import { AgentGithubPushCard } from "./agent-github-push";
+import { AgentCodePushCard } from "./agent-code-push";
 import { PodPurposeCard } from "./pod-purpose-card";
 import { AppearanceSetting } from "./appearance";
 import { useConsoleRole } from "../../../components/side-nav-role";
@@ -77,6 +77,7 @@ const GROUP_BY_HINT = {
   work: "groupBy.hint.work",
   agent: "groupBy.hint.agent",
   time: "groupBy.hint.time",
+  project: "groupBy.hint.project",
 } as const;
 
 export function ReviewSettings() {
@@ -127,7 +128,7 @@ export function ReviewSettings() {
                 key={pkg}
                 className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2"
               >
-                <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+                <span className="min-w-0 flex-1 type-caption font-medium text-foreground">
                   {resolveReviewPackageLabel(pkg)}
                 </span>
                 <SegmentedChoice
@@ -151,7 +152,7 @@ export function ReviewSettings() {
         <PodModeCard />
         <PodDefaults />
         {isAdmin && <HandOffRules />}
-        <AgentGithubPushCard />
+        <AgentCodePushCard />
         <RequestRules />
       </div>
     </PageShell>
@@ -283,10 +284,10 @@ function HandOffRules() {
                 key={a.id}
                 className="flex min-h-12 items-center gap-3 px-3 py-2"
               >
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                <span className="min-w-0 flex-1 truncate type-caption font-medium text-foreground">
                   {name}
                 </span>
-                <span className="text-[12px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   {on ? t("handOffs.on") : t("handOffs.off")}
                 </span>
                 <Switch

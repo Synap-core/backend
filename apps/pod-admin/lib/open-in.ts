@@ -63,7 +63,7 @@ export type AccountPage = (typeof ACCOUNT_PAGES)[number];
 export type ExitTarget =
   /**
    * An object addressed by kind + id: its page here (`/open/<kind>/<id>`, a
-   * proposal's `/proposal/<id>`). `params` are address parameters the page
+   * proposal's `/proposal/<id>`, a connection's `/sources/<id>`). `params` are address parameters the page
    * reads (a run's `flowType`).
    */
   | {
@@ -178,6 +178,12 @@ export function openIn(target: ExitTarget): Exit {
       if (target.objectKind === "proposal") {
         return web(`/proposal/${encodeURIComponent(target.id)}`);
       }
+      // A connection's page is its source's (`/sources/<id>`, a member's own
+      // included): `/open` has no such kind and answered "Not found" to the
+      // history's "Synced <service>" line.
+      if (target.objectKind === "connection") {
+        return web(`/sources/${encodeURIComponent(target.id)}`);
+      }
       // Every other kind: `/open/<kind>/<id>`. The page draws the kinds it
       // hosts (`HOST_TYPES`, app/open/open-params.ts) and says so plainly for
       // one it does not.
@@ -206,7 +212,8 @@ export function openIn(target: ExitTarget): Exit {
  *
  * `decision-set` is the needs-you union's grouped decisions row: its `id` is
  * the decision ids, comma separated, and its page is Review's one-press set
- * (`/review?decisions=`, `decision-set.tsx`), never an object page.
+ * (`/review?decisions=`, `decision-set.tsx`), never an object page. So is
+ * `guide-set`: its `id` is a package's slug (`/review?guides=`, `guide-set.tsx`).
  */
 export function objectDoorExit(door: {
   kind: string;
@@ -217,6 +224,8 @@ export function objectDoorExit(door: {
     const ids = door.id.split(",").map(encodeURIComponent).join(",");
     return web(`/review?decisions=${ids}`);
   }
+  if (door.kind === "guide-set")
+    return web(`/review?guides=${encodeURIComponent(door.id)}`);
   return openIn({
     kind: "object",
     objectKind: door.kind,

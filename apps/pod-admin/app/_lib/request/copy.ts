@@ -46,6 +46,24 @@ export const en = {
   "row.oneAtATimeAccess": "Access requests are reviewed one at a time",
   "row.oneAtATimeAsk": "Questions are answered one at a time",
   "row.approveOne": "Approve {title}",
+  // ── Not this person's to decide: in place of the verbs (`cannot-decide.tsx`)
+  "cannotDecide.admin":
+    "You can’t decide this request. An admin of {space} can.",
+  "cannotDecide.editor":
+    "You can’t decide this request. An editor of {space} can.",
+  // Filed in a session: the role is not enough, they must be in it too.
+  "cannotDecide.adminInSession":
+    "You can’t decide this because you aren’t part of the job it was filed in. An admin of {space} who is in it can.",
+  "cannotDecide.editorInSession":
+    "You can’t decide this because you aren’t part of the job it was filed in. An editor of {space} who is in it can.",
+  "cannotDecide.session":
+    "You can’t decide this because you aren’t part of the job it was filed in.",
+  "cannotDecide.record":
+    "You can’t decide this request. It is about something you can’t open.",
+  "cannotDecide.notShown":
+    "You can’t decide this request here. It holds something that can’t be shown to you here.",
+  "cannotDecide.unknown": "You can’t decide this request.",
+  "cannotDecide.unread": "Synap could not check whether you can decide this.",
   // ── Refuse: one sheet for asks and proposals ───────────────────────────
   "refuse.reasons": "Why? The AI reads this.",
   "refuse.reason.notThisSecret": "Not this secret",
@@ -199,6 +217,23 @@ export const fr: Catalog<typeof en> = {
   "row.oneAtATimeAccess": "Les demandes d’accès se décident une par une",
   "row.oneAtATimeAsk": "Les questions se répondent une par une",
   "row.approveOne": "Approuver {title}",
+  "cannotDecide.admin":
+    "Vous ne pouvez pas décider de cette demande. Un admin de {space} le peut.",
+  "cannotDecide.editor":
+    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} le peut.",
+  "cannotDecide.adminInSession":
+    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée. Un admin de {space} qui y participe le peut.",
+  "cannotDecide.editorInSession":
+    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée. Un éditeur de {space} qui y participe le peut.",
+  "cannotDecide.session":
+    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée.",
+  "cannotDecide.record":
+    "Vous ne pouvez pas décider de cette demande. Elle porte sur quelque chose que vous ne pouvez pas ouvrir.",
+  "cannotDecide.notShown":
+    "Vous ne pouvez pas décider de cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
+  "cannotDecide.unknown": "Vous ne pouvez pas décider de cette demande.",
+  "cannotDecide.unread":
+    "Synap n’a pas pu vérifier si vous pouvez décider de cette demande.",
   "refuse.reasons": "Pourquoi ? L’IA le lit.",
   "refuse.reason.notThisSecret": "Pas ce secret",
   "refuse.reason.notThisSecret.hint":

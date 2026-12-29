@@ -13,7 +13,7 @@
  *        REGISTER the queue (its worker and its polling policy), so a name
  *        held in a variable and sent later is seen too.
  * 2. P5: inside an automation's own write path (the output steps, the
- *    executor, the automation's status move), every `emitSideEffects(` call
+ *    executor, the automation's status move), every `oweEvent(` call
  *    names the run's `cause`, and the status move hands `applyStatusMove` a
  *    `cause`. An automation's write reaches other reactions and automations
  *    only through its chain, never as an unattributed event.
@@ -184,17 +184,17 @@ const WRITE_PATH = [...stripped.keys()].filter(
 
 describe("P5: an automation's writes carry its chain (reactions plan R2)", () => {
   it("SELF-CHECK: the call reader returns each call's whole argument, nested calls included", () => {
-    const sample = `await emitSideEffects({ a: f(1), cause: g(x) });\nemitSideEffects({ b: 2 })`;
-    expect(callArguments(sample, "emitSideEffects")).toEqual([
-      "{ a: f(1), cause: g(x) }",
-      "{ b: 2 }",
+    const sample = `await oweEvent(tx, { a: f(1), cause: g(x) });\noweEvent(tx, { b: 2 })`;
+    expect(callArguments(sample, "oweEvent")).toEqual([
+      "tx, { a: f(1), cause: g(x) }",
+      "tx, { b: 2 }",
     ]);
   });
 
-  it("NON-VACUITY: the write path holds the output emits and the status move", () => {
+  it("NON-VACUITY: the write path holds the output facts and the status move", () => {
     expect(WRITE_PATH).toContain("packages/jobs/src/workers/steps/output.ts");
     const emits = WRITE_PATH.flatMap((f) =>
-      callArguments(stripped.get(f)!, "emitSideEffects")
+      callArguments(stripped.get(f)!, "oweEvent")
     );
     expect(emits.length).toBeGreaterThanOrEqual(2);
     expect(
@@ -205,11 +205,11 @@ describe("P5: an automation's writes carry its chain (reactions plan R2)", () =>
     ).toBeGreaterThanOrEqual(1);
   });
 
-  it("every emit in an automation's write path names the run's cause", () => {
+  it("every fact an automation's write path owes names the run's cause", () => {
     const unattributed = WRITE_PATH.flatMap((f) =>
-      callArguments(stripped.get(f)!, "emitSideEffects")
+      callArguments(stripped.get(f)!, "oweEvent")
         .filter((args) => !/\bcause\s*:/.test(args))
-        .map((args) => `${f}: emitSideEffects(${args.slice(0, 80)}…)`)
+        .map((args) => `${f}: oweEvent(${args.slice(0, 80)}…)`)
     );
     expect(
       unattributed,

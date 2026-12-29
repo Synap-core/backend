@@ -236,6 +236,11 @@ beforeAll(async () => {
       meta("win32", "x64", true),
     ]
   );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [PERSON, OTHER]
+  );
   await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO capabilities (id, created_by, name, template_key, metadata)

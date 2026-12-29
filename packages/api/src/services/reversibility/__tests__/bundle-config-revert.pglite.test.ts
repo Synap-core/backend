@@ -22,9 +22,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../../../utils/property-relation-sync.js", () => ({
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
 }));

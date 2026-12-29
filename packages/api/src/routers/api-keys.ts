@@ -39,9 +39,9 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import {
   createKeyOwingFact,
-  generateApiKey,
-  mintPersonKey,
-} from "../services/person-key-mint.js";
+  owingKeyStore,
+} from "../services/owing-key-create.js";
+import { generateApiKey, mintPersonKey } from "../services/person-key-mint.js";
 import {
   ExpiresInDaysSchema,
   GrantInputSchema,
@@ -72,7 +72,8 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { assertAccountNotAbove } from "../utils/workspace-role.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
@@ -1118,6 +1119,7 @@ export const apiKeysRouter = router({
             "You cannot revoke your own API keys via this admin endpoint.",
         });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       const revokedRows = await revokeApiKeys(db, {
         where: and(
@@ -1224,12 +1226,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its `apiKey.create` fact commit together.
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1239,8 +1238,8 @@ export const apiKeysRouter = router({
           keyType: "system",
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1250,14 +1249,18 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
         subjectId: apiKey.id,
         userId: ctx.userId,
         data: { keyName: input.keyName, keyPrefix, keyType: "system" },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -1453,12 +1456,11 @@ export const apiKeysRouter = router({
         });
       }
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
+      // The key and its `apiKey.create` fact commit together; the registration
+      // then verifies the key.
+      const keys = owingKeyStore(resolvedWorkspaceId);
       const registration = await createAndVerifyHubInboundKey(
-        apiKeyRepo,
+        keys.store,
         {
           keyName,
           // hubId marks this as a Hub Protocol key (traceable in audit logs).
@@ -1496,33 +1498,18 @@ export const apiKeysRouter = router({
             ...registrationTrace,
           },
         });
+        // The key exists, so its fact is true.
+        await keys.deliver(ctx.userId);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Key was issued but verification failed. Flow: ${flowId}`,
         });
       }
 
-      auditLog({
-        subjectType: "apiKey",
-        action: "create",
-        phase: "completed",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
-        data: {
-          keyName,
-          integration: input.integration,
-          strategy: input.strategy,
-          ...registrationTrace,
-        },
-      });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
+      await keys.deliver(ctx.userId, {
+        integration: input.integration,
+        strategy: input.strategy,
+        ...registrationTrace,
       });
 
       const podUrl =
@@ -1669,9 +1656,10 @@ export const apiKeysRouter = router({
         // Proof of presence (W3): connecting an app or an AI client is setup.
         // The challenge names this authorization (`oauthConsent`).
         presence: presenceProofSchema.optional(),
-        // An app a pod admin approved for the whole pod: connect it as the
-        // approval gives (re-derived server-side; refused when it no longer
-        // holds), with no ticks and no proof (`podConsentDecision`).
+        // A silent authorization (`podConsentDecision`): an app a pod admin
+        // approved for the whole pod, or one this person already accepted
+        // (a new device). Re-derived server-side, refused when it no longer
+        // holds; connects as the approval gives, with no ticks and no proof.
         podApproved: z.boolean().optional(),
       })
     )

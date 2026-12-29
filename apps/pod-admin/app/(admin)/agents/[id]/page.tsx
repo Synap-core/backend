@@ -11,12 +11,15 @@
  */
 
 import { useParams, useRouter } from "next/navigation";
-import { navHref, navLabel, personHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { AgentObject } from "../../../_lib/object/views/agent-object";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 
 const FRAME = consoleFrame({
-  label: navLabel("agents"),
+  get label() {
+    return navWord("agents");
+  },
   href: navHref("agents"),
 });
 

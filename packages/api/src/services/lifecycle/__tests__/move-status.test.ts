@@ -14,10 +14,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({
   perm: vi.fn(),
   apply: vi.fn(),
+  readOnly: vi.fn(async (): Promise<string | null> => null),
   emit: vi.fn(),
   actioned: vi.fn(),
   current: "negotiating" as string | null,
-  mayWrite: vi.fn(async () => true),
+  mayWrite: vi.fn(async (_target: unknown, _userId: string) => true),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -82,12 +83,23 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 // FB1020 B3: the proof is decided by `own-organise.ts` (its own tests); here
 // only what the door does with the answer.
-const own = vi.hoisted(() => ({ close: vi.fn(async () => false) }));
+const own = vi.hoisted(() => ({
+  close: vi.fn(async () => false),
+  reopen: vi.fn(async () => false),
+}));
 vi.mock("../../governance/own-organise.js", () => ({
   ownWorkOrganiseForTaskClose: own.close,
+  reopensOwnClose: own.reopen,
 }));
 vi.mock("../status-write-floor.js", () => ({
-  mayWriteStatusTarget: h.mayWrite,
+  statusWriteFrom: async (target: unknown, userId: string) =>
+    (await h.mayWrite(target, userId)) ? { space: null } : null,
+}));
+// Whether a refused mover may read the thing is proven on PGlite in
+// utils/read-only-words.pglite.test.ts; here they may not.
+vi.mock("../../../utils/read-only-words.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readOnlyStatusReason: h.readOnly,
 }));
 // The stage-gate plan reads the open sessions about the thing; no session
 // here (its refusal and routing are proven on PGlite in
@@ -114,6 +126,8 @@ beforeEach(() => {
   h.current = "negotiating";
   own.close.mockReset();
   own.close.mockResolvedValue(false);
+  own.reopen.mockReset();
+  own.reopen.mockResolvedValue(false);
   h.mayWrite.mockReset();
   h.mayWrite.mockResolvedValue(true);
 });
@@ -128,6 +142,18 @@ describe("moveStatus door", () => {
       "u1"
     );
     expect(h.perm).not.toHaveBeenCalled();
+    expect(h.apply).not.toHaveBeenCalled();
+  });
+
+  it("a mover who may read it is told so, with its own code", async () => {
+    h.mayWrite.mockResolvedValue(false);
+    h.readOnly.mockResolvedValueOnce("You can read this.");
+    const r = await moveStatus({ entityId: "e1", to: "lost", actor: AGENT });
+    expect(r).toEqual({
+      status: "refused",
+      code: "READ_ONLY",
+      reason: "You can read this.",
+    });
     expect(h.apply).not.toHaveBeenCalled();
   });
 
@@ -213,6 +239,7 @@ describe("moveStatus door", () => {
       humanOnly: false,
       outOfTerminal: true,
     });
+    expect(h.perm.mock.calls[1][0].reasoning).toBe("Reopens it: lost → draft.");
     // lost -> won stays among the settled: not a reopen
     await moveStatus({ entityId: "e1", to: "won", actor: AGENT });
     expect(h.perm.mock.calls[2][0].lifecycleMove).toMatchObject({
@@ -284,7 +311,7 @@ describe("moveStatus door", () => {
 
   // F16, every actor: the door no longer expires stale proposals itself (it
   // did for a person's move only). It delivers the move, and the one
-  // transition reactor (`retire-satisfied-reactor.ts`, its own test) retires
+  // transition reactor (`retire-moot-effect.ts`, its own test) retires
   // them for every writer's move; a failure there never fails this one.
   it("a moved write is delivered, whoever moved it: the retire reactor runs there (F16)", async () => {
     h.perm.mockResolvedValue({ granted: true });

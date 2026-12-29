@@ -117,6 +117,13 @@ vi.mock("../focus-sessions/room-question-slot.js", () => ({
   checkRoomQuestionSlot,
 }));
 
+// Filing a slotless question as its own ask is DB-bound
+// (`room-ask-card.pglite.test.ts` drives it); here it files nothing.
+vi.mock("../focus-sessions/slotless-room-question.js", () => ({
+  planSlotlessRoomQuestion: async () => null,
+  fileSlotlessRoomQuestion: async () => undefined,
+}));
+
 // The question's hand-off to the person reads the session: not this file's.
 vi.mock("./room-question-needs-you.js", () => ({
   planRoomQuestion: async () => null,

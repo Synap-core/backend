@@ -53,7 +53,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
   // A door owes its fact for real (`event_outbox`); the after-commit
   // delivery is not run.
   dispatchOwed: async () => 0,

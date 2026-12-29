@@ -27,7 +27,7 @@ import {
   pauseAutomationsOfAgents,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
-import { isPodAdmin } from "../utils/workspace-role.js";
+import { assertAccountNotAbove, isPodAdmin } from "../utils/workspace-role.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import type { Lens } from "../access/context.js";
@@ -1716,6 +1716,7 @@ export const agentUsersRouter = router({
             "You cannot remove your own agent users via this admin endpoint.",
         });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       // Find every agent user created by this userId using the promoted column.
       const owned = await db

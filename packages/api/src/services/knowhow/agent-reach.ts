@@ -40,6 +40,7 @@
  */
 
 import { and, db, eq, inArray, skills } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { resolveAgentDirection } from "@synap-core/types/agents";
 import {
   isRuleSkill,
@@ -54,6 +55,9 @@ import {
   type TurnSkillRow,
   type TurnTier,
 } from "./turn-tiers.js";
+import type { ReachSentBy } from "./standing-delivery.js";
+
+const logger = createLogger({ module: "knowhow/agent-reach" });
 
 /**
  * What the IS asks the turn's skills read for (`fetchApprovedSkills`), pinned
@@ -67,8 +71,7 @@ export type ReachFrom =
   | { kind: "space"; workspaceId: string }
   | { kind: "person"; userId: string };
 
-/** How standing rules get to an agent that connects (W3 adds `prompt`). */
-export type ReachSentBy = "session-start";
+export type { ReachSentBy };
 
 /** How an agent receives know-how. */
 export type ReachDelivery = "turn" | "connects";
@@ -108,7 +111,8 @@ export interface ReachItem {
   draft?: true;
   /**
    * An agent that connects: the pod sends it this rule's words, and when.
-   * `session-start`: in the replies it gets when it starts work (K2 W1).
+   * `session-start`: in the replies it gets when it starts work (K2 W1);
+   * `prompt`: beside every prompt (the bridge); `run`: at each worker run.
    * A record of sending, never of a model following them.
    */
   sentBy?: ReachSentBy;
@@ -146,8 +150,15 @@ export interface AgentReach {
   /** The space the read is for (an outside agent: its focus when none given). */
   workspaceId: string | null;
   personality: { slug: string; name: string } | null;
+  /** An agent that connects: how standing rules get to it (see `ReachItem`). */
+  sentBy?: ReachSentBy;
   /** An agent that connects: when standing rules were last sent to it (ISO). */
   lastSentAt?: string;
+  /**
+   * An agent that connects: its default personality's words can never be sent
+   * to it (`personalityTooLong`, `./standing-delivery.ts`).
+   */
+  personalityTooLong?: true;
   skills: ReachItem[];
   rules: ReachItem[];
   /** The person's own skills and rules, counted for a viewer who is not them. */
@@ -183,7 +194,10 @@ export interface ConnectsSends {
   named: readonly string[];
   /** Parts of the read that failed. */
   unavailable: AgentReach["unavailable"];
-  /** When the pod last sent it anything, and the versions it sent. */
+  /** Its default personality's words can never be sent. */
+  personalityTooLong: boolean;
+  /** How it gets them, when it last did that way, and the versions sent. */
+  sentBy: ReachSentBy;
   lastSentAt: Date | null;
   sentVersions: readonly string[];
 }
@@ -303,7 +317,7 @@ function connectsItems(
       sentRules.has(r.id)
         ? {
             reaches: "always",
-            sentBy: "session-start",
+            sentBy: sends!.sentBy,
             ...(edited(r) ? { editedSinceSent: true as const } : {}),
           }
         : why
@@ -489,26 +503,45 @@ async function readTurnRows(
   return { rows, spaceAlwaysSlugs, unavailable };
 }
 
+/** What a turn, or a connected agent, takes from the personality it wears. */
+export type WornPersonality = {
+  slug: string;
+  name: string;
+  skills: string[];
+  instructions: string;
+  contextRefs: { kind: string; id: string }[];
+  toolEmphasis: string[];
+};
+
 /**
- * The personality a turn wears.
- *
- * @param wearer an agent that connects: it wears ITS OWN default personality
- *   (`users.agent_role`), or none, never the space's (ORCHESTRATOR DEFAULT,
- *   K2 W0, 22 Dec 2026: founder decision 5 of the Know-how research is open;
- *   override it here). Null: the turn's personality, as a chat turn.
+ * Who wears the personality:
+ *   - `agentUserId`: an agent that connects. Outside a hand it wears ITS OWN
+ *     default personality (`users.agent_role`), or none, never the space's
+ *     (founder decision k2-persona-outside-hand, 25 Dec 2026);
+ *   - `worn`: a turn whose door already resolved it (a pick, the channel's),
+ *     or that wears none (a playbook run): nothing is read;
+ *   - null: a chat turn with no pick and no channel.
  */
+export type PersonalityWearer =
+  { agentUserId: string } | { worn: WornPersonality | null } | null;
+
+/** The personality a turn wears ({@link PersonalityWearer}). */
 async function readWornPersonality(
   personUserId: string,
   workspaceId: string | null,
-  wearer: { agentUserId: string } | null
+  wearer: PersonalityWearer
 ): Promise<{
-  personality: { slug: string; name: string; skills: string[] } | null;
+  personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
+  missingPersonality?: string;
 }> {
+  if (wearer && "worn" in wearer)
+    return { personality: wearer.worn, unavailable: [] };
   try {
     const { resolveTurnPersonality, agentDefaultPersonality } =
       await import("../personalities/personalities.js");
-    let worn: { slug: string; name: string; skills: string[] } | null;
+    let worn: WornPersonality | null;
+    let missing: string | undefined;
     if (wearer) {
       worn = await agentDefaultPersonality(wearer.agentUserId, personUserId);
     } else {
@@ -517,12 +550,21 @@ async function readWornPersonality(
         workspaceId,
       });
       worn = res.ok ? res.personality : null;
+      missing = res.ok ? res.missing : undefined;
     }
     return {
       personality: worn
-        ? { slug: worn.slug, name: worn.name, skills: worn.skills }
+        ? {
+            slug: worn.slug,
+            name: worn.name,
+            skills: worn.skills,
+            instructions: worn.instructions,
+            contextRefs: worn.contextRefs,
+            toolEmphasis: worn.toolEmphasis,
+          }
         : null,
       unavailable: [],
+      ...(missing ? { missingPersonality: missing } : {}),
     };
   } catch {
     return { personality: null, unavailable: ["personality"] };
@@ -537,13 +579,15 @@ async function readWornPersonality(
 export async function readTurnInputs(
   personUserId: string,
   workspaceId: string | null,
-  wearer: { agentUserId: string } | null = null,
+  wearer: PersonalityWearer = null,
   turnRows?: ReturnType<typeof readTurnRows>
 ): Promise<{
   rows: ReachRow[];
   spaceAlwaysSlugs: string[];
-  personality: { slug: string; name: string; skills: string[] } | null;
+  personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
+  /** A chosen personality the person can no longer wear: read, and not found. */
+  missingPersonality?: string;
 }> {
   const [turn, worn] = await Promise.all([
     turnRows ?? readTurnRows(personUserId, workspaceId),
@@ -554,6 +598,9 @@ export async function readTurnInputs(
     spaceAlwaysSlugs: turn.spaceAlwaysSlugs,
     personality: worn.personality,
     unavailable: [...turn.unavailable, ...worn.unavailable],
+    ...(worn.missingPersonality
+      ? { missingPersonality: worn.missingPersonality }
+      : {}),
   };
 }
 
@@ -601,7 +648,7 @@ async function readConnectsSends(
 ): Promise<ConnectsSends | null> {
   const [
     { readStandingForAgent },
-    { readStandingSent, STANDING_SKILLS_NAMED },
+    { readStandingSent, personalityTooLong, STANDING_SKILLS_NAMED },
   ] = await Promise.all([
     import("./standing-for-agent.js"),
     import("./standing-delivery.js"),
@@ -634,6 +681,7 @@ async function readConnectsSends(
       .slice(0, STANDING_SKILLS_NAMED)
       .map((s) => s.id),
     unavailable: standing.unavailable,
+    personalityTooLong: personalityTooLong(standing),
     ...sent,
   };
 }
@@ -701,6 +749,29 @@ export function createReachReads(viewerUserId: string) {
 export type ReachReads = ReturnType<typeof createReachReads>;
 
 /**
+ * Whether a connected agent's default personality can never be sent to it, in
+ * its focus space: `AgentReach.personalityTooLong`, for a caller that lists
+ * agents (`personalities.usedBy`). A read that fails marks nothing.
+ */
+export async function readPersonalityTooLong(
+  viewerUserId: string,
+  agent: ReachAgentRow
+): Promise<boolean> {
+  const reads = createReachReads(viewerUserId);
+  try {
+    const sends = await reads.sends(
+      agent,
+      agent.createdByUserId ?? agent.id,
+      (await reads.focus(agent.id)) ?? ""
+    );
+    return sends?.personalityTooLong ?? false;
+  } catch (err) {
+    logger.warn({ err, agentUserId: agent.id }, "standing read failed");
+    return false;
+  }
+}
+
+/**
  * What one agent receives, before the rule marks and the privacy floor.
  * THE per-agent derivation: the agent page, "Reaches now" and the Know-how
  * overview all answer from it.
@@ -726,6 +797,8 @@ async function computeReach(
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
   let lastSentAt: string | undefined;
+  let tooLong = false;
+  let sentBy: ReachSentBy | undefined;
   if (delivery === "turn") {
     const turn = await reads.turn(personUserId, workspaceId ?? "");
     unavailable = turn.unavailable;
@@ -748,6 +821,8 @@ async function computeReach(
     // A part of the standing read that failed may hide an every-turn skill.
     unavailable = sends?.unavailable ?? [];
     lastSentAt = sends?.lastSentAt?.toISOString();
+    tooLong = sends?.personalityTooLong ?? false;
+    sentBy = sends?.sentBy;
     reached = reachItemsFor({ delivery, rows, workspaceId, sends });
   }
   return {
@@ -757,7 +832,9 @@ async function computeReach(
     workspaceId,
     personality,
     unavailable,
+    ...(sentBy ? { sentBy } : {}),
     ...(lastSentAt ? { lastSentAt } : {}),
+    ...(tooLong ? { personalityTooLong: true as const } : {}),
     ...reached,
   };
 }
@@ -796,7 +873,9 @@ async function readReachForAgent(input: {
     },
     workspaceId: reach.workspaceId,
     personality: reach.personality,
+    ...(reach.sentBy ? { sentBy: reach.sentBy } : {}),
     ...(reach.lastSentAt ? { lastSentAt: reach.lastSentAt } : {}),
+    ...(reach.personalityTooLong ? { personalityTooLong: true as const } : {}),
     skills: visible.filter((it) => it.kind === "skill"),
     rules: visible.filter((it) => it.kind === "rule"),
     hiddenPersonal: reach.items.length - visible.length,

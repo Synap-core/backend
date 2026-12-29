@@ -72,6 +72,15 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
 }));
+// Guides an install left off: pinned by their own PGlite suite
+// (`guides-left-off.pglite.test.ts`); none here.
+vi.mock(
+  "../services/capabilities/guides-left-off.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    listGuidesOff: async () => [],
+  })
+);
 // What recent approvals landed that needs the person: pinned by its own
 // PGlite suite (`landed-needs.pglite.test.ts`); none here.
 vi.mock("../services/signals/landed-needs.js", () => ({
@@ -331,6 +340,11 @@ beforeAll(async () => {
   await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
+    [USER]
+  );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
     [USER]
   );
   // The goal s1 and s2 serve: the page's rows name it (finding 589b8778).

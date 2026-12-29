@@ -92,7 +92,7 @@ export function HomePill() {
         classNames={{
           inputWrapper:
             "h-14 bg-foreground/[0.04] pl-4 pr-1.5 shadow-none ring-1 ring-inset ring-foreground/10",
-          input: "text-[15px]",
+          input: "type-body",
         }}
       />
       {voice.problem && (

@@ -134,14 +134,25 @@ export function registerMediaTranscribeRoutes(app: HubHono): void {
     tags: ["Media"],
     summary: "Transcribe one recording (dictation)",
     description:
-      "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. " +
+      "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1), `lane?` (`instant`, the default, for words a person waits on; `pack` for one piece of a long recording: it may wait up to five minutes in the pod's engine line and is decoded more carefully). Stores nothing. " +
       "Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
     responses: {
       200: { description: "Transcript", schema: TranscriptSchema },
-      400: { description: "No `file` part", schema: ErrorSchema },
+      400: {
+        description:
+          "No `file` part, or a `lane` that is not `instant` or `pack`",
+        schema: ErrorSchema,
+      },
       413: { description: "Audio too large", schema: ErrorSchema },
       415: { description: "Not audio", schema: ErrorSchema },
-      429: { description: "AI limit or budget reached", schema: ErrorSchema },
+      429: {
+        description:
+          "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
+        schema: ErrorSchema.extend({
+          code: z.string().optional(),
+          retryAfterSeconds: z.number().optional(),
+        }),
+      },
       503: { description: "Transcription not configured", schema: ErrorSchema },
       ...refusals,
     },
@@ -154,7 +165,17 @@ export function registerMediaTranscribeRoutes(app: HubHono): void {
     } catch (err) {
       // `httpStatusForTrpcError` has no 429: it would answer a 500.
       if (errCode(err) !== "TOO_MANY_REQUESTS") throw err;
-      return c.json({ error: (err as Error).message }, 429);
+      // The same words a turn's error frame uses: `code` and the seconds to wait.
+      const wait = (err as { retryAfterSeconds?: number }).retryAfterSeconds;
+      if (wait !== undefined) c.header("Retry-After", String(wait));
+      return c.json(
+        {
+          error: (err as Error).message,
+          code: "rate_limited",
+          ...(wait !== undefined ? { retryAfterSeconds: wait } : {}),
+        },
+        429
+      );
     }
     return answerTranscription(c, admitted.userId);
   });

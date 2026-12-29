@@ -85,7 +85,7 @@ function Words({ words }: { words: readonly WordSegment[] }) {
 
 function Prose({ children }: { children: ReactNode }) {
   return (
-    <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-foreground/90">
+    <p className="whitespace-pre-wrap break-words type-row-title leading-relaxed text-foreground/90">
       {children}
     </p>
   );
@@ -101,7 +101,7 @@ export function Gutter({ mark }: { mark: "add" | "del" | "change" }) {
     <span
       aria-hidden
       data-change-gutter={mark}
-      className={`w-3 shrink-0 select-none text-center font-mono text-[13px] leading-relaxed ${
+      className={`w-3 shrink-0 select-none text-center font-mono type-caption leading-relaxed ${
         mark === "add"
           ? "text-status-healthy"
           : mark === "del"
@@ -188,7 +188,7 @@ function FoldButton({
     <Button
       size="sm"
       variant="light"
-      className="h-7 self-start px-2 text-[12px] text-foreground/60"
+      className="h-7 self-start px-2 type-meta text-foreground/60"
       onPress={onOpen}
     >
       {t(noun === "line" ? "diff.fold.line" : "diff.fold.paragraph", {
@@ -302,10 +302,10 @@ function ChangesReading({
   }
   return (
     <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-      <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/55">
+      <p className="type-label font-medium uppercase tracking-[0.04em] text-foreground/55">
         Before
       </p>
-      <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/55">
+      <p className="type-label font-medium uppercase tracking-[0.04em] text-foreground/55">
         After
       </p>
       {items.flatMap((item) => {
@@ -397,7 +397,7 @@ function LinesReading({
   return (
     <div
       data-line-diff=""
-      className="max-w-full overflow-x-auto rounded-md bg-foreground/[0.03] py-1 font-mono text-[12px] leading-[1.6] ring-1 ring-inset ring-foreground/10"
+      className="max-w-full overflow-x-auto rounded-md bg-foreground/[0.03] py-1 font-mono type-meta leading-[1.6] ring-1 ring-inset ring-foreground/10"
     >
       <table className="w-full border-collapse">
         <tbody>
@@ -465,7 +465,7 @@ function Counts({ rows }: { rows: readonly LineRow[] }) {
   const { added, removed } = lineCounts(rows);
   const t = contentMarksT();
   return (
-    <span className="font-mono text-[12px] tabular-nums">
+    <span className="font-mono type-meta tabular-nums">
       <span className="text-status-healthy">+{added}</span>{" "}
       <span className="text-status-down">−{removed}</span>
       <span className="sr-only">{t("diff.counts", { added, removed })}</span>
@@ -482,6 +482,7 @@ export function TextDiff({
   title,
   code = false,
   defaultReading = "changes",
+  readingsBehindMore = false,
   aside,
 }: {
   change: TextChange;
@@ -489,12 +490,18 @@ export function TextDiff({
   code?: boolean;
   /** The reading it opens in (a template update's "Side by side" tab). */
   defaultReading?: Reading;
+  /**
+   * The switch between readings waits behind "More" (a change drawn on its
+   * object's own page: the marks are the diff). Default: the switch is shown.
+   */
+  readingsBehindMore?: boolean;
   /** Drawn after each change in the rendered readings (`ChangeAside`). */
   aside?: ChangeAside;
 }) {
   const [reading, setReading] = useState<Reading>(
     code ? "lines" : defaultReading
   );
+  const [more, setMore] = useState(false);
   const rows = useMemo(
     () => lineDiff(change.before, change.after),
     [change.before, change.after]
@@ -505,13 +512,24 @@ export function TextDiff({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {title && (
-            <h4 className="truncate text-[13px] font-medium text-foreground">
+            <h4 className="truncate type-caption font-medium text-foreground">
               {title}
             </h4>
           )}
           <Counts rows={rows} />
         </div>
-        {!code && (
+        {!code && readingsBehindMore && !more && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="full"
+            data-more-readings=""
+            onPress={() => setMore(true)}
+          >
+            {t("diff.more")}
+          </Button>
+        )}
+        {!code && (!readingsBehindMore || more) && (
           <Tabs
             size="sm"
             aria-label={t("diff.reading.label")}
@@ -519,7 +537,7 @@ export function TextDiff({
             onSelectionChange={(key) => setReading(key as Reading)}
             classNames={{
               tabList: "bg-foreground/[0.04] rounded-lg",
-              tab: "text-[12px]",
+              tab: "type-meta",
             }}
           >
             <Tab key="changes" title={t("diff.reading.changes")} />

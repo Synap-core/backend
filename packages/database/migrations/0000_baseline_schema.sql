@@ -378,6 +378,8 @@ ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_reasons" jsonb N
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_wide" text[] NOT NULL DEFAULT '{}';
 -- 0437: the entries that list their kinds (`synap_requests[].kinds`), as declared.
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_kind_groups" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- 0582: the writes it asks for at the pod place (`synap_requests[].podPlace`).
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_place" text[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS "oauth_authorization_codes" (
   "code_hash"      text PRIMARY KEY,
@@ -1257,6 +1259,19 @@ ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_kind" text NOT NULL DEF
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_kind" text NOT NULL DEFAULT 'entity';
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_cell_id" uuid;
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_cell_id" uuid;
+-- History (0565): a state, the release facts and a successor, the same as
+-- `links` (0495). See schema/relations.ts RELATION_STATES.
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "state" text NOT NULL DEFAULT 'active'
+  CONSTRAINT "relations_state_check" CHECK ("state" IN ('active', 'released', 'voided'));
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz DEFAULT now();
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "released_at" timestamptz;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "release_reason" text;
+ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "replaced_by_link_id" uuid
+  REFERENCES "relations"("id") ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS "idx_relations_replaced_by"
+  ON "relations" ("replaced_by_link_id")
+  WHERE "replaced_by_link_id" IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS "relations_source_entity_id_idx"
   ON "relations" ("source_entity_id");
@@ -3096,6 +3111,7 @@ ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "tool_groups" text[] NOT NULL DE
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "worker_served_at" timestamp with time zone;
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "worker_served_version" text;
 ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "origin" text;
+ALTER TABLE "api_keys" ADD COLUMN IF NOT EXISTS "oauth_family_id" uuid;
 DO $$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'api_keys_tool_profile_check'
@@ -3168,6 +3184,8 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "granted_scopes"         text[],
   "scopes_source"          text,
   "scopes_read_at"         timestamp with time zone,
+  "account_label"          text,
+  "account_label_read_at"  timestamp with time zone,
   "auth_method"            text,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
@@ -3226,8 +3244,8 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "context_type"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "context_id"    text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_default"    boolean NOT NULL DEFAULT false;
 -- Pod-wide connection tier (0211): a shared vault key usable by any member without
--- a per-user grant. Default slot is keyed on (capability_id, is_pod_wide) so a
--- per-user default and a pod-wide default coexist without colliding.
+-- a per-user grant. Default slot is keyed on (capability_id, is_pod_wide, owner):
+-- each person has their own default beside the one pod-wide default (0585).
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_pod_wide"   boolean NOT NULL DEFAULT false;
 -- Connection health mirror (0229): the catalog reads THIS for "connected" (usable),
 -- not raw Nango list-existence. Fed by the dispatch errorClass:"auth" classifier.
@@ -3238,9 +3256,11 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp wi
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "account_label" text;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "account_label_read_at" timestamp with time zone;
 -- Which way to connect a credential serves (0491).
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_method" text;
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide", (CASE WHEN "is_pod_wide" THEN '' ELSE "user_id" END)) WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");
 
@@ -3444,6 +3464,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "home_last_seen_at"                 timestamp with time zone,
   "orchestrator_agent_id"             text,
   "agent_github_push"                 jsonb,
+  "agent_code_push"                   jsonb,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3460,6 +3481,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "agent_github_push" jsonb;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "agent_code_push" jsonb;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────
@@ -3870,6 +3892,10 @@ ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "site_config" jsonb;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "public_id" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "public_slug" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "published_collection" text;
+-- 0588 person page shares. No CHECK / index / trigger here: 0588 adds them on
+-- fresh databases too, since it runs after this file.
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_user_id" text;
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_email" text;
 
 -- ─── 48. sync tables (sync_peers, sync_state, sync_conflicts) ────────────────
 

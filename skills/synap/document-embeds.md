@@ -79,6 +79,8 @@ place for numbers that go stale.
 
 ### Asking the person: a `synap-ask` block, not a prose question
 
+To ask about a passage someone else wrote, comment on it (`synap_post_message` `comment.anchor`, kind `question`); to ask in your own document, use an ask block.
+
 When the document needs the person's decision or input, embed an ASK instead of writing the question in prose ("Which option do you prefer?" under "Open questions"). The block files a real question on YOUR focus session (start one first: `synap_start_session`) and the document keeps a live card the person answers in one tap, on the phone, in the app or in the browser. A prose question can only be answered by typing somewhere else.
 
 A definition is a ```json block FIRST in the directive (`ask` plus an optional `key` slug and `label`), then the question as the fallback prose that exports and old readers show. Shapes and every mode: `synap_load_skill("system/synap/asks")`.
@@ -239,6 +241,13 @@ embed, and the project is named with an inline marker.
 
 ### Editing a document (`update_document`)
 
+**A new version is an edit, never a new document.** `synap_update_document` makes a
+draft revision, the person validating it makes release N, and
+`synap_list_document_versions` lists both. `synap_create_document` refuses a title
+that is a version of a document the person has ("Plan v2", "… revised", "… final")
+and names that document: edit it. If yours really is another document, create it
+again with `whyNew`, one line saying why.
+
 Never rewrite a whole document to change part of it. Read it, then patch it:
 
 1. `synap_get_document({ documentId })` (IS: `get_document`) → `content`,
@@ -253,8 +262,9 @@ Never rewrite a whole document to change part of it. Read it, then patch it:
      from `content` with enough context. 0 or 2+ matches is refused with the
      count;
    - `append {body}`;
-   - `replace_all {content}` — the whole body; needs `baseRevision` and is
-     always reviewed;
+   - `replace_all {content}` — the whole body; needs `baseRevision`. A whole
+     rewrite (this, or ops changing more than half of the text) is always
+     reviewed;
    - `set_title {title}` — renames the document (its one title). A human name,
      never an id or a slug; the content is left as it is;
    - `insert_embed {directive, ref, props?, fallback?, sectionId? | after?}` —
@@ -279,7 +289,10 @@ drafted" error (409 CONFLICT) means someone saved since you read. Nothing was
 written: read again and redraft. Once an edit is applied or approved, open
 editors are told (`document:content-replaced`) and reload rather than overwrite it.
 
-The answer is usually `proposed`: the person reviews a before/after per
-section. It also carries `diagnostics` for the result — advisory, never a
+A targeted edit (`upsert_section`, `replace_text` on a passage, `replace_block`,
+`append`) answers `applied`, with Undo, when the person's rules allow, else
+`proposed`: the person reviews a before/after per section. A whole rewrite
+(`replace_all`, or ops changing more than half of the text) is always `proposed`.
+To keep a report current, give it sections and edit only what changed. It also carries `diagnostics` for the result — advisory, never a
 refusal; fix what they name (the `fix` says which tool finds the right key or
 id). `synap_update_entity.content` is the same door with one `replace_all`.

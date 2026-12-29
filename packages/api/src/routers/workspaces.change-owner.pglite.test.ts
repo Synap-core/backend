@@ -36,6 +36,10 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   audits: [] as Array<Record<string, unknown>>,
   notices: [] as Array<Record<string, unknown>>,
+  /** `setPodGovernanceMode` calls (the mode writer, OBSERVED). */
+  modes: [] as Array<Record<string, unknown>>,
+  /** pg-boss sends (OBSERVED). */
+  queued: [] as Array<{ queue: string; data: unknown; options: unknown }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -55,6 +59,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     eventRepository: { append: async () => undefined },
     ensureTeamPersonForMember: async () => undefined,
     detachTeamMemberFacet: async () => undefined,
+    setPodGovernanceMode: async (
+      _db: unknown,
+      input: Record<string, unknown>
+    ) => {
+      h.modes.push(input);
+      return { mode: input.mode, switches: {} };
+    },
     podCpAuthHeaders: async () => ({
       via: "pod-jwt",
       headers: { Authorization: "Bearer pod-signed" },
@@ -66,10 +77,18 @@ vi.mock("@synap/database", async (importOriginal) => {
     // hand-over's transaction.
     recordInviteAcceptance: (invite: unknown, userId: string, conn?: unknown) =>
       call(actual.recordInviteAcceptance, invite, userId, conn ?? h.db),
-    listPodInviteFanOutWorkspaceIds: () =>
-      call(actual.listPodInviteFanOutWorkspaceIds, h.db),
   };
 });
+
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    send: async (queue: string, data: unknown, options: unknown) => {
+      h.queued.push({ queue, data, options });
+      return "job-id";
+    },
+  }),
+}));
 
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -195,6 +214,8 @@ beforeEach(async () => {
     "https://cp.test";
   h.audits = [];
   h.notices = [];
+  h.modes = [];
+  h.queued = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -491,6 +512,112 @@ describe("accepting it: the pod changes hands at once", () => {
     // Nothing changed hands, so the CP is told nothing.
     await new Promise((r) => setTimeout(r, 50));
     expect(lifecycleCalls()).toEqual([]);
+  });
+});
+
+describe("passing the pod on again keeps who manages it", () => {
+  it("a second change of owner keeps the manager, the date and the mode", async () => {
+    const first = await as(OPERATOR).changeOwner({ email: "client@acme.test" });
+    await as(CLIENT).acceptInvite({ token: first.token });
+    const [afterFirst] = await rowsOf(`select settings from pod_settings`);
+    const mark1 = (
+      afterFirst!.settings as { managedBy: Record<string, unknown> }
+    ).managedBy;
+    expect(mark1).toMatchObject({ userId: OPERATOR, ownerUserId: CLIENT });
+    // The mode was set once, in the manager's name.
+    expect(h.modes).toEqual([{ mode: "optimistic", userId: OPERATOR }]);
+
+    // The client passes the pod on.
+    const second = await as(CLIENT).changeOwner({
+      email: "stranger@else.test",
+    });
+    await expect(
+      as(STRANGER).acceptInvite({ token: second.token })
+    ).resolves.toMatchObject({ becameOwner: true });
+
+    expect(await ownersOf(POD_ADMIN)).toEqual([STRANGER]);
+    const [afterSecond] = await rowsOf(`select settings from pod_settings`);
+    expect(
+      (afterSecond!.settings as { managedBy: Record<string, unknown> })
+        .managedBy
+    ).toEqual({
+      ...mark1,
+      ownerUserId: STRANGER,
+      inviteId: second.id,
+    });
+    // The mode was not reset, nor written in the client's name.
+    expect(h.modes).toHaveLength(1);
+  });
+});
+
+describe("two taps on Change the owner file one invite", () => {
+  it("two at once: one invite, the other is told one is waiting", async () => {
+    const results = await Promise.allSettled([
+      as(OPERATOR).changeOwner({ email: "client@acme.test" }),
+      as(OPERATOR).changeOwner({ email: "stranger@else.test" }),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const refused = results.find(
+      (r) => r.status === "rejected"
+    ) as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: "CONFLICT" });
+    expect(await rowsOf(`select id from invites`)).toHaveLength(1);
+  });
+});
+
+describe("the control plane hears the new owner, even after a failed try", () => {
+  it("a lost notice is queued to be retried with backoff, with the same body", async () => {
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      String(url).endsWith("/internal/invites/lifecycle")
+        ? new Response("down", { status: 503 })
+        : new Response(JSON.stringify({ sent: true, ok: true }), {
+            status: 200,
+          })
+    );
+    const { token } = await as(OPERATOR).changeOwner({
+      email: "client@acme.test",
+    });
+    await as(CLIENT).acceptInvite({ token });
+    await vi.waitFor(() => expect(h.queued).toHaveLength(1));
+    expect(h.queued[0]).toMatchObject({
+      queue: "cp-invite-lifecycle-retry",
+      data: {
+        body: {
+          inviteToken: token,
+          event: "accepted",
+          ownership: { ownerAccess: { podRole: "owner" } },
+        },
+      },
+      options: { retryLimit: 8, retryBackoff: true },
+    });
+  });
+
+  it("a permanent refusal (409) is not queued: it would fail again", async () => {
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      String(url).endsWith("/internal/invites/lifecycle")
+        ? new Response(JSON.stringify({ code: "not_ownership_invite" }), {
+            status: 409,
+          })
+        : new Response(JSON.stringify({ sent: true, ok: true }), {
+            status: 200,
+          })
+    );
+    const { token } = await as(OPERATOR).changeOwner({
+      email: "client@acme.test",
+    });
+    await as(CLIENT).acceptInvite({ token });
+    await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.queued).toEqual([]);
+  });
+
+  it("a notice the CP took is not queued again", async () => {
+    const { token } = await as(OPERATOR).changeOwner({
+      email: "client@acme.test",
+    });
+    await as(CLIENT).acceptInvite({ token });
+    await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(1));
+    expect(h.queued).toEqual([]);
   });
 });
 

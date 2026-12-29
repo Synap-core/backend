@@ -85,10 +85,10 @@ function Island({
       aria-labelledby="add-destination-title"
       className="mx-auto flex w-full max-w-[460px] flex-col gap-4 rounded-lg border border-default-200 p-5"
     >
-      <p className="text-[12px] text-foreground/60">{t("step", { n })}</p>
+      <p className="type-meta text-foreground/60">{t("step", { n })}</p>
       <h1
         id="add-destination-title"
-        className="font-heading text-[20px] font-medium text-foreground"
+        className="font-heading type-title font-medium text-foreground"
       >
         {title}
       </h1>
@@ -146,7 +146,7 @@ export function AddFlowView({
           }
         >
           {state.vault && (
-            <p className="flex flex-wrap items-center gap-2 text-[13px] text-foreground/75">
+            <p className="flex flex-wrap items-center gap-2 type-caption text-foreground/75">
               {t("where.vault")}
               <Link
                 href={BACKUPS_HREF}
@@ -168,7 +168,7 @@ export function AddFlowView({
               {t("where.rest")}
             </Radio>
           </RadioGroup>
-          <p className="text-[12px] text-foreground/60">{t("where.later")}</p>
+          <p className="type-meta text-foreground/60">{t("where.later")}</p>
         </Island>
       ) : state.step === "details" ? (
         <Island
@@ -283,7 +283,7 @@ export function AddFlowView({
             </>
           }
         >
-          <p role="status" className="text-[13px]">
+          <p role="status" className="type-caption">
             {state.requestFailed
               ? t("add.copyFailed", { name })
               : state.copy === "done"
@@ -361,12 +361,12 @@ function TestStep({
       }
     >
       {state.test.kind === "error" && (
-        <p role="alert" className="text-[13px]">
+        <p role="alert" className="type-caption">
           {t("test.error")}
         </p>
       )}
       {answer && (
-        <ul className="flex flex-col gap-1 text-[13px]">
+        <ul className="flex flex-col gap-1 type-caption">
           {answer.steps
             // A delete that did not work is the safe case: not listed.
             .filter((s) => s.step !== "delete" || s.ok)
@@ -379,7 +379,7 @@ function TestStep({
                   {stepWords(s.step, s.ok)}
                 </span>
                 {!s.ok && s.detail && (
-                  <span className="text-[12px] text-foreground/65">
+                  <span className="type-meta text-foreground/65">
                     “{s.detail}”
                   </span>
                 )}
@@ -389,19 +389,17 @@ function TestStep({
       )}
       {answer?.canDelete && (
         <div className="flex flex-col gap-0.5 rounded-lg border border-warning/40 p-3">
-          <strong className="text-[13px]">{t("test.delete.title")}</strong>
-          <span className="text-[12.5px] text-foreground/75">
+          <strong className="type-caption">{t("test.delete.title")}</strong>
+          <span className="type-meta text-foreground/75">
             {t("test.delete.body")}
           </span>
         </div>
       )}
       {answer && !passed && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("test.failed.body")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("test.failed.body")}</p>
       )}
       {state.addFailed && (
-        <p role="alert" className="text-[13px]">
+        <p role="alert" className="type-caption">
           {t("add.failed", { name })}
         </p>
       )}

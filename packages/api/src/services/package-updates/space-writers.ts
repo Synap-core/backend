@@ -12,6 +12,7 @@ import {
   isNotNull,
   not,
   exists,
+  personOfOwner,
   podMembers,
   users,
   workspaceMembers,
@@ -56,6 +57,24 @@ export async function presentOwners(
   for (const r of rows)
     out.set(r.workspaceId, [...(out.get(r.workspaceId) ?? []), r.userId]);
   return out;
+}
+
+/** Of these ids, the people who still are on this pod; an agent's person. */
+export async function presentPeople(ids: readonly string[]): Promise<string[]> {
+  const out = new Set<string>();
+  for (const id of ids) {
+    const person = await personOfOwner(db, id);
+    if (!person) continue;
+    const [removed] = await db
+      .select({ id: podMembers.userId })
+      .from(podMembers)
+      .where(
+        and(eq(podMembers.userId, person), isNotNull(podMembers.removedAt))
+      )
+      .limit(1);
+    if (!removed) out.add(person);
+  }
+  return [...out];
 }
 
 /**

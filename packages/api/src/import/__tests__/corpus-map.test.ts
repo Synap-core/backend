@@ -13,8 +13,8 @@ describe("inferFolderIntent", () => {
     expect(inferFolderIntent("Projects")).toBe("area");
   });
   it("tags children of area as project", () => {
-    expect(inferFolderIntent("WineSafe", "area")).toBe("project");
-    expect(inferFolderIntent("Empire", "area")).toBe("project");
+    expect(inferFolderIntent("TrailMate", "area")).toBe("project");
+    expect(inferFolderIntent("Harbour", "area")).toBe("project");
   });
   it("tags chapter under project", () => {
     expect(inferFolderIntent("Chapter 1", "project")).toBe("chapter");
@@ -28,10 +28,13 @@ describe("inferFolderIntent", () => {
 describe("buildCorpusMap", () => {
   const items = [
     {
-      path: "5. Projects/Started projects/WineSafe/notes.md",
+      path: "5. Projects/Started projects/TrailMate/notes.md",
       title: "notes.md",
     },
-    { path: "5. Projects/Started projects/WineSafe/todo.md", title: "todo.md" },
+    {
+      path: "5. Projects/Started projects/TrailMate/todo.md",
+      title: "todo.md",
+    },
     { path: "3. 2nd Brain/Mathematique/algebra.md", title: "algebra.md" },
     { path: "1. Daily/2023-01-01.md", title: "2023-01-01.md" },
   ];
@@ -40,24 +43,24 @@ describe("buildCorpusMap", () => {
     const map = buildCorpusMap(items);
     const paths = map.folders.map((f) => f.path);
     expect(paths).toContain("5. Projects");
-    expect(paths).toContain("5. Projects/Started projects/WineSafe");
+    expect(paths).toContain("5. Projects/Started projects/TrailMate");
     expect(map.folders.find((f) => f.path === "5. Projects")?.intent).toBe(
       "area"
     );
     expect(
       map.folders.find(
-        (f) => f.path === "5. Projects/Started projects/WineSafe"
+        (f) => f.path === "5. Projects/Started projects/TrailMate"
       )?.intent
     ).toBe("project");
     expect(
-      map.fileToContainerPath["5. Projects/Started projects/WineSafe/notes.md"]
-    ).toBe("5. Projects/Started projects/WineSafe");
+      map.fileToContainerPath["5. Projects/Started projects/TrailMate/notes.md"]
+    ).toBe("5. Projects/Started projects/TrailMate");
   });
 
   it("orders project files before unrelated collections", () => {
     const map = buildCorpusMap(items);
     const ordered = orderItemsByCorpusMap(items, map);
-    const wineIdx = ordered.findIndex((i) => i.path.includes("WineSafe"));
+    const wineIdx = ordered.findIndex((i) => i.path.includes("TrailMate"));
     const mathIdx = ordered.findIndex((i) => i.path.includes("Mathematique"));
     expect(wineIdx).toBeGreaterThanOrEqual(0);
     expect(mathIdx).toBeGreaterThanOrEqual(0);
@@ -82,10 +85,10 @@ const README = ["READ", "ME.md"].join("");
 
 describe("buildCorpusMap — folders", () => {
   it("a note named like its folder sits IN that folder", () => {
-    const map = mapOf([file("Projects/WineSafe/WineSafe.md")]);
+    const map = mapOf([file("Projects/TrailMate/TrailMate.md")]);
     expect(map.folders.map((f) => f.path)).toEqual([
       "Projects",
-      "Projects/WineSafe",
+      "Projects/TrailMate",
     ]);
   });
 });
@@ -93,8 +96,8 @@ describe("buildCorpusMap — folders", () => {
 describe("planFolderHandling — folders are path + tags, a folder note is the parent", () => {
   it("never makes an entity for a folder: only parent_of ops", () => {
     const items = [
-      file("Projects/WineSafe/notes.md"),
-      file("Projects/WineSafe/todo.md"),
+      file("Projects/TrailMate/notes.md"),
+      file("Projects/TrailMate/todo.md"),
       file("1. Daily/2023-01-01.md"),
     ];
     const { operations, corpusMap } = planFolderHandling(
@@ -108,7 +111,7 @@ describe("planFolderHandling — folders are path + tags, a folder note is the p
     expect(corpusMap.folderHandling).toEqual([
       { path: "1. Daily", items: 1, handling: "tag" },
       { path: "Projects", items: 0, handling: "tag" },
-      { path: "Projects/WineSafe", items: 2, handling: "tag" },
+      { path: "Projects/TrailMate", items: 2, handling: "tag" },
     ]);
     expect(corpusMap.folders).toBe(3);
     expect(corpusMap.folderNotes).toBe(0);
@@ -116,10 +119,10 @@ describe("planFolderHandling — folders are path + tags, a folder note is the p
 
   it("<folder>.md parents the folder's other notes, not the sub-folders'", () => {
     const items = [
-      file("Projects/WineSafe/todo.md"),
-      file("Projects/WineSafe/WineSafe.md"),
-      file("Projects/WineSafe/notes.md"),
-      file("Projects/WineSafe/Specs/api.md"),
+      file("Projects/TrailMate/todo.md"),
+      file("Projects/TrailMate/TrailMate.md"),
+      file("Projects/TrailMate/notes.md"),
+      file("Projects/TrailMate/Specs/api.md"),
     ];
     const { operations, corpusMap } = planFolderHandling(
       items,
@@ -141,9 +144,9 @@ describe("planFolderHandling — folders are path + tags, a folder note is the p
       },
     ]);
     expect(
-      corpusMap.folderHandling.find((f) => f.path === "Projects/WineSafe")
+      corpusMap.folderHandling.find((f) => f.path === "Projects/TrailMate")
     ).toEqual({
-      path: "Projects/WineSafe",
+      path: "Projects/TrailMate",
       items: 3,
       handling: "folder-note",
       folderNoteRef: "t2",

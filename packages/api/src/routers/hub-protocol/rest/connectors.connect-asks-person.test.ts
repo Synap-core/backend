@@ -66,6 +66,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
+// Its own SQL is proven in reconcile-live-connections.pglite.test.ts.
+vi.mock("../../../services/capabilities/connection-replacement.js", () => ({
+  cancelConnectionReplacements: vi.fn(async () => undefined),
+  requestConnectionReplacement: vi.fn(async () => true),
+  readPendingReplacements: vi.fn(async () => []),
+  REPLACEMENT_WINDOW_MINUTES: 30,
+}));
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),

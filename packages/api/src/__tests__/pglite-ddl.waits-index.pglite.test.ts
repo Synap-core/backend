@@ -5,17 +5,21 @@
  * Wait never blocks the next one. Driven through BOTH fixture entries, the
  * table list (`pgliteSchemaDdl`) and the add-on (`pgliteWaitsDdl`).
  */
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
-import { createWait, fireWait } from "@synap/database";
+import { createWait, fireWait, registerWaitFactDoor } from "@synap/database";
+import { historyWaitFactDoor } from "@synap/database/testing/fact-doors";
 import {
   pgliteSchemaDdl,
   pgliteWaitsDdl,
   waitsUniqueIndexDdl,
 } from "./pglite-ddl.js";
+
+// No @synap/events here, whose Wait door this package's writers need.
+beforeAll(() => registerWaitFactDoor(historyWaitFactDoor));
 
 async function store(ddl: string) {
   const client = new PGlite();

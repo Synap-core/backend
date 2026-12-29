@@ -97,7 +97,7 @@ export function RecoveryView({
           )}
           <a
             href={back.href}
-            className="inline-flex items-center gap-1.5 self-start text-[12.5px] text-foreground/60 hover:text-foreground"
+            className="inline-flex items-center gap-1.5 self-start type-meta text-foreground/60 hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {back.label}
@@ -111,11 +111,11 @@ export function RecoveryView({
 function Header({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
       {children ? (
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {children}
         </p>
       ) : null}
@@ -328,15 +328,13 @@ function RecoveryHub() {
                   strokeWidth={2}
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13.5px] font-medium text-foreground">
+                  <span className="type-caption font-medium text-foreground">
                     {title}
                   </span>
-                  <span className="text-[12px] text-foreground/65">{hint}</span>
+                  <span className="type-meta text-foreground/65">{hint}</span>
                 </span>
                 {busy === door ? (
-                  <span className="text-[12px] text-foreground/65">
-                    Opening…
-                  </span>
+                  <span className="type-meta text-foreground/65">Opening…</span>
                 ) : null}
               </button>
               {door === "code" && expanded ? (
@@ -391,7 +389,7 @@ export function NoDoors({
         >
           {RECOVERY_CLOUD_FIRST_COPY.action}
         </Button>
-        <details className="text-[12.5px] text-foreground/65">
+        <details className="type-meta text-foreground/65">
           <summary className="cursor-pointer select-none hover:text-foreground">
             {RECOVERY_CLOUD_FIRST_COPY.operatorDisclosure}
           </summary>
@@ -418,10 +416,10 @@ function OperatorReset({ heading: Heading = "h1" }: { heading?: "h1" | "h2" }) {
           <Server className="h-5 w-5" strokeWidth={2} />
         </span>
         <div className="flex flex-col gap-1">
-          <Heading className="font-heading text-[18px] font-medium leading-snug tracking-tight text-foreground">
+          <Heading className="font-heading type-title font-medium leading-snug tracking-tight text-foreground">
             {RECOVERY_NO_DOORS_COPY.title}
           </Heading>
-          <p className="text-[13.5px] leading-relaxed text-foreground/70">
+          <p className="type-caption leading-relaxed text-foreground/70">
             {RECOVERY_NO_DOORS_COPY.body}
           </p>
         </div>
@@ -439,7 +437,7 @@ function OperatorReset({ heading: Heading = "h1" }: { heading?: "h1" | "h2" }) {
           size="md"
         />
       </div>
-      <code className="rounded-medium bg-foreground/[0.06] px-3 py-2 font-mono text-[12px] text-foreground/85">
+      <code className="rounded-medium bg-foreground/[0.06] px-3 py-2 font-mono type-meta text-foreground/85">
         {operatorResetCommand("")}
       </code>
     </div>
@@ -500,7 +498,7 @@ function RedeemForm() {
         variant="flat"
         classNames={{ input: "font-mono tracking-wide" }}
       />
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         The code is used up, and you’re signed out everywhere else.
       </p>
       <Button

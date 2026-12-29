@@ -16,6 +16,10 @@
  *     frame, no chips, no Read · Source switch, the editor not mounted;
  *   - the bar decides it, for this request;
  *   - decided: one slim line, then the document as it is now.
+ *
+ * Founder, 27 Dec 2026: when the installed editor draws an edit
+ * (`proposed-edit`), the page opens on the change by itself, in the editor's
+ * place.
  */
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +38,10 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     document: undefined as unknown,
     /** What `renderers.status` answers. */
     renderers: undefined as unknown,
+    /** What `widgetDefinitions.get` answers: the installed document cell. */
+    cell: undefined as unknown,
+    /** `?change=`: the request the address names. */
+    named: true,
   },
   presses: new Map<string, () => void>(),
   calls: {
@@ -56,7 +64,8 @@ vi.mock("../../(admin)/components/side-nav-role", () => ({
 vi.mock("next/navigation", () => ({
   usePathname: () => `/open/document/${ids.DOC}`,
   useRouter: () => ({ replace() {}, push() {} }),
-  useSearchParams: () => new URLSearchParams(`change=${ids.CHANGE}`),
+  useSearchParams: () =>
+    new URLSearchParams(state.named ? `change=${ids.CHANGE}` : ""),
 }));
 
 vi.mock("next/dynamic", async () => {
@@ -171,7 +180,29 @@ vi.mock("../../../lib/trpc", async () => ({
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
     documents: {
-      // The header's release mark (versions plan b24e4f1a): none read here.
+      // "Make a page": the door's mutation and a made page's source note
+      // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
+      makePage: {
+        useMutation: () => ({
+          mutate() {},
+          reset() {},
+          isPending: false,
+          isError: false,
+          error: null,
+          data: undefined,
+        }),
+      },
+      pageSource: {
+        useQuery: () => ({
+          data: { madeFrom: null },
+          isError: false,
+          refetch() {},
+        }),
+      },
+      // The version line under the title: still loading here, none drawn.
       versions: {
         list: {
           useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
@@ -205,7 +236,7 @@ vi.mock("../../../lib/trpc", async () => ({
       getEffectiveRenderers: { useQuery: () => loaded(undefined) },
     },
     widgetDefinitions: {
-      get: { useQuery: () => loaded(undefined) },
+      get: { useQuery: () => loaded(state.cell) },
       listMeta: { useQuery: () => ({ data: [] }) },
     },
     workspaces: {
@@ -229,6 +260,7 @@ vi.mock("../../../lib/trpc", async () => ({
 }));
 
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { CELL_FRAME_INPUTS_CONFIG_KEY } from "@synap-core/types/cell-bridge";
 import { DocumentView } from "./document-view";
 import { DecisionBar } from "../../_lib/request/decision-bar";
 import type { ProposalReviewData } from "../../proposal/[id]/ProposalReviewCard";
@@ -379,6 +411,8 @@ beforeEach(() => {
   state.waiting = [];
   state.document = liveDocument(guide(BEFORE));
   state.renderers = EDITOR_ON_POD;
+  state.cell = undefined;
+  state.named = true;
 });
 
 describe("a Markdown document's update, waiting, inside the document's own view", () => {
@@ -552,6 +586,48 @@ describe("a document edit of two changes, decided change by change on the docume
     expect(main).not.toContain("data-hunk=");
     expect(main).not.toContain("data-hunk-counts");
     expect(presses.has(APPROVE)).toBe(true);
+  });
+});
+
+describe("the review is a mode of the editor (founder, 27 Dec 2026)", () => {
+  const cell = (inputs: string[]) => ({
+    typeKey: DOC_CELL,
+    defaultConfig: { [CELL_FRAME_INPUTS_CONFIG_KEY]: inputs },
+  });
+  beforeEach(() => {
+    const p = twoChangeEdit();
+    state.proposals[ids.CHANGE] = p;
+    state.waiting = [p];
+    state.document = atRevision(TWO.before, 3);
+    state.named = false;
+    state.cell = cell(["proposed", "proposed-edit"]);
+  });
+
+  it("opens by itself on the waiting change, in the editor's place, one bar", () => {
+    const html = render();
+    expect(html).toContain('data-reader="fill"');
+    expect(html).toContain("data-proposed-document-edit");
+    expect(html.split(BAR)).toHaveLength(2);
+  });
+
+  it("an approval undone (a later revision, the same text) still opens in the editor", () => {
+    state.document = atRevision(TWO.before, 5);
+    const html = render();
+    expect(html).toContain('data-reader="fill"');
+    expect(html).toContain("data-proposed-document-edit");
+  });
+
+  it("an editor that declares no proposed-edit: the live page and its chip, nothing opened", () => {
+    state.cell = cell(["proposed"]);
+    const html = render();
+    expect(html).toContain('data-proposed-changes="chip"');
+    expect(html).not.toContain("data-proposed-change=");
+    expect(html).not.toContain(BAR);
+  });
+
+  it("a text that drifted: nothing opens by itself", () => {
+    state.document = atRevision("# Another text", 5);
+    expect(render()).not.toContain("data-proposed-change=");
   });
 });
 

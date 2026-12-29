@@ -20,13 +20,12 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * So this guard re-derives the three conditions from SOURCE, never from a list
  * anyone maintains by hand:
  *
- *   1. A PRODUCER exists — an `emitSideEffects()` / `recordDomainMutation()`
- *      call, or an owed fact (`oweEvent(tx, …)` / `oweEvents` /
- *      `oweAndDispatch`), carrying that `subjectType`.
- *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
- *      `automation-trigger-match` reactor matches on
- *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
- *      a workspace-less emit never reaches the matcher at all. This is the
+ *   1. A PRODUCER exists: an owed fact (`oweEvent(tx, …)` /
+ *      `oweEvents`), or a stored inbound delivery, carrying that `subjectType`.
+ *   2. That producer passes a WORKSPACE. Every event reaches the matcher, but
+ *      one with no workspace starts only automations that cover all spaces
+ *      (`noSpaceEventReachesEverySpace`, founder 2026-12-28), so a rule kept in
+ *      a space could never fire on it. This is the
  *      condition a producer census alone misses, and it is the one that keeps
  *      `user` off the list — it has a live producer. (`sharing` was withheld on
  *      this condition too until its only producer, the dead `sharing` tRPC
@@ -47,8 +46,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  *   (`services/focus-sessions/close-event.ts:14`) — `focus_session` would have
  *   needed a hand-written exemption. Const aliases are RESOLVED instead.
  * • A `workspaceId:` regex misses the SHORTHAND `workspaceId,`, which is how
- *   `feed`, `command`, `proactive` and `inbox_item` actually pass it. Matching
- *   only the colon form declared four live subjects inert. Both forms match.
+ *   `feed`, `command` and `proactive` actually pass it. Matching only the colon
+ *   form declared live subjects inert. Both forms match.
  * • A line-window scan around the call reads the wrong object when a call spans
  *   more than the window, or when a nested object contains the key. The call's
  *   argument object is BRACE-BALANCED instead.
@@ -61,16 +60,9 @@ const REPO = path.resolve(__dirname, "../../../..");
 /**
  * Roots that can hold a real producer — `packages/*\/src` AND `apps/*\/src`.
  *
- * ⚠️ A `packages/`-only scan has produced a false "no producer" verdict THREE
- * times in one day. `inbox_item`'s producers are both in `apps/`
- * (`apps/api/src/webhooks/intelligence.ts:72`, and the n8n inbox door's, now
- * fanned out from its stored row by `packages/events/src/inbound-delivery.ts`
- * `n8nInboxItemSideEffect`, 0500) and `user`'s
- * only producer is `apps/api/src/webhooks/kratos.ts:67`. `inbox_item` was
- * reported as the "second unproducible trigger" on the strength of such a scan;
- * it is not, and the n8n item passes a workspace, so it genuinely reaches the
- * matcher. Do not narrow this walk back to one root, and do not "fix"
- * `inbox_item` out of `TRIGGER_SUBJECT_CATEGORIES` on a `packages/`-only grep.
+ * ⚠️ Do not narrow this walk to `packages/`: `inbox_item`'s only producer is
+ * `apps/api/src/webhooks/intelligence.ts`, and a `packages/`-only scan reports
+ * a live producer as missing.
  */
 function sourceRoots(): string[] {
   const roots: string[] = [];
@@ -132,29 +124,36 @@ function scanProducers(): Producer[] {
 
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
-    // Where a producer's payload object OPENS: the argument of
-    // `emitSideEffects({` / `recordDomainMutation({`, or the object a PAYLOAD
-    // BUILDER returns (`function f(…): SideEffectPayload { return {`) when
-    // this file fans out its result (`fanOutSideEffects(f(` or
-    // `emitSideEffects(f(`). An outbox fans out from a stored row:
+    // Where a producer's payload object OPENS: the fact of an owe (below), or
+    // the object a PAYLOAD BUILDER returns
+    // (`function f(…): SideEffectPayload { return {`) when this file fans out
+    // its result (`fanOutSideEffects(f(`). An outbox fans out from a stored row:
     // `events/inbound-delivery.ts` is the only producer of `external_webhook`.
     // A builder nothing fans out licenses nothing.
     const opens: number[] = [];
-    const call = /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g;
-    for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
     // The DURABLE door: an owed fact is fanned out from its outbox row to
     // every reactor, the matcher included (`events/owed-events.ts`
     // `skippedReactors`: even a shadow fact reaches the matcher). The fact is
-    // the object after the executor (`oweEvent(tx, {`, `oweEvents(tx, [{`),
-    // or the first argument of the post-commit form (`oweAndDispatch({`).
-    const owe =
-      /\b(?:oweEvents?\s*\(\s*[\w$.]+\s*,\s*\[?\s*|oweAndDispatch\s*\(\s*)\{/g;
-    for (const c of src.matchAll(owe)) opens.push(c.index! + c[0].length - 1);
+    // the object after the executor (`oweEvent(tx, {`, `oweEvents(tx, [{`).
+    const owe = /\boweEvents?\s*\(\s*[\w$.]+\s*,\s*(\[?)\s*\{/g;
+    for (const c of src.matchAll(owe)) {
+      const first = c.index! + c[0].length - 1;
+      opens.push(first);
+      if (!c[1]) continue;
+      // An array of facts: every one of them, not only the first.
+      let depth = 0;
+      for (let i = first; i < src.length; i++) {
+        if ("{[(".includes(src[i]!)) {
+          if (src[i] === "{" && depth === 0 && i !== first) opens.push(i);
+          depth++;
+        } else if ("}])".includes(src[i]!) && --depth < 0) break;
+      }
+    }
     const builder =
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*\{/g;
     for (const b of src.matchAll(builder)) {
       const fannedOut = new RegExp(
-        `\\b(?:fanOutSideEffects|emitSideEffects)\\s*\\(\\s*${b[1]}\\s*\\(`
+        `\\bfanOutSideEffects\\s*\\(\\s*${b[1]}\\s*\\(`
       ).test(src);
       if (fannedOut) opens.push(b.index! + b[0].length - 1);
     }
@@ -205,9 +204,8 @@ function scanProducers(): Producer[] {
           : null;
 
       // SHORTHAND `action,` forwarded from a parameter typed as a literal
-      // union — the link door's `oweLinkFacts(…, action: "create" | …)` emits
-      // `link.create` and `link.delete`, and reading it as "no action" pinned
-      // `link` as wildcard-only, i.e. told the picker no verb of it can fire.
+      // union: reading it as "no action" would pin its subject as
+      // wildcard-only, i.e. tell the picker no verb of it can fire.
       // Resolved from the NEAREST preceding `action: "a" | "b"` declaration in
       // the same file; a non-literal type (`action: string`) still resolves to
       // nothing, exactly as before. One producer per member.
@@ -225,6 +223,16 @@ function scanProducers(): Producer[] {
           for (const lit of last[1]!.matchAll(/["'`]([A-Za-z_]\w*)["'`]/g)) {
             shorthandActions.push(lit[1]!);
           }
+        }
+      }
+      // A TERNARY of literals (the link door's `oweLinkFacts`, the undo's
+      // property restores): each branch is a verb this site emits.
+      if (at && action === null) {
+        const value = /^[^,;{}]*/.exec(
+          block.slice(at.index + at[0].length - at[1]!.length)
+        )![0];
+        for (const lit of value.matchAll(/[?:]\s*["'`]([A-Za-z_]\w*)["'`]/g)) {
+          shorthandActions.push(lit[1]!);
         }
       }
 
@@ -250,37 +258,40 @@ describe("every offered rule subject can actually fire", () => {
     ).toBeGreaterThan(80);
   });
 
-  it("the matcher reactor still gates on workspaceId — the premise of this guard", () => {
-    // Condition 2 is derived from ONE line in ONE file. If that line changes,
-    // every "inert because workspace-less" verdict below is wrong and the
-    // withheld subject (`user`) must be reconsidered.
-    // Re-derived 2026-10-21: since 6cf88a105 (2026-10-13) the reactor also
-    // admits a workspace-less `entity_facet` ATTACH (a pod-wide role starts its
-    // process). `user` is still workspace-gated; `entity_facet` is still not a
-    // picker subject (pinned below). The window now covers the reactor's comment.
+  it("a no-workspace event still starts no space's own rule — the premise of this guard", () => {
+    // Condition 2 is derived from the matcher's one no-space rule. If its set
+    // changes, every "inert because workspace-less" verdict below is wrong and
+    // the withheld subjects (`user`, `inbox_item`) must be reconsidered.
+    // Re-derived 2026-12-28: the reactor's own gate is gone, the matcher
+    // decides. Same exceptions as before, plus observations, which are no
+    // picker subject.
     const src = fs.readFileSync(
       path.join(
         REPO,
-        "packages/events/src/automation-trigger-match-reactor.ts"
+        "packages/jobs/src/workers/automation-trigger-matcher.ts"
       ),
       "utf8"
     );
-    const reactor =
-      /id:\s*["'`]automation-trigger-match["'`][\s\S]{0,1500}?match:\s*\(payload\)\s*=>\s*([\s\S]{0,200}?)async handler/.exec(
+    const rule =
+      /function noSpaceEventReachesEverySpace\([\s\S]{0,200}?\): boolean \{\s*return \(([\s\S]{0,400}?)\);\s*\}/.exec(
         src
       );
     expect(
-      reactor,
-      "the automation-trigger-match reactor's `match` moved — re-derive condition 2"
+      rule,
+      "the matcher's `noSpaceEventReachesEverySpace` moved — re-derive condition 2"
     ).toBeTruthy();
     expect(
-      reactor![1]!.replace(/\s+/g, " ").trim(),
-      "The reactor no longer requires a workspace (or exempts a different " +
-        "subject). The subject withheld for passing no workspace — `user` — " +
-        "may now be fireable, and this guard's condition 2 is stale."
+      rule![1]!.replace(/\s+/g, " ").trim(),
+      "Another kind of no-workspace event now reaches every space's rules. A " +
+        "subject withheld for passing no workspace may now be fireable, and " +
+        "this guard's condition 2 is stale."
     ).toBe(
-      'Boolean(payload.workspaceId) || payload.subjectType === "external_message" || (payload.subjectType === "entity_facet" && payload.action === "attach"),'
+      'event.podWideSubject === true || event.eventType.startsWith("external_message.") || event.eventType === "entity_facet.attach.completed" || isObservationFactType(event.eventType)'
     );
+    expect(
+      /workspaceMatch = allSpacesOnly\s*\? podWideMatch\s*:/.test(src),
+      "the matcher no longer holds a no-workspace event to all-spaces automations"
+    ).toBe(true);
   });
 
   it.each([...TRIGGER_SUBJECT_CATEGORIES])(
@@ -289,7 +300,7 @@ describe("every offered rule subject can actually fire", () => {
       const mine = producers.filter((p) => p.subject === subject);
       expect(
         mine.length,
-        `No \`emitSideEffects\`/\`recordDomainMutation\` call site emits ` +
+        `No \`oweEvent\` call site owes ` +
           `subjectType "${subject}". A subject with no producer is a trigger ` +
           `that installs active and never fires. Remove it from ` +
           `TRIGGER_SUBJECT_CATEGORIES, or add the producer first.`
@@ -304,8 +315,8 @@ describe("every offered rule subject can actually fire", () => {
         reaching.length,
         `Every producer of "${subject}" emits without a workspaceId ` +
           `(${mine.map((p) => p.loc).join(", ")}), so the ` +
-          `automation-trigger-match reactor skips all of them and no rule on ` +
-          `this subject can ever fire. Either give a producer the workspace it ` +
+          `matcher starts only all-spaces automations on them and no rule kept ` +
+          `in a space can ever fire. Either give a producer the workspace it ` +
           `already has in scope, or remove the subject.`
       ).toBeGreaterThan(0);
     }
@@ -324,7 +335,7 @@ describe("every offered rule subject can actually fire", () => {
   // ── PATTERN granularity ───────────────────────────────────────────────────
   //
   // Everything above is SUBJECT-level, and a subject-level guard is blind to a
-  // per-VERB hole: `inbox_item.received` fires, `inbox_item.analyzed` does not.
+  // per-VERB hole: one verb of a subject fires while another does not.
   // For ~10 of the 25 subjects the emitted action is a DOMAIN verb
   // (`stage_changed`, `entity_extract`, `imported`, `post`, `execute` …) that is
   // not an `ActionVerb` at all, so EVERY verb-picked pattern for them is inert
@@ -351,9 +362,9 @@ describe("every offered rule subject can actually fire", () => {
       .map((p) => `${p.subject}.${p.action}`)
   );
 
-  it("resolves a SHORTHAND action forwarded from a literal-union parameter (self-check)", () => {
-    // The link door's `oweLinkFacts(…, action: "create" | …)` is the live sample:
-    // if the shorthand resolution regresses, `link` silently rejoins the
+  it("resolves an action written as a ternary of literals (self-check)", () => {
+    // The link door's `oweLinkFacts` is the live sample: if the ternary
+    // resolution regresses, `link` silently rejoins the
     // wildcard-only set below and the picker is told its verbs cannot fire.
     expect(emitted.has("link.create")).toBe(true);
     expect(emitted.has("link.delete")).toBe(true);
@@ -433,28 +444,6 @@ describe("every offered rule subject can actually fire", () => {
     }
   });
 
-  it("the grammar cannot author `inbox_item.analyzed`, which has no workspace", () => {
-    // The asymmetry the subject-level pass cannot see, pinned from BOTH ends.
-    // `apps/api/src/webhooks/intelligence.ts:72` emits `inbox_item.analyzed`
-    // with no workspace, so it never reaches the matcher; the n8n item emits
-    // `inbox_item.received` WITH one, so the subject stays.
-    expect(emitted.has("inbox_item.received")).toBe(true);
-    expect(emitted.has("inbox_item.analyzed")).toBe(false);
-
-    // And no verb the grammar accepts can compile to the inert one — the
-    // PATTERN_MAP entry pins `inbox_item` to `.received.completed`, and an
-    // absent verb gives the wildcard.
-    for (const actionVerb of ACTION_VERBS) {
-      expect(
-        buildEventPattern({
-          triggerType: "event",
-          subjectCategory: "inbox_item",
-          actionVerb,
-        })
-      ).toBe("inbox_item.received.completed");
-    }
-  });
-
   it("subjects deliberately WITHHELD are still unfireable (so re-adding one is a decision)", () => {
     const verdict = (s: string) => {
       const mine = producers.filter((p) => p.subject === s);
@@ -476,8 +465,8 @@ describe("every offered rule subject can actually fire", () => {
       "`sharing` has a producer again — decide whether it is a trigger subject " +
         "(see the comment above) instead of leaving it silently withheld."
     ).toBe(0);
-    // Producers exist but NONE passes a workspace → cannot reach the matcher.
-    for (const s of ["user"]) {
+    // Producers exist but NONE passes a workspace → no space's rule can fire.
+    for (const s of ["user", "inbox_item"]) {
       expect(verdict(s).producers, `${s} lost its producer`).toBeGreaterThan(0);
       expect(
         verdict(s).reaching,

@@ -92,7 +92,8 @@
                     },
                     "workspaceIds": {
                       "type": ["array", "null"],
-                      "items": { "type": "string" }
+                      "items": { "type": "string" },
+                      "description": "The spaces the scope is limited to (null = not limited). Exactly `[\"00000000-0000-0000-0000-000000000000\"]` is the pod place: an app's writes at the rows in no space."
                     },
                     "projectIds": {
                       "type": ["array", "null"],
@@ -208,8 +209,8 @@
                 },
                 "place": {
                   "type": "string",
-                  "enum": ["pod", "spaces", "anywhere"],
-                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
+                  "enum": ["pod", "podPlace", "spaces", "anywhere"],
+                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `podPlace`: writes at the pod place, the rows in no space (an app's); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
                 },
                 "spaces": {
                   "type": "array",
@@ -839,7 +840,7 @@
             "type": "object",
             "properties": { "status": { "type": "string" } },
             "required": ["status"],
-            "description": "An agent's question naming a slotLabel: 'blocked' when the question is now that output's ask; otherwise why not (unknown_label, already_done, no_session, not_found, failed)."
+            "description": "An agent's question: 'blocked' when the person has it as an ask (the named output's, or its own, then with sessionId and key); otherwise why not (unknown_label, already_done, no_session, not_found, proposed, denied, refused, merged, not_asked, failed)."
           },
           "sessionPost": {
             "type": "object",
@@ -900,7 +901,7 @@
           "slotLabel": {
             "type": "string",
             "maxLength": 500,
-            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent."
+            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent. Omit it and the question becomes its own ask."
           },
           "ask": {
             "oneOf": [
@@ -1027,6 +1028,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -1717,7 +1719,7 @@
                 "required": ["mode", "provide"]
               }
             ],
-            "description": "With kind 'question' + slotLabel (agent posts only): HOW the person answers — the output's typed ask (confirm | choose | form | act | provide). Omit for a free-text answer."
+            "description": "With kind 'question' (agent posts only): HOW the person answers — the typed ask (confirm | choose | form | act | provide) of the named output, or of the ask the question becomes. Omit for a free-text answer."
           },
           "intent": {
             "type": "string",
@@ -2197,7 +2199,7 @@
           },
           "workspaceId": {
             "type": "string",
-            "description": "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+            "description": "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
           },
           "projectId": {
             "type": "string",
@@ -2947,6 +2949,7 @@
           },
           "relationType": { "type": "string", "minLength": 1, "maxLength": 64 },
           "aiStructure": { "type": "boolean", "default": false },
+          "engine": { "type": "string", "enum": ["draw", "units"] },
           "items": {
             "type": "array",
             "items": {
@@ -5679,6 +5682,7 @@
                       "required": ["shapeId", "x", "y", "via"]
                     },
                     "text": { "type": "string" },
+                    "bend": { "type": "number" },
                     "style": {
                       "type": "object",
                       "properties": {
@@ -5748,7 +5752,8 @@
               }
             },
             "required": ["pages", "shapes", "arrows", "counts", "bounds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
         "required": [
           "viewId",
@@ -5759,8 +5764,64 @@
           "asOf",
           "access",
           "contentVersion",
-          "scene"
+          "scene",
+          "layout"
         ]
+      },
+      "BoardLayout": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "faults", "nothing_to_check", "unavailable"]
+          },
+          "reason": { "type": "string" },
+          "say": { "type": "string" },
+          "covers": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": ["board", "section", "placed"]
+              },
+              "pieces": { "type": "number" },
+              "judged": { "type": "number" },
+              "notMeasured": { "type": "number" }
+            },
+            "required": ["scope", "pieces", "judged", "notMeasured"]
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "overlap",
+                    "cut_by_section",
+                    "bad_arrow",
+                    "unreadable",
+                    "no_sections",
+                    "fake_title",
+                    "too_small",
+                    "list_as_cards",
+                    "almost_aligned"
+                  ]
+                },
+                "shapes": { "type": "array", "items": { "type": "string" } },
+                "count": { "type": "number" },
+                "wrong": { "type": "string" },
+                "fix": { "type": "string" }
+              },
+              "required": ["code", "shapes", "count", "wrong", "fix"]
+            }
+          },
+          "more": { "type": "number" },
+          "elsewhere": { "type": "number" }
+        },
+        "required": ["status"],
+        "description": "The layout faults of what agents placed, worst first, each with its fix. `unavailable` means the check did not run, never that the layout is good."
       },
       "BoardPlacementResult": {
         "type": "object",
@@ -5803,9 +5864,10 @@
               "reviewUrl": { "type": "string" }
             },
             "required": ["status", "shapeIds"]
-          }
+          },
+          "layout": { "$ref": "#/components/schemas/BoardLayout" }
         },
-        "required": ["viewId", "documentId", "workspaceId"]
+        "required": ["viewId", "documentId", "workspaceId", "layout"]
       },
       "BoardPlacementRequest": {
         "type": "object",
@@ -5828,13 +5890,17 @@
                     "url",
                     "image",
                     "document",
-                    "board"
+                    "board",
+                    "note",
+                    "text",
+                    "section",
+                    "arrow"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>)."
             },
             "maxItems": 50
           },
@@ -7296,10 +7362,13 @@
                   },
                   "required": ["itemLimit", "windowDays"]
                 },
+                "firstImportContinues": { "type": "boolean" },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
                 "enabled": { "type": "boolean" },
+                "paused": { "type": "boolean" },
+                "mode": { "type": "string", "enum": ["live"] },
                 "profileSlugs": {
                   "type": "array",
                   "items": { "type": "string" }
@@ -7342,9 +7411,77 @@
                       "type": "object",
                       "additionalProperties": { "type": "number" }
                     },
-                    "unchanged": { "type": "number" }
+                    "unchanged": { "type": "number" },
+                    "sameAsHeld": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
+                },
+                "members": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string" },
+                    "parents": {
+                      "type": "object",
+                      "properties": {
+                        "done": { "type": "number" },
+                        "known": { "type": "number" }
+                      },
+                      "required": ["done", "known"]
+                    },
+                    "read": { "type": "number" },
+                    "announced": { "type": ["number", "null"] },
+                    "filling": { "type": "boolean" },
+                    "failed": { "type": "number" },
+                    "error": { "type": "string" },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "errorClass": {
+                          "type": "string",
+                          "enum": [
+                            "auth",
+                            "no_connection",
+                            "transient",
+                            "permission",
+                            "target_missing",
+                            "provider",
+                            "missing_field",
+                            "validation",
+                            "conflict",
+                            "kind_missing",
+                            "not_connected",
+                            "do_not_contact",
+                            "rate_limited",
+                            "provider_setup",
+                            "space_choice",
+                            "unknown"
+                          ]
+                        },
+                        "remedy": {
+                          "type": "string",
+                          "enum": [
+                            "reconnect",
+                            "provider_setup",
+                            "permission",
+                            "choose_space",
+                            "rate_limit",
+                            "temporary",
+                            "our_bug"
+                          ]
+                        },
+                        "retryAt": { "type": "string" }
+                      },
+                      "required": ["errorClass"]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "parents",
+                    "read",
+                    "announced",
+                    "filling",
+                    "failed"
+                  ]
                 },
                 "proposalId": { "type": "string" },
                 "keepSyncing": {
@@ -7565,6 +7702,8 @@
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
+                      "ownerName": { "type": ["string", "null"] },
+                      "ownedByCaller": { "type": "boolean" },
                       "intakes": {
                         "type": "array",
                         "items": {
@@ -7612,6 +7751,8 @@
                       "binding",
                       "workspaceId",
                       "ownerUserId",
+                      "ownerName",
+                      "ownedByCaller",
                       "intakes",
                       "state",
                       "href"
@@ -7832,6 +7973,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -8709,6 +8851,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -11443,7 +11586,7 @@
       "get": {
         "tags": ["Auth"],
         "summary": "What the calling credential holds, by place",
-        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
+        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `podPlace` (an app's writes at the pod place, the rows in no space), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -12871,7 +13014,12 @@
                             "enum": [true],
                             "description": "An extension switched off wherever it is installed: never an update."
                           },
-                          "reason": { "type": "string" }
+                          "reason": { "type": "string" },
+                          "waitsForSetup": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "All of this version is on the space but what waits on its person (a key, an account), one line each: not an update."
+                          }
                         },
                         "required": [
                           "slug",
@@ -13097,7 +13245,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   },
                   "shownItems": {
                     "type": "array",
@@ -13106,7 +13254,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   }
                 },
                 "required": ["expectedVersion"]
@@ -15038,6 +15186,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -15132,6 +15285,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -16450,6 +16608,7 @@
                     "maxLength": 64
                   },
                   "aiStructure": { "type": "boolean", "default": false },
+                  "engine": { "type": "string", "enum": ["draw", "units"] },
                   "sessionId": { "type": "string", "format": "uuid" },
                   "projectId": { "type": ["string", "null"], "format": "uuid" },
                   "forceSession": { "type": "boolean" },
@@ -18476,6 +18635,11 @@
                       "not_relevant",
                       "other"
                     ]
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18516,6 +18680,14 @@
           },
           "404": {
             "description": "Proposal not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided, or revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18578,6 +18750,11 @@
                       "accepted"
                     ],
                     "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
                   }
                 }
               }
@@ -18626,7 +18803,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18710,7 +18887,7 @@
             }
           },
           "409": {
-            "description": "The proposal is no longer pending, or names no such item",
+            "description": "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -19417,7 +19594,7 @@
       "post": {
         "tags": ["Media"],
         "summary": "Transcribe one recording (dictation)",
-        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
+        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1), `lane?` (`instant`, the default, for words a person waits on; `pack` for one piece of a long recording: it may wait up to five minutes in the pod's engine line and is decoded more carefully). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -19440,7 +19617,7 @@
             }
           },
           "400": {
-            "description": "No `file` part",
+            "description": "No `file` part, or a `lane` that is not `instant` or `pack`",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -19480,10 +19657,21 @@
             }
           },
           "429": {
-            "description": "AI limit or budget reached",
+            "description": "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/HubError" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "retryAfterSeconds": { "type": "number" }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
@@ -21800,6 +21988,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -22897,6 +23089,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -24391,6 +24587,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -27150,7 +27350,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`), and `perf.report` when it holds `perf.read` and has no space, project or object limit. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -27328,7 +27528,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Add a credential to a capability",
-        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write.",
+        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27446,6 +27646,23 @@
               }
             }
           },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Bad request",
             "content": {
@@ -27477,7 +27694,7 @@
       "patch": {
         "tags": ["Capabilities"],
         "summary": "Update a capability credential",
-        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write.",
+        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the new key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27554,6 +27771,23 @@
                     "health",
                     "persisted"
                   ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
@@ -27920,6 +28154,10 @@
                                           "mode": {
                                             "type": "string",
                                             "enum": ["choose"]
+                                          },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
                                           },
                                           "options": {
                                             "type": "array",
@@ -29018,6 +29256,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -30512,6 +30754,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -33053,6 +33299,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33668,6 +33915,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33961,6 +34209,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "answer": { "type": ["string", "null"] },
                     "detail": {
                       "type": "string",
@@ -37439,6 +37688,10 @@
                                         "type": "string",
                                         "enum": ["choose"]
                                       },
+                                      "prompt": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
                                       "options": {
                                         "type": "array",
                                         "items": {
@@ -38813,6 +39066,10 @@
                                     "mode": {
                                       "type": "string",
                                       "enum": ["choose"]
+                                    },
+                                    "prompt": {
+                                      "type": "string",
+                                      "maxLength": 500
                                     },
                                     "options": {
                                       "type": "array",
@@ -42787,7 +43044,7 @@
       "post": {
         "tags": ["Views"],
         "summary": "The board of a place: find it, or make it",
-        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key must hold `view.read` at the place: one reading views only in named spaces reaches no place outside them, a pod-wide `view.read` reaches the pod's and a project's board. A place's board is separate from its Home.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -50208,6 +50465,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -52888,6 +53149,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -53643,6 +53908,198 @@
                               "required": ["mode", "provide"]
                             },
                             { "type": "null" }
+                          ]
+                        },
+                        "handedBackAt": { "type": "string" },
+                        "anchor": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["document"]
+                                },
+                                "documentId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "blockRef": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["heading"]
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "occurrence": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": ["kind", "text", "occurrence"],
+                                  "additionalProperties": false
+                                },
+                                "quote": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "offset": {
+                                  "type": "object",
+                                  "properties": {
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "end": { "type": "integer", "minimum": 0 }
+                                  },
+                                  "required": ["start", "end"],
+                                  "additionalProperties": false
+                                },
+                                "revision": { "type": "integer", "minimum": 0 }
+                              },
+                              "required": ["kind", "documentId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["entity"]
+                                },
+                                "entityId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "locator": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["design"]
+                                        },
+                                        "frameId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "frameId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["story"]
+                                        },
+                                        "storyId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "storyId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            }
                           ]
                         },
                         "askedBy": { "type": "string" },
@@ -55174,6 +55631,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -57854,6 +58315,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -58611,6 +59076,198 @@
                             { "type": "null" }
                           ]
                         },
+                        "handedBackAt": { "type": "string" },
+                        "anchor": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["document"]
+                                },
+                                "documentId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "blockRef": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["heading"]
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "occurrence": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": ["kind", "text", "occurrence"],
+                                  "additionalProperties": false
+                                },
+                                "quote": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "offset": {
+                                  "type": "object",
+                                  "properties": {
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "end": { "type": "integer", "minimum": 0 }
+                                  },
+                                  "required": ["start", "end"],
+                                  "additionalProperties": false
+                                },
+                                "revision": { "type": "integer", "minimum": 0 }
+                              },
+                              "required": ["kind", "documentId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["entity"]
+                                },
+                                "entityId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "locator": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["design"]
+                                        },
+                                        "frameId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "frameId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "surface": {
+                                          "type": "string",
+                                          "enum": ["story"]
+                                        },
+                                        "storyId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "viewport": {
+                                          "type": "string",
+                                          "enum": ["desktop", "tablet", "phone"]
+                                        },
+                                        "point": {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "y": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            }
+                                          },
+                                          "required": ["x", "y"],
+                                          "additionalProperties": false
+                                        },
+                                        "contentVersion": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "screenshot": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": [
+                                        "surface",
+                                        "storyId",
+                                        "viewport",
+                                        "point",
+                                        "contentVersion"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "askedBy": { "type": "string" },
                         "askCause": {
                           "type": "object",
@@ -59007,7 +59664,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Complete (close) a focus session and return the proposal pack",
-        "description": "Lifecycle close via completeFocusSession — stamps closed, finishes any running playbook_run, returns pendingProposals + counts + warnings. Every still-open room question is stamped closed (session ended). An agent's closed/failed close is refused (409 OPEN_QUESTIONS) while a question it asked is open, unless questionDispositions settles each. An agent's closed close is refused (409 NOT_DONE: unmetCriteria[], openOutcomes[], owedByPerson[], unreadMessages[], waiting) while a required criterion it can still check is not passing, a required outcome (an agent's or the person's) is open, or a blocked_on_you / handoff another session sent it was never read, unless `reason` says why it is done anyway (posted in the session room). Distinct from POST .../complete-run (playbook run only).",
+        "description": "Lifecycle close via completeFocusSession — stamps closed, finishes any running playbook_run, returns pendingProposals + counts + warnings. Every still-open room question is stamped closed (session ended). An agent's closed/failed close is refused (409 OPEN_QUESTIONS) while a question it asked is open, unless questionDispositions settles each. An agent's closed close is refused (409 NOT_DONE: unmetCriteria[], openOutcomes[], owedByPerson[], unreadMessages[], waiting) while a required criterion of its own is not passing, a required outcome (an agent's or the person's) is open, or a blocked_on_you / handoff another session sent it was never read, unless `reason` says why it is done anyway (posted in the session room). Distinct from POST .../complete-run (playbook run only).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -59540,6 +60197,7 @@
                         "type": "object",
                         "properties": {
                           "mode": { "type": "string", "enum": ["choose"] },
+                          "prompt": { "type": "string", "maxLength": 500 },
                           "options": {
                             "type": "array",
                             "items": {
@@ -60380,7 +61038,8 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
-                  }
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
                 },
                 "required": ["expectedLabel"]
               }
@@ -60930,6 +61589,115 @@
         }
       }
     },
+    "/focus-sessions/{id}/outputs/attest": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Close an \"act\" ask: \"I did it\" (people only)",
+        "description": "The person says they did the thing an agent handed them (signed it, sent it): the slot is closed as done, the receipt is posted in the session room as the person, and the agent that handed it over is woken. Only for an `act` ask or an ask-less slot a person owes; an ask that wants an answer is refused (400 `ask_invalid:`: answer it through `/outputs/answer`). Refused (403) for an agent key. 409 when the slot has already moved on (done, retired, not the person's) or its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind the tap to the ask the person saw. Emits `focus_session.slot_attested.completed`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "askFingerprint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
+                },
+                "required": ["expectedLabel"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "expectedLabel": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "messageId": { "type": ["string", "null"] },
+                    "questionId": { "type": ["string", "null"] },
+                    "wokeAgentType": { "type": ["string", "null"] },
+                    "triggered": { "type": "boolean" }
+                  },
+                  "required": [
+                    "ok",
+                    "expectedLabel",
+                    "kind",
+                    "messageId",
+                    "questionId",
+                    "wokeAgentType",
+                    "triggered"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The slot already moved on, or its ask changed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/answers/relay": {
       "post": {
         "tags": ["FocusSessions"],
@@ -61294,7 +62062,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "Wait (bounded long-poll) for the session owner's next answer",
-        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
+        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, rules_changed, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -61519,11 +62287,154 @@
         }
       }
     },
+    "/focus-sessions/{id}/code-pass": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Get a code host token for the live claimed run",
+        "description": "Design 2763e190 G2b: a worker run asks for a token of its code host (`host`, GitHub today) narrowed to the repositories its person allowed agents to push to (`repos` narrows them further; default: all of them), with write access to push a branch and open its change for review, valid at most one hour. Git signs in over https to `host` with `username` and `secret`. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The secret is never stored or logged by the pod: keep it in memory and never print it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "epoch": { "type": "integer", "minimum": 1 },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 201
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  }
+                },
+                "required": ["process", "epoch"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "host": { "type": "string" },
+                    "username": { "type": "string" },
+                    "secret": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "repos": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": [
+                    "host",
+                    "username",
+                    "secret",
+                    "expiresAt",
+                    "repos"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the live claimed run",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "424": {
+            "description": "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many passes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Control Plane failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "No Control Plane",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/github-pass": {
       "post": {
         "tags": ["FocusSessions"],
-        "summary": "Get a GitHub token for the live claimed run",
-        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "summary": "Get a GitHub token for the live claimed run (older name)",
+        "description": "The older name of `POST /focus-sessions/{id}/code-pass`, kept for the workers already installed: the same pass, checks, refusals and limit, with GitHub's words in the ask (`repositories`) and the answer. Use `code-pass`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -62118,7 +63029,7 @@
       "get": {
         "tags": ["Lifecycle"],
         "summary": "The pipeline of a kind or role",
-        "description": "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `workedBy=true` adds who is on each card.",
+        "description": "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored. `workedBy=true` adds who is on each card.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -63231,7 +64142,7 @@
       "get": {
         "tags": ["Lifecycle"],
         "summary": "Things into done / lost per bucket",
-        "description": "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first.",
+        "description": "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first. `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -63577,7 +64488,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "A lens page, whole: what needs you, what is happening, what was produced",
-        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope.",
+        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -64811,6 +65722,15 @@
                         "reason": { "type": "string" }
                       },
                       "required": ["status", "reason"]
+                    },
+                    "layout": {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string" },
+                        "reason": { "type": "string" }
+                      },
+                      "required": ["status"],
+                      "additionalProperties": {}
                     }
                   },
                   "required": ["surface", "reads", "tokens", "a11y", "render"]
@@ -65621,7 +66541,7 @@
       "post": {
         "tags": ["Comments"],
         "summary": "Comment on an object, or reply in a comment thread",
-        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
+        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). Or `{kind:'session', sessionId, screen}`: a comment on the screen the person saw while a work session ran, in that session's room; `screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the pod's own origin), build: {source:'local-pack', version?, setSha256?} | {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. It needs read access to the session; its room is opened only for the session's owner, and the owner's comment wakes the session's agent. `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -65676,11 +66596,14 @@
       "get": {
         "tags": ["Comments"],
         "summary": "An object's comment threads in one state",
-        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`, each with its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
+        "description": "The threads on one object (`objectType` entity or document, `objectId`) that are `open` (default) or `resolved`; with `objectType` session, the screen comments in that work session's room (read access to the session). Each thread has its anchor (a pin's `locator` included), its replies, `resolvedAt` / `resolvedBy` and whether the caller may resolve it (`canResolve`), plus both counts. `channelId` is null when nobody has commented yet. Read through the caller's read floor on the object: one it cannot read is a 404.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
-            "schema": { "type": "string", "enum": ["document", "entity"] },
+            "schema": {
+              "type": "string",
+              "enum": ["document", "entity", "session"]
+            },
             "required": true,
             "name": "objectType",
             "in": "query"
@@ -66998,8 +67921,7 @@
                               "channel_message",
                               "external_message",
                               "external_webhook",
-                              "messaging_account",
-                              "inbox_item"
+                              "messaging_account"
                             ]
                           },
                           "profileSlug": { "type": "string" },
@@ -67394,8 +68316,7 @@
                               "channel_message",
                               "external_message",
                               "external_webhook",
-                              "messaging_account",
-                              "inbox_item"
+                              "messaging_account"
                             ]
                           },
                           "profileSlug": { "type": "string" },

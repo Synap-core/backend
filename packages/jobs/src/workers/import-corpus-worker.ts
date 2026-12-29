@@ -80,6 +80,11 @@ export interface ImportCorpusPayload {
    */
   aiStructure?: boolean;
   /**
+   * How the deep read draws records out of prose (`units`: segment first,
+   * plan 4ad38d8f). Absent: the default engine, as on every older job.
+   */
+  engine?: "draw" | "units";
+  /**
    * The acting AGENT when an agent key queued the corpus — attributes the
    * import.graph proposal the run files (`agentUserId`). Absent for a human
    * caller and for jobs queued before the field existed: unattributed, as before.

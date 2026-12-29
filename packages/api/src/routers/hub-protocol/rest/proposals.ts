@@ -36,6 +36,7 @@ import {
   type HubHono,
   readJsonBody,
 } from "./_shared.js";
+import { refusalBody } from "./_presence.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
 import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
@@ -75,6 +76,28 @@ export const MAX_PAGE_SIZE = 200;
 /** Deepest reachable offset. `offset` is a native SQL OFFSET on the procedure,
  *  so this is a sanity bound on absurd input, not a cost ceiling. */
 export const MAX_OFFSET = 100_000;
+
+/** The refusal of an `expectedRevision` that is not one. */
+const EXPECTED_REVISION_INVALID =
+  "Invalid expectedRevision (non-negative integer)";
+
+/** Is this body field a revision a decision may name, or absent (an older client)? */
+function isExpectedRevision(value: unknown): value is number | undefined {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isInteger(value) && value >= 0)
+  );
+}
+
+/** `expectedRevision` as the reject doors document it. */
+const expectedRevisionField = z
+  .number()
+  .int()
+  .min(0)
+  .optional()
+  .describe(
+    "The revision the person saw (`revisionHistory.length`). A proposal revised since is refused with 409, code REVIEWED_REVISION_STALE, and nothing changes. Absent: not compared."
+  );
 
 /** POST /proposals/dev-approval request body. */
 const DevApprovalRequestSchema = z
@@ -389,6 +412,7 @@ export function registerProposalsRoutes(app: HubHono): void {
       body: z.object({
         reason: z.string().optional(),
         reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        expectedRevision: expectedRevisionField,
       }),
     },
     responses: {
@@ -399,6 +423,11 @@ export function registerProposalsRoutes(app: HubHono): void {
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Proposal not found", schema: ErrorSchema },
+      409: {
+        description:
+          "Already decided, or revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -426,7 +455,8 @@ export function registerProposalsRoutes(app: HubHono): void {
     403: { description: "Forbidden", schema: ErrorSchema },
     404: { description: "Proposal not found", schema: ErrorSchema },
     409: {
-      description: "The proposal is no longer pending, or names no such item",
+      description:
+        "The proposal is no longer pending, names no such item, or (reject) was revised since `expectedRevision` (code REVIEWED_REVISION_STALE)",
       schema: ErrorSchema,
     },
     500: { description: "Internal error", schema: ErrorSchema },
@@ -449,6 +479,7 @@ export function registerProposalsRoutes(app: HubHono): void {
           .describe(
             "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
           ),
+        expectedRevision: expectedRevisionField,
       }),
     },
     responses: itemDoorResponses,
@@ -851,20 +882,10 @@ export function registerProposalsRoutes(app: HubHono): void {
     }
     // The revision the approver read (`revisionHistory.length`). Required by
     // the approve door for a proposal someone else revised (audit F1).
-    if (
-      rawBody.expectedRevision !== undefined &&
-      !(
-        typeof rawBody.expectedRevision === "number" &&
-        Number.isInteger(rawBody.expectedRevision) &&
-        rawBody.expectedRevision >= 0
-      )
-    ) {
-      return c.json(
-        { error: "Invalid expectedRevision (non-negative integer)" },
-        400
-      );
+    if (!isExpectedRevision(rawBody.expectedRevision)) {
+      return c.json({ error: EXPECTED_REVISION_INVALID }, 400);
     }
-    const expectedRevision = rawBody.expectedRevision as number | undefined;
+    const expectedRevision = rawBody.expectedRevision;
     if (
       rawBody.allowToday !== undefined &&
       typeof rawBody.allowToday !== "boolean"
@@ -1011,7 +1032,14 @@ export function registerProposalsRoutes(app: HubHono): void {
     const rejectBody = (jsonRead.body ?? {}) as {
       reason?: unknown;
       reasonCode?: unknown;
+      expectedRevision?: unknown;
     };
+    // The revision the person saw, as on /approve: a request revised since is
+    // refused, never rejected unseen. An older client names none.
+    if (!isExpectedRevision(rejectBody.expectedRevision)) {
+      return c.json({ error: EXPECTED_REVISION_INVALID }, 400);
+    }
+    const expectedRevision = rejectBody.expectedRevision;
     const reason =
       typeof rejectBody.reason === "string" ? rejectBody.reason : undefined;
     const reasonCode =
@@ -1033,14 +1061,12 @@ export function registerProposalsRoutes(app: HubHono): void {
         reason,
         reasonCode: reasonCode as
           (typeof PROPOSAL_REJECTION_REASONS)[number] | undefined,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       });
       return c.json({ success: true, proposalId: resolvedId }, 200);
     } catch (err) {
       logger.error({ err, proposalId }, "rejectProposal failed");
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
-      );
+      return c.json(refusalBody(err), httpStatusForTrpcError(err));
     }
   });
 
@@ -1062,6 +1088,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     const itemRef = c.req.param("itemRef")!;
     let reason: string | undefined;
     let reasonCode: string | undefined;
+    let expectedRevision: number | undefined;
     if (act === "reject") {
       const jsonRead = await readJsonBody(c);
       if (!jsonRead.ok) return jsonRead.res;
@@ -1069,6 +1096,10 @@ export function registerProposalsRoutes(app: HubHono): void {
       reason = typeof body.reason === "string" ? body.reason : undefined;
       reasonCode =
         typeof body.reasonCode === "string" ? body.reasonCode : undefined;
+      if (!isExpectedRevision(body.expectedRevision)) {
+        return c.json({ error: EXPECTED_REVISION_INVALID }, 400);
+      }
+      expectedRevision = body.expectedRevision;
     }
     try {
       const userId = c.get("userId") as string;
@@ -1087,6 +1118,7 @@ export function registerProposalsRoutes(app: HubHono): void {
           reason,
           reasonCode: reasonCode as
             (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number] | undefined,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         });
       } else {
         await caller.restoreItem({ proposalId: resolvedId, itemRef });
@@ -1097,10 +1129,7 @@ export function registerProposalsRoutes(app: HubHono): void {
         { err, proposalId, itemRef, act },
         "proposal item door failed"
       );
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
-      );
+      return c.json(refusalBody(err), httpStatusForTrpcError(err));
     }
   };
 

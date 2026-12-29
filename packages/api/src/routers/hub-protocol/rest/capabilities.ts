@@ -56,6 +56,8 @@ import { playbooksRouter } from "../../playbooks.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { POD_WIDE_UPDATES_ARE_ADMINS } from "../../../services/package-updates/refusals.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -538,6 +540,13 @@ async function containerIdsDeclaringIntent(
     if (containerId) out.add(containerId);
   }
   return out;
+}
+
+/** An operator's pass changes what waits: the line on Home follows at once. */
+async function sayWhatStillWaits(): Promise<void> {
+  const { syncSpaceUpdateNotices } =
+    await import("../../../services/package-updates/space-update-notices.js");
+  await syncSpaceUpdateNotices();
 }
 
 export function registerCapabilitiesRoutes(app: HubHono): void {
@@ -1118,9 +1127,18 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
     try {
+      if (!parsed.data.dryRun && !(await isPodAdmin(acting.userId)))
+        return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: parsed.data.dryRun,
+        personAsked: true,
       });
+      if (!report.dryRun) {
+        const { recordCapabilitiesApplied } =
+          await import("../../../services/package-updates/receipts.js");
+        await recordCapabilitiesApplied(acting.userId, report.applied);
+        await sayWhatStillWaits();
+      }
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "capabilities reconcile failed");
@@ -1206,12 +1224,15 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
     try {
+      if (!parsed.data.dryRun && !(await isPodAdmin(acting.userId)))
+        return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileStandaloneConfigsToTemplates({
         dryRun: parsed.data.dryRun,
         packageSlugs: parsed.data.packageSlugs,
         ids: parsed.data.ids,
         receipt: { source: "person", userId: acting.userId },
       });
+      if (!parsed.data.dryRun) await sayWhatStillWaits();
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "configs reconcile failed");

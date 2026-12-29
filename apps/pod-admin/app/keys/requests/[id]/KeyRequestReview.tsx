@@ -183,7 +183,7 @@ export function KeyRequestReview({
     return (
       <ReceiverShell podHost={podHost} identity={identity} width="md">
         <CardBody className="px-7 py-6">
-          <p role="status" className="text-[13px] text-foreground/65">
+          <p role="status" className="type-caption text-foreground/65">
             Loading the request…
           </p>
         </CardBody>
@@ -198,10 +198,10 @@ export function KeyRequestReview({
         <CardBody className="gap-2 px-7 py-6">
           {missing ? (
             <>
-              <h1 className="font-heading text-[18px] font-medium">
+              <h1 className="font-heading type-title font-medium">
                 No such request
               </h1>
-              <p className="text-[13px] text-foreground/70">
+              <p className="type-caption text-foreground/70">
                 It may be another person&apos;s, or the link is wrong. Run the
                 command again to get a new link.
               </p>
@@ -235,12 +235,12 @@ export function KeyRequestReview({
         width="md"
       >
         <CardBody className="gap-2 px-7 py-6">
-          <h1 className="font-heading text-[18px] font-medium">{out.title}</h1>
-          <p className="text-[13px] text-foreground/70">{out.body}</p>
+          <h1 className="font-heading type-title font-medium">{out.title}</h1>
+          <p className="type-caption text-foreground/70">{out.body}</p>
           {data.status === "approved" || data.status === "consumed" ? (
             <a
               href="/keys"
-              className="text-[13px] text-primary underline-offset-2 hover:underline"
+              className="type-caption text-primary underline-offset-2 hover:underline"
             >
               See your keys
             </a>
@@ -263,11 +263,11 @@ export function KeyRequestReview({
     >
       <CardBody className="gap-4 px-7 py-8">
         <header className="flex flex-col gap-1">
-          <h1 className="font-heading text-[18px] font-medium">
+          <h1 className="font-heading type-title font-medium">
             {requester} asks for a key
           </h1>
           <p
-            className={`text-[13px] ${asked.summary.full ? "text-danger" : "text-foreground/80"}`}
+            className={`type-caption ${asked.summary.full ? "text-danger" : "text-foreground/80"}`}
           >
             {asked.sentence}
           </p>
@@ -287,7 +287,7 @@ export function KeyRequestReview({
           ) : null}
         </header>
 
-        <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-[12.5px]">
+        <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 type-meta">
           <dt className="text-foreground/60">
             {data.asked === "permissions" ? "Asked for by" : "Why"}
           </dt>
@@ -331,9 +331,9 @@ export function KeyRequestReview({
             aria-label="Narrow it"
             // A closed disclosure points the way it opens: right, then down.
             indicator={<ChevronRight aria-hidden className="h-4 w-4" />}
-            title={<span className="text-[13px] font-medium">Narrow it</span>}
+            title={<span className="type-caption font-medium">Narrow it</span>}
             subtitle={
-              <span className="text-[12px] text-foreground/60">
+              <span className="type-meta text-foreground/60">
                 You can take things away, never add past what was asked.
               </span>
             }

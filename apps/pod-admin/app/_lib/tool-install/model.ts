@@ -133,14 +133,17 @@ export function folderHolding(
   path: string
 ): KnownFolder | null {
   const fold = (p: string) => (target?.os === "darwin" ? p.toLowerCase() : p);
-  const want = fold(path.trim().replace(/\/+$/, ""));
+  const want = fold(path.trim().replace(/(?<!\/)\/+$/, ""));
   if (!target || !want) return null;
   let best: KnownFolder | null = null;
   for (const f of target.folders) {
     if (f.freeBytes === null) continue;
-    const at = fold(f.path.replace(/\/+$/, "")) || "/";
+    const at = fold(f.path.replace(/(?<!\/)\/+$/, "")) || "/";
     const holds = want === at || want.startsWith(at === "/" ? "/" : `${at}/`);
-    if (holds && (!best || at.length > best.path.replace(/\/+$/, "").length))
+    if (
+      holds &&
+      (!best || at.length > best.path.replace(/(?<!\/)\/+$/, "").length)
+    )
       best = f;
   }
   return best;

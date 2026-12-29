@@ -184,7 +184,7 @@ function actionsOf(row: HistoryRow | undefined, t: TFunction<typeof en>) {
     return <UndoDecisionButton proposalId={row.id} verb="approve" />;
   if (row.undo === "permanent")
     return (
-      <span className="text-[12px] text-foreground/65">{t("row.noUndo")}</span>
+      <span className="type-meta text-foreground/65">{t("row.noUndo")}</span>
     );
   return null;
 }

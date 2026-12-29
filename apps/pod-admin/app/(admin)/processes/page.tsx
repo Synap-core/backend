@@ -27,7 +27,8 @@ import {
   type ProcessHealthReason,
 } from "@synap-core/types/processes";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { navHref, navLabel, objectHrefFor } from "../../../lib/console-nav";
+import { navHref, objectHrefFor } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { useConsoleRole } from "../components/side-nav-role";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -147,7 +148,7 @@ function ProcessesInner() {
   return (
     <PageShell>
       <PageHeader
-        title={navLabel("processes")}
+        title={navWord("processes")}
         description={t("list.description")}
         actions={
           <Button
@@ -201,7 +202,7 @@ function ProcessesInner() {
       />
 
       <ListCard
-        title={navLabel("processes")}
+        title={navWord("processes")}
         hint={t("list.hint")}
         count={shownRows.length}
         loading={loading}
@@ -213,11 +214,11 @@ function ProcessesInner() {
         skeletonRows={4}
         footer={
           loading || list.isError ? undefined : outside === null ? (
-            <p className="px-1 pt-3 text-[12px] text-foreground/65">
+            <p className="px-1 pt-3 type-meta text-foreground/65">
               {t("list.outsideFailed")}
             </p>
           ) : outsideActive > 0 ? (
-            <p className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-foreground/65">
+            <p className="flex flex-wrap items-center gap-2 px-1 pt-3 type-meta text-foreground/65">
               {t("list.outside", { n: outsideActive })}
               <Link
                 href={navHref("automations", { process: "outside" })}

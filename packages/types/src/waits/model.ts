@@ -64,10 +64,15 @@ export const WAIT_EFFECT_KINDS = [
   "settle_stage_child",
   "settle_arms",
   "regrade_gate",
+  // Criteria the AI judge could not grade, on a session that is not paused.
+  "regrade_checks",
   "meet_outcome",
   "close_proposal",
   "stale_session",
   "notify",
+  // A cron automation's slot came (S5b): its run starts through the run door
+  // with the slot's claim, the poll's own (`schedule:<automationId>:<slotMs>`).
+  "run_flow",
 ] as const;
 export type WaitEffectKind = (typeof WAIT_EFFECT_KINDS)[number];
 
@@ -122,13 +127,23 @@ export const WAIT_EVENT_TYPES = {
 /** The `events.subject_type` of a Wait's history rows. */
 export const WAIT_EVENT_SUBJECT_TYPE = "wait";
 
+/**
+ * What may wait beyond the transition subjects: an `automation` waits for its
+ * next cron slot (origin `schedule`, S5b). It is no transition subject (its
+ * status moves leave no transition), so it is added HERE, for Waits only,
+ * never to `TRANSITION_SUBJECT_TYPES`. The door's allowlist is both lists.
+ */
+export const WAIT_ONLY_SUBJECT_TYPES = ["automation"] as const;
+export type WaitSubjectType =
+  TransitionSubjectType | (typeof WAIT_ONLY_SUBJECT_TYPES)[number];
+
 /** A Wait as the door reads and returns it (one `waits` row). */
 export interface WaitRecord {
   id: string;
   /** The owner: the person the Wait acts for (its facts are read under them). */
   userId: string;
   workspaceId: string | null;
-  subjectType: TransitionSubjectType;
+  subjectType: WaitSubjectType;
   subjectId: string;
   /** A part of the subject: a question's key, a stage; null = the subject itself. */
   subjectPart: string | null;

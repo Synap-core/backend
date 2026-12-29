@@ -63,6 +63,7 @@ import {
   focusSessions,
   notifications,
   users,
+  uuidFromTextSql,
   workspaces,
 } from "@synap/database";
 import {
@@ -125,7 +126,7 @@ function clip(text: string): string {
   const t = text
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[.;:]+$/, "");
+    .replace(/(?<![.;:])[.;:]+$/, "");
   return t.length > ITEM_MAX ? `${t.slice(0, ITEM_MAX - 1).trimEnd()}…` : t;
 }
 
@@ -345,7 +346,14 @@ export async function readClosedSince(
         and(
           eq(notifications.userId, userId),
           eq(notifications.type, CRITERIA_UNMET_NOTIFICATION_TYPE),
-          gte(notifications.createdAt, since)
+          gte(notifications.createdAt, since),
+          // The same news tells of a session that only STOPPED on a failed
+          // check: this line says closed.
+          drizzleSql`NOT EXISTS (
+            SELECT 1 FROM focus_sessions s
+             WHERE s.id = ${uuidFromTextSql(drizzleSql`${notifications.sourceId}`)}
+               AND s.status NOT IN ('closed', 'failed')
+          )`
         )
       ),
     database

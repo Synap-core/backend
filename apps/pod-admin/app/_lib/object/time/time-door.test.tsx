@@ -29,7 +29,7 @@ vi.mock("../../beside/beside-host", () => ({
 }));
 
 vi.mock("../../../../lib/use-media-query", () => ({
-  LG_UP: "(min-width: 1024px)",
+  SM_UP: "(min-width: 640px)",
   useMediaQuery: () => state.wide,
 }));
 
@@ -87,7 +87,7 @@ describe("TimeDoor: the History control", () => {
     expect(render()).not.toContain("data-time-door-dot");
   });
 
-  it("drawn only where the beside slot exists (a wide window)", () => {
+  it("drawn only where the beside slot exists (a window of 640 px or more, where the panel opens over or beside the page)", () => {
     state.wide = false;
     expect(render()).toBe("");
     state.wide = true;

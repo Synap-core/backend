@@ -60,6 +60,8 @@ export type CapabilityExecutorInput = {
     sessionId: string;
     agentUserId: string | null;
     authorAgentUserId?: string | null;
+    /** The automation is stamped to ask first: a write verb proposes even for its owner (`automationAsksFirst`). */
+    asksFirst?: boolean;
   } | null;
 };
 
@@ -83,7 +85,7 @@ export function registerCapabilityExecutor(fn: CapabilityExecutor): void {
  */
 export type NeedVerbResolver = (input: {
   need: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }) => Promise<{ verbId: string } | { reason: string }>;
 
@@ -136,7 +138,7 @@ export type PlaybookRunnerChainContext = AutomationChainHop & {
 export interface PlaybookRunnerInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
   params?: Record<string, unknown>;
   subjectId?: string;
@@ -241,7 +243,7 @@ export function getPlaybookRunner(): PlaybookRunner | null {
 export interface PlaybookReadinessInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
 }
 export type PlaybookReadiness =
@@ -275,7 +277,7 @@ export function getPlaybookReadinessGate(): PlaybookReadinessGate | null {
 export interface SessionSchedulerInput {
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   userId: string;
   params?: Record<string, unknown>;
   subjectId?: string | null;
@@ -346,7 +348,7 @@ export async function dispatchViaCapabilityRouter(
 export async function dispatchOutputVerb(
   verbId: string,
   config: Record<string, unknown>,
-  workspaceId: string,
+  workspaceId: string | null,
   actingUserId: string,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. When an AGENT produced the
   // trigger firing a HUMAN-owned automation, this facet/relation verb would run

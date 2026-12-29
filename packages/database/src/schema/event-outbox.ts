@@ -114,6 +114,12 @@ export interface OwedEventPayload {
   factKey?: string | null;
   waitRef?: string | null;
   /**
+   * An observation the pod itself acts on, marked by the observation writer:
+   * a family (`dev.*`) holds many facts that only automations hear, and the
+   * built-in rule that follows an outside fact must queue no job for those.
+   */
+  podActs?: true;
+  /**
    * The space the FAN-OUT routes on (workspace-scoped automations) when it
    * is not the fact's own space (`workspace_id`, the read floor of its
    * `events` row): an owner-only record written from a space's lens names
@@ -121,6 +127,13 @@ export interface OwedEventPayload {
    * the row's `workspace_id`.
    */
   routeWorkspaceId?: string | null;
+  /** The subject is pod-wide; the space is only the lens it was written from. */
+  podWideSubject?: true;
+  /**
+   * A REFRESH: the reactors hear it and the log gets no row (a fact owed beside
+   * it is the record), so whoever reads it again reads this row.
+   */
+  refresh?: true;
 }
 
 /** An agent run's telemetry columns on its `events` row (0131). */
@@ -138,6 +151,8 @@ export interface OwedEventColumns {
   runStatus?: string;
   finishReason?: string;
   correlationId?: string;
+  /** The app whose key made the request (its `public_id`). */
+  appId?: string;
 }
 
 export const eventOutbox = pgTable(

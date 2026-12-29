@@ -179,7 +179,6 @@ async function approve(sessionId: string, gate: Record<string, unknown>) {
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
-      emitSideEffects: () => undefined,
       notify: async () => undefined,
     },
   } as never);

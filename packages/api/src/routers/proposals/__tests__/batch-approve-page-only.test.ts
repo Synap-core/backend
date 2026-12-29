@@ -48,6 +48,11 @@ const h = vi.hoisted(() => ({
 
 // The ONE set proof (decision d3bf0b7b): its verification is the gate's
 // (presence.pglite.test.ts); here, which items the batch door hands it to.
+vi.mock("../../../services/proposals/record-gate.js", (importOriginal) =>
+  import("../../../__tests__/open-record-gate.js").then((m) =>
+    m.openRecordGate(importOriginal)
+  )
+);
 vi.mock("../../../services/presence/gate.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../services/presence/gate.js")
@@ -97,10 +102,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/storage", () => ({ storage: {} }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
-}));
 vi.mock("../../channels.js", () => ({ channelsRouter: {} }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),

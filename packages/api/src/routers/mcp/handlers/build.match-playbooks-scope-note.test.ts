@@ -12,10 +12,17 @@
 
 import { describe, it, expect, vi } from "vitest";
 
-const { matchForEntity } = vi.hoisted(() => ({
+const { matchForEntity, readStartables } = vi.hoisted(() => ({
+  readStartables: vi.fn(async () => null),
   matchForEntity: vi.fn(async () => [{ id: "pb-1", score: 1 }]),
 }));
 
+vi.mock("../../../services/playbooks/startable.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/playbooks/startable.js")
+  >()),
+  readStartables,
+}));
 vi.mock("../../playbooks.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../playbooks.js")>()),
   playbooksRouter: { createCaller: () => ({ matchForEntity }) },

@@ -43,7 +43,7 @@
  * room (the session channel, from the continuation packet's `room`), read
  * beside the page (the beside panel, `?beside=channel:<id>`) or on
  * `/open/channel/:id`. The rail: its
- * criteria, an escalated one graded right there (and so not again in Needs
+ * criteria, one the owner grades graded right there (and so not again in Needs
  * you), what it owes (declared deliverables), then the facts.
  * Every section with nothing in it is OMITTED; a section whose read failed
  * says so. All doors read through the same session floor as `get`.
@@ -417,11 +417,30 @@ export function SessionBody({
   const evaluation = session.continuation.evaluation;
   const criteria =
     evaluation.status === "ok"
-      ? criterionRows(evaluation.criteria, evaluation.evaluations)
+      ? criterionRows(
+          evaluation.criteria,
+          evaluation.evaluations,
+          session.metadata
+        )
       : [];
   // The criteria the rail grades: those it shows before "Show all". Any
   // further one keeps its grade in Needs you, so no grade is hidden.
   const railGraded = railGradedKeys(criteria, LIST_CAP);
+  // The checks the AI used up: no card asks for them, so the rail offers the
+  // owner's grade on each, past the cap too.
+  const spentChecks = new Set(
+    evaluation.status === "ok"
+      ? evaluation.evaluations
+          .filter((e) => e.checksSpent)
+          .map((e) => e.criterionKey)
+      : []
+  );
+  // The grades the owner gave: each keeps a door to change it.
+  const givenGrades = new Map<string, "pass" | "fail">();
+  if (evaluation.status === "ok")
+    for (const e of evaluation.evaluations)
+      if (e.evaluatorKind === "human" && e.verdict !== "unmeasured")
+        givenGrades.set(e.criterionKey, e.verdict);
   const deliverables = deliverableRows(session.expectedOutputs);
   const project =
     session.continuation.project.status === "ok"
@@ -592,6 +611,8 @@ export function SessionBody({
           onRetry={() => void query.refetch()}
           gradeIn={owner ? id : null}
           graded={railGraded}
+          spent={spentChecks}
+          given={givenGrades}
         />
         <DeliverablesSection
           rows={deliverables}
@@ -656,17 +677,17 @@ export function SessionBody({
           project={project}
         />
         {goal && goal !== title && (
-          <p className="text-[13px] leading-relaxed text-foreground/80">
+          <p className="type-caption leading-relaxed text-foreground/80">
             {goal}
           </p>
         )}
         {!owner && (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             You can read this session. Only its owner can change it.
           </p>
         )}
         {revert.data && (
-          <p className="text-[12.5px] text-foreground/65" role="status">
+          <p className="type-meta text-foreground/65" role="status">
             Reverted {revert.data.counts.reverted}
             {revert.data.counts.partial > 0
               ? ` · ${revert.data.counts.partial} partly (edited since)`
@@ -686,8 +707,8 @@ export function SessionBody({
             role="status"
             className={
               moves.notice.warning
-                ? "text-[12.5px] text-warning"
-                : "text-[12.5px] text-foreground/65"
+                ? "type-meta text-warning"
+                : "type-meta text-foreground/65"
             }
           >
             {moves.notice.text}
@@ -1135,7 +1156,7 @@ function StarterChip({ starter }: { starter: SessionStarter }) {
 const ROW =
   "flex items-start gap-3 rounded-lg bg-foreground/[0.02] px-3 py-2.5 ring-1 ring-inset ring-foreground/10";
 const DOOR =
-  "rounded-sm text-[12.5px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground/70 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * The session's room: its name, when the newest message landed and what it
@@ -1201,16 +1222,16 @@ export function RoomSection({
                   kind="channel"
                   id={channelId}
                   href={href}
-                  className="break-words rounded-sm text-[13px] font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="break-words rounded-sm type-caption font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {label}
                 </BesideFirstLink>
               ) : (
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="type-caption font-medium text-foreground">
                   {label}
                 </span>
               )}
-              <span className="text-[12px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {room.lastAt ? (
                   <>
                     last message <When at={room.lastAt} />
@@ -1221,7 +1242,7 @@ export function RoomSection({
               </span>
             </p>
             {room.latest && (
-              <p className="line-clamp-2 break-words text-[12.5px] text-foreground/75">
+              <p className="line-clamp-2 break-words type-meta text-foreground/75">
                 <span className="font-medium text-foreground/85">
                   {room.latest.author}:
                 </span>{" "}
@@ -1367,7 +1388,7 @@ function DeliverablesSection({
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <DeliverableLabel row={r} />
               {(lanes.get(r.key)?.length ?? 0) > 0 && (
-                <p className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-foreground/65">
+                <p className="flex flex-wrap items-baseline gap-x-2 type-meta text-foreground/65">
                   <span>{t("session.deliverables.lanes")}</span>
                   {lanes.get(r.key)!.map((lane) => {
                     const href = hrefFor(lane.id);
@@ -1388,7 +1409,7 @@ function DeliverablesSection({
                 </p>
               )}
             </div>
-            <span className="shrink-0 text-[12px] text-foreground/65">
+            <span className="shrink-0 type-meta text-foreground/65">
               {resolveStatusLabel(r.done ? "done" : "pending")}
             </span>
           </>
@@ -1415,7 +1436,7 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
       return (
         <ObjectPageLink
           href={href}
-          className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {row.label}
         </ObjectPageLink>
@@ -1423,7 +1444,7 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
     }
   }
   return (
-    <span className="break-words text-[13px] text-foreground/85">
+    <span className="break-words type-caption text-foreground/85">
       {row.label}
     </span>
   );
@@ -1442,15 +1463,19 @@ const VERDICT_MARK: Record<
  * What "done" means for this session, criterion by criterion, with the
  * current verdict. OMITTED when it declares none; a failed read says so.
  * For the owner (`gradeIn`), a criterion handed to them to grade is graded
- * right under it (`CriterionGrade`), and Needs you leaves it out.
+ * right under it (`CriterionGrade`), and Needs you leaves it out. So is one
+ * the AI's automatic checks are spent on (`spent`), which nobody asks them.
+ * One they graded (`given`), pass or fail, keeps a door to change the grade.
  */
-function CriteriaSection({
+export function CriteriaSection({
   rows,
   verdict,
   failed,
   onRetry,
   gradeIn,
   graded,
+  spent,
+  given,
 }: {
   rows: CriterionRow[];
   /** The ONE verdict mark (`criteriaVerdictMark`) — the strip and the list draw it too. */
@@ -1461,6 +1486,10 @@ function CriteriaSection({
   gradeIn: string | null;
   /** The criteria graded here (`railGradedKeys`); Needs you grades the rest. */
   graded: ReadonlySet<string>;
+  /** The criteria whose automatic checks are spent (`checksSpent`). */
+  spent: ReadonlySet<string>;
+  /** The grades the owner gave, by criterion. */
+  given: ReadonlyMap<string, "pass" | "fail">;
 }) {
   if (failed) {
     return (
@@ -1492,25 +1521,42 @@ function CriteriaSection({
           const mark = r.verdict
             ? VERDICT_MARK[r.verdict]
             : { icon: CircleDashed, tone: "text-foreground/45" };
-          const word = resolveStatusLabel(r.verdict ?? "pending");
+          const word = r.held
+            ? objectViewsT()(`criterion.held.${r.held}`)
+            : resolveStatusLabel(r.verdict ?? "pending");
           return (
             <>
               <RowMark icon={mark.icon} tone={mark.tone} />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
+                  <span className="min-w-0 flex-1 break-words type-caption text-foreground/85">
                     {r.statement}
                     {!r.required && (
                       <span className="text-foreground/55"> · optional</span>
                     )}
                   </span>
-                  <span className="shrink-0 text-[12px] text-foreground/65">
-                    {word}
-                  </span>
+                  {!r.held && (
+                    <span className="shrink-0 type-meta text-foreground/65">
+                      {word}
+                    </span>
+                  )}
                 </p>
-                {gradeIn && graded.has(r.key) && r.verdict !== "pass" && (
-                  <CriterionGrade sessionId={gradeIn} criterionKey={r.key} />
+                {/* A reason, not one word: its own line, or it squeezes the statement. */}
+                {r.held && (
+                  <p className="type-meta text-foreground/65">{word}</p>
                 )}
+                {gradeIn &&
+                  (given.has(r.key) ||
+                    ((graded.has(r.key) || spent.has(r.key)) &&
+                      r.verdict !== "pass")) && (
+                    <CriterionGrade
+                      sessionId={gradeIn}
+                      criterionKey={r.key}
+                      held={r.held}
+                      spent={spent.has(r.key)}
+                      given={given.get(r.key)}
+                    />
+                  )}
               </div>
             </>
           );

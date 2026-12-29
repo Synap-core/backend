@@ -31,25 +31,25 @@
  *   (services/pod-health/notify.ts), which is produced but raises no typed
  *   domain event of its own (not mapped).
  */
+export const CONNECTOR_AUTH_EXPIRE_EVENT = "connector.auth_expire.completed";
+export const INTELLIGENCE_DEGRADE_EVENT = "intelligence.degrade.completed";
+export const ISSUER_APPROVAL_EVENT = "issuer.approval.requested";
+
 export const NOTIFICATION_EVENT_TYPE_MAP: Record<string, string> = {
   // notify-connector-unhealthy.ts / notify-service-unhealthy.ts — a
   // live health probe found a dead connection. "auth_expire" because the
   // default cause this helper asserts is an expired/invalid credential.
-  "connector.auth.expired": "connector.auth_expire.completed",
+  "connector.auth.expired": CONNECTOR_AUTH_EXPIRE_EVENT,
 
   // notify-service-unhealthy.ts → notifyConnectorUnhealthy() with an
   // overridden notificationType — an intelligence service's /health probe
   // came back degraded or unhealthy.
-  "system.intelligence_degraded": "intelligence.degrade.completed",
-
-  // notify-capability-updates.ts — the boot reconcile found capabilities
-  // whose CP template drifted under `updatePolicy:"notify"`.
-  "system.capability_update_available": "capability.update.completed",
+  "system.intelligence_degraded": INTELLIGENCE_DEGRADE_EVENT,
 
   // hub-protocol/rest/setup.ts — an unrecognized JWT issuer registered
   // itself as pending; a pod admin must approve it. "requested" (not
   // "completed") because approval is exactly the step still outstanding.
-  "system.issuer_pending_approval": "issuer.approval.requested",
+  "system.issuer_pending_approval": ISSUER_APPROVAL_EVENT,
 };
 
 /** Event source for every mapped alert — a probe/boot report, not a user request. */

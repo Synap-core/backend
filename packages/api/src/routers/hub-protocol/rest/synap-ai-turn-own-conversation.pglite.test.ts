@@ -285,6 +285,32 @@ describe("a bounded Synap AI turn reads its own conversation", () => {
     );
   });
 
+  it("without the recent entities when it asks so, and with them when it does not", async () => {
+    const real = h.client!.query.bind(h.client);
+    const asked: string[] = [];
+    const spy = vi
+      .spyOn(h.client!, "query")
+      .mockImplementation(async (...args: Parameters<typeof real>) => {
+        asked.push(args[0]);
+        return (await real(...args)) as never;
+      });
+    // The table a statement reads, not one a permission check inside it names.
+    const readsEntities = () =>
+      asked.some((s) => /from "(\w+)"/i.exec(s)?.[1] === "entities");
+    try {
+      const url = `/api/hub/threads/${TURN_CHANNEL}/context`;
+      const lean = await ok<Record<string, unknown>>(
+        await turn(`${url}?recentEntities=false`)
+      );
+      expect(readsEntities()).toBe(false);
+      const full = await ok<Record<string, unknown>>(await turn(url));
+      expect(readsEntities()).toBe(true);
+      expect(lean).toEqual({ ...full, recentEntities: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("its active session", async () => {
     const session = await ok<{ id: string } | null>(
       await turn(`/api/hub/sessions/active?channelId=${TURN_CHANNEL}`)
@@ -304,6 +330,7 @@ describe("a bounded Synap AI turn reads its own conversation", () => {
 describe("another conversation stays outside the turn", () => {
   it.each([
     `/api/hub/threads/${OTHER_CHANNEL}/context`,
+    `/api/hub/threads/${OTHER_CHANNEL}/context?recentEntities=false`,
     `/api/hub/sessions/active?channelId=${OTHER_CHANNEL}`,
     `/api/hub/compacted-states/latest?channelId=${OTHER_CHANNEL}`,
   ])("%s is refused (403), never read", async (url) => {

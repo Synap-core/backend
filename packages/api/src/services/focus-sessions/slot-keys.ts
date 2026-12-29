@@ -26,7 +26,11 @@
  * import it without becoming DB-bound (the `expected-label.ts` precedent).
  */
 
-import { deriveSlotKeys, stampSlotKeys } from "@synap-core/types/units";
+import {
+  deriveSlotKeys,
+  slotKeyBase,
+  stampSlotKeys,
+} from "@synap-core/types/units";
 import { normalizeExpectedLabel } from "./expected-label.js";
 
 export { deriveSlotKeys, stampSlotKeys };
@@ -322,11 +326,7 @@ export function freshKeyOverRetired(
     return undefined;
   }
   const taken = new Set(deriveSlotKeys(outputs).filter(Boolean) as string[]);
-  const base =
-    norm
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 56) || "question";
+  const base = slotKeyBase(label);
   for (let n = 2; ; n++) {
     const key = `${base}-${n}`;
     if (!taken.has(key)) return key;

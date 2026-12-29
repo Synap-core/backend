@@ -8,13 +8,16 @@
  */
 
 import { useParams, useRouter } from "next/navigation";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { PersonObject } from "../_lib/person-object";
 
 const FRAME = consoleFrame({
-  label: navLabel("members"),
+  get label() {
+    return navWord("members");
+  },
   href: navHref("members"),
 });
 

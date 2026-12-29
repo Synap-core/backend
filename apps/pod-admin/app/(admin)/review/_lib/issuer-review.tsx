@@ -140,10 +140,10 @@ export function IssuerScopePicker({
               onValueChange={() => toggle(s.value)}
             />
             <span className="flex flex-col">
-              <span className="text-[12.5px] font-medium text-foreground">
+              <span className="type-meta font-medium text-foreground">
                 {s.label}
               </span>
-              <span className="text-[11px] text-foreground/65">
+              <span className="type-label text-foreground/65">
                 {s.description}
               </span>
             </span>
@@ -151,7 +151,7 @@ export function IssuerScopePicker({
         ))}
       </div>
       {selected.length === 0 && (
-        <p className="mt-2 text-[11.5px] text-status-down">
+        <p className="mt-2 type-meta text-status-down">
           Select at least one scope.
         </p>
       )}
@@ -196,14 +196,14 @@ export function IssuerApproveModal({
           <span className="font-medium">Approve {issuer.displayName}</span>
         </ModalHeader>
         <ModalBody className="gap-3 pb-2">
-          <p className="font-mono text-[11.5px] text-foreground/65">
+          <p className="font-mono type-meta text-foreground/65">
             {issuer.issuerUrl}
           </p>
           <div>
-            <p className="mb-1 text-[12.5px] font-medium text-foreground">
+            <p className="mb-1 type-meta font-medium text-foreground">
               Allowed scopes
             </p>
-            <p className="mb-2 text-[11.5px] text-foreground/65">
+            <p className="mb-2 type-meta text-foreground/65">
               Pick what this issuer is allowed to do on this pod.
             </p>
             <IssuerScopePicker selected={selected} onChange={setSelected} />

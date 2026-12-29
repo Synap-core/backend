@@ -25,7 +25,7 @@
  *            one-shots that notify (update outcome, heal notices).
  *   both   — the event-loop watch (each process measures its own), the side
  *            -effect reactors (an event is appended in both processes, and
- *            `emitSideEffects` runs its reactors where it is called), the jobs
+ *            `fanOutSideEffects` runs its reactors where it is called), the jobs
  *            IoC slots (filled functions start nothing; a slot read by code in
  *            either process is filled in both), the skill runner warm-up
  *            (capabilities run from requests and from jobs).
@@ -395,6 +395,22 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "chat-turn-stop-listener",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "the API runs the chat turns; a stop another API process took reaches this one by NOTIFY",
+    async start({ log }) {
+      const { startChatTurnStopListener } = await import("@synap/api");
+      startChatTurnStopListener().catch((err) => {
+        log.error(
+          { err },
+          "Chat turn stop listener failed to start (non-fatal, a stop reaches only the process that took it)"
+        );
+      });
+    },
+  },
+  {
     key: "event-stream-relay-listener",
     runsIn: ["api"],
     phase: "boot",
@@ -418,11 +434,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     key: "side-effect-reactors",
     runsIn: ALL_ROLES,
     phase: "listening",
-    why: "emitSideEffects runs its reactors in the process that appends the event",
+    why: "the fan-out runs its reactors in the process that appends the event",
     async start() {
       const api = await import("@synap/api");
       // Every reactor of every package registers HERE, in every role
-      // (finding 89d03b7b). `emitSideEffects` runs only the reactors
+      // (finding 89d03b7b). `fanOutSideEffects` runs only the reactors
       // registered in the process that emits: on a split pod the API emits
       // the moves it makes and the worker the ones its jobs make, so a
       // reactor registered in one process only is silently skipped in the
@@ -430,74 +446,59 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `registerReactor` call of packages/*/src and refuses one this
       // starter does not reach; `__tests__/split-reactors-*.test.ts` boot
       // each role and read the registry.
-      // IoC: fill the pod-wide proposal notification seam, so a proposal
-      // filed by a @synap/jobs writer reaches the pod owner + admins without
-      // jobs importing @synap/api. Registered before the boss branch: the
-      // registry is process-global, and `emitSideEffects` already no-ops
-      // when pg-boss is unavailable (LOCAL_MODE).
-      api.registerPodWideProposalReactor();
-      // A proposal's decision, owed by its move: its bell rows are actioned
-      // and the channel it came from is told.
-      api.registerProposalSettleReactor();
-      // Same seam for session dependencies: the close door emits
-      // `focus_session.closed`, this reactor derives whether the last open
-      // blocker just went away and files ONE `session.unblocked` notification.
-      api.registerSessionUnblockReactor();
-      // The owed run end and close of a session: its lead is woken when a
-      // lane's run ends blocked or failed or the lane ends, and a run that
-      // ended blocked on its person waits for the answer to wake it, each
-      // through a `wake_session` Wait (plan "One wake door", D1a, D4a).
-      api.registerSessionWakeReactor();
+      // (A proposal of no space reaching the pod's owner and admins, a
+      // proposal's decision settling its bell rows and telling its room,
+      // the proposals a move made moot retired, and an import run with no
+      // proposal left to decide closed are built-in rules now,
+      // `builtin:pod-wide-proposal-told`,
+      // `builtin:decided-proposal-settles`, `builtin:moot-proposals-retire`
+      // (and its slot sibling),
+      // `builtin:declined-import-run-closes`, their effects registered with
+      // the reactions' effects.)
+      // (A session's run end and close wake whoever waits on the news, write
+      // its closing report, grade an ended run and move its goal on built-in
+      // rules now, their effects registered with the reactions' effects
+      // below.)
       // (A child run working a step of another run settles that step on its
       // own Wait now, `settle_stage_child`, registered with the Waits'
       // effects below: W5a.)
       // (A lane closed done meets its parent's output on a built-in rule
       // now, `builtin:lane-delivers-to-parent`, its effect registered with
       // the reactions' effects below: R5b.)
-      // Same seam, entity writes: a `proposed` decision opens ONE owed ask
-      // slot for the person; a decision resolved elsewhere retires it.
-      api.registerDecisionAskReactor();
       // (A blocked run's question, and the answers to "Choose an agent",
       // "Nobody started this run", the self-healing card and the pod-care
       // card, go through the question kinds on built-in rules now, their
       // effects registered with the reactions' effects below: R5c.)
-      // Same two events (a run closed, a goal moved or its loop switched on):
-      // the goal proposes its next run while a required criterion is unmet.
-      api.registerGoalLoopReactor();
-      // Same close event: the session document gains its structured closing
-      // report (outcome, definition of done, outputs, decisions).
-      api.registerClosingReportReactor();
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();
+      // An html page created: queue its small picture (updates are heard by
+      // the after-save reactor above).
+      api.registerPagePreviewHook();
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
-      // Every transition, from every writer (a person, an agent, an automation,
-      // a hold resume, a reaction): the undecided proposals the move made moot
-      // are retired with their reason (`retire-satisfied-reactor.ts`).
-      api.registerRetireSatisfiedProposalsReactor();
-      // A proposal's move that leaves an import run with every proposal
-      // declined closes that run at once (`import-run-declined-reactor.ts`).
-      api.registerImportRunDeclinedReactor();
       // A fact that changes a needs-you row: one projection job (off unless
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
-      // An agent's hand-off to the person, owed by its write: the push.
-      api.registerSessionNeedsYouReactor();
+      // (An agent's hand-off is pushed on a built-in rule now,
+      // `builtin:handed-to-you-is-pushed`.)
       // A refused agent's session is marked blocked; the person's Allow (the
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();
-      // A playbook run the pod ran has closed: one job grades its criteria.
-      api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
-      // trigger (rate-limited) and the pod's own sweep of what it acts on.
-      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      // trigger (rate-limited). Only reactors that opt in hear an observation
+      // (plan c9b5b7ac D5a); the rules engine is one.
       api.registerObservationReactors();
       // A stored code-host delivery (`inbound_deliveries`, source
       // `github-app`) is acted on from its row by this handler, in the door's
       // inline attempt and in the sweeper's retries, whichever process runs it.
       api.registerCodeHostDeliveryHandler();
+      // The same for the provider webhooks (Cal.com and its siblings).
+      api.registerInboundWebhookHandlers();
+      const { registerChannelGatewayHandler } =
+        await import("../routers/channel-gateway.js");
+      registerChannelGatewayHandler();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -557,47 +558,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
         );
       }
-    },
-  },
-  {
-    key: "pg-boss-workers",
-    runsIn: WORKER_SIDE,
-    phase: "listening",
-    why: "the job workers, pg-boss maintenance and its cron clock run in one process",
-    async start(ctx) {
-      if (ctx.localMode) return;
-      // Start pg-boss job queue
-      try {
-        const { startBoss, registerAllWorkers } = await import("@synap/jobs");
-        await startBoss();
-        await registerAllWorkers();
-        ctx.boss.started = true;
-      } catch (err) {
-        ctx.log.error(
-          { err },
-          "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
-        );
-      }
-    },
-  },
-  {
-    key: "outbox-owed-listener",
-    runsIn: ["all", "worker"],
-    phase: "listening",
-    detached: true,
-    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
-    async start({ localMode, log }) {
-      if (localMode) return;
-      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
-      // background side (the sweeper's own). The claim keeps it exactly-once
-      // beside an inline dispatch and the sweeper, which stays the safety net.
-      const { startOutboxOwedListener } = await import("@synap/events");
-      startOutboxOwedListener().catch((err) => {
-        log.error(
-          { err },
-          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
-        );
-      });
     },
   },
   {
@@ -674,14 +634,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
 
       // IoC: after each official catalog sync (10 min), converge the
       // installed capabilities whose template a publish changed — the
-      // boot reconcile's door, narrowed. Deferred drift surfaces
-      // as the same grouped bell item.
+      // boot reconcile's door, narrowed. A new version waits, said in one line.
       {
         const { registerOfficialCatalogSyncedHandler } =
           await import("@synap/jobs/workers/cp-catalog-sync.js");
         const {
           reconcileChangedCapabilityTemplates,
-          notifyCapabilityUpdatesAvailable,
           syncSpaceUpdateNotices,
           installOfficialAgentTemplates,
           selfHealAgentTemplateLinks,
@@ -699,9 +657,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           // skip them.
           await installOfficialAgentTemplates();
           await selfHealAgentTemplateLinks();
-          // An update of a space's template may have just arrived: the pod's
-          // admins are told. Never throws.
-          await syncSpaceUpdateNotices();
           // Synap's renderer bundle: installed on a plan pod's first sync,
           // updated under the pod's ONE update setting after its soak. Its
           // own failure never stops the capability converge.
@@ -723,8 +678,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           } catch (err) {
             log.error({ err }, "Renderer bundle update pass FAILED");
           }
-          const report = await reconcileChangedCapabilityTemplates();
-          if (report) await notifyCapabilityUpdatesAvailable(report);
+          try {
+            await reconcileChangedCapabilityTemplates();
+          } finally {
+            // An update may have just arrived: who can say yes is told, in one
+            // line. Never throws.
+            await syncSpaceUpdateNotices();
+          }
         });
         log.info("Registered catalog-synced reconcile handler (IoC)");
       }
@@ -822,6 +782,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/session-recall-worker.js");
         const { registerEndedRunGrader } =
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
+        const { registerGoalCounter } =
+          await import("@synap/jobs/workers/goal-count-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerSessionBlockSweeper } =
@@ -830,8 +792,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/inbound-attachment-worker.js");
         const { registerEntityMediaCopyRunner } =
           await import("@synap/jobs/workers/entity-media-copy-worker.js");
-        const { registerDevLoopRunner } =
-          await import("@synap/jobs/workers/dev-loop-worker.js");
         const { registerObservationDoor } =
           await import("@synap/jobs/utils/observation-door.js");
         const { registerEventSyncRunner } =
@@ -840,16 +800,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/connection-sync-run.js");
         const { registerStaleProposalRunner } =
           await import("@synap/jobs/workers/stale-proposal-cron.js");
-        const { registerBrokenAutomationRunner } =
-          await import("@synap/jobs/workers/broken-automation-cron.js");
         const { registerCleanupPackRunner } =
           await import("@synap/jobs/workers/pod-hygiene-cleanup-pack-cron.js");
         const { registerNotificationCreator } =
           await import("@synap/jobs/utils/notification-creator.js");
         const { registerParkedEventsSignal } =
           await import("@synap/jobs/workers/lifecycle-transition-sweeper.js");
-        const { registerEventEndRunner } =
-          await import("@synap/jobs/workers/event-end-cron.js");
         const { registerKeyGrantAudience } =
           await import("@synap/jobs/workers/webhook-worker.js");
         const { registerExternalAgentPoller } =
@@ -864,8 +820,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/session-recap.js");
         const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
           await import("@synap/jobs/workers/needs-you-projection.js");
-        const { registerSignalRouter } =
-          await import("@synap/jobs/utils/proactive-post.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
@@ -894,6 +848,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const { registerServiceHealthNotifier } =
           await import("@synap/jobs/workers/intelligence-health-check.js");
         const api = await import("@synap/api");
+        // Every pending proposal belongs to a session: one filed with none is
+        // bound to its person's standing Pod care session.
+        const { registerProposalSessionBinder } =
+          await import("@synap/database");
+        registerProposalSessionBinder(api.bindProposalToStandingSession);
         registerCapabilityExecutor((input) => api.executeCapability(input));
         // ONE need resolver (0426): an automation `capability` node that names
         // a need runs the verb of the provider its space bound to it.
@@ -947,6 +906,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // dual-run runs the judge once. Unfilled, the Wait stays
         // hold-resume's (`left_to_hold_resume`).
         registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+        // The same retry for criteria a judge could not grade on a session no
+        // gate holds: it goes on, or has closed. Unfilled, the Wait waits.
+        registerWaitEffect("regrade_checks", api.regradeChecksWaitEffect);
         // A decision's timeout arm, on time (W5c): its Wait at `answerBy`
         // settles it through the same door the hourly sweep uses (only the
         // person's default decides; anything else reminds).
@@ -975,7 +937,19 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // switches it on: off logs only, shadow records what it would do.
         registerWaitEffect("close_proposal", api.closeProposalWaitEffect);
         registerWaitEffect("stale_session", api.staleSessionWaitEffect);
-        registerWaitCoveragePass((now) => api.coverMootWaits(now));
+        registerWaitCoveragePass("moot", (now) => api.coverMootWaits(now));
+        // A cron automation's slot fires only from its Wait: `run_flow`
+        // starts the slot's run, and the `schedule` pass arms a missing slot.
+        const { coverScheduleWaits, scheduleRunFlowWaitEffect } =
+          await import("@synap/jobs/workers/automation-schedule-waits.js");
+        registerWaitEffect("run_flow", scheduleRunFlowWaitEffect);
+        registerWaitCoveragePass("schedule", coverScheduleWaits);
+        // An event's end moves the session bound to it to its `post` step;
+        // the `event_end` pass arms an end that moved.
+        registerWaitEffect("advance_stage", api.eventEndWaitEffect);
+        registerWaitCoveragePass("event_end", (now) =>
+          api.coverEventEndWaits(now)
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -996,16 +970,16 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         });
         // The reactions reactor: the effects whose door is api-side, one
         // array per area (`services/reactions/areas/<area>.ts`, api), all
-        // registered here. Unfilled, a rule's writes are skipped and logged
-        // `effect_unavailable`.
+        // registered here. Unfilled, a rule's job fails and is retried
+        // (`effect_unavailable`).
         for (const effect of api.REACTION_AREA_EFFECTS) {
           registerReactionEffect(effect);
         }
-        // The words of the notices built-in rules send (R5d): a session that
-        // ENDED with required criteria still unmet is news its owner is told
-        // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
-        // notice re-derives the verdict from `session_evaluations`.
-        api.registerCriteriaUnmetNotice();
+        // The words of the notices built-in rules send (R5d), declared per
+        // area beside its effects.
+        for (const notice of api.REACTION_AREA_NOTICES) {
+          api.registerReactionNotice(notice.type, notice.build);
+        }
         // The relations' declarations (a parent's roll-up, pod default 1)
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.
@@ -1064,6 +1038,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
         registerEndedRunGrader((d) => api.gradeEndedRun(d));
+        registerGoalCounter((trackId) => api.recheckGoal(trackId));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());
@@ -1083,10 +1058,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // Entity media copy: the reactor enqueues after an entity write;
         // the api-side runner fetches + stores + records systemData.media.
         registerEntityMediaCopyRunner((input) => api.runEntityMediaCopy(input));
-        // Dev loop (plan v5 T2): the observation door enqueues a fact the
-        // pod acts on (`dev.pr_merged`); the api-side runner moves the
-        // sessions it is about (the merge sweeper).
-        registerDevLoopRunner((input) => api.runDevLoopObservation(input));
         // ONE observation writer: an automation's `record_observation`
         // step records an outside fact (a GitHub webhook read into
         // `dev.pr_merged`) through the observation door's own checks.
@@ -1111,7 +1082,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
               })
             : api.runScheduledConnectionSyncs(data.reason ?? "cron")
         );
-        registerEventEndRunner(() => api.runEventEnd());
         // D7: a key-bound webhook's domain events are delivered only when
         // the key's grant reads the subject — the API's access layer.
         // Unfilled, the fan-out sends key-bound subscriptions nothing.
@@ -1149,7 +1119,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           }
           return { stale, lapsed };
         });
-        registerBrokenAutomationRunner(() => api.scanBrokenAutomations());
         registerCleanupPackRunner(() => api.fileCleanupPacks());
         // The ONE notification write door, reached from jobs. Until this
         // call, three jobs producers inserted into `notifications` directly,
@@ -1164,7 +1133,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
         registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
         registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
-        registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door
         // (in-app + Discord notice, 6h dedup) across the api↔jobs dep.
@@ -1177,9 +1145,50 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await api.raiseParkedEventSignals(types);
         });
         log.info(
-          "Registered capability / mail-feed / event-sync / event-end / session-recap / signal handlers (IoC)"
+          "Registered capability / mail-feed / event-sync / session-recap / signal handlers (IoC)"
         );
       }
+    },
+  },
+  {
+    key: "pg-boss-workers",
+    runsIn: WORKER_SIDE,
+    phase: "listening",
+    why: "the job workers, pg-boss maintenance and its cron clock run in one process; after the slots, so no job runs before the function it needs is filled",
+    async start(ctx) {
+      if (ctx.localMode) return;
+      // Start pg-boss job queue
+      try {
+        const { startBoss, registerAllWorkers } = await import("@synap/jobs");
+        await startBoss();
+        await registerAllWorkers();
+        ctx.boss.started = true;
+      } catch (err) {
+        ctx.log.error(
+          { err },
+          "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
+        );
+      }
+    },
+  },
+  {
+    key: "outbox-owed-listener",
+    runsIn: ["all", "worker"],
+    phase: "listening",
+    detached: true,
+    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
+    async start({ localMode, log }) {
+      if (localMode) return;
+      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
+      // background side (the sweeper's own). The claim keeps it exactly-once
+      // beside an inline dispatch and the sweeper, which stays the safety net.
+      const { startOutboxOwedListener } = await import("@synap/events");
+      startOutboxOwedListener().catch((err) => {
+        log.error(
+          { err },
+          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
+        );
+      });
     },
   },
   {
@@ -1231,6 +1240,15 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "messaging-webhook-ensure boot check not queued (non-fatal)"
         );
       }
+      // An automation the previous version turned off and had not announced.
+      void api
+        .announceUntoldBrokenAutomations()
+        .then((told) => {
+          if (told > 0) log.info({ told }, "Broken automations announced");
+        })
+        .catch((err) =>
+          log.warn({ err }, "Broken automations not announced at boot")
+        );
       // U4: a rollback recreates the backend, so this boot is when the
       // owner learns an update did not land. Once per update id per
       // admin (idempotent on the notification rows); a failed or absent

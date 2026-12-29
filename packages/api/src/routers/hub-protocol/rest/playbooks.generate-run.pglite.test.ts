@@ -139,7 +139,6 @@ vi.mock("../../../utils/domain-event-bridge.js", async (orig) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));
@@ -1086,6 +1085,46 @@ describe("one-shot runs stay the person's (review of the lean-runs wave)", () =>
     }
     expect(h.generateCalls).toEqual([]);
     expect(await runRows()).toEqual([]);
+  });
+
+  it("a goal override still reading a declared {param} is rendered, not handed to the model as braces", async () => {
+    const [pb] = await (h.db as any)
+      .select()
+      .from(schema.playbooks)
+      .where(eqCol(schema.playbooks.id, CAPTION));
+    await executeGenerateRun({
+      playbook: pb,
+      workspaceId: WS,
+      userId: PERSON,
+      subjectId: POST,
+      params: {},
+      runOn: null,
+      goalOverride: "Write a short caption for {post}.",
+    });
+    expect(h.generateCalls).toHaveLength(1);
+    expect(h.generateCalls[0]!.prompt).toContain(
+      "Write a short caption for Carousel 01."
+    );
+    expect(h.generateCalls[0]!.prompt).not.toContain("{post}");
+  });
+
+  it("CONTROL — an override naming no declared param is kept byte for byte", async () => {
+    const [pb] = await (h.db as any)
+      .select()
+      .from(schema.playbooks)
+      .where(eqCol(schema.playbooks.id, CAPTION));
+    await executeGenerateRun({
+      playbook: pb,
+      workspaceId: WS,
+      userId: PERSON,
+      subjectId: POST,
+      params: {},
+      runOn: null,
+      goalOverride: "Write a caption {notAParam} today.",
+    });
+    expect(h.generateCalls[0]!.prompt).toContain(
+      "Write a caption {notAParam} today."
+    );
   });
 
   it("reuse: the scheduled path returns the person's own pending draft, filing nothing new", async () => {

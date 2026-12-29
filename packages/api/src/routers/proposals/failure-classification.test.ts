@@ -246,6 +246,43 @@ describe("safeFailureSentence — user-facing, never the raw text", () => {
     ).toBeLessThanOrEqual(400);
   });
 
+  it("hides a database error's own text, keeps a sentence written over one", () => {
+    const query = Object.assign(
+      new Error('Failed query: select "id" from "entities"\nparams: x'),
+      { query: 'select "id" from "entities"' }
+    );
+    const driver = Object.assign(
+      new Error('duplicate key value violates unique constraint "names_uq"'),
+      { severity: "ERROR" }
+    );
+    const sentenceOf = (err: unknown) =>
+      safeFailureSentence(err, classifyThrownFailure(err));
+
+    // tRPC re-throws a plain error under the error's own message.
+    for (const cause of [query, driver]) {
+      const wrapped = new TRPCError({ code: "INTERNAL_SERVER_ERROR", cause });
+      expect(wrapped.message).toBe(cause.message);
+      expect(sentenceOf(wrapped)).toBe(
+        "Couldn't apply — an internal error occurred."
+      );
+    }
+    // `services/template-apply/template-items.ts` writes exactly this one.
+    const authored = "One of the new names was just taken. Review it again.";
+    for (const cause of [query, driver]) {
+      expect(
+        sentenceOf(
+          new TRPCError({ code: "CONFLICT", message: authored, cause })
+        )
+      ).toBe(authored);
+    }
+    // An authored plain error carried under its own message is no database's.
+    expect(
+      sentenceOf(
+        new TRPCError({ code: "CONFLICT", cause: new Error(authored) })
+      )
+    ).toBe(authored);
+  });
+
   it("NEVER echoes a raw non-TRPC error message", () => {
     const raw = "ECONNREFUSED 10.0.0.4:5432 while writing shard 7";
     const err = new Error(raw);

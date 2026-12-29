@@ -50,9 +50,6 @@ vi.mock("../../utils/permission-check.js", () => ({
   previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
   proposedMessageFor: vi.fn(() => "proposed"),
 }));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { surfacesRouter } from "../../routers/surfaces.js";
@@ -327,6 +324,7 @@ describe("surfaces.create (one act: the body and its edge)", () => {
     expect(none.rows).toHaveLength(0);
 
     const made = await applyCreateSurface({
+      sessionId: null,
       ownerUserId: ALICE,
       agentUserId: AGENT,
       data,
@@ -338,6 +336,7 @@ describe("surfaces.create (one act: the body and its edge)", () => {
     });
     // A second approval finds the same body and the same edge.
     const twice = await applyCreateSurface({
+      sessionId: null,
       ownerUserId: ALICE,
       agentUserId: AGENT,
       data,

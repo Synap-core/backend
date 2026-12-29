@@ -164,11 +164,11 @@ export function bounceReceipt(
 }
 
 /**
- * The bounce kinds whose `/open` page draws their map (decision 2fc8b713,
- * 3 Dec 2026: members see the map too). A pod admin is sent to the console
- * page, which opens on the same map (`openRedirect`); everyone else gets it
- * on `/open` itself, within what they can read. A project is hosted since
- * lane G2: its page (`ProjectView`) opens on its Home, its map a tab away.
+ * The bounce kinds whose `/open` page draws their Home and map (decision
+ * 0aff1d8a: a member lands on the space's Home). A pod admin is sent to the
+ * console page, which opens on the same Home (`openRedirect`); everyone else
+ * gets it on `/open` itself, within what they can read. A project is hosted
+ * since lane G2: its page (`ProjectView`) does the same.
  */
 export const MAP_OPEN_TYPES = ["workspace"] as const;
 export type MapOpenType = (typeof MAP_OPEN_TYPES)[number];

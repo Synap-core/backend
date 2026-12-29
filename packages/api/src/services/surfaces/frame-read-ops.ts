@@ -84,6 +84,11 @@ import {
   podHealthAnswer,
   surfacesOfAnswer,
   cellInstanceAnswer,
+  SESSION_OPEN_ASKS_DEFAULT_LIMIT,
+  SESSION_OPEN_ASKS_MAX_LIMIT,
+  SESSION_OPEN_ASKS_SCAN_MAX,
+  sessionOpenAsksAnswer,
+  type SessionOpenAsksAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -565,8 +570,9 @@ async function readRecentAutomationRuns(
       )
     )
     .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
+  const { listedError } = await import("../runs/run-content.js");
   return runs.map((run) => ({
-    run,
+    run: { ...run, errorMessage: listedError(run.errorMessage) },
     steps: steps.filter((s) => s.runId === run.id),
   }));
 }
@@ -596,6 +602,8 @@ export async function runFrameReadOp(
      * person's whole floor.
      */
     inSpaces?: readonly string[];
+    /** The reader is the command bar: `palette.search` names every space. */
+    commandBar?: boolean;
   }
 ): Promise<unknown> {
   if (projectFilter) {
@@ -887,6 +895,17 @@ export async function runFrameReadOp(
         slot: required(op, "a slot", str(p.slot)),
       });
     }
+    // The questions waiting on the viewer (frame contract 63): the owed read
+    // in the door's space, narrowed to the project under a filter (the space
+    // AND the project, their intersection). A project LENS reads it once over
+    // the project instead (`readProjectOpenAsks`).
+    case "sessions.openAsks": {
+      return readOpenAsks(
+        ctx,
+        p,
+        defined({ workspaceId: ws, projectId: narrowTo })
+      );
+    }
     // One request (frame contract 36): the read a proposal card draws from,
     // the viewer's own `proposals.get` projected lean; a request the viewer
     // may not see is NOT_FOUND, never told apart from one that is not there.
@@ -1018,6 +1037,13 @@ export async function runFrameReadOp(
         ),
         limit
       );
+    }
+    case "relations.types": {
+      // The relation types a link may carry (frame contract 61): the
+      // procedure the app's own picker reads, in the door's space (its
+      // context), with its own floor.
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsRouter.createCaller(ctx).listTypes();
     }
     case "events.window": {
       // What happened in a window (frame contract 33): THE events door
@@ -1182,7 +1208,13 @@ export async function runFrameReadOp(
       return paletteSearchAnswer(
         await runPaletteSearch(
           viewerCtx,
-          workspaceId ? { kind: "space", workspaceId } : { kind: "pod" },
+          workspaceId
+            ? {
+                kind: "space",
+                workspaceId,
+                everySpace: surface?.commandBar === true,
+              }
+            : { kind: "pod" },
           p
         )
       );
@@ -1760,6 +1792,27 @@ export async function runFrameReadOp(
         params: pageReadParams(str(p.params)),
       });
     }
+    // The viewer's own live source (frame contract 62): the door let only a
+    // signed-in person through.
+    case "source.live":
+    case "source.image": {
+      const reads = await import("./frame-source-reads.js");
+      const parentId = str(p.parentId);
+      const at = {
+        userId: viewerCtx.userId!,
+        provider: required(op, "a provider", str(p.provider)),
+        kind: required(op, "a kind", str(p.kind)),
+        ...(parentId ? { parentId } : {}),
+      };
+      if (op === "source.image") {
+        return reads.readSourceImage({
+          ...at,
+          id: required(op, "an id", str(p.id)),
+        });
+      }
+      const cursor = str(p.cursor);
+      return reads.readSourceLive({ ...at, ...(cursor ? { cursor } : {}) });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -1947,6 +2000,59 @@ export async function readProjectWorkGraph(
     workspaceId: null,
     projectId,
     trackId: goalParam("work.graph", p),
+  });
+}
+
+/**
+ * `sessions.openAsks` (frame contract 63): ONE owed read (`focusSessions.owed`,
+ * the owner floor; drafts left out) in `scope`, projected to the lean rows a
+ * list cell draws with `sessions.ask` (`sessionOpenAsksAnswer`). It reads up
+ * to `SESSION_OPEN_ASKS_SCAN_MAX` slots: not every owed slot asks something.
+ */
+async function readOpenAsks(
+  ctx: Context,
+  p: Params,
+  scope: { workspaceId?: string | string[]; projectId?: string }
+): Promise<SessionOpenAsksAnswer> {
+  const { focusSessionsRouter } =
+    await import("../../routers/focus-sessions.js");
+  const slots = await focusSessionsRouter.createCaller(ctx).owed({
+    ...scope,
+    excludeDrafts: true,
+    limit: SESSION_OPEN_ASKS_SCAN_MAX,
+  });
+  return sessionOpenAsksAnswer(
+    slots,
+    int(p.limit, 1, SESSION_OPEN_ASKS_MAX_LIMIT) ??
+      SESSION_OPEN_ASKS_DEFAULT_LIMIT,
+    SESSION_OPEN_ASKS_SCAN_MAX
+  );
+}
+
+/**
+ * The questions waiting on the viewer in a project's sessions (frame contract
+ * 63, `CELL_BRIDGE_PROJECT_MERGED_OPS`): read ONCE by the sessions' own
+ * project, never per space. No space lens (an absent one would fall back to
+ * the context's space, so the context's is cleared). A key bound to a space
+ * or granted some (`inSpaces`, the project's spaces it reads) keeps those
+ * spaces' sessions: never wider than its one-space read, and none when it
+ * reads none of them (an empty list would be no narrowing at all).
+ */
+export async function readProjectOpenAsks(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params,
+  inSpaces?: readonly string[]
+): Promise<SessionOpenAsksAnswer> {
+  if (inSpaces && inSpaces.length === 0) return sessionOpenAsksAnswer([], 0);
+  const ctx = {
+    ...viewerCtx,
+    workspaceId: null,
+    workspaceRole: undefined,
+  } as Context;
+  return readOpenAsks(ctx, p, {
+    projectId,
+    ...(inSpaces ? { workspaceId: [...inSpaces] } : {}),
   });
 }
 

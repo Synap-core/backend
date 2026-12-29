@@ -83,6 +83,7 @@ import { buildStoredConstraints } from "@synap/database";
 import { GUIDANCE_HEADING } from "@synap-core/types/guidance";
 import { loadPlaybookGuidance } from "../playbook-guidance.js";
 import {
+  buildMainTextSection,
   loadBoundPlaybookMethod,
   renderPlaybookMethod,
 } from "../playbook-method.js";
@@ -485,7 +486,17 @@ describe("every door renders the same section", () => {
       userId: USER,
     });
     if (bound.status !== "ok") throw new Error(bound.error);
-    expect(bound.text).toBe(renderPlaybookMethod({ guidance: rendered.text }));
+    // The agent holds its own goal there, so the main text follows the rules.
+    expect(bound.text).toBe(
+      renderPlaybookMethod({
+        guidance: rendered.text,
+        body: buildMainTextSection(
+          PLAYBOOK,
+          "Draft a first message",
+          "Draft it"
+        ).text,
+      })
+    );
 
     const runId = randomUUID();
     await q(

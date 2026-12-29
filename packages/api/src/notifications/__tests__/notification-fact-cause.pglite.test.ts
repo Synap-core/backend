@@ -45,7 +45,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     // Delivered after commit on a pod; here the row stays owed to be read.
     dispatchOwed: async () => 0,
   };
@@ -57,7 +56,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";

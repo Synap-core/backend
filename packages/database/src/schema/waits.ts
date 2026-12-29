@@ -22,11 +22,12 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  TransitionCause,
-  TransitionSubjectType,
-} from "@synap-core/types/lifecycle";
-import { WAIT_STATES, type WaitEffect } from "@synap-core/types/waits";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
+import {
+  WAIT_STATES,
+  type WaitEffect,
+  type WaitSubjectType,
+} from "@synap-core/types/waits";
 
 export const waits = pgTable(
   "waits",
@@ -35,8 +36,8 @@ export const waits = pgTable(
     /** The owner: the person the Wait acts for (read floor, fact floor). */
     userId: text("user_id").notNull(),
     workspaceId: uuid("workspace_id"),
-    /** `TransitionSubjectType`: what waits. */
-    subjectType: text("subject_type").$type<TransitionSubjectType>().notNull(),
+    /** `WaitSubjectType`: what waits (a transition subject, or an automation). */
+    subjectType: text("subject_type").$type<WaitSubjectType>().notNull(),
     subjectId: text("subject_id").notNull(),
     /** A part of the subject (a question's key, a stage); null = the subject itself. */
     subjectPart: text("subject_part"),

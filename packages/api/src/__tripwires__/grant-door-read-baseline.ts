@@ -26,7 +26,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /apps",
   "GET /apps/:id",
   "GET /attention/count",
-  "GET /attention/lens-page",
   "GET /attention/needs-you",
   "GET /auth/key-state",
   "GET /automations/:automationId",

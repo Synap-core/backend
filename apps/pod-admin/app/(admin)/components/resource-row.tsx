@@ -67,6 +67,12 @@ interface ResourceRowProps {
    * under the text, so a phone row never squeezes the headline to a sliver.
    */
   wrap?: boolean;
+  /**
+   * With `wrap`, for a slot that can be wide (a run of chips): it sits on the
+   * primary line's row while it fits, at every width, else drops under the
+   * text and wraps within itself.
+   */
+  actionsFlow?: boolean;
 }
 
 export function ResourceRow({
@@ -81,6 +87,7 @@ export function ResourceRow({
   expanded,
   actions,
   wrap = false,
+  actionsFlow = false,
 }: ResourceRowProps) {
   const interactive = !!onSelect;
   // The primary button is described by the row's subline and its mark, so
@@ -115,7 +122,9 @@ export function ResourceRow({
           />
         ) : null)}
 
-      <div className="min-w-0 flex-1 flex flex-col">
+      <div
+        className={`min-w-0 flex-1 flex flex-col ${actionsFlow ? "basis-32" : ""}`}
+      >
         {interactive ? (
           <button
             type="button"
@@ -128,14 +137,14 @@ export function ResourceRow({
             className="block w-full min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <span
-              className={`${wrap ? "line-clamp-2" : "block truncate"} text-[13px] font-medium text-foreground`}
+              className={`${wrap ? "line-clamp-2" : "block truncate"} type-caption font-medium text-foreground`}
             >
               {primary}
             </span>
           </button>
         ) : (
           <span
-            className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
+            className={`${wrap ? "line-clamp-2" : "truncate"} type-caption font-medium text-foreground`}
           >
             {primary}
           </span>
@@ -143,7 +152,7 @@ export function ResourceRow({
         {secondary && (
           <span
             id={subId ?? undefined}
-            className="truncate text-[11.5px] text-foreground/65"
+            className="truncate type-meta text-foreground/65"
           >
             {secondary}
           </span>
@@ -171,7 +180,11 @@ export function ResourceRow({
       {actions && (
         <div
           className={
-            wrap ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0" : "shrink-0"
+            actionsFlow
+              ? "min-w-0 max-w-full pl-7"
+              : wrap
+                ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0"
+                : "shrink-0"
           }
           // Stop click propagation so the actions menu doesn't trigger
           // the row's onSelect.
@@ -237,7 +250,7 @@ export function ResourceRowEmpty({
   message?: ReactNode;
 }) {
   return (
-    <p className="px-3 py-8 text-center text-[12.5px] text-foreground/65">
+    <p className="px-3 py-8 text-center type-meta text-foreground/65">
       {message}
     </p>
   );
@@ -269,7 +282,7 @@ export function ResourceRowError({
   const t = useT(CATALOGS);
   if (compact) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
+      <span className="inline-flex flex-wrap items-center gap-x-2 type-meta text-status-down">
         {/* A failed read is announced when it appears, not only drawn. */}
         <span role="alert">{message}</span>
         {hint}
@@ -296,7 +309,7 @@ export function ResourceRowError({
         aria-hidden
       />
       <div className="min-w-0 flex-1">
-        <p role="alert" className="text-[12.5px] font-medium text-status-down">
+        <p role="alert" className="type-meta font-medium text-status-down">
           {message}
         </p>
         {hint}

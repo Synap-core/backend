@@ -74,6 +74,7 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   focus_session: "work",
   slot: "work",
   playbook_run: "work",
+  automation_run: "work",
   wait: "work",
   track: "work",
   inbox_item: "work",
@@ -111,6 +112,8 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   agent: "system",
   agent_user: "system",
   skill: "system",
+  // A send of the standing rules to an agent (`delivery-record.ts`).
+  standing: "system",
   playbook: "system",
   automation: "system",
   rule: "system",
@@ -143,6 +146,9 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   messaging_account: "system",
   external_webhook: "system",
   accessLogs: "system",
+  issuer: "system",
+  intelligence_service: "system",
+  intake: "system",
 
   // ── legacy plural twins: the permission-check `auditLog` doors write
   //    them (logged-event-types.ts "SINGULAR/PLURAL TWINS"); same stream as

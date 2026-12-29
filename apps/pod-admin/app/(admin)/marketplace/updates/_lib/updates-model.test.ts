@@ -90,8 +90,8 @@ describe("updateGroupOf — the pod's needs, never re-derived", () => {
   it("groups by what the pod says the update needs", () => {
     expect(updateGroupOf(summary({ needs: "consent" }))).toBe("consent");
     expect(updateGroupOf(summary({ needs: "choice" }))).toBe("choice");
-    // Only what the start applies by itself is said to; a space waits for a yes.
-    expect(updateGroupOf(summary({ needs: "review" }))).toBe("auto");
+    // One field changed or a whole space: both wait for a yes.
+    expect(updateGroupOf(summary({ needs: "review" }))).toBe("review");
     expect(
       updateGroupOf(summary({ needs: "review", comparedBy: "package" }))
     ).toBe("review");
@@ -130,7 +130,7 @@ describe("groupUpdates — the list's sections", () => {
     expect(groupUpdates(list).groups.map((g) => g.group)).toEqual([
       "consent",
       "choice",
-      "auto",
+      "review",
       "nothing",
     ]);
   });
@@ -319,6 +319,53 @@ describe("the decision — what applying writes", () => {
     expect(d.primary).toBe("keep");
     expect(d.changing).toBe(0);
     expect(d.keeping).toBe(2);
+  });
+
+  it("a field the catalog alone changed is taken unless its box is unticked; one refused before, only once ticked", () => {
+    const rows = [
+      {
+        rowKind: "skill" as const,
+        rowId: "r",
+        name: "S",
+        fields: [
+          {
+            key: "a",
+            label: "A",
+            state: "updates" as const,
+            base: 1,
+            desired: 2,
+            live: 1,
+          },
+          {
+            key: "b",
+            label: "B",
+            state: "yours" as const,
+            base: 2,
+            desired: 2,
+            live: 1,
+            saidNo: true as const,
+          },
+          {
+            key: "c",
+            label: "C",
+            state: "yours" as const,
+            base: 1,
+            desired: 1,
+            live: 9,
+          },
+        ],
+      },
+    ];
+    const p = plan([], { rows });
+    const said = (chosen: Record<string, "mine" | "catalog">) => {
+      const d = decisionOf(p, chosen, {}, new Set());
+      return [d.changing, d.primary, applyInput(p, chosen, {}).choices];
+    };
+    expect(said({})).toEqual([1, "update", {}]);
+    expect(said({ "r:a": "mine" })).toEqual([0, "keep", { "r:a": "mine" }]);
+    expect(said({ "r:a": "mine", "r:b": "catalog", "r:c": "catalog" })).toEqual(
+      [2, "update", { "r:a": "mine", "r:b": "catalog" }]
+    );
   });
 
   it("runs the records changes the person ticked, and says what it skips", () => {
@@ -543,10 +590,37 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
-  it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
+  it("a space whose boxes could not be read keeps the ticks of the others", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space()] });
+    expect(applyInput(p, {}, {}, new Set(["a"]))).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
+  it("sends no list when no space's boxes could be read: nothing was chosen", () => {
+    const p = plan([], { spaces: [space(), space()] });
     const input = applyInput(p, {}, {}, new Set(["a"]));
     expect("acceptItems" in input || "shownItems" in input).toBe(false);
+  });
+
+  it("a tick somebody else refused since goes; one ticked in the fold stays", () => {
+    const no = (id: string) => ({
+      ...choice(id, false),
+      saidNo: true as const,
+    });
+    const before = plan([], {
+      spaces: [space([choice("a", false), choice("b", false), no("old")])],
+    });
+    const now = plan([], {
+      spaces: [space([no("a"), choice("b", false), no("old")])],
+    });
+    const ticks = ticksAfterReload(new Set(["a", "b", "old"]), before, now);
+    expect([...ticks]).toEqual(["b", "old"]);
+    expect(applyInput(now, {}, {}, ticks)).toMatchObject({
+      acceptItems: ["b", "old"],
+      shownItems: ["b", "old"],
+    });
   });
 });
 

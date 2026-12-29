@@ -8,7 +8,12 @@
  *  - a published post lands its URL, time and outcome, and moves to Published
  *    ONCE — a re-delivery writes nothing and emits no second transition;
  *  - a Postiz post id no Synap post carries is a no-op;
- *  - another person's post carrying the same Postiz id is never touched.
+ *  - another person's post carrying the same Postiz id is never touched;
+ *  - a delivery that could not be stored is not a 2xx; one whose act failed is
+ *    finished by the retry, and each fact it owes exists once.
+ *
+ * NEGATIVE CONTROL: in record-postiz-published.ts drop the `oweEvent` (the
+ * owed updates); in webhooks-inbound.ts `storeThenAct` answer 200 in its catch.
  *
  * The payload is the one upstream Postiz sends (an ARRAY of the published
  * post — see services/postiz/record-postiz-published.ts for the source lines).
@@ -31,10 +36,11 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async (id: string) => {
     holder.dispatched.push(id);
   }),
+  // Delivered after commit on a pod; here the owed facts stay on their rows.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -51,7 +57,11 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import * as schema from "@synap/database/schema";
 import { declareLifecycle, buildStoredConstraints } from "@synap/database";
-import { webhooksInboundRouter } from "./webhooks-inbound.js";
+import { dispatchInboundDelivery } from "@synap/events";
+import {
+  registerInboundWebhookHandlers,
+  webhooksInboundRouter,
+} from "./webhooks-inbound.js";
 
 const OWNER = "owner-1";
 const OTHER = "other-1";
@@ -82,12 +92,11 @@ function ddlFor(table: PgTable): string {
   return `create table if not exists "${cfg.name}" (${columns.join(", ")});`;
 }
 
-const MIGRATION_0319 = readFileSync(
-  resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../database/migrations/0319_lifecycle_columns.sql"
-  ),
-  "utf8"
+/** Literal paths: CI reads them to know which change runs this file. */
+const migration = (path: string) =>
+  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), path), "utf8");
+const MIGRATION_0319 = migration(
+  "../../../database/migrations/0319_lifecycle_columns.sql"
 );
 
 let pg: PGlite;
@@ -144,6 +153,29 @@ async function insertPost(userId: string, postizId: string | null) {
   return e.id as string;
 }
 
+/** What became of the last delivery stored. */
+async function lastDelivery() {
+  const r = await pg.query<{
+    id: string;
+    done: boolean;
+    last_error: string | null;
+  }>(
+    `select id, dispatched_at is not null as done, last_error
+       from inbound_deliveries order by received_at desc limit 1`
+  );
+  return r.rows[0]!;
+}
+
+/** The `entity.update` facts owed for a post. */
+async function updatesOwed(id: string) {
+  const r = await pg.query<{ data: Record<string, unknown> }>(
+    `select payload->'data' as data from event_outbox
+      where type = 'entity.update.completed' and subject_key like '%' || $1`,
+    [id]
+  );
+  return r.rows.map((x) => x.data);
+}
+
 async function row(id: string) {
   const r = await pg.query<{
     status: string | null;
@@ -173,10 +205,21 @@ beforeAll(async () => {
     schema.projectMembers,
     schema.podMembers,
     schema.users,
+    schema.inboundDeliveries,
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(MIGRATION_0319);
+  await pg.exec(
+    migration("../../../database/migrations/0502_event_outbox.sql")
+  );
+  const index = migration(
+    "../../../database/migrations/0500_inbound_deliveries_source.sql"
+  ).match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"[\s\S]*?;/
+  );
+  await pg.exec(index![0]);
+  registerInboundWebhookHandlers();
   await pg.exec(
     `insert into users (id, email) values ('${OWNER}', 'o@example.test'), ('${OTHER}', 'x@example.test')`
   );
@@ -245,7 +288,10 @@ describe("POST /api/webhooks/postiz/:token", () => {
 
     const res = await deliver(TOKEN, published(POSTIZ_ID));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ updated: 1, unmatched: 0 });
+    expect(await lastDelivery()).toMatchObject({
+      done: true,
+      last_error: null,
+    });
 
     const after = await row(mine);
     expect(after.status).toBe("Published");
@@ -257,13 +303,22 @@ describe("POST /api/webhooks/postiz/:token", () => {
       "postiz-post-id": POSTIZ_ID,
     });
     expect(holder.dispatched).toHaveLength(1);
+    // The facts it wrote are owed once, as any update of a record.
+    expect(await updatesOwed(mine)).toEqual([
+      expect.objectContaining({
+        profileSlug: "post",
+        "changed.post-url": true,
+        "publish-outcome": "succeeded",
+      }),
+    ]);
 
     // Another person's post carrying the same Postiz id: untouched.
     expect(await row(theirs)).toEqual(theirsBefore);
 
     // Re-delivery: nothing written, no second transition.
     const res2 = await deliver(TOKEN, published(POSTIZ_ID));
-    expect(await res2.json()).toMatchObject({ updated: 0, unmatched: 0 });
+    expect(await res2.json()).toEqual({ received: true, deduped: true });
+    expect(await updatesOwed(mine)).toHaveLength(1);
     expect(await row(mine)).toEqual(after);
     expect(holder.dispatched).toHaveLength(1);
   });
@@ -273,7 +328,40 @@ describe("POST /api/webhooks/postiz/:token", () => {
     const before = await row(bystander);
     const res = await deliver(TOKEN, published("pz-never-scheduled"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ updated: 0, unmatched: 1 });
+    expect(await lastDelivery()).toMatchObject({
+      done: true,
+      last_error: "1 published post(s) match no post in the pod",
+    });
     expect(await row(bystander)).toEqual(before);
+  });
+
+  it("a delivery that could not be stored is not a 2xx and moves nothing", async () => {
+    const id = await insertPost(OWNER, "pz-store-down");
+    const before = await row(id);
+    await pg.exec(`alter table inbound_deliveries rename to down`);
+    const res = await deliver(TOKEN, published("pz-store-down"));
+    await pg.exec(`alter table down rename to inbound_deliveries`);
+    expect(res.status).toBe(500);
+    expect(await row(id)).toEqual(before);
+  });
+
+  it("a try that failed after storing is finished by the retry, each fact once", async () => {
+    const id = await insertPost(OWNER, "pz-crash");
+    // The status move cannot commit: its outbox is gone for this try.
+    await pg.exec(`alter table lifecycle_transition_outbox rename to down`);
+    const res = await deliver(TOKEN, published("pz-crash"));
+    await pg.exec(`alter table down rename to lifecycle_transition_outbox`);
+    expect(res.status).toBe(200);
+    expect((await row(id)).status).toBe("Scheduled");
+    const owed = await lastDelivery();
+    expect(owed.done).toBe(false);
+
+    await pg.query(
+      `update inbound_deliveries set claimed_until = null where id = $1`,
+      [owed.id]
+    );
+    expect(await dispatchInboundDelivery(owed.id)).toBe(true);
+    expect((await row(id)).status).toBe("Published");
+    expect(await updatesOwed(id)).toHaveLength(1);
   });
 });

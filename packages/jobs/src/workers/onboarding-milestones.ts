@@ -196,7 +196,7 @@ export async function handleOnboardingMilestones(): Promise<void> {
   const link = await readControlPlaneLink();
   const cpUrl = (link?.url ?? controlPlaneBaseUrl() ?? "")
     .trim()
-    .replace(/\/+$/, "");
+    .replace(/(?<!\/)\/+$/, "");
   if (!link || !cpUrl) {
     if (!loggedLinkSkip) {
       logger.info(

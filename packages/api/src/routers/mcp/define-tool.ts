@@ -27,6 +27,7 @@
  * time.
  */
 
+import { readHarmlessForms } from "./harmless-forms.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { McpToolGroupName } from "@synap-core/types/agents";
 import { z } from "zod";
@@ -617,6 +618,22 @@ export function readOnlyToolNames(): ReadonlySet<string> {
 }
 
 /**
+ * A call's raw arguments as its tool will read them: an old name's fixed ones
+ * included, a harmless form read (`harmless-forms.ts`), so a launch asked for
+ * as "true" is judged as the launch it is.
+ */
+function meantArgs(
+  name: string,
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  const wire = answering(name)?.wire;
+  return {
+    ...(wire ? readHarmlessForms(args, wire.inputSchema) : args),
+    ...reg().aliases.get(name)?.alias.fixedArgs,
+  };
+}
+
+/**
  * Why the Hub request guard never times this call out, or `null`: its tool's
  * own `untimed` (read with the call's arguments, an old name's fixed ones
  * included), else `model` for a tool that reaches outside the pod
@@ -630,7 +647,7 @@ export function toolUntimed(
   if (!def) return null;
   const untimed =
     typeof def.untimed === "function"
-      ? def.untimed({ ...args, ...reg().aliases.get(name)?.alias.fixedArgs })
+      ? def.untimed(meantArgs(name, args))
       : def.untimed;
   return untimed ?? (def.annotations?.openWorldHint ? "model" : null);
 }
@@ -647,7 +664,7 @@ export function toolRepeatable(
   const def = toolDefinition(name);
   if (!def?.repeatable) return false;
   return typeof def.repeatable === "function"
-    ? def.repeatable({ ...args, ...reg().aliases.get(name)?.alias.fixedArgs })
+    ? def.repeatable(meantArgs(name, args))
     : true;
 }
 
@@ -803,6 +820,7 @@ export function parseToolArgs(
   }
   const { wire } = answering(name)!;
   const declared = declaredArgNames(name)!;
+  given = readHarmlessForms(given, wire.inputSchema);
   // The undeclared write key (DOOR_WRITE_KEY_ARG): taken off before the
   // check and the parse, put back on the parsed arguments for the dispatcher.
   let doorKey: string | undefined;

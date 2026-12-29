@@ -123,7 +123,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/intelligence-routing.js", () => ({
@@ -262,7 +261,7 @@ const pendingOfRoot = async () =>
   ).rows.map((r) => r.id);
 
 const FILES = [
-  { path: "notes/higgs.md", content: "Le boson de Higgs, v1." },
+  { path: "notes/rye.md", content: "Le levain de seigle, v1." },
   { path: "notes/atlas.md", content: "Atlas au CERN." },
   { path: "notes/cms.md", content: "CMS au CERN." },
 ];
@@ -288,8 +287,8 @@ describe("a source root re-run while its proposal waits", () => {
 
     // ── Run 3: one note edited → P2, and P1 withdrawn as superseded ──
     const edited = FILES.map((f) =>
-      f.path === "notes/higgs.md"
-        ? { ...f, content: "Le boson de Higgs, v2 : la masse mesurée." }
+      f.path === "notes/rye.md"
+        ? { ...f, content: "Le levain de seigle, v2 : la pâte pesée." }
         : f
     );
     const third = await analyzeAi(edited);

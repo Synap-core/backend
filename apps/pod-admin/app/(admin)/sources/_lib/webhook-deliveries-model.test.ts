@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
 import { WEBHOOK_SOURCE_CATALOGS } from "./webhook-source-copy";
 import {
+  arrivalView,
   deliveriesBody,
   deliveryDetail,
   deliveryMark,
@@ -114,5 +115,25 @@ describe("deliveryDetail", () => {
       kind: "no_rule",
       message: null,
     });
+  });
+});
+
+describe("arrivalView: what a delivery became", () => {
+  it("a plain source (no arrival) says nothing", () => {
+    expect(arrivalView(null)).toBe("none");
+    expect(arrivalView(undefined)).toBe("none");
+  });
+
+  it("a fact, a kept-as-received event and a failure are told apart; a retry is its own", () => {
+    expect(
+      arrivalView({ kind: "fact", type: "code.push", subjectRef: "a/b" })
+    ).toBe("fact");
+    expect(arrivalView({ kind: "not_used", reason: "x" })).toBe("not_used");
+    expect(arrivalView({ kind: "failed", reason: "x", retry: false })).toBe(
+      "failed"
+    );
+    expect(arrivalView({ kind: "failed", reason: "x", retry: true })).toBe(
+      "retry"
+    );
   });
 });

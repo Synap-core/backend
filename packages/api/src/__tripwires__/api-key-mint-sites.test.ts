@@ -13,7 +13,7 @@
  * mint primitive — a raw `.insert(apiKeys)` / `INSERT INTO api_keys`, the
  * repository's `create`/`rotate`, `generateApiKey`, `mintHubInboundKey`,
  * `createAndVerify{Service,HubInbound}Key`, `provisionSurfaceAgentKey`,
- * `createNamedAgent`. That derived set must EQUAL the keys of `MINT_SITES`:
+ * `createNamedAgent`, `createKeyOwingFact`, its store's `keys.store.create`. That derived set must EQUAL the keys of `MINT_SITES`:
  *  - a NEW minting file fails until someone adds it here with its reason (and,
  *    for an agent-reachable door, its agent-caller rule);
  *  - a file that STOPPED minting fails until its entry is removed, so the list
@@ -68,11 +68,13 @@ const MINT_SITES: Record<string, string> = {
     "issueKey — behind POST /apps/:id/key AND tRPC apps.issueKey (App Connect, one service). Runs ONLY after the app/connect proposal is approved; owner-only; refuses an agent principal (else an agent key owned by the same human would pass the owner test) AND a grant-bound key (an app key must never mint app keys); mints the app's user_pat and attaches one grant per approved workspace (client_id = app.public_id). mintAppOAuthAccessKey — behind OAuth /token for a pod app (CIMD client) only: it mints nothing itself, it routes every pod app to app-person-token's door (a token held by the person who consented; founder 2026-11-12).",
   "packages/api/src/services/app-person-token.ts":
     "The ONE door for a key HELD BY THE PERSON (key_type app_person), reached ONLY from OAuth /token. mintAppPersonToken — \"Sign in with Synap\": an `app_…` client (a live app its owner APPROVED, redirect_uri the owner registered, PKCE, single-use code); 30 days; attaches the consented ∩ approved ∩ reachable grant (client_id = the app). mintPodAppPersonToken — a SYNAP pod app (CIMD client_id on an exact https://<id>.synap.live origin, isSynapApp, re-checked here), at a code exchange or a refresh of the person's OWN connection: 1 h, the connection's key slot, attaches its approval ∩ the person's reach (client_id = the connection). Never an agent's key; both refuse a non-human holder.",
+  "packages/api/src/services/owing-key-create.ts":
+    "PRIMITIVE — createKeyOwingFact + owingKeyStore: the key row and its announced fact, for the doors on this list.",
   "packages/api/src/services/person-key-mint.ts":
     "mintPersonKey — the ONE mint of a person's own key (user_pat, the person's own grant): apiKeys.create after its gate (a session; an agent's create proposes), and a CLI key request at collection, ONLY after the person approved it signed in (services/key-requests.ts; the requesting computer never decides, keys plan Decision 4).",
   "packages/api/src/routers/hub-protocol/rest/keys.ts":
     "/keys/rotate-cli — hub_inbound read+write keys only, keeps expiry (2026-10-06).",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "is_internal key behind a CP-signed JWT.",
   "packages/database/src/scripts/init-hub-keys.ts":
     "Operator bootstrap script, raw SQL (no HTTP door).",
@@ -80,7 +82,7 @@ const MINT_SITES: Record<string, string> = {
 
 /** A call to a mint primitive — never its own definition. */
 const MINT_CALL =
-  /\.insert\(apiKeys\)|INSERT INTO api_keys|\.generateApiKey\(|apiKeyRepo\w*\.(?:create|rotate)\(|ApiKeyRepository\([^)]*\)\.(?:create|rotate)\(|(?<!function )\b(?:mintHubInboundKey|createAndVerifyServiceKey|createAndVerifyHubInboundKey|provisionSurfaceAgentKey|createNamedAgent)\(/;
+  /\.insert\(apiKeys\)|INSERT INTO api_keys|\.generateApiKey\(|apiKeyRepo\w*\.(?:create|rotate)\(|ApiKeyRepository\([^)]*\)\.(?:create|rotate)\(|(?<!function )\b(?:mintHubInboundKey|createAndVerifyServiceKey|createAndVerifyHubInboundKey|provisionSurfaceAgentKey|createNamedAgent|createKeyOwingFact)\(|\bkeys\.store\.create\(/;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -114,6 +116,7 @@ describe("API-key mint sites are known", () => {
     expect(minting.size).toBeGreaterThanOrEqual(10);
     expect(MINT_CALL.test("await db.insert(apiKeys).values({")).toBe(true);
     expect(MINT_CALL.test("await createNamedAgent({ name })")).toBe(true);
+    expect(MINT_CALL.test("const row = await keys.store.create(")).toBe(true);
     expect(MINT_CALL.test("export async function createNamedAgent(")).toBe(
       false
     );
@@ -189,11 +192,13 @@ const PRIVILEGED_SCOPE_RULE: Record<keyof typeof MINT_SITES, PrivilegedRule> = {
     "server-chosen: hub-protocol read/write from what was approved.",
   "packages/api/src/services/app-person-token.ts":
     "server-chosen: APP_PERSON_SCOPES or hub-protocol.read.",
+  "packages/api/src/services/owing-key-create.ts":
+    "PRIMITIVE — mints the scopes its caller hands it; each caller is held here.",
   "packages/api/src/services/person-key-mint.ts":
     "PRIMITIVE — mints the scopes its caller hands it: apiKeys.create (rule above, run on the derived scopes) and a CLI key request (services/key-requests.ts), whose scopes are derived from `uses`, and no use derives a privileged scope (types grants/key-uses.test.ts).",
   "packages/api/src/routers/hub-protocol/rest/keys.ts":
     "INTEGRATION_HUB_SCOPES.cli, fixed, none privileged.",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "fixed hub-protocol read+write (the IS key, behind a CP-signed JWT).",
   "packages/database/src/scripts/init-hub-keys.ts":
     "operator bootstrap script on the host (no HTTP door).",
@@ -302,6 +307,7 @@ const PRIMITIVES = new Set([
   "packages/api/src/services/api-keys.ts",
   "packages/api/src/services/hub-integration-registration.ts",
   "packages/api/src/services/external-registration.ts",
+  "packages/api/src/services/owing-key-create.ts",
 ]);
 // A rotate carries the old key's grants over, however its repository is
 // reached (`apiKeyRepo.rotate(`, or one built on the write's transaction).
@@ -348,8 +354,8 @@ describe("every mint attaches a grant (P5 — deny by default)", () => {
       if (attaches < mints)
         short.push(`${file}: ${attaches} attach for ${mints} mints`);
     }
-    // 14 since the bundled-agent provisioning doors were removed (2026-10-14).
-    expect(mintsSeen).toBeGreaterThanOrEqual(14);
+    // 16 since the doors that announce their key are seen too (2026-12-28).
+    expect(mintsSeen).toBeGreaterThanOrEqual(16);
     expect(
       short,
       "Attach a grant after each mint — a key with no grant touches nothing. Use attachFullAccessGrant for a key that is its holder's own full reach."
@@ -376,12 +382,12 @@ const DELETE_SITES: Record<string, string> = {
     "apiKeys.delete removes an already-REVOKED key only (refuses an active one).",
   "packages/api/src/routers/system.ts":
     "User delete — revokeApiKeys(tx) runs first, then the rows are removed.",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "IS re-provision — revokeApiKeys runs first, then the replaced rows are removed.",
   "packages/database/src/repositories/api-key-repository.ts":
     "ApiKeyRepository.delete — no caller today; route a new caller through revokeApiKeys first.",
-  "packages/api/src/services/app-connect.ts":
-    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's keys that are already REVOKED (is_active = false) only, beyond the newest two; their grants cascade.",
+  "packages/api/src/services/app-key-slot.ts":
+    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's DEAD keys only: already REVOKED, or EXPIRED, which the verification cache never serves (api-keys.ts re-checks expiry on a hit); the newest two of each sign-in are kept a day; their grants cascade.",
 };
 const DELETE_CALL = /\.delete\(apiKeys\)|DELETE FROM api_keys/;
 const deleting = new Set<string>();
@@ -404,7 +410,7 @@ describe("API-key hard deletes are known", () => {
   it("the active-key deleters revoke through the door first", () => {
     for (const f of [
       "packages/api/src/routers/system.ts",
-      "apps/api/src/routers/provision.ts",
+      "apps/api/src/routers/provision-hub-key-mint.ts",
     ]) {
       expect(readFileSync(join(REPO, f), "utf8")).toMatch(/revokeApiKeys\(/);
     }

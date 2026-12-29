@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   getMembership: vi.fn(),
   findWorkspace: vi.fn(),
   materialize: vi.fn(),
+  owe: vi.fn(async (..._args: unknown[]) => ({ id: "fact-1" })),
 }));
 
 vi.mock("@synap/storage", () => ({
@@ -36,6 +37,19 @@ vi.mock("@synap/database", async (importOriginal) => ({
   resolveImportEntityPlacement: vi.fn(),
 }));
 vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("../../services/entities/entity-fact.js", () => ({
+  commitEntityWrite: async (
+    _db: unknown,
+    write: (tx: unknown, events: unknown) => Promise<unknown>
+  ) => ({ result: await write({}, {}), afterCommit: async () => undefined }),
+  entityFactReceipt: () => ({ id: "fact-1", at: new Date(0) }),
+  owedOfReceipt: (receipt: unknown) => receipt,
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: h.owe,
+  dispatchOwed: vi.fn(),
+}));
 // The access door pulls in the whole access layer, which this total
 // `@synap/database` mock cannot serve. Its write boolean is the REAL floor
 // (`assertWorkspaceWrite`) under the same refusal mapping as the door's

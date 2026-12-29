@@ -9,7 +9,11 @@
  */
 import { describe, it, expect } from "vitest";
 import { readFile } from "node:fs/promises";
-import { firstStageKey, readStages } from "@synap/database";
+import {
+  firstStageKey,
+  readStages,
+  sessionDefinitionColumns,
+} from "@synap/database";
 
 describe("firstStageKey — playbook stage seeding", () => {
   it("seeds from the first stage's key", () => {
@@ -93,11 +97,50 @@ describe("readStages — the session's own copy of the phases (0270)", () => {
   });
 });
 
-describe("the insert actually USES it (reachability, not shape)", () => {
-  it("THE row writer seeds `stages` and `currentStage` from the playbook", async () => {
-    // The pure functions above could be perfect while the INSERT ignored them.
-    // There is no DB here, so the seam is pinned in source; the PGlite parity
-    // suite (`session-birth-parity.pglite.test.ts`) proves every door's row.
+/**
+ * What the row writer must never do: store a staged run without a step, or at
+ * a step its playbook does not have. The step is the first one, unless the door
+ * found that the run's record is already further on (`fitting-start.ts`).
+ */
+describe("the step a session row is born at", () => {
+  const stages = [
+    { key: "gather", name: "Gather" },
+    { key: "work", name: "Work" },
+  ];
+  const born = (list: unknown, start?: string | null) => {
+    const row = sessionDefinitionColumns(
+      { id: "p", name: "P", stages: list } as never,
+      [],
+      [],
+      start
+    );
+    return [row.currentStage, row.stages];
+  };
+
+  it("the first step when no door names one", () => {
+    expect(born(stages)).toEqual(["gather", stages]);
+    expect(born(stages, null)).toEqual(["gather", stages]);
+  });
+
+  it("the later step a door names, with the whole list still copied", () => {
+    expect(born(stages, "work")).toEqual(["work", stages]);
+  });
+
+  it("never without a step, nor at one the playbook does not have", () => {
+    expect(born(stages, "gone")[0]).toBe("gather");
+    expect(born(stages, "")[0]).toBe("gather");
+  });
+
+  it("no process, no step: whatever a door names", () => {
+    expect(born([], "work")).toEqual([null, []]);
+    expect(
+      sessionDefinitionColumns(null, [], [], "work").currentStage
+    ).toBeNull();
+  });
+
+  it("the INSERT stores exactly these columns, for the row's own playbook and step", async () => {
+    // No DB here: the seam is pinned in source; the PGlite parity suite
+    // (`session-birth-parity.pglite.test.ts`) proves every door's row.
     const src = await readFile(
       new URL(
         "../../../../../database/src/utils/insert-focus-session.ts",
@@ -105,9 +148,8 @@ describe("the insert actually USES it (reachability, not shape)", () => {
       ),
       "utf8"
     );
-    expect(src).toMatch(/stages: readStages\(playbook\?\.stages\)/);
-    expect(src).toMatch(/currentStage: firstStageKey\(playbook\?\.stages\)/);
-    // Non-vacuity: the file really is the row writer.
-    expect(src).toMatch(/database\.insert\(focusSessions\)/);
+    expect(src).toMatch(
+      /database\.insert\(focusSessions\)\.values\(\{[^;]*\.\.\.sessionDefinitionColumns\(\s*row\.playbook,[^)]*row\.startStageKey\s*\)/
+    );
   });
 });

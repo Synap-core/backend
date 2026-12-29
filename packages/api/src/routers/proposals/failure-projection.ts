@@ -103,11 +103,11 @@ export interface ProposalFailureSiblings {
   materializationError?: string;
   /**
    * `runMaterializationUnderReceipt` — what a graph that stopped part-way DID
-   * land, plus `failedOp` / `notRun` / `skipped`. Written through a spread,
+   * land, plus `failedOp` / `notRun` / `skipped` / `receipt`. Written through a spread,
    * so the derived scan in `failure-sibling-redaction.test.ts` cannot see it:
    * classified here by decision. Its error-shaped strings are the safe
    * classified sentence (`failedOp.reason`) and `skipped[].reason`, redacted
-   * when the record is built (`buildStoppedRunRecord`).
+   * when the record is built (`settleOps`); `receipt[].reason` repeats those.
    */
   materialized?: unknown;
   /** `apply-approval` — the all-or-none composite plan report. */

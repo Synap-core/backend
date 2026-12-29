@@ -50,12 +50,16 @@ import {
 } from "@synap-core/types/work-release";
 import {
   AI_MARKET_VERBS,
+  AI_WEB_VERBS,
   holderOfGrant,
   parsePlace,
   parsePermission,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
-import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
+import {
+  HEALTH_READ_PERMISSION,
+  PERF_READ_PERMISSION,
+} from "../services/access-requests/decider.js";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -143,6 +147,9 @@ export const NARROWED = (
  *    preset holds both (`AI_GATE_VERBS`), and the route checks it through the
  *    write gate's grant rung (`grantWriteDenial`), which files the key's
  *    access request when it is missing.
+ *  - `web.search` (founder, 28 Dec 2026: every AI's default): it runs the
+ *    person's own search provider through that verb's gate and writes nothing.
+ *    The permission IS the verb id, checked like the marketplace's.
  *  - `pod_health.read_section` (founder decision, 22 Dec 2026: "agents with
  *    health.read"): no intent fits a pod-internal health read
  *    (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire), so a
@@ -151,12 +158,23 @@ export const NARROWED = (
  *    never a bare `*`); the read keeps its pod-admin floor. Without it the
  *    route refuses with `GRANT_PERMISSION_MISSING` naming `health.read` and
  *    files the key's access request.
+ *  - `perf.report` (founder decision, 25 Dec 2026): admitted on `perf.read`,
+ *    a permission the owner gives to one agent (in no preset). The route asks
+ *    the read's own rule (`perfReadRefusal`): the person is a pod admin, the
+ *    key has no space, project or object limit, and a pattern names `perf`.
  */
 export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
   Object.freeze({
-    ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
+    ...Object.fromEntries(
+      [...AI_MARKET_VERBS, ...AI_WEB_VERBS].map((verb) => [verb, verb])
+    ),
     "pod_health.read_section": HEALTH_READ_PERMISSION,
+    "perf.report": PERF_READ_PERMISSION,
   });
+
+/** The permission an intent's run needs (`capability.<intent>.run`). */
+export const intentRunPermission = (intent: string) =>
+  `capability.${intent}.run`;
 
 /** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
 export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
@@ -955,7 +973,9 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // An object's comment threads (`listObjectComments`, rest/comments.ts): the
   // object through its read floor (`assertObjectReadable`: `scopedDb` for an
   // entity, grant ANDed; `loadReadableDocument` for a document), its room
-  // through `canUserSeeChannel`, then only that room's anchored messages.
+  // through `canUserSeeChannel`, then only that room's anchored messages. A
+  // session's screen comments: the session through `sessionReadableWhere`
+  // (owner + the key's grant, `session` subject), then its room the same way.
   /^\/comments\/?$/,
   route("/threads/:id/branches"),
   /^\/messaging\/channels\/?$/,
@@ -1256,6 +1276,29 @@ export function needsYouReadableWhole(
   return (
     !isFencedGrant(grant) ||
     grantBoundsDoor(READS(...NEEDS_YOU_SUBJECTS), grant!)
+  );
+}
+
+/**
+ * What the LENS PAGE (`signals.list({ lens: "page" })`: Hub `GET
+ * /attention/lens-page`) reads WHOLE: the needs-you subjects plus the data
+ * `event`s of its Happened class (`events.read`, floored on the person only).
+ * A key the fence admitted (`NARROWED("session", …)`) that does not read every
+ * one unbounded gets the halves its grant bounds (`needsYouWithheld`), the
+ * ledger and Produced through the session / proposal / run floors that AND
+ * its grant, and `withheld` naming the rest (the data events among them).
+ */
+export const LENS_PAGE_SUBJECTS: readonly string[] = [
+  ...NEEDS_YOU_SUBJECTS,
+  "event",
+];
+
+export function lensPageReadableWhole(
+  grant: KeyGrant | null | undefined
+): boolean {
+  return (
+    !isFencedGrant(grant) ||
+    grantBoundsDoor(READS(...LENS_PAGE_SUBJECTS), grant!)
   );
 }
 
@@ -1696,6 +1739,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // notifications (owner-floored, no grant clause) and the person's or pod's
   // own rows that live in no space. The same folds and words as the pod.
   [/^\/needs-you\/?$/, NARROWED("session", NEEDS_YOU_SUBJECTS)],
+  // THE lens page (`signals.list({ lens: "page" })`), narrowed by the read
+  // itself (`lensPageReadableWhole` + `needsYouWithheld`, routers/signals.ts):
+  // a key reading every subject unbounded gets it whole; any other key
+  // holding `session.read` gets Needs you / Proposed as `GET /needs-you`,
+  // Happening and Produced through the session floor (grant ANDed), Happened's
+  // ledger through the session, run and proposal floors (grant ANDed), and
+  // `withheld` names the rest (notifications, captures, invites, the data
+  // events). Pinned in intent-surfaces.lens-page.app-grant.pglite.test.ts.
+  [/^\/attention\/lens-page\/?$/, NARROWED("session", LENS_PAGE_SUBJECTS)],
   // `readTimeline` (services/timeline/read-timeline.ts): a goal's history (the
   // track, its sessions, their proposals and evaluations), a session's
   // transition log, dev facts and proposals, or a PR's dev facts. Same as MCP
@@ -2042,7 +2094,7 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // (an install through a limited key is ALWAYS a proposal, the capability
   // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`), and reading a
   // pod health section on `health.read` (`pod_health.read_section`, 22 Dec
-  // 2026). The route checks the ONE permission the named verb needs again
+  // 2026) or the perf report on `perf.read` (25 Dec 2026). The route checks the ONE permission the named verb needs again
   // (`fencedRawVerb`, `admitFencedRawVerb`).
   [
     /^\/capabilities\/execute\/?$/,

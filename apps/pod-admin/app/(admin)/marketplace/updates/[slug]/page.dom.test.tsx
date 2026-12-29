@@ -19,7 +19,10 @@ const h = vi.hoisted(() => ({
   next: null as null | Record<string, unknown>,
   sent: [] as Array<Record<string, unknown>>,
   refusal: null as unknown,
+  after: null as unknown,
   warning: undefined as string | undefined,
+  // The last read of the update, as the page's query reports it.
+  read: { error: null as unknown, dataUpdatedAt: 1 },
   redraw: () => {},
 }));
 vi.mock("../_lib/use-package-updates", () => {
@@ -27,6 +30,7 @@ vi.mock("../_lib/use-package-updates", () => {
   return {
     usePackageUpdatePlan: () => ({
       data: h.plan,
+      ...h.read,
       refetch: async () => {
         if (h.next) h.plan = h.next;
         h.redraw();
@@ -40,8 +44,12 @@ vi.mock("../_lib/use-package-updates", () => {
       mutateAsync: async (input: Record<string, unknown>) => {
         h.sent.push(input);
         if (h.refusal) throw h.refusal;
-        // The page reads the update again after every answer.
-        if (h.next) h.plan = h.next;
+        // The page reads the update again after every answer. One that is
+        // finished has none: "not found", and the last one stays on screen.
+        if (h.next) {
+          h.plan = h.next;
+          h.read = { error: null, dataUpdatedAt: h.read.dataUpdatedAt + 1 };
+        } else h.read = { ...h.read, error: h.after };
         h.redraw();
         return { status: "applied", receipt: null, warning: h.warning };
       },
@@ -70,6 +78,10 @@ vi.mock("@heroui/react", () => ({
       {children}
     </button>
   ),
+}));
+vi.mock("../../../../_lib/knowhow/skill-opened", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  SkillOpened: ({ skillId }: { skillId: string }) => <i>Opened {skillId}</i>,
 }));
 vi.mock("../../../../_lib/object/object-page", () => ({
   ObjectPage: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -122,6 +134,8 @@ beforeEach(async () => {
     sent: [],
     refusal: null,
     warning: undefined,
+    after: { data: { code: "NOT_FOUND" } },
+    read: { error: null, dataUpdatedAt: 1 },
   });
   h.plan = plan([
     choice("a", { suggested: true }),
@@ -153,6 +167,27 @@ const ticked = () =>
   [...box.querySelectorAll("label")]
     .filter((l) => l.querySelector("input")!.checked)
     .map((l) => l.textContent);
+
+it("one space stopped and another waits for a key: both are said", async () => {
+  h.plan = {
+    ...plan([]),
+    unfinished: "Its last update stopped half way.",
+    waitsForSetup: ["Google"],
+  };
+  await draw();
+  expect(box.textContent).toContain("Its last update stopped half way.");
+  expect(box.textContent).toContain("Waits for: Google.");
+});
+
+it("a space that waits for a key says which, and is finished from here", async () => {
+  h.plan = { ...plan([]), waitsForSetup: ["Apify API token", "Google"] };
+  await draw();
+  expect(box.textContent).toContain(
+    "Waits for: Apify API token, Google. Once they are there, update here to finish."
+  );
+  await press(/^Update/);
+  expect(h.sent).toMatchObject([{ slug: "crm", expectedVersion: "h-2" }]);
+});
 
 describe.each([
   ["the whole space's page", undefined],
@@ -194,6 +229,8 @@ describe.each([
     await press(/^Reload/);
     expect(box.textContent).not.toContain(STALE.message);
     expect(box.textContent).toContain("Box late");
+    // The button is gone: the keyboard goes on at the step's heading.
+    expect(document.activeElement?.id).toBe("update-step");
     expect(ticked()).toEqual(["Box a", "Box b"]);
     h.refusal = null;
     await press(/^Update/);
@@ -203,20 +240,102 @@ describe.each([
     });
   });
 
+  it("a box somebody else refused meanwhile: folded on Reload, its tick not sent", async () => {
+    await tick("b");
+    h.refusal = STALE;
+    h.next = plan([
+      choice("a", { suggested: true }),
+      choice("b", { saidNo: true }),
+    ]);
+    await press(/^Update/);
+    await press(/^Reload/);
+    expect(box.textContent).toContain("Said no before (1)");
+    h.refusal = null;
+    await press(/^Update/);
+    expect(h.sent.at(-1)).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
+  it("a space whose boxes could not be read says so, and the other's ticks are sent", async () => {
+    const p = plan([choice("a", { suggested: true })]);
+    h.plan = {
+      ...p,
+      spaces: [...p.spaces, { workspaceId: "x", name: "Second", changes: [] }],
+    };
+    await draw();
+    expect(box.textContent).toContain(
+      "could not be read. Nothing here is taken as a no."
+    );
+    await press(/^Update/);
+    expect(h.sent.at(-1)).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
   it("a box that came up meanwhile is still asked: the receipt leads to it", async () => {
     h.next = plan([choice("late")]);
     h.warning = "Reload the page: there are new choices for you.";
     await press(/^Update/);
     expect(box.textContent).toContain(h.warning);
-    await press(/^See the new choices/);
+    expect(box.textContent).toContain("The update of Clients stays open.");
+    expect(box.textContent).not.toContain("Updated.");
+    await press(/^See the choices left/);
     expect(box.textContent).toContain("Box late");
     expect(ticked()).toEqual([]);
   });
 
-  it("with nothing new to answer, the receipt offers no such door", async () => {
+  it("the receipt has the Undo of a skill opened to every space", async () => {
+    h.plan = plan([
+      choice("reach:s1:scope:pod"),
+      choice("reach:s2:agents:"),
+      choice("reach:s3:scope:pod"),
+    ]);
+    await draw();
+    await tick("reach:s1");
+    await tick("reach:s2");
+    await press(/^Update/);
+    expect([...box.querySelectorAll("i")].map((i) => i.textContent)).toEqual([
+      "Opened s1",
+    ]);
+  });
+
+  it("a box they ticked that did not land is still asked: never said as updated", async () => {
+    // The very same page is read again: nothing on it is new.
+    h.next = h.plan;
+    h.warning = '"Run it" did not come here.';
+    await press(/^Update/);
+    expect(box.textContent).toContain("The update of Clients stays open.");
+    expect(box.textContent).toContain(h.warning);
+    expect(box.textContent).not.toMatch(/Updated\.|Up to date/);
+    await press(/^See the choices left/);
+    expect(box.textContent).toContain("Box b");
+  });
+
+  it("still open with nothing left for them: said, with no door to boxes", async () => {
+    h.next = plan([choice("no", { saidNo: true })]);
+    h.warning = "1 private space on this template keeps waiting for its owner.";
+    await press(/^Update/);
+    expect(box.textContent).toContain("The update of Clients stays open.");
+    expect(box.textContent).toContain(h.warning);
+    expect(button(/^See the choices left/)).toBeUndefined();
+  });
+
+  it("finished: says it is updated, and offers no such door", async () => {
     await press(/^Update/);
     expect(h.sent).toHaveLength(1);
-    expect(button(/^See the new choices/)).toBeUndefined();
+    expect(box.textContent).toContain("Updated. Clients follows");
+    expect(button(/^See the choices left/)).toBeUndefined();
+  });
+
+  it("the read after their yes failed: says neither updated nor open", async () => {
+    h.after = new Error("network");
+    await press(/^Update/);
+    expect(box.textContent).toContain("could not be read");
+    expect(box.textContent).not.toMatch(/Updated\.|stays open/);
+    expect(button(/^See the choices left/)).toBeUndefined();
   });
 
   it("refused for a reason of its own: says why, with nothing to reload", async () => {
@@ -227,5 +346,39 @@ describe.each([
     await press(/^Update/);
     expect(box.textContent).toContain("Untick it and accept again.");
     expect(button(/^Reload/)).toBeUndefined();
+  });
+});
+
+describe("an owner whose update also waits for a pod admin", () => {
+  const half = (answered: Record<string, string>, choices: unknown[]) => ({
+    ...plan(choices),
+    forAdmin: ["A shared type"],
+    answered,
+  });
+  beforeEach(async () => {
+    h.space = "w";
+    h.plan = half({}, [choice("a")]);
+    await draw();
+  });
+
+  it("their half recorded: their part is updated", async () => {
+    h.next = half({ owner: "yes" }, []);
+    await press(/^Update/);
+    expect(box.textContent).toContain("Your part is updated in Clients.");
+  });
+
+  it("a box of theirs still asked: their part is not said as updated", async () => {
+    h.next = half({}, [choice("a")]);
+    await press(/^Update/);
+    expect(box.textContent).toContain("The update of Clients stays open.");
+    expect(box.textContent).not.toContain("Your part is updated");
+    expect(button(/^See the choices left/)).toBeDefined();
+  });
+
+  it("both answered and still open: not said as updated", async () => {
+    h.next = half({ owner: "yes", admin: "yes" }, []);
+    await press(/^Update/);
+    expect(box.textContent).toContain("The update of Clients stays open.");
+    expect(box.textContent).not.toMatch(/Updated\.|Your part is updated/);
   });
 });

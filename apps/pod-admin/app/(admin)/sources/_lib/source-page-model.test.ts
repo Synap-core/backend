@@ -7,8 +7,10 @@ import {
   editableTests,
   hasTrail,
   isUnreadableSkip,
+  landedNoun,
   lastRunSkippedLine,
   landsIn,
+  membersSentence,
   outcomeTone,
   rereadDefaultDate,
   rereadInvitation,
@@ -32,6 +34,7 @@ import {
   upsertRule,
   type IntakeRuleInput,
   type SyncRowInput,
+  replacingHref,
 } from "./source-page-model";
 
 const row = (over: Partial<SyncRowInput> = {}): SyncRowInput => ({
@@ -74,7 +77,7 @@ const automated: IntakeRuleInput = {
 describe("sourceState", () => {
   it("keeps only this connection's rows", () => {
     const rows = [row(), row({ connectionId: "c-2" }), row({ kind: "event" })];
-    expect(connectionRows(rows, "c-1")).toHaveLength(2);
+    expect(connectionRows(rows, ["c-1"])).toHaveLength(2);
   });
 
   it("groups the caller's rows by connection, leaving out a row with none", () => {
@@ -113,6 +116,40 @@ describe("sourceState", () => {
     expect(s.tone).toBe("healthy");
     expect(s.primary).toEqual({ kind: "none" });
     expect(s.lastRunAt).toBe("2026-12-17");
+  });
+
+  it("is not up to date while the records inside its records are missing", () => {
+    const members = {
+      kind: "record.track",
+      parents: { done: 1, known: 3 },
+      read: 10,
+      announced: null,
+      filling: true,
+      failed: 0,
+    };
+    const phaseOf = (over: Partial<SyncRowInput>) =>
+      sourceState([row({ phase: "synced", ...over })], { rulesOffered: false });
+    expect(phaseOf({ members })).toMatchObject({
+      phase: "fetching",
+      missing: {
+        parentKind: "email.thread",
+        members,
+        stopped: false,
+        detail: null,
+      },
+    });
+    expect(phaseOf({ members: { ...members, error: "held" } }).phase).toBe(
+      "waiting"
+    );
+    expect(phaseOf({ members: { ...members, filling: false } })).toMatchObject({
+      phase: "synced",
+      missing: null,
+    });
+    // A kind turned off, or something more pressing, is not about them.
+    expect(phaseOf({ members, enabled: false }).missing).toBeNull();
+    expect(
+      phaseOf({ members, phase: "review_ready", proposalId: "p" }).missing
+    ).toBeNull();
   });
 
   it("puts one waiting import first, with its proposal as the door", () => {
@@ -178,7 +215,36 @@ describe("sourceState", () => {
     // The view holds no field a header could print the raw text from but
     // `detail` (behind "Details").
     expect(Object.keys(s).sort()).toEqual(
-      ["failure", "lastRunAt", "phase", "primary", "tone"].sort()
+      ["failure", "lastRunAt", "missing", "phase", "primary", "tone"].sort()
+    );
+    expect(s.missing).toBeNull();
+  });
+
+  it("the raw reason members stopped is only their detail, never in their sentence", () => {
+    const raw = 'The link type "holds" is not declared: no member was read';
+    const { missing } = sourceState(
+      [
+        row({
+          phase: "synced",
+          kind: "record.playlist",
+          members: {
+            kind: "record.track",
+            parents: { done: 1, known: 3 },
+            read: 10,
+            announced: null,
+            filling: true,
+            failed: 0,
+            error: raw,
+          },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    const { detail, ...shown } = missing!;
+    expect(detail).toBe(raw);
+    expect(JSON.stringify(shown)).not.toContain("not declared");
+    expect(membersSentence(missing!, createT("en", SOURCE_CATALOGS))).toBe(
+      "Some tracks did not come in: 1 of 3 playlists done."
     );
   });
 
@@ -706,5 +772,81 @@ describe("skips a read failed on are named as such", () => {
     );
     expect(line).toMatch(/1\u202f148|1\u00a0148|1 148/);
     expect(line).toContain("illisibles");
+  });
+});
+
+describe("replacingHref", () => {
+  it("names the replaced connection on the connect step only", () => {
+    expect(
+      replacingHref("/sources/add?step=service&service=slack", "brk-1")
+    ).toBe("/sources/add?step=service&service=slack&replaces=brk-1");
+    expect(
+      replacingHref("https://pod.test/admin/sources/add?step=service", "brk-1")
+    ).toBe("https://pod.test/admin/sources/add?step=service&replaces=brk-1");
+    expect(replacingHref("/open/capability/abc", "brk-1")).toBe(
+      "/open/capability/abc"
+    );
+  });
+});
+
+describe("a source the person paused", () => {
+  it("every running kind paused: the phase is paused, whatever the last run said", () => {
+    const state = sourceState(
+      [
+        row({ paused: true, phase: "failed", error: "old" }),
+        row({ kind: "contact", paused: true, phase: "synced" }),
+      ],
+      { rulesOffered: true }
+    );
+    expect(state.phase).toBe("paused");
+    expect(state.failure).toBeNull();
+    // Nothing to choose or fix while it is paused.
+    expect(state.primary).toEqual({ kind: "none" });
+  });
+
+  it("a kind that is not paused keeps the source running", () => {
+    const state = sourceState(
+      [row({ paused: true }), row({ kind: "contact", phase: "synced" })],
+      { rulesOffered: false }
+    );
+    expect(state.phase).toBe("synced");
+  });
+});
+
+describe("what the first import left out", () => {
+  const cut = { itemLimit: 200, windowDays: 90 };
+
+  it("a list that keeps coming says the rest arrives; it never says it was left out", () => {
+    expect(
+      rereadInvitation(
+        row({ firstImportTruncated: cut, firstImportContinues: true })
+      )
+    ).toEqual({ reason: "continues", itemLimit: 200 });
+  });
+
+  it("a list no later run reads again keeps the cut window", () => {
+    expect(rereadInvitation(row({ firstImportTruncated: cut }))).toEqual({
+      reason: "truncated",
+      ...cut,
+    });
+  });
+});
+
+describe("the noun of a landed record", () => {
+  const landed = {
+    type: "entity" as const,
+    id: "e-1",
+    title: "Song",
+    profileSlug: "track",
+    workspaceId: null,
+  };
+
+  it("is the record kind's own name, never the goal the vocabulary calls track", () => {
+    expect(landedNoun({ ...landed, kindName: "Track" })).toBe("Track");
+  });
+
+  it("a row with no kind name humanizes the slug: a record kind's slug is not an object noun", () => {
+    expect(landedNoun(landed)).toBe("Track");
+    expect(landedNoun(landed)).not.toBe("Goal");
   });
 });

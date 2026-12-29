@@ -1,0 +1,1245 @@
+// @vitest-environment jsdom
+/**
+ * The Page button, its panel in each state, and the note on a made page, as
+ * the document page mounts them, against a fake tRPC. HeroUI's controls are
+ * drawn plain so a press is a click; the frame is replaced by what it is
+ * handed, so the preview is read as the HTML it would run.
+ *
+ * The popover is a double: where the focus goes inside a step is checked here,
+ * Esc and the return to the button are HeroUI's own and are not.
+ *
+ * Every state is COUNTED (rule ui-composition §0.3): at most 15 controls,
+ * exactly ONE filled button.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  createContext,
+  useContext,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const DOC = "77777777-7777-4777-8777-777777777777";
+const PAGE = "88888888-8888-4888-8888-888888888888";
+const SPACE = "99999999-9999-4999-8999-999999999999";
+
+type Made = { pageId: string; outcome: "created" | "regenerated" };
+
+const h = vi.hoisted(() => ({
+  sent: [] as Record<string, unknown>[],
+  /** What makePage does: answer, refuse with a code, or not answer yet. */
+  make: "ok" as
+    "ok" | "FORBIDDEN" | "CONFLICT" | "INTERNAL_SERVER_ERROR" | "waits",
+  /** `documents.madePages`: the pages the pod holds. */
+  pages: { isError: false, list: [] as unknown[] },
+  engine: "ok",
+  /** `shares.listPageShares`: who the made page is shared with by name. */
+  people: [] as unknown[],
+  /** A PDF is being made (`exportPdf`). */
+  pdfRunning: false,
+  body: "",
+  /** What savePageTemplate refuses with, if anything. */
+  keepRefused: null as string | null,
+  source: { isError: false, data: undefined as unknown },
+  refetched: 0,
+  text: { isError: false } as { isError: boolean },
+  templates: { isError: false, list: [] as unknown[] },
+  kept: [] as unknown[],
+  removed: [] as unknown[],
+  toasts: [] as string[],
+  /** `shares.publicCopy`'s answer, and what was asked and published. */
+  publicCopy: {} as Record<string, unknown>,
+  asked: [] as string[],
+  published: [] as unknown[],
+}));
+
+vi.mock("../../../lib/trpc", async () => {
+  const react = await import("react");
+  const query = (data: unknown, isError = false) => ({
+    data: isError ? undefined : data,
+    error: isError ? new Error("x") : null,
+    isError,
+    isLoading: false,
+    refetch: async () => {
+      h.refetched += 1;
+    },
+  });
+  const nothing = { invalidate: async () => {} };
+  const { sharesTrpcDouble } =
+    await import("../object/share/__tests__/shares-trpc-double");
+  return {
+    trpc: {
+      useUtils: () => ({
+        client: {},
+        documents: {
+          get: { ...nothing, fetch: async () => ({}) },
+          pageSource: nothing,
+          madePages: nothing,
+          list: nothing,
+        },
+        shares: { publicCopy: nothing, listPageShares: nothing },
+        preferences: { pageTemplates: { setData: () => {} } },
+      }),
+      shares: {
+        ...sharesTrpcDouble(),
+        publicCopy: {
+          useQuery: (
+            { resourceId }: { resourceId: string },
+            { enabled }: { enabled: boolean }
+          ) => {
+            if (enabled) h.asked.push(resourceId);
+            return query(enabled ? h.publicCopy : undefined);
+          },
+        },
+        listPageShares: {
+          useQuery: (_: unknown, { enabled }: { enabled: boolean }) => {
+            const answer = () => ({
+              data: {
+                latestVersion: { id: "v1", number: 1 },
+                allowed: true,
+                people: h.people,
+                truncated: false,
+              },
+              error: null,
+            });
+            return {
+              ...query(undefined),
+              ...(enabled ? answer() : {}),
+              refetch: async () => answer(),
+            };
+          },
+        },
+        sharePage: {
+          useMutation: () => ({
+            mutateAsync: async (input: { email: string }) => ({
+              status: "created",
+              shareId: "new",
+              email: input.email,
+              expiresAt: null,
+              person: {
+                status: "invited",
+                emailSent: false,
+                token: "tok",
+                expiresAt: new Date(2099, 0, 8),
+              },
+            }),
+          }),
+        },
+        publish: {
+          useMutation: () => ({
+            mutateAsync: async (input: unknown) => {
+              h.published.push(input);
+              return {
+                status: "published",
+                token: "t",
+                pageUrl: "https://pod.test/d/t",
+              };
+            },
+          }),
+        },
+      },
+      preferences: {
+        pageTemplates: {
+          useQuery: () =>
+            query({ templates: h.templates.list }, h.templates.isError),
+        },
+        savePageTemplate: {
+          useMutation: () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              if (h.keepRefused) throw { data: { code: h.keepRefused } };
+              h.kept.push(input);
+              return { templates: [] };
+            },
+          }),
+        },
+        removePageTemplate: {
+          useMutation: () => ({
+            mutateAsync: async (input: unknown) => {
+              h.removed.push(input);
+              return { templates: [] };
+            },
+          }),
+        },
+      },
+      documents: {
+        get: {
+          useQuery: ({
+            documentId,
+            format,
+          }: {
+            documentId: string;
+            format: string;
+          }) =>
+            query(
+              {
+                document: {
+                  type: documentId === PAGE ? "html" : "markdown",
+                  title: "Launch plan",
+                },
+                content: h.body,
+                canShare: true,
+              },
+              format === "readable" && h.text.isError
+            ),
+        },
+        pageVariables: {
+          useQuery: () =>
+            query({ owner: "Camille Roy", date: "2026-12-26T10:00:00Z" }),
+        },
+        exportStatus: {
+          useQuery: () => query({ pdfEngine: h.engine, keep: "ok" }),
+        },
+        exportPdf: {
+          useMutation: () => ({
+            isPending: h.pdfRunning,
+            mutateAsync: async () => ({}),
+          }),
+        },
+        pageSource: {
+          useQuery: () => ({
+            ...h.source,
+            refetch: async () => {
+              h.refetched += 1;
+            },
+          }),
+        },
+        madePages: {
+          useQuery: () =>
+            query({ pages: h.pages.list, truncated: false }, h.pages.isError),
+        },
+        makePage: {
+          useMutation: (opts?: { onSuccess?: (m: Made) => void }) => {
+            const [error, setError] = react.useState<unknown>(null);
+            return {
+              isPending: false,
+              isError: !!error,
+              error,
+              mutate: (
+                input: Record<string, unknown>,
+                o?: {
+                  onSuccess?: (m: Made) => void;
+                  onError?: (e: unknown) => void;
+                }
+              ) => {
+                h.sent.push(input);
+                if (h.make === "waits") return;
+                // As the pod: said once, the changes are replaced.
+                const refuses =
+                  h.make === "CONFLICT" ? !input.replaceEdits : h.make !== "ok";
+                if (refuses) {
+                  const refusal = { data: { code: h.make } };
+                  setError(refusal);
+                  o?.onError?.(refusal);
+                  return;
+                }
+                setError(null);
+                const made: Made = { pageId: PAGE, outcome: "created" };
+                opts?.onSuccess?.(made);
+                o?.onSuccess?.(made);
+              },
+            };
+          },
+        },
+      },
+    },
+  };
+});
+
+vi.mock("next/link", () => ({
+  default: (props: { href: string; children?: ReactNode }) => (
+    <a href={props.href}>{props.children}</a>
+  ),
+}));
+
+vi.mock("../object/content/html-frame", () => ({
+  HtmlFrame: (props: {
+    html: string;
+    anchor?: { kind: string; id: string };
+    surface?: unknown;
+  }) => (
+    <div
+      data-frame={props.html}
+      data-brand-of={props.anchor?.id}
+      data-reads={props.surface ? "yes" : "none"}
+    />
+  ),
+}));
+
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  type P = {
+    children?: ReactNode;
+    onPress?: () => unknown;
+    [key: string]: unknown;
+  };
+  const Button = (p: P) =>
+    p.as ? (
+      <a href={p.href as string} data-color={(p.color as string) ?? "default"}>
+        {p.children}
+      </a>
+    ) : (
+      <button
+        type={p.type === "submit" ? "submit" : "button"}
+        data-color={(p.color as string) ?? "default"}
+        aria-label={p["aria-label"] as string}
+        disabled={(p.isDisabled as boolean) || undefined}
+        onClick={() => void p.onPress?.()}
+      >
+        {p.children}
+      </button>
+    );
+  const Pass = (p: P) => <>{p.children}</>;
+  /** `Popover`: its trigger's button opens it; its content only while open. */
+  const Pop = createContext<{ open: boolean; set: (v: boolean) => void }>({
+    open: false,
+    set: () => {},
+  });
+  const Popover = (p: P) => (
+    <Pop.Provider
+      value={{
+        open: p.isOpen as boolean,
+        set: p.onOpenChange as (v: boolean) => void,
+      }}
+    >
+      {p.children}
+    </Pop.Provider>
+  );
+  const PopoverTrigger = (p: P) => {
+    const { open, set } = useContext(Pop);
+    return (
+      <span data-trigger="" onClick={() => set(!open)}>
+        {p.children}
+      </span>
+    );
+  };
+  const PopoverContent = (p: P) =>
+    useContext(Pop).open ? <div role="dialog">{p.children}</div> : null;
+  /** One change handler shared by a group's options. */
+  const Group = createContext<{ value: unknown; set: (v: string) => void }>({
+    value: null,
+    set: () => {},
+  });
+  const Tabs = (p: P) => (
+    <Group.Provider
+      value={{
+        value: p.selectedKey,
+        set: p.onSelectionChange as (v: string) => void,
+      }}
+    >
+      <div role="tablist" aria-label={p["aria-label"] as string}>
+        {(p.children as ReactElement<{ title: string }>[]).map((tab) => (
+          <TabButton key={tab.key} name={tab.key!} title={tab.props.title} />
+        ))}
+      </div>
+    </Group.Provider>
+  );
+  const TabButton = ({ name, title }: { name: string; title: string }) => {
+    const { value, set } = useContext(Group);
+    return (
+      <button
+        type="button"
+        role="tab"
+        aria-selected={value === name}
+        onClick={() => set(name)}
+      >
+        {title}
+      </button>
+    );
+  };
+  const Select = (p: P) => (
+    <label>
+      {p.label as string}
+      <select
+        value={(p.selectedKeys as string[])[0]}
+        onChange={(e) =>
+          (p.onSelectionChange as (k: Set<string>) => void)(
+            new Set([e.target.value])
+          )
+        }
+      >
+        {(p.children as ReactElement<{ children: string }>[]).map((o) => (
+          <option key={o.key} value={o.key!}>
+            {o.props.children}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const Checkbox = (p: P) => (
+    <label>
+      <input
+        type="checkbox"
+        checked={p.isSelected as boolean}
+        onChange={(e) =>
+          (p.onValueChange as (v: boolean) => void)(e.target.checked)
+        }
+      />
+      {p.children}
+    </label>
+  );
+  const RadioGroup = (p: P) => (
+    <Group.Provider
+      value={{
+        value: p.value,
+        set: p.onValueChange as (v: string) => void,
+      }}
+    >
+      <div role="radiogroup" aria-label={p.label as string}>
+        {p.children}
+      </div>
+    </Group.Provider>
+  );
+  const Radio = (p: P) => {
+    const { value, set } = useContext(Group);
+    return (
+      <label>
+        <input
+          type="radio"
+          value={p.value as string}
+          checked={value === p.value}
+          onChange={() => set(p.value as string)}
+        />
+        {p.children}
+      </label>
+    );
+  };
+  const Input = (p: P) => (
+    <input
+      type="text"
+      aria-label={p["aria-label"] as string}
+      value={p.value as string}
+      onChange={(e) => (p.onValueChange as (v: string) => void)(e.target.value)}
+    />
+  );
+  /** A closed menu: its items are there to press, and not on screen. */
+  const DropdownMenu = (p: P) => <div hidden>{p.children}</div>;
+  const Listbox = (p: P) => <ul>{p.children}</ul>;
+  const ListboxItem = (p: P) => (
+    <li>
+      <button type="button">{p.children}</button>
+    </li>
+  );
+  return {
+    ...real,
+    Button,
+    Popover,
+    PopoverTrigger,
+    PopoverContent,
+    Tabs,
+    Tab: () => null,
+    Select,
+    SelectItem: () => null,
+    Checkbox,
+    RadioGroup,
+    Radio,
+    Input,
+    Dropdown: Pass,
+    DropdownTrigger: Pass,
+    DropdownMenu,
+    DropdownItem: Button,
+    Listbox,
+    ListboxItem,
+    Spinner: () => null,
+    addToast: (t: { title: string }) => {
+      h.toasts.push(t.title);
+      return "";
+    },
+  };
+});
+
+import { defaultRecipe } from "../object/content/made-page";
+import { PageMenu } from "./page-door";
+import { SourceChangedNote } from "./source-changed-note";
+
+let host: HTMLDivElement;
+let root: Root;
+
+const mount = (ui: ReactNode) => act(() => root.render(ui));
+const click = (el: Element | null | undefined) => {
+  expect(el, "the control to press").toBeTruthy();
+  return act(async () => {
+    (el as HTMLElement).click();
+  });
+};
+const type = (el: HTMLInputElement | HTMLSelectElement, value: string) =>
+  act(async () => {
+    const proto =
+      el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+    el.dispatchEvent(
+      new Event(el instanceof HTMLSelectElement ? "change" : "input", {
+        bubbles: true,
+      })
+    );
+  });
+
+const panel = () => host.querySelector("[role=dialog]")!;
+const visible = (el: Element) => !el.closest("[hidden]");
+/** What the rule counts, on screen in the panel. */
+const controls = () =>
+  [
+    ...panel().querySelectorAll(
+      "button, a[href], input, select, textarea, [role=radio], summary"
+    ),
+  ].filter(visible) as HTMLElement[];
+const filled = () =>
+  controls()
+    .filter((c) => c.dataset.color === "primary")
+    .map((c) => c.textContent);
+const named = (text: string, within: Element = host) =>
+  [...within.querySelectorAll("button, a, [role=radio], label > input")].find(
+    (c) =>
+      (c.tagName === "INPUT" ? c.parentElement! : c).textContent?.trim() ===
+        text || c.getAttribute("aria-label") === text
+  );
+const select = (label: string) =>
+  [...panel().querySelectorAll("label")]
+    .find((l) => l.textContent?.startsWith(label))!
+    .querySelector("select")!;
+const preview = () =>
+  panel().querySelector("[data-frame]")?.getAttribute("data-frame") ?? null;
+
+async function open() {
+  mount(
+    <PageMenu
+      documentId={DOC}
+      title="Launch plan"
+      workspaceId={SPACE}
+      spaceName="Menteo"
+    />
+  );
+  await click(named("Page"));
+}
+
+beforeEach(() => {
+  setAmbientCatalogLocale("en");
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  h.sent = [];
+  h.make = "ok";
+  h.source = { isError: false, data: undefined };
+  h.refetched = 0;
+  h.text = { isError: false };
+  h.pages = { isError: false, list: [] };
+  h.engine = "ok";
+  h.people = [];
+  h.pdfRunning = false;
+  h.body = "Lead words.\n\n## Goals\n\nShip it.\n";
+  h.keepRefused = null;
+  h.templates = { isError: false, list: [] };
+  h.kept = [];
+  h.removed = [];
+  h.toasts = [];
+  h.asked = [];
+  h.published = [];
+  h.publicCopy = {
+    availability: "allowed",
+    workspaceId: SPACE,
+    canAllowInSpace: true,
+    publicPagesOn: true,
+    publication: null,
+  };
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("the button", () => {
+  it("is ONE filled Page button; nothing is made or asked by opening it", async () => {
+    mount(
+      <PageMenu
+        documentId={DOC}
+        title="Launch plan"
+        workspaceId={SPACE}
+        spaceName="Menteo"
+      />
+    );
+    const buttons = [...host.querySelectorAll("button")];
+    expect(buttons.map((b) => [b.textContent, b.dataset.color])).toEqual([
+      ["Page", "primary"],
+    ]);
+    await click(buttons[0]);
+    expect(panel()).toBeTruthy();
+    expect(h.sent).toEqual([]);
+    expect(h.asked).toEqual([]);
+  });
+
+  it("says a PDF is being made while the panel is closed, as Share's does", () => {
+    h.pdfRunning = true;
+    mount(
+      <PageMenu
+        documentId={DOC}
+        title="Launch plan"
+        workspaceId={SPACE}
+        spaceName="Menteo"
+      />
+    );
+    expect(
+      [...host.querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Making the PDF…"]);
+  });
+});
+
+describe("personalize", () => {
+  it.each([
+    ["Page", 15],
+    ["Slides", 15],
+    ["PDF", 15],
+  ])("%s: %i controls, ONE filled", async (name, count) => {
+    await open();
+    await click(named(name, panel()));
+    expect(controls()).toHaveLength(count);
+    expect(filled()).toEqual(["Share…"]);
+  });
+
+  it("the preview is the page the pod would store, in the document's brand, reading nothing", async () => {
+    await open();
+    const frame = panel().querySelector("[data-frame]")!;
+    expect(preview()).toContain("<h1>Launch plan</h1>");
+    // Nobody is named until the person asks for it.
+    expect(preview()).not.toContain("Camille Roy");
+    await type(select("Cover"), "byline");
+    expect(preview()).toContain("Camille Roy · 26 Dec 2026");
+    expect(frame.getAttribute("data-brand-of")).toBe(DOC);
+    expect(frame.getAttribute("data-reads")).toBe("none");
+    expect(frame.closest("[inert]")).toBeTruthy();
+  });
+
+  it("a template and a setting change the preview, and are what is made", async () => {
+    await open();
+    const before = preview();
+    await click(named("Update", panel()));
+    const update = preview();
+    expect(update).not.toBe(before);
+    await type(select("Width"), "wide");
+    expect(preview()).not.toBe(update);
+    await type(select("Cover"), "none");
+    expect(preview()).not.toContain('class="cover"');
+    await click(named("Just save"));
+    expect(h.sent).toEqual([
+      {
+        documentId: DOC,
+        type: "page",
+        template: "update",
+        settings: {
+          theme: "paper",
+          width: "wide",
+          cover: "none",
+          contents: false,
+        },
+        lang: "en",
+        replaceEdits: false,
+      },
+    ]);
+  });
+
+  it("names the document's facts a text may use", async () => {
+    await open();
+    // Each with the value it stands for, so nobody has to guess it.
+    expect(
+      [...panel().querySelectorAll("p > span[title]")].map((s) => [
+        s.textContent,
+        s.getAttribute("title"),
+      ])
+    ).toEqual([
+      ["{{title}}", "Launch plan"],
+      ["{{owner}}", "Camille Roy"],
+      ["{{date}}", "26 Dec 2026"],
+    ]);
+  });
+
+  it("slides say what they leave out, until Speaker notes shows it", async () => {
+    h.body = "## Goals\n\nNote: keep this.\n\nNotes: say it slowly.\n";
+    await open();
+    expect(panel().querySelector("[data-notes-left-out]")).toBeNull();
+    await click(named("Slides", panel()));
+    expect(
+      panel().querySelector("[data-notes-left-out]")?.textContent
+    ).toContain("A paragraph that starts with “Notes:” is left off");
+    expect(preview()).toContain("Note: keep this.");
+    await click(named("Speaker notes", panel()));
+    expect(panel().querySelector("[data-notes-left-out]")).toBeNull();
+    expect(preview()).toContain("say it slowly");
+  });
+
+  it("the PDF tab says when no file can be made here, before anything is saved", async () => {
+    await open();
+    await click(named("PDF", panel()));
+    expect(panel().querySelector("[data-pdf-file]")).toBeNull();
+    h.engine = "off";
+    await click(named("Memo", panel()));
+    expect(panel().querySelector("[data-pdf-file]")?.textContent).toContain(
+      "PDFs aren’t made here"
+    );
+  });
+
+  it("a document that could not be read is said, with Try again", async () => {
+    h.text = { isError: true };
+    await open();
+    expect(panel().textContent).toContain("Couldn’t read the document");
+    expect(preview()).toBeNull();
+    await click(named("Try again", panel()));
+    expect(h.refetched).toBeGreaterThan(0);
+  });
+
+  it("settings outlive a closed panel", async () => {
+    await open();
+    await click(named("Slides", panel()));
+    await click(named("Close", panel()));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await click(named("Page"));
+    expect(
+      panel().querySelector("[role=tab][aria-selected=true]")?.textContent
+    ).toBe("Slides");
+  });
+});
+
+describe("my templates", () => {
+  it("naming takes the foot: ONE filled, and it is kept with its recipe", async () => {
+    await open();
+    await click(named("Save as my template"));
+    expect(filled()).toEqual(["Save"]);
+    expect(controls().length).toBeLessThanOrEqual(15);
+    await type(
+      panel().querySelector<HTMLInputElement>(
+        "input[aria-label='Template name']"
+      )!,
+      " Weekly "
+    );
+    await click(named("Save", panel()));
+    expect(h.kept).toEqual([{ name: "Weekly", ...defaultRecipe("page") }]);
+    expect(h.toasts).toEqual(["Saved as your template: Weekly"]);
+    expect(filled()).toEqual(["Share…"]);
+  });
+
+  const wide = {
+    ...defaultRecipe("page"),
+    settings: { ...defaultRecipe("page").settings, width: "wide" },
+  };
+
+  it("one shows with its type only, brings its settings, and can be removed", async () => {
+    h.templates.list = [
+      { id: "m1", name: "Weekly", recipe: wide },
+      { id: "m2", name: "Deck", recipe: defaultRecipe("slides") },
+    ];
+    await open();
+    expect(named("My template: Deck")).toBeUndefined();
+    await click(named("My template: Weekly"));
+    expect(select("Width").value).toBe("wide");
+    await click(named("Remove my template “Weekly”"));
+    expect(h.removed).toEqual([{ id: "m1" }]);
+  });
+
+  it("24 of them, or a failed read, add no control to the panel", async () => {
+    h.templates.list = Array.from({ length: 24 }, (_, i) => ({
+      id: `m${i}`,
+      name: `T${i}`,
+      recipe: wide,
+    }));
+    await open();
+    expect(controls()).toHaveLength(15);
+    act(() => root.unmount());
+    root = createRoot(host);
+    h.templates = { isError: true, list: [] };
+    await open();
+    expect(controls()).toHaveLength(15);
+    // Said, never drawn as none.
+    await click(named("Couldn’t read your own templates. Try again"));
+    expect(h.refetched).toBeGreaterThan(0);
+  });
+
+  it("at the most they can keep: says to remove one, not that it broke", async () => {
+    h.keepRefused = "PRECONDITION_FAILED";
+    await open();
+    await click(named("Save as my template"));
+    await type(
+      panel().querySelector<HTMLInputElement>(
+        "input[aria-label='Template name']"
+      )!,
+      "One more"
+    );
+    await click(named("Save", panel()));
+    expect(h.toasts[0]).toContain("Remove one first");
+    // The name is still there to keep once one is removed.
+    expect(filled()).toEqual(["Save"]);
+  });
+});
+
+describe("Ask AI", () => {
+  it("hands over a request that names the document and what is being made", async () => {
+    const copied: string[] = [];
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: async (s: string) => void copied.push(s) },
+    });
+    await open();
+    await click(named("Ask AI"));
+    expect(copied[0]).toContain("“Launch plan”");
+    expect(copied[0]).toContain(`/open/document/${DOC}`);
+    expect(copied[0]).toContain("Report");
+    expect(h.toasts).toEqual(["Request copied. Paste it to your AI."]);
+  });
+});
+
+describe("the focus", () => {
+  const focused = () => document.activeElement?.textContent;
+
+  it("follows each step to its title, whose button is gone", async () => {
+    await open();
+    expect(focused()).toBe("Make a page");
+    await click(named("Save as my template"));
+    await click(named("Cancel", panel()));
+    expect(focused()).toBe("Make a page");
+    await click(named("Just save"));
+    expect(focused()).toBe("Saved");
+    await click(named("Share…"));
+    expect(focused()).toBe("Share");
+    expect(panel().contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("making", () => {
+  it("a page changed by hand is replaced only once the person says so", async () => {
+    h.make = "CONFLICT";
+    await open();
+    await click(named("Just save"));
+    expect(panel().querySelector("[role=alert]")?.textContent).toContain(
+      "replaces those changes"
+    );
+    expect(controls()).toHaveLength(3);
+    expect(filled()).toEqual(["Replace the changes"]);
+    await click(named("Replace the changes"));
+    expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
+    expect(named("Edit settings")).toBeTruthy();
+  });
+
+  it("a saved PDF says it is the layout, and where its file is made", async () => {
+    await open();
+    await click(named("PDF", panel()));
+    await click(named("Just save"));
+    expect(panel().querySelector("[data-pdf-file]")?.textContent).toContain(
+      "Make the PDF file from Share"
+    );
+  });
+
+  it("while it is made: only Close, and no promise of steps", async () => {
+    h.make = "waits";
+    await open();
+    await click(named("Just save"));
+    expect(controls()).toHaveLength(1);
+    expect(panel().querySelector("[role=status]")?.textContent).toContain(
+      "Launch plan"
+    );
+  });
+
+  it("failed: says nothing changed, ONE filled Try again, the settings one press away", async () => {
+    h.make = "INTERNAL_SERVER_ERROR";
+    await open();
+    await click(named("Just save"));
+    expect(panel().querySelector("[role=alert]")?.textContent).toContain(
+      "Nothing was changed"
+    );
+    expect(controls()).toHaveLength(3);
+    expect(filled()).toEqual(["Try again"]);
+    h.make = "ok";
+    await click(named("Try again"));
+    expect(h.sent).toHaveLength(2);
+    expect(named("Edit settings")).toBeTruthy();
+  });
+
+  it("refused: says the space refuses, not that it broke", async () => {
+    h.make = "FORBIDDEN";
+    await open();
+    await click(named("Just save"));
+    expect(panel().querySelector("[role=alert]")?.textContent).toContain(
+      "can’t make a page in this document’s space"
+    );
+  });
+
+  it("saved: 5 controls with the source's door, ONE filled, nothing published", async () => {
+    h.source = {
+      isError: false,
+      data: {
+        madeFrom: {
+          documentId: DOC,
+          revision: 2,
+          recipe: defaultRecipe("page"),
+        },
+        source: { id: DOC, title: "Launch plan", revision: 2 },
+        changed: false,
+      },
+    };
+    await open();
+    await click(named("Just save"));
+    expect(controls().map((c) => c.textContent || "Close")).toEqual([
+      "Close",
+      "Launch plan",
+      "Open",
+      "Edit settings",
+      "Share…",
+    ]);
+    expect(named("Open")?.getAttribute("href")).toBe(`/open/document/${PAGE}`);
+    expect(filled()).toEqual(["Share…"]);
+    expect(h.published).toEqual([]);
+  });
+});
+
+describe("share, in the same panel", () => {
+  const who = () => panel().querySelector("[data-share-who]")!;
+
+  const LIVE = {
+    live: true,
+    publishedAt: "2026-12-20T10:00:00Z",
+    hasToken: true,
+  };
+  const held = (over: Record<string, unknown> = {}) => ({
+    pageId: PAGE,
+    recipe: defaultRecipe("page"),
+    mine: true,
+    public: "live",
+    ...over,
+  });
+
+  it("a page not made yet: nobody sees it, and it is made only when asked", async () => {
+    await open();
+    await click(named("Share…"));
+    expect(h.sent).toEqual([]);
+    expect(who().getAttribute("data-share-who")).toBe("nobody");
+    expect(filled()).toEqual(["Make it"]);
+    expect(controls()).toHaveLength(5);
+    await click(named("Make it"));
+    expect(h.sent).toHaveLength(1);
+    // Straight on to its ways to share, asked about THE PAGE.
+    expect(filled()).toEqual(["Copy link"]);
+    expect(h.asked.at(-1)).toBe(PAGE);
+    expect(who().textContent).toContain("People in Menteo");
+    expect(controls().length).toBeLessThanOrEqual(15);
+  });
+
+  it("a made page can be published, and its once-shown link outlives the panel", async () => {
+    await open();
+    await click(named("Share…"));
+    await click(named("Make it"));
+    h.publicCopy = {
+      ...h.publicCopy,
+      publication: {
+        live: true,
+        publishedAt: "2026-12-26T10:00:00Z",
+        hasToken: true,
+      },
+    };
+    await click(named("Publish a copy"));
+    expect(h.published).toEqual([
+      { resourceType: "document", resourceId: PAGE },
+    ]);
+    expect(who().getAttribute("data-share-who")).toBe("anyone");
+    expect(named("Copy public link")).toBeTruthy();
+    expect(controls().length).toBeLessThanOrEqual(15);
+    await click(named("Close", panel()));
+    await click(named("Page"));
+    expect(named("Copy public link")).toBeTruthy();
+  });
+
+  it("a made page can go to one person, and the line counts who has it", async () => {
+    h.people = [
+      { shareId: "s1", email: "a@x.io", name: "Ana", status: "joined" },
+      { shareId: "s2", email: "b@x.io", name: null, status: "invited" },
+      { shareId: "s3", email: "c@x.io", name: null, status: "expired" },
+    ];
+    await open();
+    await click(named("Share…"));
+    await click(named("Make it"));
+    expect(who().textContent).toContain(
+      "People in Menteo, and 1 person you shared it with"
+    );
+    // Invited is not "can see it".
+    expect(who().textContent).toContain("1 person is invited");
+    expect(panel().querySelector("[aria-label='Email address']")).toBeTruthy();
+    // One control a row, and still one filled act.
+    expect(controls().length).toBeLessThanOrEqual(15);
+    expect(filled()).toEqual(["Copy link"]);
+    // The document as it is goes to nobody by name here.
+    await click(named("The document as it is", panel()));
+    expect(panel().querySelector("[aria-label='Email address']")).toBeNull();
+    expect(who().textContent).not.toContain("you shared it with");
+    expect(who().textContent).not.toContain("invited");
+  });
+
+  it("the fullest Share: public, many people, a changed source: 15 controls at most, whatever is under way", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+    h.source = {
+      isError: false,
+      data: {
+        madeFrom: {
+          documentId: DOC,
+          revision: 2,
+          recipe: defaultRecipe("page"),
+          lang: "en",
+        },
+        source: { id: DOC, title: "Launch plan", revision: 5 },
+        changed: true,
+      },
+    };
+    h.people = Array.from({ length: 5 }, (_, i) => ({
+      shareId: `s${i}`,
+      email: `p${i}@x.io`,
+      name: null,
+      status: "joined",
+      expiresAt: new Date(2099, 5, 1),
+    }));
+    await open();
+    await click(named("Share…"));
+    const email = () =>
+      panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
+    const counts: Record<string, number> = { atRest: controls().length };
+    // Somebody who has it already, with an end date: the longest form.
+    await type(email(), "p0@x.io");
+    counts.inviting = controls().length;
+    await click(named("Invite", panel()));
+    expect(named("Copy invite link", panel())).toBeTruthy();
+    counts.linkGiven = controls().length;
+    // The clipboard refuses here (no such door in this document).
+    await click(named("Copy invite link", panel()));
+    expect(
+      panel().querySelector("[aria-label='Invite link for p0@x.io']")
+    ).toBeTruthy();
+    counts.linkByHand = controls().length;
+    const stop = [...panel().querySelectorAll("[hidden] button")].find(
+      (b) => b.textContent === "Stop sharing"
+    );
+    await click(stop);
+    counts.stopping = controls().length;
+    expect(counts).toEqual({
+      atRest: 14,
+      inviting: 15,
+      linkGiven: 15,
+      linkByHand: 15,
+      stopping: 15,
+    });
+    expect(filled()).toEqual(["Copy link"]);
+  });
+
+  it.each([
+    ["not published", null, 0, 9],
+    ["not published, shared with two people", null, 2, 11],
+    ["public, shared with two people", "live", 2, 12],
+  ])("%s: %i controls at rest, ONE filled", async (_, live, people, count) => {
+    h.pages.list = [
+      {
+        pageId: PAGE,
+        recipe: defaultRecipe("page"),
+        mine: true,
+        public: live ? "live" : "off",
+      },
+    ];
+    h.source = {
+      isError: false,
+      data: {
+        madeFrom: {
+          documentId: DOC,
+          revision: 2,
+          recipe: defaultRecipe("page"),
+          lang: "en",
+        },
+        source: { id: DOC, title: "Launch plan", revision: 2 },
+        changed: false,
+      },
+    };
+    h.people = Array.from({ length: people }, (_, i) => ({
+      shareId: `s${i}`,
+      email: `p${i}@x.io`,
+      name: null,
+      status: "joined",
+    }));
+    if (live) {
+      h.publicCopy = {
+        ...h.publicCopy,
+        publication: {
+          live: true,
+          publishedAt: "2026-12-20T10:00:00Z",
+          hasToken: true,
+        },
+      };
+    }
+    await open();
+    await click(named("Share…"));
+    expect(controls()).toHaveLength(count);
+    expect(filled()).toEqual(["Copy link"]);
+  });
+
+  it("the document as it is: Share's own sections, no page made", async () => {
+    await open();
+    await click(named("Share…"));
+    await click(named("The document as it is", panel()));
+    expect(h.sent).toEqual([]);
+    expect(h.asked.at(-1)).toBe(DOC);
+    expect(filled()).toEqual(["Copy link"]);
+    expect(panel().textContent).toContain("Download a copy");
+    expect(controls().length).toBeLessThanOrEqual(15);
+  });
+
+  it("after a reload: a page published before is said public, and can be stopped", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+    await open();
+    await click(named("Share…"));
+    expect(h.sent).toEqual([]);
+    expect(who().getAttribute("data-share-who")).toBe("anyone");
+    expect(named("Stop sharing", panel())).toBeTruthy();
+    expect(h.asked.at(-1)).toBe(PAGE);
+    expect(controls().length).toBeLessThanOrEqual(15);
+  });
+
+  it("a setting moved since: still the public page, never Nobody, and it can be made again", async () => {
+    h.pages.list = [held()];
+    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+    await open();
+    await type(select("Cover"), "none");
+    await click(named("Share…"));
+    expect(who().getAttribute("data-share-who")).toBe("anyone");
+    expect(panel().textContent).toContain("as you made it before");
+    expect(named("Stop sharing", panel())).toBeTruthy();
+    expect(filled()).toEqual(["Copy link"]);
+    await click(named("Make it again"));
+    expect(h.sent).toHaveLength(1);
+    expect(panel().textContent).not.toContain("as you made it before");
+  });
+
+  it("names every other public page of the document, with a door to each", async () => {
+    h.pages.list = [
+      held({ pageId: "p2", recipe: defaultRecipe("slides") }),
+      held({ pageId: "p3", mine: false }),
+      held({ pageId: "p4", mine: false, public: "off" }),
+    ];
+    await open();
+    await click(named("Share…"));
+    // This one is not made; the others are not hidden behind that.
+    expect(who().getAttribute("data-share-who")).toBe("nobody");
+    expect(
+      [...panel().querySelectorAll("[data-other-public-pages] a")].map((a) => [
+        a.getAttribute("href"),
+        a.textContent,
+      ])
+    ).toEqual([
+      ["/open/document/p2", "Slides · Pitch"],
+      ["/open/document/p3", "Page · Report"],
+    ]);
+    expect(panel().textContent).not.toContain("couldn’t be checked");
+  });
+
+  it("a colleague's page the pod will not speak for is said, not passed over", async () => {
+    h.pages.list = [held({ mine: false, public: "unknown" })];
+    await open();
+    await click(named("Share…"));
+    expect(panel().textContent).toContain("couldn’t be checked");
+  });
+
+  it("the pages could not be read: never Nobody, with Try again", async () => {
+    h.pages.isError = true;
+    await open();
+    await click(named("Share…"));
+    expect(who().getAttribute("data-share-who")).toBe("unread");
+    await click(named("Try again", panel()));
+    expect(h.refetched).toBe(1);
+  });
+
+  it("beside Publish: whether the writer's name and the date are in it", async () => {
+    await open();
+    await click(named("Share…"));
+    await click(named("Make it"));
+    expect(panel().textContent).toContain("name and the date are left out");
+    await click(named("Back"));
+    await type(select("Cover"), "byline");
+    await click(named("Share…"));
+    await click(named("Make it again"));
+    expect(panel().textContent).toContain("shows the writer’s name");
+  });
+});
+
+describe("the note on a made page", () => {
+  const recipe = defaultRecipe("slides");
+  const made = (over: Record<string, unknown> = {}) => ({
+    isError: false,
+    data: {
+      madeFrom: { documentId: DOC, revision: 2, recipe, lang: "fr" },
+      source: { id: DOC, title: "Launch plan", revision: 2 },
+      changed: false,
+      ...over,
+    },
+  });
+
+  it("says nothing for a page that was not made from a document, or while it reads", () => {
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.textContent).toBe("");
+    h.source = { isError: false, data: { madeFrom: null } };
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.textContent).toBe("");
+  });
+
+  it("names the source with a door and no Regenerate while it is current", () => {
+    h.source = made();
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(
+      host.querySelector(`a[href="/open/document/${DOC}"]`)?.textContent
+    ).toBe("Launch plan");
+    expect(host.textContent).not.toContain("Regenerate");
+  });
+
+  it("offers Regenerate only when the source moved, with the recipe it was made with", async () => {
+    h.source = made({
+      changed: true,
+      source: { id: DOC, title: "Launch plan", revision: 5 },
+    });
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.textContent).toContain("changed since this page was made");
+    await click(named("Regenerate"));
+    expect(h.sent).toEqual([
+      { documentId: DOC, ...recipe, lang: "fr", replaceEdits: false },
+    ]);
+    expect(h.toasts).toHaveLength(1);
+  });
+
+  it("a page changed by hand: Regenerate asks before it replaces that", async () => {
+    h.make = "CONFLICT";
+    h.source = made({ changed: true });
+    mount(<SourceChangedNote pageId={PAGE} />);
+    await click(named("Regenerate"));
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "replaces those changes"
+    );
+    expect(h.toasts).toEqual([]);
+    await click(named("Replace the changes"));
+    expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
+    expect(h.toasts).toHaveLength(1);
+  });
+
+  it("a source you cannot open is said, with no Regenerate", () => {
+    h.source = made({ source: null, changed: false });
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.textContent).toContain("a document you can’t open");
+    expect(host.textContent).not.toContain("Regenerate");
+  });
+
+  it("a failed read says so, with Try again", async () => {
+    h.source = { isError: true, data: undefined };
+    mount(<SourceChangedNote pageId={PAGE} />);
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Couldn’t check"
+    );
+    await click(named("Try again"));
+    expect(h.refetched).toBe(1);
+  });
+});

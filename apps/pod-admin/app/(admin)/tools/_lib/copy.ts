@@ -36,6 +36,10 @@ export const en = {
     "Couldn’t read which actions are on: the marks below may be incomplete.",
   "skills.capped":
     "Only the first {n} skills were read: some code skills may be missing.",
+  "removed.fold": "Removed ({n})",
+  "removed.failed": "Couldn’t read which built-in tools were removed.",
+  "removed.done": "{name} is back, and on.",
+  "removed.notDone": "{name} isn’t on",
   "where.pod": "Everywhere",
   "where.you": "Only me",
   "where.space": "A space",
@@ -121,6 +125,10 @@ export const fr: Catalog<typeof en> = {
     "Impossible de lire quelles actions sont activées : les états ci-dessous peuvent être incomplets.",
   "skills.capped":
     "Seules les {n} premières compétences ont été lues : des compétences en code peuvent manquer.",
+  "removed.fold": "Retirés ({n})",
+  "removed.failed": "Impossible de lire quels outils intégrés ont été retirés.",
+  "removed.done": "{name} est remis, et activé.",
+  "removed.notDone": "{name} n’est pas activé",
   "where.pod": "Partout",
   "where.you": "Moi seul",
   "where.space": "Un espace",

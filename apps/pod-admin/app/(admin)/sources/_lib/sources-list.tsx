@@ -44,7 +44,7 @@ import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
-import { navLabel } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import type {
@@ -219,7 +219,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   return (
     <PageShell>
       <PageHeader
-        title={navLabel("sources")}
+        title={navWord("sources")}
         description={
           ready && cards.length > 0 ? (
             <span data-sources-summary="">
@@ -337,9 +337,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
         <Invitation whose={whose} />
       ) : shown.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-          <p className="text-[12.5px] text-foreground/65">
-            {t("emptyFiltered")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("emptyFiltered")}</p>
           <Button
             size="sm"
             variant="flat"
@@ -395,10 +393,10 @@ function Invitation({ whose }: { whose: Whose }) {
       data-sources-empty=""
       className="flex flex-col items-center gap-2 px-3 py-10 text-center"
     >
-      <p className="text-[14px] font-medium text-foreground">
+      <p className="type-row-title font-medium text-foreground">
         {t(own ? "empty.mine.title" : "empty.title")}
       </p>
-      <p className="max-w-md text-[12.5px] text-foreground/65">
+      <p className="max-w-md type-meta text-foreground/65">
         {t(own ? "empty.mine.body" : "empty.body")}
       </p>
       <Button
@@ -434,16 +432,16 @@ function ServiceRow({ card, whose }: { card: ServiceCard; whose: Whose }) {
       <ServiceMark service={card.service} size={24} decorative />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-[13.5px] font-medium text-foreground">
+          <span className="truncate type-caption font-medium text-foreground">
             {card.name}
           </span>
           {card.kind === "service" && card.connectionCount > 1 && (
-            <span className="truncate text-[12px] text-foreground/65">
+            <span className="truncate type-meta text-foreground/65">
               {t("card.connections", { n: card.connectionCount })}
             </span>
           )}
           {owner && (
-            <span className="shrink-0 text-[12px] text-foreground/65">
+            <span className="shrink-0 type-meta text-foreground/65">
               {owner.key === "card.members"
                 ? t(owner.key, { n: owner.n })
                 : t(owner.key)}
@@ -464,7 +462,7 @@ function ServiceRow({ card, whose }: { card: ServiceCard; whose: Whose }) {
           label={t(`state.${card.state}`)}
           quiet={card.state === "live"}
         />
-        <span className="text-[11.5px] text-foreground/65">{arrival}</span>
+        <span className="type-meta text-foreground/65">{arrival}</span>
       </span>
     </Link>
   );
@@ -481,7 +479,7 @@ export function IntakeChip({ kind }: { kind: string }) {
           color: resolveObjectIdentity(kind).color,
         };
   return (
-    <span className="inline-flex items-center gap-1.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-foreground/85">
+    <span className="inline-flex items-center gap-1.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 type-label text-foreground/85">
       <span
         aria-hidden
         className="h-1.5 w-1.5 rounded-full"

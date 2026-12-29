@@ -24,7 +24,7 @@ export function PresenceMissingMark({ lens }: { lens: PresenceMissingLens }) {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
       <div className="inline-flex items-center rounded-md bg-foreground/[0.08] ring-1 ring-inset ring-foreground/15">
-        <span className="inline-flex h-8 items-center gap-1.5 px-2.5 text-[12.5px] font-medium tracking-tight text-foreground">
+        <span className="inline-flex h-8 items-center gap-1.5 px-2.5 type-meta font-medium tracking-tight text-foreground">
           <ShieldAlert className="h-3.5 w-3.5 text-warning" aria-hidden />
           {name}
         </span>
@@ -37,7 +37,7 @@ export function PresenceMissingMark({ lens }: { lens: PresenceMissingLens }) {
           <X className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
-      <span className="text-[11.5px] text-foreground/65">
+      <span className="type-meta text-foreground/65">
         {t("lens.window", { days: PRESENCE_MISSING_DAYS })}
       </span>
     </div>

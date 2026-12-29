@@ -5,6 +5,7 @@
  * mutations on `tools` and `skills` reuse the EXACT same gate (don't duplicate):
  *   - `getWorkspaceRole(userId, workspaceId)` → the caller's role in a workspace.
  *   - `requireAdminRole(role)` → throw unless owner|admin.
+ *   - `requireWriteRole(role)` → throw for a viewer.
  *   - `requirePodAdmin(userId)` → throw unless owner|admin of the `pod-admin`
  *     system workspace (the gate for pod-wide / null-workspace rows).
  */
@@ -13,7 +14,10 @@ import {
   POD_ADMIN_ROLES,
   POD_ADMIN_SYSTEM_SLUG,
 } from "@synap-core/types/console";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import {
+  isSpaceManageRole,
+  isSpaceWriteRole,
+} from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -38,6 +42,19 @@ export function requireAdminRole(role: string | undefined | null) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only workspace owners and admins can perform this action.",
+    });
+  }
+}
+
+/**
+ * Require a role that writes. For a door whose procedure proved only the seat
+ * (`workspaceProcedure`): a viewer has one too.
+ */
+export function requireWriteRole(role: string | undefined | null) {
+  if (!isSpaceWriteRole(role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You can read this space, not change it. Nothing was changed.",
     });
   }
 }
@@ -70,6 +87,15 @@ export async function requirePodAdmin(userId: string) {
  */
 export async function isPodAdmin(userId: string): Promise<boolean> {
   return (await getPodAdminRole(userId)) !== null;
+}
+
+/**
+ * Is the person the pod's OWNER (not only an admin)? The one who may give an
+ * app the POD PLACE (decision 097415a5: the rows in no space are the
+ * owner's pod). Same reader as `isPodAdmin`; a FAILED read throws.
+ */
+export async function isPodOwner(userId: string): Promise<boolean> {
+  return (await getPodAdminRole(userId)) === "owner";
 }
 
 /** A pod-admin role: what makes a person a pod admin. */
@@ -115,6 +141,47 @@ export function podAdminRoleOutranks(
   const rank = (role: string | null | undefined) =>
     role === "owner" ? 2 : role === "admin" ? 1 : 0;
   return rank(target) > rank(actor);
+}
+
+/**
+ * The people among `targetUserIds` whose pod role outranks `actorUserId`'s,
+ * read from one map of pod-admin roles. Pure: {@link assertAccountNotAbove}
+ * and `resetUserPassword`'s all-humans mode apply it to the live roles.
+ */
+export function accountsAbove(
+  roles: ReadonlyMap<string, string>,
+  actorUserId: string,
+  targetUserIds: readonly string[]
+): string[] {
+  const actorRole = roles.get(actorUserId);
+  return targetUserIds.filter((id) =>
+    podAdminRoleOutranks(roles.get(id), actorRole)
+  );
+}
+
+/**
+ * A pod admin acts on a person's ACCOUNT (delete it, reset its password,
+ * revoke its keys, remove its agents) only when that person does not outrank
+ * them: an admin never acts on the owner's account. Throws FORBIDDEN
+ * otherwise. The doors: `system.deleteUser`, `system.resetUserPassword`,
+ * `apiKeys.adminRevokeAllForUser`, `agentUsers.removeByUserId`
+ * (`unlinkAccount` applies the same rank itself). Tripwire:
+ * `__tripwires__/admin-acts-only-below.test.ts`.
+ */
+export async function assertAccountNotAbove(
+  actorUserId: string,
+  targetUserId: string
+): Promise<void> {
+  const above = accountsAbove(await podAdminRolesOf(), actorUserId, [
+    targetUserId,
+  ]);
+  if (above.length > 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the pod's owner can do this to their own account. To hand the pod to someone else, the owner uses Change the owner.",
+    });
+  }
 }
 
 /**
@@ -167,21 +234,112 @@ export async function assertMayManageMember(args: {
         : "Only the space's owners and admins can change or remove its members.",
     });
   }
-  if (targetRole === "owner" && newRole !== "owner") {
-    const owners = await db.query.workspaceMembers.findMany({
-      where: and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.role, "owner")
-      ),
-      columns: { userId: true },
+  const endsLastOwner =
+    newRole === null
+      ? await isLastOwner({
+          workspaceId,
+          userId: targetUserId,
+          role: targetRole,
+        })
+      : targetRole === "owner" &&
+        newRole !== "owner" &&
+        !(await hasAnotherOwner(workspaceId, targetUserId));
+  if (endsLastOwner) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Cannot demote or remove the last owner of a space. Make another member an owner first.",
     });
-    if (owners.length <= 1) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "Cannot demote or remove the last owner of a space. Make another member an owner first.",
-      });
-    }
+  }
+}
+
+/** Is `userId` the owner the space NAMES (`owner_id`), whatever their seat? */
+async function isNamedOwner(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const space = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, workspaceId),
+    columns: { ownerId: true },
+  });
+  return space?.ownerId === userId;
+}
+
+/** Is somebody other than `userId` seated as owner of the space? */
+async function hasAnotherOwner(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const owners = await db.query.workspaceMembers.findMany({
+    where: and(
+      eq(workspaceMembers.workspaceId, workspaceId),
+      eq(workspaceMembers.role, "owner")
+    ),
+    columns: { userId: true },
+  });
+  return owners.some((o) => o.userId !== userId);
+}
+
+/**
+ * Would removing this member leave the space with no owner? True for its only
+ * seated owner, and for the owner it names when nobody else is seated as one
+ * (their name could go to no one, and would let them back in). The last-owner
+ * rule `assertMayManageMember` and `removeFromPod` share.
+ */
+export async function isLastOwner(args: {
+  workspaceId: string;
+  userId: string;
+  role: string | null | undefined;
+}): Promise<boolean> {
+  const { workspaceId, userId, role } = args;
+  if (role !== "owner" && !(await isNamedOwner(workspaceId, userId)))
+    return false;
+  return !(await hasAnotherOwner(workspaceId, userId));
+}
+
+/**
+ * Who brings people into a space: its owners and admins, whether they add a
+ * member or send an invite. Called by both doors, so the two cannot disagree;
+ * an approved request is asked as its approver. Throws FORBIDDEN; a failed
+ * read throws.
+ */
+export async function assertMayAddPeople(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (!isSpaceManageRole(actor?.role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the space's owners and admins can add people to it.",
+    });
+  }
+}
+
+/**
+ * The owner's seat of a space is given by an owner of it, and nobody else: a
+ * member who may add people must not make an owner out of one. Called by the
+ * door that can name that role, next to the guards here; the others (a change
+ * of role, an invite) do not offer it. Throws FORBIDDEN; a failed read throws.
+ */
+export async function assertMayGiveOwnerSeat(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only an owner of the space can add another owner.",
+    });
   }
 }
 

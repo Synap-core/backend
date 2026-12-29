@@ -88,6 +88,7 @@ const draw = (
       regions={documentChanges(p) ?? []}
       hunks={over.hunks === undefined ? bar : over.hunks}
       replaceDecisions={() => {}}
+      readings={<p>THE OTHER READINGS</p>}
     >
       <p data-diff-page="">THE DIFF PAGE</p>
     </ProposedDocumentEditRendered>
@@ -126,6 +127,24 @@ describe("ProposedDocumentEditRendered", () => {
     expect(f.fallback).toBeTruthy();
   });
 
+  it("the editor's own size, and the other readings behind More", () => {
+    const html = draw();
+    expect(hoisted.frames[0]!.fill).toBe(true);
+    expect(html).toContain("data-more-readings");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("THE OTHER READINGS");
+  });
+
+  it("the document moved since the request was drafted, its text still there: whole, in the editor", () => {
+    hoisted.read.current = read({ revision: 5 });
+    draw({ hunks: null });
+    const content = (
+      hoisted.frames[0]!.proposed as { content: Record<string, unknown> }
+    ).content;
+    expect(content.after).toBe("# Guide\n\nA uno.\n\nB two.\n\nC tres.");
+    expect(content).not.toHaveProperty("hunks");
+  });
+
   it("a single change goes whole (no hunks) to the editor", () => {
     const one = {
       ops: [{ op: "replace_text", old: "A one.", new: "A uno." }],
@@ -151,10 +170,6 @@ describe("ProposedDocumentEditRendered", () => {
       expect(hoisted.frames).toHaveLength(0);
     };
 
-    it("the document moved since the request was drafted", () => {
-      hoisted.read.current = read({ revision: 5 });
-      diff(draw());
-    });
     it("a region does not place in the text", () => {
       hoisted.read.current = read({ content: "# Guide\n\nsomething else." });
       diff(draw());

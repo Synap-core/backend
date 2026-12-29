@@ -89,6 +89,7 @@ export function DocumentUpdateChanges({
   fill = false,
   pageOnly = false,
   hunks = null,
+  otherReadings = false,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
   payload: unknown;
@@ -117,6 +118,11 @@ export function DocumentUpdateChanges({
   pageOnly?: boolean;
   /** Each change decided on its own (`useDocumentHunks`), else null. */
   hunks?: DocumentHunkReview | null;
+  /**
+   * Opened from the editor's "More": the readings are what was asked for, so
+   * they open on Side by side with their switch shown.
+   */
+  otherReadings?: boolean;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
@@ -136,7 +142,7 @@ export function DocumentUpdateChanges({
       <p
         role="status"
         aria-busy="true"
-        className="text-[12.5px] text-foreground/65"
+        className="type-meta text-foreground/65"
       >
         {candidate ? t("html.loading") : t("doc.loading")}
       </p>
@@ -154,7 +160,7 @@ export function DocumentUpdateChanges({
             onRetry={() => void query.refetch()}
           />
         ) : (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {live.kind === "hidden"
               ? t("doc.hidden")
               : candidate
@@ -193,6 +199,7 @@ export function DocumentUpdateChanges({
       applied={isApplied(status)}
       actionable={actionable}
       hunks={actionable ? hunks : null}
+      readings={otherReadings ? "side" : pageOnly ? "more" : "switch"}
     />
   );
 }
@@ -330,7 +337,7 @@ function HunkVerbs({
       {decision && (
         <span
           data-hunk-state=""
-          className="text-[12px] font-medium text-foreground/70"
+          className="type-meta font-medium text-foreground/70"
         >
           {decision === "accept" ? t("hunk.willApply") : t("frame.leftOut")}
         </span>
@@ -373,6 +380,7 @@ export function InlineDocument({
   applied,
   actionable,
   hunks = null,
+  readings = "switch",
 }: {
   live: string;
   regions: readonly DocumentChange[];
@@ -380,8 +388,17 @@ export function InlineDocument({
   actionable: boolean;
   /** Each change decided on its own: its decision drawn after it. */
   hunks?: DocumentHunkReview | null;
+  /**
+   * How the readings are offered: their switch shown (`switch`), shown and
+   * opened on Side by side (`side`), or behind "More" (`more`).
+   */
+  readings?: "switch" | "side" | "more";
 }) {
   const t = proposalPageT();
+  const reads = {
+    readingsBehindMore: readings === "more",
+    ...(readings === "side" ? { defaultReading: "side" as const } : {}),
+  };
   const placed = useMemo(
     () => placeRegions({ live, regions, anchor: applied ? "after" : "before" }),
     [live, regions, applied]
@@ -411,13 +428,13 @@ export function InlineDocument({
       {drift && (
         <p
           data-drift-mark=""
-          className="flex items-center gap-1.5 text-[12.5px] font-medium text-warning"
+          className="flex items-center gap-1.5 type-meta font-medium text-warning"
         >
           <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
           {t("frame.drift")}
         </p>
       )}
-      <TextDiff change={placed.whole} aside={aside} />
+      <TextDiff change={placed.whole} aside={aside} {...reads} />
       {!applied &&
         placed.drifted.map((region) => (
           <div
@@ -426,17 +443,22 @@ export function InlineDocument({
             className="flex min-w-0 flex-col gap-2"
           >
             {actionable && (
-              <p className="flex items-center gap-1.5 text-[12.5px] text-warning">
+              <p className="flex items-center gap-1.5 type-meta text-warning">
                 <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
                 {t("doc.driftedRegion")}
               </p>
             )}
-            <TextDiff change={region} title={region.title} />
+            <TextDiff change={region} title={region.title} {...reads} />
           </div>
         ))}
       {!applied &&
         placed.apart.map((region) => (
-          <TextDiff key={region.key} change={region} title={region.title} />
+          <TextDiff
+            key={region.key}
+            change={region}
+            title={region.title}
+            {...reads}
+          />
         ))}
     </div>
   );
@@ -512,7 +534,7 @@ export function HtmlPagesPanel({
             onSelectionChange={(key) => setPicked(key as HtmlReading)}
             classNames={{
               tabList: "w-fit bg-foreground/[0.04] rounded-lg",
-              tab: "text-[12px]",
+              tab: "type-meta",
             }}
           >
             {readings.map((r) => (
@@ -521,7 +543,7 @@ export function HtmlPagesPanel({
           </Tabs>
         )}
         {framed && (
-          <p data-frame-note="" className="text-[12px] text-foreground/60">
+          <p data-frame-note="" className="type-meta text-foreground/60">
             {live ? t("html.beforeNow") : (hostNote ?? t("html.afterNote"))}
           </p>
         )}
@@ -539,12 +561,10 @@ export function HtmlPagesPanel({
         )}
       </div>
       {before === null && !pageOnly && (
-        <p className="text-[12.5px] text-foreground/65">{t("html.noBefore")}</p>
+        <p className="type-meta text-foreground/65">{t("html.noBefore")}</p>
       )}
       {htmlUnchanged(pages) && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("html.unchanged")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("html.unchanged")}</p>
       )}
       {linesBefore === null ? (
         <HtmlPageBody

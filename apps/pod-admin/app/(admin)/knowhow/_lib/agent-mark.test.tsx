@@ -51,6 +51,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { ReachesNow, reachRail } from "./object-parts";
+import { en as knowhowEn, fr as knowhowFr } from "../../../_lib/knowhow/copy";
+import { connectsLineKey } from "../../../_lib/knowhow/knowhow-model";
+import {
+  en as objectViewsEn,
+  fr as objectViewsFr,
+} from "../../../_lib/object/views/copy";
 
 describe("Know-how draws an agent with the one agent mark", () => {
   it("Reaches now: a person's Synap AI is the AI tile, another agent its own mark", () => {
@@ -153,6 +159,37 @@ describe("a rule sent to agents that connect", () => {
     expect(html.split("Last sent").length - 1).toBe(1);
     expect(html).not.toContain("Not sent to this agent");
     expect(html).not.toContain("Every turn");
+  });
+
+  it("says how they are sent: with every prompt, or at each run", () => {
+    const html = render([
+      sent("Claude Code", { sentBy: "prompt" }),
+      sent("Claude Code 2", { sentBy: "prompt" }),
+      sent("Hermes", { sentBy: "run" }),
+    ]);
+    expect(html).toContain("Reaches now · 3 agents");
+    expect(html).toContain("Sent with every prompt");
+    expect(html).toContain("Sent at each run");
+    expect(html).not.toContain("Sent when it starts work");
+  });
+
+  it("has those words in English and French, and on the agent's page", () => {
+    expect(knowhowEn["reaches.sentEveryPrompt"]).toBe("Sent with every prompt");
+    expect(knowhowFr["reaches.sentEveryPrompt"]).toBe(
+      "Envoyée avec chaque message"
+    );
+    expect(knowhowEn["reaches.sentEachRun"]).toBe("Sent at each run");
+    expect(knowhowFr["reaches.sentEachRun"]).toBe("Envoyée à chaque exécution");
+    for (const [sentBy, words] of [
+      ["prompt", "sent with every prompt"],
+      ["run", "sent at each run"],
+      ["session-start", "sent when it starts work"],
+      [undefined, "sent when it starts work"],
+    ] as const) {
+      const key = connectsLineKey(sentBy);
+      expect(objectViewsEn[key]).toContain(words);
+      expect(objectViewsFr[key]).toContain("envoyées");
+    }
   });
 
   it("says an edit that was not sent, instead of the last send", () => {

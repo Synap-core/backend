@@ -14,7 +14,7 @@ export const en = {
   "deferredWrites.showAll":
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
-    "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
+    "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Details.",
   "move.final": "Final",
   "move.label": "Status",
   "session.stage": "Moves to the step",
@@ -172,6 +172,10 @@ export const en = {
   "review.asksFor": "What it asks for",
   "review.keyAfterApprove":
     "It gets a key only after you approve, and its writes still follow your review rules.",
+  "review.doublesSpace":
+    'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a job.',
+  "review.doublesProject":
+    'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
   "review.why": "Why",
@@ -230,10 +234,10 @@ export const en = {
   "pack.undoFailed": "Couldn’t undo it. Try again.",
   "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
   "pack.unreadable":
-    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Advanced.",
+    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Details.",
   "pack.readFailed": "This pack’s items couldn’t be read",
   "pack.readFailedHint":
-    "Nothing in it is shown as fine. The raw request is under Advanced.",
+    "Nothing in it is shown as fine. The raw request is under Details.",
   "object.hidden":
     "You can’t open this {obj}, so only what this request would set is shown.",
   "object.hiddenAny":
@@ -306,11 +310,31 @@ export const en = {
   // A field the request sets to another item the pod did not name (a bare
   // reference): the row is still drawn, so nothing is approved unseen.
   "record.otherItem": "Another item (not named here)",
+  // The space a pod-wide record is filed for, and its two empty readings.
+  "record.filedIn": "Filed in",
+  "record.noSpace": "No space",
+  "record.noDocument": "No document",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be shown here.",
+  "emptyChange.text": "The details can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
+  // An install request's own two rows (`install-request-model.ts`).
+  "install.what": "What it is",
+  "install.appliesTo": "Applies to",
+  // A personality the template adds pod-wide, its full words beneath.
+  "install.personality": "Adds the personality {name}",
+  // A waiting deletion, from what the pod measured of it (`RemovalView`).
+  "removal.goes": "Goes with it: {parts}",
+  "removal.fields":
+    "{n, plural, =0 {no filled-in field} one {# filled-in field} other {# filled-in fields}}",
+  "removal.links":
+    "{n, plural, =0 {no links you can see} one {# link you can see} other {# links you can see}}",
+  "removal.document": "its document",
+  "removal.noDocument": "no document",
+  "removal.roles": "{n, plural, one {role: {names}} other {roles: {names}}}",
+  "removal.canUndo": "The deletion can be undone afterwards.",
+  "removal.cannotUndo": "The deletion can’t be undone.",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
@@ -318,7 +342,7 @@ export const en = {
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
-    "Only the first {percent}% is drawn here. The whole text is in Advanced, under the request.",
+    "Only the first {percent}% is drawn here. The whole text is in Details, under the request.",
   "record.showAll": "Show all",
   "record.showAllLines": "Show all {lines} lines",
   "record.before": "Before",
@@ -368,25 +392,53 @@ export const en = {
   // card was changed.
   "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
   "import.changedBy": "Why the import changed this",
+  "import.quality.blocker": "Blocker",
+  "import.leftOut.count":
+    "{n, plural, one {# passage left out} other {# passages left out}}",
+  "import.leftOut.showAll": "Show all {n}",
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
-  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
   "confirmSheet.close": "You can close this window.",
+  "confirmSheet.sending": "Sending your answer to the app…",
+  "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
+  "confirmSheet.rejected": "Rejected. Your answer was sent back to the app.",
+  "confirmSheet.alreadyApproved": "Already approved. The app was told.",
+  "confirmSheet.alreadyRejected": "Already rejected. The app was told.",
+  "confirmSheet.alreadyDecided": "Already decided.",
+  "confirmSheet.alreadyBy": "Already decided by {name}.",
+  "confirmSheet.failed": "We couldn’t send your answer to the app.",
+  "confirmSheet.approvalFailed":
+    "The approval didn’t go through. Try again with the button above.",
+  "confirmSheet.retry": "Try again",
   "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
-  "confirmSheet.sentBack":
-    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
+  "confirmSheet.sending": "Envoi de votre réponse à l’application…",
+  "confirmSheet.approved":
+    "Approuvé. Votre réponse a été renvoyée à l’application.",
+  "confirmSheet.rejected":
+    "Refusé. Votre réponse a été renvoyée à l’application.",
+  "confirmSheet.alreadyApproved":
+    "Déjà approuvé. L’application en a été informée.",
+  "confirmSheet.alreadyRejected":
+    "Déjà refusé. L’application en a été informée.",
+  "confirmSheet.alreadyDecided": "Déjà traité.",
+  "confirmSheet.alreadyBy": "Déjà traité par {name}.",
+  "confirmSheet.failed":
+    "Nous n’avons pas pu envoyer votre réponse à l’application.",
+  "confirmSheet.approvalFailed":
+    "L’approbation n’a pas abouti. Réessayez avec le bouton ci-dessus.",
+  "confirmSheet.retry": "Réessayer",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
-    "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
+    "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Détails.",
   "move.final": "Final",
   "move.label": "Statut",
   "session.stage": "Passe à l’étape",
@@ -534,6 +586,10 @@ export const fr: Catalog<typeof en> = {
   "review.asksFor": "Ce qu’elle demande",
   "review.keyAfterApprove":
     "Elle ne reçoit une clé qu’après votre approbation, et ses écritures suivent toujours vos règles de revue.",
+  "review.doublesSpace":
+    "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; une seule chose à faire est un travail.",
+  "review.doublesProject":
+    "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",
@@ -593,10 +649,10 @@ export const fr: Catalog<typeof en> = {
   "pack.showAll":
     "Afficher {n, plural, one {l’élément} other {les # éléments}}",
   "pack.unreadable":
-    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Avancé.",
+    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Détails.",
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
   "pack.readFailedHint":
-    "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
+    "Rien n’y est présenté comme correct. La demande brute est sous Détails.",
   "object.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
   "object.failed":
@@ -660,16 +716,32 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
   "record.otherItem": "Un autre élément (non nommé ici)",
-  "emptyChange.text": "Ce changement ne peut pas être affiché ici.",
+  "record.filedIn": "Rangé dans",
+  "record.noSpace": "Aucun espace",
+  "record.noDocument": "Aucun document",
+  "emptyChange.text": "Les détails ne peuvent pas être affichés ici.",
   "emptyChange.fields": "Il modifie : {fields}",
   "emptyChange.door": "Voir la demande",
+  "install.what": "Ce que c’est",
+  "install.appliesTo": "S’applique à",
+  "install.personality": "Ajoute la personnalité {name}",
+  "removal.goes": "Disparaît aussi : {parts}",
+  "removal.fields":
+    "{n, plural, =0 {aucun champ rempli} one {# champ rempli} other {# champs remplis}}",
+  "removal.links":
+    "{n, plural, =0 {aucun lien que vous pouvez voir} one {# lien que vous pouvez voir} other {# liens que vous pouvez voir}}",
+  "removal.document": "son document",
+  "removal.noDocument": "aucun document",
+  "removal.roles": "{n, plural, one {rôle : {names}} other {rôles : {names}}}",
+  "removal.canUndo": "La suppression pourra être annulée ensuite.",
+  "removal.cannotUndo": "La suppression ne pourra pas être annulée.",
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
-    "Seuls les {percent} % premiers sont affichés ici. Le texte entier est dans Avancé, sous la demande.",
+    "Seuls les {percent} % premiers sont affichés ici. Le texte entier est dans Détails, sous la demande.",
   "record.showAll": "Tout afficher",
   "record.showAllLines": "Afficher les {lines} lignes",
   "record.before": "Avant",
@@ -710,6 +782,10 @@ export const fr: Catalog<typeof en> = {
   "vault.projectLeftOut": "Son projet est laissé de côté.",
   "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
+  "import.quality.blocker": "Bloquant",
+  "import.leftOut.count":
+    "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
+  "import.leftOut.showAll": "Tout afficher ({n})",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
 };

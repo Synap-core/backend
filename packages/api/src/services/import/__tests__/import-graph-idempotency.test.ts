@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, it, expect, vi } from "vitest";
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -5,6 +6,7 @@ import { computeImportGraphIdempotencyKey } from "../../../utils/pending-capture
 import {
   buildImportGraphProposalData,
   findPriorImportGraphProposal,
+  importInputKey,
 } from "../structuring.js";
 
 /**
@@ -230,5 +232,29 @@ describe("findPriorImportGraphProposal", () => {
         db
       )
     ).toBeNull();
+  });
+});
+
+describe("importInputKey: the engine is part of the read", () => {
+  const read = {
+    workspaceId: "ws",
+    projectId: null,
+    source: "markdown",
+    items: [{ path: "a.md", content: "A" }],
+  };
+
+  it("keys a units read apart from a draw read", () => {
+    expect(importInputKey({ ...read, engine: "units" })).not.toBe(
+      importInputKey(read)
+    );
+  });
+
+  it("leaves the default engine's key as it was", () => {
+    const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+    const before = `ai-input:${sha(
+      JSON.stringify(["ws", null, "markdown", [`a.md\u0000${sha("A")}`]])
+    )}`;
+    expect(importInputKey(read)).toBe(before);
+    expect(importInputKey({ ...read, engine: "draw" })).toBe(before);
   });
 });

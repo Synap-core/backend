@@ -31,6 +31,7 @@ import {
   parseRequestPlace,
   pinnedReadsOf,
   placeSpaceIds,
+  podPlaceWritesOf,
   scopesWithinBound,
   summarizeGrant,
   type AppAccess,
@@ -43,7 +44,7 @@ import {
 } from "@synap/governance-policy/grants";
 
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
-import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isPodAdmin, isPodOwner } from "../../utils/workspace-role.js";
 import { readPodAppPolicy, trustHolds } from "../../services/pod-app-policy.js";
 import { isSynapApp, oauthKeyInstanceId } from "./config.js";
 import type { AppGrantRequest, StoredClient } from "./store.js";
@@ -127,8 +128,9 @@ export async function loadPersonTokenApp(publicId: string) {
     app.mode === "oauth" &&
     app.oauthClientId &&
     (await consentedDocumentHolds(app))
-  )
+  ) {
     return app;
+  }
   return null;
 }
 
@@ -159,14 +161,68 @@ export async function podAppTrusted(clientId: string): Promise<boolean> {
 }
 
 /**
+ * The security-relevant part of a client-id document, hashed (founder, 28 Dec
+ * 2026): what a connection depends on to stay the same app. client_id, the
+ * redirect URIs (sorted: where codes may go), the scopes the document may be
+ * given (`person` opens native redirects) and `initiate_login_uri`. Grant and
+ * auth method fields are not kept: the pod refuses a document whose are not
+ * the public-client ones before it is cached (`validateClientMetadataDocument`),
+ * so a cached row can only hold the accepted values.
+ *
+ * Left OUT on purpose: reasons, the name, the logo, `client_uri` (display text),
+ * and the permissions asked. A document that asks MORE ends nothing: the token
+ * never widens (it holds the stored approval, `appSignInGrant`) and the screen
+ * comes back at the next authorization that asks for it (`rememberedAnswer`).
+ * A changed redirect set DOES end the connection, as any change did before.
+ * Pod-admin approvals and `trusted` keep the whole-document hash
+ * (`pod-app-policy.ts`): never this one.
+ */
+export function structuralDocumentSha256(doc: {
+  clientId: string;
+  redirectUris: readonly string[];
+  scopes: readonly string[];
+  initiateLoginUri: string | null | undefined;
+}): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    clientId: doc.clientId,
+    redirectUris: [...new Set(doc.redirectUris)].sort(),
+    scopes: [...new Set(doc.scopes)].sort(),
+    initiateLoginUri: doc.initiateLoginUri ?? null,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+/** The structural hash of the document the pod holds NOW, or null. */
+export async function currentStructuralSha256(
+  oauthClientId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({
+      redirectUris: oauthClients.redirectUris,
+      scopes: oauthClients.scopes,
+      initiateLoginUri: oauthClients.initiateLoginUri,
+    })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, oauthClientId))
+    .limit(1);
+  return row
+    ? structuralDocumentSha256({ clientId: oauthClientId, ...row })
+    : null;
+}
+
+/**
  * May this pod app connection still act as its person, as far as its
  * DOCUMENT goes? A Synap app: always (Synap serves its document, decision
- * 2026-10-22). Any other app: only while the client-id document the pod holds
- * hashes to the one the person consented to (`metadata
- * .consentedDocumentSha256`, recorded by `connectOAuthApp`). A changed
- * document, or a connection made before 12 Nov 2026 (consented as an
- * ask-first agent, so never to "saved as you"), has the person connect it
- * again. Re-read on every request (`loadPersonTokenApp`).
+ * 2026-10-22). Any other app: only while the document the pod holds is the
+ * one the person consented to, by its structural hash
+ * (`structuralDocumentSha256`, `metadata.consentedStructuralSha256`), or, for a
+ * connection consented before that hash existed, while the whole document
+ * still hashes to `metadata.consentedDocumentSha256` (byte for byte the one
+ * consented to; it is never converted here: this is a read, and a read writes
+ * nothing on a connection). A changed redirect set, or a connection made before 12 Nov
+ * 2026 (consented as an ask-first agent, so never to "saved as you"), has the
+ * person connect it again. Re-read on every request (`loadPersonTokenApp`).
  */
 export async function consentedDocumentHolds(app: {
   oauthClientId: string | null;
@@ -174,9 +230,78 @@ export async function consentedDocumentHolds(app: {
 }): Promise<boolean> {
   if (!app.oauthClientId) return false;
   if (isSynapApp(app.oauthClientId)) return true;
-  const consented = (app.metadata ?? {})["consentedDocumentSha256"];
+  const metadata = app.metadata ?? {};
+  const structural = metadata["consentedStructuralSha256"];
+  if (
+    typeof structural === "string" &&
+    structural &&
+    (await currentStructuralSha256(app.oauthClientId)) === structural
+  ) {
+    return true;
+  }
+  const consented = metadata["consentedDocumentSha256"];
   if (typeof consented !== "string" || !consented) return false;
   return (await currentDocumentSha256(app.oauthClientId)) === consented;
+}
+
+/**
+ * What a person ANSWERED at their last consent of a pod app, as the pod stored
+ * it in the connection's `metadata.consentedAsk` (the permissions the screen
+ * offered, with the places it offered them: pod-wide, the pod place, the
+ * templates). A permission offered and left unticked is in it: it was
+ * answered. Absent on a connection consented before this was kept: its
+ * person sees the screen once, which stores it.
+ */
+export interface ConsentedAsk {
+  permissions: string[];
+  podWide: string[];
+  podPlace: string[];
+  templates: string[];
+}
+
+/** `metadata.consentedAsk` read back, or null when absent or not one. */
+export function consentedAskOf(
+  metadata: Record<string, unknown> | null | undefined
+): ConsentedAsk | null {
+  const raw = (metadata ?? {})["consentedAsk"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const list = (v: unknown) =>
+    Array.isArray(v) && v.every((x) => typeof x === "string")
+      ? (v as string[])
+      : null;
+  const permissions = list(r.permissions);
+  const podWide = list(r.podWide);
+  const podPlace = list(r.podPlace);
+  const templates = list(r.templates);
+  return permissions && podWide && podPlace && templates
+    ? { permissions, podWide, podPlace, templates }
+    : null;
+}
+
+/**
+ * Does this request ask for nothing the person has not already answered? Each
+ * permission asked was offered before AT THE SAME PLACE KIND: one asked
+ * pod-wide was offered pod-wide, one asked at the pod place was offered there
+ * (a widened scope is a new question), and every template it declares was
+ * declared. Asking for LESS is covered.
+ */
+export function askIsAnswered(
+  answered: ConsentedAsk,
+  asks: {
+    permissions: readonly string[];
+    podWide: readonly string[];
+    podPlace: readonly string[];
+    templates: readonly string[];
+  }
+): boolean {
+  const has = (held: readonly string[], p: string) => held.includes(p);
+  return (
+    asks.permissions.every((p) => has(answered.permissions, p)) &&
+    asks.podWide.every((p) => has(answered.podWide, p)) &&
+    asks.podPlace.every((p) => has(answered.podPlace, p)) &&
+    asks.templates.every((t) => has(answered.templates, t))
+  );
 }
 
 /**
@@ -225,14 +350,23 @@ export function intersectAppGrant(
   a: readonly AppGrantRequest[],
   b: readonly AppGrantRequest[]
 ): AppGrantRequest[] {
-  const inB = new Set(b.map((r) => `${r.workspaceId} ${r.permission}`));
+  // The pod place's pairs (`scope: "podPlace"`) are keyed apart from a
+  // pod-wide read's (both have no space), and keep their scope: without it a
+  // pair with no space that is a write is no place an app may hold.
+  const key = (r: AppGrantRequest) =>
+    `${r.scope === "podPlace" ? "podPlace" : r.workspaceId} ${r.permission}`;
+  const inB = new Set(b.map(key));
   const seen = new Set<string>();
   const out: AppGrantRequest[] = [];
   for (const r of a) {
-    const k = `${r.workspaceId} ${r.permission}`;
+    const k = key(r);
     if (!inB.has(k) || seen.has(k)) continue;
     seen.add(k);
-    out.push({ permission: r.permission, workspaceId: r.workspaceId });
+    out.push(
+      r.scope === "podPlace"
+        ? { permission: r.permission, workspaceId: null, scope: "podPlace" }
+        : { permission: r.permission, workspaceId: r.workspaceId }
+    );
   }
   return out;
 }
@@ -284,6 +418,12 @@ export async function appSignInReach(
   const { ownerGrantableNow } = await import("../../services/app-connect.js");
   const grantable = await ownerGrantableNow(app.ownerUserId, approved);
   const reach = new Set(await getUserWorkspaceIds(personUserId));
+  // The pod place is given only to the pod's owner (read once, only when a
+  // pair asks for it).
+  const personOwnsPod =
+    personUserId === app.ownerUserId &&
+    grantable.some((r) => r.scope === "podPlace") &&
+    (await isPodOwner(personUserId));
   return intersectAppGrant(
     approved,
     grantable.filter((r) => {
@@ -295,6 +435,10 @@ export async function appSignInReach(
           return personUserId === app.ownerUserId;
         case "spaces":
           return place.ids.every((id) => reach.has(id));
+        case "podPlace":
+          // The pod place (decision 097415a5) is the pod OWNER's own: their
+          // rows in no space, never handed to another member signing in.
+          return personUserId === app.ownerUserId && personOwnsPod;
         case "unbounded":
           return false; // an app never holds one
         case "projects":
@@ -406,6 +550,16 @@ export async function appSignInGrant(
       ? both(owner.readProjects, owner.readProjects, person.readProjects)
       : [];
   const pinned = pinnedReadsOf(a);
+  // The pod place (decision 097415a5): the pod OWNER's own rows in no space,
+  // so it holds only for the connection's own person who owns the pod NOW
+  // (read only when the access holds it); never another member signing in.
+  const podPlace = podPlaceWritesOf(a).filter(
+    (p) => !decides || !grantsDecision(p)
+  );
+  const ownsPod =
+    podPlace.length > 0 &&
+    personUserId === app.ownerUserId &&
+    (await isPodOwner(personUserId));
   const access = normalizeAppAccess({
     version: 2,
     permissions,
@@ -434,6 +588,7 @@ export async function appSignInGrant(
         owner.writeProjects,
         person.readProjects
       ),
+      ...(ownsPod ? { podPlace } : {}),
     },
   });
   return {

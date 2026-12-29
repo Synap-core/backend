@@ -92,6 +92,8 @@ export const en = {
     "{n, plural, one {# error in the package} other {# errors in the package}}",
   "review.noKinds": "No kinds change.",
   "review.pullsIn": "Also adds what it needs: {names}",
+  "review.accounts":
+    "Needs your own account: {names}. Without {n, plural, one {it} other {them}}, the rest is added and you can set {n, plural, one {it} other {them}} up later.",
   "review.seeThem": "See them",
   "review.details": "A few details",
   "review.before": "Before it installs: from {source}, not Synap",
@@ -116,11 +118,16 @@ export const en = {
   "setup.kept": "Nothing was written. Your choices are kept.",
   "setup.again": "Add it again",
 
+  "ready.guidesOff":
+    "{n, plural, one {1 guide came with this and is off: read it and turn it on.} other {# guides came with this and are off: read them and turn them on.}}",
   "ready.installed": "{name} is on your pod.",
   "ready.proposed":
     "Sent for review. It is added once someone with access approves it.",
   "ready.open": "Open {name}",
   "ready.openSpace": "Open the space",
+  "ready.waits": "The space is there. It waits for: {needs}.",
+  "ready.finish": "Finish it once that is set up",
+  "ready.alsoApproval": "Part of it also waits for an approval.",
   "ready.openReview": "Open in Review",
   "ready.allTools": "All tools",
   "ready.done": "Done",
@@ -239,6 +246,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# erreur dans le paquet} other {# erreurs dans le paquet}}",
   "review.noKinds": "Aucun type ne change.",
   "review.pullsIn": "Ajoute aussi ce dont il a besoin : {names}",
+  "review.accounts":
+    "Nécessite votre propre compte : {names}. Sans cela, le reste est ajouté et vous pourrez le configurer plus tard.",
   "review.seeThem": "Les voir",
   "review.details": "Quelques détails",
   "review.before": "Avant l’installation : depuis {source}, pas Synap",
@@ -264,11 +273,16 @@ export const fr: Catalog<typeof en> = {
   "setup.kept": "Rien n’a été écrit. Vos choix sont conservés.",
   "setup.again": "L’ajouter à nouveau",
 
+  "ready.guidesOff":
+    "{n, plural, one {1 guide est arrivé avec ce paquet et il est désactivé : lisez-le, puis activez-le.} other {# guides sont arrivés avec ce paquet et ils sont désactivés : lisez-les, puis activez-les.}}",
   "ready.installed": "{name} est sur votre pod.",
   "ready.proposed":
     "Envoyé pour vérification. Il est ajouté dès qu’une personne autorisée l’approuve.",
   "ready.open": "Ouvrir {name}",
   "ready.openSpace": "Ouvrir l’espace",
+  "ready.waits": "L’espace est là. Il attend : {needs}.",
+  "ready.finish": "Le terminer une fois que c’est configuré",
+  "ready.alsoApproval": "Une partie attend aussi une approbation.",
   "ready.openReview": "Ouvrir dans À vérifier",
   "ready.allTools": "Tous les outils",
   "ready.done": "Terminé",

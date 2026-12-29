@@ -18,6 +18,14 @@ describe("openIn — every object opens on a page pod admin serves", () => {
     expect(exit).toEqual({ href: `/proposal/${ID}` });
   });
 
+  it("opens a connection on its source's page, whatever door names it", () => {
+    const href = `/sources/${ID}`;
+    expect(
+      openIn({ kind: "object", objectKind: "connection", id: ID })
+    ).toEqual({ href });
+    expect(objectDoorExit({ kind: "connection", id: ID })).toEqual({ href });
+  });
+
   it.each([
     "entity",
     "view",
@@ -63,6 +71,9 @@ describe("openIn — every object opens on a page pod admin serves", () => {
 
 describe("objectDoorExit — the grouped decisions row", () => {
   it("opens Review's set page with its ids, never an object page", () => {
+    expect(objectDoorExit({ kind: "guide-set", id: "a/b" }).href).toBe(
+      "/review?guides=a%2Fb"
+    );
     expect(objectDoorExit({ kind: "decision-set", id: "a,b" }).href).toBe(
       "/review?decisions=a,b"
     );

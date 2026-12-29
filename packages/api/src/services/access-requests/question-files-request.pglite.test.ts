@@ -59,10 +59,6 @@ vi.mock("../playbooks/stage-child.js", async (importOriginal) => ({
   },
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (id: string) => h.admins.has(id),
@@ -626,19 +622,27 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
   const holdsHealth = (w: { macKey: string; mac: string }) =>
     grant(w.macKey, w.mac, ["entity.read", "entity.create", "health.read"]);
 
-  const allow = (
+  const allow = async (
     id: string,
     levels?: Record<string, string>,
     by: string = OWNER
-  ) =>
-    accessRouter
-      .createCaller({
-        db: h.db,
-        authenticated: true,
-        userId: by,
-        session: { identity: { id: by } },
-      } as never)
-      .requests.allow({ id, ...(levels ? { levels: levels as never } : {}) });
+  ) => {
+    const { requests } = accessRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: by,
+      session: { identity: { id: by } },
+    } as never);
+    const read = await requests.get({ id });
+    return requests.allow({
+      id,
+      shown: {
+        permissions: read.lines.map((l) => l.permission),
+        computer: [...(read.preview?.ceilingRaise?.permissions ?? [])],
+      },
+      ...(levels ? { levels: levels as never } : {}),
+    });
+  };
 
   it("closes the key's open question for that permission, with a receipt; not another permission, another key, or a question with choices", async () => {
     const w = await world();
@@ -695,15 +699,20 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
     expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
   });
 
-  it("an Allow its computer's limit cut back: the key does not hold it, so the question stays", async () => {
+  it("an Allow its computer's limit would cut back is refused, so the question stays", async () => {
     const w = await world();
     const q = permissionQuestion();
     const s = await sessionWith([q]);
     await askedBy(w.agent, s, q.label, w.agentKey);
     await read(w.agentKey, await sessionWith([]), [q]);
     const [open] = await openRequests(w.agentKey);
-    await allow(open!.id);
-    expect(await openRequests(w.agentKey)).toEqual([]);
+    // Refused, not "allowed" and then cut back: the request stays open too.
+    await expect(allow(open!.id)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect((await openRequests(w.agentKey)).map((r) => r.id)).toEqual([
+      open!.id,
+    ]);
     expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
   });
 

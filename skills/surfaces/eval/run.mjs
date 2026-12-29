@@ -55,7 +55,7 @@ export function parsePrompts(text) {
     (_, inner) => `: [${inner.replace(/\s+/g, " ")}]`
   );
   for (const raw of flat.split("\n")) {
-    const line = raw.replace(/\s+$/, "");
+    const line = raw.replace(/(?<!\s)\s+$/, "");
     if (!line || line.trimStart().startsWith("#")) continue;
     const top = /^([a-z]+):$/.exec(line);
     if (top) {

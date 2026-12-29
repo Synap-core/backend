@@ -26,12 +26,17 @@ import type { Lens } from "../access/context.js";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import { emitHubRealtimeEvent } from "../utils/domain-event-bridge.js";
 import type { Artifact } from "@synap/database/schema";
+import { assertMayRecordOutput } from "../services/focus-sessions/assert-may-record-output.js";
 import { SESSION_ARTIFACT_KINDS } from "../services/focus-sessions/record-session-artifact.js";
 import {
   resolveEntityProfileRefs,
   type EntityProfileRef,
 } from "../services/profiles/entity-profile-refs.js";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  propsHoldReservedLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../services/session-document/label.js";
 
 // ── Shared input schemas ────────────────────────────────────────────────────
 
@@ -187,7 +192,8 @@ export const artifactsRouter = router({
 
   /**
    * Create a new artifact in the working state.
-   * Uses workspaceProcedure so workspace membership is validated upfront.
+   * Asks what `setState` asks (the right to write in the space), and that the
+   * session and the object named are the caller's to use.
    */
   create: workspaceProcedure
     .input(
@@ -204,7 +210,22 @@ export const artifactsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (propsHoldReservedLabel(input.props)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
+        });
+      }
       const database = await getDb();
+      await assertWorkspaceWrite(database, ctx.userId, {
+        workspaceId: ctx.workspaceId,
+      });
+      await assertMayRecordOutput({
+        userId: ctx.userId,
+        kind: input.kind,
+        refId: input.refId,
+        sessionId: input.sessionId,
+      });
       const [created] = await database
         .insert(artifacts)
         .values({

@@ -2,7 +2,7 @@
  * What an agent's GitHub push needs, link by link (plan 388d5136 lane A4):
  *
  *   grant       the person allowed their AIs to push, and to which
- *               repositories (`preferences.agentGithubPush`);
+ *               repositories (`preferences.agentCodePush`);
  *   connection  the person connected GitHub through the Control Plane's
  *               verified flow (`preferences.codeHostConnections`);
  *   passes      the Control Plane hands out passes: a connection's

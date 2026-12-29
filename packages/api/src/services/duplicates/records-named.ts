@@ -26,6 +26,7 @@ import {
   isNull,
   listableEntityWhere,
   notInArray,
+  subjectReachInSpace,
 } from "@synap/database";
 import { entityReadVisibleWhere } from "../../routers/entities/helpers.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
@@ -43,7 +44,8 @@ export interface NamedRecord {
   /**
    *   ready        a run there can be about it;
    *   needs_role   it is here, and does not have the role yet;
-   *   other_space  it is kept in another space, so a run there cannot use it.
+   *   other_space  it is kept in another space and a run there cannot use it
+   *                (`subjectReachInSpace`).
    */
   fit: "ready" | "needs_role" | "other_space";
   /** Not this name: the same one with other accents. Maybe somebody else. */
@@ -157,6 +159,7 @@ export async function recordsNamed(input: {
             id: entities.id,
             title: entities.title,
             type: entities.type,
+            profileId: entities.profileId,
             workspaceId: entities.workspaceId,
           })
           .from(entities)
@@ -179,7 +182,11 @@ export async function recordsNamed(input: {
         kind: row.type,
         near: !exact.includes(row.id),
         fit:
-          row.workspaceId !== null && row.workspaceId !== workspaceId
+          (await subjectReachInSpace(db, {
+            entity: row,
+            workspaceId,
+            userId,
+          })) !== "usable"
             ? "other_space"
             : slugs.includes(profileSlug)
               ? "ready"

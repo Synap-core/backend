@@ -370,30 +370,72 @@ describe("what a new version starts by itself waits for a person", () => {
     expect(await names()).toEqual([]);
   });
 
-  it("the rest of a new version lands at a start; the automation a person deleted does not come back", async () => {
-    passes.length = 0;
-    h.templates.set("pack", {
-      ...h.templates.get("pack")!,
-      playbooks: [{ name: "By hand", goalTemplate: "Work", status: "active" }],
-      skills: [
-        {
-          name: "Notes",
-          kind: "instruction",
-          scope: "workspace",
-          description: "d",
-          code: "Read the notes.",
-        },
-      ],
+  describe("a new version of a capability", () => {
+    const note = (code: string) => ({
+      name: "Notes",
+      kind: "instruction",
+      scope: "workspace",
+      description: "d",
+      code,
     });
-    const report = await reconcileCapabilitiesToTemplates();
-    expect(report.conflicts).toEqual([]);
-    expect(report.applied.map((a) => a.name)).toEqual(["pack"]);
-    // The trigger-less playbook it brought was created as a start's write.
-    expect(passes).toEqual([true]);
-    expect((await q<{ name: string }>(`select name from skills`)).rows).toEqual(
-      [{ name: "Notes" }]
-    );
-    expect(await names()).toEqual([]);
-    expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
+    const published = (code: string) =>
+      h.templates.set("pack", {
+        ...h.templates.get("pack")!,
+        automations: [],
+        playbooks: [
+          { name: "By hand", goalTemplate: "Work", status: "active" },
+        ],
+        skills: [note(code)],
+      });
+    const notes = async () =>
+      (
+        await q<{ body: string }>(
+          `select coalesce(body, code) as body from skills`
+        )
+      ).rows.map((r) => r.body);
+
+    it("a start and a catalog sync write nothing of it, and it stays offered until a person's Apply", async () => {
+      published("Read the notes.");
+      for (const pass of [
+        reconcileChangedCapabilityTemplates,
+        reconcileCapabilitiesToTemplates,
+      ]) {
+        const report = (await pass())!;
+        expect(report.conflicts).toEqual([]);
+        expect(report.applied).toEqual([]);
+        expect(report.updatesAvailable.map((u) => u.name)).toEqual(["pack"]);
+        expect(await notes()).toEqual([]);
+        expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
+      }
+      expect((await apply()).updatesAvailable).toEqual([]);
+      expect(await notes()).toEqual(["Read the notes."]);
+      expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-new" });
+    });
+
+    it("an operator's own pass lands it; what starts by itself still waits", async () => {
+      published("Read the notes.");
+      h.templates.set("pack", {
+        ...h.templates.get("pack")!,
+        automations: [automation("Nightly sync")],
+      });
+      const report = await reconcileCapabilitiesToTemplates({
+        personAsked: true,
+      });
+      expect(report.applied.map((a) => a.name)).toEqual(["pack"]);
+      expect(await notes()).toEqual(["Read the notes."]);
+      expect(await names()).toEqual([]);
+      expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
+    });
+
+    it("what the pod now reads better of the version it has is no new version: a start still lands it", async () => {
+      published("Read the notes.");
+      await q(
+        `update capabilities set metadata = metadata || '{"contentHash":"h-new","comparatorVersion":1}'::jsonb where id = $1`,
+        [PACK]
+      );
+      const report = await reconcileCapabilitiesToTemplates();
+      expect(report.updatesAvailable).toEqual([]);
+      expect(await notes()).toEqual(["Read the notes."]);
+    });
   });
 });

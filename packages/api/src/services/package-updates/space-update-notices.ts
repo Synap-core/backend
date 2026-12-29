@@ -4,13 +4,18 @@
  *   the pod's admins  ONE open notice each for the whole pod ("3 spaces have
  *                     an update waiting"), over the spaces one of them can
  *                     write in. It says a number and no name: an admin is not
- *                     in every space;
+ *                     in every space. When a skill, an automation, a view, an
+ *                     agent or a capability waits too, it is still one line:
+ *                     "7 updates are waiting", the rows of the Updates page;
  *   a space's owner   for a space no admin is in: one notice per space, by
  *                     its name, opening the update they accept themselves
- *                     (`owner-update.ts`);
+ *                     (`owner-update.ts`). Also when it has it all but a key
+ *                     or an account of theirs: no update, so no admin's, but
+ *                     nobody else would tell them how to finish it;
  *   nobody            a space with neither is said to the admins, still
  *                     without its name: "1 private space has no owner who can
- *                     accept". Nobody gets a right from it.
+ *                     accept". Nobody gets a right from it. One that only
+ *                     waits for a key is left out: it has no update.
  *
  * Every waiting space is in exactly one of the three, so none is announced
  * twice and none is lost.
@@ -36,6 +41,7 @@ import {
   inArray,
   notifications,
   NotificationStatus,
+  podAdmins,
   workspaces,
   type WorkspaceSettings,
 } from "@synap/database";
@@ -48,13 +54,18 @@ import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import { packageUpdateLink, packageUpdatesLink } from "../template-health.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { presentOwners, spacesWritableBy } from "./space-writers.js";
-import { listSpacePackages } from "./standing.js";
+import {
+  isAcceptable,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 
 const logger = createLogger({ module: "space-update-notices" });
 
 /** Spelled as `type:` so the producer tripwire sees this file produce it. */
 const waiting = { type: "space.update_waiting" } as const;
 export const SPACE_UPDATE_WAITING_TYPE = waiting.type;
+const RETIRED_CAPABILITY_TYPE = "system.capability_update_available";
 /** One for the pod: a start and a sync at once cannot make two of it. */
 const GROUP_KEY = "space-updates";
 /** One for each space an owner accepts for. */
@@ -73,6 +84,10 @@ interface Wait {
   notNow: readonly string[];
   /** Its owner accepted: only the pod's part is left. */
   ownerDone: boolean;
+  /** No update: all that is missing is this, the owner's to set up. */
+  setup?: readonly string[];
+  /** Beside spaces: who may answer it. */
+  answerers?: readonly string[];
 }
 
 interface Told {
@@ -100,11 +115,16 @@ const ADMIN_BODY =
   "See what each new version brings, and update when you are ready.";
 
 /** Every waiting space, with the people it is said to. */
-async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
+async function noticesFor(
+  waits: readonly Wait[],
+  /** What waits beside spaces, the admins' to answer. */
+  others: readonly Wait[]
+): Promise<Notice[]> {
   const admins = await resolvePodAdminUserIds();
   // Synap's own defaults are the admins' on every space, private ones too.
   const defaults = waits.filter((w) => w.slug === BASE_DEFAULTS_SLUG);
   const own = waits.filter((w) => w.slug !== BASE_DEFAULTS_SLUG);
+  const updates = own.filter((w) => !w.setup);
   const ids = [...new Set(own.map((w) => w.workspaceId))];
   const byAdmins = await spacesWritableBy(admins, ids);
   const owners = await presentOwners(ids.filter((id) => !byAdmins.has(id)));
@@ -122,18 +142,23 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
     );
     const open = (list: readonly Wait[]) =>
       list.filter((w) => !w.notNow.includes(userId));
-    const theirs = open(own.filter((w) => byAdmins.has(w.workspaceId)));
+    const theirs = open(updates.filter((w) => byAdmins.has(w.workspaceId)));
     const nobody = open(
-      own.filter(
+      updates.filter(
         (w) => !byAdmins.has(w.workspaceId) && !owners.has(w.workspaceId)
       )
     );
     const base = open(defaults);
+    const beside = open(others.filter((w) => w.answerers?.includes(userId)));
     const lines = adminLines(
       countSpaces(theirs),
       countSpaces(nobody),
       base.length > 0,
-      forPod.length
+      forPod.length,
+      // Each is one row of the page, however many spaces have it.
+      beside.length > 0
+        ? new Set([...theirs, ...base, ...beside].map((w) => w.slug)).size
+        : null
     );
     if (!lines) continue;
     out.push({
@@ -142,7 +167,31 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
       groupKey: GROUP_KEY,
       url: packageUpdatesLink(),
       data: lines,
-      waits: [...theirs, ...nobody, ...base, ...forPod],
+      waits: [...theirs, ...nobody, ...base, ...beside, ...forPod],
+    });
+  }
+  // An item no admin may write: its own person has the same one line.
+  const itsPeople = new Set(others.flatMap((w) => w.answerers ?? []));
+  for (const userId of itsPeople) {
+    if (admins.includes(userId)) continue;
+    const theirs = others.filter(
+      (w) => w.answerers?.includes(userId) && !w.notNow.includes(userId)
+    );
+    const lines = adminLines(
+      0,
+      0,
+      false,
+      0,
+      new Set(theirs.map((w) => w.slug)).size
+    );
+    if (theirs.length === 0 || !lines) continue;
+    out.push({
+      userId,
+      workspaceId: null,
+      groupKey: GROUP_KEY,
+      url: packageUpdatesLink(),
+      data: lines,
+      waits: theirs,
     });
   }
   for (const [workspaceId, people] of owners)
@@ -153,7 +202,9 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
           !w.ownerDone &&
           !w.notNow.includes(userId)
       );
-      const [first] = theirs;
+      const news = theirs.filter((w) => !w.setup);
+      const needs = [...new Set(theirs.flatMap((w) => w.setup ?? []))];
+      const first = news[0] ?? theirs[0];
       if (!first) continue;
       out.push({
         userId,
@@ -162,10 +213,19 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
         url: packageUpdateLink(first.slug, workspaceId),
         data: {
           title:
-            theirs.length === 1
-              ? `"${first.name}" has an update waiting`
-              : `"${first.name}" has ${theirs.length} updates waiting`,
-          body: OWNER_BODY,
+            news.length === 0
+              ? `"${first.name}" waits for your setup`
+              : news.length === 1
+                ? `"${first.name}" has an update waiting`
+                : `"${first.name}" has ${news.length} updates waiting`,
+          body: [
+            ...(news.length > 0 ? [OWNER_BODY] : []),
+            ...(needs.length > 0
+              ? [
+                  `It waits for: ${needs.join(", ")}. Once that is set up, finish it on its update page.`,
+                ]
+              : []),
+          ].join(" "),
         },
         waits: theirs,
       });
@@ -183,10 +243,21 @@ function adminLines(
   spaces: number,
   nobody: number,
   defaults: boolean,
-  parts: number
+  parts: number,
+  /** The page's rows, when not only spaces wait. */
+  rows: number | null
 ): Notice["data"] | null {
   const orphans = `${nobody} private ${nobody === 1 ? "space has" : "spaces have"} no owner who can accept`;
   const base = "Synap's defaults have an update waiting";
+  if (rows !== null)
+    return {
+      title: rows === 1 ? "1 update is waiting" : `${rows} updates are waiting`,
+      body: [
+        ADMIN_BODY,
+        ...(parts > 0 ? [`${PARTS}.`] : []),
+        ...(nobody > 0 ? [`${orphans}.`] : []),
+      ].join(" "),
+    };
   if (spaces > 0 || defaults)
     return {
       title: spaces > 0 ? `${spacesHave(spaces)} an update waiting` : base,
@@ -224,9 +295,14 @@ export async function syncSpaceUpdateNotices(): Promise<Told> {
     const { finishSettled } = await import("./admin-part.js");
     await finishSettled();
     const open = await openNotices();
-    const notices = await noticesFor(await waitingUpdates());
+    const notices = await noticesFor(
+      await waitingUpdates(),
+      await waitingBeside()
+    );
     const isFor = (n: Notice, o: (typeof open)[number]) =>
-      o.userId === n.userId && (o.workspaceId ?? null) === n.workspaceId;
+      o.type === SPACE_UPDATE_WAITING_TYPE &&
+      o.userId === n.userId &&
+      (o.workspaceId ?? null) === n.workspaceId;
     // Nothing waits for them any more, or somebody else can act on it now.
     done.closed = await close(
       open.filter((o) => !notices.some((n) => isFor(n, o))).map((o) => o.id)
@@ -295,10 +371,49 @@ export async function answerForNow(
   await syncSpaceUpdateNotices();
 }
 
-async function waitingUpdates(): Promise<Wait[]> {
-  const waits = (await listSpacePackages()).filter(
-    (p) => p.hasUpdate === true && p.latestVersion
+/** How a waiting update beside spaces is kept on the record of who was told. */
+const besideKey = (p: Pick<InstalledPackage, "kind" | "slug">) =>
+  `${p.kind}:${p.slug}`;
+
+/**
+ * What waits beside spaces. It is in no space, so who was told is kept on the
+ * pod's own one.
+ */
+async function waitingBeside(): Promise<Wait[]> {
+  const { packagesWaiting } = await import("./plan.js");
+  const waits = await packagesWaiting(await resolvePodAdminUserIds());
+  if (waits.length === 0) return [];
+  const { spaceId } = await podAdmins(db);
+  if (!spaceId) return [];
+  return withTold(
+    waits.map((p) => ({ ...p, slug: besideKey(p), workspaceIds: [spaceId] }))
   );
+}
+
+/** "Not now" to an update beside spaces. False when none of it is theirs. */
+export async function answerBesideForNow(
+  userId: string,
+  slug: string
+): Promise<boolean> {
+  const theirs = (await waitingBeside()).filter(
+    (w) => w.slug.endsWith(`:${slug}`) && w.answerers?.includes(userId)
+  );
+  for (const w of theirs)
+    await answerForNow(userId, w.slug, [w.workspaceId], w.version);
+  return theirs.length > 0;
+}
+
+async function waitingUpdates(): Promise<Wait[]> {
+  return withTold(
+    (await listSpacePackages()).filter(
+      (p) => isAcceptable(p) && p.latestVersion
+    )
+  );
+}
+
+async function withTold(
+  waits: ReadonlyArray<InstalledPackage & { answerers?: readonly string[] }>
+): Promise<Wait[]> {
   const ids = [...new Set(waits.flatMap((p) => p.workspaceIds))];
   if (ids.length === 0) return [];
   const spaces = new Map(
@@ -337,6 +452,10 @@ async function waitingUpdates(): Promise<Wait[]> {
           ownerDone:
             space.parts[p.slug]?.version === version &&
             !!space.parts[p.slug]?.owner,
+          ...(p.hasUpdate !== true && p.setupIn
+            ? { setup: p.setupIn.flatMap((s) => s.needs) }
+            : {}),
+          ...(p.answerers ? { answerers: p.answerers } : {}),
         };
       })
   );
@@ -346,6 +465,7 @@ const openNotices = () =>
   db
     .select({
       id: notifications.id,
+      type: notifications.type,
       userId: notifications.userId,
       workspaceId: notifications.workspaceId,
       title: notifications.title,
@@ -354,7 +474,11 @@ const openNotices = () =>
     .from(notifications)
     .where(
       and(
-        eq(notifications.type, SPACE_UPDATE_WAITING_TYPE),
+        // The capabilities had a notice of their own before they were in this one.
+        inArray(notifications.type, [
+          SPACE_UPDATE_WAITING_TYPE,
+          RETIRED_CAPABILITY_TYPE,
+        ]),
         inArray(notifications.status, [
           // Read or cleared from the bell is not answered: it is still theirs.
           NotificationStatus.UNREAD,

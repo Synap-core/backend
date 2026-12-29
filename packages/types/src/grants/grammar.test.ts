@@ -12,6 +12,7 @@ import {
   canonicalPermission,
   GRANT_GATE_ACTIONS,
   InvalidPermissionError,
+  NO_SPACE_ID,
   parsePermission,
   patternMatches,
   permits,
@@ -180,6 +181,61 @@ describe("permits — permission AND every resource set", () => {
     expect(permits({ permissions: ["document.read"] }, readKnowledge)).toBe(
       false
     );
+  });
+});
+
+// The pod place (decision 097415a5): a scope whose space list is exactly
+// [NO_SPACE_ID] reaches the rows in NO space, and nothing else.
+describe("permits — the pod place ([NO_SPACE_ID])", () => {
+  const makeView: GrantRequest = { subject: "view", action: "create" };
+  const podPlace = {
+    permissions: ["view.create"],
+    workspaceIds: [NO_SPACE_ID],
+  };
+
+  // Rules out: the marker read as a space id, or "no space" as "unknown".
+  it.each([
+    ["an explicit null (no space)", null, true],
+    ["a space", "ws-a", false],
+    ["an unknown space (undefined)", undefined, false],
+    ["the reserved id itself", NO_SPACE_ID, false],
+  ] as const)("a pod-place scope and %s → %s", (_label, workspaceId, ok) => {
+    expect(permits(podPlace, { ...makeView, workspaceId })).toBe(ok);
+  });
+
+  // Rules out: null slipping through a scope pinned to real spaces (the old
+  // "space unknown becomes no space" was harmless only because of this).
+  it("CONTROL: a scope pinned to a real space still refuses null and the reserved id", () => {
+    const inA = { permissions: ["view.create"], workspaceIds: ["ws-a"] };
+    expect(permits(inA, { ...makeView, workspaceId: "ws-a" })).toBe(true);
+    expect(permits(inA, { ...makeView, workspaceId: null })).toBe(false);
+    expect(permits(inA, { ...makeView, workspaceId: NO_SPACE_ID })).toBe(false);
+  });
+
+  // Rules out: a mixed list read as "spaces, and the pod place too".
+  it("a list that mixes the reserved id with a space permits nothing", () => {
+    const mixed = {
+      permissions: ["view.create"],
+      workspaceIds: [NO_SPACE_ID, "ws-a"],
+    };
+    expect(permits(mixed, { ...makeView, workspaceId: null })).toBe(false);
+    expect(permits(mixed, { ...makeView, workspaceId: "ws-a" })).toBe(false);
+  });
+
+  it("the permission still has to match there, and an unpinned scope is unchanged", () => {
+    expect(
+      permits(podPlace, {
+        subject: "view",
+        action: "delete",
+        workspaceId: null,
+      })
+    ).toBe(false);
+    expect(
+      permits(
+        { permissions: ["view.create"] },
+        { ...makeView, workspaceId: null }
+      )
+    ).toBe(true);
   });
 });
 

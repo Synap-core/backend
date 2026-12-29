@@ -6,8 +6,9 @@
  * no page moves; the toasts keep the bottom right) (`local-pack-provider.tsx`): what draws locally and how fresh
  * it is, ONE state at a time (`bannerState`): connecting · drawing ·
  * rebuilding · build failed (Details) · not answering (Retry) · refused ·
- * needs what the pod lacks (Details) · documents read-only. Its one quiet
- * act is Stop. The Comment button (phase P4) will sit before Stop.
+ * needs what the pod lacks (Details) · documents read-only. Its quiet acts
+ * are Comment (only while the dev server names a work session:
+ * `commentTargetOf`; absent otherwise, never disabled) and Stop.
  */
 
 import { useEffect, useState } from "react";
@@ -18,6 +19,8 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
+import { LocalPackComment } from "./local-pack-comment";
+import { commentTargetOf } from "./local-pack-comment-model";
 import { bannerState, drawnRead } from "./local-pack-model";
 import { useLocalPack } from "./local-pack-provider";
 
@@ -43,6 +46,7 @@ export function LocalPackBanner() {
   if (!state || !pack.settings) return null;
   const address = pack.settings.url;
   const read = drawnRead(pack.connection);
+  const commentTarget = commentTargetOf(pack.connection);
   const what =
     pack.settings.use.mode === "everything"
       ? t("localPack.banner.what.everything")
@@ -90,9 +94,10 @@ export function LocalPackBanner() {
     state === "not-answering" ||
     state === "refused";
   return (
+    // Above a board's own tool bar, which sits at the bottom of the window.
     <div
       role={alert ? "alert" : "status"}
-      className="fixed bottom-3 left-1/2 z-50 flex w-max max-w-2xl -translate-x-1/2 flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
+      className="fixed bottom-24 left-1/2 z-50 flex w-max max-w-2xl -translate-x-1/2 flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
       data-local-pack-state={state}
     >
       <div className="flex items-center gap-3">
@@ -116,7 +121,7 @@ export function LocalPackBanner() {
               {t("localPack.retry")}
             </Button>
           ) : null}
-          {/* Phase P4: the Comment button goes here, before Stop. */}
+          {commentTarget ? <LocalPackComment target={commentTarget} /> : null}
           <Button size="sm" variant="light" onPress={pack.stop}>
             {t("localPack.stop")}
           </Button>

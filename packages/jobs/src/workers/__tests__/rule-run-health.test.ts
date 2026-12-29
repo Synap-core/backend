@@ -83,9 +83,9 @@ describe("worked-then-broke breaker", () => {
   });
 
   it("tells the owner it had worked, and why it stopped", () => {
-    const msg = brokeAfterWorkingMessage("HTTP 500 from Gmail");
+    const msg = brokeAfterWorkingMessage();
     expect(msg).toContain(`${CONSECUTIVE_FAILURE_LIMIT} failed runs in a row`);
-    expect(msg).toContain("HTTP 500 from Gmail");
+    expect(msg).toContain("Open its last run to see why");
     expect(msg).toMatch(/resume the rule/i);
   });
 });
@@ -170,8 +170,8 @@ describe("goal worker breaker (goals that run, decision 7)", () => {
   });
 
   it("its sentence says how many and why sooner, in the breakers' one shape", () => {
-    expect(goalWorkerOffMessage("Timed out")).toBe(
-      "Turned off automatically after 3 failed runs in a row (it runs for a goal). Last failure: Timed out Fix it, then resume the rule."
+    expect(goalWorkerOffMessage()).toBe(
+      "Turned off automatically after 3 failed runs in a row (it runs for a goal). Open its last run to see why, fix it, then resume the rule."
     );
   });
 });

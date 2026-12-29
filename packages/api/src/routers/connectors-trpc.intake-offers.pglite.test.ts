@@ -167,6 +167,11 @@ beforeAll(async () => {
   for (const u of [MEMBER, OTHER]) {
     await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
   }
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [MEMBER, OTHER]
+  );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'O', $2, '{}'::jsonb)`,
     [W_OTHER, OTHER]
@@ -497,5 +502,49 @@ describe("connectors.intakeOffers", () => {
       );
       expect(res.unavailable).toContain("providers");
     });
+  });
+});
+
+describe("connectors.intakeOffers, record kinds", () => {
+  const tunes = () =>
+    install({
+      name: "Tunes",
+      templateKey: "tunes",
+      tool: "tunes",
+      kinds: {
+        "record.playlist": {},
+        "record.track": { enabled: false },
+        "record.album": { enabled: true },
+      },
+    });
+  const books = () =>
+    install({
+      name: "Books",
+      templateKey: "books",
+      tool: "books",
+      kinds: { "record.book": {} },
+    });
+
+  it("each offer carries the kinds its enabled record keys declare", async () => {
+    await tunes();
+    const res = await offersOf("record");
+    // jsonb keeps no key order: compared sorted.
+    expect(
+      res.offers.find((o) => o.packageSlug === "tunes")?.recordKinds.sort()
+    ).toEqual(["album", "playlist"]);
+    const all = await offersOf();
+    expect(
+      all.offers.find((o) => o.packageSlug === "cal-com")?.recordKinds
+    ).toEqual([]);
+  });
+
+  it("record.<kind> returns only the offers that bring that kind", async () => {
+    await tunes();
+    await books();
+    const res = await offersOf("record.playlist");
+    expect(res.intake).toBe("record");
+    expect(res.offers.map((o) => o.packageSlug)).toEqual(["tunes"]);
+    // A switched-off key brings nothing.
+    expect((await offersOf("record.track")).offers).toEqual([]);
   });
 });

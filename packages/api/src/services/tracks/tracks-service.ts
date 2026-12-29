@@ -52,9 +52,11 @@ import {
   asc,
   desc,
   eq,
+  eventOutbox,
   getDb,
   inArray,
   isNotNull,
+  isNull,
   ne,
   or,
   focusSessions,
@@ -68,6 +70,7 @@ import {
   workUnitActorOf,
   firstStageKey,
   type WorkUnitActor,
+  type EchoReceipt,
 } from "@synap/database";
 import {
   DEFAULT_PLAYBOOK_STAGE_CATEGORY,
@@ -84,7 +87,7 @@ import type {
   ProjectTrackVerdict,
 } from "@synap/database/schema";
 import { LIVE_PROJECT_TRACK_STATUSES } from "@synap/database/schema";
-import { oweAndDispatch } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   buildObjectActionTitle,
@@ -92,6 +95,7 @@ import {
   resolveTrackVerdictLabel,
 } from "@synap-core/types/vocabulary";
 import { formatKpiFraction } from "@synap-core/types/lens";
+import { windowMs } from "@synap-core/types/time";
 import {
   canTransitionTrack,
   checkTrackClose,
@@ -118,6 +122,7 @@ import {
   type TrackStage,
   type TrackStageHistoryEntry,
   goalAcceptanceRefusal,
+  isPersonsOwnCheck,
   mayAcceptGoalCriterion,
   criterionMeaning,
   type GoalAcceptanceDecision,
@@ -135,7 +140,13 @@ import {
   OPEN_SESSION_STATUSES,
 } from "@synap-core/types/focus-sessions";
 import type { ActivityActor } from "@synap-core/types/activity";
-import { trackRepository } from "./track-repo.js";
+import {
+  commitTrackWrite,
+  holdTrackEchoes,
+  trackRepository,
+  trackRepositoryIn,
+  type TrackWrite,
+} from "./track-repo.js";
 import type { GoalHomeChoice, GoalHomeOpening } from "./goal-home-input.js";
 import type { GoalHomePlan, GoalHomeReading } from "./goal-home.js";
 import {
@@ -257,6 +268,11 @@ export interface TrackActor {
   /** Provenance for the proposal (e.g. `mcp`, `hub-rest`). */
   source?: string;
   reasoning?: string;
+  /**
+   * The person themselves, in their own session (`isSignedInPerson`), said by
+   * the door that knows it. Absent = a key, or not known: never assumed.
+   */
+  signedIn?: boolean;
 }
 
 export interface ProposedOutcome {
@@ -1477,9 +1493,35 @@ export async function startTrack(
       home: { projectId: born.projectId, name: opening.name, opened: true },
     };
   }
-  const { track, created } = await (
-    await repo()
-  ).createOrGet({ ...row, projectId: project.id }, actor.userId, createdFact);
+  // The goal and its fact commit together (durable-events E2, FULL). It is
+  // delivered below, once the goal is born whole; held until then, or the push
+  // dispatcher would announce it after 2 s.
+  const { track, created, owed } = await commitTrackWrite(async (w) => {
+    const got = await trackRepositoryIn(w).createOrGet(
+      { ...row, projectId: project.id },
+      actor.userId,
+      createdFact
+    );
+    if (!got.created) return { ...got, owed: null };
+    const owed = await oweEvent(w.tx, {
+      id: createdFact.id,
+      at: createdFact.at,
+      subjectType: "track",
+      action: "create",
+      subjectId: got.track.id,
+      userId: actor.userId,
+      workspaceId: project.workspaceId,
+      data: {
+        trackId: got.track.id,
+        projectId: project.id,
+        playbookId: startedFrom,
+        methodVersion: got.track.methodVersion,
+      },
+      delivery: "full",
+      holdMs: windowMs("goalBirthHold"),
+    });
+    return { ...got, owed };
+  });
 
   // A concurrent start of ANOTHER method under the same name won the insert.
   if (!created) assertNameHeldBySameMethod(track, startedFrom, playbook?.name);
@@ -1492,7 +1534,9 @@ export async function startTrack(
   // conversion then starts clean, and never meets a half-made goal holding
   // the name with no lineage.
   let born = track;
-  if (created) {
+  if (owed) {
+    // A born-closed goal's close is announced after its birth, never before.
+    const closing = holdTrackEchoes();
     try {
       born = await completeTrackBirth({
         input,
@@ -1504,6 +1548,7 @@ export async function startTrack(
         source,
         endedAs,
         placement,
+        closing,
       });
       if (home?.kind === "existing" && home.reopen) {
         await (await goalHomes()).reopenHome(project.id, actor.userId);
@@ -1512,24 +1557,8 @@ export async function startTrack(
       await undoTrackBirth(track.id, actor.userId);
       throw err;
     }
-    // Owed once the write is in (durable-events E2, FULL): its history
-    // row, then every reactor. Durable from here; never throws.
-    await oweAndDispatch({
-      id: createdFact.id,
-      at: createdFact.at,
-      subjectType: "track",
-      action: "create",
-      subjectId: track.id,
-      userId: actor.userId,
-      workspaceId: project.workspaceId,
-      data: {
-        trackId: track.id,
-        projectId: project.id,
-        playbookId: startedFrom,
-        methodVersion: track.methodVersion,
-      },
-      delivery: "full",
-    });
+    await dispatchOwed(owed);
+    await closing.flush();
   }
 
   return {
@@ -1613,6 +1642,8 @@ async function completeTrackBirth(p: {
   source: Awaited<ReturnType<typeof assertGoalSource>> | null;
   endedAs: TrackFromEntity["ended"] | null;
   placement: GoalPlacementInput;
+  /** Holds a born-closed goal's announcement for the caller to flush. */
+  closing: TrackWrite["held"];
 }): Promise<ProjectTrack> {
   const { input, track, project, playbook, replaces, spawnedFrom } = p;
   const { source, endedAs } = p;
@@ -1722,15 +1753,19 @@ async function completeTrackBirth(p: {
   if (source && endedAs) {
     const close = { verdict: endedAs.verdict };
     assertTrackTransition(track, endedAs.status, close, []);
-    return (
-      await applyTrackStatus(
+    const db = await getDb();
+    const closed = await db.transaction((tx) =>
+      applyTrackStatus(
         track,
         project,
         endedAs.status,
         actor.userId,
-        close
+        close,
+        {},
+        { tx, held: p.closing }
       )
-    ).track;
+    );
+    return closed.track;
   }
   return track;
 }
@@ -1739,9 +1774,10 @@ async function completeTrackBirth(p: {
  * UNDO A BIRTH that failed half-way (`startTrack`): the new goal's edges, on
  * either end, deleted through THE link door (reason `undo`: the birth is taken
  * back whole), then its row — its participants go with it (FK cascade), and
- * the repository records the delete beside the create it recorded. Never
- * throws over the original error: a failure here is logged, the start's own
- * error is what the caller sees.
+ * the repository records the delete beside the create it recorded. What the
+ * goal still owes goes with the row: nobody hears of a goal that never was.
+ * Never throws over the original error: a failure here is logged, the start's
+ * own error is what the caller sees.
  */
 async function undoTrackBirth(trackId: string, userId: string): Promise<void> {
   try {
@@ -1760,7 +1796,17 @@ async function undoTrackBirth(trackId: string, userId: string): Promise<void> {
         ),
       db
     );
-    await (await repo()).delete(trackId, userId);
+    await commitTrackWrite(async (w) => {
+      await trackRepositoryIn(w).delete(trackId, userId);
+      await w.tx
+        .delete(eventOutbox)
+        .where(
+          and(
+            eq(eventOutbox.subjectKey, `track:${trackId}`),
+            isNull(eventOutbox.emittedAt)
+          )
+        );
+    });
   } catch (err) {
     logger.error({ err, trackId }, "a goal's failed birth could not be undone");
   }
@@ -2025,7 +2071,7 @@ function goalContentOf(track: ProjectTrack): Partial<StartTrackInput> {
  * playbook is a template for one bounded piece of work, started as a session
  * (in a track, with `trackId`) instead.
  */
-async function loadTrackMethod(
+export async function loadTrackMethod(
   playbookId: string,
   actor: TrackActor
 ): Promise<Playbook> {
@@ -2407,12 +2453,17 @@ export async function applyTrackStatus(
     proposalId?: string | null;
     /** A replay: the app its proposal was filed by (`proposals.app_id`). */
     appId?: string | null;
-  } & TrackMoveFacts = {}
+  } & TrackMoveFacts = {},
+  /**
+   * The caller's open transaction: the move and its fact commit with it, and
+   * everything after the write waits in `held` for the caller's flush.
+   */
+  within?: TrackWrite
 ): Promise<{ status: "updated"; track: ProjectTrack }> {
   // Only the goal's JUDGE closes it (W3), only its owner or judge drops it
   // (F7) — the person acting here, or the APPROVER on a replay. ONE place:
   // both callers reach the write through it.
-  await assertGoalEnder(track, status, userId);
+  await assertGoalEnder(track, status, userId, within?.tx);
   const ending = trackStatusCategory(status);
   const terminal = ending === "done" || ending === "lost";
   const verdict = isTrackVerdict(close.verdict) ? close.verdict : null;
@@ -2428,77 +2479,80 @@ export async function applyTrackStatus(
   // The fact's id and time, shared by the repository's echo and the owed
   // fact: the delivery adopts the echo as the ONE events row (no second).
   const statusFact = { id: randomUUID(), at: new Date() };
-  const updated = await (
-    await repo()
-  ).transitionStatus(
-    track.id,
-    {
-      from: track.status,
-      to: status,
-      dropMetadataKey: CHECK_GATE_METADATA_KEY,
-      actor: transition.actor,
-      proposalId: transition.proposalId,
-      hold: transition.hold,
-      occurredAt: transition.occurredAt,
-      appId: transition.appId,
-      ...(terminal
-        ? {
-            // A drop with no verdict (a client shipped before verdicts)
-            // stamps nothing: it reads like a track dropped before 0344.
-            ...(verdict
-              ? {
-                  close: {
-                    verdict: verdict as ProjectTrackVerdict,
-                    reason: close.verdictReason?.trim() || null,
-                    by: userId,
-                  },
-                }
-              : {}),
-          }
-        : {}),
-    },
-    userId,
-    statusFact
-  );
-  if (!updated) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `Goal "${track.name}" changed while this was being decided — reload it and try again.`,
-    });
-  }
-  // Owed once the write is in (durable-events E2, FULL): its history
-  // row, then every reactor. Durable from here; never throws.
-  await oweAndDispatch({
-    id: statusFact.id,
-    at: statusFact.at,
-    subjectType: "track",
-    action: "update",
-    subjectId: track.id,
-    userId,
-    workspaceId: project.workspaceId,
-    data: {
-      trackId: track.id,
-      projectId: project.id,
-      fromStatus: track.status,
-      toStatus: status,
-      ...(terminal ? { verdict } : {}),
-    },
-    delivery: "full",
-  });
-  // A goal no longer being worked waits on no judgement; one being worked
-  // again shows its judge the claims still waiting.
-  await refreshGoalJudgements(track.id);
-  // An ENDED goal leaves nothing asking anyone for anything: commitments,
-  // escalations, loop stops, its loop's pending proposals. Loaded on use:
-  // it reaches the loop and the session start door.
-  if (terminal) {
-    const { settleEndedGoal } = await import("./goal-end.js");
-    await settleEndedGoal({
-      trackId: track.id,
-      ending: ending as "done" | "lost",
+  const write = async (w: TrackWrite): Promise<ProjectTrack> => {
+    const moved = await trackRepositoryIn(w).transitionStatus(
+      track.id,
+      {
+        from: track.status,
+        to: status,
+        dropMetadataKey: CHECK_GATE_METADATA_KEY,
+        actor: transition.actor,
+        proposalId: transition.proposalId,
+        hold: transition.hold,
+        occurredAt: transition.occurredAt,
+        appId: transition.appId,
+        ...(terminal
+          ? {
+              // A drop with no verdict (a client shipped before verdicts)
+              // stamps nothing: it reads like a track dropped before 0344.
+              ...(verdict
+                ? {
+                    close: {
+                      verdict: verdict as ProjectTrackVerdict,
+                      reason: close.verdictReason?.trim() || null,
+                      by: userId,
+                    },
+                  }
+                : {}),
+            }
+          : {}),
+      },
       userId,
+      statusFact
+    );
+    if (!moved) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `Goal "${track.name}" changed while this was being decided — reload it and try again.`,
+      });
+    }
+    const owed = await oweEvent(w.tx, {
+      id: statusFact.id,
+      at: statusFact.at,
+      subjectType: "track",
+      action: "update",
+      subjectId: track.id,
+      userId,
+      workspaceId: project.workspaceId,
+      data: {
+        trackId: track.id,
+        projectId: project.id,
+        fromStatus: track.status,
+        toStatus: status,
+        ...(terminal ? { verdict } : {}),
+      },
+      delivery: "full",
     });
-  }
+    w.held.afterCommit(async () => {
+      await dispatchOwed(owed);
+      // A goal no longer being worked waits on no judgement; one being worked
+      // again shows its judge the claims still waiting.
+      await refreshGoalJudgements(track.id);
+      // An ENDED goal leaves nothing asking anyone for anything: commitments,
+      // escalations, loop stops, its loop's pending proposals. Loaded on use:
+      // it reaches the loop and the session start door.
+      if (terminal) {
+        const { settleEndedGoal } = await import("./goal-end.js");
+        await settleEndedGoal({
+          trackId: track.id,
+          ending: ending as "done" | "lost",
+          userId,
+        });
+      }
+    });
+    return moved;
+  };
+  const updated = await (within ? write(within) : commitTrackWrite(write));
   return { status: "updated", track: updated };
 }
 
@@ -2648,40 +2702,42 @@ export async function applyTrackStageAdvance(params: {
   // Compare-and-set: the stage moves ONLY from the stage this advance was
   // decided on. Two concurrent advances cannot both land; the loser is told.
   // The SAME statement appends the stage-history entry (0274).
-  const updated = await (
-    await repo()
-  ).advanceStage(
-    track.id,
-    fromStage,
-    toStage,
-    userId,
-    params.agentUserId ?? userId
-  );
-  if (!updated) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `Goal "${track.name}" moved stage while this was being decided — reload it and try again.`,
-    });
-  }
-
-  // Owed once the write is in (durable-events E2, FULL): its history
-  // row, then every reactor. Durable from here; never throws.
-  await oweAndDispatch({
-    subjectType: "track",
-    action: "stage_changed",
-    subjectId: track.id,
-    userId,
-    workspaceId: project.workspaceId,
-    data: {
-      trackId: track.id,
-      projectId: project.id,
-      playbookId: track.playbookId,
+  // Its fact commits with it, and is delivered before the gate runs.
+  const updated = await commitTrackWrite(async (w) => {
+    const moved = await trackRepositoryIn(w).advanceStage(
+      track.id,
       fromStage,
       toStage,
-      workspaceId: project.workspaceId,
       userId,
-    },
-    delivery: "full",
+      params.agentUserId ?? userId
+    );
+    if (!moved) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `Goal "${track.name}" moved stage while this was being decided — reload it and try again.`,
+      });
+    }
+    const owed = await oweEvent(w.tx, {
+      subjectType: "track",
+      action: "stage_changed",
+      subjectId: track.id,
+      userId,
+      workspaceId: project.workspaceId,
+      data: {
+        trackId: track.id,
+        projectId: project.id,
+        playbookId: track.playbookId,
+        fromStage,
+        toStage,
+        workspaceId: project.workspaceId,
+        userId,
+      },
+      delivery: "full",
+    });
+    w.held.afterCommit(async () => {
+      await dispatchOwed(owed);
+    });
+    return moved;
   });
 
   const outcome: StageGateOutcome = params.gate
@@ -2965,7 +3021,7 @@ export async function setTrackParams(input: {
       }) + " — proposed for review"
     );
   }
-  return applyTrackParams(track, input.params, input.actor.userId);
+  return applyTrackParams(track, project, input.params, input.actor.userId);
 }
 
 function mergeTrackParams(
@@ -2986,9 +3042,80 @@ function mergeTrackParams(
   };
 }
 
+/** The project a goal sits in, as far as its fact needs it. */
+async function loadGoalProject(
+  projectId: string
+): Promise<{ id: string; workspaceId: string | null }> {
+  const db = await getDb();
+  const [project] = await db
+    .select({ id: projects.id, workspaceId: projects.workspaceId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+  }
+  return project;
+}
+
+/**
+ * One edit of a goal and its `track.update` fact, in ONE transaction: the
+ * write, the fact it owes (`oweEvent`), the repository echo held to the
+ * commit under the fact's id and time (so the delivery adopts it: ONE
+ * `events` row). The fact is delivered after the commit and its echo. A
+ * write that lands nothing (`null`: the goal is gone, or its compare-and-set
+ * lost) owes nothing, and a throw leaves neither the row nor the fact.
+ * `data` rides beside `trackId` and `projectId` (what changed); a built-in
+ * rule that reads a key (`toStatus`, `recounted`) never finds one here, so
+ * only the rules that hear every goal change (`HEARS_EVERY_FACT`) react.
+ */
+async function commitGoalEdit(input: {
+  project: { id: string; workspaceId: string | null };
+  userId: string;
+  by?: { agentUserId?: string | null; sessionId?: string | null };
+  data?: Record<string, unknown>;
+  write: (w: TrackWrite, echo: EchoReceipt) => Promise<ProjectTrack | null>;
+}): Promise<ProjectTrack | null> {
+  const { project, userId, by } = input;
+  const echo: EchoReceipt = {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: project.workspaceId,
+    sessionId: by?.sessionId ?? null,
+    agentUserId: by?.agentUserId ?? null,
+  };
+  return commitTrackWrite(async (w) => {
+    const updated = await input.write(w, echo);
+    if (!updated) return null;
+    const owed = await oweEvent(w.tx, {
+      id: echo.id,
+      at: echo.at,
+      subjectType: "track",
+      action: "update",
+      subjectId: updated.id,
+      userId,
+      workspaceId: project.workspaceId,
+      sessionId: echo.sessionId ?? null,
+      agentUserId: echo.agentUserId ?? null,
+      data: {
+        trackId: updated.id,
+        projectId: project.id,
+        workspaceId: project.workspaceId,
+        ...(input.data ?? {}),
+      },
+      delivery: "full",
+    });
+    w.held.afterCommit(async () => {
+      await dispatchOwed(owed);
+    });
+    return updated;
+  });
+}
+
 /** The params write. Callers: `setTrackParams` and the `track/update` replay. */
 export async function applyTrackParams(
   track: ProjectTrack,
+  project: { id: string; workspaceId: string | null },
   patch: Record<string, unknown>,
   userId: string
 ): Promise<{ status: "updated"; track: ProjectTrack }> {
@@ -2999,9 +3126,13 @@ export async function applyTrackParams(
     Object.entries(patch).filter(([, v]) => v !== null)
   );
   const set = resolveTrackParams(track.definitionSnapshot?.params, answers);
-  const updated = await (
-    await repo()
-  ).patchParams(track.id, { set, clear }, userId);
+  const updated = await commitGoalEdit({
+    project,
+    userId,
+    data: { changedKeys: Object.keys(set).concat(clear) },
+    write: (w, echo) =>
+      trackRepositoryIn(w).patchParams(track.id, { set, clear }, userId, echo),
+  });
   if (!updated) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
   }
@@ -3454,24 +3585,48 @@ export async function applyTrackDirection(
   // The echo's id and time, shared with the loop's owed fact when the patch
   // switches it on: the delivery adopts the echo as the ONE events row.
   const directionFact = { id: randomUUID(), at: new Date() };
-  const updated = await (
-    await repo()
-  ).patchDirection(
-    track.id,
-    {
-      ...(patch.direction !== undefined ? { direction: patch.direction } : {}),
-      ...(kpi !== undefined ? { kpi } : {}),
-      ...(goal ? { goal } : {}),
-      // The acceptances were merged onto the criteria AS READ: the write
-      // lands only while they still are (code.md — an edit never drops a
-      // decision the judge made a moment ago).
-      ...(goal?.criteria !== undefined
-        ? { expectedCriteria: track.criteria ?? null }
-        : {}),
-    },
-    who.userId,
-    directionFact
-  );
+  const { updated, loopFact } = await commitTrackWrite(async (w) => {
+    const patched = await trackRepositoryIn(w).patchDirection(
+      track.id,
+      {
+        ...(patch.direction !== undefined
+          ? { direction: patch.direction }
+          : {}),
+        ...(kpi !== undefined ? { kpi } : {}),
+        ...(goal ? { goal } : {}),
+        // The acceptances were merged onto the criteria AS READ: the write
+        // lands only while they still are (code.md — an edit never drops a
+        // decision the judge made a moment ago).
+        ...(goal?.criteria !== undefined
+          ? { expectedCriteria: track.criteria ?? null }
+          : {}),
+      },
+      who.userId,
+      directionFact
+    );
+    // Every edit of the goal is announced. Switched on (or on again) it says
+    // `loop: "on"`: the loop looks now, through its one seam, the
+    // `builtin:changed-goal-looks-for-next` rule, not a call here.
+    const loopFact = patched
+      ? await oweEvent(w.tx, {
+          id: directionFact.id,
+          at: directionFact.at,
+          subjectType: "track",
+          action: "update",
+          subjectId: patched.id,
+          userId: who.userId,
+          workspaceId: project.workspaceId,
+          data: {
+            trackId: patched.id,
+            projectId: project.id,
+            workspaceId: project.workspaceId,
+            ...(goal?.loop && readGoalLoop(goal.loop).on ? { loop: "on" } : {}),
+          },
+          delivery: "full",
+        })
+      : null;
+    return { updated: patched, loopFact };
+  });
   if (!updated) {
     const db = await getDb();
     const [still] = await db
@@ -3499,23 +3654,8 @@ export async function applyTrackDirection(
   if (trackKpiJustReached(before, after)) {
     await notifyTrackKpiReached(updated, project, after!);
   }
-  if (goal?.loop && readGoalLoop(goal.loop).on) {
-    // Switched on (or on again): the loop looks now, through its one seam —
-    // the `track.update` reactor (`goal-loop-reactor.ts`) — not a call here.
-    // Owed once the write is in (durable-events E2, FULL): its history
-    // row, then every reactor. Durable from here; never throws.
-    await oweAndDispatch({
-      id: directionFact.id,
-      at: directionFact.at,
-      subjectType: "track",
-      action: "update",
-      subjectId: updated.id,
-      userId: who.userId,
-      workspaceId: project.workspaceId,
-      data: { trackId: updated.id, projectId: project.id, loop: "on" },
-      delivery: "full",
-    });
-  }
+  // After the placement, so the loop sees the goal where it now sits.
+  if (loopFact) await dispatchOwed(loopFact);
   return { status: "updated", track: updated };
 }
 
@@ -3641,7 +3781,7 @@ export async function acceptGoalCriterion(input: {
   // What the judge may record depends on where the criterion stands NOW —
   // derived by the read every goal view uses (F14): accepting needs a claim,
   // or, for an outside party's decision, a note naming its source (stored on
-  // the acceptance).
+  // the acceptance), or a check that is the person's own to answer.
   const view = (await loadTrackGoalFacts([track], input.actor.userId))
     .get(track.id)
     ?.criteria.find((c) => c.key === criterion.key);
@@ -3665,21 +3805,30 @@ export async function acceptGoalCriterion(input: {
     mark: view.mark,
     meaning: view.meaning,
     note,
+    ownCheck: isPersonsOwnCheck(criterion, readTrackWorkKind(track.workKind)),
+    signedIn: input.actor.signedIn === true,
   });
   if (stand) throw new TRPCError({ code: "BAD_REQUEST", message: stand });
-  const updated = await (
-    await repo()
-  ).setCriterionAcceptance(
-    track.id,
-    criterion.key,
-    {
-      decision: input.decision,
-      by: input.actor.userId,
-      at: new Date().toISOString(),
-      ...(note ? { note } : {}),
-    },
-    input.actor.userId
-  );
+  const project = await loadGoalProject(track.projectId);
+  const updated = await commitGoalEdit({
+    project,
+    userId: input.actor.userId,
+    by: input.actor,
+    data: { criterion: criterion.key, decision: input.decision },
+    write: (w, echo) =>
+      trackRepositoryIn(w).setCriterionAcceptance(
+        track.id,
+        criterion.key,
+        {
+          decision: input.decision,
+          by: input.actor.userId,
+          at: new Date().toISOString(),
+          ...(note ? { note } : {}),
+        },
+        input.actor.userId,
+        echo
+      ),
+  });
   if (!updated) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -3775,6 +3924,7 @@ export async function addTrackStage(input: {
   }
   return applyTrackStageAdd(
     track,
+    project,
     { ...stage, key },
     {
       userId: input.actor.userId,
@@ -3835,26 +3985,32 @@ function resolveEmergentStageKey(
  */
 export async function applyTrackStageAdd(
   track: ProjectTrack,
+  project: { id: string; workspaceId: string | null },
   stage: AddTrackStageInput & { key: string },
   who: { userId: string; addedBy: string }
 ): Promise<{ status: "added"; track: ProjectTrack; stageKey: string }> {
   const key = resolveEmergentStageKey(track, stage);
   const current = track.definitionSnapshot?.stages;
-  const updated = await (
-    await repo()
-  ).appendStage(
-    track.id,
-    {
-      key,
-      name: stage.name,
-      category: DEFAULT_PLAYBOOK_STAGE_CATEGORY,
-      ...(stage.goal ? { goal: stage.goal } : {}),
-      addedAt: new Date().toISOString(),
-      addedBy: who.addedBy,
-    },
-    Array.isArray(current) ? current.length : 0,
-    who.userId
-  );
+  const updated = await commitGoalEdit({
+    project,
+    userId: who.userId,
+    data: { addedStage: key },
+    write: (w, echo) =>
+      trackRepositoryIn(w).appendStage(
+        track.id,
+        {
+          key,
+          name: stage.name,
+          category: DEFAULT_PLAYBOOK_STAGE_CATEGORY,
+          ...(stage.goal ? { goal: stage.goal } : {}),
+          addedAt: new Date().toISOString(),
+          addedBy: who.addedBy,
+        },
+        Array.isArray(current) ? current.length : 0,
+        who.userId,
+        echo
+      ),
+  });
   if (!updated) {
     throw new TRPCError({
       code: "CONFLICT",

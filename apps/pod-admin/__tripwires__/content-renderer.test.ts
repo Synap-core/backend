@@ -196,12 +196,28 @@ describe("content is drawn, never injected", () => {
       "command-bar",
       "command-bar-frame.tsx"
     );
+    // The public copy page (`/d/<token>`) hands a published page's srcdoc to
+    // the page frame's OWN sandbox element (`SandboxedFrame`): no `<iframe>`
+    // of its own either, and nothing answers its reads (asserted below).
+    const publishedPage = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
     const code = FILES.filter((f) => !f.test);
     const frames = code.filter((f) =>
       /<iframe\b|\bsrcDoc\b|createElement\(\s*["']iframe["']/i.test(f.body)
     );
     expect(frames.map((f) => f.path).sort()).toEqual(
-      [door, moduleDoor, commandBar].sort()
+      [door, moduleDoor, commandBar, publishedPage].sort()
+    );
+    const publishedBody =
+      code.find((f) => f.path === publishedPage)?.body ?? "";
+    expect(publishedBody).toContain("<SandboxedFrame");
+    expect(publishedBody).toContain('reads="none"');
+    expect(publishedBody).not.toMatch(
+      /<iframe\b|createElement\(\s*["']iframe["']|createPageFrameHost|\btrpc\b/i
     );
     const barBody = code.find((f) => f.path === commandBar)?.body ?? "";
     expect(barBody).toContain("<ModuleSandbox");
@@ -310,8 +326,29 @@ describe("content is drawn, never injected", () => {
       "content",
       "rendered-object.tsx"
     );
+    // A published copy a stranger opens (`/d/<token>`): the page in its
+    // published form, answered from its publish-time snapshot, no bridge
+    // (`public-copy-page.dom.test.tsx`).
+    const publishedSite = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
+    // A page made from a document, before it is made: the console's own pure
+    // renderer's output, small and inert, reading nothing
+    // (`personalize.dom.test.tsx`).
+    const madePageSite = join(
+      "app",
+      "_lib",
+      "object",
+      "content",
+      "made-page.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
+        madePageSite,
+        publishedSite,
         pageSite,
         embedSite,
         previewDoor,
@@ -340,6 +377,13 @@ describe("content is drawn, never injected", () => {
     expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        // The Page panel's preview, ONE frame while the panel shows it.
+        join("app", "_lib", "personalize", "page-panel.tsx"),
+        // The public copy page itself, ONE frame per page.
+        join("app", "_lib", "public-copy", "public-copy-page.tsx"),
+        // A page shared with one person (`/shared/<id>`): the same published
+        // frame, nothing answering its reads; ONE frame per page.
+        join("app", "_lib", "shared-page", "shared-page.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         // The work map (a project's goals page; the goal page no longer mounts
         // it, its sessions are listed in Moving): the bundle's
@@ -666,6 +710,8 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "channel-view.tsx"),
         // (`entity-view.tsx` is a first-order site now: it places the page
         // cell itself, frame contract 37.)
+        // A member's space page: its Home and its map tab, as a project's
+        // (`map-view.test.tsx`).
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

@@ -37,6 +37,7 @@ import type {
   SourceProviderMeta,
   TestConnectionResult,
 } from "./ISourceProvider.js";
+import { sourceAnswerError } from "./ISourceProvider.js";
 
 // ── Config Schema ────────────────────────────────────────────────────────────
 
@@ -131,9 +132,7 @@ export class CPRelayProvider implements ISourceProvider {
     });
 
     if (!response.ok) {
-      throw new Error(
-        `CP relay fetch failed: ${response.status} ${response.statusText}`
-      );
+      throw sourceAnswerError("CP relay fetch failed", response);
     }
 
     const rawJson: unknown = await response.json();

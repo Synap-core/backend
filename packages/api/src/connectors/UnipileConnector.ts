@@ -281,7 +281,7 @@ function toUnipileProviders(providers?: string[]): string[] | "*:MESSAGING" {
 
 /** The pod's one messaging webhook endpoint under its public URL. */
 function webhookUrlFor(publicUrl: string): string {
-  return `${publicUrl.replace(/\/+$/, "")}/api/webhooks/messaging`;
+  return `${publicUrl.replace(/(?<!\/)\/+$/, "")}/api/webhooks/messaging`;
 }
 
 /** A send's `message_id` (string | string[] | null) → the first id or null. */
@@ -465,7 +465,10 @@ export class UnipileConnector implements MessagingConnector {
 
   constructor(opts: { apiKey: string; baseUrl?: string }) {
     this.apiKey = opts.apiKey;
-    this.baseUrl = (opts.baseUrl ?? UNIPILE_V2_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = (opts.baseUrl ?? UNIPILE_V2_BASE_URL).replace(
+      /(?<!\/)\/+$/,
+      ""
+    );
   }
 
   isConfigured(): boolean {
@@ -985,25 +988,23 @@ export class UnipileConnector implements MessagingConnector {
     return secrets;
   }
 
-  async parseWebhook(
+  async verifyWebhook(
     headers: Record<string, string>,
     rawBody: string | Buffer
-  ): Promise<WebhookEvent | null> {
+  ): Promise<boolean> {
     // Every v2 delivery is signed with its endpoint's secret; an unsigned or
     // mis-signed request is not from Unipile.
     const signature =
       headers["unipile-signature"] ?? headers["Unipile-Signature"];
-    if (!signature) return null;
-    if (
-      !signatureMatches(signature, rawBody, await this.signingSecrets(false))
-    ) {
-      // A secret may have rotated (or an endpoint been added) since the cache.
-      if (
-        !signatureMatches(signature, rawBody, await this.signingSecrets(true))
-      )
-        return null;
-    }
+    if (!signature) return false;
+    // A secret may have rotated (or an endpoint been added) since the cache.
+    return (
+      signatureMatches(signature, rawBody, await this.signingSecrets(false)) ||
+      signatureMatches(signature, rawBody, await this.signingSecrets(true))
+    );
+  }
 
+  async parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null> {
     let json: unknown;
     try {
       json = JSON.parse(

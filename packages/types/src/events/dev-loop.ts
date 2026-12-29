@@ -65,16 +65,34 @@ export const DEV_LOOP_EVENT_TYPES = {
    */
   repoSnapshot: "dev.repo_snapshot",
 } as const;
+const TYPES = DEV_LOOP_EVENT_TYPES;
 
-export type DevLoopEventType =
-  (typeof DEV_LOOP_EVENT_TYPES)[keyof typeof DEV_LOOP_EVENT_TYPES];
+export type DevLoopEventType = (typeof TYPES)[keyof typeof TYPES];
 
-const DEV_LOOP_TYPE_SET: ReadonlySet<string> = new Set(
-  Object.values(DEV_LOOP_EVENT_TYPES)
-);
+const TYPE_SET: ReadonlySet<string> = new Set(Object.values(TYPES));
+
+/**
+ * The outside facts the pod itself acts on, beyond firing automations: the
+ * generic code (jobs `utils/outside-facts.ts`) reads this list and names none.
+ */
+export const POD_ACTS_ON_FACTS: {
+  /** They move the work they name (api `dev-loop/merge-sweeper.ts`). */
+  always: ReadonlySet<string>;
+  /**
+   * They may meet a session's fact check (`session.facts`) and move nothing
+   * else: only when the pod recorded them, no other copy can grade one.
+   */
+  whenPodRecorded: ReadonlySet<string>;
+} = {
+  always: new Set([TYPES.prMerged, TYPES.prClosed]),
+  whenPodRecorded: new Set([TYPES.ciFinished, TYPES.deployed]),
+};
+
+/** The queue the previous release sent them to (jobs `previous-release.ts`). */
+export const PREVIOUS_FACT_QUEUE = "dev-loop-observation";
 
 export function isDevLoopEventType(type: string): type is DevLoopEventType {
-  return DEV_LOOP_TYPE_SET.has(type);
+  return TYPE_SET.has(type);
 }
 
 /** `owner/name`, as GitHub spells a repository. */

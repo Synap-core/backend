@@ -303,6 +303,8 @@ export function ConsentForm({
                   ? [...(contract?.places.write.suggestedSpaceIds ?? [])]
                   : [],
             projects: [],
+            // A short ask never reaches the pod place (an added write never joins it).
+            podPlace: false,
           },
         })
       : null;
@@ -387,7 +389,9 @@ export function ConsentForm({
   // once, once, and the person lands back in the app. The server re-derives
   // the approval; `prompt=consent`, an app's ask for one more thing or a
   // changed document show the screen.
-  const podApproved = podApprovedInput !== null;
+  // Never inside a frame: a page that draws this one cannot ride its
+  // automatic Allow (`frame-ancestors` already keeps other origins out).
+  const podApproved = podApprovedInput !== null && !isFramed();
   const autoAllowed = useRef(false);
   const [autoAllowing, setAutoAllowing] = useState(false);
   useEffect(() => {
@@ -513,7 +517,10 @@ export function ConsentForm({
             onContinue={signInWithPodCredential}
           />
         ) : autoAllowing && step.kind !== "error" ? (
-          <PodApprovedNotice name={appName || params.clientId} />
+          <PodApprovedNotice
+            name={appName || params.clientId}
+            remembered={context.data?.podConsent?.source === "remembered"}
+          />
         ) : (
           <>
             {podApprovalLapsed && step.kind !== "denied" ? (
@@ -816,11 +823,28 @@ export function ReconfirmingNotice() {
   );
 }
 
+/** Is this page drawn inside another page? (Unknown counts as framed.) */
+function isFramed(): boolean {
+  try {
+    return typeof window !== "undefined" && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 /**
- * An app a pod admin approved for the whole pod: the page allows it at once
- * and sends the person back to the app; nothing is asked of them.
+ * An app a pod admin approved for the whole pod, or one this person already
+ * allowed: the page allows it at once and sends the person back to the app;
+ * nothing is asked of them.
  */
-export function PodApprovedNotice({ name }: { name: string }) {
+export function PodApprovedNotice({
+  name,
+  remembered = false,
+}: {
+  name: string;
+  /** The person already accepted this app: signing in is enough. */
+  remembered?: boolean;
+}) {
   const t = consentT();
   return (
     <div
@@ -833,7 +857,7 @@ export function PodApprovedNotice({ name }: { name: string }) {
           {t("podApproved.connecting", { name })}
         </span>
         <span className="text-xs text-foreground/65">
-          {t("podApproved.why")}
+          {t(remembered ? "podApproved.remembered" : "podApproved.why")}
         </span>
       </div>
     </div>
@@ -1670,9 +1694,7 @@ export function OfferUnread({
       <ResourceRowError
         message={t("readFailed.title")}
         hint={
-          <p className="text-[12px] text-foreground/65">
-            {t("readFailed.hint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("readFailed.hint")}</p>
         }
         retrying={retrying}
         onRetry={onRetry}

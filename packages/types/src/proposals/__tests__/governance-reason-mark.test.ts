@@ -59,6 +59,14 @@ describe("governanceReasonMark", () => {
     expect(governanceReasonMark("LIFECYCLE_TERMINAL")?.label).toBe("Closes it");
   });
 
+  it("an agent taking a finished thing back reads as reopening it", () => {
+    expect(governanceReasonMark("REOPENS_FINISHED")).toEqual({
+      code: "REOPENS_FINISHED",
+      label: "Reopens it",
+      sentence: GOVERNANCE_POLICY_SENTENCES.REOPENS_FINISHED,
+    });
+  });
+
   it("absent, unknown and inherited names draw no mark", () => {
     expect(governanceReasonMark(null)).toBeNull();
     expect(governanceReasonMark("")).toBeNull();

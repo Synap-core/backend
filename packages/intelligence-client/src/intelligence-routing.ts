@@ -18,7 +18,7 @@ import {
 } from "@synap/database/schema";
 import { IntelligenceHubClient } from "./intelligence-hub-client.js";
 import { resolveServiceKey, ensurePersonalAgentUser } from "@synap/database";
-import { createLogger } from "@synap-core/core";
+import { createLogger, UNSET_INTELLIGENCE_ENDPOINT } from "@synap-core/core";
 
 const logger = createLogger({ module: "intelligence-routing" });
 
@@ -45,6 +45,11 @@ export interface ServiceResolutionContext {
    * before falling back to workspace/user preferences.
    */
   capability?: "chat" | "analysis" | "channels" | "default";
+  /**
+   * The person's personal AI, when the caller already started reading it (`ensurePersonalAgentUser`, never rejecting).
+   * Given, the resolver awaits THIS read instead of making its own: one read of the same row per turn.
+   */
+  personalAgentUserId?: Promise<string | undefined>;
 }
 
 export interface ResolvedService {
@@ -88,7 +93,7 @@ export interface IntelligenceSelection {
 
 /** The env-fallback service endpoint (step 5). One place for the default URL. */
 export function envIntelligenceEndpoint(): string {
-  return process.env.INTELLIGENCE_HUB_URL || "http://localhost:3002";
+  return process.env.INTELLIGENCE_HUB_URL || UNSET_INTELLIGENCE_ENDPOINT;
 }
 
 const SERVICE_ORIGINS_TTL_MS = 60_000;
@@ -156,9 +161,12 @@ export async function resolveIntelligenceService(
 ): Promise<ResolvedService> {
   // Look up the dedicated AI agent user for this human+workspace (non-blocking)
   // The operator's personal AI, whatever the space (decision 6b45c6c3).
-  const agentUserId = await lookupAgentUser(ctx.userId);
-
-  const { service } = await selectIntelligenceService(ctx);
+  // Read beside the service's choice, not before it: neither needs the other
+  // (the lookup never rejects).
+  const [agentUserId, { service }] = await Promise.all([
+    ctx.personalAgentUserId ?? lookupAgentUser(ctx.userId),
+    selectIntelligenceService(ctx),
+  ]);
   if (service) {
     return { ...createClient(service), agentUserId };
   }

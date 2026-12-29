@@ -12,7 +12,8 @@
  * page host reads through), never a second query engine: the op's params are
  * that table's own list, and the read is the same tRPC procedure the hosts
  * call (`measure-check-read.ts`). It reads as the person the run is for (in
- * an evaluation, the session OWNER), in the run's space, under their floor.
+ * an evaluation, the session OWNER), under their floor: in the run's space, or
+ * for a check that names a goal (`trackId`) across every space of its project.
  *
  * This file is the PURE half (the argument schema, the number each op
  * yields, the comparison, the sentence), so the criteria write door can
@@ -117,6 +118,34 @@ export interface MeasureDetail {
   threshold: number;
   comparator: MeasureComparator;
   op: MeasureOp;
+  /**
+   * `project` = a goal's count, over its project across spaces. Absent on a
+   * check that names no goal, and on a goal's grade made before the count left
+   * the run's space (`isOneSpaceGoalCount`, `tracks/goal-recount.ts`).
+   */
+  scope?: "project";
+}
+
+/**
+ * Could the things the reader may not see turn this result around? They only
+ * ADD to the count: "at least" that holds, and "at most" that fails, stand.
+ */
+export function moreCouldChange(
+  value: number,
+  comparator: MeasureComparator,
+  threshold: number
+): boolean {
+  const passed = compareMeasure(value, comparator, threshold);
+  switch (comparator) {
+    case "gte":
+    case "gt":
+      return !passed;
+    case "lte":
+    case "lt":
+      return passed;
+    case "eq":
+      return value <= threshold;
+  }
 }
 
 export function compareMeasure(
@@ -206,6 +235,39 @@ const COMPARATOR_WORDS: Record<MeasureComparator, string> = {
 /** The grade's one line: "entities.list counted 12; the bar is at least 10." */
 export function describeMeasure(d: MeasureDetail): string {
   return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+}
+
+/** A check that was right and is not any more, in the goal's words. */
+export function describeTurned(
+  now: MeasureDetail | { reason: string }
+): string {
+  return "reason" in now
+    ? `not measured any more. ${now.reason}`
+    : `now ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.`;
+}
+
+/**
+ * A goal's check counted again, in a person's words: the day, both numbers and
+ * the bar; or why it could not be counted. `day` is the person's calendar day.
+ */
+export function describeRecount(
+  before: number | null,
+  now: MeasureDetail | { reason: string },
+  day: string
+): string {
+  const was = before === null ? "" : ` Before, in one space only: ${before}.`;
+  return "reason" in now
+    ? `Measured again on ${day} across the whole project: not measured. ${now.reason}${was}`
+    : `Measured again on ${day} across the whole project: counted ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.${was}`;
+}
+
+/** Both numbers of a check a person accepted on a count that was wrong. */
+export function describeKept(
+  before: number,
+  now: MeasureDetail,
+  day: string
+): string {
+  return `Counted again on ${day}: ${now.value}, not ${before}.`;
 }
 
 /** A `detail` a measure returned (the evaluator reads a verb's result). */

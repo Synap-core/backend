@@ -22,7 +22,8 @@
  *
  * Each kind's own code (`answer`) is SPIED: its own suites drive it
  * (run-blocked-ask, redispatch-on-choice, self-heal, pod-care). Captured:
- * the run ask door (`raiseRunAsk`, its own suite) and the hand-off read.
+ * the hand-off read and, except where a move is delivered twice, the run ask
+ * door (`raiseRunAsk`, its own suite).
  */
 import {
   afterEach,
@@ -48,6 +49,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     asks: [] as Array<Record<string, unknown>>,
+    /** Ask through the REAL run ask door instead of capturing the ask. */
+    realAsk: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -131,13 +134,17 @@ vi.mock(
     findUnreachableOutputRefs: async () => [],
   })
 );
-vi.mock("../../runs/run-ask.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  raiseRunAsk: async (p: Record<string, unknown>) => {
-    h.asks.push(p);
-    return true;
-  },
-}));
+vi.mock("../../runs/run-ask.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../runs/run-ask.js")>();
+  return {
+    ...actual,
+    raiseRunAsk: async (p: Parameters<typeof actual.raiseRunAsk>[0]) => {
+      if (h.realAsk) return actual.raiseRunAsk(p);
+      h.asks.push(p as unknown as Record<string, unknown>);
+      return true;
+    },
+  };
+});
 vi.mock(
   "../../agent-dispatch/agents-for-handoff.js",
   async (importOriginal) => ({
@@ -147,10 +154,16 @@ vi.mock(
 );
 
 import { TRPCError } from "@trpc/server";
+import { isOwedByYouIn } from "@synap-core/types/units";
+import type { ExpectedOutput } from "@synap/playbooks";
 import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
-import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import {
+  handleReactions,
+  REACTIONS_RETRY,
+} from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { recheckAnswerReactionEffect } from "../unblock-effects.js";
 import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   ANSWER_ROUTER_REACTION_ID,
@@ -158,6 +171,8 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import {
   ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
   AnswerNotActedYetError,
@@ -194,7 +209,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** pg-boss's retry limit for these jobs, as the worker reads it off the job. */
-const RETRY_LIMIT = 3;
+const RETRY_LIMIT = REACTIONS_RETRY.retryLimit;
 /** The job's try as pg-boss hands it out: `retryCount` retries so far. */
 const tryNo = (retryCount: number) => ({
   retryCount,
@@ -206,6 +221,11 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
+  // The unique claim of an act once per fact (0531; the DDL emits no index).
+  await h.client!.exec(
+    `create unique index write_receipts_claim_uq
+       on write_receipts (principal, door, key, request_hash)`
+  );
   // pg-boss, faked: nothing here enqueues for real.
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
     send: async () => "job",
@@ -213,6 +233,10 @@ beforeAll(async () => {
   // The rules' effects, as apps/api registers them at boot.
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
+  // An answer also reaches the re-check rule, as at boot.
+  registerReactionEffect(recheckAnswerReactionEffect);
   registerReactionEffect(quietRoomReactionEffect);
 }, 180_000);
 
@@ -229,6 +253,7 @@ const spies = new Map<
 
 beforeEach(() => {
   h.asks.length = 0;
+  h.realAsk = false;
   spies.clear();
   for (const kind of QUESTION_KINDS) {
     if (!kind.answer) continue;
@@ -814,6 +839,69 @@ describe("a run nobody started asks its person (builtin:blocked-run-asks-you)", 
     expect(await logOf(BLOCKED_RUN_ASK_REACTION_ID, transitionId)).toEqual([
       { type: "reaction.applied", code: "applied", detail: expect.any(String) },
     ]);
+  });
+
+  /** What the person has: the open cards, and the questions ever asked. */
+  async function questionsOf(sessionId: string) {
+    const [session] = (
+      await q<{ slots: ExpectedOutput[] }>(
+        `select expected_outputs as slots from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    const [asked] = (
+      await q<{ n: number }>(
+        `select count(*)::int as n from event_outbox
+          where subject_key = $1 and type = 'focus_session.slot_asked.completed'`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows;
+    const slots = session!.slots.filter(
+      (o) => o.label === RUN_BLOCKED_SLOT_LABEL
+    );
+    return {
+      open: slots.filter((o) => isOwedByYouIn(o, session!.slots)).length,
+      asked: asked!.n,
+      answers: slots.map((o) => o.answer?.value ?? null),
+    };
+  }
+
+  it("a redelivered move asks no second time, and keeps the answer given meanwhile", async () => {
+    h.realAsk = true;
+    const { runId, sessionId } = await queuedRun();
+    const transitionId = await block(runId, "Nobody started it.");
+    expect((await handleReactions({ transitionId })).applied).toBe(1);
+    expect((await handleReactions({ transitionId })).applied).toBe(0);
+    expect(await questionsOf(sessionId)).toEqual({
+      open: 1,
+      asked: 1,
+      answers: [null],
+    });
+    // Answered, but the answer's own job still waits: the run is blocked.
+    const value = {
+      type: "chip",
+      chip: { label: "Stop the run", value: "stop" },
+    };
+    await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, { value });
+    expect((await handleReactions({ transitionId })).applied).toBe(0);
+    expect(await questionsOf(sessionId)).toMatchObject({
+      open: 0,
+      asked: 1,
+      answers: [value],
+    });
+  });
+
+  it("an ask that failed halfway fails the job, and its retry asks once", async () => {
+    h.realAsk = true;
+    const { runId, sessionId } = await queuedRun();
+    const transitionId = await block(runId, "Nobody started it.");
+    // The slot is declared, then handing it to the person fails.
+    await whileWritesFail(h.client, "event_outbox", () =>
+      expect(handleReactions({ transitionId }, tryNo(0))).rejects.toThrow()
+    );
+    expect(await questionsOf(sessionId)).toMatchObject({ open: 0, asked: 0 });
+    expect((await handleReactions({ transitionId }, tryNo(1))).applied).toBe(1);
+    expect(await questionsOf(sessionId)).toMatchObject({ open: 1, asked: 1 });
   });
 
   it("a run claimed meanwhile asks nothing", async () => {

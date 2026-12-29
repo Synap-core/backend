@@ -78,6 +78,7 @@ import {
   events,
   capabilityRunReceipts,
   links,
+  tools,
 } from "@synap/database/schema";
 import { executeCapability } from "./execute-capability.js";
 
@@ -144,7 +145,7 @@ const EXA_METER = {
 beforeAll(async () => {
   // `links`: the run reads the verb's declared tools (`requires` edges) for
   // its verb act on every run since R2 (one skill door).
-  for (const t of [skills, events, capabilityRunReceipts, links]) {
+  for (const t of [skills, events, capabilityRunReceipts, links, tools]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
 });

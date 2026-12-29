@@ -91,6 +91,7 @@ import type { PlanStepOutcome } from "../proposals/index.js";
  * nouns (kinds), verbs (actions) and statuses alike.
  */
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
+import { TOOL_LABEL_ROWS, TOOL_VERB_ROWS } from "./tool-label-rows.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
 export * from "./object-tones.js";
@@ -121,6 +122,7 @@ export * from "./place-words.js";
 
 /** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
 export * from "./document-format-words.js";
+export * from "./space-heading-words.js";
 
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
@@ -304,6 +306,8 @@ const ACTION_VERB_ROWS = {
   delete: { imperative: "Delete", past: "Deleted" },
   archive: { imperative: "Archive", past: "Archived" },
   restore: { imperative: "Restore", past: "Restored" },
+  // A removed built-in tool, made again by a pod admin.
+  put_back: { imperative: "Put back", past: "Put back" },
   run: { imperative: "Run", past: "Ran" },
   // A propose-mode rule's THEN: it files a proposal instead of acting. Without
   // the row the past mood humanized to "Propose" ("Rule X propose …").
@@ -931,7 +935,7 @@ export const LINEAGE_EDGE_LABELS: Readonly<
   replaces: { outgoing: "Replaces", incoming: "Replaced by" },
   // `X --serves--> G`: a session or a sub-goal does its work FOR goal G.
   serves: { outgoing: "Serves", incoming: "Served by" },
-  // `G --advances--> W`: goal G moves space W (a pillar of its project).
+  // `G --advances--> W`: goal G moves space W (a space its project uses).
   advances: { outgoing: "Advances", incoming: "Advanced by" },
   // ── Every other stored `links` type, read from its TO end ────────────────
   // Without these an incoming edge showed its FORWARD word ("Targets") plus a
@@ -1127,6 +1131,9 @@ const OBJECT_NOUN_ROWS = {
   // `tool` subject (integrations), so a permission row needs the word the
   // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
   agent_skill: "Skill",
+  // The `perf` grant subject (`perf.read`): what the pod measured of its own
+  // load. The request page shows a permission by its noun alone.
+  perf: "Performance report",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1192,6 +1199,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   installation: "Installations",
   preference: "Preferences",
   agent_skill: "Skills",
+  perf: "Performance reports",
   object: "Objects",
 };
 
@@ -1223,6 +1231,22 @@ export function resolveObjectNoun(
     translatedWord(`kind.${slug}.one`, catalogLocaleOf(locale)) ??
     englishNoun(slug).one
   );
+}
+
+/**
+ * A name with the word for what it is, set apart so the two never read as one
+ * name: "Goal: Train twice a week", « Objectif : … ». For a row where a space,
+ * a project and a goal can stand in the same place.
+ */
+export function nameWithKind(
+  kind: string,
+  name: string,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))("vocabulary.nameWithKind", {
+    ...nounParams(resolveNoun(kind, locale)),
+    name,
+  });
 }
 
 /**
@@ -1965,7 +1989,7 @@ const STATUS_LABEL_ROWS = {
   // `stale` means three different things in this product: a session the reaper
   // gave up on (progress), a sync that is out of date (freshness), and a broken
   // renderer binding. "Stalled" imposes the progress reading (and is the
-  // pillar-health word of the separate `stalled` token); "Out of date" imposes
+  // project-space health word of the separate `stalled` token); "Out of date" imposes
   // the freshness one. Both are wrong somewhere, so this table — which
   // is GLOBAL and cannot know the domain — stays neutral. A surface that knows
   // its domain should supply its own word (the data-sync and renderer surfaces
@@ -2121,8 +2145,8 @@ const STATUS_LABEL_ROWS = {
   // (`automation_runs.status`, `automation_step_runs.status`): a calm outcome,
   // not a failure; its unit state is `blocked` on a rule (`units/state.ts`).
   blocked_by_policy: "Blocked by policy",
-  // A project PILLAR's derived health (`units/pillar-health.ts`), worst
-  // first, and the words of its goal counts (the pillar's bar legend).
+  // The derived health of a space a project uses (`units/pillar-health.ts`), worst
+  // first, and the words of its goal counts (that space's bar legend).
   no_active_goal: "No active goal",
   stalled: "Stalled",
   unproven: "Not validated yet",
@@ -3416,7 +3440,9 @@ export function resolveFirstPartyClientName(
  * phase 4, decision B2): the Kratos credential they create, `synap_cloud`
  * being the `cp` OIDC provider. `noun` names the way (a chip); `action` is the
  * imperative a button says. One table, so the invite page, Settings and the
- * apps name the three ways alike.
+ * apps name the three ways alike. The table names the ways (and is the
+ * English source); the words are read from the catalog
+ * (`vocabulary.signInWay.*`), in either language.
  */
 export const SIGN_IN_WAY_LABELS = {
   passkey: { noun: "Passkey", action: "Create a passkey" },
@@ -3428,15 +3454,16 @@ export type SignInWay = keyof typeof SIGN_IN_WAY_LABELS;
 
 export function resolveSignInWayLabel(
   way: string | null | undefined,
-  form: "noun" | "action" = "noun"
+  form: "noun" | "action" = "noun",
+  locale?: Locale
 ): string {
   if (!way?.trim()) return "";
-  const row = (
-    SIGN_IN_WAY_LABELS as Readonly<
-      Record<string, { noun: string; action: string }>
-    >
-  )[way.trim().toLowerCase()];
-  return row ? row[form] : humanizeToken(way);
+  const key = way.trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(SIGN_IN_WAY_LABELS, key))
+    return humanizeToken(way);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.signInWay.${key as SignInWay}.${form}`
+  );
 }
 
 /**
@@ -4717,10 +4744,13 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "denied-by-rule": "Set to never",
     "admin-actions": "Admin actions always ask",
     "force-propose": "A change of scope or identity",
+    "home-space-change": "Filing into a space",
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "whole-rewrite": "Rewriting most of a document",
+    "page-code": "Changing a page's code",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
@@ -4742,6 +4772,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "lifecycle-terminal": "Closing it (done or lost)",
     "born-final": "Starting it in a final status",
     "lifecycle-reopen": "Reopening it by starting work",
+    "reopens-finished": "Reopening it (from done or lost)",
     "host-asks-first": "Its computer asks first",
   };
 
@@ -5182,6 +5213,8 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
   agentRunsOn: AGENT_RUNS_ON_LABELS,
   importStatuses: IMPORT_STATUS_ROWS,
+  toolLabels: TOOL_LABEL_ROWS,
+  toolVerbs: TOOL_VERB_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

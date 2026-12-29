@@ -140,7 +140,7 @@ export interface EntityUpsertResult {
 }
 
 /** nangoConnectionId sentinel for non-OAuth imports */
-const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+export const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
 
 /**
  * The drizzle db handle — the SAME shape `materializeEntity` requires (and that
@@ -422,7 +422,7 @@ export class EntityUpsertService {
         // becoming durable data through capture's materialized-upsert path.
         skipValidation: createSlug !== "knowledge",
         // The role-slug fallback (no underlying kind) attaches through the
-        // create's role adapter — its announcement must say sync too.
+        // create's role adapter — its facts must say sync too.
         facetEmitContext: {
           ...(input.origin ? { origin: input.origin } : {}),
           ...(input.batchId ? { batchId: input.batchId } : {}),

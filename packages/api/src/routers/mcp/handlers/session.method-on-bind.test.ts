@@ -104,6 +104,10 @@ describe("synap_start_session with templateId", () => {
       userId: "11111111-1111-4111-8111-111111111111",
       // `subject:` guidance refs resolve on the session's subject (none here).
       subjectEntityId: null,
+      // Where its record stood is kept on the session.
+      sessionId: SID,
+      // What the rest of the reply leaves for it (the reply cap).
+      room: expect.any(Number),
     });
     expect(r.method).toEqual(METHOD);
   });
@@ -161,6 +165,10 @@ describe("synap_update_session with followPlaybookId", () => {
       userId: "11111111-1111-4111-8111-111111111111",
       // `subject:` guidance refs resolve on the session's subject (none here).
       subjectEntityId: null,
+      // Where its record stood is kept on the session.
+      sessionId: SID,
+      // What the rest of the reply leaves for it (the reply cap).
+      room: expect.any(Number),
     });
     expect(r.method).toEqual(METHOD);
   });

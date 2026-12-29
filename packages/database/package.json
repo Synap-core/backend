@@ -92,6 +92,11 @@
       "import": "./dist/testing/event-projections.js",
       "default": "./dist/testing/event-projections.js"
     },
+    "./testing/fact-doors": {
+      "types": "./dist/testing/fact-doors.d.ts",
+      "import": "./dist/testing/fact-doors.js",
+      "default": "./dist/testing/fact-doors.js"
+    },
     "./testing/pglite-table-ddl": {
       "types": "./dist/testing/pglite-table-ddl.d.ts",
       "import": "./dist/testing/pglite-table-ddl.js",

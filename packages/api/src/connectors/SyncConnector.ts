@@ -27,7 +27,7 @@ export interface SyncConnectorConnection {
   hasError?: boolean;
   /**
    * Bound to a pod object (an entity or project): a deliberate second account
-   * of the same provider, never superseded by a reconnect (stale-connections).
+   * of the same provider.
    */
   objectScoped?: boolean;
   /**

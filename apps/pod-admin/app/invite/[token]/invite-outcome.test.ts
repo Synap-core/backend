@@ -10,9 +10,11 @@ import {
   acceptLabel,
   createAccountRefusal,
   inviteLine,
+  inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
+  readerLanding,
   sharedRecordHref,
 } from "./invite-outcome";
 
@@ -78,6 +80,22 @@ describe("a record shared by email (project invite)", () => {
     expect(inviteLine(untitled)).toBe(
       "Alice shared something with you. You can read it; you can’t change it."
     );
+  });
+
+  it("one page shared by name reads the same, and lands on that page only", () => {
+    const page = {
+      type: "page" as const,
+      inviterName: "Alice",
+      role: "guest",
+      resourceTitle: "Q3 plan",
+      shareId: "s 1",
+    };
+    expect(inviteTitle(page)).toBe("Open Q3 plan");
+    expect(inviteLine(page)).toBe(inviteLine(SHARED));
+    expect(acceptLabel(page)).toBe("Accept and open");
+    expect(readerLanding(page)).toBe("/shared/s%201");
+    expect(readerLanding(SHARED)).toBe("/open/document/d%201");
+    expect(readerLanding(SPACE)).toBeNull();
   });
 
   it("lands on the signed-in object page, id escaped", () => {
@@ -153,5 +171,20 @@ describe("an ownership invite (Change the owner)", () => {
     expect(isOwnershipSubject({ type: "workspace", role: "owner" })).toBe(
       false
     );
+  });
+});
+
+describe("a pod invite names the spaces it opens", () => {
+  it("the spaces by name; none yet; nothing for another invite or a pod that did not say", () => {
+    expect(
+      inviteSpacesLine({ type: "pod", spaceNames: ["Studio", "Library"] })
+    ).toBe("You get into: Studio, Library.");
+    expect(inviteSpacesLine({ type: "pod", spaceNames: [] })).toBe(
+      "You join the pod first; its people then invite you to their spaces."
+    );
+    expect(inviteSpacesLine({ type: "pod" })).toBeNull();
+    expect(
+      inviteSpacesLine({ type: "workspace", spaceNames: ["Studio"] })
+    ).toBeNull();
   });
 });

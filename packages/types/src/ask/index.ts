@@ -717,8 +717,9 @@ export function askHandBack<R extends AskLookedAtRef>(
  * proposal it is. Only a proposal is pointed at: this field creates nothing,
  * and approving stays on the proposal's own page.
  *
- * Strict, so a misnamed key is refused, never dropped. The pod does not check
- * that the reader can open the proposal: its page applies its own access.
+ * Strict, so a misnamed key is refused, never dropped. The pod keeps
+ * `proposalId` only for a pending proposal the same author filed on the same
+ * session (`vetAskNextTimeProposals`); otherwise it drops that id and says so.
  */
 export const AskNextTimeSchema = z
   .object({
@@ -952,6 +953,8 @@ const AskModesSchema = z.discriminatedUnion("mode", [
   }),
   z.object({
     mode: z.literal("choose"),
+    /** The question itself, as a confirm's: the card's heading when given. */
+    prompt: z.string().max(ASK_LIMITS.promptMaxChars).optional(),
     // "At most one recommended" is a CONTRACT rule enforced at the parse.
     options: z
       .array(AskChooseOptionSchema)
@@ -1028,6 +1031,22 @@ export const AskSchema = AskModesSchema.superRefine((ask, ctx) => {
   }
 });
 export type Ask = z.infer<typeof AskSchema>;
+
+/**
+ * The question line an ask carries itself: a confirm's or a choice's `prompt`,
+ * trimmed; "" when it carries none (every stored choice from before it could).
+ * THE one reader: a surface that read `prompt` for one mode only lost the
+ * question of the other (25 Dec 2026: a person saw "Brumelle decision" and
+ * never "Pursue, nurture or drop Brumelle?").
+ */
+export function askPromptOf(
+  ask: { mode?: unknown; prompt?: unknown } | null | undefined
+): string {
+  return (ask?.mode === "confirm" || ask?.mode === "choose") &&
+    typeof ask.prompt === "string"
+    ? ask.prompt.trim()
+    : "";
+}
 
 // ─── The answer's typed value ───────────────────────────────────────────────
 
@@ -1626,7 +1645,7 @@ export function buildAskSnapshot(
         : value?.type === "text"
           ? false
           : null;
-  const prompt = ask.mode === "confirm" ? ask.prompt?.trim() : undefined;
+  const prompt = askPromptOf(ask);
   const trimmedWhy = typeof why === "string" ? why.trim() : "";
   return {
     mode: ask.mode,
@@ -1989,6 +2008,7 @@ export {
   type RoomPostRecord,
   type RoomPostKind,
   type RoomPostMeta,
+  type AskSettledBy,
 } from "./room-post.js";
 
 /** A decision entity's ask record → the shared outcome rule — see `./decision-record.ts`. */
@@ -2018,3 +2038,4 @@ export {
   type StoredAskSlot,
 } from "./embed.js";
 export { askEmbedCopy } from "./embed-copy.js";
+export { askAboutOf, type AskAbout, type SlotAnchor } from "./slot-anchor.js";

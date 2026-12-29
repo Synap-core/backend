@@ -1,18 +1,21 @@
 /**
  * TRIPWIRE — after a proposal's move, its bell rows are settled by ONE caller,
- * the reactor on that move (`notifications/proposal-settle-reactor.ts`), which
+ * the effect on that move (`services/reactions/settle-proposal-effect.ts`), which
  * is owed with the move and retried.
  *
  * The other callers below are older inline, fire-and-forget calls. Each one is
  * redundant for a move through `transitionProposal`, and the list only
  * SHRINKS: remove a call, lower its count. A new caller fails here.
+ *
+ * Granularity: a count per FILE, not per call site. A second call in a listed
+ * file raises its count and fails; a call moved within a file does not.
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const SRC = join(import.meta.dirname, "..");
-const REACTOR = "notifications/proposal-settle-reactor.ts";
+const REACTOR = "services/reactions/settle-proposal-effect.ts";
 const DOOR = "notifications/mark-proposal-notifications-actioned.ts";
 const CALL = /\bmarkProposalNotificationsActioned\(/g;
 
@@ -28,7 +31,7 @@ const ALLOWED: Readonly<Record<string, number>> = {
   "services/pod-hygiene/cleanup-pack.ts": 1,
   "services/proposals/expire-lapsed-proposals.ts": 6,
   "services/proposals/redecide-graph-revision.ts": 1,
-  "services/proposals/retire-satisfied-reactor.ts": 1,
+  "services/reactions/retire-moot-effect.ts": 1,
   "services/tracks/goal-end.ts": 1,
   "services/trusted-issuers/scope-request-proposal.ts": 1,
 };

@@ -10,6 +10,8 @@
  */
 
 import {
+  FRAME_OPEN_KINDS,
+  parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
@@ -19,9 +21,13 @@ import {
 import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
-import { roomOfPath } from "../../beside/beside-model";
+import { BESIDE_KINDS, roomOfPath } from "../../beside/beside-model";
 import type { FrameOwnGoal } from "../../lens/frame-own-goal";
 import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import {
+  flowHref,
+  withReturn,
+} from "../../../(admin)/sources/add/_lib/add-source-model";
 
 /**
  * The kinds that are not records of a kind page but have the console's own
@@ -52,12 +58,23 @@ export function frameOpenPage(kind: string, id: string): string | null {
   return objectPage(kind, id);
 }
 
+/**
+ * What a frame is told the host opens beside (`besideKinds`, frame contract
+ * 64): the panel's own kinds (`BESIDE_KINDS`) a frame may name. One stable
+ * value: a frame's host is built on it.
+ */
+export const FRAME_BESIDE_KINDS: readonly string[] = BESIDE_KINDS.filter(
+  (kind) => (FRAME_OPEN_KINDS as readonly string[]).includes(kind)
+);
+
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
 export interface FrameLinkEnv {
   /** The origins this console serves: its own and the pod's. */
   ownOrigins: () => readonly string[];
   /** Whether the reader acted a moment ago; `null` when the browser cannot say. */
   activated: () => boolean | null;
+  /** The console page the frame is on: where "connect a source" comes back. */
+  currentPath: () => string;
   /** The reader's own tab. */
   here: (href: string) => void;
   /** A new tab, opened `noopener`. */
@@ -73,9 +90,11 @@ export interface FrameLinkEnv {
    * Open the object beside the page instead (the beside panel,
    * `app/_lib/beside`): true when it did, false when it does not open
    * beside (switched off, a narrow window, a kind that opens as a page).
-   * Absent outside a beside host: the page opens, as before.
+   * `asked`: the frame's open said "beside" (`placement: "side"`), without
+   * which a document or a view opens as its page. Absent outside a beside
+   * host: the page opens, as before.
    */
-  beside?: (kind: string, id: string) => boolean;
+  beside?: (kind: string, id: string, asked?: boolean) => boolean;
   /**
    * The project the placing page sits in: a goal a cell opens then opens
    * inside it (`projectGoalHref`), the project's sidebar kept. Absent
@@ -178,7 +197,7 @@ export function handleFrameOpen(
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };
   }
-  const { objectKind, objectId } = open.surface;
+  const { objectKind, objectId, placement } = open.surface;
   if (
     env.ownGoal &&
     objectKind === "track" &&
@@ -187,9 +206,38 @@ export function handleFrameOpen(
     env.ownGoal.toProgress();
     return { action: "here", href };
   }
-  if (env.beside?.(objectKind, objectId)) {
+  if (env.beside?.(objectKind, objectId, placement === "side")) {
     return { action: "beside", kind: objectKind, id: objectId, href };
   }
+  env.here(href);
+  return { action: "here", href };
+}
+
+/**
+ * "Connect a source" (`parseFrameConnectSource`, frame contract 62): Add a
+ * source, on the service the page named (else on what brings that kind),
+ * coming back to this page once connected. Never without the reader's act.
+ * Null when it is not that message from THIS frame.
+ */
+export function handleFrameConnectSource(
+  event: { source: unknown; data: unknown },
+  frameWindow: unknown,
+  env: FrameLinkEnv
+): FrameLinkAction | null {
+  if (!frameWindow || event.source !== frameWindow) return null;
+  const ask = parseFrameConnectSource(event.data);
+  if (!ask) return null;
+  if (env.activated() === false) {
+    return { action: "ignore", reason: "not-activated" };
+  }
+  const href = withReturn(
+    flowHref({
+      step: ask.provider ? "service" : "grid",
+      intent: ask.sourceKind,
+      service: ask.provider,
+    }),
+    env.currentPath()
+  );
   env.here(href);
   return { action: "here", href };
 }
@@ -223,6 +271,7 @@ export function browserFrameLinkEnv(
       ).userActivation;
       return activation ? activation.isActive : null;
     },
+    currentPath: () => `${window.location.pathname}${window.location.search}`,
     here: (href) => window.location.assign(href),
     newTab: (href) => {
       window.open(href, "_blank", "noopener,noreferrer");

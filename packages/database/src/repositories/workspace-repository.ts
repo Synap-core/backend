@@ -14,6 +14,7 @@ import { webhookSubscriptions } from "../schema/webhook_subscriptions.js";
 import { retireWebhookSecretRefs } from "../utils/webhook-secret-refs.js";
 import { keepKindsUsedElsewhere } from "../utils/keep-kinds-used-elsewhere.js";
 import { documents, documentVersions } from "../schema/documents.js";
+import { pagePreviewKeys } from "../utils/page-preview.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type {
@@ -370,6 +371,83 @@ export class WorkspaceRepository extends BaseRepository<
   }
 
   /**
+   * THE ONE WRITER of `settings.deliveryPreferences` and of who allowed each
+   * outside target (`settings.deliveryTargets[target] = { setBy, setAt }`,
+   * server-owned). One atomic UPDATE built from the stored maps: rules merge
+   * per domain, targets per key, every other setting is carried over. The
+   * caller gates first.
+   */
+  async mergeDelivery(
+    id: string,
+    patch: {
+      preferences: Record<string, unknown>;
+      targets: readonly string[];
+      personId: string | null;
+    },
+    userId: string
+  ): Promise<Workspace> {
+    const setAt = new Date().toISOString();
+    const targets = Object.fromEntries(
+      patch.personId
+        ? patch.targets.map((t) => [t, { setBy: patch.personId, setAt }])
+        : []
+    );
+    const stored = (key: string) => sql`CASE
+      WHEN jsonb_typeof(${workspaces.settings}->${key}::text) = 'object'
+        THEN ${workspaces.settings}->${key}::text
+      ELSE '{}'::jsonb
+    END`;
+    const [workspace] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`(CASE
+            WHEN jsonb_typeof(${workspaces.settings}) = 'object'
+              THEN ${workspaces.settings}
+            ELSE '{}'::jsonb
+          END) || jsonb_build_object(
+            'deliveryPreferences', (${stored("deliveryPreferences")}) || ${JSON.stringify(patch.preferences)}::jsonb,
+            'deliveryTargets', (${stored("deliveryTargets")}) || ${JSON.stringify(targets)}::jsonb
+          )`,
+        updatedAt: new Date(),
+      } as Partial<NewWorkspace>)
+      .where(eq(workspaces.id, id))
+      .returning();
+    if (!workspace) {
+      throw new Error("Workspace not found");
+    }
+    await this.emitWorkspaceCompleted("update", workspace, userId);
+    return workspace;
+  }
+
+  /**
+   * Claim the FIRST AI post to an outside target (`settings.
+   * deliveryFirstPosts[target]`, server-owned). The space's owner when this
+   * call claimed it, null when an earlier post did (or the space is gone).
+   */
+  async claimFirstDeliveryPost(
+    id: string,
+    target: string
+  ): Promise<string | null> {
+    const [row] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`${workspaces.settings} || jsonb_build_object(
+          'deliveryFirstPosts',
+          coalesce(${workspaces.settings}->'deliveryFirstPosts', '{}'::jsonb)
+            || jsonb_build_object(${target}::text, ${new Date().toISOString()}::text)
+        )`,
+      } as Partial<NewWorkspace>)
+      .where(
+        and(
+          eq(workspaces.id, id),
+          sql`${workspaces.settings}->'deliveryFirstPosts'->${target}::text IS NULL`
+        )
+      )
+      .returning({ ownerId: workspaces.ownerId });
+    return row?.ownerId ?? null;
+  }
+
+  /**
    * THE ONE WRITER of `settings.healthIgnores` (space health ignores, read by
    * `space-health.ts`). Records `healthIgnores[key] = { reason }`, or with
    * `reason: null` removes that key. ONE atomic UPDATE: the new map is built
@@ -535,8 +613,18 @@ export class WorkspaceRepository extends BaseRepository<
       const entityIds = ents.map((e) => e.id);
 
       // Documents owned by the workspace + documents linked from those entities.
-      const wsDocs: Array<{ id: string; storageKey: string | null }> = await tx
-        .select({ id: documents.id, storageKey: documents.storageKey })
+      type PurgedDoc = {
+        id: string;
+        storageKey: string | null;
+        metadata: unknown;
+      };
+      const docColumns = {
+        id: documents.id,
+        storageKey: documents.storageKey,
+        metadata: documents.metadata,
+      };
+      const wsDocs: PurgedDoc[] = await tx
+        .select(docColumns)
         .from(documents)
         .where(eq(documents.workspaceId, workspaceId));
       const linkedDocIds = ents
@@ -545,10 +633,10 @@ export class WorkspaceRepository extends BaseRepository<
       const missingLinked = linkedDocIds.filter(
         (id) => !wsDocs.some((d) => d.id === id)
       );
-      let linkedDocs: Array<{ id: string; storageKey: string | null }> = [];
+      let linkedDocs: PurgedDoc[] = [];
       if (missingLinked.length) {
         linkedDocs = await tx
-          .select({ id: documents.id, storageKey: documents.storageKey })
+          .select(docColumns)
           .from(documents)
           .where(inArray(documents.id, missingLinked));
       }
@@ -568,7 +656,11 @@ export class WorkspaceRepository extends BaseRepository<
             .filter((k: string | null): k is string => !!k)
         : [];
       const storageKeys = Array.from(
-        new Set([...documentStorageKeys, ...versionStorageKeys])
+        new Set([
+          ...documentStorageKeys,
+          ...versionStorageKeys,
+          ...allDocs.flatMap((d) => pagePreviewKeys(d.metadata)),
+        ])
       );
 
       // 1) relations — workspace-scoped OR touching a workspace entity.

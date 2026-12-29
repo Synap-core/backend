@@ -39,6 +39,7 @@ function makeThenable(result: unknown) {
   const chain = () => p;
   p.from = chain;
   p.where = chain;
+  p.for = chain;
   p.set = chain;
   p.values = chain;
   p.onConflictDoNothing = chain;
@@ -90,6 +91,12 @@ vi.mock("@synap/database", (importOriginal) =>
     personsOfOwners: async () => new Map(),
     podWideAutomationAnswersTo: () => ({}),
     db: {
+      // The run door opens the run, its claim and its job in one transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         focusSessions: { findFirst: () => Promise.resolve(sessionRow) },
         links: { findMany: () => Promise.resolve([]) },

@@ -520,6 +520,82 @@ describe("an agent that connects from outside: sent its rules at start", () => {
     }
   });
 
+  it("says the most frequent way it gets them, from that way's own stamp", async () => {
+    h.personality = null;
+    const at = (day: string) => `2099-01-${day}T00:00:00.000Z`;
+    const stamp = (channel: string, served: string) =>
+      h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, $2, 'an-older-version', $3)`,
+        [OUTSIDE, channel, served]
+      );
+    const read = () =>
+      readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE });
+    try {
+      await h.client!.exec(`delete from agent_standing_served`);
+      // Older than every rule's last change.
+      await stamp("run", "2026-01-01T00:00:00.000Z");
+      await stamp("orient", at("03"));
+      const run = await read();
+      expect(run).toMatchObject({
+        sentBy: "run",
+        lastSentAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(byId(run.rules, ids.mustProse)).toMatchObject({
+        sentBy: "run",
+        editedSinceSent: true,
+      });
+      await stamp("prompt", at("01"));
+      const prompt = await read();
+      expect(prompt).toMatchObject({ sentBy: "prompt", lastSentAt: at("01") });
+      expect(byId(prompt.rules, ids.mustProse)).toMatchObject({
+        sentBy: "prompt",
+      });
+      expect(
+        byId(prompt.rules, ids.mustProse)?.editedSinceSent
+      ).toBeUndefined();
+      const now = await readReachesNow({
+        viewerUserId: PERSON,
+        skillId: ids.mustProse,
+      });
+      expect(now.agents.find((a) => a.agentUserId === OUTSIDE)).toMatchObject({
+        sentBy: "prompt",
+        lastSentAt: at("01"),
+      });
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
+  it("a bridge or worker stamp stops counting once newer words went out another way", async () => {
+    h.personality = null;
+    const stamp = (channel: string, version: string, served: string) =>
+      h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, $2, $3, $4)`,
+        [OUTSIDE, channel, version, served]
+      );
+    try {
+      await h.client!.exec(`delete from agent_standing_served`);
+      await stamp("prompt", "v1", "2099-01-01T00:00:00.000Z");
+      // The same words again at start: the bridge still holds them.
+      await stamp("orient", "v1", "2099-01-02T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({ sentBy: "prompt" });
+      // New words at start, none by the bridge since: it is gone.
+      await stamp("session-start", "v2", "2099-01-05T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({
+        sentBy: "session-start",
+        lastSentAt: "2099-01-05T00:00:00.000Z",
+      });
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
   it("the agent the pod runs is never said to be sent anything", async () => {
     const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
     expect(r.lastSentAt).toBeUndefined();
@@ -837,15 +913,15 @@ describe("Know-how overview", () => {
       `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
       [SPACE, PERSON]
     );
-    for (const [revoked, expires] of [
-      [null, null],
-      [null, null],
-      ["2026-01-01", null],
-      [null, "2026-01-01"],
+    for (const [verdict, revoked, expires] of [
+      ["deny", null, null],
+      ["auto", null, null],
+      ["propose", "2026-01-01", null],
+      ["propose", null, "2026-01-01"],
     ]) {
       await h.client!.query(
-        `insert into governance_rules (id, scope_kind, workspace_id, revoked_at, expires_at) values ($1,'pod',null,$2,$3)`,
-        [randomUUID(), revoked, expires]
+        `insert into governance_rules (id, scope_kind, workspace_id, verdict, revoked_at, expires_at) values ($1,'pod',null,$2,$3,$4)`,
+        [randomUUID(), verdict, revoked, expires]
       );
     }
     extra.ended = await seed({
@@ -921,7 +997,10 @@ describe("Know-how overview", () => {
       delivery: "every-turn",
       everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
       when: "When writing in public",
+      description: "When writing in public",
     });
+    // The row's own words, or null: never left out.
+    expect(get(ids.mustProse).description).toBeNull();
     // Named by a personality, by its display name.
     expect(get(ids.persona)).toMatchObject({
       delivery: "every-turn",
@@ -970,7 +1049,14 @@ describe("Know-how overview", () => {
       expect(used).toBeLessThanOrEqual(1);
     }
     expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
-    expect(o.exceptions).toEqual({ total: 2 });
+    // Counted per verdict too: an ended one is in no count.
+    expect(o.exceptions).toEqual({
+      total: 2,
+      byVerdict: { auto: 1, propose: 0, deny: 1 },
+    });
+    // Every agent was walked: the roster's size is the agents named.
+    expect(o.capped).toBe(false);
+    expect(o.agentsTotal).toBe(o.agents.length);
     expect(JSON.stringify(o)).not.toMatch(/token/i);
   });
 
@@ -990,6 +1076,61 @@ describe("Know-how overview", () => {
       expect(o.unreadAgents).toBe(2);
     } finally {
       h.failSpace = null;
+    }
+  });
+
+  it("a rule that expires leaves both readers, and moves the version, with no write", async () => {
+    h.personality = null;
+    const id = await seed({
+      name: "Offer the winter price",
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "Offer the winter price.",
+          scope: { kind: "pod" },
+          behaviours: [],
+          expiresAt: "2099-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    const both = async () => {
+      const read = await standingFor();
+      if (!read.served) throw new Error(`refused: ${read.why}`);
+      const turn = await readTurnInputs(PERSON, null);
+      return {
+        version: read.standing.version,
+        connected: read.standing.text.includes("Offer the winter price."),
+        turn: turn.rows.some((r) => r.id === id),
+      };
+    };
+    try {
+      const before = await both();
+      expect(before).toMatchObject({ connected: true, turn: true });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2099-01-02") });
+      const after = await both();
+      expect(after).toMatchObject({ connected: false, turn: false });
+      expect(after.version).not.toBe(before.version);
+    } finally {
+      vi.useRealTimers();
+      await h.client!.query(`delete from skills where id = $1`, [id]);
+    }
+  });
+
+  it("a rule kept for coding agents reaches the one that writes code only", async () => {
+    h.personality = null;
+    const id = await seed({
+      name: "Name a branch after its lane",
+      category: "rule",
+      agentTypes: ["coding-agent"],
+    });
+    try {
+      const o = await overview();
+      expect(o.items.find((i) => i.id === id)!.reach).toEqual([
+        { agentUserId: OUTSIDE, delivery: "pushed" },
+      ]);
+    } finally {
+      await h.client!.query(`delete from skills where id = $1`, [id]);
     }
   });
 

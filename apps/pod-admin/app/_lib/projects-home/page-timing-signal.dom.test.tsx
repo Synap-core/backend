@@ -83,6 +83,11 @@ vi.mock("../presence/use-approve", () => ({
   }),
 }));
 
+// Loaded with the file, before any test's clock runs: the first test used to
+// pay for the whole page and ran out of its 5 seconds on a busy machine.
+import HomePage from "../../(admin)/home/page";
+import { ReviewSetPage } from "../../(admin)/review/_lib/review-set";
+
 const ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../../scripts/page-timing"
@@ -137,47 +142,40 @@ function draw(key: string, page: ReactElement) {
   };
 }
 
-async function home() {
-  const { default: HomePage } = await import("../../(admin)/home/page");
-  return draw("home", <HomePage />);
-}
-async function approval() {
-  const { ReviewSetPage } =
-    await import("../../(admin)/review/_lib/review-set");
-  return draw("approval", <ReviewSetPage param={PROPOSAL.id} />);
-}
+const home = () => draw("home", <HomePage />);
+const approval = () => draw("approval", <ReviewSetPage param={PROPOSAL.id} />);
 
 beforeEach(() => {
   pod.reads = {};
 });
 
 describe("the page-timing stop signals", () => {
-  it("Home: a link drawn before any read is not content, a project is", async () => {
-    const loading = await home();
+  it("Home: a link drawn before any read is not content, a project is", () => {
+    const loading = home();
     // The trap is there: the page already draws console links.
     expect(document.querySelector('main a[href^="/"]')).not.toBeNull();
     expect(loading.content).toBe(false);
     pod.reads["projects.adminList"] = [PROJECT];
-    expect((await home()).content).toBe(true);
+    expect(home().content).toBe(true);
   });
 
-  it("Home: busy until every section's skeleton is gone", async () => {
+  it("Home: busy until every section's skeleton is gone", () => {
     pod.reads = {
       "projects.adminList": [PROJECT],
       "signals.list": { signals: [] },
       "agentUsers.roster": { agents: [], computers: [] },
     };
-    expect((await home()).busy).toBe(true); // the morning brief still loads
+    expect(home().busy).toBe(true); // the morning brief still loads
     pod.reads["notifCenter.list"] = { notifications: [] };
-    expect((await home()).busy).toBe(false);
+    expect(home().busy).toBe(false);
   });
 
-  it("approval: content is a request of the set, never the empty page", async () => {
-    expect((await approval()).content).toBe(false);
+  it("approval: content is a request of the set, never the empty page", () => {
+    expect(approval().content).toBe(false);
     pod.reads["proposals.list"] = {
       items: [PROPOSAL],
       pagination: { hasMore: false },
     };
-    expect((await approval()).content).toBe(true);
+    expect(approval().content).toBe(true);
   });
 });
