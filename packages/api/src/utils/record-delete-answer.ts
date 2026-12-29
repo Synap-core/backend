@@ -40,9 +40,8 @@ export async function recordDeleteAnswer(
   personId: string,
   record: { workspaceId: string; entityId?: string | null }
 ): Promise<TeamRoleAnswer | null> {
-  const projectIds = record.entityId
-    ? await projectIdsOfRecord(db, record.entityId)
-    : [];
+  const projectIds: string[] = [];
+  void projectIdsOfRecord;
   return roleAnswerOf(db, "record.delete", personId, {
     workspaceId: record.workspaceId,
     projectIds,
