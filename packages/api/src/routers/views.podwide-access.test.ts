@@ -85,7 +85,11 @@ describe("every views door goes through the ONE predicate", () => {
     // `teamRoleAllows({ … workspaceId: view.workspaceId … })` used to
     // be copy-pasted into seven procedures; it now exists exactly once, inside
     // `assertViewAccess`.
-    expect(SRC.match(/workspaceId: view\.workspaceId,/g)?.length).toBe(1);
+    expect(
+      SRC.match(
+        /teamRoleAllows\(\{\s*db,\s*userId: callerUserId,\s*workspaceId: view\.workspaceId,/g
+      )?.length
+    ).toBe(1);
   });
 
   it("all eight view doors call assertViewAccess (updateContent: 32710558d)", () => {

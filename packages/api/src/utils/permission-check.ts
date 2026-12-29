@@ -2083,6 +2083,7 @@ async function evaluatePermission(
                 (checked.allowed || checked.role !== "viewer"),
             }
           : removes &&
+              judged.action !== "delete" &&
               checked.allowed &&
               defaultRoleAnswer(checked.role ?? "viewer", "record.delete") !==
                 "goes_ahead"
