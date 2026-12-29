@@ -110,7 +110,7 @@ export class ProjectMemberRepository {
   ): Promise<ProjectMemberRow> {
     const [member] = await this.db
       .update(projectMembers)
-      .set(seatRoleWrite(projectMembers, input.newRole))
+      .set({ role: input.newRole })
       .where(
         and(
           eq(projectMembers.projectId, input.projectId),
