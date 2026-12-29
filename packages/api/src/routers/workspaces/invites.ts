@@ -795,6 +795,7 @@ export const inviteProcedures = {
         emailSent: email.sent,
         // Why no email went — null when it did. The invite link still works.
         emailError: email.sent ? null : email.reason,
+        emailIssue: email.sent ? null : email.issue,
       };
     }),
 
@@ -1101,6 +1102,7 @@ export const inviteProcedures = {
         expiresAt: invite.expiresAt,
         emailSent: sent.sent,
         emailError: sent.sent ? null : sent.reason,
+        emailIssue: sent.sent ? null : sent.issue,
       };
     }),
 

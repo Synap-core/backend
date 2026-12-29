@@ -22,7 +22,12 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
+import { en, fr } from "./copy";
 import { podInviteSentence } from "./pod-invite-words";
+
+const CATALOGS = { en, fr };
 
 const ROLE_OPTIONS: Array<{
   key: "admin" | "editor" | "viewer";
@@ -41,6 +46,7 @@ const ROLE_OPTIONS: Array<{
 type InviteResultItem = {
   token: string;
   emailSent: boolean;
+  emailIssue: InviteMailIssue | null;
   workspaceName?: string;
 };
 
@@ -60,6 +66,7 @@ export function AddPeopleModal({
   /** Spaces they are already in: not offered. */
   excludeSpaceIds?: readonly string[];
 }) {
+  const t = useT(CATALOGS);
   const [email, setEmail] = useState(initialEmail);
   const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
   const [scope, setScope] = useState<"pod" | "workspaces">(
@@ -121,7 +128,13 @@ export function AddPeopleModal({
           email: trimEmail,
           role,
         });
-        setResults([{ token: data.token, emailSent: data.emailSent }]);
+        setResults([
+          {
+            token: data.token,
+            emailSent: data.emailSent,
+            emailIssue: data.emailIssue,
+          },
+        ]);
       } else {
         const items: InviteResultItem[] = [];
         for (const wsId of Array.from(selectedWs)) {
@@ -135,6 +148,7 @@ export function AddPeopleModal({
           items.push({
             token: data.token,
             emailSent: data.emailSent,
+            emailIssue: data.emailIssue,
             workspaceName: ws?.name,
           });
         }
@@ -206,9 +220,9 @@ export function AddPeopleModal({
                     <div
                       className={`rounded-md px-3 py-1.5 type-meta ring-1 ring-inset ${r.emailSent ? "bg-status-healthy/10 text-status-healthy ring-status-healthy/20" : "bg-foreground/[0.04] text-foreground/60 ring-foreground/10"}`}
                     >
-                      {r.emailSent
-                        ? "Email sent — link is a backup."
-                        : "No email service — share this link directly."}
+                      {t(
+                        `add.mail.${r.emailSent ? "sent" : (r.emailIssue ?? "not_sent")}`
+                      )}
                     </div>
                     <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
                       <span className="flex-1 truncate font-mono type-label text-foreground/65">

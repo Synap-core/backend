@@ -228,9 +228,12 @@ export const en = {
   "share.person.invalid": "Enter an email address like name@example.com.",
   "share.person.sending": "Sending the invitation…",
   "share.person.sent": "Invitation sent to {email}. They can view this.",
-  "share.person.copyLink":
-    "Invitation made for {email}, but the email didn’t go.",
+  "share.person.copyLink": "Invitation made for {email}. {mail}",
   "share.person.copyLink.why": "Reason: {why}",
+  "share.person.mail.no_mailer": "This pod can’t send email.",
+  "share.person.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it.",
+  "share.person.mail.not_sent": "The email didn’t go.",
   "share.person.copyLink.copy": "Copy invite link",
   "share.person.copyLink.copied": "Invite link copied",
   "share.person.copyLink.once": "Copy it now: the link is shown only once.",
@@ -478,9 +481,12 @@ export const fr: Catalog<typeof en> = {
   "share.person.sending": "Envoi de l’invitation…",
   "share.person.sent":
     "Invitation envoyée à {email}. Cette personne peut la consulter.",
-  "share.person.copyLink":
-    "Invitation créée pour {email}, mais l’e-mail n’est pas parti.",
+  "share.person.copyLink": "Invitation créée pour {email}. {mail}",
   "share.person.copyLink.why": "Raison : {why}",
+  "share.person.mail.no_mailer": "Ce pod ne peut pas envoyer d’e-mail.",
+  "share.person.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme.",
+  "share.person.mail.not_sent": "L’e-mail n’est pas parti.",
   "share.person.copyLink.copy": "Copier le lien d’invitation",
   "share.person.copyLink.copied": "Lien d’invitation copié",
   "share.person.copyLink.once":

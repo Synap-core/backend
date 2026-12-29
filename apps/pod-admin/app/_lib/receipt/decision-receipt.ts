@@ -24,6 +24,7 @@
 
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { readableError } from "../../../lib/format";
+import type { InviteMailIssue } from "../object/share/page-people-model";
 import { receiptT } from "./copy";
 
 /** The Undo window (feedback-and-forms §3, `UNDO_WINDOW_MS` in synap-app). */
@@ -41,9 +42,6 @@ export interface PartialApplyFix {
   spaceName?: string;
   provider?: string;
 }
-
-/** What the pod knows of an invitation's email it can't say went. */
-export type InviteMailIssue = "no_mailer" | "no_answer" | "not_sent";
 
 export type DecisionOutcome =
   | { state: "applied"; verb: DecisionVerb }

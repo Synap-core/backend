@@ -226,6 +226,7 @@ describe("createInvite on a pod with no POD_SUBDOMAIN", () => {
     const created = await invite("late@example.com");
     expect(created.emailSent).toBe(false);
     expect(created.emailError).toMatch(/may still arrive/);
+    expect(created.emailIssue).toBe("no_answer");
   });
 
   it("a send the CP skipped ({sent:false, reason}) is not reported as sent", async () => {

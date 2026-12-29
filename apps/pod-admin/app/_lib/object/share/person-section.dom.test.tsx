@@ -292,12 +292,44 @@ describe("Share with a person: the invitation", () => {
     await mount();
     await invite();
     expect(done()).toBe("copyLink");
-    expect(host.textContent).toContain("the email didn’t go");
+    expect(host.textContent).toContain("The email didn’t go.");
     expect(host.textContent).toContain("Reason: No mail service is set up");
     expect(host.textContent).toContain("shown only once");
     const copy = h.copies.find((c) => c.label === "Copy invite link");
     expect(copy?.text).toBe("https://pod.example/invite/tok%2F1");
   });
+
+  it.each([
+    ["no_mailer", "This pod can’t send email."],
+    ["no_answer", "The email may still arrive, but nothing confirmed it."],
+    ["not_sent", "The email didn’t go."],
+  ])(
+    "%s: the same words on screen and announced, never as sent",
+    async (emailIssue, words) => {
+      h.answer = {
+        status: "created",
+        invite: {
+          status: "invited",
+          emailSent: false,
+          emailError: "pod detail",
+          emailIssue,
+          token: "tok/1",
+        },
+      };
+      await mount();
+      await invite();
+      const said = `Invitation made for ada@example.com. ${words}`;
+      expect(host.querySelector("[data-person-done]")!.textContent).toContain(
+        said
+      );
+      expect(live()).toContain(said);
+      expect(live()).not.toContain("Invitation sent");
+      // The pod's own detail only beside an email that did not go.
+      expect(host.textContent!.includes("Reason: pod detail")).toBe(
+        emailIssue === "not_sent"
+      );
+    }
+  );
 
   it("no email went and no token: the reason, never a copy button with nothing to copy", async () => {
     h.answer = {
@@ -315,6 +347,7 @@ describe("Share with a person: the invitation", () => {
     await mount();
     await invite();
     expect(done()).toBe("alreadyInvited");
+    expect(live()).toContain("already has an open invitation");
     h.answer = { status: "exists", invite: { status: "already_member" } };
     await invite();
     expect(done()).toBe("alreadyMember");
@@ -326,6 +359,7 @@ describe("Share with a person: the invitation", () => {
     await mount();
     await invite();
     expect(done()).toBe("proposed");
+    expect(live()).toContain("is waiting for approval");
   });
 
   it("refusals are in plain words: pinned elsewhere, not allowed, policy, anything else", async () => {
