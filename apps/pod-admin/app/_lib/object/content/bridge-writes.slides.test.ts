@@ -55,6 +55,7 @@ describe("save_slides", () => {
       expect(await writeForFrame(client, request, { documentId })).toEqual({
         status: "denied",
         error: NOT_THIS_DECK,
+        code: "FORBIDDEN",
       });
     expect(asked).toEqual([]);
   });

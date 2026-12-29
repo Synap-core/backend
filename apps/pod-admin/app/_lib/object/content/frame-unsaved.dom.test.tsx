@@ -6,6 +6,7 @@
  *  - a save that does not come, or is refused, asks first; Stay stays, Leave
  *    goes;
  *  - Back waits the same way, where the browser lets a page hold it;
+ *  - a page opened by code waits the same way;
  *  - closing the page is the browser's question;
  *  - another window cannot hold anybody, nor let anybody go.
  */
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { FrameUnsavedGuard, LEAVE_WAIT_MS } from "./frame-unsaved";
+import { leaveBy } from "./leave-holds";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -124,6 +126,21 @@ describe("leaving with changes the pod does not have", () => {
     expect(navigation.traverseTo).not.toHaveBeenCalled();
     say("saved");
     expect(navigation.traverseTo).toHaveBeenCalledWith("before");
+  });
+
+  it("a page opened by code waits the same way, and only while the frame is there", () => {
+    const go = vi.fn();
+    act(() => leaveBy(go));
+    expect(go).toHaveBeenCalledTimes(1);
+    say("saving");
+    act(() => leaveBy(go));
+    expect(go).toHaveBeenCalledTimes(1);
+    say("saved");
+    expect(go).toHaveBeenCalledTimes(2);
+    say("stuck");
+    act(() => root.render(null));
+    act(() => leaveBy(go));
+    expect(go).toHaveBeenCalledTimes(3);
   });
 
   it("closing the page is the browser's question, only while something is held", () => {

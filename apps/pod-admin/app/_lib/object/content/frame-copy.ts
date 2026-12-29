@@ -84,7 +84,7 @@ export const en = {
   "renderer.refused.mark": "Not drawn",
   "unsaved.title": "Your last changes are not saved",
   "unsaved.line":
-    "If you leave now, what you changed last is lost. Stay to save it first.",
+    "If you leave now, what you changed last is lost. Stay to go back to it.",
   "unsaved.leave": "Leave anyway",
   "unsaved.stay": "Stay",
   "renderer.refused.line": "This can’t run here.",
@@ -172,7 +172,7 @@ export const fr: Catalog<typeof en> = {
   "renderer.refused.mark": "Non affiché",
   "unsaved.title": "Vos dernières modifications ne sont pas enregistrées",
   "unsaved.line":
-    "Si vous quittez maintenant, vos dernières modifications sont perdues. Restez pour les enregistrer d'abord.",
+    "Si vous quittez maintenant, vos dernières modifications sont perdues. Restez pour y revenir.",
   "unsaved.leave": "Quitter quand même",
   "unsaved.stay": "Rester",
   "renderer.refused.line": "Cet élément ne peut pas s’exécuter ici.",

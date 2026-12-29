@@ -869,7 +869,7 @@ async function saveSlidesForFrame(
   doors: FrameWriteDoors
 ): Promise<CellBridgeMutateResult> {
   if (!doors.documentId || payload.documentId !== doors.documentId)
-    return { status: "denied", error: NOT_THIS_DECK };
+    return { status: "denied", error: NOT_THIS_DECK, code: "FORBIDDEN" };
   try {
     const { revision } = await client.documents.saveSlides.mutate(payload);
     return { status: "approved", data: { revision } };

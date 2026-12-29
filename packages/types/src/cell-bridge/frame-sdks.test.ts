@@ -6,7 +6,7 @@
  * drew its "open this from a record" fallback). The first argument is still
  * the config: its own keys are unchanged.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 
 const ENTITY_ID = "b25e9b3e-0000-4000-8000-000000000001";
@@ -180,6 +180,37 @@ describe("onInit hands the context to every form a cell is written in", () => {
     expect((c.seen.objectForm as { entityId?: string }).entityId).toBe(
       ENTITY_ID
     );
+  });
+});
+
+describe("a call's own time limit (window.__synap)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("a save may wait longer than a read, up to the host's limit", async () => {
+    vi.useFakeTimers();
+    const win: Record<string, unknown> = {
+      parent: { postMessage: () => {} },
+      addEventListener: () => {},
+    };
+    new Function("window", "document", SYNAP_VIEW_SDK)(win, {});
+    const { mutate } = win.__synap as {
+      mutate: (op: string, p: object, o?: object) => Promise<unknown>;
+    };
+    const ended: string[] = [];
+    const ask = (name: string, options?: object) =>
+      void mutate("save_slides", {}, options).catch(() => ended.push(name));
+    ask("usual");
+    ask("own", { timeoutMs: 30_000 });
+    ask("endless", { timeoutMs: 1e9 });
+    ask("nonsense", { timeoutMs: -1 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ended).toEqual(["usual", "nonsense"]);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ended).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toEqual(["usual", "nonsense", "own"]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ended).toHaveLength(4);
   });
 });
 

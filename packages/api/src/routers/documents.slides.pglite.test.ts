@@ -96,6 +96,7 @@ import {
   moveSlide,
   type Deck,
 } from "@synap-core/markdown-core/slides";
+import { defaultRecipe } from "@synap-core/markdown-core/made-page";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { STRUCTURE_WRITES_BODY } from "@synap/database";
@@ -419,6 +420,24 @@ describe("documents.slides and documents.saveSlides", () => {
     expect(
       JSON.stringify(await caller().slides({ documentId: pageId }))
     ).toContain("Mention the lease");
+  });
+});
+
+describe("slides made before their settings were kept", () => {
+  it("are read with every setting, and still open as a deck", async () => {
+    const { pageId } = await makeSlides();
+    await q(
+      `update documents set metadata = metadata #- '{madeFrom,recipe,settings}' where id = $1`,
+      [pageId]
+    );
+    const { madeFrom } = await caller().pageSource({ documentId: pageId });
+    expect(madeFrom!.recipe).toEqual({
+      ...SLIDES,
+      settings: defaultRecipe("slides").settings,
+    });
+    expect(await caller().slides({ documentId: pageId })).toMatchObject({
+      state: "ready",
+    });
   });
 });
 

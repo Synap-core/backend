@@ -8,8 +8,10 @@
  *                             itself; asked first when the save does not come
  *   closing, reloading        the browser's own question
  *
- * Back and Forward are held where the browser has the Navigation API. A page
- * opened by code (the command bar) is not held.
+ *   an app opened from ⌘K     as a link (`leave-holds.ts`)
+ *
+ * Back and Forward are held where the browser has the Navigation API. Another
+ * page the console opens by code (the router) is not held.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +21,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { frameT } from "./frame-copy";
+import { addLeaveHold } from "./leave-holds";
 
 /** A save takes a moment; past this the person is asked. */
 export const LEAVE_WAIT_MS = 3_000;
@@ -116,12 +119,18 @@ export function FrameUnsavedGuard({
       hold(() => navigation!.traverseTo(key));
     };
 
+    const letGo = addLeaveHold((to) => {
+      if (state === "saved" || passing) return false;
+      hold(to);
+      return true;
+    });
     window.addEventListener("message", onMessage);
     window.addEventListener("click", onClick, true);
     window.addEventListener("beforeunload", onClose);
     navigation?.addEventListener("navigate", onTraverse);
     return () => {
       clearTimeout(timer);
+      letGo();
       window.removeEventListener("message", onMessage);
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("beforeunload", onClose);
