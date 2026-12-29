@@ -3912,6 +3912,7 @@ export const proposalsRouter = router({
         proposal.status !== ProposalStatus.APPROVED &&
         proposal.status !== ProposalStatus.AUTO_APPROVED &&
         proposal.status !== ProposalStatus.REVERTED &&
+        proposal.status === ProposalStatus.APPROVAL_FAILED &&
         readDeletePack(proposal.data) !== null &&
         hasAppliedItems(proposal.data);
 

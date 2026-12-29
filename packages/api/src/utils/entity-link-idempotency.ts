@@ -94,7 +94,7 @@ export async function removedExternalIds(
           eq(entities.userId, args.userId),
           eq(entityExternalLinks.nangoConnectionId, args.connectionId)
         ),
-        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.id} = ${entities.sourceProposalId} AND ${proposals.status} = 'reverted')`
+        proposals ? undefined : isNull(entities.id)
       )
     );
   return new Set(rows.map((r) => r.externalId));

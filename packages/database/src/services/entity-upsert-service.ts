@@ -290,7 +290,7 @@ export class EntityUpsertService {
       .map((link) => ({ link, entity: entityById.get(link.entityId) }))
       .find(
         ({ link, entity }) =>
-          !!entity &&
+          !!entity && !entity.deletedAt &&
           (entity.userId === input.userId ||
             (!!input.connectionId &&
               link.nangoConnectionId === input.connectionId))

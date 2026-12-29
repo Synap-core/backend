@@ -622,7 +622,7 @@ export async function undoUnfinishedRemoval(args: {
 }) {
   const { proposalId, userId } = args;
   const run = await readLatestApprovalRun(proposalId);
-  if (run && (run.state === "queued" || run.state === "running")) {
+  if (run && run.total < 0) {
     throw new TRPCError({
       code: "CONFLICT",
       message: `This request is being applied right now (${run.done} of ${run.total}). Wait for it to stop, then undo.`,
