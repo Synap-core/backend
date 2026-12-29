@@ -285,12 +285,16 @@ export type GoalWriteAct =
 /**
  * A write that did not land, in a plain sentence — never the pod's raw
  * message (a machine token, an id, an agent's wording). "Couldn't close the
- * goal. Nothing changed; try again." The host keeps the retry beside it.
+ * goal. Nothing changed; try again." In `locale` (else the ambient catalog
+ * locale), from the goal catalog. The host keeps the retry beside it.
  */
-export function goalWriteFailure(act: GoalWriteAct): string {
+export function goalWriteFailure(act: GoalWriteAct, locale?: Locale): string {
+  const t = goalT(locale);
   // Both answers to a counter-offer are one act for the reader: answering it.
   if (act === "take_offer" || act === "keep_ask")
-    return "Couldn't answer the counter-offer. Nothing changed; try again.";
-  const verb = resolveActionLabel(act, "imperative").toLowerCase();
-  return `Couldn't ${verb} the ${nounInSentence(resolveObjectNoun("track"))}. Nothing changed; try again.`;
+    return t("goal.write.failed.counterOffer");
+  return t("goal.write.failed", {
+    verb: resolveActionLabel(act, "imperative", locale).toLowerCase(),
+    noun: nounInSentence(resolveObjectNoun("track", locale)),
+  });
 }

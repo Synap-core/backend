@@ -217,6 +217,16 @@ describe("goalWriteFailure", () => {
       /^Couldn't keep running the \w+\. /
     );
   });
+
+  it("speaks French when asked, from the goal catalog", () => {
+    expect(goalWriteFailure("close", "fr")).toMatch(
+      /^Impossible de .+ \(.+\)\. Rien n’a changé ; réessayez\.$/
+    );
+    expect(goalWriteFailure("take_offer", "fr")).toBe(
+      "Impossible de répondre à la contre-proposition. Rien n’a changé ; réessayez."
+    );
+    expect(goalWriteFailure("close", "en")).toBe(goalWriteFailure("close"));
+  });
 });
 
 describe("the bar's words, through the goal catalog", () => {

@@ -270,7 +270,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       await refresh();
       return result;
     } catch {
-      addToast({ title: goalWriteFailure(act), color: "danger" });
+      addToast({ title: goalWriteFailure(act, locale), color: "danger" });
       return null;
     }
   };
@@ -383,7 +383,10 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       await navigator.clipboard.writeText(goalSummaryText(goal.name, view, t));
       addToast({ title: t("goal.menu.copied"), color: "default" });
     } catch {
-      addToast({ title: goalWriteFailure("move"), color: "danger" });
+      addToast({
+        title: goalWriteFailure("move", locale),
+        color: "danger",
+      });
     }
   };
 
@@ -1142,7 +1145,10 @@ function CriterionItem({
           <button
             type="button"
             aria-expanded={shown}
-            aria-label={`${t("goal.next.how")}: ${row.statement}`}
+            aria-label={t("goal.next.howFor", {
+              how: t("goal.next.how"),
+              statement: row.statement,
+            })}
             onClick={() => setShown(!shown)}
             className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >

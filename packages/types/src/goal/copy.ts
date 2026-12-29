@@ -78,6 +78,13 @@ export const en = {
   "goal.verdict.pickReplacement": "Pick the goal that replaces it.",
   /** The confirm once a verdict is picked: "Close as met", "Drop as impossible". */
   "goal.verdict.confirm": "{act} as {verdict}",
+
+  // A goal write that did not land (`goalWriteFailure`): never the pod's words.
+  "goal.write.failed":
+    "Couldn't {verb} the {noun}. Nothing changed; try again.",
+  /** Both answers to a counter-offer are one act for the reader: answering it. */
+  "goal.write.failed.counterOffer":
+    "Couldn't answer the counter-offer. Nothing changed; try again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -124,6 +131,11 @@ export const fr: Catalog<typeof en> = {
   "goal.verdict.sayWhy": "Dites ce qui le rend impossible.",
   "goal.verdict.pickReplacement": "Choisissez l’objectif qui le remplace.",
   "goal.verdict.confirm": "{act} : {verdict}",
+
+  "goal.write.failed":
+    "Impossible de {verb} ({noun}). Rien n’a changé ; réessayez.",
+  "goal.write.failed.counterOffer":
+    "Impossible de répondre à la contre-proposition. Rien n’a changé ; réessayez.",
 };
 
 /** The goal model's catalogs, for a surface that composes its own translator. */

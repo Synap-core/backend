@@ -76,6 +76,8 @@ export const en = {
   // The next move of a criterion (concept 3adcbe61, slice 4).
   "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
+  /** The same, named for one check (a screen reader's label). */
+  "goal.next.howFor": "{how}: {statement}",
   "goal.next.judge":
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
   /** Followed by the session's title, a link. */
@@ -187,6 +189,7 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.giveHome": "Lui donner un accueil",
   "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
+  "goal.next.howFor": "{how} : {statement}",
   "goal.next.judge":
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
   "goal.next.workedIn": "En cours dans",

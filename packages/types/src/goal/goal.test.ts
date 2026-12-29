@@ -670,6 +670,8 @@ describe("Done when", () => {
         "goal.verdict.sayWhy",
         "goal.verdict.pickReplacement",
         "goal.verdict.confirm",
+        "goal.write.failed",
+        "goal.write.failed.counterOffer",
       ]);
     });
   });
