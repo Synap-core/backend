@@ -6,23 +6,24 @@
  * as made (founder, 26 Dec 2026: "call the single button 'page'"). It took the
  * place of Share and "Make a page"; every other object keeps `ShareMenu`.
  *
- * What is set up, what was made and both Share states live HERE, outside the
- * popover: closing it loses no setting, no running PDF and no public link
- * (shown once). The page's own Share state comes from whoever draws the
- * header, with its one live region.
+ * What is set up lives HERE, outside the popover: closing it loses no choice.
+ * The document's own Share state comes from whoever draws the header, with its
+ * one live region. A page made from it is shared on that page
+ * (`made-page-share.tsx`), which Save opens.
  *
  * The panel has a wider host, the full page (`page-studio.tsx`): the same
  * state, at the document's own address with `?make=` (`page-address.ts`).
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Spinner,
+  addToast,
 } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -43,12 +44,11 @@ import { PagePanel } from "./page-panel";
 import { PageStudio } from "./page-studio";
 import {
   currentRecipe,
-  pageOnScreen,
   panelMove,
   panelStart,
   type PanelState,
 } from "./personalize-model";
-import type { MadePagesRead } from "./share-step";
+import type { MadePagesRead } from "./save";
 import { useMakePage } from "./use-make-page";
 import { usePageLanguage } from "./words";
 
@@ -105,6 +105,25 @@ function useFullPage(state: PanelState) {
   useEffect(() => {
     leaving.current = false;
   }, [isOpen]);
+  /**
+   * On to the page just saved. Back from it leads to the document, never to
+   * the full page it was saved from: that entry becomes the page's, or, when
+   * it is the address the person came by, the document's again.
+   */
+  const router = useRouter();
+  const goTo = useCallback(
+    (path: string) => {
+      if (ownEntry()) {
+        router.replace(path);
+        return;
+      }
+      const { href, search } = window.location;
+      if (new URLSearchParams(search).has(MAKE_PARAM))
+        window.history.replaceState(null, "", makeHref(href, null));
+      router.push(path);
+    },
+    [router]
+  );
   const close = useCallback(() => {
     if (leaving.current) return;
     if (ownEntry()) {
@@ -118,7 +137,7 @@ function useFullPage(state: PanelState) {
       );
     }
   }, []);
-  return { isOpen, open, close };
+  return { isOpen, open, close, goTo };
 }
 
 export function PageDoor({
@@ -135,14 +154,14 @@ export function PageDoor({
     panelStart
   );
   const full = useFullPage(state);
-  // Under the full page the panel waits, open and on its settings: every way
-  // back leads to them. Forward opens the full page too, over whatever the
+  // Under the full page the panel waits, open and on its preview: every way
+  // back leads to it. Forward opens the full page too, over whatever the
   // panel was left at, so this follows the page and not the button.
   const [open, setOpen] = useState(full.isOpen);
   useEffect(() => {
     if (!full.isOpen) return;
     setOpen(true);
-    move({ do: "personalize" });
+    move({ do: "preview" });
   }, [full.isOpen]);
   const make = useMakePage();
   // Asked again each time the panel opens: somebody may have published since.
@@ -155,81 +174,92 @@ export function PageDoor({
     failed: pages.isError,
     retry: () => void pages.refetch(),
   };
-  const page = pageOnScreen(state, made.pages);
-  const onMake = (then: "made" | "share", replaceEdits = false) => {
-    const recipe = currentRecipe(state);
-    move({ do: "make", then });
+  // Closed while it was saved: the person is elsewhere, so it is only said.
+  const looking = useRef(false);
+  looking.current = open || full.isOpen;
+  const onSave = (replaceEdits: boolean) => {
+    move({ do: "save" });
     make.mutate(
-      { documentId, ...recipe, lang, replaceEdits },
+      { documentId, ...currentRecipe(state), lang, replaceEdits },
       {
-        onSuccess: ({ pageId }) => move({ do: "madeIt", pageId, recipe }),
-        onError: (err) =>
-          move({ do: err.data?.code === "CONFLICT" ? "edited" : "failed" }),
+        onSuccess: ({ pageId }) => {
+          move({ do: "saved" });
+          if (looking.current) {
+            setOpen(false);
+            full.goTo(`/open/document/${pageId}`);
+          } else addToast({ title: t("saved.closed"), color: "success" });
+        },
+        onError: (err) => {
+          const code = err.data?.code;
+          move({
+            do: "notSaved",
+            why:
+              code === "CONFLICT"
+                ? "edited"
+                : code === "FORBIDDEN"
+                  ? "notAllowed"
+                  : "failed",
+          });
+        },
       }
     );
   };
+  const onOpenChange = (next: boolean) => {
+    if (next) move({ do: "reopen", pages: (made.pages?.length ?? 0) > 0 });
+    setOpen(next);
+  };
+  // A PDF of the document being made outlives the panel: the button says so.
+  const running = share.download?.state.running ?? false;
   return (
-    // With no page yet this reads the document itself, already read.
-    <WithShare documentId={page?.pageId ?? documentId} madePage>
-      {(pageShare) => {
-        // A PDF being made outlives the panel: the button says so, as Share's does.
-        const running = [share, pageShare].some(
-          (s) => s.download?.state.running
-        );
-        return (
-          <>
-            <Popover
-              placement="bottom-end"
-              isOpen={open && !full.isOpen}
-              onOpenChange={setOpen}
-            >
-              <PopoverTrigger>
-                <Button
-                  size="sm"
-                  color="primary"
-                  radius="md"
-                  className="shrink-0"
-                  startContent={
-                    running ? (
-                      <Spinner size="sm" color="current" aria-hidden />
-                    ) : undefined
-                  }
-                >
-                  {running ? exportT()("share.running") : t("type.page")}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                aria-label={t("panel.title")}
-                className="w-[420px] max-w-[92vw] items-stretch p-0"
-              >
-                <PagePanel
-                  {...document}
-                  state={state}
-                  onMove={move}
-                  onMake={onMake}
-                  onClose={() => setOpen(false)}
-                  onFull={full.open}
-                  refused={make.error?.data?.code === "FORBIDDEN"}
-                  documentShare={share}
-                  page={page}
-                  pageShare={pageShare}
-                  made={made}
-                />
-              </PopoverContent>
-            </Popover>
-            <PageStudio
-              isOpen={full.isOpen}
-              onClose={full.close}
-              state={state}
-              onMove={move}
-              documentId={documentId}
-              title={document.title}
-              workspaceId={document.workspaceId}
-            />
-          </>
-        );
-      }}
-    </WithShare>
+    <>
+      <Popover
+        placement="bottom-end"
+        isOpen={open && !full.isOpen}
+        onOpenChange={onOpenChange}
+      >
+        <PopoverTrigger>
+          <Button
+            size="sm"
+            color="primary"
+            radius="md"
+            className="shrink-0"
+            startContent={
+              running ? (
+                <Spinner size="sm" color="current" aria-hidden />
+              ) : undefined
+            }
+          >
+            {running ? exportT()("share.running") : t("type.page")}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={t("panel.title")}
+          className="w-[420px] max-w-[92vw] items-stretch p-0"
+        >
+          <PagePanel
+            {...document}
+            state={state}
+            onMove={move}
+            onSave={onSave}
+            onClose={() => setOpen(false)}
+            onFull={full.open}
+            documentShare={share}
+            made={made}
+          />
+        </PopoverContent>
+      </Popover>
+      <PageStudio
+        isOpen={full.isOpen}
+        onClose={full.close}
+        onSave={onSave}
+        made={made}
+        state={state}
+        onMove={move}
+        documentId={documentId}
+        title={document.title}
+        workspaceId={document.workspaceId}
+      />
+    </>
   );
 }
 

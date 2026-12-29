@@ -150,7 +150,7 @@ describe("the full page, drawn", () => {
       height: width < 600 ? 844 : 900,
       reads: answers(),
       element: press ? <Pressed name={press}>{door}</Pressed> : door,
-      shows: ["Harbour repair review", "Share…", ...shows],
+      shows: ["Harbour repair review", "Save", ...shows],
     });
   });
 });

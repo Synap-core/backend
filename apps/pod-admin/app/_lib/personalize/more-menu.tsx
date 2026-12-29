@@ -28,7 +28,7 @@ import type { MyTemplates } from "./use-my-templates";
 import { templateWord, typeWord } from "./words";
 
 /**
- * What is not the next move: the full page, one step back, the person's own
+ * What is not the next move: one step back, the person's own
  * templates of this type (all of them behind this one control), keep this one,
  * ask the AI.
  */
@@ -39,16 +39,17 @@ export function More({
   documentId,
   onSave,
   onMove,
-  onFull,
 }: {
   state: PanelState;
   mine: MyTemplates;
   title: string;
   documentId: string;
-  onSave: () => void;
+  /**
+   * Keep these settings as a template. Absent while a template is chosen: ⋯
+   * then holds the person's own and nothing else.
+   */
+  onSave?: () => void;
   onMove: (move: PanelMove) => void;
-  /** Go on in the full page; absent where this already is one. */
-  onFull?: () => void;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
@@ -89,21 +90,14 @@ export function More({
         className="max-h-80 overflow-y-auto"
       >
         {[
-          ...(onFull
-            ? [
-                <DropdownItem key="full" onPress={onFull}>
-                  {t("panel.full")}
-                </DropdownItem>,
-              ]
-            : []),
-          ...(state.past.length > 0
+          ...(onSave && state.past.length > 0
             ? [
                 <DropdownItem key="undo" onPress={() => onMove({ do: "undo" })}>
                   {resolveActionLabel("undo", "imperative", locale)}
                 </DropdownItem>,
               ]
             : []),
-          ...(state.future.length > 0
+          ...(onSave && state.future.length > 0
             ? [
                 <DropdownItem key="redo" onPress={() => onMove({ do: "redo" })}>
                   {t("panel.redo")}
@@ -133,12 +127,16 @@ export function More({
                 </DropdownItem>,
               ]
             : []),
-          <DropdownItem key="save" onPress={onSave}>
-            {t("mine.save")}
-          </DropdownItem>,
-          <DropdownItem key="ask" onPress={() => void ask()}>
-            {t("ask")}
-          </DropdownItem>,
+          ...(onSave
+            ? [
+                <DropdownItem key="save" onPress={onSave}>
+                  {t("mine.save")}
+                </DropdownItem>,
+                <DropdownItem key="ask" onPress={() => void ask()}>
+                  {t("ask")}
+                </DropdownItem>,
+              ]
+            : []),
           ...(own
             ? [
                 <DropdownItem

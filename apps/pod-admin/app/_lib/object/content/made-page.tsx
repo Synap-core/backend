@@ -131,7 +131,7 @@ export function MadePagePreview({
       role="img"
       aria-label={label}
       data-made-page-preview={recipe.type}
-      className="relative h-40 w-full shrink-0 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/10"
+      className="relative h-64 w-full shrink-0 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/10"
     >
       <div
         inert

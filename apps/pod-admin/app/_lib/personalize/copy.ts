@@ -12,8 +12,29 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "panel.title": "Make a page",
+  step: "Step {n} of 2",
+  "start.title": "Its pages",
+  "start.public": "Anyone with the link",
+  "start.unknown": "Not checked: whether it is public",
+  "start.others": "Made by someone else",
+  "start.update": "Update",
+  "start.all": "Show all {n}",
+  "start.another": "Make another",
+  "start.failed": "Couldn’t check the pages made from this document.",
+  "choose.title": "Choose",
+  "choose.next": "Preview",
+  "choose.exists":
+    "You already have this page. Saving updates it, and keeps the earlier version.",
+  asItIs: "Share the document as it is",
+  enlarge: "Enlarge",
+  back: "Back",
+  "act.update": "Update the page",
+  "saved.closed": "The page is saved. It is in the document’s pages.",
+  "pdf.next":
+    "It is laid out for paper. Once saved, make the PDF file from Share on its page.",
+  "problem.moved":
+    "Nothing was saved: that page was changed by hand, and the settings have changed since.",
   "panel.more": "More",
-  "panel.full": "Open as full page",
   "panel.redo": "Redo",
   "full.back": "Back to document",
   "full.settings": "Settings",
@@ -88,32 +109,14 @@ export const en = {
   "ask.failed": "The request couldn’t be copied.",
   "ask.request":
     "I am making this from the document “{title}” ({link}): {type}, template “{template}”. Read the document, then propose the edits to its text that would make the result clearer and shorter. Keep every number as it is.",
-  "act.justSave": "Just save",
-  "act.share": "Share…",
-  "making.title": "Making it…",
   "making.line": "Drawing “{title}” with the template “{template}”.",
-  "failed.title": "It wasn’t made",
   "failed.line": "The page couldn’t be made. Nothing was changed.",
   "failed.refused": "You can’t make a page in this document’s space.",
-  "failed.back": "Back to settings",
-  notSaved: "The last try didn’t go through, so nothing was saved.",
   "edited.title": "This page was changed by hand",
   "edited.line":
     "It was changed since it was made. Making it again replaces those changes; the earlier version stays in its history.",
   "edited.replace": "Replace the changes",
-  "made.title": "Saved",
-  "made.pdf":
-    "It is laid out for paper. Make the PDF file from Share, under Download a copy.",
-  "made.edit": "Edit settings",
-  "share.title": "Share",
-  "share.what": "What to share",
-  "share.what.page": "The page",
-  "share.what.slides": "The slides",
-  "share.what.pdf": "The PDF",
-  "share.what.document": "The document as it is",
   "share.who": "Who can see it now",
-  "share.who.unread": "Not checked yet",
-  "share.who.nobody": "Nobody: it isn’t made yet",
   "share.who.space": "People in its space",
   "share.who.spaceNamed": "People in {space}",
   "share.who.owner": "You, and anyone you shared it with",
@@ -123,11 +126,6 @@ export const en = {
     "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
-  "share.notMade": "Make it with these settings to share it.",
-  "share.make": "Make it",
-  "share.makeAgain": "Make it again",
-  "share.older":
-    "This is the page as you made it before. The settings you see now are not in it.",
   "share.named.on": "A public copy shows the writer’s name and the date.",
   "share.named.off":
     "The writer’s name and the date are left out. The settings can show them.",
@@ -136,7 +134,6 @@ export const en = {
   "share.others.more": "and {n} more",
   "share.others.unknown":
     "Pages other people made from this document couldn’t be checked.",
-  "share.back": "Back",
   "source.madeFrom": "Made from",
   "source.unreadable": "Made from a document you can’t open",
   "source.changed": "The document changed since this page was made.",
@@ -149,8 +146,31 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "panel.title": "Créer une page",
+  step: "Étape {n} sur 2",
+  "start.title": "Ses pages",
+  "start.public": "Toute personne qui a le lien",
+  "start.unknown": "Non vérifié : si elle est publique",
+  "start.others": "Créée par quelqu’un d’autre",
+  "start.update": "Mettre à jour",
+  "start.all": "Tout afficher ({n})",
+  "start.another": "En créer une autre",
+  "start.failed":
+    "Impossible de vérifier les pages créées à partir de ce document.",
+  "choose.title": "Choisir",
+  "choose.next": "Aperçu",
+  "choose.exists":
+    "Vous avez déjà cette page. Enregistrer la met à jour et garde la version précédente.",
+  asItIs: "Partager le document tel quel",
+  enlarge: "Agrandir",
+  back: "Retour",
+  "act.update": "Mettre à jour la page",
+  "saved.closed":
+    "La page est enregistrée. Elle est dans les pages du document.",
+  "pdf.next":
+    "La mise en page est prête pour le papier. Une fois enregistrée, créez le fichier PDF depuis Partager, sur sa page.",
+  "problem.moved":
+    "Rien n’a été enregistré : cette page a été modifiée à la main, et les réglages ont changé depuis.",
   "panel.more": "Plus",
-  "panel.full": "Ouvrir en pleine page",
   "panel.redo": "Rétablir",
   "full.back": "Retour au document",
   "full.settings": "Réglages",
@@ -226,33 +246,15 @@ export const fr: Catalog<typeof en> = {
   "ask.failed": "La demande n’a pas pu être copiée.",
   "ask.request":
     "Je crée ceci à partir du document « {title} » ({link}) : {type}, modèle « {template} ». Lisez le document, puis proposez les modifications de son texte qui rendraient le résultat plus clair et plus court. Gardez chaque chiffre tel quel.",
-  "act.justSave": "Enregistrer seulement",
-  "act.share": "Partager…",
-  "making.title": "Création en cours…",
   "making.line": "Mise en page de « {title} » avec le modèle « {template} ».",
-  "failed.title": "Rien n’a été créé",
   "failed.line": "La page n’a pas pu être créée. Rien n’a été modifié.",
   "failed.refused":
     "Vous ne pouvez pas créer de page dans l’espace de ce document.",
-  "failed.back": "Retour aux réglages",
-  notSaved: "La dernière tentative n’a pas abouti : rien n’a été enregistré.",
   "edited.title": "Cette page a été modifiée à la main",
   "edited.line":
     "Elle a été modifiée depuis sa création. La créer à nouveau remplace ces modifications ; la version précédente reste dans son historique.",
   "edited.replace": "Remplacer les modifications",
-  "made.title": "Enregistré",
-  "made.pdf":
-    "La mise en page est prête pour le papier. Créez le fichier PDF depuis Partager, sous Télécharger une copie.",
-  "made.edit": "Modifier les réglages",
-  "share.title": "Partager",
-  "share.what": "Ce que vous partagez",
-  "share.what.page": "La page",
-  "share.what.slides": "Le diaporama",
-  "share.what.pdf": "Le PDF",
-  "share.what.document": "Le document tel quel",
   "share.who": "Qui peut le voir maintenant",
-  "share.who.unread": "Pas encore vérifié",
-  "share.who.nobody": "Personne : rien n’est encore créé",
   "share.who.space": "Les personnes de son espace",
   "share.who.spaceNamed": "Les personnes de {space}",
   "share.who.owner": "Vous, et les personnes avec qui vous l’avez partagé",
@@ -262,11 +264,6 @@ export const fr: Catalog<typeof en> = {
     "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
-  "share.notMade": "Créez-le avec ces réglages pour le partager.",
-  "share.make": "Créer",
-  "share.makeAgain": "Créer à nouveau",
-  "share.older":
-    "C’est la page telle que vous l’aviez créée. Les réglages affichés n’y sont pas.",
   "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
   "share.named.off":
     "Le nom de l’auteur et la date ne sont pas affichés. Les réglages permettent de les montrer.",
@@ -276,7 +273,6 @@ export const fr: Catalog<typeof en> = {
   "share.others.more": "et {n} de plus",
   "share.others.unknown":
     "Les pages créées par d’autres à partir de ce document n’ont pas pu être vérifiées.",
-  "share.back": "Retour",
   "source.madeFrom": "Créée à partir de",
   "source.unreadable":
     "Créée à partir d’un document que vous ne pouvez pas ouvrir",

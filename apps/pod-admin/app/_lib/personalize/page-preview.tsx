@@ -6,6 +6,8 @@
  */
 
 import { Fragment } from "react";
+import { Button } from "@heroui/react";
+import { Maximize2 } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -58,12 +60,15 @@ export function Preview({
   workspaceId,
   recipe,
   large,
+  onEnlarge,
 }: {
   documentId: string;
   workspaceId: string | null;
   recipe: PageRecipe;
   /** `onEscape`: Esc was pressed inside the preview's frame. */
   large?: { onEscape: () => void };
+  /** The panel's: go on in the full page. */
+  onEnlarge?: () => void;
 }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const { text, facts, lang, values } = useSource(documentId);
@@ -86,7 +91,7 @@ export function Preview({
       <div
         role="status"
         aria-label={t("preview.loading")}
-        className={`${large ? "m-4 min-h-0 flex-1" : "h-40 w-full shrink-0"} animate-pulse rounded-xl bg-foreground/[0.04]`}
+        className={`${large ? "m-4 min-h-0 flex-1" : "h-64 w-full shrink-0"} animate-pulse rounded-xl bg-foreground/[0.04]`}
       />
     );
   }
@@ -126,6 +131,18 @@ export function Preview({
           template: templateWord(t, recipe.template),
         })}
       />
+      {onEnlarge && (
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="self-end"
+          startContent={<Maximize2 className="h-3.5 w-3.5" aria-hidden />}
+          onPress={onEnlarge}
+        >
+          {t("enlarge")}
+        </Button>
+      )}
       {leftOut > 0 && (
         <p
           className={`type-meta text-foreground/65 ${large ? "px-4 py-2" : ""}`}
@@ -173,17 +190,10 @@ export function DocumentFacts({ documentId }: { documentId: string }) {
 }
 
 /**
- * Whether the PDF tab ends in a PDF file here, asked when it opens: what is
- * saved is the page laid out for paper, and the file is made from Share.
+ * Where a PDF's file comes from: what is saved is the page laid out for paper,
+ * and the file is made from Share, on that page. Or that none can be made here.
  */
-export function PdfFile({
-  documentId,
-  made = false,
-}: {
-  documentId: string;
-  /** The page is made: say where its file comes from. */
-  made?: boolean;
-}) {
+export function PdfFile({ documentId }: { documentId: string }) {
   const t = useT(PERSONALIZE_CATALOGS);
   const status = trpc.documents.exportStatus.useQuery(
     { documentId },
@@ -194,10 +204,9 @@ export function PdfFile({
     status.data?.pdfEngine ?? "unread",
     status.data?.keep
   );
-  if (!reason && !made) return null;
   return (
     <p className="type-meta text-foreground/65" data-pdf-file={reason ?? "ok"}>
-      {reason ? exportT()(reason) : t("made.pdf")}
+      {reason ? exportT()(reason) : t("pdf.next")}
     </p>
   );
 }
