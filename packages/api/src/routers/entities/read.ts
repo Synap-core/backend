@@ -52,8 +52,14 @@ import {
 } from "../../utils/pagination.js";
 import {
   EntityListFiltersSchema,
+  assertAggregateFields,
   entityListFiltersWhere,
 } from "../../utils/entity-list-filters.js";
+import {
+  ENTITY_AGGREGATE_FNS,
+  TIME_READ_CAPS,
+  type EntityAggregateAnswer,
+} from "@synap-core/types/cell-bridge";
 import {
   notInAnyProjectWhere,
   projectLensWhere,
@@ -243,6 +249,168 @@ export async function countEntities(
   return { total: row?.count ?? 0 };
 }
 
+/**
+ * `entities.aggregate`'s input: the count's filters, one kind, the NUMBER
+ * field read, what is made of it (`fn`), and the dates it is read over.
+ */
+export const entityAggregateInput = entityListCountInput.extend({
+  /** One kind: its fields are what `field` and `dateField` are checked on. */
+  profileSlug: z.string().min(1),
+  /** A number field of the kind. Only values stored as numbers are counted. */
+  field: z.string().min(1).max(200),
+  fn: z.enum(ENTITY_AGGREGATE_FNS),
+  /** The lifecycle keys it reads, ANDed onto the filters. */
+  statuses: z.array(z.string().min(1).max(200)).min(1).max(50).optional(),
+  /** A date field of the kind; left out: when the record was made. */
+  dateField: z.string().min(1).max(200).optional(),
+  /** Only the records dated within the last N days. */
+  windowDays: z
+    .number()
+    .int()
+    .min(1)
+    .max(TIME_READ_CAPS.dated.narrowedDays)
+    .optional(),
+  /**
+   * A goal: its project across every space the reader may read (as the
+   * board reads it); the space lens is then ignored.
+   */
+  trackId: z.string().uuid().optional(),
+});
+
+export interface AggregateOptions {
+  /**
+   * Nothing dated before this moment is read, whatever the window. The
+   * pod's own first count of a goal sets it (`tracks/goal-measured.ts`),
+   * never a wire input.
+   */
+  notBefore?: Date;
+  /** As `countEntities`: a narrow to these spaces, it only removes rows. */
+  inSpaces?: readonly string[];
+}
+
+/** An ISO date, or a date and time, a `timestamptz` cast takes. */
+const ISO_DATE_RE =
+  "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?)?$";
+
+/**
+ * `aggregate`'s read: THE list WHERE (`entityListConditions`), and one SQL
+ * aggregate of `properties->>field` over it. Only a value stored as a JSON
+ * number is counted; every other record it reads is `skipped`, never read
+ * as 0. Where the date is read (a window, a `notBefore`, or `latest`), a
+ * record whose `dateField` holds no date is skipped too: it may belong in the
+ * window. A failed read throws.
+ */
+export async function aggregateEntities(
+  raw: z.input<typeof entityAggregateInput>,
+  ctx: {
+    userId: string;
+    workspaceId?: string | null;
+    agentUserId?: string | null;
+  },
+  opts: AggregateOptions = {}
+): Promise<EntityAggregateAnswer> {
+  const { field, fn, statuses, dateField, windowDays, trackId, ...rest } =
+    entityAggregateInput.parse(raw);
+  let projectId = rest.projectId;
+  let workspaceId = rest.workspaceId;
+  if (trackId) {
+    // As the board: the goal's project, across every space the reader reads.
+    const { getTrack } =
+      await import("../../services/tracks/tracks-service.js");
+    const track = await getTrack(trackId, {
+      userId: ctx.userId,
+      agentUserId: ctx.agentUserId,
+    });
+    if (!track) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+    }
+    if (projectId && projectId !== track.projectId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "trackId belongs to another project than projectId.",
+      });
+    }
+    projectId = track.projectId;
+    workspaceId = undefined;
+  }
+  const filters = [
+    ...(rest.filters ?? []),
+    ...(statuses
+      ? [{ field: "status", operator: "in" as const, value: statuses }]
+      : []),
+  ];
+  const listInput = {
+    ...rest,
+    projectId,
+    workspaceId,
+    filters: filters.length > 0 ? filters : undefined,
+  };
+  const { conditions, kindProfileIds, lensWorkspaceId } =
+    await entityListConditions(
+      listInput,
+      trackId ? { userId: ctx.userId, workspaceId: null } : ctx,
+      opts.inSpaces
+    );
+  await assertAggregateFields({
+    profileSlug: rest.profileSlug,
+    kindProfileIds,
+    workspaceId: lensWorkspaceId,
+    field,
+    dateField,
+  });
+
+  const value = drizzleSql`(${entities.properties} -> ${field})`;
+  const isNumber = drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
+  const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field})::numeric END)`;
+  const dated = dateField
+    ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}) = 'string' AND (${entities.properties} ->> ${dateField}) ~ ${ISO_DATE_RE} THEN (${entities.properties} ->> ${dateField})::timestamptz END)`
+    : drizzleSql`${entities.createdAt}`;
+  const windowStart = windowDays
+    ? Date.now() - windowDays * 86_400_000
+    : undefined;
+  const from =
+    windowStart !== undefined || opts.notBefore
+      ? new Date(
+          Math.max(
+            windowStart ?? -Infinity,
+            opts.notBefore?.getTime() ?? -Infinity
+          )
+        )
+      : undefined;
+  const readsDate = from !== undefined || fn === "latest";
+  const inWindow = from
+    ? drizzleSql`coalesce(${dated} >= ${from.toISOString()}::timestamptz, false)`
+    : drizzleSql`true`;
+  // Only a property date can be missing: when the record was made never is.
+  const undated =
+    readsDate && dateField ? drizzleSql`(${dated} IS NULL)` : drizzleSql`false`;
+  const counted = drizzleSql`(${inWindow} AND ${isNumber})`;
+  const aggregate = {
+    sum: drizzleSql`sum(${number}) FILTER (WHERE ${counted})`,
+    avg: drizzleSql`avg(${number}) FILTER (WHERE ${counted})`,
+    min: drizzleSql`min(${number}) FILTER (WHERE ${counted})`,
+    max: drizzleSql`max(${number}) FILTER (WHERE ${counted})`,
+    latest: drizzleSql`(array_agg(${number} ORDER BY ${dated} DESC, ${entities.createdAt} DESC, ${entities.id} DESC) FILTER (WHERE ${counted} AND ${dated} IS NOT NULL))[1]`,
+  }[fn];
+  const [row] = await db
+    .select({
+      value: drizzleSql<number | null>`(${aggregate})::float8`,
+      counted: drizzleSql<number>`(count(*) FILTER (WHERE ${counted}))::int`,
+      skipped: drizzleSql<number>`(count(*) FILTER (WHERE (${inWindow} AND NOT ${isNumber}) OR ${undated}))::int`,
+    })
+    .from(entities)
+    .where(and(...conditions));
+  const countedRows = Number(row?.counted ?? 0);
+  return {
+    value:
+      countedRows > 0 && row?.value !== null && row?.value !== undefined
+        ? Number(row.value)
+        : null,
+    counted: countedRows,
+    skipped: Number(row?.skipped ?? 0),
+  };
+}
+
 async function entityListConditions(
   input: z.infer<typeof entityListCountInput>,
   ctx: { userId: string; workspaceId?: string | null },
@@ -250,6 +418,10 @@ async function entityListConditions(
 ): Promise<{
   conditions: SQL[];
   facetVisibilityScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
+  /** The KIND rows `profileSlug` resolved to (none: no slug, or a role). */
+  kindProfileIds: string[];
+  /** The space the lens reads its kinds' fields in (`undefined`: every overlay). */
+  lensWorkspaceId: string | null | undefined;
 }> {
   // Scoped-by-default: with an active workspace and includePodWide=false,
   // return ONLY that workspace's rows. includePodWide=true restores the
@@ -528,7 +700,14 @@ async function entityListConditions(
     });
     if (filtersWhere) conditions.push(filtersWhere);
   }
-  return { conditions, facetVisibilityScope };
+  return {
+    conditions,
+    facetVisibilityScope,
+    kindProfileIds: (slugProfiles ?? [])
+      .filter((p) => p.profileKind !== "role")
+      .map((p) => p.id),
+    lensWorkspaceId,
+  };
 }
 
 export const readProcs = {
@@ -632,6 +811,25 @@ export const readProcs = {
     .input(entityListCountInput)
     .output(z.object({ total: z.number().int() }))
     .query(({ input, ctx }) => countEntities(input, ctx)),
+
+  /**
+   * ONE NUMBER over what `count` would count (frame contract 65): the sum,
+   * the mean, the least, the most or the latest of a number field the kind
+   * declares, under the SAME WHERE (`entityListConditions`). Only values
+   * stored as numbers are counted; `skipped` says how many records it read
+   * hold none. What a goal's check reads to say "the paid invoices sum to at
+   * least 10 000" (`measure.check`).
+   */
+  aggregate: podProcedure
+    .input(entityAggregateInput)
+    .output(
+      z.object({
+        value: z.number().nullable(),
+        counted: z.number().int(),
+        skipped: z.number().int(),
+      })
+    )
+    .query(({ input, ctx }) => aggregateEntities(input, ctx)),
 
   /**
    * Kanban aggregation for a role facet: group the entities wearing role
