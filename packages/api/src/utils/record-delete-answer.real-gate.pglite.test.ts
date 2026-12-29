@@ -1,8 +1,8 @@
 /**
  * Deleting a record in a space, through the REAL gate (`checkPermissionOrPropose`),
- * with what the person's TEAM ROLE answers (0595): the role their seat points
+ * with what the person's TEAM ROLE answers (0597): the role their seat points
  * to, else the default row of their seat's role. On PGlite with every
- * @synap/database table and the real 0595 migration (its five default rows);
+ * @synap/database table and the real 0597 migration (its five default rows);
  * only the event append and side effects are stubbed. Adapted from the role
  * settings test of PR #2968, whose per-place answers team roles replace.
  *
@@ -119,10 +119,10 @@ const OTHER_SPACE = randomUUID();
 let PROFILE = "";
 let CREW = "";
 
-const MIGRATION_0595 = readFileSync(
+const MIGRATION_0597 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../../database/migrations/0595_team_roles.sql"
+    "../../../database/migrations/0597_team_roles.sql"
   ),
   "utf8"
 );
@@ -185,7 +185,7 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   // The real migration: its five default rows, checks and pointer keys.
-  await h.client!.exec(MIGRATION_0595);
+  await h.client!.exec(MIGRATION_0597);
   const { rows: crew } = await q<{ id: string }>(
     `insert into grant_roles (name, permissions, for_people, base, came_from)
      values ('Crew', array['entity.*.read','entity.*.create','entity.*.update'], true, 'editor', 'person')
@@ -326,19 +326,70 @@ describe("deleting a record asks the person's team role", () => {
 
   it("the other removing doors' check: never refuses in words; elsewhere and in no space it passes", async () => {
     await crewSays("never");
-    await expect(assertRoleMayRemove(EDITOR, [SPACE])).rejects.toMatchObject({
+    await expect(
+      assertRoleMayRemove(EDITOR, [{ workspaceId: SPACE }])
+    ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: ROLE_NEVER_DELETES,
     });
     await expect(
-      assertRoleMayRemove(EDITOR, [OTHER_SPACE, null])
+      assertRoleMayRemove(EDITOR, [
+        { workspaceId: OTHER_SPACE },
+        { workspaceId: null },
+      ])
     ).resolves.toBeUndefined();
     await expect(
-      assertRoleMayRemove(EDITOR_TWO, [SPACE])
+      assertRoleMayRemove(EDITOR_TWO, [{ workspaceId: SPACE }])
     ).resolves.toBeUndefined();
     // "Asks first" is the deletion door's own: a merge or an undo keeps its way.
     await crewSays("asks_first");
-    await expect(assertRoleMayRemove(EDITOR, [SPACE])).resolves.toBeUndefined();
+    await expect(
+      assertRoleMayRemove(EDITOR, [{ workspaceId: SPACE }])
+    ).resolves.toBeUndefined();
+  });
+
+  it("a record in a project is asked at its project seat, the nearest place", async () => {
+    // EDITOR_TWO holds Crew on the project only; their space seat is a plain
+    // Editor. Crew never deletes.
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site A')`,
+      [project, OWNER, SPACE]
+    );
+    await q(
+      `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+      [project, EDITOR_TWO, CREW]
+    );
+    await crewSays("never");
+    const inProject = await seedRecord(SPACE);
+    await q(
+      `insert into relations (user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values ($1, $2, $3, $4, 'belongs_to_project')`,
+      [OWNER, SPACE, inProject, project]
+    );
+    const deleteRecord = (id: string) =>
+      checkPermissionOrPropose({
+        userId: EDITOR_TWO,
+        workspaceId: SPACE,
+        subjectType: "entity",
+        action: "delete",
+        source: "user",
+        data: { id },
+      });
+    expect(await deleteRecord(inProject)).toEqual({
+      denied: true,
+      reason: ROLE_NEVER_DELETES,
+    });
+    // A record of the same space in no project: the space seat answers.
+    expect(await deleteRecord(await seedRecord(SPACE))).toMatchObject({
+      granted: false,
+      proposalId: expect.any(String),
+    });
+    await expect(
+      assertRoleMayRemove(EDITOR_TWO, [
+        { workspaceId: SPACE, entityId: inProject },
+      ])
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("the roles cannot be read: refused, nothing filed", async () => {

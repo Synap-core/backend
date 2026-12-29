@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0595 — team roles, on a pre-0595
+ * REAL-POSTGRES (PGlite) test for migration 0597 — team roles, on a pre-0597
  * schema (0307 + 0363 + 0505, and the three seat tables) with real rows:
  *  - the five default rows (Owner, Admin, Editor, Viewer, Member) exist, for
  *    people, with permissions = `memberRolePermissions(key)` TODAY (a change
@@ -14,8 +14,8 @@
  *    NULL when the row goes;
  *  - the WHOLE table (this is its latest migration, so this test owns what
  *    0505's test pinned before): the Drizzle schema declares exactly the live
- *    columns; the fresh-DB baseline block, then 0505 and 0595 over it, builds
- *    the same columns, constraints and indexes as 0307 → 0505 → 0595; the
+ *    columns; the fresh-DB baseline block, then 0505 and 0597 over it, builds
+ *    the same columns, constraints and indexes as 0307 → 0505 → 0597; the
  *    boot coherence list names the new columns.
  */
 import { describe, it, expect, beforeAll } from "vitest";
@@ -36,7 +36,7 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
-const FILE = "0595_team_roles.sql";
+const FILE = "0597_team_roles.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 
@@ -85,7 +85,7 @@ const rows = async () =>
     )
   ).rows;
 
-/** The tables 0595 touches besides grant_roles, as they stand before it. */
+/** The tables 0597 touches besides grant_roles, as they stand before it. */
 const SEAT_DDL = `
   CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
   CREATE TABLE workspace_members (
@@ -118,7 +118,7 @@ beforeAll(async () => {
   await pg.exec(MIGRATION);
 }, 60_000);
 
-describe("0595 — team roles", () => {
+describe("0597 — team roles", () => {
   it("seeds the five default rows with today's member-role permissions", async () => {
     const seeded = (await rows()).filter((r) => r.system_key);
     expect(seeded.map((r) => r.system_key).sort()).toEqual(
@@ -245,7 +245,7 @@ describe("0595 — team roles", () => {
     await fresh.exec(BASELINE.slice(start, end));
     await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
     await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it
-    await fresh.exec(MIGRATION); // and so does 0595
+    await fresh.exec(MIGRATION); // and so does 0597
     const shape = async (db: PGlite) => ({
       columns: (
         await db.query<{ c: string }>(

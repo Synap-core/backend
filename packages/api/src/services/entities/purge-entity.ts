@@ -37,7 +37,10 @@ export async function purgeEntityForGood(
     .select({ workspaceId: entities.workspaceId })
     .from(entities)
     .where(eq(entities.id, entityId));
-  if (kept) await assertRoleMayRemove(deciderId, [kept.workspaceId]);
+  if (kept)
+    await assertRoleMayRemove(deciderId, [
+      { workspaceId: kept.workspaceId, entityId },
+    ]);
   const [deleted] = await database
     .delete(entities)
     .where(eq(entities.id, entityId))

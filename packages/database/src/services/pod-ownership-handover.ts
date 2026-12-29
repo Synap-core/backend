@@ -43,6 +43,7 @@ import {
 } from "../schema/pod-settings.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { setPodRole } from "../utils/pod-role.js";
+import { seatRoleWrite } from "../utils/seat-role-write.js";
 import { podVisibleWorkspaceWhere } from "../utils/user-visible-where.js";
 
 export type PodOwnershipHandoverRefusal =
@@ -133,14 +134,14 @@ export async function handOverPodOwnership(
         .values({ workspaceId, userId: toUserId, role: "owner" })
         .onConflictDoUpdate({
           target: [workspaceMembers.workspaceId, workspaceMembers.userId],
-          set: { role: "owner" },
+          set: seatRoleWrite(workspaceMembers, "owner"),
         });
     };
     /** The old owner's `owner` row becomes `admin`. */
     const demote = async (workspaceId: string) => {
       await tx
         .update(workspaceMembers)
-        .set({ role: "admin" })
+        .set(seatRoleWrite(workspaceMembers, "admin"))
         .where(
           and(
             eq(workspaceMembers.workspaceId, workspaceId),

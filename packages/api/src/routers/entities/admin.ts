@@ -215,15 +215,12 @@ export const adminProcs = {
       } else if (input.workspaceId) {
         conditions.push(eq(entities.workspaceId, input.workspaceId));
       }
-      // A pod admin is still asked by their role in each space it removes from.
-      const spaces = await database
-        .selectDistinct({ workspaceId: entities.workspaceId })
+      // A pod admin is still asked by their role at each record's place.
+      const removing = await database
+        .select({ entityId: entities.id, workspaceId: entities.workspaceId })
         .from(entities)
         .where(and(...conditions));
-      await assertRoleMayRemove(
-        ctx.userId,
-        spaces.map((row) => row.workspaceId)
-      );
+      await assertRoleMayRemove(ctx.userId, removing);
       const deleted = await database
         .delete(entities)
         .where(and(...conditions))

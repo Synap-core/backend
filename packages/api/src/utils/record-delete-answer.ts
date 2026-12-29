@@ -1,8 +1,10 @@
 /**
- * What a person's TEAM ROLE answers for deleting a record in a space (0595):
- * the role their nearest seat holds (`teamRoleOf`), its own answer, else its
- * base's default; an owner goes ahead. Null when they hold no seat there: then
- * the role check decides as before. The gate asks it for `entity/delete` and
+ * What a person's TEAM ROLE answers for deleting a record (0597), read at the
+ * record's NEAREST place: a seat on one of the record's projects
+ * (`belongs_to_project`; several: the strictest), else the seat in its space,
+ * else the pod seat (`roleAnswerOf`). The role's own answer, else its base's
+ * default; an owner goes ahead. Null when they hold no seat there: then the
+ * role check decides as before. The gate asks it for `entity/delete` and
  * `entity/purge`.
  *
  * A role means the same everywhere: the answer lives ON the role, keyed by the
@@ -16,14 +18,35 @@
  * the tripwire `removing-doors-ask-the-delete-answer.test.ts`) comes from the
  * role settings of PR #2968, whose per-place answers this replaces.
  */
-import { db, roleAnswerOf, type TeamRoleAnswer } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  inArray,
+  projectIdsOfRecord,
+  roleAnswerOf,
+  type TeamRoleAnswer,
+} from "@synap/database";
+import { relations } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+
+/** A record a door is about to remove: its space, and its id when known. */
+export interface RemovedRecord {
+  workspaceId: string | null;
+  entityId?: string | null;
+}
 
 export async function recordDeleteAnswer(
   personId: string,
-  workspaceId: string
+  record: { workspaceId: string; entityId?: string | null }
 ): Promise<TeamRoleAnswer | null> {
-  return roleAnswerOf(db, "record.delete", personId, { workspaceId });
+  const projectIds = record.entityId
+    ? await projectIdsOfRecord(db, record.entityId)
+    : [];
+  return roleAnswerOf(db, "record.delete", personId, {
+    workspaceId: record.workspaceId,
+    projectIds,
+  });
 }
 
 /** What somebody whose role may never delete here is told. */
@@ -36,14 +59,58 @@ export const ROLE_NEVER_DELETES =
  * never delete, it may not remove a record either. "Asks first" and "goes
  * ahead" are the deletion door's alone: those doors keep their own way of
  * asking. A record in no space has no role in a space to ask.
+ *
+ * Each record is asked at its own nearest place; records that share a space
+ * and the same projects are asked once (one read of every record's projects).
  */
 export async function assertRoleMayRemove(
   personId: string,
-  workspaceIds: readonly (string | null)[]
+  records: readonly RemovedRecord[]
 ): Promise<void> {
-  for (const workspaceId of new Set(workspaceIds)) {
-    if (!workspaceId) continue;
-    const said = await recordDeleteAnswer(personId, workspaceId);
+  const inSpace = records.filter(
+    (r): r is { workspaceId: string; entityId?: string | null } =>
+      !!r.workspaceId
+  );
+  if (inSpace.length === 0) return;
+  const ids = [
+    ...new Set(inSpace.flatMap((r) => (r.entityId ? [r.entityId] : []))),
+  ];
+  const projectsOf = new Map<string, string[]>();
+  if (ids.length > 0) {
+    const edges = await db
+      .select({
+        entityId: relations.sourceEntityId,
+        projectId: relations.targetEntityId,
+      })
+      .from(relations)
+      .where(
+        and(
+          eq(relations.type, "belongs_to_project"),
+          inArray(relations.sourceEntityId, ids)
+        )
+      );
+    for (const { entityId, projectId } of edges)
+      if (entityId && projectId)
+        projectsOf.set(entityId, [
+          ...(projectsOf.get(entityId) ?? []),
+          projectId,
+        ]);
+  }
+  const places = new Map<
+    string,
+    { workspaceId: string; projectIds: string[] }
+  >();
+  for (const r of inSpace) {
+    const projectIds = [
+      ...new Set(r.entityId ? (projectsOf.get(r.entityId) ?? []) : []),
+    ].sort();
+    places.set(`${r.workspaceId}|${projectIds.join(",")}`, {
+      workspaceId: r.workspaceId,
+      projectIds,
+    });
+  }
+  for (const place of places.values()) {
+    const said = await roleAnswerOf(db, "record.delete", personId, place);
     if (said?.answer === "never")
       throw new TRPCError({ code: "FORBIDDEN", message: ROLE_NEVER_DELETES });
   }

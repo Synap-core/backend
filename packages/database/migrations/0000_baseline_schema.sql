@@ -5896,9 +5896,9 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
   ON "grant_roles" (lower(btrim("name")))
   WHERE "scope" = 'pod' AND "archived_at" IS NULL;
--- 0595: team roles. A role `for_people` is given to people: a seat points to
+-- 0597: team roles. A role `for_people` is given to people: a seat points to
 -- the live row (`team_role_id`; NULL = the system row of the seat's role).
--- `system_key` = one of the five rows every pod has (seeded by 0595 itself);
+-- `system_key` = one of the five rows every pod has (seeded by 0597 itself);
 -- `base` = the member role it sits on; `acts` = its answers per act.
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "for_people" boolean NOT NULL DEFAULT false;
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "system_key" text;
@@ -5940,7 +5940,7 @@ DO $$ BEGIN
     CHECK ("role_id" IS NULL OR "preset_id" IS NULL);
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
--- 0595: a seat points to the live team role it holds (NULL = the system row
+-- 0597: a seat points to the live team role it holds (NULL = the system row
 -- of its role).
 ALTER TABLE "workspace_members" ADD COLUMN IF NOT EXISTS "team_role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;

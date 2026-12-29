@@ -1,5 +1,5 @@
 /**
- * Team roles on real Postgres (PGlite, the real 0307 + 0505 + 0595
+ * Team roles on real Postgres (PGlite, the real 0307 + 0505 + 0597
  * migrations): the read (`teamRoleOf`, `roleAnswerOf`) and the one write door
  * (`GrantRoleRepository`). Reachability, not shape: every assertion is what
  * the read answers for a person at a place after a real write.
@@ -98,7 +98,7 @@ beforeAll(async () => {
     `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`
   );
   await pg.exec(read("0505_grant_roles_pod_wide.sql"));
-  await pg.exec(read("0595_team_roles.sql"));
+  await pg.exec(read("0597_team_roles.sql"));
   for (const u of [ADMIN, ANA, BEN, OLA, GIL])
     await q(`INSERT INTO users (id) VALUES ($1)`, [u]);
   db = drizzle(pg, { schema });
@@ -245,17 +245,79 @@ describe("what a role answers reaches only who holds it", () => {
     ).toBe("goes_ahead");
   });
 
-  it("a default row keeps its permissions and is never archived", async () => {
-    const [viewer] = await db
-      .select()
-      .from(schema.grantRoles)
-      .where(eq(schema.grantRoles.systemKey, "viewer"));
+  it("a default row narrows within its member role, keeps its name and base, and is never archived", async () => {
+    const row = async (key: string) =>
+      (
+        await db
+          .select()
+          .from(schema.grantRoles)
+          .where(eq(schema.grantRoles.systemKey, key))
+      )[0];
+    const editor = await row("editor");
+    const narrowed = await repo.update(ADMIN, editor.id, {
+      name: "Editor",
+      permissions: ["entity.*.read", "entity.job.update"],
+    });
+    expect(narrowed).toMatchObject({
+      permissions: ["entity.*.read", "entity.job.update"],
+      base: "editor",
+      name: "Editor",
+    });
+    // Wider than its member role, renamed, or the Owner row: refused.
     await expect(
-      repo.update(ADMIN, viewer.id, { name: "Viewer", permissions: ["*"] })
+      repo.update(ADMIN, editor.id, {
+        name: "Editor",
+        permissions: ["entity.job.delete"],
+      })
     ).rejects.toBeInstanceOf(TeamRoleRefusal);
-    await expect(repo.archive(ADMIN, viewer.id)).rejects.toBeInstanceOf(
+    await expect(
+      repo.update(ADMIN, editor.id, { name: "Crew lead", permissions: [] })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    const owner = await row("owner");
+    await expect(
+      repo.update(ADMIN, owner.id, { name: "Owner", permissions: ["*"] })
+    ).rejects.toBeInstanceOf(TeamRoleRefusal);
+    await expect(repo.archive(ADMIN, editor.id)).rejects.toBeInstanceOf(
       TeamRoleRefusal
     );
+  });
+});
+
+describe("the nearest place", () => {
+  it("several project seats: the strictest answers", async () => {
+    const crew = await repo.create(ADMIN, crewInput); // never
+    const loose = await repo.create(ADMIN, {
+      ...crewInput,
+      name: "Loose",
+      acts: { "record.delete": "goes_ahead" },
+    });
+    const OTHER_PROJECT = "00000000-0000-4000-8000-0000000000b2";
+    await seat("project_members", PROJECT, ANA, "editor", loose.id);
+    await seat("project_members", OTHER_PROJECT, ANA, "editor", crew.id);
+    await seat("workspace_members", SPACE, ANA, "editor");
+    expect(
+      (
+        await roleAnswerOf(db, "record.delete", ANA, {
+          workspaceId: SPACE,
+          projectIds: [PROJECT],
+        })
+      )?.answer
+    ).toBe("goes_ahead");
+    expect(
+      (
+        await roleAnswerOf(db, "record.delete", ANA, {
+          workspaceId: SPACE,
+          projectIds: [PROJECT, OTHER_PROJECT],
+        })
+      )?.answer
+    ).toBe("never");
+    // A project the person holds no seat on: the space seat answers.
+    expect(
+      await roleAnswerOf(db, "record.delete", ANA, {
+        workspaceId: SPACE,
+        projectIds: ["00000000-0000-4000-8000-0000000000b9"],
+      })
+    ).toMatchObject({ seat: "space", answer: "asks_first" });
   });
 });
 

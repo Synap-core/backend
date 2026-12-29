@@ -84,7 +84,9 @@ export async function applyEntityMerge(input: {
     .where(eq(entities.id, input.winnerId));
   // A merge removes the loser: where the person's role may never delete, it
   // may not merge either (the door refuses a pair across two spaces).
-  await assertRoleMayRemove(input.deciderId, [kind?.workspaceId ?? null]);
+  await assertRoleMayRemove(input.deciderId, [
+    { workspaceId: kind?.workspaceId ?? null, entityId: input.loserId },
+  ]);
   const profileSlug = kind?.slug ?? null;
   const workspaceId = kind?.workspaceId ?? null;
   // The moved roles are announced by the merge door itself: held until the

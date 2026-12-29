@@ -1639,7 +1639,7 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_by",
     addedBy: "0505_grant_roles_pod_wide.sql",
   },
-  // Team roles (0595): every role read selects them, and every seat read of
+  // Team roles (0597): every role read selects them, and every seat read of
   // a person's team role names `team_role_id`.
   ...(
     [
@@ -1655,13 +1655,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   ).map((column) => ({
     table: "grant_roles",
     column,
-    addedBy: "0595_team_roles.sql",
+    addedBy: "0597_team_roles.sql",
   })),
   ...(["workspace_members", "project_members", "pod_members"] as const).map(
     (table) => ({
       table,
       column: "team_role_id",
-      addedBy: "0595_team_roles.sql",
+      addedBy: "0597_team_roles.sql",
     })
   ),
 

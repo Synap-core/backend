@@ -1297,14 +1297,11 @@ export async function safeRevert(
     t.kind === "entity" ? [t.id] : []
   );
   if (removed.length > 0) {
-    const spaces = await database
-      .select({ workspaceId: entities.workspaceId })
+    const removing = await database
+      .select({ entityId: entities.id, workspaceId: entities.workspaceId })
       .from(entities)
       .where(inArray(entities.id, removed));
-    await assertRoleMayRemove(
-      opts.actor.userId,
-      spaces.map((row) => row.workspaceId)
-    );
+    await assertRoleMayRemove(opts.actor.userId, removing);
   }
 
   const result = await database.transaction(async (tx) => {

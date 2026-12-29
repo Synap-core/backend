@@ -18,26 +18,35 @@
  *    `access.change`.
  *  - `holders`: who holds each role (`services/grant-role-holders.ts`).
  *
- * TEAM ROLES (0595; founder, 29 Dec 2026): a role `forPeople` is given to
+ * TEAM ROLES (0597; founder, 29 Dec 2026): a role `forPeople` is given to
  * people, and a person's seat points to the LIVE row (a key still gets a
  * copy). One Roles list: `list` returns both kinds, the five default rows
  * (`systemKey`) included. The checks are `services/team-roles.ts`:
  *  - `create` / `update` of a team role: a pod admin, never wider than their
- *    own role at the pod;
+ *    own role at the pod; a default row too, within its member role, Owner
+ *    never;
  *  - `setActs`: a team role's answers (a default row's too; never Owner's);
  *  - `give`: a team role on a person's seat in a space, a project or the pod,
- *    by whoever manages that place, never wider than their own role there.
+ *    by whoever manages that place, never wider than their own role there;
+ *  - reads for the Roles page: `teamRoleHolders`, `seatTeamRole` (a pod or
+ *    project seat), `projectSeats` (a person's).
  */
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  eq,
   GrantRoleRepository,
   inArray,
   isUniqueViolation,
+  projectSeatsOf,
+  seatTeamRole,
+  teamRoleHolders,
 } from "@synap/database";
-import { users, type GrantRoleRecord } from "@synap/database/schema";
+import { projects, users, type GrantRoleRecord } from "@synap/database/schema";
+import { isPodAdmin } from "../utils/workspace-role.js";
+import { assertAnchorAdmin } from "../services/sharing/anchor-admin.js";
 import {
   ROLE_ANSWERS,
   isKeyUseId,
@@ -157,7 +166,7 @@ function toRole(row: GrantRoleRecord, makers: ReadonlyMap<string, Maker>) {
     ...(uses.length > 0 ? { uses } : {}),
     /** `pod`: everyone sees it, pod admins edit it; `person`: only its owner sees it. */
     scope: row.scope,
-    /** A role given to people (a team role, 0595). */
+    /** A role given to people (a team role, 0597). */
     forPeople: row.forPeople,
     /** One of the five default rows (`owner` … `member`), or null. */
     systemKey: row.systemKey ?? null,
@@ -225,6 +234,30 @@ async function sameNameIsConflict<T>(write: () => Promise<T>): Promise<T> {
 
 const repo = () => new GrantRoleRepository(db);
 
+/**
+ * A person's seats are seen by the person themself and by a pod admin; a
+ * project seat also by whoever administers the project. FORBIDDEN otherwise.
+ */
+async function assertMaySeeSeats(
+  viewerId: string,
+  userId: string,
+  at: { kind: "pod" } | { kind: "project"; projectId: string }
+): Promise<void> {
+  if (viewerId === userId || (await isPodAdmin(viewerId))) return;
+  if (at.kind === "project") {
+    const [project] = await db
+      .select({ workspaceId: projects.workspaceId, userId: projects.userId })
+      .from(projects)
+      .where(eq(projects.id, at.projectId))
+      .limit(1);
+    if (project) return assertAnchorAdmin(db, viewerId, project);
+  }
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "Only this person and the pod's admins can see their roles.",
+  });
+}
+
 export const grantRolesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
     toRoles(await repo().listVisible(ctx.userId))
@@ -283,7 +316,10 @@ export const grantRolesRouter = router({
           { kind: "pod" },
           {
             permissions: input.grant.permissions,
-            base: teamRoleBase(input.grant.permissions),
+            // A default row keeps its base (it is its member role).
+            base: current.systemKey
+              ? (current.base as MemberRole)
+              : teamRoleBase(input.grant.permissions),
             acts: input.acts ?? current.acts ?? {},
           }
         );
@@ -421,6 +457,52 @@ export const grantRolesRouter = router({
       if (!(await door(() => repo().archive(ctx.userId, input.id))))
         throw new TRPCError({ code: "NOT_FOUND" });
       return { archived: true as const };
+    }),
+
+  /**
+   * Who holds a TEAM role: the seats (pod, spaces, projects) that point to
+   * one, every role or `roleId`. A pod admin sees the whole pod; anyone else
+   * their own seats. A seat on a default row points to none and is not listed.
+   */
+  teamRoleHolders: protectedProcedure
+    .input(z.object({ roleId: z.string().uuid().optional() }).optional())
+    .query(async ({ ctx, input }) =>
+      teamRoleHolders(db, {
+        roleId: input?.roleId,
+        userId: (await isPodAdmin(ctx.userId)) ? null : ctx.userId,
+      })
+    ),
+
+  /**
+   * What one person's seat at the pod, or on one project, holds (a space
+   * seat's pointer is on `workspaces.listMembers`): its role, its pointer,
+   * the role it holds. Null: no such seat. The person themself, a pod admin,
+   * or (a project) whoever administers it.
+   */
+  seatTeamRole: protectedProcedure
+    .input(
+      z.object({
+        userId: z.string().min(1),
+        at: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("pod") }),
+          z.object({
+            kind: z.literal("project"),
+            projectId: z.string().uuid(),
+          }),
+        ]),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      await assertMaySeeSeats(ctx.userId, input.userId, input.at);
+      return seatTeamRole(db, input.userId, input.at);
+    }),
+
+  /** A person's project seats. The person themself, or a pod admin. */
+  projectSeats: protectedProcedure
+    .input(z.object({ userId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      await assertMaySeeSeats(ctx.userId, input.userId, { kind: "pod" });
+      return projectSeatsOf(db, input.userId);
     }),
 
   /**

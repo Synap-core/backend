@@ -1,6 +1,6 @@
 /**
- * grantRoles — TEAM roles (0595) through the REAL procedures on PGlite (every
- * @synap/database table, then the real 0505 and 0595 migrations: the five
+ * grantRoles — TEAM roles (0597) through the REAL procedures on PGlite (every
+ * @synap/database table, then the real 0505 and 0597 migrations: the five
  * default rows, the checks, the pointer keys). The pod-admin gate and the
  * space manager guard are not stubbed (a real `pod-admin` space and seats).
  * Stubbed: the db handle, the event append, the audit log.
@@ -49,6 +49,7 @@ import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
+import { teamRoleOf } from "@synap/database";
 import { grantRolesRouter } from "./grant-roles.js";
 
 const ALICE = "alice-owner"; // the pod's owner
@@ -91,7 +92,7 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
-  await h.client!.exec(migration("0595_team_roles.sql"));
+  await h.client!.exec(migration("0597_team_roles.sql"));
   await h.client!.exec(`
     insert into users (id, name, user_type) values
       ('${ALICE}', 'Alice', 'human'), ('${ADA}', 'Ada', 'human'),
@@ -284,5 +285,92 @@ describe("team roles — giving one", () => {
     await expect(roles(ALICE).archive({ id: LEAD })).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+});
+
+describe("team roles — a pod admin copied into a space", () => {
+  it("the role given at the pod answers there; an invited seat answers for itself", async () => {
+    await expect(
+      roles(ALICE).give({ roleId: LEAD, userId: ADA, at: { kind: "pod" } })
+    ).resolves.toEqual({ given: true, seatRole: "admin" });
+    // As materializePodAdminsIntoWorkspace copies a pod admin: no inviter.
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'admin')`,
+      [SPACE, ADA]
+    );
+    expect(await teamRoleOf(h.db, ADA, { workspaceId: SPACE })).toMatchObject({
+      seat: "pod",
+      role: { id: LEAD },
+    });
+    await q(
+      `update workspace_members set invited_by = $1 where workspace_id = $2 and user_id = $3`,
+      [ALICE, SPACE, ADA]
+    );
+    expect(await teamRoleOf(h.db, ADA, { workspaceId: SPACE })).toMatchObject({
+      seat: "space",
+      role: { systemKey: "admin" },
+    });
+  });
+});
+
+describe("team roles — the reads of the Roles page", () => {
+  it("who holds a role: the whole pod for a pod admin, only their own for anyone else", async () => {
+    const all = await roles(ALICE).teamRoleHolders({ roleId: LEAD });
+    expect(all.map((h) => [h.userId, h.at.kind]).sort()).toEqual([
+      [ADA, "pod"],
+      [LEO, "space"],
+    ]);
+    expect(await roles(ED).teamRoleHolders({ roleId: LEAD })).toEqual([]);
+    expect((await roles(LEO).teamRoleHolders()).map((h) => h.userId)).toEqual([
+      LEO,
+    ]);
+  });
+
+  it("what a pod or project seat holds, and a person's project seats", async () => {
+    expect(
+      await roles(ALICE).seatTeamRole({ userId: ADA, at: { kind: "pod" } })
+    ).toMatchObject({
+      seatRole: "admin",
+      teamRoleId: LEAD,
+      role: { id: LEAD },
+    });
+    expect(
+      await roles(BOB).seatTeamRole({ userId: BOB, at: { kind: "pod" } })
+    ).toMatchObject({
+      seatRole: "member",
+      teamRoleId: null,
+      role: { systemKey: "member" },
+    });
+    await expect(
+      roles(ED).seatTeamRole({ userId: ADA, at: { kind: "pod" } })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const PROJECT = "00000000-0000-4000-8000-0000000000b1";
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site A')`,
+      [PROJECT, ALICE, SPACE]
+    );
+    await q(
+      `insert into project_members (project_id, user_id, role) values ($1, $2, 'viewer')`,
+      [PROJECT, ED]
+    );
+    expect(await roles(ED).projectSeats({ userId: ED })).toEqual([
+      {
+        projectId: PROJECT,
+        projectName: "Site A",
+        workspaceId: SPACE,
+        seatRole: "viewer",
+        teamRoleId: null,
+      },
+    ]);
+    expect(
+      await roles(LEO).seatTeamRole({
+        userId: ED,
+        at: { kind: "project", projectId: PROJECT },
+      })
+    ).toMatchObject({ seatRole: "viewer", role: { systemKey: "viewer" } });
+    await expect(roles(BOB).projectSeats({ userId: ED })).rejects.toMatchObject(
+      { code: "FORBIDDEN" }
+    );
   });
 });

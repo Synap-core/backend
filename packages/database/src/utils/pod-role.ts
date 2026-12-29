@@ -39,6 +39,7 @@ import {
   workspaces,
 } from "../schema/workspaces.js";
 import { livePodMemberWhere } from "./pod-membership.js";
+import { podSeatRoleWrite } from "./seat-role-write.js";
 
 const logger = createLogger({ module: "pod-role" });
 
@@ -73,7 +74,7 @@ export async function setPodRole(
     })
     .onConflictDoUpdate({
       target: podMembers.userId,
-      set: { podRole: args.role, removedAt: null },
+      set: { ...podSeatRoleWrite(args.role), removedAt: null },
     });
 }
 
@@ -89,7 +90,7 @@ export async function clearPodAdminRole(
 ): Promise<void> {
   await conn
     .update(podMembers)
-    .set({ podRole: "member" })
+    .set(podSeatRoleWrite("member"))
     .where(
       and(
         eq(podMembers.userId, userId),

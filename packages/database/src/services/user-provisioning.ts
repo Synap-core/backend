@@ -11,6 +11,7 @@ import { db } from "../client-pg.js";
 import { users } from "../schema/users.js";
 import { workspaces, workspaceMembers } from "../schema/workspaces.js";
 import { projects } from "../schema/projects.js";
+import { seatRoleWrite } from "../utils/seat-role-write.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { ensureGeneralSpace } from "../utils/ensure-general-space.js";
 import { projectMembers } from "../schema/project-members.js";
@@ -732,12 +733,12 @@ export async function activateFederatedMember(
       if (workspaceId) {
         await tx
           .update(workspaceMembers)
-          .set({ role: input.role })
+          .set(seatRoleWrite(workspaceMembers, input.role))
           .where(eq(workspaceMembers.id, existingMembership.id));
       } else {
         await tx
           .update(projectMembers)
-          .set({ role: input.role })
+          .set(seatRoleWrite(projectMembers, input.role))
           .where(eq(projectMembers.id, existingMembership.id));
       }
     } else {
@@ -1066,7 +1067,7 @@ export async function seedAdminUser(
     ) {
       await tx
         .update(workspaceMembers)
-        .set({ role: seededRole })
+        .set(seatRoleWrite(workspaceMembers, seededRole))
         .where(
           and(
             eq(workspaceMembers.workspaceId, podAdminWorkspace.id),

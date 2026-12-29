@@ -26,7 +26,7 @@
 import { permissionWithin } from "./algebra.js";
 import { memberRolePermissions, type MemberRole } from "./member-roles.js";
 
-/** The five rows every pod has (seeded by migration 0595). */
+/** The five rows every pod has (seeded by migration 0597). */
 export const TEAM_ROLE_SYSTEM_KEYS = [
   "owner",
   "admin",

@@ -11,7 +11,7 @@
  * `pod` role, plus their own `person` role (the pre-0505 shape).
  *
  * A role is a template for a key, never a live binding — see
- * `schema/grant-roles.ts`. A TEAM role (`for_people`, 0595) is also the live
+ * `schema/grant-roles.ts`. A TEAM role (`for_people`, 0597) is also the live
  * row a person's seat points to: this door is the one writer of the pointer
  * (`team_role_id` on workspace_members, project_members, pod_members) and of
  * what giving a role writes into the seat's `role` (the role's base, in the
@@ -22,9 +22,9 @@
  *  - its base is derived from its permissions on every save (`teamRoleBase`);
  *  - its acts name only acts a check reads (`ANSWERED_ROLE_ACTS`), each with a
  *    known answer;
- *  - a system row (`system_key`) keeps its member role's permissions and
- *    name: only its acts change, and the Owner row's never (an owner is never
- *    limited); it is never archived;
+ *  - a system row (`system_key`) keeps its name and its base; its
+ *    permissions change only within its member role, and the Owner row never
+ *    changes (an owner is never limited); it is never archived;
  *  - a team role someone holds is not archived;
  *  - a change of base rewrites every seat that holds the role, in the same
  *    transaction, and is refused where a seat cannot carry the new base (a
@@ -38,6 +38,8 @@ import { assertPermissions } from "@synap/governance-policy/grants";
 import {
   ROLE_ANSWERS,
   isAnsweredRoleAct,
+  memberRolePermissions,
+  permissionWithin,
   seatRoleOfBase,
   teamRoleBase,
   type MemberRole,
@@ -48,6 +50,7 @@ import { db } from "../client-pg.js";
 import { grantRoles, type GrantRoleRecord } from "../schema/grant-roles.js";
 import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
+import { podSeatRoleWrite, seatRoleWrite } from "../utils/seat-role-write.js";
 
 /** A team role rule refused the write; nothing was stored. */
 export class TeamRoleRefusal extends Error {
@@ -215,11 +218,7 @@ export class GrantRoleRepository {
       .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
       .limit(1);
     if (!current) return null;
-    if (current.systemKey)
-      throw new TeamRoleRefusal(
-        "BAD_REQUEST",
-        "A default role keeps its permissions and its name. Change what it may do instead, or make a new role."
-      );
+    if (current.systemKey) return this.updateDefaultRow(current, input);
     const people = current.forPeople;
     const content = columns({ ...input, forPeople: people });
     if (!people) return this.write(id, { ...content, updatedAt: new Date() });
@@ -234,6 +233,49 @@ export class GrantRoleRepository {
         .where(eq(grantRoles.id, id))
         .returning();
       return row ?? null;
+    });
+  }
+
+  /**
+   * A DEFAULT row (founder, 29 Dec 2026: owners and admins edit the default
+   * roles, Owner is locked). Its permissions may change, but only within its
+   * member role: every seat that holds the role by default holds it through
+   * that member role, so its base never moves and a default row only ever
+   * narrows it. Its name stays (it names the member role). WHO may, and never
+   * wider than their own, is the caller's check.
+   */
+  private async updateDefaultRow(
+    current: GrantRoleRecord,
+    input: GrantRoleInput
+  ): Promise<GrantRoleRecord | null> {
+    const key = current.systemKey!;
+    if (key === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "An owner is never limited: the Owner role cannot be changed."
+      );
+    if (input.name.trim().toLowerCase() !== current.name.trim().toLowerCase())
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "A default role keeps its name. Make a new role to use another name."
+      );
+    const content = columns({ ...input, forPeople: true });
+    const member = memberRolePermissions(key);
+    const wider = content.permissions.filter(
+      (p) => !permissionWithin(p, member)
+    );
+    if (wider.length > 0)
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        `A default role can only narrow its member role: ${wider.slice(0, 3).join(", ")} is more than ${current.name} allows. Make a new role for more.`
+      );
+    return this.write(current.id, {
+      description: content.description,
+      permissions: content.permissions,
+      ...(input.acts === undefined
+        ? {}
+        : { acts: validTeamRoleActs(input.acts) }),
+      updatedAt: new Date(),
     });
   }
 
@@ -432,7 +474,7 @@ async function writeSeat(
     return (
       await database
         .update(workspaceMembers)
-        .set({ role: seatRole, teamRoleId })
+        .set(seatRoleWrite(workspaceMembers, seatRole, teamRoleId))
         .where(
           and(
             eq(workspaceMembers.workspaceId, seat.workspaceId),
@@ -445,7 +487,7 @@ async function writeSeat(
     return (
       await database
         .update(projectMembers)
-        .set({ role: seatRole, teamRoleId })
+        .set(seatRoleWrite(projectMembers, seatRole, teamRoleId))
         .where(
           and(
             eq(projectMembers.projectId, seat.projectId),
@@ -457,7 +499,7 @@ async function writeSeat(
   return (
     await database
       .update(podMembers)
-      .set({ podRole: seatRole, teamRoleId })
+      .set(podSeatRoleWrite(seatRole, teamRoleId))
       .where(
         and(eq(podMembers.userId, seat.userId), isNull(podMembers.removedAt))
       )
@@ -499,11 +541,11 @@ async function rewriteHolders(
     );
   await tx
     .update(workspaceMembers)
-    .set({ role: seatRoleOfBase(base, "space")! })
+    .set(seatRoleWrite(workspaceMembers, seatRoleOfBase(base, "space")!, id))
     .where(eq(workspaceMembers.teamRoleId, id));
   if (onProjects.length > 0)
     await tx
       .update(projectMembers)
-      .set({ role: seatRoleOfBase(base, "project")! })
+      .set(seatRoleWrite(projectMembers, seatRoleOfBase(base, "project")!, id))
       .where(eq(projectMembers.teamRoleId, id));
 }

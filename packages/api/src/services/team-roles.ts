@@ -1,5 +1,5 @@
 /**
- * THE checks for making, changing and GIVING a team role (0595; founder, 29
+ * THE checks for making, changing and GIVING a team role (0597; founder, 29
  * Dec 2026; design: pod document 0c7c93e2). The writes themselves go through
  * the one write door, `GrantRoleRepository`.
  *

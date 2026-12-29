@@ -192,7 +192,7 @@ export const workspaceMembers = pgTable(
     // Role-based access
     role: text("role").notNull(), // 'owner' | 'admin' | 'editor' | 'viewer'
 
-    // The team role the seat holds (0595): the LIVE `grant_roles` row; NULL =
+    // The team role the seat holds (0597): the LIVE `grant_roles` row; NULL =
     // the system row of `role`. The FK (ON DELETE SET NULL) lives in SQL only.
     // Written only by `assignTeamRole` (`utils/team-roles.ts`), which also
     // writes the role's base into `role`.
@@ -226,7 +226,7 @@ export const podMembers = pgTable(
     // Pod-level role: 'owner' | 'admin' | 'member'
     podRole: text("pod_role").notNull(),
 
-    // The team role the pod seat holds (0595); NULL = the system row of
+    // The team role the pod seat holds (0597); NULL = the system row of
     // `pod_role`. FK in SQL only. Written only by `assignTeamRole`.
     teamRoleId: uuid("team_role_id"),
 

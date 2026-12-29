@@ -9,6 +9,7 @@ import { workspaceMembers, invites } from "../schema/index.js";
 import { eq, and } from "drizzle-orm";
 import { pauseAutomationsOfRemovedMember } from "../utils/automation-owner-access.js";
 import { mirrorPodRoleFromSpace } from "../utils/pod-role.js";
+import { seatRoleWrite } from "../utils/seat-role-write.js";
 import { handOverNamedSpaces } from "../utils/space-owner.js";
 
 export interface AddMemberInput {
@@ -127,8 +128,8 @@ export class WorkspaceMemberRepository {
         const [row] = await tx
           .update(workspaceMembers)
           // Giving a member role is giving its system row: the seat points
-          // to no team role any more (0595, `utils/team-roles.ts`).
-          .set({ role: input.newRole, teamRoleId: null })
+          // to no team role any more (0597, `utils/team-roles.ts`).
+          .set(seatRoleWrite(workspaceMembers, input.newRole, null))
           .where(
             and(
               eq(workspaceMembers.workspaceId, input.workspaceId),

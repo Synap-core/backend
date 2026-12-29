@@ -6,6 +6,7 @@
 
 import type { EventRepository } from "./event-repository.js";
 import { projectMembers } from "../schema/index.js";
+import { seatRoleWrite } from "../utils/seat-role-write.js";
 import { eq, and } from "drizzle-orm";
 
 export interface AddProjectMemberInput {
@@ -109,7 +110,7 @@ export class ProjectMemberRepository {
   ): Promise<ProjectMemberRow> {
     const [member] = await this.db
       .update(projectMembers)
-      .set({ role: input.newRole })
+      .set(seatRoleWrite(projectMembers, input.newRole))
       .where(
         and(
           eq(projectMembers.projectId, input.projectId),

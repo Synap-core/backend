@@ -1,4 +1,4 @@
--- 0595 — Team roles: a role in the Roles list (`grant_roles`) that a person's
+-- 0597 — Team roles: a role in the Roles list (`grant_roles`) that a person's
 -- seat points to (founder, 29 Dec 2026: "we just give roles, and anyone can
 -- create its own role, and our templates should give roles too"). Design: pod
 -- document 0c7c93e2 ("Team roles that anyone can make and templates can ship").
@@ -27,7 +27,7 @@
 --
 -- The five system rows are seeded with permissions = `memberRolePermissions`
 -- of their key (`@synap-core/types/grants`, member-roles.ts) as of this
--- migration; `migrations-0595.pglite.test.ts` pins the two equal. An existing
+-- migration; `migrations-0597.pglite.test.ts` pins the two equal. An existing
 -- ACTIVE pod role named like one of them (case and outer spaces ignored) is
 -- renamed first, as 0505 did: " (2)", " (3)"… skipping a taken name.
 --

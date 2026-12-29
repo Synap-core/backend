@@ -13,7 +13,7 @@
  *    the unique index refuses a second active pod role of the same name;
  *  - the boot coherence list names both columns. (The whole table's shape
  *    against the Drizzle schema and the baseline: the latest migration's
- *    test, `migrations-0595.pglite.test.ts`.)
+ *    test, `migrations-0597.pglite.test.ts`.)
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -166,7 +166,7 @@ describe("0505 grant roles are pod-wide", () => {
   // The whole table's shape (the Drizzle schema declares exactly the live
   // columns; the fresh-DB baseline block builds the same table, constraints
   // and indexes) is pinned by the LATEST migration of the table, which runs
-  // this one too: `migrations-0595.pglite.test.ts`.
+  // this one too: `migrations-0597.pglite.test.ts`.
 
   it("the boot coherence check names both columns, attributed to 0505", () => {
     const mine = REQUIRED_COLUMNS.filter((c) => c.addedBy === FILE);

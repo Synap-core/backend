@@ -2002,7 +2002,12 @@ async function evaluatePermission(
         (judged.action === "delete" || judged.action === "purge");
       const deleteAnswer =
         removes && checked.role
-          ? await recordDeleteAnswer(userId, workspaceId)
+          ? await recordDeleteAnswer(userId, {
+              workspaceId,
+              // The record's projects are nearer places than its space.
+              entityId:
+                typeof data?.id === "string" ? (data.id as string) : null,
+            })
           : null;
       if (deleteAnswer?.answer === "never")
         return { denied: true, reason: ROLE_NEVER_DELETES };

@@ -42,7 +42,7 @@ export const projectMembers = pgTable(
     // import cycle.
     grantedViaShareId: uuid("granted_via_share_id"),
 
-    // The team role the seat holds (0595); NULL = the system row of `role`.
+    // The team role the seat holds (0597); NULL = the system row of `role`.
     // FK in SQL only (schema import cycle). Written only by `assignTeamRole`.
     teamRoleId: uuid("team_role_id"),
 
