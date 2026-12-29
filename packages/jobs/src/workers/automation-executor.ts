@@ -56,6 +56,7 @@ import {
   resolveAutomationPrincipal,
   automationAsksFirst,
   runInsideAutomationRun,
+  withPersonGrantOf,
 } from "@synap/database";
 import type {
   AutomationTriggerConfig,
@@ -2970,16 +2971,19 @@ export async function handleAutomationExecute(job: {
       // No person is present in a run (0466): a step that reaches a router door
       // as the owner can never stand for the owner's approval.
       runInsideAutomationRun(() =>
-        executeAutomationFlow({
-          automationId,
-          runId,
-          workspaceId,
-          ownerId: automation.createdBy,
-          payload: (run.triggerPayload as Record<string, unknown>) ?? {},
-          automationContext,
-          completedNodeIds,
-          producerAgentUserId,
-        })
+        // It reads as its owner reads: their team roles narrow it (0597).
+        withPersonGrantOf(db, automation.createdBy, () =>
+          executeAutomationFlow({
+            automationId,
+            runId,
+            workspaceId,
+            ownerId: automation.createdBy,
+            payload: (run.triggerPayload as Record<string, unknown>) ?? {},
+            automationContext,
+            completedNodeIds,
+            producerAgentUserId,
+          })
+        )
       )
     );
   } catch (err) {

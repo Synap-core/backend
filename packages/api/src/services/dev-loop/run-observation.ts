@@ -43,15 +43,12 @@
  * grant it lacks (`session.update`) and the by-hand fallback.
  */
 
+import { runForPerson } from "../../access/person-grant.js";
 import {
   DEV_LOOP_EVENT_TYPES,
   pullRequestEventSchema,
 } from "@synap-core/types";
-import {
-  isPodRecordedFact,
-  runWithGrant,
-  type KeyGrant,
-} from "@synap/database";
+import { isPodRecordedFact, type KeyGrant } from "@synap/database";
 import {
   sweepClosedPullRequest,
   sweepMergedPullRequest,
@@ -124,7 +121,8 @@ export async function runDevLoopObservation(
     };
   }
   const event = parsed.data;
-  const outcomes = await runWithGrant(
+  const outcomes = await runForPerson(
+    fact.userId,
     fact.grant as unknown as KeyGrant | null,
     () =>
       entry.sweep({

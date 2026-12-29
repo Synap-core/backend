@@ -25,6 +25,7 @@
 import {
   answerWithin,
   baseOfSystemKey,
+  NO_SPACE_ID,
   permits,
   roleAnswer,
   seatRoleOfBase,
@@ -36,6 +37,7 @@ import {
   type TeamRolePlaceKind,
   type TeamRoleSystemKey,
   type GrantRequest,
+  type GrantScope,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -53,6 +55,11 @@ import { users } from "../schema/users.js";
 import { liveRelationWhere, relations } from "../schema/relations.js";
 import { membershipHolderIds } from "./owner-person.js";
 import { podRoleOf } from "./pod-role.js";
+import {
+  personGrantBuiltFor,
+  runWithPersonGrant,
+  type PersonGrant,
+} from "./request-write-context.js";
 
 /** Where a role is asked: a project, a space, or neither (the pod). */
 export interface TeamRolePlace {
@@ -94,6 +101,25 @@ type Seat = {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
 type Database = any;
+
+/**
+ * The shape of a COPIED admin seat (see `nearestSeats`): owner or admin, no
+ * inviter, no team role. It is copied when that role also equals the
+ * person's pod role (`podRoleOf`), read only for a seat of this shape. THE
+ * test of it, for the role a person holds (`nearestSeats`) and for what they
+ * read (`personGrantOf`).
+ */
+function mayBeCopiedSeat(row: {
+  role: string;
+  teamRoleId: string | null;
+  invitedBy: string | null;
+}): boolean {
+  return (
+    (row.role === "owner" || row.role === "admin") &&
+    !row.teamRoleId &&
+    !row.invitedBy
+  );
+}
 
 /**
  * The nearest seats the person holds at the place: their seats on the place's
@@ -165,9 +191,7 @@ async function nearestSeats(
     const copied =
       !!row &&
       !!pod &&
-      (row.role === "owner" || row.role === "admin") &&
-      !row.teamRoleId &&
-      !row.invitedBy &&
+      mayBeCopiedSeat(row) &&
       (await podRoleOf(personId, database)) === row.role;
     if (row && !copied)
       return [{ kind: "space", role: row.role, teamRoleId: row.teamRoleId }];
@@ -688,4 +712,223 @@ export async function recordRoleRequest(
     qualifier: row.slug ?? row.type ?? request.qualifier,
     projectIds: projectIds.length ? projectIds : null,
   };
+}
+
+// ═══ What a person READS (team roles, step 3) ═══════════════════════════════
+
+type PlacedSeat = {
+  kind: TeamRolePlaceKind;
+  /** The space or project id; null for the pod seat. */
+  placeId: string | null;
+  role: string;
+  teamRoleId: string | null;
+};
+
+/**
+ * The permissions a seat reads with: its honoured role's when that role is
+ * one a person made or a template shipped, else null (a system row, or a
+ * pointer the seat no longer honours: see the head). A system row narrows no
+ * read: its permissions are its member role's, which the role checks enforce.
+ */
+function customPermissionsOf(
+  seat: PlacedSeat,
+  rolesById: ReadonlyMap<string, RoleRow>
+): string[] | null {
+  if (!seat.teamRoleId) return null;
+  const row = rolesById.get(seat.teamRoleId);
+  const base = row?.base as MemberRole | null | undefined;
+  if (!row || !row.forPeople || row.systemKey || !base) return null;
+  if (seatRoleOfBase(base, seat.kind) !== seat.role) return null;
+  return row.permissions;
+}
+
+/**
+ * The grant a person READS under, from the team roles they hold (design: pod
+ * document 0c7c93e2, step 3), or null when it narrows nothing:
+ *  - every role they hold is a system row (no seat points to a role a person
+ *    made): no behaviour change for a pod without team roles;
+ *  - they own the pod: an owner is never limited, so never locked out.
+ *
+ * One scope per place a role is held at, the nearest seat winning:
+ *  - a space seat → its role's permissions in that space;
+ *  - the pod seat → its role's permissions at the pod place (rows in no space)
+ *    and in every space where the person holds no seat of their own;
+ *  - a project seat → its role's permissions in that project.
+ * A system row reads `*` at its place (the floor decides there, as before).
+ * Scopes are OR'd (`keyGrantReadClause`), so a project role reaches what is
+ * in its project beside what the space role reads; a project role that NARROWS
+ * inside a wider space role is a later step (plan step 8).
+ *
+ * Read once at a request's entry door; a read that fails THROWS.
+ */
+export async function personGrantOf(
+  database: Database,
+  personId: string
+): Promise<PersonGrant | null> {
+  const holders = membershipHolderIds(personId);
+  // The common case first: no seat points to any role at all.
+  const pointed = await Promise.all([
+    database
+      .select({ id: workspaceMembers.teamRoleId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          inArray(workspaceMembers.userId, holders),
+          isNotNull(workspaceMembers.teamRoleId)
+        )
+      )
+      .limit(1),
+    database
+      .select({ id: projectMembers.teamRoleId })
+      .from(projectMembers)
+      .where(
+        and(
+          inArray(projectMembers.userId, holders),
+          isNotNull(projectMembers.teamRoleId)
+        )
+      )
+      .limit(1),
+    database
+      .select({ id: podMembers.teamRoleId })
+      .from(podMembers)
+      .where(
+        and(
+          inArray(podMembers.userId, holders),
+          isNull(podMembers.removedAt),
+          isNotNull(podMembers.teamRoleId)
+        )
+      )
+      .limit(1),
+  ]);
+  if (pointed.every((rows: unknown[]) => rows.length === 0)) return null;
+
+  const [spaceRows, projectRows, podRows] = await Promise.all([
+    database
+      .select({
+        placeId: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+        teamRoleId: workspaceMembers.teamRoleId,
+        invitedBy: workspaceMembers.invitedBy,
+      })
+      .from(workspaceMembers)
+      .where(inArray(workspaceMembers.userId, holders)),
+    database
+      .select({
+        placeId: projectMembers.projectId,
+        role: projectMembers.role,
+        teamRoleId: projectMembers.teamRoleId,
+      })
+      .from(projectMembers)
+      .where(inArray(projectMembers.userId, holders)),
+    database
+      .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
+      .from(podMembers)
+      .where(
+        and(inArray(podMembers.userId, holders), isNull(podMembers.removedAt))
+      )
+      .limit(1),
+  ]);
+  const podSeat: PlacedSeat | null = podRows[0]
+    ? { kind: "pod", placeId: null, ...podRows[0] }
+    : null;
+  // An owner is never limited (the Owner row has nothing to narrow).
+  if (podSeat?.role === "owner") return null;
+  // A copied admin seat is not a seat of its own: the role given at the pod
+  // reads there, as it answers there (`nearestSeats`). Such a space counts as
+  // one where the person holds no seat.
+  type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
+  const podRole =
+    podSeat && spaceRows.some((r: SpaceRow) => mayBeCopiedSeat(r))
+      ? await podRoleOf(personId, database)
+      : null;
+  const spaceSeats: PlacedSeat[] = spaceRows
+    .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
+    .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
+      kind: "space" as const,
+      placeId,
+      role,
+      teamRoleId,
+    }));
+  const projectSeats: PlacedSeat[] = projectRows.map(
+    (r: Omit<PlacedSeat, "kind">) => ({ kind: "project", ...r })
+  );
+  const seats = [...spaceSeats, ...projectSeats, ...(podSeat ? [podSeat] : [])];
+
+  const roleIds = [
+    ...new Set(
+      seats.map((s) => s.teamRoleId).filter((id): id is string => !!id)
+    ),
+  ];
+  const roleRows: RoleRow[] =
+    roleIds.length === 0
+      ? []
+      : await database
+          .select(roleColumns)
+          .from(grantRoles)
+          .where(inArray(grantRoles.id, roleIds));
+  const rolesById = new Map(roleRows.map((r) => [r.id, r]));
+  const permissionsAt = new Map(
+    seats.map((s) => [s, customPermissionsOf(s, rolesById)] as const)
+  );
+  if ([...permissionsAt.values()].every((p) => p === null)) return null;
+  const readsWith = (s: PlacedSeat | null): readonly string[] =>
+    (s && permissionsAt.get(s)) ?? ["*"];
+
+  const podPermissions = readsWith(podSeat);
+  const seated = new Set(spaceSeats.map((s) => s.placeId!));
+  const unseated: string[] = (
+    await database.select({ id: workspaces.id }).from(workspaces)
+  )
+    .map((r: { id: string }) => r.id)
+    .filter((id: string) => !seated.has(id));
+
+  // Spaces read with the same permissions share one scope (a smaller clause).
+  const spacesByPermissions = new Map<
+    string,
+    { p: readonly string[]; ids: string[] }
+  >();
+  const addSpaces = (p: readonly string[], ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    const key = JSON.stringify([...p].sort());
+    const entry = spacesByPermissions.get(key) ?? { p, ids: [] };
+    entry.ids.push(...ids);
+    spacesByPermissions.set(key, entry);
+  };
+  for (const s of spaceSeats) addSpaces(readsWith(s), [s.placeId!]);
+  addSpaces(podPermissions, unseated);
+
+  const scopes: GrantScope[] = [
+    { permissions: podPermissions, workspaceIds: [NO_SPACE_ID] },
+    ...[...spacesByPermissions.values()].map(({ p, ids }) => ({
+      permissions: p,
+      workspaceIds: ids,
+    })),
+    ...projectSeats.map((s) => ({
+      permissions: readsWith(s),
+      projectIds: [s.placeId!],
+    })),
+  ];
+  return {
+    personId,
+    grant: { scopes, clientId: null },
+    podPermissions,
+  };
+}
+
+/**
+ * Run `fn` with the person's read grant in force (`personGrantOf`), built once
+ * for this async context: a nested entry for the same person reads nothing
+ * again. The ONE entry for every door and every background run that acts
+ * for a person (the API's request doors, a replayed write, an import, an
+ * automation run, the realtime room check). A failed read THROWS: a person
+ * whose roles could not be read is never read as unlimited.
+ */
+export async function withPersonGrantOf<T>(
+  database: Database,
+  personId: string | null | undefined,
+  fn: () => T | Promise<T>
+): Promise<T> {
+  if (!personId || personGrantBuiltFor() === personId) return fn();
+  const personGrant = await personGrantOf(database, personId);
+  return runWithPersonGrant(personId, personGrant, fn);
 }

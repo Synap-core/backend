@@ -8,6 +8,18 @@
  * `analyzeLarge` runs, and what it was asked to import.
  */
 import { describe, it, expect, vi } from "vitest";
+// Team roles (0597) are not under test here (their fixture has no seats):
+// a run for a person enters the key's grant only. Pinned elsewhere:
+// person-grant-reads.pglite.test.ts, person-grant-read-coverage tripwire.
+vi.mock("../../../access/person-grant.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { runWithGrant } = await import("@synap/database");
+  return {
+    ...actual,
+    runForPerson: (_person: unknown, grant: unknown, fn: () => unknown) =>
+      runWithGrant(grant as never, fn),
+  };
+});
 import type { KeyGrant } from "@synap/database";
 import type { ImportCorpusPayload } from "@synap/jobs/workers/import-corpus-worker.js";
 

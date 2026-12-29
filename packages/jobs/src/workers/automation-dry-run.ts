@@ -40,6 +40,7 @@
  * resolves the way it would live, and a later edit of that record is said as
  * an edit of "the record step X would create" instead of a lookup that fails.
  */
+import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
   entityInRunSpace,
   inRunSpace,
@@ -802,7 +803,9 @@ async function previewOutputStep(
               and(
                 eq(entities.id, entityId),
                 entityInRunSpace(env.workspaceId, env.ownerId),
-                isNull(entities.deletedAt)
+                isNull(entities.deletedAt),
+                // As the live run: under the team roles in force (0597).
+                grantReadClauseFor(entities.id, env.ownerId)
               )
             )
             .limit(1);

@@ -30,6 +30,7 @@
  * any other Hub Protocol caller.
  */
 
+import { runWithPersonGrantOf } from "../../access/person-grant.js";
 import { MCP_BATCH_REFUSED } from "./call-fence.js";
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
@@ -686,15 +687,17 @@ mcpHttpApp.post("/", async (c) => {
   // standing read, under the key's grant. It never throws (a failed or refused
   // read says nothing), so it never fails the handshake.
   const pointerLine = isInitialize
-    ? await runWithGrant(grant, async () => {
-        const { standingPointerFor } =
-          await import("../../services/knowhow/standing-delivery.js");
-        return standingPointerFor({
-          agentUserId,
-          personUserId: effectiveUserId,
-          workspaceId: defaultWorkspaceId,
-        });
-      })
+    ? await runWithGrant(grant, () =>
+        runWithPersonGrantOf(effectiveUserId, async () => {
+          const { standingPointerFor } =
+            await import("../../services/knowhow/standing-delivery.js");
+          return standingPointerFor({
+            agentUserId,
+            personUserId: effectiveUserId,
+            workspaceId: defaultWorkspaceId,
+          });
+        })
+      )
     : undefined;
   const grounding = isInitialize
     ? await buildGrounding(effectiveUserId, scopeLine, pointerLine)
@@ -776,9 +779,12 @@ mcpHttpApp.post("/", async (c) => {
                       );
                       // W1: the key's grant bounds every write gate and scoped read below.
                       const res = await runWithGrant(grant, () =>
-                        // K2 W3b: which client this is, for the standing stamp.
-                        runWithClientName(c.req.header(CLIENT_HEADER), () =>
-                          transport.handleRequest(c.req.raw, { parsedBody })
+                        // Team roles: and its person's role (0597, step 3).
+                        runWithPersonGrantOf(effectiveUserId, () =>
+                          // K2 W3b: which client this is, for the standing stamp.
+                          runWithClientName(c.req.header(CLIENT_HEADER), () =>
+                            transport.handleRequest(c.req.raw, { parsedBody })
+                          )
                         )
                       );
                       return withFencedHeader(res, await fenced);

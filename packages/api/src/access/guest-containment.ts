@@ -48,6 +48,7 @@
  * ({@link podAccessReportMiddleware}); wave B3 refuses it there.
  */
 
+import { runWithPersonGrantOf } from "./person-grant.js";
 import { TRPCError } from "@trpc/server";
 import type { MiddlewareHandler } from "hono";
 import { t } from "../init-trpc.js";
@@ -124,6 +125,24 @@ const servedRequests = new WeakSet<object>();
 /** Mark `req` as an incoming tRPC request (called by `createContext`). */
 export function markServedRequest(req: object): void {
   servedRequests.add(req);
+}
+
+/**
+ * The tRPC doors' entry of the person's read grant (team roles, 0597;
+ * `access/person-grant.ts`): only for a request that arrived over tRPC HTTP.
+ * A caller built inside the server (MCP → Hub caller, a Hub REST handler, an
+ * approval) already carries the person grant its own door entered; a unit
+ * test driving a router with a hand-built context and a stubbed database is
+ * not read (the rule of the guards above).
+ */
+export function runPersonGrantIfServed<T>(
+  req: object | null | undefined,
+  personId: string | null | undefined,
+  fn: () => Promise<T>
+): Promise<T> {
+  return req && servedRequests.has(req)
+    ? runWithPersonGrantOf(personId, fn)
+    : fn();
 }
 
 /**

@@ -33,7 +33,8 @@
  * public body.
  */
 
-import { and, eq, GrantRepository, runWithGrant } from "@synap/database";
+import { runForPerson } from "../../access/person-grant.js";
+import { and, eq, GrantRepository } from "@synap/database";
 import type { getDb, KeyGrant } from "@synap/database";
 import { apiKeys, documents, links, proposals } from "@synap/database/schema";
 import {
@@ -281,7 +282,8 @@ export async function buildPublishedPage(
           workspaceId: doc?.workspaceId ?? null,
         });
       // An agent in the chain: its key's grant bounds the read.
-      data = await (reach ? runWithGrant(reach.grant, read) : read());
+      // And the publisher's team roles: the page reads as they do.
+      data = await runForPerson(args.publisherUserId, reach?.grant, read);
     } catch (err) {
       reads.push({
         ...base,

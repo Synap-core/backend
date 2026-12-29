@@ -41,9 +41,10 @@
  *      version: the same words under other rights are another pack.
  */
 
+import { runForPerson } from "../../access/person-grant.js";
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { runWithGrant, type KeyGrant } from "@synap/database";
+import { type KeyGrant } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { writesCode } from "@synap-core/types/agents";
 import {
@@ -418,7 +419,8 @@ export async function prepareInstructionPack(input: {
           : null;
   let inputs: Awaited<ReturnType<typeof readTurnInputs>>;
   try {
-    inputs = await runWithGrant(
+    inputs = await runForPerson(
+      personUserId,
       grant,
       input.readInputs ??
         (() => readTurnInputs(personUserId, workspaceId, wearer))

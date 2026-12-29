@@ -49,7 +49,7 @@ import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
-import { teamRoleOf } from "@synap/database";
+import { personGrantOf, teamRoleOf } from "@synap/database";
 import { grantRolesRouter } from "./grant-roles.js";
 
 const ALICE = "alice-owner"; // the pod's owner
@@ -291,7 +291,7 @@ describe("team roles — giving one", () => {
 });
 
 describe("team roles — a pod admin copied into a space", () => {
-  it("the role given at the pod answers there; an invited seat answers for itself", async () => {
+  it("the role given at the pod answers and reads there; an invited seat answers for itself", async () => {
     await expect(
       roles(ALICE).give({ roleId: LEAD, userId: ADA, at: { kind: "pod" } })
     ).resolves.toEqual({ given: true, seatRole: "admin" });
@@ -304,6 +304,20 @@ describe("team roles — a pod admin copied into a space", () => {
       seat: "pod",
       role: { id: LEAD },
     });
+    // What they READ there follows the same seat: the pod's role, never the
+    // copied seat's "everything".
+    const readsIn = async (space: string) =>
+      (await personGrantOf(h.db, ADA))?.grant.scopes.find((s) =>
+        s.workspaceIds?.includes(space)
+      )?.permissions;
+    const {
+      rows: [lead],
+    } = await q<{ permissions: string[] }>(
+      `select permissions from grant_roles where id = $1`,
+      [LEAD]
+    );
+    expect(lead.permissions).not.toContain("*");
+    expect(await readsIn(SPACE)).toEqual(lead.permissions);
     await q(
       `update workspace_members set invited_by = $1 where workspace_id = $2 and user_id = $3`,
       [ALICE, SPACE, ADA]
@@ -312,6 +326,7 @@ describe("team roles — a pod admin copied into a space", () => {
       seat: "space",
       role: { systemKey: "admin" },
     });
+    expect(await readsIn(SPACE)).toEqual(["*"]);
   });
 });
 

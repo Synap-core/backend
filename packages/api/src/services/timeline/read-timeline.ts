@@ -64,6 +64,7 @@ import {
   drizzleSql,
   entities,
   eq,
+  events,
   focusSessions,
   gte,
   inArray,
@@ -122,7 +123,11 @@ import {
   decisionRowsWhere,
 } from "../activity/decision-events.js";
 import { readEvents, type EventsSource } from "@synap/database/read-events";
-import { eventVisibleWhere } from "../../access/event-visibility.js";
+import {
+  eventVisibleWhere,
+  type EventReader,
+} from "../../access/event-visibility.js";
+import { personGrantReadPredicate } from "../../access/grant-read.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -157,6 +162,18 @@ export type TimelineSubject =
   | { kind: "session"; id: string }
   | { kind: "entity"; id: string }
   | { kind: "pull_request"; ref: PullRequestRef };
+
+/**
+ * The reader's events floor, AND the person's team roles (0597, step 3): a
+ * role that does not read deals reads no deal's history here either. The
+ * key's grant bounds this door by its fence (`timelineReach`).
+ */
+function timelineEventsWhere(reader: EventReader): SQL {
+  return and(
+    eventVisibleWhere(reader),
+    personGrantReadPredicate(events, reader.userId)
+  )!;
+}
 
 /**
  * The ONE subject a door's arguments name (Hub query, MCP args), or why they
@@ -839,7 +856,7 @@ export async function readSessionTimelines(
           and(
             ev.where,
             or(...refsOf.map(({ id, refs }) => sessionDevFactWhere(id, refs))),
-            eventVisibleWhere({
+            timelineEventsWhere({
               userId: actor.userId,
               roster: false,
               lens: actor.lens,
@@ -909,7 +926,7 @@ export async function readSessionTimelines(
             ev.where,
             eq(ev.c.subjectType, FOCUS_SESSION_SUBJECT_TYPE),
             inArray(ev.c.subjectId, readable),
-            eventVisibleWhere({
+            timelineEventsWhere({
               userId: actor.userId,
               roster: false,
               lens: actor.lens,
@@ -956,7 +973,7 @@ export async function readSessionTimelines(
           and(
             ev.where,
             inArray(ev.c.sessionId, readable),
-            eventVisibleWhere({
+            timelineEventsWhere({
               userId: actor.userId,
               roster: false,
               lens: actor.lens,
@@ -1527,7 +1544,7 @@ async function readPullRequestTimeline(
   actor: TimelineReader
 ): Promise<TimelineWire> {
   const cap = TIMELINE_SOURCE_CAP;
-  const visible = eventVisibleWhere({
+  const visible = timelineEventsWhere({
     userId: actor.userId,
     roster: false,
     lens: actor.lens,

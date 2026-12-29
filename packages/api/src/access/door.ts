@@ -38,6 +38,11 @@ import {
 import { permits } from "@synap/governance-policy/grants";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { AccessContext, scopedDb } from "./index.js";
+import {
+  getRequestPersonGrant,
+  personReadsWholeStream,
+  runWithPersonGrantOf,
+} from "./person-grant.js";
 import type { ResolvedKeyIdentity } from "./key-identity.js";
 import { podVisibleWorkspaceWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -110,7 +115,11 @@ export async function canJoinRoom(
   roomId: string
 ): Promise<boolean> {
   try {
-    return await canRead(p, { room: roomId });
+    // The realtime server asks outside any request: it enters the person's
+    // team roles (0597) itself, so a room reads as that person's reads do.
+    return await runWithPersonGrantOf(p.userId, () =>
+      canRead(p, { room: roomId })
+    );
   } catch (err) {
     console.error(`[access-door] room check failed: ${roomId}`, err);
     return false;
@@ -265,6 +274,19 @@ async function readsWorkspace(
 }
 
 /**
+ * Does the person read the whole live stream of a space (null: the pod)?
+ * Under the person grant in force: `canJoinRoom` enters `p`'s own.
+ */
+function personReadsWholeStreamOf(
+  _p: Principal,
+  spaceId: string | null
+): Promise<boolean> {
+  return Promise.resolve(
+    personReadsWholeStream(getRequestPersonGrant(), spaceId)
+  );
+}
+
+/**
  * A room is `<prefix>:<id>`, a live stream of its subject: it is read as one
  * read of that subject. `user:` carries the pod-wide events of one person, which
  * no grant can bound: a person joins their own, a key its own user's only. A
@@ -278,9 +300,16 @@ async function readsRoom(p: Principal, roomId: string): Promise<boolean> {
   if (!id) return false;
   switch (prefix) {
     case "user":
-      return id === (p.key?.userId ?? p.userId);
+      return (
+        id === (p.key?.userId ?? p.userId) &&
+        (await personReadsWholeStreamOf(p, null))
+      );
     case "workspace":
-      return readsWorkspace(p, id);
+      // A space's room streams every record of it: a team role that reads
+      // less there (0597) is refused the ROOM, never streamed what it cannot
+      // read. Reading the space itself (`canRead(p, {workspace})`) is not
+      // this: its rows narrow one by one.
+      return (await personReadsWholeStreamOf(p, id)) && readsWorkspace(p, id);
     case "channel":
     case "view": {
       const row = await readRow(p, prefix === "channel" ? channels : views, id);
