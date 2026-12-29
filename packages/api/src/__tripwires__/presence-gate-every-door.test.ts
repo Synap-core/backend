@@ -200,6 +200,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "forwards to the AI service's own proposal list (hubProxyFetch); any pod write it leads to comes back through the pod's own approve doors",
     "routers/proposals.ts approveInApp":
       "an ORDINARY approval by the person's tap in a trusted pod app: `ordinaryApprovalVerdict` refuses anything on the sensitive lists (read without the pod's switched-off rows), filed as the person, or page-only, and the approval still runs `applyProposalApproval`, whose presence gate stays in force (tripwire ordinary-approval-one-door)",
+    "routers/script-once.ts approve":
+      "gated as the sensitive ACTION `scriptOnce.approve` (SENSITIVE_ACTIONS), by `credentialProcedure` (trpc.ts, `passPresenceForAction`: a proof bound to the job and the card's binding, before this body runs); it approves no proposal, so it has no approval to hand to applyProposalApproval, and a second gate here would spend the single-use challenge twice",
     "routers/cell-versions.ts approve":
       "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
   };

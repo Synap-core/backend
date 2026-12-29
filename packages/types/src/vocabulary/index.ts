@@ -1016,6 +1016,7 @@ const OBJECT_NOUN_ROWS = {
   hands_off_window: "Hands-off window",
   secret: "Secret",
   env_variable: "Environment variable",
+  script: "Script",
   url: "Page",
   // Humanizing this event domain to "Proactive" loses its subject — the AI is
   // what's proactive here (an unprompted post/action), not a generic quality.
@@ -1169,6 +1170,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   hands_off_window: "Hands-off windows",
   secret: "Secrets",
   env_variable: "Environment variables",
+  script: "Scripts",
   url: "Pages",
   proactive: "Proactive AIs",
   share_link: "Share links",

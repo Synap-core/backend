@@ -1021,7 +1021,7 @@ describe("no output, and only what a person can read (findings 6 and 11)", () =>
       expect(res.status).toBe(400);
     }
     const ok = await post(agentApp(), "/script-once", request({ script: "echo a\n\techo b\n" }));
-    expect(ok.status).toBe(200);
+    expect(ok.status).toBe(201);
     const filed = (await ok.json()) as { id: string };
     await refuseScriptOnce({ personId: PERSON, jobId: filed.id });
   });
