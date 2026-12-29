@@ -740,6 +740,7 @@ CREATE TABLE IF NOT EXISTS "property_defs" (
   "ui_hints"          jsonb NOT NULL DEFAULT '{}',
   "relation_def_id"   uuid  REFERENCES "relation_defs"("id") ON DELETE SET NULL,
   "target_profile_id" uuid  REFERENCES "profiles"("id") ON DELETE SET NULL,
+  "target_profile_ids" uuid[],
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"        timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -752,6 +753,7 @@ ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "constraints" jsonb DEFAULT
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "ui_hints" jsonb DEFAULT '{}';
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "relation_def_id" uuid REFERENCES "relation_defs"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_id" uuid REFERENCES "profiles"("id") ON DELETE SET NULL;
+ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_ids" uuid[];
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 

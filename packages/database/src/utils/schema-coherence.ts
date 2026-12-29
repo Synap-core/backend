@@ -425,6 +425,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "target_profile_id",
     addedBy: "0057_unified_relations.sql",
   },
+  {
+    table: "property_defs",
+    column: "target_profile_ids",
+    addedBy: "0598_property_defs_target_profile_ids.sql",
+  },
 
   // channels — V2 columns (0066 drizzle + 0099 custom catch-up)
   {

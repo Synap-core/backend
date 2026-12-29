@@ -1380,6 +1380,9 @@ const SUPPLEMENTARY_TABLES: Partial<
             (row.uiHints as typeof propertyDefs.$inferInsert.uiHints) ?? {},
           relationDefId: (row.relationDefId as string) ?? null,
           targetProfileId: (row.targetProfileId as string) ?? null,
+          targetProfileIds: Array.isArray(row.targetProfileIds)
+            ? (row.targetProfileIds as string[])
+            : null,
           createdAt: row.createdAt
             ? new Date(row.createdAt as string)
             : new Date(),
@@ -1392,6 +1395,7 @@ const SUPPLEMENTARY_TABLES: Partial<
           uiHints: values.uiHints,
           relationDefId: values.relationDefId,
           targetProfileId: values.targetProfileId,
+          targetProfileIds: values.targetProfileIds,
           updatedAt: values.updatedAt,
         };
         await db.insert(propertyDefs).values(values).onConflictDoUpdate({

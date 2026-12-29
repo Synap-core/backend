@@ -33,6 +33,7 @@ import {
   resolveProfileForApply,
 } from "./resolve-profile-for-apply.js";
 import { seedRefAliasIndex } from "./seed-refs.js";
+import { declaredTargetSlugs } from "./resolve-property-target-profiles.js";
 import { recordTemplateGiven, templateItemKey } from "./template-given.js";
 
 type Db = ConstructorParameters<typeof ProfileRepository>[0];
@@ -307,11 +308,20 @@ function withoutPointersTo<T extends WorkspaceDefinitionInput>(
       ...p,
       ...(p.properties
         ? {
-            properties: p.properties.map((f) =>
-              f.targetProfileSlug && types.has(f.targetProfileSlug)
-                ? { ...f, targetProfileSlug: undefined }
-                : f
-            ),
+            properties: p.properties.map((f) => {
+              // A deleted type leaves the field's targets; the field keeps
+              // pointing at the rest (the first left becomes the first).
+              const all = declaredTargetSlugs(f);
+              const kept = all.filter((t) => !types.has(t));
+              if (kept.length === all.length) return f;
+              return {
+                ...f,
+                targetProfileSlug: kept[0],
+                ...(f.targetProfileSlugs !== undefined
+                  ? { targetProfileSlugs: kept.length > 1 ? kept : undefined }
+                  : {}),
+              };
+            }),
           }
         : {}),
     })),

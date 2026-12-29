@@ -101,6 +101,8 @@ export interface PropertyUIHints {
   format?: "locale" | "currency" | "percent" | "compact";
   includeTime?: boolean;
   linkedProfileSlug?: string;
+  /** A link to several kinds: all of them, first = `linkedProfileSlug`. */
+  linkedProfileSlugs?: string[];
   linkedTable?: "workspace_members" | "free_text";
   itemValueType?:
     "string" | "number" | "boolean" | "date" | "entity_id" | "url";
@@ -226,6 +228,12 @@ export const propertyDefs = pgTable(
     targetProfileId: uuid("target_profile_id").references(() => profiles.id, {
       onDelete: "set null",
     }),
+
+    // A link to SEVERAL kinds (an invoice billed to a company or a person):
+    // the whole list, first = `targetProfileId`. NULL = the single target
+    // above. No FK on an array: a reader keeps only ids that still resolve.
+    // Read both through `targetsOf` (`@synap-core/types/property-render`).
+    targetProfileIds: uuid("target_profile_ids").array(),
 
     // Timestamps
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })

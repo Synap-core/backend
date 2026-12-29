@@ -163,6 +163,8 @@ import type { WorkspaceDefinitionInput } from "./create-workspace-from-definitio
 import {
   resolvePropertyTargetProfiles,
   ownPropertyDef,
+  declaredTargetConstraints,
+  declaredTargetSlugs,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
 import {
@@ -849,6 +851,7 @@ function templateTypeKeys(type: {
     role?: unknown;
     relation?: string;
     targetProfileSlug?: string;
+    targetProfileSlugs?: readonly string[];
     constraints?: unknown;
     enumOptions?: unknown;
     enumValues?: unknown;
@@ -869,7 +872,9 @@ function templateTypeKeys(type: {
         ? [templateItemKey.starts(kind, p.slug)]
         : []),
       ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
-      ...(p.targetProfileSlug ? [templateItemKey.points(kind, p.slug)] : []),
+      ...(declaredTargetSlugs(p).length > 0
+        ? [templateItemKey.points(kind, p.slug)]
+        : []),
       ...(p.relation ? [templateItemKey.links(kind, p.slug)] : []),
       ...(
         normalizeEnumOptions(p.enumOptions) ??
@@ -2702,9 +2707,7 @@ export async function reconcileWorkspaceFromDefinition(
         // never ran.
         const propConstraints: Record<string, unknown> = buildStoredConstraints(
           prop,
-          prop.targetProfileSlug
-            ? { targetProfileSlug: prop.targetProfileSlug }
-            : undefined
+          declaredTargetConstraints(prop)
         );
         const propDef = await writeItem(
           `Field ${fieldName(profile.slug, prop.slug)}`,
