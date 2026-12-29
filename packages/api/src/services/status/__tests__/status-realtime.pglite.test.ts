@@ -569,7 +569,7 @@ describe("on the wire", () => {
       ...transitionRow("entity", E_MINE),
       eventType: "entity.update.completed",
     });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(bodies()).toHaveLength(1));
     // Give a wrongly-pushed second row the time to arrive.
     await new Promise((r) => setTimeout(r, 200));
     expect(bodies()).toHaveLength(1);
