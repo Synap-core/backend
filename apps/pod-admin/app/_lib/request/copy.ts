@@ -52,10 +52,12 @@ export const en = {
   "cannotDecide.editor":
     "You can’t decide this request. An editor of {space} can.",
   // Filed in a session: the role is not enough, they must be in it too.
+  // Reached past the session rung: the person may read the job, the ROLE is
+  // what they lack.
   "cannotDecide.adminInSession":
-    "You can’t decide this because you aren’t part of the job it was filed in. An admin of {space} who is in it can.",
+    "You can’t decide this request. An admin of {space} who is in the job it belongs to can.",
   "cannotDecide.editorInSession":
-    "You can’t decide this because you aren’t part of the job it was filed in. An editor of {space} who is in it can.",
+    "You can’t decide this request. An editor of {space} who is in the job it belongs to can.",
   "cannotDecide.session":
     "You can’t decide this because you aren’t part of the job it was filed in.",
   "cannotDecide.record":
@@ -222,9 +224,9 @@ export const fr: Catalog<typeof en> = {
   "cannotDecide.editor":
     "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} le peut.",
   "cannotDecide.adminInSession":
-    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée. Un admin de {space} qui y participe le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un admin de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.editorInSession":
-    "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée. Un éditeur de {space} qui y participe le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.session":
     "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée.",
   "cannotDecide.record":

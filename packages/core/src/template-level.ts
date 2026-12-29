@@ -26,11 +26,17 @@
  *      name it (`{kind: "document", documentSlug, fallback?}`). A pod below
  *      refuses that definition whole, so a template that uses it says
  *      `minPodLevel: 4` and older pods keep the version they may have.
+ *   5  level 4, and "a goal template's counted check may take its window
+ *      and its filter values from the goal's answers, count only the
+ *      records that match its filters, and read a number field"
+ *      (`windowDays: { param }`, `filters`, `entities.aggregate`). A pod
+ *      below refuses such a check, and with it the template's whole apply,
+ *      so a template that uses one says `minPodLevel: 5`.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 4;
+export const TEMPLATE_LEVEL = 5;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {
