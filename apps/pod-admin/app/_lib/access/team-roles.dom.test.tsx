@@ -86,7 +86,16 @@ vi.mock("../../../lib/trpc", () => {
               h.sent.push({ path, input });
               const refusal = h.refuse.get(path);
               if (refusal) opts?.onError?.(refusal, input);
-              else opts?.onSuccess?.({ status: "done", id: "new" }, input);
+              else
+                opts?.onSuccess?.(
+                  {
+                    status: "done",
+                    id: "new",
+                    // setHiddenFields: the records queued again.
+                    reindex: { kinds: [], records: 0, queued: true },
+                  },
+                  input
+                );
             },
           });
         if (key === "useUtils") return () => leaf("utils");

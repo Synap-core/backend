@@ -65920,6 +65920,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee: string[];
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -65988,6 +65989,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee: string[];
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66095,6 +66097,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee: string[];
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66122,6 +66125,56 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
+				stored: true;
+				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
+				updatedAt: Date;
+				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
+			};
+		}>;
+		setHiddenFields: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				cannotSee: string[];
+				id: string;
+			};
+			meta: object;
+			output: {
+				acts: TeamRoleActs;
+				base: "admin" | "editor" | "owner" | "viewer" | null;
+				cameFrom: "person" | "system" | "template" | null;
+				cannotSee: string[];
+				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
+				description: string;
+				forPeople: boolean;
+				grant: {
+					entityIds?: string[] | undefined;
+					expiresInDays: null;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				} | {
+					entityIds?: string[] | undefined;
+					expiresInDays: number;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				} | {
+					entityIds?: string[] | undefined;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				};
+				id: string;
+				name: string;
+				reindex: {
+					kinds: string[];
+					queued: boolean;
+					records: number;
+				};
 				scope: "person" | "pod";
 				stored: true;
 				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
@@ -66157,6 +66210,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee: string[];
 				createdAt: Date;
 				createdBy: {
 					id: string;

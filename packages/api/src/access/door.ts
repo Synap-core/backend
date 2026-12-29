@@ -327,7 +327,10 @@ async function readsRoom(p: Principal, roomId: string): Promise<boolean> {
         keyReachesWorkspace(p, row.workspaceId) &&
         // A view's room streams its records: hidden fields refuse it too.
         (prefix === "channel" ||
-          personSeesWholeStream(getRequestViewerMask(), row.workspaceId ?? null))
+          personSeesWholeStream(
+            getRequestViewerMask(),
+            row.workspaceId ?? null
+          ))
       );
     }
     default:

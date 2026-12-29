@@ -33,7 +33,9 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
     if (statSync(path).isDirectory())
-      return entry === "node_modules" || entry === "dist" ? [] : sourceFiles(path);
+      return entry === "node_modules" || entry === "dist"
+        ? []
+        : sourceFiles(path);
     return /\.ts$/.test(entry) && !/\.test\.ts$/.test(entry) ? [path] : [];
   });
 }
@@ -171,13 +173,16 @@ describe("2. every stream masks, refuses, or carries no record", () => {
 
 describe("3. every MCP handler masks or answers no record", () => {
   const src = read(join(API_SRC, "routers", "mcp", "index.ts"));
-  const handlers = [
-    ...src.matchAll(/setRequestHandler\(\s*(\w+)/g),
-  ].map((m) => m[1]!);
+  const handlers = [...src.matchAll(/setRequestHandler\(\s*(\w+)/g)].map(
+    (m) => m[1]!
+  );
 
   it("finds the handlers (non-vacuity)", () => {
     expect(handlers).toEqual(
-      expect.arrayContaining(["CallToolRequestSchema", "ReadResourceRequestSchema"])
+      expect.arrayContaining([
+        "CallToolRequestSchema",
+        "ReadResourceRequestSchema",
+      ])
     );
   });
 
@@ -205,7 +210,10 @@ describe("4. search text and AI recall leave out what any role hides", () => {
       join(REPO, "packages", "search", "src", "services", "indexing-service.ts")
     );
     const reads = src.match(/this\.attachFacetSlugs\(/g) ?? [];
-    const masked = src.match(/this\.attachFacetSlugs\(\s*db,\s*await this\.withoutHiddenFields\(/g) ?? [];
+    const masked =
+      src.match(
+        /this\.attachFacetSlugs\(\s*db,\s*await this\.withoutHiddenFields\(/g
+      ) ?? [];
     expect(reads.length).toBeGreaterThanOrEqual(2);
     expect(masked.length).toBe(reads.length);
     expect(src).toMatch(/maskFields\(row\.type, row\.properties, hidden\)/);

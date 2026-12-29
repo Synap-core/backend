@@ -331,7 +331,12 @@ export async function aggregateEntities(
   const viewerMask = getRequestViewerMask();
   assertFieldVisible(viewerMask, [rest.profileSlug], field, "add up");
   if (dateField)
-    assertFieldVisible(viewerMask, [rest.profileSlug], dateField, "read dates of");
+    assertFieldVisible(
+      viewerMask,
+      [rest.profileSlug],
+      dateField,
+      "read dates of"
+    );
   let projectId = rest.projectId;
   let workspaceId = rest.workspaceId;
   if (trackId) {

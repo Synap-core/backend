@@ -14,10 +14,7 @@
  */
 
 import { runWithPersonGrantOf } from "../../access/person-grant.js";
-import {
-  maskJsonResponse,
-  runMaskedExit,
-} from "../../access/hidden-fields.js";
+import { maskJsonResponse, runMaskedExit } from "../../access/hidden-fields.js";
 import type { Context, Next } from "hono";
 import {
   runWithProbeWrites,

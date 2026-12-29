@@ -33,8 +33,7 @@ export function hiddenFieldsAt(
     .map((id) => mask.projects.get(id))
     .filter((s): s is ReadonlySet<string> => !!s);
   if (onProjects.length === 1) return onProjects[0];
-  if (onProjects.length > 1)
-    return new Set(onProjects.flatMap((s) => [...s]));
+  if (onProjects.length > 1) return new Set(onProjects.flatMap((s) => [...s]));
   const space = place.workspaceId
     ? mask.spaces.get(place.workspaceId)
     : undefined;
@@ -76,7 +75,11 @@ export function maskFields<T>(
   hidden: ReadonlySet<string> | null | undefined
 ): T {
   if (!hidden || hidden.size === 0) return properties;
-  if (!properties || typeof properties !== "object" || Array.isArray(properties))
+  if (
+    !properties ||
+    typeof properties !== "object" ||
+    Array.isArray(properties)
+  )
     return properties;
   const names = hiddenFieldNames(hidden, kind);
   if (names.size === 0) return properties;

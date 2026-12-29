@@ -27,6 +27,17 @@ vi.mock("../../services/api-keys.js", () => ({
   },
 }));
 
+/** A select chain (`from`, `where`, `limit`, …) that reads no row. */
+function emptyRows(): unknown {
+  const chain: Record<string | symbol, unknown> = {};
+  return new Proxy(chain, {
+    get: (_t, key) =>
+      key === "then"
+        ? (resolve: (v: unknown[]) => void) => resolve([])
+        : () => emptyRows(),
+  });
+}
+
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
@@ -36,6 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
       workspaceMembers: { findFirst: vi.fn() },
     },
     update: () => ({ set: () => ({ where: async () => undefined }) }),
+    // The person's team roles and hidden fields (0597): no seat, no role.
+    select: () => emptyRows(),
   },
   GrantRepository: class {
     resolveForKey = h.resolveForKey;

@@ -519,43 +519,44 @@ export function createMCPServer(
         // person it acts for (`access/hidden-fields.ts`); the doors it calls
         // inside answer it whole.
         const { result, notices } = await runMaskedExit(
-          () => runWithCallNotices(async () => {
-          // Session attribution is resolved SERVER-SIDE in the adapter (derived
-          // from the caller's open sessions), so nothing session-shaped is spread
-          // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
-          // (derived in `tools.list()`, W-C1) — the handle a run that named no
-          // conversation keeps itself together with — and an explicit one always
-          // wins.
-          return inConnectionSpace(() =>
-            tools.execute(
-              name,
-              scopedArgs,
-              userId,
-              scopes,
-              sessionUserId,
-              agentUserId,
-              // Service-key confinement — pinned per-request through to the executor.
-              keyType,
-              keyWorkspaceId,
-              toolAccessKeyId
-                ? {
-                    keyId: toolAccessKeyId,
-                    // Related to THIS request, so a streaming transport carries it
-                    // on the call's own response stream. The HTTP door answers
-                    // JSON, which drops it: `synap_load_skill` returns the unlocked
-                    // tools' schemas, and `synap_call_tool` runs them in the same
-                    // turn.
-                    notifyToolsChanged: () =>
-                      extra.sendNotification({
-                        method: "notifications/tools/list_changed",
-                      }),
-                  }
-                : undefined,
-              // Cancelled request / closed connection — long waits stop on it.
-              extra.signal
-            )
-          );
-        }),
+          () =>
+            runWithCallNotices(async () => {
+              // Session attribution is resolved SERVER-SIDE in the adapter (derived
+              // from the caller's open sessions), so nothing session-shaped is spread
+              // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
+              // (derived in `tools.list()`, W-C1) — the handle a run that named no
+              // conversation keeps itself together with — and an explicit one always
+              // wins.
+              return inConnectionSpace(() =>
+                tools.execute(
+                  name,
+                  scopedArgs,
+                  userId,
+                  scopes,
+                  sessionUserId,
+                  agentUserId,
+                  // Service-key confinement — pinned per-request through to the executor.
+                  keyType,
+                  keyWorkspaceId,
+                  toolAccessKeyId
+                    ? {
+                        keyId: toolAccessKeyId,
+                        // Related to THIS request, so a streaming transport carries it
+                        // on the call's own response stream. The HTTP door answers
+                        // JSON, which drops it: `synap_load_skill` returns the unlocked
+                        // tools' schemas, and `synap_call_tool` runs them in the same
+                        // turn.
+                        notifyToolsChanged: () =>
+                          extra.sendNotification({
+                            method: "notifications/tools/list_changed",
+                          }),
+                      }
+                    : undefined,
+                  // Cancelled request / closed connection — long waits stop on it.
+                  extra.signal
+                )
+              );
+            }),
           async (answer) => ({
             ...answer,
             result: await maskToolResult(answer.result),

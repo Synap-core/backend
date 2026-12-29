@@ -29,7 +29,9 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "hidden-fields-reindex" });
 
 /** Refuse a `kind.field` that is not a real field of a real kind or role. */
-export async function assertRealFields(specs: readonly string[]): Promise<void> {
+export async function assertRealFields(
+  specs: readonly string[]
+): Promise<void> {
   const byKind = new Map<string, Set<string>>();
   for (const spec of specs) {
     const parts = splitHiddenField(spec);
@@ -38,7 +40,10 @@ export async function assertRealFields(specs: readonly string[]): Promise<void> 
         code: "BAD_REQUEST",
         message: `"${spec}" is not a field: write it as kind.field.`,
       });
-    byKind.set(parts.kind, (byKind.get(parts.kind) ?? new Set()).add(parts.field));
+    byKind.set(
+      parts.kind,
+      (byKind.get(parts.kind) ?? new Set()).add(parts.field)
+    );
   }
   if (byKind.size === 0) return;
   const rows = await db

@@ -1376,9 +1376,17 @@ export const viewsRouter = router({
       const viewerMask = getRequestViewerMask();
       if (viewerMask) {
         const ordered = [
-          ...(sorts as SortRule[]).map((s) => ({ field: s.field, act: "sort by" })),
+          ...(sorts as SortRule[]).map((s) => ({
+            field: s.field,
+            act: "sort by",
+          })),
           ...(typeof (query as { groupBy?: unknown }).groupBy === "string"
-            ? [{ field: (query as { groupBy: string }).groupBy, act: "group by" }]
+            ? [
+                {
+                  field: (query as { groupBy: string }).groupBy,
+                  act: "group by",
+                },
+              ]
             : []),
         ].filter((o) => typeof o.field === "string");
         if (ordered.length > 0) {

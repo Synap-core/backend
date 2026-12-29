@@ -44,7 +44,6 @@ import {
 } from "@synap/database";
 import { and, eq, inArray } from "drizzle-orm";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
 type Database = any;
 
 /** A properties bag's key: `properties`, `previousProperties`, `changes`… */
@@ -71,8 +70,7 @@ const VALUE_KEYS = [
 /** The keys that may name the record a node belongs to. */
 const ID_KEYS = ["entityId", "subjectId", "id"] as const;
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The deepest an answer is walked (an answer is JSON; past this, cut). */
 const MAX_DEPTH = 64;
 
@@ -192,7 +190,10 @@ async function locate(
           )
         );
       for (const e of edges)
-        projectsOf.set(e.source, [...(projectsOf.get(e.source) ?? []), e.project]);
+        projectsOf.set(e.source, [
+          ...(projectsOf.get(e.source) ?? []),
+          e.project,
+        ]);
     }
   }
   for (const r of entityRows as Array<{
@@ -246,7 +247,11 @@ export async function maskAnswer<T>(
   };
 
   const seen = new WeakMap<object, unknown>();
-  const transform = (v: unknown, parent: Node | null, depth: number): unknown => {
+  const transform = (
+    v: unknown,
+    parent: Node | null,
+    depth: number
+  ): unknown => {
     if (depth > MAX_DEPTH || !v || typeof v !== "object") return v;
     if (seen.has(v)) return seen.get(v);
     if (Array.isArray(v)) {
@@ -340,9 +345,7 @@ export function trpcMaskedExit<R extends { ok: boolean; data?: unknown }>(
  * Only a JSON body is read; a stream or a file passes (no route streams a
  * record's properties to a masked person: see the tripwire).
  */
-export async function maskJsonResponse(c: {
-  res: Response;
-}): Promise<void> {
+export async function maskJsonResponse(c: { res: Response }): Promise<void> {
   const mask = getRequestViewerMask();
   if (!mask) return;
   const type = c.res.headers.get("content-type") ?? "";
@@ -389,7 +392,10 @@ export async function maskToolResult<
       result.content.map(async (part: unknown) => {
         const p = part as { type?: string; text?: unknown };
         // A tool's text part, or a resource's contents (no `type`).
-        if ((p?.type !== undefined && p.type !== "text") || typeof p?.text !== "string")
+        if (
+          (p?.type !== undefined && p.type !== "text") ||
+          typeof p?.text !== "string"
+        )
           return part;
         let parsed: unknown;
         try {
@@ -421,14 +427,19 @@ export async function maskResourceResult<T extends { contents?: unknown }>(
   if (!getRequestViewerMask() || !Array.isArray(result?.contents))
     return result;
   const { content } = await maskToolResult({ content: result.contents });
-  return content === result.contents ? result : { ...result, contents: content };
+  return content === result.contents
+    ? result
+    : { ...result, contents: content };
 }
 
 /** Prose without the lines that name a hidden field (`value:`, `**value**`). */
 export function maskProse(text: string, names: ReadonlySet<string>): string {
   if (names.size === 0) return text;
   const named = [...names].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const line = new RegExp(`(^|[\\s*_\`"'|-])(${named.join("|")})\\b\\W*[:=]`, "i");
+  const line = new RegExp(
+    `(^|[\\s*_\`"'|-])(${named.join("|")})\\b\\W*[:=]`,
+    "i"
+  );
   const lines = text.split("\n");
   const kept = lines.filter((l) => !line.test(l));
   return kept.length === lines.length ? text : kept.join("\n");

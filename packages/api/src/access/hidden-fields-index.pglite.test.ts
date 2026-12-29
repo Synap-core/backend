@@ -99,17 +99,23 @@ async function indexedDocument(): Promise<string> {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
-  await q(
-    `insert into users (id, email, user_type) values ($1, $2, 'human')`,
-    [OWNER, `${OWNER}@example.test`]
-  );
+  await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
+    OWNER,
+    `${OWNER}@example.test`,
+  ]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Field',$2,'{}'::jsonb)`,
     [W, OWNER]
   );
+  // The pod admin space: what makes the owner a pod admin (`isPodAdmin`).
+  const podAdminSpace = randomUUID();
   await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
-    [randomUUID(), W, OWNER]
+    `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1,'Pod admin','pod-admin',$2,'{}'::jsonb)`,
+    [podAdminSpace, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$4,'owner'), ($3,$5,$4,'owner')`,
+    [randomUUID(), W, randomUUID(), OWNER, podAdminSpace]
   );
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
@@ -202,10 +208,11 @@ describe("changing a role's hidden fields (grantRoles.setHiddenFields)", () => {
       records: 1,
       queued: true,
     });
-    expect(h.sent.map((s) => [s.name, s.data.entityId ?? s.data.documentId]))
-      .toEqual([
-        ["entity-embedding", ENG],
-        ["search-index", ENG],
-      ]);
+    expect(
+      h.sent.map((s) => [s.name, s.data.entityId ?? s.data.documentId])
+    ).toEqual([
+      ["entity-embedding", ENG],
+      ["search-index", ENG],
+    ]);
   });
 });

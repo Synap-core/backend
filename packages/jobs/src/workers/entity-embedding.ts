@@ -120,8 +120,11 @@ export async function handleEntityEmbedding(
   // a field ANY role of the pod hides is left out of what it is made from.
   // A change to what a role hides queues every record of its kinds again
   // (`queueReembedForHiddenFields`).
-  const { fieldsHiddenByAnyRole, maskFields, db: hiddenDb } =
-    await import("@synap/database");
+  const {
+    fieldsHiddenByAnyRole,
+    maskFields,
+    db: hiddenDb,
+  } = await import("@synap/database");
   const hiddenEverywhere = await fieldsHiddenByAnyRole(hiddenDb);
   const textToEmbed = buildEntityEmbeddingText({
     type,
