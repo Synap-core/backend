@@ -170,15 +170,13 @@ async function declaredHere(
   }
   if (choice.kind === "link")
     return { choice, name: choice.title || choice.url || choice.appId || "" };
-  if (choice.kind === "document") {
-    const [page] = await db
-      .select({ title: documents.title })
-      .from(documents)
-      .where(eq(documents.id, choice.documentId))
-      .limit(1);
-    return page ? { choice, name: choice.title || page.title || "" } : null;
-  }
-  return { choice, name: choice.title ?? "" };
+  // A page: named by its title, and only when it is there.
+  const [page] = await db
+    .select({ title: documents.title })
+    .from(documents)
+    .where(eq(documents.id, choice.documentId))
+    .limit(1);
+  return page ? { choice, name: choice.title || page.title || "" } : null;
 }
 
 /** What the update would do with the Home. Writes nothing. */
