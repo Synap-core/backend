@@ -61,6 +61,7 @@ import {
   compareMeasure,
   describeMeasure,
   isMeasureDetail,
+  measureSpecSchema,
   measureValue,
   moreCouldChange,
 } from "./measure-check.js";
@@ -133,6 +134,158 @@ describe("measure.check — pure half", () => {
     expect(isMeasureDetail(d)).toBe(true);
     expect(isMeasureDetail({ ...d, op: "entities.get" })).toBe(false);
     expect(isMeasureDetail("7 of 10")).toBe(false);
+  });
+});
+
+describe("measure.check — one number of a number field (entities.aggregate)", () => {
+  const sum = {
+    op: "entities.aggregate",
+    params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+    threshold: 10_000,
+  };
+
+  it("the spec refuses a check without its field or its fn, or with an fn it does not know", () => {
+    expect(measureSpecSchema.safeParse(sum).success).toBe(true);
+    const without = (name: string) => {
+      const params: Record<string, unknown> = { ...sum.params };
+      delete params[name];
+      return measureSpecSchema.safeParse({ ...sum, params });
+    };
+    for (const name of ["field", "fn", "profileSlug"]) {
+      const parsed = without(name);
+      expect(parsed.success, name).toBe(false);
+      expect(
+        parsed.error!.issues.map((i) => i.path.join(".")),
+        name
+      ).toContain(`params.${name}`);
+    }
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, fn: "median" },
+      }).success
+    ).toBe(false);
+    // A list that is not one is refused, never read as "every status".
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, statuses: "," },
+      }).success
+    ).toBe(false);
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { ...sum.params, statuses: "paid,sent", dateField: "issuedOn" },
+      }).success
+    ).toBe(true);
+  });
+
+  it("its number is the value; a record with no number, or no reading at all, is no number", () => {
+    const p = { field: "amount", fn: "avg" };
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 0 },
+        p
+      )
+    ).toEqual({ value: 250 });
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 2 },
+        p
+      )
+    ).toEqual({
+      reason: expect.stringContaining(
+        '2 of the records it reads have no number in "amount"'
+      ),
+    });
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { ...p, dateField: "issuedOn" }
+      )
+    ).toEqual({
+      reason: expect.stringContaining(
+        'has no number in "amount" (or no date in "issuedOn")'
+      ),
+    });
+    for (const fn of ["avg", "min", "max", "latest"]) {
+      expect(
+        measureValue(
+          "entities.aggregate",
+          { value: null, counted: 0, skipped: 0 },
+          { field: "amount", fn }
+        ),
+        fn
+      ).toEqual({ reason: expect.stringMatching(/^No reading yet/) });
+    }
+    // Nothing adds up to 0.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: null, counted: 0, skipped: 0 },
+        { field: "amount", fn: "sum" }
+      )
+    ).toEqual({ value: 0 });
+    expect(measureValue("entities.aggregate", { value: 3 }, p)).toHaveProperty(
+      "reason"
+    );
+  });
+
+  it("says what it made of the field", () => {
+    const d = {
+      value: 12_000,
+      threshold: 10_000,
+      comparator: "gte" as const,
+      op: "entities.aggregate" as const,
+      fn: "sum" as const,
+      field: "amount",
+    };
+    expect(describeMeasure(d)).toBe(
+      "entities.aggregate summed amount: 12000; the bar is at least 10000."
+    );
+    expect(describeMeasure({ ...d, fn: "latest" })).toBe(
+      "entities.aggregate read the latest amount: 12000; the bar is at least 10000."
+    );
+    expect(isMeasureDetail(d)).toBe(true);
+  });
+
+  it("reads through the aggregate door, in the run's space, or across the goal's project", async () => {
+    h.answers["entities.aggregate"] = { value: 12_000, counted: 3, skipped: 0 };
+    const done = await runMeasureCheck(
+      {
+        ...sum,
+        params: { ...sum.params, statuses: "paid", windowDays: 30 },
+      },
+      { userId: OWNER, workspaceId: SPACE }
+    );
+    expect(done).toEqual({
+      passed: true,
+      detail: {
+        value: 12_000,
+        threshold: 10_000,
+        comparator: "gte",
+        op: "entities.aggregate",
+        fn: "sum",
+        field: "amount",
+      },
+    });
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]).toMatchObject({
+      router: "entities",
+      proc: "aggregate",
+      ctx: { userId: OWNER, agentUserId: null },
+      input: {
+        profileSlug: "invoice",
+        field: "amount",
+        fn: "sum",
+        statuses: ["paid"],
+        windowDays: 30,
+        workspaceId: SPACE,
+      },
+    });
   });
 });
 

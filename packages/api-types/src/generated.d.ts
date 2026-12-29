@@ -9927,6 +9927,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "engine.map": readonly [
 	];
+	readonly "entities.aggregate": readonly [
+		"profileSlug",
+		"field",
+		"fn",
+		"statuses",
+		"dateField",
+		"windowDays",
+		"trackId"
+	];
 	readonly "entities.count": readonly [
 		"profileSlug",
 		"facetSlug",
@@ -58670,6 +58679,40 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				count: number;
 				profileSlug: string;
 			}[];
+		}>;
+		aggregate: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				createdAfter?: unknown;
+				createdBefore?: unknown;
+				dateField?: string | undefined;
+				facetProfileId?: string | undefined;
+				facetSlug?: string | undefined;
+				field: string;
+				filters?: unknown[] | undefined;
+				fn: "avg" | "latest" | "max" | "min" | "sum";
+				forRunHere?: boolean | undefined;
+				globalOnly?: boolean | undefined;
+				includeDescendants?: boolean | undefined;
+				includeNever?: boolean | undefined;
+				includePodWide?: boolean | undefined;
+				lastInteractionAfter?: unknown;
+				lastInteractionBefore?: unknown;
+				profileSlug: string;
+				projectId?: string | undefined;
+				projectWithinWorkspace?: boolean | undefined;
+				sourceProposalId?: string | undefined;
+				statuses?: string[] | undefined;
+				trackId?: string | undefined;
+				windowDays?: number | undefined;
+				withoutProject?: boolean | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				counted: number;
+				skipped: number;
+				value: number | null;
+			};
 		}>;
 		attachFacet: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

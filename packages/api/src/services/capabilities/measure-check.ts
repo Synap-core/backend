@@ -23,7 +23,10 @@
 import { z } from "zod";
 import {
   CELL_BRIDGE_READ_OPS,
+  ENTITY_AGGREGATE_FNS,
+  cellBridgeListKeys,
   type CellBridgeReadOp,
+  type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
 
 export const MEASURE_CHECK_VERB = "measure.check";
@@ -34,10 +37,13 @@ export const MEASURE_CHECK_VERB = "measure.check";
  *   entities.list        — `total`: the things of that kind you can see;
  *   lifecycle.board      — with `column`, that status's count; else `live`;
  *   lifecycle.throughput — the things that reached done, summed over the period;
- *   attention.count      — `needsYou`: what waits on the person.
+ *   attention.count      — `needsYou`: what waits on the person;
+ *   entities.aggregate   — `value`: the sum, mean, least, most or latest of a
+ *                          number field (`field`, `fn`) of the kind's records.
  */
 export const MEASURE_OPS = [
   "entities.list",
+  "entities.aggregate",
   "lifecycle.board",
   "lifecycle.throughput",
   "attention.count",
@@ -52,6 +58,7 @@ const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
   "lifecycle.board",
   "lifecycle.throughput",
   "attention.count",
+  "entities.aggregate",
 ]);
 
 const measureShape = {
@@ -91,6 +98,32 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
       message: `"${m.op}" measures one kind: give params.profileSlug`,
     });
   }
+  if (m.op === "entities.aggregate") {
+    // Without them it would read SOME number: refuse it at the write door.
+    if (typeof m.params?.field !== "string") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["params", "field"],
+        message: `"${m.op}" reads one number field: give params.field`,
+      });
+    }
+    const statuses = m.params?.statuses;
+    if (statuses !== undefined && !cellBridgeListKeys(statuses)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["params", "statuses"],
+        message: `"${m.op}" statuses is a list of lifecycle keys, comma-separated`,
+      });
+    }
+    const fn = m.params?.fn;
+    if (!(ENTITY_AGGREGATE_FNS as readonly unknown[]).includes(fn)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["params", "fn"],
+        message: `"${m.op}" makes one number of them: give params.fn, one of ${ENTITY_AGGREGATE_FNS.join(", ")}`,
+      });
+    }
+  }
 }
 
 /**
@@ -118,6 +151,9 @@ export interface MeasureDetail {
   threshold: number;
   comparator: MeasureComparator;
   op: MeasureOp;
+  /** `entities.aggregate`: what it made of the field's numbers, and which field. */
+  fn?: EntityAggregateFn;
+  field?: string;
   /**
    * `project` = a goal's count, over its project across spaces. Absent on a
    * check that names no goal, and on a goal's grade made before the count left
@@ -218,6 +254,30 @@ export function measureValue(
     case "attention.count":
       value = num(answer.needsYou);
       break;
+    case "entities.aggregate": {
+      const counted = num(answer.counted);
+      const skipped = num(answer.skipped);
+      if (counted === null || skipped === null) break;
+      const field = String(params.field);
+      // A record with no number is not a 0: the number cannot be told.
+      if (skipped > 0) {
+        return {
+          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} no number in "${field}"${typeof params.dateField === "string" ? ` (or no date in "${params.dateField}")` : ""}, so the ${String(params.fn)} cannot be told.`,
+        };
+      }
+      if (counted === 0) {
+        // Nothing adds up to 0; nothing has no mean, least, most or latest.
+        if (params.fn === "sum") {
+          value = 0;
+          break;
+        }
+        return {
+          reason: `No reading yet: no record holds a number in "${field}".`,
+        };
+      }
+      value = num(answer.value);
+      break;
+    }
   }
   return value === null
     ? { reason: `"${op}" answered without a count` }
@@ -232,9 +292,24 @@ const COMPARATOR_WORDS: Record<MeasureComparator, string> = {
   lt: "less than",
 };
 
-/** The grade's one line: "entities.list counted 12; the bar is at least 10." */
+const AGGREGATE_WORDS: Record<EntityAggregateFn, string> = {
+  sum: "summed",
+  avg: "averaged",
+  min: "read the least",
+  max: "read the most",
+  latest: "read the latest",
+};
+
+/**
+ * The grade's one line: "entities.list counted 12; the bar is at least 10.",
+ * or for a number field "entities.aggregate summed amount: 12000; …".
+ */
 export function describeMeasure(d: MeasureDetail): string {
-  return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  const did =
+    d.op === "entities.aggregate" && d.fn
+      ? `${AGGREGATE_WORDS[d.fn]} ${d.field ?? "field"}:`
+      : "counted";
+  return `${d.op} ${did} ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
 }
 
 /** A check that was right and is not any more, in the goal's words. */
