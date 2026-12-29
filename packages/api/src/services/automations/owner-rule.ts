@@ -10,8 +10,9 @@
  *    (and every door that reaches them: Hub PATCH, MCP, the builtin verb, a
  *    rule edit, a replayed proposal);
  *  - `assertRunInputAllowed`: `automations.trigger`;
- *  - `isAutomationOwner`: the move door (`move-to-space.ts`), and the source
- *    binding (`ownedBySql`, `inbound-source.ts`).
+ *  - `ownedByPerson` (`@synap/database`, `owner-person.ts`): the move door
+ *    (`move-to-space.ts`), and, as `ownedByPersonSql`, the source binding
+ *    (`inbound-source.ts`) and the playbook pin.
  *
  * Who counts as the owner:
  *  - the owner themselves, and an agent working for them (an agent acts
@@ -22,10 +23,8 @@
  *    accounts theirs. They pause, archive or delete it, or copy it.
  */
 import { TRPCError } from "@trpc/server";
-import { entities, personOfOwner, users, drizzleSql } from "@synap/database";
+import { entities, ownedByPerson } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import type { SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { canRead, userPrincipal } from "../../access/door.js";
 
 /** Why a member who is not the owner cannot make the change. */
@@ -35,25 +34,6 @@ export const OWNER_CHANGES_AUTOMATION_MESSAGE =
 /** Why a member who is not the owner cannot give a run its input. */
 export const OWNER_GIVES_RUN_INPUT_MESSAGE =
   "Only this automation's owner gives a run its own input: it runs as them. Run it as it stands, on a record you can read, or make your own copy. Nothing was started.";
-
-/** Is `userId` the automation owner `ownerId`, or the person behind it? */
-export async function isAutomationOwner(
-  database: unknown,
-  userId: string | null | undefined,
-  ownerId: string
-): Promise<boolean> {
-  if (!userId) return false;
-  if (userId === ownerId) return true;
-  return (await personOfOwner(database, ownerId)) === userId;
-}
-
-/**
- * The same reading in SQL, for a write over many rows: `ownerColumn` is
- * `userId` or one of `userId`'s agents.
- */
-export function ownedBySql(ownerColumn: AnyPgColumn, userId: string): SQL {
-  return drizzleSql`(${ownerColumn} = ${userId} or ${ownerColumn} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${userId}))`;
-}
 
 /**
  * Only the owner changes what an automation does: its flow, trigger, trigger
@@ -82,7 +62,7 @@ export async function assertOwnerChangesAutomation(
     change.state !== undefined ||
     (change.status !== undefined && change.status !== "paused");
   if (!changesWhatItDoes) return;
-  if (await isAutomationOwner(database, userId, ownerId)) return;
+  if (await ownedByPerson(database, ownerId, userId)) return;
   throw new TRPCError({
     code: "FORBIDDEN",
     message: OWNER_CHANGES_AUTOMATION_MESSAGE,
@@ -94,6 +74,11 @@ export async function assertOwnerChangesAutomation(
  * owner's to give. Anyone else runs it as it stands: no payload, except the
  * record it is about (`entityId`, the generic action renderers' shape), and
  * only a record they can read themselves.
+ *
+ * `fromDoor` is input a server door composed itself, from what it floored
+ * for the caller (`Context.runInputFromDoor`, never from a request): those
+ * exact values are not the caller's input, so they pass. Any other key or
+ * value is judged as above.
  */
 export async function assertRunInputAllowed(
   database: unknown,
@@ -102,25 +87,41 @@ export async function assertRunInputAllowed(
   input: {
     subjectEntityId?: string;
     payload?: Record<string, unknown>;
+  },
+  fromDoor?: {
+    subjectEntityId?: string | null;
+    payload?: Record<string, unknown>;
   }
 ): Promise<void> {
-  if (await isAutomationOwner(database, userId, ownerId)) return;
+  if (await ownedByPerson(database, ownerId, userId)) return;
   const refuse = (): never => {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: OWNER_GIVES_RUN_INPUT_MESSAGE,
     });
   };
-  const keys = Object.keys(input.payload ?? {});
-  if (keys.some((k) => k !== "entityId")) refuse();
-  const fromPayload = input.payload?.entityId;
+  const doorPayload = fromDoor?.payload ?? {};
+  const byDoor = (key: string, value: unknown): boolean =>
+    Object.prototype.hasOwnProperty.call(doorPayload, key) &&
+    sameValue(doorPayload[key], value);
+  const given = Object.entries(input.payload ?? {}).filter(
+    ([k, v]) => !byDoor(k, v)
+  );
+  if (given.some(([k]) => k !== "entityId")) refuse();
+  const fromPayload = given.find(([k]) => k === "entityId")?.[1];
   if (
     fromPayload !== undefined &&
     (typeof fromPayload !== "string" || !isUuid(fromPayload))
   ) {
     refuse();
   }
-  const subjects = [input.subjectEntityId, fromPayload as string | undefined];
+  const subjects = [
+    input.subjectEntityId !== undefined &&
+    input.subjectEntityId === fromDoor?.subjectEntityId
+      ? undefined
+      : input.subjectEntityId,
+    fromPayload as string | undefined,
+  ];
   for (const subject of new Set(subjects)) {
     if (subject === undefined) continue;
     // A failed read throws (never a "no"): only a readable record runs.
@@ -129,4 +130,9 @@ export async function assertRunInputAllowed(
       (await canRead(userPrincipal(userId), { table: entities, id: subject }));
     if (!readable) refuse();
   }
+}
+
+/** The same JSON value: a door's input as the trigger door parsed it. */
+function sameValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
