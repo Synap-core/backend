@@ -589,6 +589,12 @@ export const SUGGESTIONS_CAP = 5;
  */
 export interface NeedsYouAccessRequest {
   /**
+   * A request to widen a key only: the permissions it asks, when the card's
+   * title names every one of them. A row's Allow sends exactly these; absent,
+   * the card opens the request's page instead.
+   */
+  asks?: readonly string[];
+  /**
    * What would be granted: issuer trust, an application's browser origin, or
    * an API key one of the person's computers asked them for (`api_key`, read
    * for its person, not only for admins; decision 68d37853, answer 25).

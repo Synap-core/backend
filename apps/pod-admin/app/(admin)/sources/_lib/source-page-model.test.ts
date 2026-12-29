@@ -10,6 +10,7 @@ import {
   landedNoun,
   lastRunSkippedLine,
   landsIn,
+  membersSentence,
   outcomeTone,
   rereadDefaultDate,
   rereadInvitation,
@@ -117,6 +118,40 @@ describe("sourceState", () => {
     expect(s.lastRunAt).toBe("2026-12-17");
   });
 
+  it("is not up to date while the records inside its records are missing", () => {
+    const members = {
+      kind: "record.track",
+      parents: { done: 1, known: 3 },
+      read: 10,
+      announced: null,
+      filling: true,
+      failed: 0,
+    };
+    const phaseOf = (over: Partial<SyncRowInput>) =>
+      sourceState([row({ phase: "synced", ...over })], { rulesOffered: false });
+    expect(phaseOf({ members })).toMatchObject({
+      phase: "fetching",
+      missing: {
+        parentKind: "email.thread",
+        members,
+        stopped: false,
+        detail: null,
+      },
+    });
+    expect(phaseOf({ members: { ...members, error: "held" } }).phase).toBe(
+      "waiting"
+    );
+    expect(phaseOf({ members: { ...members, filling: false } })).toMatchObject({
+      phase: "synced",
+      missing: null,
+    });
+    // A kind turned off, or something more pressing, is not about them.
+    expect(phaseOf({ members, enabled: false }).missing).toBeNull();
+    expect(
+      phaseOf({ members, phase: "review_ready", proposalId: "p" }).missing
+    ).toBeNull();
+  });
+
   it("puts one waiting import first, with its proposal as the door", () => {
     const s = sourceState(
       [
@@ -180,7 +215,36 @@ describe("sourceState", () => {
     // The view holds no field a header could print the raw text from but
     // `detail` (behind "Details").
     expect(Object.keys(s).sort()).toEqual(
-      ["failure", "lastRunAt", "phase", "primary", "tone"].sort()
+      ["failure", "lastRunAt", "missing", "phase", "primary", "tone"].sort()
+    );
+    expect(s.missing).toBeNull();
+  });
+
+  it("the raw reason members stopped is only their detail, never in their sentence", () => {
+    const raw = 'The link type "holds" is not declared: no member was read';
+    const { missing } = sourceState(
+      [
+        row({
+          phase: "synced",
+          kind: "record.playlist",
+          members: {
+            kind: "record.track",
+            parents: { done: 1, known: 3 },
+            read: 10,
+            announced: null,
+            filling: true,
+            failed: 0,
+            error: raw,
+          },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    const { detail, ...shown } = missing!;
+    expect(detail).toBe(raw);
+    expect(JSON.stringify(shown)).not.toContain("not declared");
+    expect(membersSentence(missing!, createT("en", SOURCE_CATALOGS))).toBe(
+      "Some tracks did not come in: 1 of 3 playlists done."
     );
   });
 

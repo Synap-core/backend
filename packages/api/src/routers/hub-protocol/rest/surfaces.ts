@@ -124,6 +124,11 @@ const InspectResponseSchema = z.object({
   tokens: InspectSectionSchema,
   a11y: InspectSectionSchema,
   render: z.object({ status: z.literal("unavailable"), reason: z.string() }),
+  /** A whiteboard only: its layout faults (`BoardLayoutReport`). */
+  layout: z
+    .object({ status: z.string(), reason: z.string().optional() })
+    .passthrough()
+    .optional(),
 });
 
 const WriteAnchorSchema = z.object({

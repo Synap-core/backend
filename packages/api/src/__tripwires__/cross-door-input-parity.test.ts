@@ -938,6 +938,28 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; the caller is a language model. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `requireReadOnly`: a source's read refuses a verb that may write ───────
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      "INTERNAL ONLY. Connection sync (`readVerbPage`) says it about itself: the verb it runs is named by a tool row's mapping, so one that may change something is refused before the gate. A person running a verb means that verb, write or not. It can only NARROW. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.",
+  },
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — same rule as the tRPC door; an agent's write already meets the gate. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; the caller is a language model. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
   // ── `intentRequest`: what a POD APP asked, resolved by the Hub door only ──
   {
     service: "execute-capability",

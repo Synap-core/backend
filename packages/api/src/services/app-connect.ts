@@ -46,7 +46,6 @@ import {
   APP_PERSON_KEY_TYPE,
   apiKeys,
   apps,
-  oauthAuthorizationCodes,
   profiles,
   projects,
   users,
@@ -90,10 +89,20 @@ import {
 } from "./key-grant.js";
 import {
   oauthClientInstancePrefix,
+  oauthKeyInstanceId,
   parseOauthKeyInstanceId,
 } from "../routers/oauth/config.js";
 import { findOrCreateServiceAgentUser } from "./agent-identity-service.js";
-import { revokeConnectionRefreshTokens } from "../routers/oauth/refresh.js";
+import {
+  listConnectionSignIns,
+  revokeConnectionRefreshTokens,
+  revokeConnectionSignIn,
+} from "../routers/oauth/refresh.js";
+import {
+  familyKeysLastUsed,
+  moveSlotWebhooks,
+  sweepDeadOAuthKeys,
+} from "./app-key-slot.js";
 import { isSynapApp, type PodAppActsAs } from "../routers/oauth/config.js";
 import type { Context } from "../types/context.js";
 import { isAgentCaller } from "./library/agent-door.js";
@@ -1536,16 +1545,6 @@ export async function issueKey(args: {
 /** An access token a pod app gets at /token lives this long (F5). */
 export const APP_OAUTH_ACCESS_TTL_SECONDS = 60 * 60;
 
-/**
- * GC of a connection's dead keys (spec 17 risk R3): every refresh mints a new
- * key, ~24 a day per connection. Each mint deletes the connection's revoked
- * keys beyond the newest `APP_OAUTH_DEAD_KEYS_KEPT` (their grants cascade),
- * at most `APP_OAUTH_KEY_SWEEP_BATCH` per mint, so a connection holds one
- * live key and at most this many dead ones once swept.
- */
-export const APP_OAUTH_DEAD_KEYS_KEPT = 2;
-const APP_OAUTH_KEY_SWEEP_BATCH = 100;
-
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 
@@ -1871,6 +1870,13 @@ export async function connectOAuthApp(args: {
    * (`resolveAskPairs`): the short consent, whose approval ADDS.
    */
   ask?: readonly AppApprovedRequest[];
+  /**
+   * What the screen offered (permissions, pod-wide, pod place, templates),
+   * recorded as what the person answered (`recordConsentedDocument`). Absent:
+   * `permissions` and `podWide`. Null: the person answered nothing (an admin
+   * approved the app for the pod), so any earlier record is forgotten.
+   */
+  answered?: AccessAsked | null;
 }): Promise<{ appId: string; publicId: string; proposalId: string }> {
   assertOwnerCredential("connect an app", {
     agentUserId: args.ctx.agentUserId,
@@ -2007,11 +2013,117 @@ export async function connectOAuthApp(args: {
   // Synap app acts as them only while its document is unchanged
   // (`consentedDocumentHolds`). The consent screen was rendered from the
   // cached document this authorization just validated.
-  const { currentDocumentSha256 } =
-    await import("../routers/oauth/app-client.js");
-  const documentSha256 = await currentDocumentSha256(args.oauthClientId);
-  if (documentSha256) await repo.setConsentedDocument(app.id, documentSha256);
+  await recordConsentedDocument(repo, app.id, args.oauthClientId, {
+    asked:
+      args.answered !== undefined
+        ? args.answered
+        : {
+            permissions: args.permissions,
+            podWide: args.podWide ?? [],
+            podPlace: [],
+            templates: [],
+          },
+    ...(add ? { added: args.ask!.map((a) => a.permission) } : {}),
+  });
   return { appId: app.id, publicId: app.publicId, proposalId: proposal.id };
+}
+
+/**
+ * Record what a consent was given to, on the connection (founder, 28 Dec
+ * 2026: a signed-in app may reopen on another device with no new screen):
+ * the document's whole hash (the older check), its structural hash
+ * (`structuralDocumentSha256`), the name the person saw, and what the app
+ * asked, so a later sign-in can tell "already answered" from "asks for more"
+ * (`rememberedConnection`, consent.ts).
+ *
+ * A full consent records everything the screen offered (a permission left
+ * unticked was answered). A short ask (`added`) only ADDS what it showed to
+ * what was recorded before, and records nothing when nothing was: the person
+ * has then seen only part of the offer, so the next sign-in shows the screen.
+ */
+async function recordConsentedDocument(
+  repo: AppRepository,
+  appId: string,
+  oauthClientId: string,
+  consent: {
+    asked: {
+      permissions: readonly string[];
+      podWide: readonly string[];
+      podPlace?: readonly string[];
+      templates?: readonly string[];
+    } | null;
+    /** The permissions a short ask added. */
+    added?: readonly string[];
+  }
+): Promise<void> {
+  const { currentDocumentSha256, currentStructuralSha256, consentedAskOf } =
+    await import("../routers/oauth/app-client.js");
+  const { findClient } = await import("../routers/oauth/store.js");
+  const documentSha256 = await currentDocumentSha256(oauthClientId);
+  if (!documentSha256) return;
+  const client = await findClient(oauthClientId);
+  const uniq = (xs: readonly string[]) => [...new Set(xs)].sort();
+  let asked: {
+    permissions: string[];
+    podWide: string[];
+    podPlace: string[];
+    templates: string[];
+  } | null;
+  if (!consent.asked) {
+    asked = null;
+  } else if (consent.added) {
+    const offered = consent.asked;
+    const before = consentedAskOf((await repo.get(appId))?.metadata);
+    const added = new Set(consent.added);
+    asked = before
+      ? {
+          permissions: uniq([...before.permissions, ...added]),
+          podWide: uniq([
+            ...before.podWide,
+            ...offered.podWide.filter((p) => added.has(p)),
+          ]),
+          podPlace: uniq([
+            ...before.podPlace,
+            ...(offered.podPlace ?? []).filter((p) => added.has(p)),
+          ]),
+          templates: before.templates,
+        }
+      : null;
+  } else {
+    asked = {
+      permissions: uniq(consent.asked.permissions),
+      podWide: uniq(consent.asked.podWide),
+      podPlace: uniq(consent.asked.podPlace ?? []),
+      templates: uniq(consent.asked.templates ?? []),
+    };
+  }
+  await repo.setConsentedDocument(appId, documentSha256, {
+    structuralSha256: await currentStructuralSha256(oauthClientId),
+    clientName: client?.clientName ?? null,
+    asked,
+  });
+}
+
+/**
+ * A sign-in on a new browser went through on the consent already given: the
+ * audit line says so (`reuse_consent`).
+ */
+export async function recordRememberedConsent(args: {
+  appId: string;
+  ownerUserId: string;
+  oauthClientId: string;
+}): Promise<void> {
+  const repo = new AppRepository(db);
+  const app = await repo.get(args.appId);
+  if (!app) return;
+  const found = await repo.getByPublicId(app.publicId);
+  if (!found) return;
+  await recordAppEvent(
+    found,
+    args.ownerUserId,
+    APP_EVENT_ACTIONS.reusedConsent,
+    { via: "oauth-remembered", oauthClientId: args.oauthClientId }
+  );
 }
 
 /**
@@ -2087,6 +2199,16 @@ interface AppOAuthKeyArgs {
   oauthClientId: string;
   /** `oauthKeyInstanceId(client, person)` — the connection's key slot. */
   instanceId: string;
+}
+
+/**
+ * Which sign-in (one browser) a key is minted for: its refresh family. `isNew`
+ * at the code exchange, before the family's first refresh token exists: a new
+ * sign-in ends no key it does not own (`app-key-slot.ts`, unmarked keys).
+ */
+export interface AppOAuthSignIn {
+  familyId: string;
+  isNew?: boolean;
 }
 
 /**
@@ -2236,7 +2358,7 @@ const PERSON_TOKEN_REFUSALS = {
  */
 async function mintPersonOAuthAccessKey(
   conn: Awaited<ReturnType<typeof loadAppOAuthConnection>>,
-  args: AppOAuthKeyArgs & { plainKey?: string }
+  args: AppOAuthKeyArgs & AppOAuthSignIn & { plainKey?: string }
 ): Promise<AppOAuthAccessKey> {
   const { app, found } = conn;
   const { mintPodAppPersonToken } = await import("./app-person-token.js");
@@ -2246,6 +2368,8 @@ async function mintPersonOAuthAccessKey(
     oauthClientId: args.oauthClientId,
     personUserId: app.ownerUserId,
     expiresAt,
+    familyId: args.familyId,
+    isNewSignIn: args.isNew === true,
     ...(args.plainKey ? { plainKey: args.plainKey } : {}),
   });
   if (!minted.ok) {
@@ -2260,8 +2384,9 @@ async function mintPersonOAuthAccessKey(
     actsAs: "person",
     expiresAt: expiresAt.toISOString(),
   });
-  await moveSlotWebhooks(app.ownerUserId, args.instanceId, minted.keyId);
-  await sweepDeadOAuthKeys(app.ownerUserId, args.instanceId);
+  const slot = { holderUserId: app.ownerUserId, instanceId: args.instanceId };
+  await moveSlotWebhooks(slot, minted.keyId);
+  await sweepDeadOAuthKeys(slot);
   return appOAuthAnswer(
     conn,
     {
@@ -2291,12 +2416,15 @@ async function mintPersonOAuthAccessKey(
  * live pod app connection for this client, has nothing approved, or the
  * person is no longer a human user.
  *
+ * One live key per SIGN-IN (0592): the mint replaces the key of its own
+ * refresh family (`familyId`) and leaves the person's other browsers alone.
+ *
  * `plainKey`: the refresh grant passes the key its successor refresh token
  * re-derives (`successorAccessToken`, refresh.ts), so the reuse grace can hand
  * this same key back (`reuseAppOAuthAccessKey`). Random otherwise.
  */
 export async function mintAppOAuthAccessKey(
-  args: AppOAuthKeyArgs & { plainKey?: string }
+  args: AppOAuthKeyArgs & AppOAuthSignIn & { plainKey?: string }
 ): Promise<AppOAuthAccessKey> {
   return mintPersonOAuthAccessKey(await loadAppOAuthConnection(args), args);
 }
@@ -2305,7 +2433,7 @@ export async function mintAppOAuthAccessKey(
  * The refresh reuse grace (spec 17 PB3b): hand back the connection's LIVE key
  * when it is the one `accessToken` names, instead of minting. A mint would
  * revoke the copy the other caller already holds (one live key per
- * connection). Refused exactly like a mint (`loadAppOAuthConnection`), and its
+ * sign-in). Refused exactly like a mint (`loadAppOAuthConnection`), and its
  * reach is re-derived from the CURRENT approval, so a grace never reaches more
  * than a mint would; its expiry is kept, never extended. null when that key is
  * not the slot's live key, or the approval now needs other scopes: the caller
@@ -2387,72 +2515,6 @@ async function reusePersonOAuthAccessKey(
 }
 
 /**
- * A pod app's webhook subscriptions follow its connection, not one access
- * token (PB4). A subscription records the key that created it (0335, ON
- * DELETE CASCADE) and is delivered only while that key is live and only what
- * its grant reads (jobs `webhook-worker`). A pod app's key lives 1 h, so at
- * each mint the subscriptions of the connection's earlier keys (this agent ×
- * this key slot) move onto the new one: delivery keeps the liveness and grant
- * rules, now read from the connection's CURRENT key, and the GC's delete of
- * an old key no longer takes them along. Between a token's expiry and the
- * app's next refresh nothing is delivered (no live key). Revoking the app
- * deletes them (`revokeApp`).
- */
-async function moveSlotWebhooks(
-  /** Who holds the slot's keys: the app's agent, or the person (a Synap app). */
-  holderUserId: string,
-  instanceId: string,
-  keyId: string
-): Promise<void> {
-  await db
-    .update(webhookSubscriptions)
-    .set({ apiKeyId: keyId })
-    .where(
-      inArray(
-        webhookSubscriptions.apiKeyId,
-        db
-          .select({ id: apiKeys.id })
-          .from(apiKeys)
-          .where(
-            and(
-              eq(apiKeys.userId, holderUserId),
-              eq(apiKeys.instanceId, instanceId),
-              ne(apiKeys.id, keyId)
-            )
-          )
-      )
-    );
-}
-
-/** The GC behind `APP_OAUTH_DEAD_KEYS_KEPT`: one connection's key slot only. */
-async function sweepDeadOAuthKeys(
-  /** Who holds the slot's keys: the app's agent, or the person (a Synap app). */
-  holderUserId: string,
-  instanceId: string
-): Promise<void> {
-  const dead = await db
-    .select({ id: apiKeys.id })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.userId, holderUserId),
-        eq(apiKeys.instanceId, instanceId),
-        eq(apiKeys.isActive, false)
-      )
-    )
-    .orderBy(drizzleSql`${apiKeys.createdAt} desc`)
-    .limit(APP_OAUTH_KEY_SWEEP_BATCH)
-    .offset(APP_OAUTH_DEAD_KEYS_KEPT);
-  if (dead.length === 0) return;
-  await db.delete(apiKeys).where(
-    inArray(
-      apiKeys.id,
-      dead.map((k) => k.id)
-    )
-  );
-}
-
-/**
  * Is this key one a pod app was minted at /token — held by the agent of an
  * `apps` row with mode 'oauth'? What `/revoke` (RFC 7009) widens its
  * revocable set with (`isOAuthMintedKey`, routes.ts).
@@ -2464,6 +2526,138 @@ export async function isPodAppAgent(agentUserId: string): Promise<boolean> {
     .where(and(eq(apps.agentUserId, agentUserId), eq(apps.mode, "oauth")))
     .limit(1);
   return !!row;
+}
+
+// ─── Where a pod app is signed in (0592) ─────────────────────────────────────
+
+/** One browser signed in to a pod app, as its owner reads it. */
+export interface AppSignIn {
+  /** The sign-in's id (its refresh family): what "Sign out" names. */
+  id: string;
+  /** When the person signed in there; null when no longer on record. */
+  signedInAt: Date | null;
+  /** The last time the app used or renewed its access there. */
+  lastActiveAt: Date;
+}
+
+/** The owner's own live pod app connection, for the doors below. */
+async function loadOwnConnection(args: {
+  publicId: string;
+  ownerUserId: string;
+}): Promise<AppWithGrants> {
+  const found = await loadOwnedApp(args.publicId, args.ownerUserId);
+  assertNotRevoked(found);
+  if (found.app.mode !== "oauth" || !found.app.oauthClientId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Only an app you signed in to has browsers to sign out.",
+    });
+  }
+  return found;
+}
+
+/**
+ * The browsers signed in to a pod app, the most recently active first.
+ * Signing in on a second browser no longer ends the first (0592), so this list
+ * is how a person sees, and ends, a sign-in that is not theirs.
+ */
+export async function appSignIns(args: {
+  publicId: string;
+  ownerUserId: string;
+}): Promise<AppSignIn[]> {
+  const { app } = await loadOwnConnection(args);
+  const signIns = await listConnectionSignIns(app.id);
+  const used = await familyKeysLastUsed(
+    {
+      holderUserId: app.ownerUserId,
+      instanceId: oauthKeyInstanceId(app.oauthClientId!, app.ownerUserId),
+    },
+    signIns.map((s) => s.familyId)
+  );
+  return signIns
+    .map((s) => {
+      const lastUsed = used.get(s.familyId);
+      return {
+        id: s.familyId,
+        signedInAt: s.signedInAt,
+        lastActiveAt:
+          lastUsed && lastUsed > s.renewedAt ? lastUsed : s.renewedAt,
+      };
+    })
+    .sort((a, b) => b.lastActiveAt.getTime() - a.lastActiveAt.getTime());
+}
+
+/**
+ * Sign ONE browser out of a pod app: its refresh family and its access key
+ * stop now; the app's access and the other browsers stay. The person's own
+ * act, and it only takes access away.
+ */
+export async function signOutAppBrowser(args: {
+  publicId: string;
+  ownerUserId: string;
+  signInId: string;
+  actorAgentUserId?: string | null;
+  actorKeyType?: string | null;
+}): Promise<{ signedOut: true }> {
+  assertOwnerCredential("sign an app out", {
+    agentUserId: args.actorAgentUserId,
+    keyType: args.actorKeyType,
+  });
+  const { app } = await loadOwnConnection(args);
+  const ended = await revokeConnectionSignIn(
+    app.id,
+    args.signInId,
+    `Signed out of ${app.name} by the person`
+  );
+  if (!ended) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "That browser is already signed out.",
+    });
+  }
+  return { signedOut: true };
+}
+
+/**
+ * Sign EVERY browser out of a pod app, keeping what the person allowed it: all
+ * refresh families, all keys with their grants, and any sign-in approved but
+ * not finished. The connection's webhooks wait on a dead key (nothing is
+ * delivered) until the person signs in again (`moveSlotWebhooks`).
+ */
+export async function signOutAppEverywhere(args: {
+  publicId: string;
+  ownerUserId: string;
+  actorAgentUserId?: string | null;
+  actorKeyType?: string | null;
+}): Promise<{ signedOut: true }> {
+  assertOwnerCredential("sign an app out", {
+    agentUserId: args.actorAgentUserId,
+    keyType: args.actorKeyType,
+  });
+  const found = await loadOwnConnection(args);
+  // The sign-ins first, those being made included, then the keys (as
+  // `revokeApp`): a refresh or a sign-in already minting is refused after this
+  // and ends the key it minted.
+  await revokeConnectionRefreshTokens(found.app.id);
+  await revokeAppKeys(
+    found,
+    args.ownerUserId,
+    `Signed out of ${found.app.name} everywhere by the person`
+  );
+  return { signedOut: true };
+}
+
+/**
+ * Delete the webhook subscriptions held by any key of an app, live or dead:
+ * delivery already stops with the keys, and a row left behind would come back
+ * on the next key of a re-consent (`moveSlotWebhooks`).
+ */
+async function deleteAppWebhooks(publicId: string): Promise<void> {
+  const keyIds = await new AppRepository(db).keyIdsFor(publicId);
+  if (keyIds.length === 0) return;
+  await db
+    .delete(webhookSubscriptions)
+    .where(inArray(webhookSubscriptions.apiKeyId, keyIds));
 }
 
 /**
@@ -2490,9 +2684,9 @@ export async function revokeApp(args: {
     args.ownerUserId,
     args.podAdmin
   );
-  // A pod app's refresh tokens die FIRST (I6): a refresh after this is
-  // `invalid_grant`, and one already minting fails its rotation and revokes
-  // the key it minted, so no key outlives the revoke below.
+  // A pod app's sign-ins die FIRST (I6), its refresh tokens and its
+  // authorization codes: a refresh or a code after this is `invalid_grant`, and
+  // one already minting is refused and ends the key it minted.
   if (found.app.mode === "oauth") {
     await revokeConnectionRefreshTokens(found.app.id);
   }
@@ -2509,20 +2703,9 @@ export async function revokeApp(args: {
       emitProposalReviewed(id, null, "withdrawn", args.ownerUserId);
     }
   }
-  // Its webhook subscriptions go with it: delivery already stops with the
-  // keys, and a key-bound row left behind would come back on the next key of
-  // a re-consent (`moveSlotWebhooks`).
-  const keyIds = await repo.keyIdsFor(found.app.publicId);
-  if (keyIds.length > 0) {
-    await db
-      .delete(webhookSubscriptions)
-      .where(inArray(webhookSubscriptions.apiKeyId, keyIds));
-  }
-  const revokedKeys = await revokeAppKeys(
-    found,
-    args.ownerUserId,
-    `App revoked: ${found.app.name}`
-  );
+  const reason = `App revoked: ${found.app.name}`;
+  await deleteAppWebhooks(found.app.publicId);
+  const revokedKeys = await revokeAppKeys(found, args.ownerUserId, reason);
   // Its write mode goes back to where every new connection starts (F6):
   // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
@@ -2533,18 +2716,17 @@ export async function revokeApp(args: {
       createdBy: args.ownerUserId,
     });
   }
-  // A pod app's authorization codes still waiting to be redeemed are burned
-  // (I6): a code issued before the revoke must not mint after it.
-  await db
-    .update(oauthAuthorizationCodes)
-    .set({ consumedAt: new Date() })
-    .where(
-      and(
-        eq(oauthAuthorizationCodes.appId, found.app.id),
-        isNull(oauthAuthorizationCodes.consumedAt)
-      )
-    );
   await repo.revoke(found.app.id);
+  // Once more, now that the row is revoked and nothing can start on it
+  // (`startRefreshFamily`, `loadAppOAuthConnection`): a sign-in or a refresh
+  // that was minting during the first pass may have left a family, an active
+  // key, or the webhooks it moved onto that key. Connecting the app again
+  // revives this same row, and them with it (0592).
+  if (found.app.mode === "oauth") {
+    await revokeConnectionRefreshTokens(found.app.id);
+    await deleteAppWebhooks(found.app.publicId);
+    await revokeAppKeys(found, args.ownerUserId, reason);
+  }
   await recordAppEvent(found, args.ownerUserId, APP_EVENT_ACTIONS.revoked, {
     revokedKeys,
     withdrawnRequests: withdrawn.length,
@@ -2804,7 +2986,7 @@ export async function narrowApp(args: {
   const repo = new AppRepository(db);
   await repo.setApprovedRequests(found.app.id, keep);
   if (found.app.mode === "oauth") {
-    // The connection's live key, whoever holds it: the person's token (every
+    // The connection's live keys, one per signed-in browser, whoever holds them: the person's token (every
     // pod app since 12 Nov 2026) or, for a connection not refreshed since,
     // its agent's. Its grants go with it (`revokeAppKeys`).
     await revokeAppKeys(
@@ -4021,10 +4203,10 @@ export async function connectOAuthAppAccess(args: {
       message: "The connection could not be approved.",
     });
   }
-  const { currentDocumentSha256 } =
-    await import("../routers/oauth/app-client.js");
-  const documentSha256 = await currentDocumentSha256(args.oauthClientId);
-  if (documentSha256) await repo.setConsentedDocument(app.id, documentSha256);
+  await recordConsentedDocument(repo, app.id, args.oauthClientId, {
+    asked: args.asked,
+    ...(args.add ? { added: args.add.permissions } : {}),
+  });
   return { appId: app.id, publicId: app.publicId, proposalId: proposal.id };
 }
 

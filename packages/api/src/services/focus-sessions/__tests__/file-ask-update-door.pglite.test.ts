@@ -723,7 +723,8 @@ describe("the block door: a re-pose of an open question is not a new question (l
     expect(
       await fileAsk({
         ...base,
-        blockedReason: "permission",
+        // Not "permission": a yes/no one with no request is refused.
+        blockedReason: "credential",
         ask: { mode: "confirm", prompt: "May I ship it?", dedupeKey: "rb" },
       })
     ).toMatchObject({ status: "blocked", askCost: { askedTodayByAgent: 2 } });

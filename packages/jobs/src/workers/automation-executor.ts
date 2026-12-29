@@ -1681,7 +1681,8 @@ async function executeAutomationFlow(params: {
                             includeDocuments?: boolean;
                           },
                           context,
-                          workspaceId
+                          workspaceId,
+                          ownerId
                         );
                         break;
                       case "runs_query":
@@ -1995,7 +1996,8 @@ async function executeAutomationFlow(params: {
               output = await executeMessagesQueryStep(
                 data,
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }

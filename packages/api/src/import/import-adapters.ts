@@ -38,8 +38,8 @@ const ATTACHMENT_EXT =
  * Reduce a wikilink target to the NOTE NAME used for resolution.
  * Obsidian links can be bare (`Page`), path-qualified (`folder/sub/Page`), or
  * carry a heading (`Page#H`). Resolution matches on the basename (the note's
- * filename without folders), so `5. Projects/.../Hashguard` resolves to the
- * note `Hashguard`. Exported for reuse by the resolver + tests.
+ * filename without folders), so `5. Projects/.../Lantern` resolves to the
+ * note `Lantern`. Exported for reuse by the resolver + tests.
  */
 export function wikilinkBasename(target: string): string {
   const noHeading = target.split("#")[0].trim();

@@ -14,8 +14,8 @@ const structure: VaultStructure = {
   projects: [
     {
       ref: "vproject0",
-      name: "WineSafe",
-      folder: "5. Projects/WineSafe",
+      name: "TrailMate",
+      folder: "5. Projects/TrailMate",
       notes: 4,
       signal: "folder",
       tickedByDefault: false,
@@ -26,7 +26,7 @@ const structure: VaultStructure = {
   views: [
     {
       ref: "vview0",
-      name: "WineSafe",
+      name: "TrailMate",
       viewType: "list",
       basis: "project",
       projectRef: "vproject0",

@@ -501,6 +501,9 @@ export async function readVerbPage(
     verbId,
     parameters,
     ...(opts.liveRead ? { liveRead: true } : {}),
+    // A source is only ever read: a mapping is data, so the verb it names is
+    // refused at the run door unless that verb changes nothing.
+    requireReadOnly: true,
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
     connectionSelector: { connectionId: ctx.connectionId },

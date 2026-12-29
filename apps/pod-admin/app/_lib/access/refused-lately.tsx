@@ -8,10 +8,10 @@
  *  - One row per level a refusal tried ("Tried to see agents and tools"),
  *    with how often and when (`refusedRowsView`). Each row is a door to its
  *    request's Review page.
- *  - Allow (the remedy beside the problem) when the key has an open request:
- *    the whole request, exactly what it asks. When the pod holds it back
- *    (its computer's limit must rise), nothing changed and the row offers
- *    Review instead, where the page says so first. No request → no Allow.
+ *  - Allow (the remedy beside the problem) on a "see" row when the key's open
+ *    request asks exactly what it shows. Otherwise, or when the pod holds it
+ *    back (its computer's limit must rise), the row offers Review instead,
+ *    where the page says it first. No request → neither.
  *  - No refusal → no section. A failed read is a small line with Retry,
  *    never an empty section, and never hides the rest of the panel.
  */
@@ -114,8 +114,8 @@ function RefusedRow({ row }: { row: RefusedRowView }) {
       />
       <span className="min-w-0 flex-1 type-meta">{sentence}</span>
       <span className="type-meta text-foreground/65">{row.meta}</span>
-      {row.canAllow && row.requestId && row.href ? (
-        needsReview ? (
+      {row.requestId && row.href ? (
+        needsReview || !row.canAllow ? (
           <Button
             as={Link}
             href={row.href}
@@ -136,7 +136,7 @@ function RefusedRow({ row }: { row: RefusedRowView }) {
             isLoading={busyId === row.requestId}
             aria-label={t("access.request.allowOne", { title: row.sentence })}
             onPress={async () => {
-              const out = await allow(row.requestId!, {
+              const out = await allow(row.requestId!, row.shown, {
                 proposed: t("access.panel.refused.sent"),
               });
               if (out === "review") setNeedsReview(true);

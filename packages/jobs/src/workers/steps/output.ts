@@ -48,6 +48,7 @@ import {
   MessageRole,
   MessageAuthorType,
 } from "@synap/database/schema";
+import { channelVisibilityWhere } from "@synap/database/channel-visibility";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { oweEvent } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
@@ -1173,9 +1174,10 @@ export async function executeOutputStep(
       //
       // The predicate is the WRITE twin of the `messages_query` READ check
       // (`executeMessagesQueryStep`): the channel must live in the automation's
-      // own workspace or be pod-wide. A RUN IN NO SPACE (`workspaceId` null)
-      // names no workspace, so NULL must NOT mean "anything goes": it is
-      // restricted to pod-wide channels only. Such a flow reaches a workspace channel via the
+      // own workspace or be pod-wide, and be one the owner may read. A RUN IN NO
+      // SPACE (`workspaceId` null) names no workspace, so NULL must NOT mean
+      // "anything goes": it is restricted to pod-wide channels only. Such a flow
+      // reaches a workspace channel via the
       // context-derived paths (`channelEntityRef` / `channelType`), which
       // resolve against the run's own scope.
       //
@@ -1196,7 +1198,9 @@ export async function executeOutputStep(
                   eq(channels.workspaceId, workspaceId),
                   isNull(channels.workspaceId)
                 )
-              : isNull(channels.workspaceId)
+              : isNull(channels.workspaceId),
+            // And one the owner may read, as every channel write door asks.
+            channelVisibilityWhere(ownerId)
           ),
           columns: { id: true },
         });

@@ -72,6 +72,7 @@ import {
 } from "@synap-core/types/blocks";
 import {
   HtmlBlockError,
+  htmlCodeMarks,
   htmlReadableText,
   replaceHtmlBlock,
 } from "./html-blocks.js";
@@ -636,6 +637,20 @@ export function isWholeRewrite(
     j = pj + 1;
   }
   return changed > total * WHOLE_REWRITE_SHARE;
+}
+
+// ─── Does an edit change a page's code ──────────────────────────────────────
+
+/**
+ * Does `after` change the code of an HTML page (`htmlCodeMarks` says what
+ * counts and what it cannot see)? Compared as lists in document order, so a
+ * moved, added, removed or edited script counts. Text, style and markup that
+ * carry no code do not. Markdown has none: pass only an HTML body.
+ */
+export function changesPageCode(before: string, after: string): boolean {
+  const was = htmlCodeMarks(before);
+  const now = htmlCodeMarks(after);
+  return was.length !== now.length || was.some((mark, i) => mark !== now[i]);
 }
 
 // ─── Previews ────────────────────────────────────────────────────────────────

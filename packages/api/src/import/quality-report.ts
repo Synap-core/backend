@@ -33,7 +33,21 @@ export type QualityFoldedRecord = {
   keptTitle?: string;
   /** Units engine: the unit left out, by its place in its note. */
   unit?: number;
+  /** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+  text?: string;
 };
+
+export const LEFT_OUT_TEXT_MAX = 600;
+
+/** A passage cut at the last word that fits, marked "…". Pure. */
+function capPassage(text: string): string {
+  if (text.length <= LEFT_OUT_TEXT_MAX) return text;
+  const head = text
+    .slice(0, LEFT_OUT_TEXT_MAX + 1)
+    .replace(/\s+\S*$/, "")
+    .slice(0, LEFT_OUT_TEXT_MAX);
+  return `${head}…`;
+}
 
 export type ImportQualityReport = {
   /** 0–100 composite score (heuristic, not academic) */
@@ -808,6 +822,7 @@ export function buildImportQualityReport(
           keptPastCap?: boolean;
           skipReason?: string;
           unit?: number;
+          text?: string;
         } =>
           typeof f === "object" &&
           f !== null &&
@@ -823,9 +838,12 @@ export function buildImportQualityReport(
     // Named as kept only when it is made.
     ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
     ...(typeof f.unit === "number" ? { unit: f.unit } : {}),
+    ...(typeof f.text === "string" ? { text: capPassage(f.text) } : {}),
   }));
   // The units engine (plan 4ad38d8f) folds nothing: it leaves units out, each
-  // with the model's reason (founder decision 4), said in its own words.
+  // with the model's reason (founder decision 4). The review lists them from
+  // `foldedRecords`; the finding only counts them, for readers with no review
+  // screen (the CLI), so the passages are said once.
   const unitsEngine =
     typeof stats.units === "object" && stats.units !== null
       ? (stats.units as Record<string, unknown>)
@@ -834,9 +852,7 @@ export function buildImportQualityReport(
     findings.push({
       id: "units-left-out",
       severity: "info",
-      message: `${foldedRecords.length} unit(s) of the notes were left out, each with its reason: ${listed(
-        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
-      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      message: `${foldedRecords.length} passage(s) of the notes were left out, each with its reason; the review lists them.`,
       metric: foldedRecords.length,
     });
   } else if (foldedRecords.length > 0) {

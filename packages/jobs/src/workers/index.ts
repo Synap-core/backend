@@ -264,6 +264,7 @@ import {
   INTERACTION_SWEEP_QUEUE,
 } from "./interaction-note.js";
 import {
+  CONNECTION_SYNC_RUN_EXPIRE_SECONDS,
   CONNECTION_SYNC_RUN_QUEUE,
   handleConnectionSyncRun,
 } from "./connection-sync-run.js";
@@ -680,6 +681,10 @@ const LONG_WALK_QUEUES = new Map<string, number>([
   // a long analyze was expired while it ran and redelivered, so the corpus
   // was structured twice at once.
   [IMPORT_CORPUS_QUEUE, IMPORT_CORPUS_EXPIRE_SECONDS],
+  // A connection sync (connection-sync-run.ts): the tick walks every
+  // connection. A run that dies loses nothing (offsets are saved per page) and
+  // the next tick goes on, so no redelivery is needed.
+  [CONNECTION_SYNC_RUN_QUEUE, CONNECTION_SYNC_RUN_EXPIRE_SECONDS],
 ]);
 
 /**

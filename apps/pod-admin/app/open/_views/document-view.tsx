@@ -74,6 +74,12 @@
  * document is read again and the page becomes it, the decided line above.
  * Refused here, the line says so and the document stays absent. While the
  * reads that say which are answering, the page waits: no "not found" flashes.
+ *
+ * BESIDE a page (`frame`, the beside panel): the same body, under the
+ * document's name and Share alone. The address is the page's it sits beside,
+ * so no `?at=` and no `?change=` of it is read, and what moves an address or
+ * configures (versions, Source, the look, facts, Advanced) stays on the
+ * document's own page, one step away (the panel's "Open as a page").
  */
 
 import { useState } from "react";
@@ -112,8 +118,16 @@ import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
+import type { ObjectPageProps } from "../../_lib/object/object-page";
+import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
-import { OpenFailure, OpenLoading, OpenObject, openWidth } from "../open-shell";
+import {
+  OpenFailure,
+  OpenLoading,
+  OpenObject,
+  openPath,
+  openWidth,
+} from "../open-shell";
 import {
   ProposedChangesDoor,
   useProposedChanges,
@@ -144,10 +158,13 @@ const TYPE_LABEL: Record<string, string> = {
 export function DocumentView({
   id,
   breadcrumb,
+  frame,
 }: {
   id: string;
   /** The trail back, when this document opened on an object (`?surface=`). */
   breadcrumb?: ObjectCrumb[];
+  /** Where it draws; absent: its own page (the reader, or the card). */
+  frame?: ObjectFrame;
 }) {
   const query = trpc.documents.get.useQuery(
     { documentId: id, format: "raw" },
@@ -170,7 +187,7 @@ export function DocumentView({
   const editorDrawsEdits = useDrawsProposedEdit(editorSubject, workspaceId);
   // A past version named by the address (`?at=`, `?compare=`): read-only.
   const version = useVersionAddress();
-  const past = isPastAddress(version.address);
+  const past = !frame && isPastAddress(version.address);
   // The waiting change is a mode of the editor when the editor can draw it.
   const inEditor = (change: PendingChange) =>
     editorDrawsEdits &&
@@ -180,6 +197,7 @@ export function DocumentView({
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
     opensItself: inEditor,
+    ownAddress: !frame,
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode>("read");
@@ -194,7 +212,12 @@ export function DocumentView({
   );
   const madePage = Boolean(madeFrom.data?.madeFrom);
 
-  if (query.isLoading) return <OpenLoading label="Loading document…" />;
+  if (query.isLoading)
+    return frame ? (
+      frame.loading("Loading document…")
+    ) : (
+      <OpenLoading label="Loading document…" />
+    );
   // No row under this id: a create of it may be waiting (its filer reserved
   // the id). Only then is anything more read; the page of a document that
   // exists reads what it read before.
@@ -205,6 +228,7 @@ export function DocumentView({
         proposed={proposed}
         documentFetching={query.isFetching}
         breadcrumb={breadcrumb}
+        frame={frame}
       />
     );
   }
@@ -215,11 +239,24 @@ export function DocumentView({
   // Word file): the named card, which still says what it is when the reader
   // may know.
   if (content.kind === "hidden" || (content.kind === "file" && !media)) {
-    return <BounceView type="document" id={id} viewerIsPodAdmin={false} />;
+    return (
+      <BounceView
+        type="document"
+        id={id}
+        viewerIsPodAdmin={false}
+        frame={frame}
+      />
+    );
   }
   const doc = query.data?.document;
   const fail = loadFailure(query.error, "Document");
   if (fail || !doc) {
+    if (frame)
+      return frame.failure({
+        kind: "document",
+        id,
+        failure: fail ?? couldNotLoad("Document"),
+      });
     return (
       <OpenFailure
         kind="document"
@@ -280,7 +317,7 @@ export function DocumentView({
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
   const source =
-    editorPage || changeShown || past ? null : documentSource(content);
+    frame || editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
   const showing: DocumentMode = source ? mode : "read";
@@ -320,6 +357,73 @@ export function DocumentView({
       onShowSource={source ? () => setMode("source") : undefined}
     />
   );
+  const body = past ? (
+    <VersionReading
+      documentId={id}
+      address={version.address}
+      go={version.go}
+      canRelease={mayRelease.can}
+      title={title}
+      viewerId={null}
+    />
+  ) : (
+    <InlineDocumentEditProvider value={inlineEdit}>
+      {/* A page made from a document says where it came from, and when
+              the document moved on (`_lib/personalize`). */}
+      {doc.type === "html" && (
+        <div className="px-3 py-1.5">
+          <SourceChangedNote pageId={id} />
+        </div>
+      )}
+      <ProposedChangesDoor changes={proposed}>
+        {/* Source stays a switch away without tearing Read down: the read
+                body stays mounted (hidden), so a running page or the editor
+                keeps its state and its own scroll when the reader comes back. */}
+        <div hidden={showing === "source"} data-document-read="">
+          {media ? (
+            <MediaView
+              media={media}
+              alt={mediaAlt(doc.title, null)}
+              size="full"
+            />
+          ) : editable ? (
+            <RenderedObject
+              subject={editorSubject}
+              workspaceId={workspaceId}
+              title={title}
+              roomDocumentId={id}
+              fill={editorPage}
+              fallback={() => readBody}
+            />
+          ) : (
+            readBody
+          )}
+        </div>
+        {showing === "source" && source && (
+          <DocumentSourceBody prepared={source} />
+        )}
+      </ProposedChangesDoor>
+    </InlineDocumentEditProvider>
+  );
+  const status: ObjectPageProps["header"]["status"] = living
+    ? { kind: "healthy", label: t("document.mark.live") }
+    : null;
+  if (frame)
+    return frame.object({
+      header: {
+        kind: "document",
+        title,
+        status,
+        secondaryActions: (
+          <ShareMenu
+            documentId={id}
+            path={openPath("document", id)}
+            madePage={madePage}
+          />
+        ),
+      },
+      children: body,
+    });
   return (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
@@ -340,15 +444,13 @@ export function DocumentView({
         breadcrumb,
         // A living document keeps its mark; no sentence about where it is
         // read or edited (founder, 4 Dec 2026).
-        status: living
-          ? { kind: "healthy", label: t("document.mark.live") }
-          : null,
+        status,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
         // with "Change look…" (the Look picker: the look saved for
         // everyone), then Page or Share (in the card; the reader's bar draws its own: one
         // either way), then the version chip: where its versions stand, and
-        // the door to its history beside.
+        // the door to its history.
         secondaryActions: (
           <>
             {editable && (
@@ -391,54 +493,7 @@ export function DocumentView({
         ],
       }}
     >
-      {past ? (
-        <VersionReading
-          documentId={id}
-          address={version.address}
-          go={version.go}
-          canRelease={mayRelease.can}
-          title={title}
-          viewerId={null}
-        />
-      ) : (
-        <InlineDocumentEditProvider value={inlineEdit}>
-          {/* A page made from a document says where it came from, and when
-              the document moved on (`_lib/personalize`). */}
-          {doc.type === "html" && (
-            <div className="px-3 py-1.5">
-              <SourceChangedNote pageId={id} />
-            </div>
-          )}
-          <ProposedChangesDoor changes={proposed}>
-            {/* Source stays a switch away without tearing Read down: the read
-                body stays mounted (hidden), so a running page or the editor
-                keeps its state and its own scroll when the reader comes back. */}
-            <div hidden={showing === "source"} data-document-read="">
-              {media ? (
-                <MediaView
-                  media={media}
-                  alt={mediaAlt(doc.title, null)}
-                  size="full"
-                />
-              ) : editable ? (
-                <RenderedObject
-                  subject={editorSubject}
-                  workspaceId={workspaceId}
-                  title={title}
-                  roomDocumentId={id}
-                  fill={editorPage}
-                  fallback={() => readBody}
-                />
-              ) : (
-                readBody
-              )}
-            </div>
-            {showing === "source" && source && (
-              <DocumentSourceBody prepared={source} />
-            )}
-          </ProposedChangesDoor>
-        </InlineDocumentEditProvider>
-      )}
+      {body}
     </OpenObject>
   );
 }
@@ -458,12 +513,14 @@ function MissingDocument({
   proposed,
   documentFetching,
   breadcrumb,
+  frame,
 }: {
   id: string;
   proposed: ProposedChanges;
   /** The document is being read again (right after a create approved here). */
   documentFetching: boolean;
   breadcrumb?: ObjectCrumb[];
+  frame?: ObjectFrame;
 }) {
   const namedId = proposed.justDecidedId ?? proposed.decidedChangeId;
   const named = trpc.proposals.get.useQuery(
@@ -499,9 +556,20 @@ function MissingDocument({
     retry: false,
   });
   if (uncreated.kind === "loading")
-    return <OpenLoading label="Loading document…" />;
+    return frame ? (
+      frame.loading("Loading document…")
+    ) : (
+      <OpenLoading label="Loading document…" />
+    );
   if (uncreated.kind === "none")
-    return <BounceView type="document" id={id} viewerIsPodAdmin={false} />;
+    return (
+      <BounceView
+        type="document"
+        id={id}
+        viewerIsPodAdmin={false}
+        frame={frame}
+      />
+    );
   return (
     <UncreatedDocumentPage
       id={id}
@@ -514,6 +582,7 @@ function MissingDocument({
           : undefined
       }
       breadcrumb={breadcrumb}
+      frame={frame}
     />
   );
 }
@@ -526,7 +595,7 @@ function MissingDocument({
  * exist yet. Decided without being applied (refused, undone), the request's
  * decided line and one sentence: the document was not created. The bar's
  * Share holds this page's link only (no Download a copy), and there is no
- * time door and no renderer switch: there is no document to copy, version or
+ * version chip and no renderer switch: there is no document to copy, version or
  * draw yet.
  */
 function UncreatedDocumentPage({
@@ -536,6 +605,7 @@ function UncreatedDocumentPage({
   proposed,
   spaceName,
   breadcrumb,
+  frame,
 }: {
   id: string;
   change: PendingChange;
@@ -543,29 +613,26 @@ function UncreatedDocumentPage({
   proposed: ProposedChanges;
   spaceName?: string;
   breadcrumb?: ObjectCrumb[];
+  frame?: ObjectFrame;
 }) {
   const t = openT();
   const title = proposedDocumentTitle(change) ?? t("document.untitled");
-  return (
-    <OpenObject
-      width={openWidth({ header: { kind: "document" } })}
-      // The proposed document reads at the reader's measure, as an edit does.
-      reader={readerLayout("document", { drawn: true, page: false })}
-      header={{
-        kind: "document",
-        title,
-        breadcrumb,
-        // Said in words, never by a colour alone.
-        status: {
-          kind: "unknown",
-          label: waiting
-            ? t("document.notCreated.mark")
-            : t("document.notCreated.markDecided"),
-        },
-      }}
-      facts={spaceName ? [{ label: "Space", value: spaceName }] : []}
-      advanced={{ ids: [{ label: "Document id", value: id }] }}
-    >
+  const page: ObjectPageProps = {
+    header: {
+      kind: "document",
+      title,
+      breadcrumb,
+      // Said in words, never by a colour alone.
+      status: {
+        kind: "unknown",
+        label: waiting
+          ? t("document.notCreated.mark")
+          : t("document.notCreated.markDecided"),
+      },
+    },
+    facts: spaceName ? [{ label: "Space", value: spaceName }] : [],
+    advanced: { ids: [{ label: "Document id", value: id }] },
+    children: (
       <ProposedChangesDoor changes={proposed}>
         <p
           data-document-not-created={waiting ? "waiting" : "decided"}
@@ -576,6 +643,15 @@ function UncreatedDocumentPage({
             : t("document.notCreated.decided")}
         </p>
       </ProposedChangesDoor>
-    </OpenObject>
+    ),
+  };
+  if (frame) return frame.object(page);
+  return (
+    <OpenObject
+      width={openWidth({ header: { kind: "document" } })}
+      // The proposed document reads at the reader's measure, as an edit does.
+      reader={readerLayout("document", { drawn: true, page: false })}
+      {...page}
+    />
   );
 }

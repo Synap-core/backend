@@ -25,9 +25,9 @@ import {
 const NOTE = "00000000-0000-4000-8000-00000000000a";
 
 const FORCES = [
-  "The strong force holds the nucleus of every atom together.",
-  "The weak force changes the identity of a quark inside a proton.",
-  "Gravity has no equation that works in the quantum world at all.",
+  "The stiff dough holds the crust of every loaf together.",
+  "The slack dough changes the shape of a bubble inside a crumb.",
+  "Hydration has no formula that works in the cold room at all.",
 ];
 const FILLER = "Another line of the same note, on the same subject. ".repeat(
   12
@@ -69,9 +69,9 @@ const structure = async () => {
     {
       structure: vi.fn(async () => ({
         entities: [
-          record("Strong", FORCES[0]!),
-          record("Weak and gravity", `${FORCES[1]}\n${FORCES[2]}`),
-          record("Gravity", FORCES[2]!),
+          record("Stiff", FORCES[0]!),
+          record("Slack and hydration", `${FORCES[1]}\n${FORCES[2]}`),
+          record("Hydration", FORCES[2]!),
         ],
         relations: [],
       })),
@@ -108,11 +108,11 @@ const foldedTitles = (folded: Array<{ title: string; reason: string }>) =>
 describe("a record folded as an older copy of its note hands its section on", () => {
   it("the section keeps its runner-up when the kept record folds", async () => {
     const { out, settled, made } = await settle([
-      olderCopy("00000000-0000-4000-8000-00000000000b", "Weak and gravity"),
+      olderCopy("00000000-0000-4000-8000-00000000000b", "Slack and hydration"),
     ]);
-    expect([...settled.folded.values()]).toEqual(["Weak and gravity"]);
+    expect([...settled.folded.values()]).toEqual(["Slack and hydration"]);
     // Ranked as the pick ranks: no signal, so the one covering more.
-    expect(made.map((op) => op.title)).toEqual(["Gravity"]);
+    expect(made.map((op) => op.title)).toEqual(["Hydration"]);
     const ref = made[0]!.ref!;
     expect(settled.operations).toContainEqual({
       op: "create_relation",
@@ -122,32 +122,32 @@ describe("a record folded as an older copy of its note hands its section on", ()
     });
     // Made, so no longer counted folded; the other sibling still is.
     expect(foldedTitles(out.stats.extractedFolded)).toEqual([
-      "Strong",
-      "Gravity",
+      "Stiff",
+      "Hydration",
     ]);
     takePromotedFolds(settled.promoted, out.stats, settled.linkedRefs);
-    expect(foldedTitles(out.stats.extractedFolded)).toEqual(["Strong"]);
+    expect(foldedTitles(out.stats.extractedFolded)).toEqual(["Stiff"]);
     expect(out.stats.extractedDropped["section-limit"]).toBe(1);
   });
 
   it("a runner-up that also repeats an older copy hands it to the next", async () => {
     const { out, settled, made } = await settle([
-      olderCopy("00000000-0000-4000-8000-00000000000b", "Weak and gravity"),
-      olderCopy("00000000-0000-4000-8000-00000000000c", "Gravity"),
+      olderCopy("00000000-0000-4000-8000-00000000000b", "Slack and hydration"),
+      olderCopy("00000000-0000-4000-8000-00000000000c", "Hydration"),
     ]);
-    expect(made.map((op) => op.title)).toEqual(["Strong"]);
+    expect(made.map((op) => op.title)).toEqual(["Stiff"]);
     // The folded runner-up was never made: it is not counted again.
-    expect([...settled.folded.values()]).toEqual(["Weak and gravity"]);
+    expect([...settled.folded.values()]).toEqual(["Slack and hydration"]);
     takePromotedFolds(settled.promoted, out.stats, settled.linkedRefs);
-    expect(foldedTitles(out.stats.extractedFolded)).toEqual(["Gravity"]);
+    expect(foldedTitles(out.stats.extractedFolded)).toEqual(["Hydration"]);
     expect(out.stats.extractedDropped["section-limit"]).toBe(1);
   });
 
   it("a section ends empty only when every candidate folds", async () => {
     const { settled, made } = await settle([
-      olderCopy("00000000-0000-4000-8000-00000000000b", "Weak and gravity"),
-      olderCopy("00000000-0000-4000-8000-00000000000c", "Gravity"),
-      olderCopy("00000000-0000-4000-8000-00000000000d", "Strong"),
+      olderCopy("00000000-0000-4000-8000-00000000000b", "Slack and hydration"),
+      olderCopy("00000000-0000-4000-8000-00000000000c", "Hydration"),
+      olderCopy("00000000-0000-4000-8000-00000000000d", "Stiff"),
     ]);
     expect(made).toEqual([]);
     expect(settled.promoted).toEqual([]);

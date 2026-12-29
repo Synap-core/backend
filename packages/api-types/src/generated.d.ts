@@ -3164,6 +3164,12 @@ export type LensScope = {
  */
 export interface NeedsYouAccessRequest {
 	/**
+	 * A request to widen a key only: the permissions it asks, when the card's
+	 * title names every one of them. A row's Allow sends exactly these; absent,
+	 * the card opens the request's page instead.
+	 */
+	asks?: readonly string[];
+	/**
 	 * What would be granted: issuer trust, an application's browser origin, or
 	 * an API key one of the person's computers asked them for (`api_key`, read
 	 * for its person, not only for admins; decision 68d37853, answer 25).
@@ -30366,6 +30372,15 @@ export interface OAuthAppOfferItem {
 	 */
 	projects?: OAuthAppOfferProject[];
 }
+/** One browser signed in to a pod app, as its owner reads it. */
+export interface AppSignIn {
+	/** The sign-in's id (its refresh family): what "Sign out" names. */
+	id: string;
+	/** When the person signed in there; null when no longer on record. */
+	signedInAt: Date | null;
+	/** The last time the app used or renewed its access there. */
+	lastActiveAt: Date;
+}
 /** How an app's writes land, as its page shows it. */
 export interface AppWriteModeView {
 	/**
@@ -30718,6 +30733,12 @@ export interface PodConsentView {
 	decision: "consent" | "silent";
 	/** Why the person decides on the screen; null when it is silent. */
 	reason: PodConsentReason | null;
+	/**
+	 * When silent, why: `pod` = a pod admin approved the app for everyone;
+	 * `remembered` = this person already accepted it and signs in on a new
+	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
+	 */
+	source?: "pod" | "remembered";
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -31043,6 +31064,11 @@ export interface RefusedLatelyRow {
 	readonly door: string;
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
+	/**
+	 * What that request asks: it can be more than this refusal (a later ask
+	 * merges in), so a row allows only when it shows all of it.
+	 */
+	readonly requestPermissions: readonly string[] | null;
 }
 export interface RoleReapplyResult {
 	/** Agents written now. */
@@ -37542,6 +37568,30 @@ export interface SpaceNeedCoverageResult {
 	/** The empty needs, in order. */
 	empty: string[];
 }
+/**
+ * Subset of the pod's `EffectiveProperty` (`@synap/database`) — what a
+ * renderer needs to drive schema-aware field widgets. Comes from
+ * `entities.get({ includeProfile })` / `profiles.get`.
+ */
+export interface EffectivePropertyDef {
+	id: string;
+	slug: string;
+	valueType: string;
+	constraints?: Record<string, unknown> | null;
+	uiHints?: Record<string, unknown> | null;
+	targetProfileId?: string | null;
+	required?: boolean;
+	defaultValue?: unknown;
+	displayOrder?: number;
+	/**
+	 * This property IS the profile's declared lifecycle (work model L1; the
+	 * pod's `EffectiveProperty.isLifecycle`). Absent = not declared here (an
+	 * older pod omits it) — never guessed.
+	 */
+	isLifecycle?: boolean;
+}
+/** A field's definition, as the shared planner and classifier read it. */
+export type MemberFieldDef = Pick<EffectivePropertyDef, "constraints" | "displayOrder" | "id" | "slug" | "uiHints" | "valueType">;
 export interface MemberRow {
 	relationId: string;
 	entityId: string;
@@ -37550,6 +37600,11 @@ export interface MemberRow {
 	kind: string;
 	/** Its place in the parent (0-based), null for a link nobody ordered. */
 	position: number | null;
+	/** The first of its kind's own fields that hold a value, in order (`fieldDefs`). */
+	fields: Array<{
+		slug: string;
+		value: unknown;
+	}>;
 }
 export interface MembersRead {
 	/** The link types this parent carries members under. */
@@ -37557,6 +37612,12 @@ export interface MembersRead {
 	members: MemberRow[];
 	/** Rows in all pages (a record at two positions counts twice). */
 	total: number;
+	/** What the service last said the parent holds; null when it never said. */
+	announced: number | null;
+	/** The members are still being read, or were never read yet. */
+	filling: boolean;
+	/** Kind → the definitions of the fields its rows carry. */
+	fieldDefs: Record<string, MemberFieldDef[]>;
 }
 /**
  * Shared shape and pure helpers for the entity-data half of the object graph.
@@ -38260,6 +38321,56 @@ export type PaginatedResponse<T> = {
 		offset: number;
 		total?: number;
 	};
+};
+declare const BOARD_LAYOUT_CODES: readonly [
+	"overlap",
+	"cut_by_section",
+	"bad_arrow",
+	"unreadable",
+	"no_sections",
+	"fake_title",
+	"too_small",
+	"list_as_cards",
+	"almost_aligned"
+];
+export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
+export interface BoardLayoutFault {
+	code: BoardLayoutCode;
+	/** The shapes concerned, the first {@link BOARD_LAYOUT_MAX_IDS}. */
+	shapes: string[];
+	/** How many shapes are concerned in all. */
+	count: number;
+	/** What is wrong, in one sentence. */
+	wrong: string;
+	/** How to fix it, in one sentence. */
+	fix: string;
+}
+/** What the check looked at. */
+export interface BoardLayoutCovers {
+	/** The whole board, one section, or what was just written and its neighbours. */
+	scope: "board" | "placed" | "section";
+	/** Pieces and arrows in that scope. */
+	pieces: number;
+	/** Those an agent placed: the only ones judged. */
+	judged: number;
+	/** Judged ones that could not be measured (turned, or with no stored size). */
+	notMeasured: number;
+}
+export type BoardLayoutReport = {
+	covers: BoardLayoutCovers;
+	/** Faults of the board outside the scope. */
+	elsewhere?: number;
+	faults?: BoardLayoutFault[];
+	/** Faults left out of `faults` by the cap. */
+	more?: number;
+	/** The answer in words. */
+	say: string;
+	status: "faults" | "nothing_to_check" | "ok";
+}
+/** The check did not run: never read it as "no fault". */
+ | {
+	reason: string;
+	status: "unavailable";
 };
 export type ViewRow = typeof views.$inferSelect;
 export type ResolvedScopedSurface = {
@@ -39235,6 +39346,8 @@ export interface SurfaceInspection {
 		reason: string;
 		status: "unavailable";
 	};
+	/** A whiteboard only: its layout faults. */
+	layout?: BoardLayoutReport;
 }
 export interface PodAttachedSurfaceRow {
 	/** The `links` row: one attachment. */
@@ -40465,6 +40578,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+	text?: string;
 	title: string;
 	/** Units engine: the unit left out, by its place in its note. */
 	unit?: number;
@@ -40644,6 +40759,22 @@ declare const intakeRuleSchema: z.ZodObject<{
 	}, z.core.$strict>>;
 }, z.core.$strict>;
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** Where a kind's members stand, as every status read shows it. */
+export interface MembersSummary {
+	/** Parents whose members are all read, of the parents known. */
+	parents: {
+		done: number;
+		known: number;
+	};
+	/** Member places read so far. */
+	read: number;
+	/** What the service says all the parents hold; null until it said so for each. */
+	announced: number | null;
+	/** Members are still missing (or none was ever read). */
+	filling: boolean;
+	/** Parents whose last read failed: they are tried again. */
+	failed: number;
+}
 /** Entities per profile slug — what a run FOUND, not what it read. */
 export type SyncProfileCounts = Record<string, {
 	created: number;
@@ -40951,11 +41082,13 @@ export interface SetupOffer {
 	/** The catalog kind of an installable offer (what the install door takes). */
 	catalogKind?: string;
 	/**
-	 * TRUE only when every verb it is known to call is one of THIS tool's verbs
-	 * declared `kind: "read"`, and nothing in it is unclassifiable. False for
-	 * anything that calls another tool's verb, an unknown verb, or a step this
-	 * reader cannot classify; false for every catalog package (its body is not
-	 * read here). Never a guess: false is the safe answer.
+	 * TRUE only when every verb it is known to call is PROVABLY a read by the
+	 * capability gate's own rule (a builtin in `READ_ONLY_BUILTIN_VERBS`, or a
+	 * verb whose authored declaration is a read that sends no body of its own),
+	 * and nothing in it is unclassifiable. False for an unknown verb, a step this
+	 * reader cannot classify, and every playbook (an agent run: its pod writes
+	 * are not bounded by its tools list); false for every catalog package (its
+	 * body is not read here). Never a guess: false is the safe answer.
 	 */
 	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
@@ -41117,6 +41250,14 @@ export interface SourceFeedKindSummary {
 		retryAt?: string;
 		setupUrl?: string;
 	} | null;
+	/**
+	 * The records inside this kind's records (its members): how far bringing
+	 * them in is, and why it stopped. Null: the kind read none.
+	 */
+	members: (MembersSummary & {
+		error: string | null;
+		failure: SourceFeedKindSummary["failure"];
+	}) | null;
 	/** The decision on the import this kind last waited on, once decided. */
 	lastImport?: {
 		decision: ImportDecision;
@@ -47274,7 +47415,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "recovery_code";
 					} | undefined;
 					raiseComputer?: boolean | undefined;
-					shown?: {
+					shown: {
 						areas?: {
 							activity?: "change" | "full" | "none" | "see" | undefined;
 							agents?: "change" | "full" | "none" | "see" | undefined;
@@ -47286,7 +47427,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						} | undefined;
 						computer: string[];
 						permissions: string[];
-					} | undefined;
+					};
 				};
 				meta: object;
 				output: AllowAccessRequestResult;
@@ -50584,6 +50725,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: AppWriteModeView;
+		}>;
+		signIns: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				publicId: string;
+			};
+			meta: object;
+			output: AppSignIn[];
+		}>;
+		signOutBrowser: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				publicId: string;
+				signInId: string;
+			};
+			meta: object;
+			output: {
+				signedOut: true;
+			};
+		}>;
+		signOutEverywhere: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				publicId: string;
+			};
+			meta: object;
+			output: {
+				signedOut: true;
+			};
 		}>;
 		updateAccess: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -57321,6 +57488,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
+				members?: {
+					announced: number | null;
+					error?: string | undefined;
+					failed: number;
+					failure?: {
+						errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "space_choice" | "target_missing" | "transient" | "unknown" | "validation";
+						remedy?: "choose_space" | "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
+						retryAt?: string | undefined;
+					} | undefined;
+					filling: boolean;
+					kind: string;
+					parents: {
+						done: number;
+						known: number;
+					};
+					read: number;
+				} | undefined;
 				mode?: "live" | undefined;
 				openableProfileSlugs: string[];
 				paused?: boolean | undefined;
@@ -78658,7 +78842,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
-				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;

@@ -3692,6 +3692,8 @@ export function reasonToRung(reason: string): string {
       return "releases-blocker-not-its-own";
     case PROPOSE_REASON.WHOLE_REWRITE:
       return "whole-rewrite";
+    case PROPOSE_REASON.PAGE_CODE_CHANGE:
+      return "page-code";
     case PROPOSE_REASON.APPROVED_SKILL_EDIT:
       return "approved-skill-edit";
     case PROPOSE_REASON.CRITERIA_CHANGE:

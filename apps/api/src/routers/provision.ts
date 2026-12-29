@@ -28,13 +28,12 @@
 import { Hono, type Context } from "hono";
 import { probeIntelligenceService } from "./provision-intelligence-probe.js";
 import { handHubKeyToIntelligence } from "./provision-hub-key-handover.js";
+import { isHubKeyLive, mintIsHubKey } from "./provision-hub-key-mint.js";
 import { z } from "zod";
-import { randomBytes, createHash } from "crypto";
-import bcrypt from "bcrypt";
+import { createHash } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { getSession } from "@synap/auth";
 import {
-  attachFullAccessGrant,
   encryptServiceKey,
   describeServingIntelligence,
   envIntelligenceEndpoint,
@@ -51,15 +50,11 @@ import {
   readControlPlaneEntitlement,
   readControlPlaneEntitlementSync,
   readControlPlaneLink,
+  readPodOwnerAccess,
   TrustedIssuerService,
   type ControlPlaneLink,
 } from "@synap/database";
-import { revokeApiKeys } from "@synap/database/api-key-revocation";
-import {
-  workspaces,
-  intelligenceServices,
-  apiKeys,
-} from "@synap/database/schema";
+import { workspaces, intelligenceServices } from "@synap/database/schema";
 
 import { courierStatus } from "@synap/auth";
 import {
@@ -358,83 +353,62 @@ provisionRouter.post("/register-intelligence", async (c) => {
     // Mint a FRESH pod-read key for THIS IS and return it so the IS stores it in
     // its directory (customer_refs.hubProtocolApiKey). That stored copy is the
     // single source of truth the IS presents on every callback — there is NO env
-    // var: a registry-minted random key is correct precisely because the IS keeps
-    // what we return here. (The pod keeps only the bcrypt hash, to validate.)
-    let hubProtocolApiKey = "";
-
+    // var. The pod keeps only the bcrypt hash, to validate. The swap is one
+    // locked transaction (provision-hub-key-mint.ts): per IS, never cross-IS.
+    // A failed mint hands out NOTHING: the caller gets an error and retries.
+    let minted: Awaited<ReturnType<typeof mintIsHubKey>>;
     try {
-      // Key the row PER-IS by serviceId (not a global "intelligence-hub-primary"),
-      // so connecting a SECOND intelligence service never clobbers this one's key.
-      // Each IS in the directory owns its own is_internal pod-read key.
-      const isHubId = SERVICE_ID;
-      const keyPrefix =
-        process.env.NODE_ENV === "production"
-          ? "synap_hub_live_"
-          : "synap_hub_test_";
-
-      hubProtocolApiKey = `${keyPrefix}${randomBytes(32).toString("hex")}`;
-      const keyHash = await bcrypt.hash(hubProtocolApiKey, 12);
-
-      // Replace only THIS IS's prior key (scoped per-IS — never cross-IS).
-      // Revoke through the one door first (drops the verification cache),
-      // then remove the replaced rows.
-      await revokeApiKeys(db, {
-        where: eq(apiKeys.hubId, isHubId),
-        reason: "Replaced by a re-provisioned IS key",
-      });
-      await db.delete(apiKeys).where(eq(apiKeys.hubId, isHubId));
-
-      const [isKey] = await db
-        .insert(apiKeys)
-        .values({
-          userId: "system",
-          keyName: `Intelligence Hub IS Key (${SERVICE_ID})`,
-          keyPrefix,
-          keyHash,
-          // TRUSTED Intelligence-Service pod-read key. keyType "is_internal" is the
-          // ONLY value that activates the X-Delegated-Operator-Id auth gate in
-          // hub-protocol-rest.ts, so the IS orchestrator can read the pod on behalf
-          // of the operator whose turn it is processing (operator-floor delegation).
-          // This is the SINGLE provisioning point for is_internal — gated above by a
-          // CP-signed ES256 JWT (type="provision", JWKS-verified, audience-pinned,
-          // serviceUrl matched to the JWT claim). No public mint path can set it.
-          keyType: "is_internal",
-          hubId: isHubId,
-          scope: ["hub-protocol.read", "hub-protocol.write"],
-          isActive: true,
-        })
-        .returning({ id: apiKeys.id });
-      // The IS's own service key: full reach, explicit (deny by default).
-      await attachFullAccessGrant({
-        apiKeyId: isKey.id,
-        principalUserId: "system",
-        onBehalfOf: "system",
-        expiresAt: null,
-        createdBy: "system",
-      });
-
-      logger.info(
-        { podId: payload.podId, serviceId: SERVICE_ID, keyPrefix },
-        "Minted per-IS pod-read key (is_internal) for IS directory"
-      );
+      minted = await mintIsHubKey(db, SERVICE_ID);
     } catch (keyErr) {
-      logger.warn(
+      logger.error(
         { err: keyErr },
-        "Failed to mint IS pod-read key — IS will lack outbound Hub access"
+        "Failed to mint IS pod-read key — nothing handed out, the caller may retry"
+      );
+      return c.json(
+        {
+          error: "Could not create the AI service key — try again",
+          retryable: true,
+        },
+        503
       );
     }
+    const hubProtocolApiKey = minted.plaintext;
+
+    // A later registration may have replaced this key while we attached its
+    // grant: then this key is dead. Hand out nothing; the caller retries and
+    // ends with the newer, live key.
+    if (!(await isHubKeyLive(db, minted.apiKeyId))) {
+      logger.warn(
+        { podId: payload.podId, serviceId: SERVICE_ID },
+        "IS pod-read key was replaced by a newer registration — nothing handed out"
+      );
+      return c.json(
+        {
+          error: "A newer registration replaced this key — try again",
+          retryable: true,
+        },
+        409
+      );
+    }
+
+    logger.info(
+      {
+        podId: payload.podId,
+        serviceId: SERVICE_ID,
+        keyPrefix: minted.keyPrefix,
+      },
+      "Minted per-IS pod-read key (is_internal) for IS directory"
+    );
 
     // Hand the fresh key to the IS ourselves (provision-hub-key-handover.ts):
     // the caller may be the installer, which keeps nothing, and without the
     // key the IS can never sync this pod's agents (its orchestrator). In the
-    // background, retried; the response still carries the key as before.
-    if (hubProtocolApiKey) {
-      void handHubKeyToIntelligence({
-        serviceUrl,
-        serviceApiKey,
-        hubProtocolApiKey,
-      });
-    }
+    // background, retried, and dropped if a newer key replaced this one; the
+    // response still carries the key as before.
+    void handHubKeyToIntelligence(
+      { serviceUrl, serviceApiKey, hubProtocolApiKey },
+      { stillLive: () => isHubKeyLive(db, minted.apiKeyId) }
+    );
 
     return c.json({ success: true, hubProtocolApiKey });
   } catch (err: any) {
@@ -931,6 +905,21 @@ export async function podDiagnosticsReader(
   return statusReader(c, cp);
 }
 
+/** `owner` of the details status: the pod's owner, none, or a failed read. */
+async function readOwnerForCp(): Promise<
+  | { read: "ok"; email: string; access: unknown }
+  | { read: "none" }
+  | { read: "failed" }
+> {
+  try {
+    const owner = await readPodOwnerAccess();
+    return owner ? { read: "ok", ...owner } : { read: "none" };
+  } catch (err) {
+    logger.warn({ err }, "provision status: owner read failed");
+    return { read: "failed" };
+  }
+}
+
 provisionRouter.get("/status", async (c) => {
   try {
     // The CP connection is POD-level state: the link the registration or
@@ -1152,6 +1141,11 @@ provisionRouter.get("/status", async (c) => {
       // the level, whether the host still reports, the open alerts. A failed
       // read is `{ read: "failed" }`, never "ok".
       resources: await podResourcesStatus(),
+      // Who owns this pod now, for the CP to reconcile its own record when an
+      // ownership notice was lost. Details readers only (the CP's signed call
+      // or a pod admin): never in the public answer above, it names an email.
+      // Same projection the ownership notice sends. A failed read says so.
+      owner: await readOwnerForCp(),
       // Split-brain status (for frontend banner + CP dashboard)
       ...(await (async () => {
         try {

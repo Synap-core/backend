@@ -31,14 +31,14 @@ const SLUGS = new Set([
 ]);
 
 const NOTE = [
-  "# Store SFTs rather than NFTs",
-  "Decision: store files as SFTs.",
-  "Pros: fungible per file, cheap to mint.",
-  "Cons: fewer marketplaces.",
+  "# Fit tubeless rather than clinchers",
+  "Decision: fit tubeless tyres on club wheels.",
+  "Pros: sealed per wheel, cheap to fit.",
+  "Cons: fewer workshops.",
   "",
   "# Other idea",
-  "A long unrelated paragraph about encryption keys and their rotation, written at some length so the note is not tiny.",
-  "Another paragraph about wallets, paymasters and fees, also long enough to keep the first section a minority of the note.",
+  "A long unrelated paragraph about locker numbers and their rotation, written at some length so the note is not tiny.",
+  "Another paragraph about memberships, treasurers and fees, also long enough to keep the first section a minority of the note.",
 ].join("\n");
 
 describe("rule 7: the excerpt is checked against the note", () => {
@@ -48,15 +48,15 @@ describe("rule 7: the excerpt is checked against the note", () => {
     const v = reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Store SFTs rather than NFTs",
+        title: "Fit tubeless rather than clinchers",
         excerpt:
-          "Pros: fungible per file,   cheap to mint.\nCons: fewer marketplaces.",
+          "Pros: sealed per wheel,   cheap to fit.\nCons: fewer workshops.",
       },
       source,
       SLUGS
     );
     expect(v.keep).toBe(true);
-    expect(v.excerpt).toContain("Cons: fewer marketplaces.");
+    expect(v.excerpt).toContain("Cons: fewer workshops.");
     expect(v.content).toBe(v.excerpt);
     expect(v.excerptRejected).toBe(false);
   });
@@ -65,8 +65,8 @@ describe("rule 7: the excerpt is checked against the note", () => {
     const v = reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Store SFTs rather than NFTs",
-        excerpt: "Pros: fungible per file, cheap to mint and very secure.",
+        title: "Fit tubeless rather than clinchers",
+        excerpt: "Pros: sealed per wheel, cheap to fit and very secure.",
       },
       source,
       SLUGS
@@ -81,13 +81,13 @@ describe("rule 7: the excerpt is checked against the note", () => {
     const v = reviewExtractedRecord(
       {
         slug: "knowledge",
-        title: "SFT pros",
-        properties: { excerpt: "Pros: fungible per file, cheap to mint." },
+        title: "Tubeless pros",
+        properties: { excerpt: "Pros: sealed per wheel, cheap to fit." },
       },
       source,
       SLUGS
     );
-    expect(v.content).toBe("Pros: fungible per file, cheap to mint.");
+    expect(v.content).toBe("Pros: sealed per wheel, cheap to fit.");
     expect(v.properties).not.toHaveProperty("excerpt");
   });
 });
@@ -99,29 +99,29 @@ describe("rule 8: no status, confidence or catch-all the note does not state", (
         researchStatus: "concluded",
         researchConfidence: "medium",
         decisionStatus: "accepted",
-        topic: "forces",
+        topic: "doughs",
       },
-      "Status: accepted. The strong force binds quarks."
+      "Status: accepted. The stiff dough binds grains."
     );
     expect(dropped.sort()).toEqual(["researchConfidence", "researchStatus"]);
-    expect(properties).toEqual({ decisionStatus: "accepted", topic: "forces" });
+    expect(properties).toEqual({ decisionStatus: "accepted", topic: "doughs" });
   });
 
   it("drops a catch-all value", () => {
     const { properties, dropped } = withoutInvention(
-      { industry: "Other", note: "Unknown", name: "Cilkoa" },
+      { industry: "Other", note: "Unknown", name: "Brimo" },
       undefined
     );
     expect(dropped.sort()).toEqual(["industry", "note"]);
-    expect(properties).toEqual({ name: "Cilkoa" });
+    expect(properties).toEqual({ name: "Brimo" });
   });
 
   it("a record with no excerpt loses every status it was given", () => {
     const v = reviewExtractedRecord(
       {
         slug: "research",
-        title: "Strong force",
-        description: "Binds quarks.",
+        title: "Stiff dough",
+        description: "Binds grains.",
         properties: {
           researchStatus: "concluded",
           researchConfidence: "medium",
@@ -140,18 +140,18 @@ describe("rule 8: no status, confidence or catch-all the note does not state", (
 
 describe("rule 6, widened: a record that restates a short file note is folded", () => {
   const short =
-    "# Strong force\nThe strong force binds quarks inside protons and neutrons.\nIt acts at a range of about one femtometre and is carried by gluons.";
-  const sourceTitle = "The strong force";
+    "# Stiff dough\nThe stiff dough binds grains inside crumb and crust.\nIt acts at a range of about one millimetre and is raised by bigas.";
+  const sourceTitle = "The stiff dough";
 
   it("research covering most of the note is not made, any kind", () => {
     for (const slug of ["research", "knowledge"]) {
       const v = reviewExtractedRecord(
         {
           slug,
-          title: "Strong force binds quarks",
-          description: "Binds quarks.",
+          title: "Stiff dough binds grains",
+          description: "Binds grains.",
           excerpt:
-            "The strong force binds quarks inside protons and neutrons.\nIt acts at a range of about one femtometre and is carried by gluons.",
+            "The stiff dough binds grains inside crumb and crust.\nIt acts at a range of about one millimetre and is raised by bigas.",
         },
         sourceText(short),
         SLUGS,
@@ -159,7 +159,7 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
       );
       expect(v.keep).toBe(false);
       expect(v.dropReason).toBe("restates-note");
-      expect(v.description).toBe("Binds quarks.");
+      expect(v.description).toBe("Binds grains.");
     }
   });
 
@@ -167,12 +167,12 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     const review = (
       slug: string,
       body: string,
-      excerpt = "It acts at a range of about one femtometre and is carried by gluons."
+      excerpt = "It acts at a range of about one millimetre and is raised by bigas."
     ) =>
       reviewExtractedRecord(
         {
           slug,
-          title: "Gluons carry the strong force",
+          title: "Bigas carry the stiff dough",
           excerpt,
         },
         sourceText(body),
@@ -184,8 +184,8 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
       dropReason: "restates-note",
     });
     // An act is one by its passage too (rule 9).
-    const todo = "- [ ] Measure the range of the force";
-    const choice = "We decided to measure it with gluons.";
+    const todo = "- [ ] Measure the range of the dough";
+    const choice = "We decided to measure it with bigas.";
     expect(review("task", `${short}\n${todo}`, todo).keep).toBe(true);
     expect(review("event", short).keep).toBe(true);
     expect(review("decision", `${short}\n${choice}`, choice).keep).toBe(true);
@@ -209,28 +209,28 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     const v = reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Store SFTs rather than NFTs",
+        title: "Fit tubeless rather than clinchers",
         excerpt: NOTE.split("\n").slice(0, 4).join("\n"),
       },
       sourceText(NOTE + "\n" + "x ".repeat(800)),
       SLUGS,
-      { sourceTitle: "SFT" }
+      { sourceTitle: "Tubeless" }
     );
     expect(v.keep).toBe(true);
   });
 
   it("a named kind is never folded (a node others link to)", () => {
-    const body = "Cilkoa makes cellulose packaging for food producers.";
+    const body = "Brimo makes rattan basketry for food producers.";
     const v = reviewExtractedRecord(
       {
         slug: "company",
-        title: "Cilkoa",
+        title: "Brimo",
         excerpt: body,
-        description: "Company, cellulose packaging.",
+        description: "Company, rattan basketry.",
       },
       sourceText(body),
       SLUGS,
-      { sourceTitle: "Cilkoa notes" }
+      { sourceTitle: "Brimo notes" }
     );
     expect(v.keep).toBe(true);
   });
@@ -253,23 +253,23 @@ describe("through deepStructureImportItems", () => {
 
   it("the quoted passage becomes the record's body; stats count hollow and invented", async () => {
     const out = await deepStructureImportItems(
-      [item("SFT", NOTE)],
+      [item("Tubeless", NOTE)],
       answering([
         {
           tempId: "a",
           profileSlug: "decision",
-          title: "Store SFTs rather than NFTs",
+          title: "Fit tubeless rather than clinchers",
           // A decision states its choice (rule 9).
           excerpt:
-            "Decision: store files as SFTs.\nPros: fungible per file, cheap to mint.\nCons: fewer marketplaces.",
+            "Decision: fit tubeless tyres on club wheels.\nPros: sealed per wheel, cheap to fit.\nCons: fewer workshops.",
           properties: { decisionStatus: "accepted" },
           confidence: 1,
         },
         {
           tempId: "b",
           profileSlug: "task",
-          title: "Wallets and paymasters",
-          description: "Fees can be paid by a paymaster.",
+          title: "Memberships and treasurers",
+          description: "Fees can be paid by a treasurer.",
           confidence: 1,
         },
       ]),
@@ -285,8 +285,8 @@ describe("through deepStructureImportItems", () => {
         properties?: Record<string, unknown>;
       }>
     ).filter((o) => o.op === "create_entity" && o.ref !== "src0");
-    const decision = made.find((o) => o.title?.startsWith("Store SFTs"));
-    expect(decision?.content).toContain("Cons: fewer marketplaces.");
+    const decision = made.find((o) => o.title?.startsWith("Fit tubeless"));
+    expect(decision?.content).toContain("Cons: fewer workshops.");
     expect(decision?.properties).not.toHaveProperty("decisionStatus");
     expect(out.stats.inventedFieldsDropped).toBe(1);
     expect(out.stats.extractedWithoutExcerpt).toBe(1);
@@ -300,31 +300,31 @@ describe("through deepStructureImportItems", () => {
     );
     expect(longNote.length).toBeGreaterThan(ATOMIC_NOTE_MAX_CHARS);
     const out = await deepStructureImportItems(
-      [item("SFT", longNote)],
+      [item("Tubeless", longNote)],
       answering([
         {
           tempId: "a",
           profileSlug: "knowledge",
-          title: "Wallets and paymasters",
-          description: "Fees can be paid by a paymaster.",
-          properties: { ek_claim: "Paymasters and fees" },
+          title: "Memberships and treasurers",
+          description: "Fees can be paid by a treasurer.",
+          properties: { ek_claim: "Treasurers and fees" },
           confidence: 1,
         },
         {
           tempId: "b",
           profileSlug: "knowledge",
-          title: "Gas is sponsored",
-          description: "A sponsor pays the gas.",
-          properties: { ek_claim: "Wallets and paymasters" },
+          title: "Entry is sponsored",
+          description: "A sponsor pays the entry.",
+          properties: { ek_claim: "Memberships and treasurers" },
           excerpt: "A sentence the note never wrote anywhere.",
           confidence: 1,
         },
         {
           tempId: "c",
           profileSlug: "knowledge",
-          title: "Gas is relayed",
-          description: "A relayer pays the gas.",
-          properties: { ek_claim: "Encryption keys and their rotation" },
+          title: "Entry is relayed",
+          description: "A relayer pays the entry.",
+          properties: { ek_claim: "Locker numbers and their rotation" },
           excerpt: "Another sentence the note does not hold.",
           confidence: 1,
         },

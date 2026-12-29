@@ -47,6 +47,7 @@ import {
   findPriorCaptureGraphProposal,
 } from "../../utils/pending-capture-dedup.js";
 import type { OrchestratorContext } from "./types.js";
+import type { ImportEngine } from "../../import/import-units.js";
 import { majoritySpace } from "./item-homes.js";
 import {
   identitySignalsOf,
@@ -987,12 +988,15 @@ export async function linkExistingImportTargets(
  * What an AI-read import READ, as one key: its space, project, source and
  * each file's path and content hash (sorted). Two runs that read the same
  * files the same way are the same import, whatever the model made of them.
+ * The engine is part of the way they are read; the default (`draw`) adds
+ * nothing, so its keys are the ones already filed.
  */
 export function importInputKey(input: {
   workspaceId?: string | null;
   projectId?: string | null;
   source: string;
   items: ReadonlyArray<{ path?: string; content?: string }>;
+  engine?: ImportEngine;
 }): string {
   const files = input.items
     .map(
@@ -1009,6 +1013,7 @@ export function importInputKey(input: {
         input.projectId ?? null,
         input.source,
         files,
+        ...(input.engine && input.engine !== "draw" ? [input.engine] : []),
       ])
     )
     .digest("hex");

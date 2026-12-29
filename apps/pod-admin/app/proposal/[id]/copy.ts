@@ -392,6 +392,10 @@ export const en = {
   // card was changed.
   "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
   "import.changedBy": "Why the import changed this",
+  "import.quality.blocker": "Blocker",
+  "import.leftOut.count":
+    "{n, plural, one {# passage left out} other {# passages left out}}",
+  "import.leftOut.showAll": "Show all {n}",
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
@@ -778,6 +782,10 @@ export const fr: Catalog<typeof en> = {
   "vault.projectLeftOut": "Son projet est laissé de côté.",
   "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
+  "import.quality.blocker": "Bloquant",
+  "import.leftOut.count":
+    "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
+  "import.leftOut.showAll": "Tout afficher ({n})",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
 };

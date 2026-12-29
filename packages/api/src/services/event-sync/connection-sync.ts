@@ -83,9 +83,14 @@ import {
 } from "./sync-pacing.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
-  listedParents,
   memberPlanOf,
+  membersSummary,
+  type MemberPlan,
+} from "./member-progress.js";
+import {
+  listedParents,
   runMemberPass,
+  skippedParents,
   type ListedParent,
   type MemberEnv,
 } from "./member-sync.js";
@@ -1755,6 +1760,7 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents this run lands are collected for the member pass that follows.
   const memberPlan = memberPlanOf(run.ctx);
   const listed: ListedParent[] = [];
+  const skipped: string[] = [];
   // Writes the rule did not auto-approve, gathered across pages and filed as
   // ONE proposal for the run.
   const deferred = emptySyncGraph();
@@ -1794,7 +1800,9 @@ async function runAuto(run: KindRun): Promise<void> {
       gate
     );
     if (memberPlan) {
-      listed.push(...listedParents(memberPlan, items, landed.entityIds));
+      const parents = listedParents(memberPlan, items, landed.entityIds);
+      listed.push(...parents);
+      skipped.push(...skippedParents(memberPlan, items, parents));
     }
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
@@ -1856,11 +1864,19 @@ async function runAuto(run: KindRun): Promise<void> {
   // parents are saved whatever the members meet. Held writes make no member
   // pass: its links would hang from a parent that is not written yet.
   let memberStop: unknown = null;
-  if (memberPlan && listed.length > 0 && !filedProposalId) {
+  if (memberPlan && !filedProposalId) {
     const passed = await runMemberPass(
       run,
       memberPlan,
-      listed,
+      {
+        parents: listed,
+        skipped,
+        // Read from its first page to its last, with no "changed since" filter.
+        whole:
+          !resuming &&
+          pageToken === null &&
+          Object.keys(memberPlan.mapping.read.steadyParams).length === 0,
+      },
       gate,
       memberEnv(run.ctx)
     );
@@ -2834,6 +2850,38 @@ export const ConnectionSyncStatusSchema = z.object({
       sameAsHeld: z.number().optional(),
     })
     .optional(),
+  /**
+   * The records listed INSIDE each record of this kind (its members), when
+   * the kind declares any and has run: how far bringing them in is. A row with
+   * `filling` true, or an `error` here, is not up to date whatever its
+   * `phase` says (the phase is the parents' own).
+   */
+  members: z
+    .object({
+      /** The members' own intake key (`record.<kind>`). */
+      kind: z.string(),
+      /** Parents whose members are all read, of the parents known. */
+      parents: z.object({ done: z.number(), known: z.number() }),
+      /** Member places read so far (a record listed twice counts twice). */
+      read: z.number(),
+      /** What the service says they hold in all; null until it said so for every parent. */
+      announced: z.number().nullable(),
+      /** Members are still missing, or none was ever read. */
+      filling: z.boolean(),
+      /** Parents whose last read failed (tried again). */
+      failed: z.number(),
+      /** Why the members were not read at all, or stopped: the raw detail. */
+      error: z.string().optional(),
+      /** The error's class and its ONE remedy; present only alongside `error`. */
+      failure: z
+        .object({
+          errorClass: z.enum(FAILURE_ERROR_CLASSES),
+          remedy: z.enum(SOURCE_REMEDIES).optional(),
+          retryAt: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   proposalId: z.string().optional(),
   /**
    * "Keep syncing automatically", on every row. `available` = the connection
@@ -2971,6 +3019,11 @@ export async function getConnectionSyncStatus(input: {
       row.metadata as Record<string, unknown> | null
     )) {
       const cfg = resolveKindConfig(handler, syncCfg);
+      const memberPlan = memberPlanOf({
+        provider: row.name,
+        kind: handler.kind,
+        toolMetadata: (row.metadata ?? {}) as Record<string, unknown>,
+      });
       const base = {
         provider: row.name,
         sourceName: sourceDisplayName({
@@ -3016,6 +3069,9 @@ export async function getConnectionSyncStatus(input: {
           ...(state.lastRunAt ? { lastRunAt: state.lastRunAt } : {}),
           ...(state.phase ? { phase: state.phase } : {}),
           ...(state.counts ? { counts: state.counts } : {}),
+          ...(memberPlan && (state.members || state.lastRunAt)
+            ? { members: statusMembers(memberPlan, state) }
+            : {}),
           ...(state.proposalId ? { proposalId: state.proposalId } : {}),
           ...(state.error ? { error: state.error } : {}),
           // Every reported error carries its failure (and so its remedy,
@@ -3044,6 +3100,30 @@ export async function getConnectionSyncStatus(input: {
     await withLandsScope(await withConnectionFacts(visible)),
     liveOwner
   );
+}
+
+/** How far a kind's members are, and why they stopped, as a status read reports it. */
+export function statusMembers(
+  plan: MemberPlan,
+  state: KindSyncState
+): NonNullable<ConnectionSyncStatusDraft["members"]> {
+  const { error, failure } = state.members ?? {};
+  return {
+    kind: `record.${plan.items.record.kind}`,
+    ...membersSummary(state.members),
+    ...(error
+      ? {
+          error,
+          failure: {
+            errorClass: failure?.errorClass ?? "unknown",
+            remedy:
+              failure?.remedy ??
+              syncFailureRemedy(failure ?? { errorClass: "unknown" }),
+            ...(failure?.retryAt ? { retryAt: failure.retryAt } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** A stored failure as the status row reports it (only the keys the wire declares). */

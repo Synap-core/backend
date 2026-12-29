@@ -204,6 +204,8 @@ export const en = {
   "podApproved.connecting": "Connecting {name}…",
   "podApproved.why":
     "Your pod admin approved it for everyone here. It works only in your own spaces.",
+  "podApproved.remembered":
+    "You already allowed it. Signing in is enough, with the same access as before.",
   "podApproved.lapsed":
     "Your pod admin approved this app, but it changed since. Review it yourself, or ask them to look at it again.",
 } as const;
@@ -405,6 +407,8 @@ export const fr: Catalog<typeof en> = {
   "podApproved.connecting": "Connexion de {name}…",
   "podApproved.why":
     "L’admin de votre pod l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
+  "podApproved.remembered":
+    "Vous l’avez déjà autorisée. Se connecter suffit, avec le même accès qu’avant.",
   "podApproved.lapsed":
     "L’admin de votre pod a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
 };

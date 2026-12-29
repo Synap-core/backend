@@ -28,7 +28,7 @@ import {
   drizzleSql,
   eq,
   focusSessions,
-  getRequestApiKeyId,
+  getAskingApiKeyId,
   inArray,
 } from "@synap/database";
 import {
@@ -125,7 +125,7 @@ export async function fileRequestForPermissionQuestions(
 ): Promise<string | undefined> {
   const questions = slots.filter(isPermissionQuestion);
   if (questions.length === 0) return undefined;
-  const keyId = getRequestApiKeyId();
+  const keyId = getAskingApiKeyId();
   if (!keyId) return undefined;
   const named: string[] = [];
   for (const q of questions) {

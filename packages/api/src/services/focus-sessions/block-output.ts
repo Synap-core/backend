@@ -104,6 +104,7 @@ import {
   readAskCost,
   readBlockAskContext,
 } from "./file-ask-context.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import { recheckMergedAsks } from "./merged-asks.js";
 import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
@@ -467,6 +468,29 @@ export async function blockExpectedOutput(
       ...(params.askCause ? { askCause: params.askCause } : {}),
     },
   });
+
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent
+  // (`bare-permission-ask.ts`). A system cause names no agent's question.
+  if (params.agentUserId && !params.askCause) {
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId: params.sessionId,
+      before: loaded.outputs,
+      after: stampBlocked(
+        loaded.outputs,
+        slotRef,
+        params.blockedReason,
+        params.why,
+        undefined,
+        params.ref,
+        params.ask,
+        params.unblocks
+      ),
+      knownRequestId: askContext.openAccessRequestId,
+    });
+    if (permissionAsk.refusal) {
+      return { status: "ask_refused", reason: permissionAsk.refusal };
+    }
+  }
 
   // Re-derived INSIDE the lock from the REQUESTED label, never from the array
   // this call read before it — the TOCTOU the delegation door documents.

@@ -16,8 +16,9 @@ import { parseOpenParams } from "../../open/open-params";
  * The kinds that open beside: each has an object view that takes a frame
  * (`entity-view`, `session-body`, `goal-object`, `process-object`, and
  * `channel-view`: a room, so a session's room reads beside its session,
- * founder 5 Dec 2026). Any other kind (a document, a view, a proposal, a
- * space) opens as a page, as before.
+ * founder 5 Dec 2026). A document and a view (`document-view`, `view-view`)
+ * open beside only when asked (`PAGE_FIRST_KINDS`). Any other kind (a
+ * proposal, a space) opens as a page, as before.
  *
  * `time` is not an object kind: it is a document's own time (its requests,
  * versions and comments, the time panel), opened by the version chip of
@@ -29,9 +30,18 @@ export const BESIDE_KINDS = [
   "track",
   "playbook",
   "channel",
+  "document",
+  "view",
   "time",
 ] as const;
 export type BesideKind = (typeof BESIDE_KINDS)[number];
+
+/**
+ * The kinds that open beside only when the person ASKED for it ("Open
+ * beside"): big content, whose every ordinary link opens its page, as
+ * before. `opensBeside` holds it for every door, so no door has to know.
+ */
+export const PAGE_FIRST_KINDS: readonly BesideKind[] = ["document", "view"];
 
 export interface BesideTarget {
   kind: BesideKind;
@@ -229,14 +239,17 @@ export function writeBesideOn(
  * Whether an open asked for by a page goes beside: the person lets it, the
  * window fits a panel (`wide`: at least 640 px; under 1024 px the panel lies
  * over the page, founder 18 Dec 2026: side panel by default, always),
- * and the kind opens beside. Otherwise the caller opens the page, as before.
+ * and the kind opens beside: by itself, or because the person `asked` for it
+ * beside (`PAGE_FIRST_KINDS`). Otherwise the caller opens the page, as before.
  */
 export function opensBeside(
   target: BesideTarget | null,
   on: boolean,
-  wide: boolean
+  wide: boolean,
+  asked = false
 ): target is BesideTarget {
-  return target !== null && on && wide;
+  if (target === null || !on || !wide) return false;
+  return asked || !PAGE_FIRST_KINDS.includes(target.kind);
 }
 
 /** What the panel's More menu offers. */

@@ -683,9 +683,10 @@ export async function allowAccessRequest(args: {
   /**
    * What the person was shown: what the request asked, and what its computer
    * would gain. The Allow is refused (CONFLICT, nothing written) when either
-   * is no longer so. Required with `raiseComputer`: a consent is to a list.
+   * is no longer so: a later ask merges into the open request, and a consent
+   * is to a list.
    */
-  shown?: {
+  shown: {
     readonly permissions: readonly string[];
     readonly computer: readonly string[];
     /** "Allow less…": the areas it said rise on the computer. */
@@ -705,19 +706,13 @@ export async function allowAccessRequest(args: {
   // Who: the same reading as the key's page (NOT_FOUND for anyone else).
   const before = await viewOne(row, args.actorId, now);
   assertOpen(row);
-  if (args.raiseComputer && !args.shown)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message:
-        "Raising the computer's limit needs what the person was shown (shown).",
-    });
   const changed = () =>
     conflict(
       "This request changed since you read it. Nothing was saved: read it again, then allow it."
     );
   const setKey = (permissions: readonly string[]) =>
     requestPermissionsKey(normalizeRequestPermissions(permissions));
-  if (args.shown && setKey(args.shown.permissions) !== setKey(row.permissions))
+  if (setKey(args.shown.permissions) !== setKey(row.permissions))
     throw changed();
   // Who decides (founder, 17 Dec 2026, `accessRequestDecider`): a permission
   // whose floor is the pod-admin role is allowed by a pod admin only; the key's
@@ -797,7 +792,7 @@ export async function allowAccessRequest(args: {
         "This goes beyond its computer's limit. Raise the computer's limit in the same save (raiseComputer), or ask for less.",
     });
   // The consent covers what was shown, nothing the computer came to lack since.
-  const shownGains = args.shown?.computer ?? [];
+  const shownGains = args.shown.computer;
   if (
     args.raiseComputer &&
     missingPermissions(
@@ -825,7 +820,7 @@ export async function allowAccessRequest(args: {
         levels: args.levels!,
         raiseComputer: args.raiseComputer,
         raiseExactly,
-        raiseAreasShown: args.shown?.areas ?? {},
+        raiseAreasShown: args.shown.areas ?? {},
       },
       actorId: args.actorId,
       now,
@@ -900,6 +895,11 @@ export interface RefusedLatelyRow {
   readonly door: string;
   /** The key's open request, the row's Allow and its door; null = none open. */
   readonly requestId: string | null;
+  /**
+   * What that request asks: it can be more than this refusal (a later ask
+   * merges in), so a row allows only when it shows all of it.
+   */
+  readonly requestPermissions: readonly string[] | null;
 }
 
 /**
@@ -936,7 +936,11 @@ export async function refusedLately(args: {
       .orderBy(desc(accessRefusals.lastSeenAt))
       .limit(REFUSED_LATELY_MAX),
     db
-      .select({ id: accessRequests.id, apiKeyId: accessRequests.apiKeyId })
+      .select({
+        id: accessRequests.id,
+        apiKeyId: accessRequests.apiKeyId,
+        permissions: accessRequests.permissions,
+      })
       .from(accessRequests)
       .where(
         and(
@@ -955,6 +959,7 @@ export async function refusedLately(args: {
     const missing = accessGapOf(gates, r.permissions).all;
     if (missing.length === 0) continue;
     const key = live.find((k) => k.id === r.apiKeyId)!;
+    const request = open.find((o) => o.apiKeyId === r.apiKeyId);
     out.push({
       id: r.id,
       key: { id: key.id, name: key.keyName },
@@ -964,7 +969,8 @@ export async function refusedLately(args: {
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
       door: r.door,
-      requestId: open.find((o) => o.apiKeyId === r.apiKeyId)?.id ?? null,
+      requestId: request?.id ?? null,
+      requestPermissions: request?.permissions ?? null,
     });
   }
   return out;

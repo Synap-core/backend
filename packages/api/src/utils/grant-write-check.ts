@@ -62,7 +62,14 @@
 
 import { isUuid } from "@synap-core/types/property-render";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  getRequestGrant,
+  type KeyGrant,
+  runWithoutBoundingKey,
+} from "@synap/database";
 import {
   documents,
   entities,
@@ -632,16 +639,20 @@ export async function grantWriteDenial(
   // in `noteAccessRefusal`), and the sentence still names the permission.
   // A write the door files as a proposal instead files no request: the
   // proposal is the ask (`proposedBeyondGrant`).
+  const file = () =>
+    noteAccessRefusal({
+      // The calling key, read inside (`getRequestApiKeyId`).
+      keyId: undefined,
+      permissions: [denied.key],
+      door: "write",
+      app: !!grant.clientId,
+    });
+  // A READ check files nothing on a delegated turn's bounding key: a turn's
+  // background reads are refused every turn (`GET /lifecycle`).
   const requestId =
     input.proposedBeyondGrant || heldElsewhere
       ? null
-      : await noteAccessRefusal({
-          // The calling key, read inside (`getRequestApiKeyId`).
-          keyId: undefined,
-          permissions: [denied.key],
-          door: "write",
-          app: !!grant.clientId,
-        });
+      : await (input.action === "read" ? runWithoutBoundingKey(file) : file());
   const request = requestId ? refusalRequestOf(requestId) : null;
   const message = request ? `${base} ${filedRequestSentence(request)}` : base;
   recordGrantDenial(message, denied.key, {

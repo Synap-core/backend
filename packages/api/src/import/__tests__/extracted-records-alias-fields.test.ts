@@ -26,11 +26,11 @@ const KNOWLEDGE: KindShape = {
 
 const PASSAGE = `3 services:
 
-- clients normaux: actuel pour du stockage simple
+- clients normaux: actuel pour du prêt simple
 
-- pro: avec contract différent sans owner mais autre système (oppenzeplin a un truc de hiérarchie) + adresse de paiement (permet validation entre autre)
+- pro: avec contrat différent sans dépôt mais autre système (le bureau a un truc de hiérarchie) + adresse de facturation (permet validation entre autre)
 
-- partage: contrat nft pour du partage paye ou non. Fichier avec nombre d’itérations max ou connue`;
+- partage: bon de prêt pour du partage payé ou non. Outil avec nombre d’emprunts max ou connu`;
 
 const NOTE_BODY = `#Started_project
 
@@ -40,16 +40,16 @@ ${PASSAGE}
 
 ## R&D:
 
-How to store the files:
+How to store the tools:
 
 + FACT
 
-1. Mapping for relation between users and files
+1. Listing for relation between members and tools
 `;
 
-const TITLE = "Hashguard plans three service tiers for file storage";
+const TITLE = "Lantern plans three service tiers for tool lending";
 const CLAIM =
-  "Hashguard offers three services: standard client storage, a pro tier with a different contract and a payment address, and a shared tier using NFT contracts for paid or free file sharing.";
+  "Lantern offers three services: standard member lending, a pro tier with a different contract and a billing address, and a shared tier using loan vouchers for paid or free tool sharing.";
 
 const review = (properties: Record<string, unknown>, excerpt = PASSAGE) =>
   reviewExtractedRecord(
@@ -86,7 +86,7 @@ describe("a drawn record carries no alias or unstated form field", () => {
   it("keeps the form the record's own passage states", () => {
     const v = review(
       { ek_claim: CLAIM, knowledgeForm: "fact" },
-      `${PASSAGE}\n\n---\n\n## R&D:\n\nHow to store the files:\n\n+ FACT`
+      `${PASSAGE}\n\n---\n\n## R&D:\n\nHow to store the tools:\n\n+ FACT`
     );
     expect(v.properties).toEqual({ ek_claim: CLAIM, knowledgeForm: "fact" });
   });
