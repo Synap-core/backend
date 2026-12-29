@@ -74,8 +74,7 @@ vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   isGuestPrincipal: vi.fn(async () => false),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerKnowledgeRoutes } from "./knowledge.js";
 import { registerEventsRoutes } from "./events.js";
 import { registerChannelsRoutes } from "./channels.js";
@@ -87,27 +86,6 @@ import { contextRouter } from "../context.js";
 import { db as pgliteDb } from "@synap/database";
 
 const hubDb = () => pgliteDb as unknown;
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "version"
-          ? " default 1"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID(); // owns the space and the conversation
 const VIEWER = randomUUID();
@@ -122,12 +100,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(`create unique index on knowledge_keys (key)`);
   await q(
     `create unique index on agents (intelligence_service_id, agent_slug)`
