@@ -182,7 +182,7 @@ describe("changedFilesWaitReason", () => {
   it("CONTROL: ordinary files, and a package.json that keeps its version", () => {
     for (const path of [
       "packages/api/src/routers/views.ts",
-      "docs/reference/hub-openapi.json",
+      "packages/api/src/routers/tasks.ts",
       "src/author-card.tsx",
       "src/design-tokens.css",
     ]) {
