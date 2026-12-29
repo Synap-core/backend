@@ -103,4 +103,18 @@ describe("createCapabilityFromDefinition — a capability that runs on a compute
     expect(parsed.success).toBe(true);
     expect(installKind(parsed.data!)).toBe("tool");
   });
+
+  it("a declared key check rides onto the installed capability as metadata.keyCheck (decision 746c54ba)", async () => {
+    await runWithActingAgent(MAC, () =>
+      createCapabilityFromDefinition(
+        { ...DEF, skills: [], keyCheck: { skill: "acme_me" } } as never,
+        {},
+        { userId: UID, workspaceId: WS } as never
+      )
+    );
+    const input = m.containerCreate.mock.calls.at(-1)![0];
+    expect((input.metadata as Record<string, unknown>).keyCheck).toEqual({
+      skill: "acme_me",
+    });
+  });
 });

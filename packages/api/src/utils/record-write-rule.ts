@@ -30,6 +30,7 @@ import {
   liveRelationWhere,
   membershipHolderIds,
   or,
+  ownedByPerson,
   personOfOwner,
   podSharedFacetForSpacesWhere,
   profiles,
@@ -64,10 +65,7 @@ export async function isOwnRecord(
   record: Pick<RecordOwnership, "userId">,
   userId: string
 ): Promise<boolean> {
-  return (
-    record.userId === userId ||
-    (await personOfOwner(db, record.userId)) === userId
-  );
+  return ownedByPerson(db, record.userId, userId);
 }
 
 /** Somebody else's record, kept in no space: its owner's to decide about. */

@@ -34,9 +34,43 @@ import {
   getChannelStack,
   resolveChannelRerun,
   resolveCapabilityChannelIds,
+  type ResolvedChannelRerun,
 } from "../services/signal/index.js";
 import { getIntegrationRoutingRules } from "../services/signal/integration-routing.js";
 import { automationsRouter } from "./automations.js";
+import type { Context } from "../types/context.js";
+
+/** The run input a channel sweep composes from what it resolved. */
+function channelSweepInput(resolved: ResolvedChannelRerun): {
+  subjectEntityId: string | null;
+  payload: Record<string, unknown>;
+} {
+  return {
+    subjectEntityId: resolved.boundEntityId,
+    payload: {
+      type: "channel_rerun",
+      channelId: resolved.channelId,
+      entityId: resolved.boundEntityId,
+      limit: resolved.scanned,
+    },
+  };
+}
+
+/**
+ * The trigger door's context for a sweep. The sweep's own input is composed
+ * here, from a channel the caller reads and an automation that fires for
+ * it on its own: a member who is not its owner gives no input of their own,
+ * so the trigger door lets them run it (`runInputFromDoor`). An automation
+ * named by hand that does not fire for the channel stays its owner's to
+ * point at one.
+ */
+function sweepContext(
+  ctx: Context,
+  resolved: ResolvedChannelRerun,
+  sweep: ReturnType<typeof channelSweepInput>
+): Context {
+  return resolved.firesForChannel ? { ...ctx, runInputFromDoor: sweep } : ctx;
+}
 
 /**
  * Bound on `integrationReplay` — the number of channels a single bulk-replay
@@ -247,27 +281,28 @@ export const signalRouter = router({
         limit: input.limit,
       });
 
-      const result = await automationsRouter.createCaller(ctx).trigger({
-        id: resolved.automationId,
-        // The trigger door rejects a mismatch against the automation's own
-        // workspace, so we pass nothing and let it use the row's workspace.
-        ...(resolved.boundEntityId
-          ? { subjectEntityId: resolved.boundEntityId }
-          : {}),
-        payload: {
-          // Caller params first, then the RESOLVED/authorized keys last so a
-          // client can't override channelId/limit/entityId to redirect the run
-          // at a channel `resolveChannelRerun` never floored (`channelVisibilityWhere`).
-          ...(input.params ?? {}),
-          type: "channel_rerun",
-          channelId: resolved.channelId,
-          entityId: resolved.boundEntityId,
-          limit: resolved.scanned,
-        },
-        reasoning: `Re-running "${
-          resolved.automationName ?? resolved.automationId
-        }" over ${resolved.scanned} message(s) on this channel`,
-      });
+      const sweep = channelSweepInput(resolved);
+      const result = await automationsRouter
+        .createCaller(sweepContext(ctx, resolved, sweep))
+        .trigger({
+          id: resolved.automationId,
+          // The trigger door rejects a mismatch against the automation's own
+          // workspace, so we pass nothing and let it use the row's workspace.
+          ...(sweep.subjectEntityId
+            ? { subjectEntityId: sweep.subjectEntityId }
+            : {}),
+          payload: {
+            // Caller params first, then the RESOLVED/authorized keys last so a
+            // client can't override channelId/limit/entityId to redirect the run
+            // at a channel `resolveChannelRerun` never floored (`channelVisibilityWhere`).
+            // The params are the caller's own input: the owner's to give.
+            ...(input.params ?? {}),
+            ...sweep.payload,
+          },
+          reasoning: `Re-running "${
+            resolved.automationName ?? resolved.automationId
+          }" over ${resolved.scanned} message(s) on this channel`,
+        });
 
       if (result.status === "proposed") {
         return {
@@ -314,7 +349,6 @@ export const signalRouter = router({
       const capped = channelIds.length > MAX_REPLAY_CHANNELS;
       const scoped = channelIds.slice(0, MAX_REPLAY_CHANNELS);
 
-      const caller = automationsRouter.createCaller(ctx);
       let channelsQueued = 0;
       let channelsProposed = 0;
       let channelsSkipped = 0;
@@ -337,21 +371,19 @@ export const signalRouter = router({
           continue;
         }
 
-        const result = await caller.trigger({
-          id: resolved.automationId,
-          ...(resolved.boundEntityId
-            ? { subjectEntityId: resolved.boundEntityId }
-            : {}),
-          payload: {
-            type: "channel_rerun",
-            channelId: resolved.channelId,
-            entityId: resolved.boundEntityId,
-            limit: resolved.scanned,
-          },
-          reasoning: `Integration replay: re-running "${
-            resolved.automationName ?? resolved.automationId
-          }" over ${resolved.scanned} message(s) on this channel`,
-        });
+        const sweep = channelSweepInput(resolved);
+        const result = await automationsRouter
+          .createCaller(sweepContext(ctx, resolved, sweep))
+          .trigger({
+            id: resolved.automationId,
+            ...(sweep.subjectEntityId
+              ? { subjectEntityId: sweep.subjectEntityId }
+              : {}),
+            payload: sweep.payload,
+            reasoning: `Integration replay: re-running "${
+              resolved.automationName ?? resolved.automationId
+            }" over ${resolved.scanned} message(s) on this channel`,
+          });
 
         if (result.status === "proposed") {
           channelsProposed++;

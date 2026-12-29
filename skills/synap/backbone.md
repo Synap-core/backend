@@ -40,6 +40,8 @@ const owed = await db.transaction(async (tx) => {
 await dispatchOwed(owed); // the sweeper delivers what this misses
 ```
 
+Always pass the real `workspaceId` (null only for a thing that belongs to no space: with none, no space's own automation hears the fact) and, when there is one, the session. `subjectId` is a uuid; a subject keyed any other way must be allowed in `isEventSubjectId` (`packages/core/src/synap-event.ts`), or the log refuses the fact at every retry. Test what the fact says, not only that it was owed.
+
 Name `subjectType` and `action` as literals or UPPER_CASE constants, so the tripwire can read them. The catalog binds the delivery: a `reach: "log"` type is owed `"log"`, a projection signal `"signal"`, a fan-out fact `"full"`.
 
 ### Wait for something: a Wait and its effect

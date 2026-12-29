@@ -62,6 +62,13 @@ Other subjects move through the same door and emit their own transition event, f
 
 **A worker usually beats a hand-written rule.** "When a post enters Review, run the review" is an activator on the playbook (`on: enters_status`), and "once 5 leads wait in qualified" is `on: count` + `min`; both compile to an automation like the one above, fire once per thing per transition, and are throttled by `maxPendingApprovals`. Write the rule by hand only for work no method owns. Workers: `processes`.
 
+### Which space
+
+- An automation kept in a space starts on what happens in that space, and saves there.
+- An automation that covers all spaces (no space of its own) starts on what its person does in any space, and on what belongs to no space, such as a synced email. `triggerConfig.audience: "everyone"` also lets it answer other members, but only in a space its person can see, never on their things that have no space.
+- When what started it belongs to no space, it saves records only to `triggerConfig.saveWorkspaceId` (on its page: **Save to**). Its owner must be able to write there, and that space's approval rules apply. With none set, a step that saves is refused; reading, notifying, posting and tools still work. The key is refused on an automation kept in a space.
+- An update replaces `triggerConfig` whole: read it first and send every key back, or the save space, the audience and the daily limits are lost.
+
 ### Cron Expressions
 
 Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in the zone of the person it belongs to (UTC when they have set none), and an edit that leaves the zone out keeps the one it has; an unknown zone is refused.

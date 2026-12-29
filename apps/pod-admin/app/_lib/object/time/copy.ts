@@ -14,6 +14,10 @@ export const en = {
   "chip.draft": "Draft",
   "chip.none": "No version yet",
   "chip.drafts": "An agent saved drafts since",
+  // The version read is older than the document's release: on the chip, on
+  // the line after that version, and on the bar over it.
+  "newer.exists": "A newer release exists: v{n}.",
+  "newer.open": "Open it",
   "door.waits": "A change waits for you",
   "door.title": "Show its requests, versions and comments",
   "head.waiting": "{n, plural, one {# waiting} other {# waiting}}",
@@ -145,6 +149,8 @@ export const fr: Catalog<typeof en> = {
   "chip.draft": "Brouillon",
   "chip.none": "Aucune version pour l’instant",
   "chip.drafts": "Un agent a enregistré des brouillons depuis",
+  "newer.exists": "Une version validée plus récente existe\u00a0: v{n}.",
+  "newer.open": "L’ouvrir",
   "door.waits": "Une modification vous attend",
   "door.title": "Afficher ses demandes, ses versions et ses commentaires",
   "head.waiting": "{n, plural, one {# en attente} other {# en attente}}",

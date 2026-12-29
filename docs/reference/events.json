@@ -3073,6 +3073,28 @@
       }
     },
     {
+      "key": "DOCUMENT_RESTORED",
+      "type": "document.restore.completed",
+      "label": "Document restored",
+      "domain": "Documents",
+      "description": "Fires when a deleted document comes back.",
+      "subject": { "type": "document", "id": "the document" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["id", "title"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" }
+        },
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "CHANNEL_MESSAGE_UPDATED",
       "type": "channel_message.update.completed",
       "label": "Channel message edited",

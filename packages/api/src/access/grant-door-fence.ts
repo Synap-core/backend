@@ -1973,6 +1973,17 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // It writes (its thread and run): guarded by the write wrapper
   // (`GUARDED_FENCE_READ_ROUTES`).
   [route("/commands/:id/run"), NARROWED("chat", [], "stream")],
+  // POST /capabilities/:capabilityId/credentials/:id/check (decision
+  // 746c54ba): tests a saved key by running its package's ONE declared read
+  // (a GET or a GraphQL query, no parameters) with that key, and answers
+  // whether the service took it. It writes nothing and files nothing. Reads
+  // the capability's tool and skill through their `member_of` links and the
+  // caller's own (or pod-wide) credential row; none through a grant clause,
+  // so a pinned key is refused.
+  [
+    route("/capabilities/:id/credentials/:id/check"),
+    READS("tool", "skill", "link", "vault"),
+  ],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(

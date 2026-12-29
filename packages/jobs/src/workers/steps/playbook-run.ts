@@ -299,22 +299,27 @@ export async function executePlaybookRun(
   // `automation-playbook-pin.ts`); otherwise the step lapses to a proposal
   // the owner approves, and starts nothing.
   // The playbook is read as the run door reads it (by id, else by name in
-  // this space): a node naming it only by name is pinned the same way.
-  if (
-    mode !== "propose" &&
-    automationContext?.automationId &&
-    (data.playbookId || data.playbookName) &&
-    !(await playbookPinHolds(db, {
-      automationId: automationContext.automationId,
-      ownerId,
-      workspaceId,
-      ...(data.playbookId ? { playbookId: data.playbookId } : {}),
-      ...(data.playbookName ? { playbookName: data.playbookName } : {}),
-    }))
-  ) {
+  // this space): a node naming it only by name is pinned the same way. When
+  // it holds, the run starts that playbook at that version (`held`), never
+  // what is current when the run door reads it: an edit landing between
+  // this check and the start does not run as the owner.
+  const pinnedBy =
+    mode !== "propose" && (data.playbookId || data.playbookName)
+      ? automationContext?.automationId
+      : undefined;
+  const held = pinnedBy
+    ? await playbookPinHolds(db, {
+        automationId: pinnedBy,
+        ownerId,
+        workspaceId,
+        ...(data.playbookId ? { playbookId: data.playbookId } : {}),
+        ...(data.playbookName ? { playbookName: data.playbookName } : {}),
+      })
+    : null;
+  if (pinnedBy && !held) {
     logger.info(
       {
-        automationId: automationContext.automationId,
+        automationId: pinnedBy,
         playbookId: data.playbookId,
         playbookName: data.playbookName,
       },
@@ -744,8 +749,10 @@ export async function executePlaybookRun(
   }
 
   const result = await playbookRunner({
-    playbookId: data.playbookId,
+    playbookId: held?.playbookId ?? data.playbookId,
     playbookName: data.playbookName,
+    // The version its owner stands behind (the pin check above).
+    ...(held ? { pinnedVersion: held.version } : {}),
     workspaceId,
     userId: ownerId,
     params: resolvedParams,

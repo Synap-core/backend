@@ -178,6 +178,10 @@ import {
   LIBRARY_KEEP_ALIVE_QUEUE,
 } from "./library-keep-alive-worker.js";
 import {
+  handleDocumentPurge,
+  DOCUMENT_PURGE_QUEUE,
+} from "./document-purge-worker.js";
+import {
   handleMorningBrief,
   MORNING_BRIEF_QUEUE,
 } from "./morning-brief-worker.js";
@@ -477,6 +481,8 @@ const ALL_QUEUES = [
   LIBRARY_LIGHT_READ_SWEEP_QUEUE,
   // Library keep-alive (daily: quiet archive, weekly build suggestion, resurfacing).
   LIBRARY_KEEP_ALIVE_QUEUE,
+  // Deleted documents, removed for good after 30 days (daily; handler slot, IoC).
+  DOCUMENT_PURGE_QUEUE,
   // The morning brief (every 15 min; handler slot, IoC).
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
@@ -1200,6 +1206,10 @@ export async function registerAllWorkers(): Promise<void> {
     handleLibraryKeepAlive()
   );
   logger.info("Registered worker: library-keep-alive");
+
+  // Document purge (daily; handler slot filled by the api layer at boot).
+  await boss.work(DOCUMENT_PURGE_QUEUE, async () => handleDocumentPurge());
+  logger.info("Registered worker: document-purge");
 
   // The morning brief (every 15 min; handler slot filled by the api layer).
   await boss.work(MORNING_BRIEF_QUEUE, async () => handleMorningBrief());

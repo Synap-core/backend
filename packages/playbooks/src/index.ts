@@ -3046,6 +3046,14 @@ export interface CapabilityDefinition {
    */
   fills?: string[];
   /**
+   * The cheap read that proves a saved key (decision 746c54ba): the name of
+   * ONE of this capability's own declarative read skills, run with no
+   * parameters. The applier stamps it on the installed capability as
+   * `metadata.keyCheck`; `capabilities.credentials.check` runs it with the
+   * key just saved. Absent: a saved key is only saved, nothing is proven.
+   */
+  keyCheck?: { skill: string };
+  /**
    * Where the capability runs and how a computer installs, checks and removes
    * it (installer reconciliation f75fbb48 §3.5): `placement`, `install`,
    * `verify`, `uninstall`, `permissions`, `licence`, `services`, `recipes`,

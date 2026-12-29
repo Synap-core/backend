@@ -1374,6 +1374,18 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  DOCUMENT_RESTORED: {
+    type: "document.restore.completed",
+    label: "Document restored",
+    domain: "Documents",
+    description: "Fires when a deleted document comes back.",
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Messaging ────────────────────────────────────────────────────────────
   CHANNEL_MESSAGE_UPDATED: {

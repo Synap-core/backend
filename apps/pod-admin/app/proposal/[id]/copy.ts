@@ -199,6 +199,8 @@ export const en = {
   "frame.replace": "Proposed · New version",
   "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
   "frame.drift": "Changed since asked",
+  "doc.movedSince":
+    "The page changed since this draft: review against the current text.",
   // An entity drawn with its proposed change on it (wave 7 slice 2, design
   // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
   "frame.move": "Proposed · Status",
@@ -645,6 +647,8 @@ export const fr: Catalog<typeof en> = {
   "frame.update":
     "Proposé · {n, plural, one {# changement} other {# changements}}",
   "frame.drift": "Modifié depuis la demande",
+  "doc.movedSince":
+    "La page a changé depuis ce brouillon\u00a0: comparez avec le texte actuel.",
   "frame.move": "Proposé · Statut",
   "frame.delete": "Proposé · Sera supprimé",
   "frame.leftOut": "Laissé de côté",

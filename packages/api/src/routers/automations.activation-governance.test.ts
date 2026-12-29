@@ -41,6 +41,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     // The automation is the agent's; the caller is the person it works for.
     personOfOwner: async (_db: unknown, ownerId: string) =>
       ownerId === "22222222-2222-4222-8222-222222222222" ? "user-1" : ownerId,
+    // The owner rule asks the one helper (`ownedByPerson`), which reads the
+    // person through its own module: the same reading, stubbed here too.
+    ownedByPerson: async (_db: unknown, ownerId: string, personId?: string) =>
+      !!personId &&
+      (ownerId === personId ||
+        (ownerId === "22222222-2222-4222-8222-222222222222"
+          ? "user-1"
+          : ownerId) === personId),
     getDb: async () => ({
       // The status door runs in a transaction.
       transaction: async function (

@@ -170,7 +170,6 @@ import {
   resolveAutomationStepRunIds,
 } from "./proposals/scope-conditions.js";
 import { createLogger } from "@synap-core/core";
-import { documentsRouter } from "./documents.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { dispatchProposalMoves } from "../services/proposals/dispatch-proposal-moves.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
@@ -4264,48 +4263,15 @@ export const proposalsRouter = router({
         });
       }
 
-      // Build a caller ctx mirroring approve's composite branch. Pod-wide
-      // proposals run as owner with no workspace (entities.delete is a
-      // podProcedure that reads ctx.workspaceId).
-      let revertCtx: {
-        db: typeof db;
-        authenticated: true;
-        userId: string;
-        workspaceId: string | null;
-        workspaceRole: string;
-      };
-      if (proposal.workspaceId) {
-        const membership = await getWorkspaceMembership(
-          db,
-          proposal.workspaceId,
-          userId
-        );
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        revertCtx = {
-          db,
-          authenticated: true as const,
-          userId,
-          workspaceId: proposal.workspaceId,
-          workspaceRole: membership.role,
-        };
-      } else {
-        revertCtx = {
-          db,
-          authenticated: true as const,
-          userId,
-          workspaceId: null,
-          workspaceRole: "owner",
-        };
+      if (
+        proposal.workspaceId &&
+        !(await getWorkspaceMembership(db, proposal.workspaceId, userId))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "No workspace access",
+        });
       }
-
-      const documentCaller = documentsRouter.createCaller(
-        revertCtx as unknown as Context
-      );
 
       // Apply the inverse. These shapes:
       //   - "delete-creations": the proposal CREATED rows — undo by deleting
@@ -4317,6 +4283,8 @@ export const proposalsRouter = router({
       //     undo by clearing `deletedAt` directly, guarded against the row
       //     having since been hard-purged. Also the legacy fallback for merge
       //     proposals that only stamped loserId (partial unmerge).
+      //   - "restore-document": the proposal DELETED a document (soft-delete):
+      //     `restoreDocument`, which finds it as it was.
       //   - "restore-records": the proposal removed MANY records in one act —
       //     they come back together, where still as it left them.
       //   - "unmerge": full entity-merge inverse via unmergeEntities.
@@ -4332,6 +4300,7 @@ export const proposalsRouter = router({
       let remainingRecord: CompleteMaterializedRecord | undefined;
       let undoneRecord: CompleteMaterializedRecord | undefined;
       let restoredEntityId: string | undefined;
+      let restoredDocumentId: string | undefined;
       let restoredRecords:
         Awaited<ReturnType<typeof restoreDeletePack>> | undefined;
       let unmerged: { winnerId: string; loserId: string } | undefined;
@@ -4474,6 +4443,17 @@ export const proposalsRouter = router({
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
         restoredEntityId = plan.entityId;
+      } else if (plan.kind === "restore-document") {
+        // An approved document delete: back as it was, by whoever may decide
+        // on it. Already back = an idempotent no-op.
+        const { restoreDocument } =
+          await import("../services/document-delete/restore-document.js");
+        await restoreDocument({
+          documentId: plan.documentId,
+          userId,
+          sessionId: ctx.sessionId ?? null,
+        });
+        restoredDocumentId = plan.documentId;
       } else if (plan.kind === "restore-records") {
         restoredRecords = await restoreDeletePack(plan.records);
         const lost = restoredRecords.notRestored.length;
@@ -4607,13 +4587,16 @@ export const proposalsRouter = router({
           );
         }
 
-        // Documents a document-create proposal made: no soft delete, so they
-        // still go through the governed document door (storage cleanup).
+        // Documents a document-create proposal made: the governed soft delete,
+        // so what the person wrote in one since can still be restored. One
+        // already deleted has nothing left to undo.
         const documentFailures: string[] = [];
         for (const documentId of plan.documentIds) {
           try {
-            await documentCaller.delete({ documentId });
-            deleted.documentIds!.push(documentId);
+            const { deleteCreatedDocument } =
+              await import("../services/document-delete/delete-document.js");
+            if (await deleteCreatedDocument({ documentId, userId }))
+              deleted.documentIds!.push(documentId);
           } catch (err) {
             logger.warn({ err, documentId }, "revert: document delete failed");
             documentFailures.push(`document ${documentId}`);
@@ -4784,7 +4767,10 @@ export const proposalsRouter = router({
       // subject for attribution.
       await auditLog({
         subjectType: "proposal",
-        action: restoredEntityId || restoredRecords ? "restore" : "delete",
+        action:
+          restoredEntityId || restoredDocumentId || restoredRecords
+            ? "restore"
+            : "delete",
         phase: "completed",
         subjectId: input.proposalId,
         userId,
@@ -4797,6 +4783,7 @@ export const proposalsRouter = router({
           deletedRelationIds: deleted.relationIds,
           deletedDocumentIds: deleted.documentIds,
           ...(restoredEntityId ? { restoredEntityId } : {}),
+          ...(restoredDocumentId ? { restoredDocumentId } : {}),
           // One line for the act, never one per record.
           ...(restoredRecords
             ? { restoredCount: restoredRecords.restored.length }

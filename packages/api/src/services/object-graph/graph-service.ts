@@ -443,8 +443,10 @@ export function hydrationScopeWhere(
     // `documents` is the sharp one: its create door DELIBERATELY lands pod-wide
     // when no workspace signal is present (routers/documents.ts:124-127), so a
     // NULL workspace is the DEFAULT here, not a rare edge case.
+    // A deleted document is no node: as every read of it.
     case "document":
       return and(
+        isNull((t as typeof documents).deletedAt),
         ownerPrivateVisibleWhere(
           (t as typeof documents).workspaceId,
           (t as typeof documents).userId,
