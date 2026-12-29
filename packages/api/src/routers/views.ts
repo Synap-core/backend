@@ -53,6 +53,7 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   projectMembers,
+  resourceShares,
   listableEntityWhere,
   holdEchoes,
   getRequestGrant,
@@ -86,6 +87,7 @@ import {
   isProjectBoardManager,
 } from "../utils/project-board.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
+import { revokeRows } from "../services/sharing/page-share-rows.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import {
   ScopedBoardError,
@@ -211,7 +213,7 @@ function viewLensWhere(
 // role-as-lens (facetLens) + full exposure (project + visible_to). Previously
 // hand-rolled with owner-only pod-wide + project-only exposure, so a role-shared
 // entity was invisible in a co-member's view while showing in their list.
-function entityLensWhereForViews(
+export function entityLensWhereForViews(
   userId: string,
   lens: string | null | undefined,
   includePodWide: boolean
@@ -2162,6 +2164,12 @@ export const viewsRouter = router({
           projectBoard ? view.userId : ctx.userId,
           ctx.userId,
           fact
+        );
+        // Copies of it sent to people stop with it.
+        await revokeRows(
+          tx,
+          eq(resourceShares.resourceId, input.id),
+          ctx.userId
         );
         return oweEvent(tx, {
           ...owedOf(fact),

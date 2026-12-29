@@ -1,18 +1,20 @@
 /**
- * The ROWS of a page shared with one person (`page-share.ts` has the model):
- * who may share a page, the one way a row is revoked, and what its `page`
+ * The ROWS of what is shared with one person: a made page (`page-share.ts` has
+ * the model) or a copy of a view (`view-copy.ts`). Who may share, the one way
+ * a row is written and revoked, and what its `page`
  * invite gives. Apart from the share door so the accept doors (tRPC, the
  * console's sign-up, the Kratos hook) reach it without loading the page
  * renderer and the frame reads.
  */
 
 import { TRPCError } from "@trpc/server";
-import { getDb, and, eq, gt, isNull, ne, or } from "@synap/database";
+import { getDb, and, eq, gt, isNotNull, isNull, ne, or } from "@synap/database";
 import {
   documents,
   invites,
   resourceShares,
   users,
+  views,
 } from "@synap/database/schema";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { assertAnchorAdmin } from "./anchor-admin.js";
@@ -46,6 +48,35 @@ export async function assertMaySharePage(
       code: "FORBIDDEN",
       message:
         "Only the page's owner, or an owner or admin of its space, can share it with a person.",
+    });
+  }
+}
+
+/**
+ * The same people for a VIEW. One in no space is its owner's alone, and to
+ * anybody else it does not exist.
+ */
+export async function assertMayShareView(
+  database: Db,
+  userId: string,
+  view: { workspaceId: string | null; userId: string }
+): Promise<void> {
+  if (!view.workspaceId) {
+    if (view.userId === userId) return;
+    throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
+  }
+  await assertWorkspaceWrite(database, userId, {
+    workspaceId: view.workspaceId,
+    ownerId: view.userId,
+  });
+  try {
+    await assertAnchorAdmin(database, userId, view);
+  } catch (err) {
+    if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the view's owner, or an owner or admin of its space, can share it with a person.",
     });
   }
 }
@@ -136,7 +167,7 @@ type PageInvite = Pick<
   "type" | "resourceId" | "email" | "invitedBy"
 >;
 
-/** A pending share that can still be joined: not revoked, not expired, page there. */
+/** A pending share that can still be joined: not revoked, not expired, its page or view there. */
 async function loadJoinableShare(database: Db, invite: PageInvite) {
   if (invite.type !== "page" || !invite.resourceId) return undefined;
   const [row] = await database
@@ -148,13 +179,21 @@ async function loadJoinableShare(database: Db, invite: PageInvite) {
       snapshot: resourceShares.publishedProperties,
     })
     .from(resourceShares)
-    .innerJoin(documents, eq(documents.id, resourceShares.resourceId))
+    .leftJoin(documents, eq(documents.id, resourceShares.resourceId))
+    .leftJoin(views, eq(views.id, resourceShares.resourceId))
     .where(
       and(
         liveShareWhere(invite.resourceId, invite.email.toLowerCase()),
         openNowWhere(new Date()),
         isNull(resourceShares.granteeUserId),
-        isNull(documents.deletedAt)
+        or(
+          and(
+            eq(resourceShares.resourceType, "document"),
+            isNotNull(documents.id),
+            isNull(documents.deletedAt)
+          ),
+          and(eq(resourceShares.resourceType, "view"), isNotNull(views.id))
+        )
       )
     )
     .limit(1);
@@ -235,7 +274,7 @@ export async function acceptPageInvite(
   });
 }
 
-/** May `userId` cancel or renew this page invite? The people who may share the page. */
+/** May `userId` cancel or renew this invite? The people who may share the page or view. */
 export async function assertMayManagePageInvite(
   invite: PageInvite,
   userId: string
@@ -251,6 +290,14 @@ export async function assertMayManagePageInvite(
         .where(eq(documents.id, invite.resourceId))
         .limit(1)
     : [];
+  if (!page && invite.resourceId) {
+    const [view] = await database
+      .select({ workspaceId: views.workspaceId, userId: views.userId })
+      .from(views)
+      .where(eq(views.id, invite.resourceId))
+      .limit(1);
+    if (view) return assertMayShareView(database, userId, view);
+  }
   if (!page?.workspaceId) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
   }

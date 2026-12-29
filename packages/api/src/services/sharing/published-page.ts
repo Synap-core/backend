@@ -139,7 +139,7 @@ async function publishAgentOf(
  * (revoked, inactive): then nothing is read for it, never the owner's whole
  * floor.
  */
-async function agentKeyReach(
+export async function agentKeyReach(
   database: Db,
   apiKeyId: string | null
 ): Promise<{ grant: KeyGrant; keyWorkspaceId: string | null } | null> {
