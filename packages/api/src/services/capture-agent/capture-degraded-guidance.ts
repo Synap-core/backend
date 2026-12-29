@@ -41,6 +41,7 @@ import {
   type AiFailureClass,
 } from "../../utils/ai-failure.js";
 import {
+  AI_UNAVAILABLE_CODES,
   aiAvailabilityCopy,
   resolveAiFailureState,
   resolveAiRefusal,
@@ -148,7 +149,7 @@ export function classifyDegradedReason(
 
 /**
  * The degraded reasons that mean the AI did not ANSWER (unreachable, refused
- * the pod's credentials, out of budget or quota), as opposed to an input it
+ * the pod's credentials, out of credits, budget or quota), as opposed to an input it
  * could not read or a configuration the pod lacks: a capture saved raw for one
  * of these is re-structured once the AI answers again
  * (`services/captures/restructure-degraded-captures.ts`).
@@ -157,6 +158,9 @@ export const AI_UNAVAILABLE_DEGRADED_REASONS: readonly string[] = [
   ...TRANSIENT_REASONS,
   ...BUDGET_REASONS,
   "is_auth_error",
+  // `credits_empty` and the other refusals (the "availability" class above):
+  // derived, so a code the deck learns is swept too.
+  ...AI_UNAVAILABLE_CODES.filter((code) => !BUDGET_REASONS.has(code)),
 ];
 
 /** `true` only when retrying the identical call could plausibly succeed. */
