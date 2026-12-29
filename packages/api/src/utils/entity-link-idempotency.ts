@@ -29,10 +29,13 @@ import {
   eq,
   and,
   or,
+  inArray,
+  isNotNull,
   isNull,
   drizzleSql,
   entities,
   entityExternalLinks,
+  proposals,
   relations,
   secrets,
   registerIdentitySignals,
@@ -61,6 +64,41 @@ function movedAwayImportKeySql(externalId: unknown) {
 
 /** nangoConnectionId sentinel for non-OAuth imports (mirrors entity-upsert-service). */
 const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+
+/**
+ * The other half of `lookup`, which answers for LIVE records only: of these
+ * external ids, the ones whose record was removed from the pod (a link the
+ * user's record or this connection holds, onto a deleted row). Not a record
+ * removed because the import that made it was UNDONE: that may be asked again.
+ */
+export async function removedExternalIds(
+  database: typeof db,
+  args: {
+    provider: string;
+    externalIds: readonly string[];
+    userId: string;
+    connectionId: string;
+  }
+): Promise<Set<string>> {
+  if (args.externalIds.length === 0) return new Set();
+  const rows = await database
+    .select({ externalId: entityExternalLinks.externalId })
+    .from(entityExternalLinks)
+    .innerJoin(entities, eq(entities.id, entityExternalLinks.entityId))
+    .where(
+      and(
+        eq(entityExternalLinks.provider, args.provider),
+        inArray(entityExternalLinks.externalId, [...new Set(args.externalIds)]),
+        isNotNull(entities.deletedAt),
+        or(
+          eq(entities.userId, args.userId),
+          eq(entityExternalLinks.nangoConnectionId, args.connectionId)
+        ),
+        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.id} = ${entities.sourceProposalId} AND ${proposals.status} = 'reverted')`
+      )
+    );
+  return new Set(rows.map((r) => r.externalId));
+}
 
 export interface EntityLinkIdempotency {
   namespace: string;

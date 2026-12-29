@@ -179,6 +179,8 @@ vi.mock("../connector-import-bridge.js", () => ({
 }));
 
 vi.mock("../../utils/entity-link-idempotency.js", () => ({
+  // No record was removed here (declared-record-real-path has those).
+  removedExternalIds: async () => new Set<string>(),
   makeExternalLinkIdempotency: () => ({
     namespace: "connection-sync",
     provider: "google",

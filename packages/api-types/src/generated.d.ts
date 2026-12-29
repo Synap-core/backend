@@ -78190,6 +78190,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				partialFailures?: string[] | undefined;
+				restoredCount: number;
+				reverted: {
+					documentIds: never[];
+					entityIds: never[];
+					relationIds: never[];
+				};
+				success: boolean;
+			} | {
 				alreadyReopened: boolean;
 				alreadyReverted?: undefined;
 				nothingReverted?: undefined;

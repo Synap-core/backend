@@ -53,12 +53,7 @@ import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
   db,
-  drizzleSql,
-  entities,
-  entityExternalLinks,
   getDb,
-  isNotNull,
-  proposals,
   tools,
   eq,
   and,
@@ -126,7 +121,10 @@ import {
   SOURCE_REMEDIES,
 } from "@synap-core/types/failures";
 import { sourceDisplayName } from "@synap-core/types/service-marks";
-import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
+import {
+  makeExternalLinkIdempotency,
+  removedExternalIds,
+} from "../../utils/entity-link-idempotency.js";
 import {
   isConnectionAuthError,
   notifyConnectorUnhealthy,
@@ -791,40 +789,31 @@ function linkIdempotency(owner: string, source: string) {
  * still has a live copy here.
  */
 async function removedRefs(
-  entitiesRead: readonly SyncGraphEntity[],
+  read: readonly SyncGraphEntity[],
   ctx: SyncKindContext
 ): Promise<ReadonlySet<string>> {
-  if (entitiesRead.length === 0) return new Set();
-  const L = entityExternalLinks;
-  const rows = await db
-    .select({ provider: L.provider, externalId: L.externalId })
-    .from(L)
-    .innerJoin(entities, eq(entities.id, L.entityId))
-    .where(
-      and(
-        inArray(L.provider, [
-          ...new Set(entitiesRead.map((e) => e.identity.source)),
-        ]),
-        inArray(L.externalId, [
-          ...new Set(entitiesRead.map((e) => e.identity.externalId)),
-        ]),
-        isNotNull(entities.deletedAt),
-        or(
-          eq(entities.userId, ctx.owner),
-          eq(L.nangoConnectionId, ctx.connectionId)
-        ),
-        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.id} = ${entities.sourceProposalId} AND ${proposals.status} = 'reverted')`
-      )
-    );
-  const removed = new Set(rows.map((r) => `${r.provider}\n${r.externalId}`));
+  const bySource = new Map<string, SyncGraphEntity[]>();
+  for (const e of read) {
+    const of = bySource.get(e.identity.source);
+    if (of) of.push(e);
+    else bySource.set(e.identity.source, [e]);
+  }
   const refs = new Set<string>();
-  for (const { ref, identity } of entitiesRead) {
-    if (!removed.has(`${identity.source}\n${identity.externalId}`)) continue;
-    const live = await linkIdempotency(ctx.owner, identity.source).lookup(
-      identity.source,
-      identity.externalId
-    );
-    if (!live) refs.add(ref);
+  for (const [source, of] of bySource) {
+    const removed = await removedExternalIds(db, {
+      provider: source,
+      externalIds: of.map((e) => e.identity.externalId),
+      userId: ctx.owner,
+      connectionId: ctx.connectionId,
+    });
+    for (const { ref, identity } of of) {
+      if (!removed.has(identity.externalId)) continue;
+      const live = await linkIdempotency(ctx.owner, source).lookup(
+        source,
+        identity.externalId
+      );
+      if (!live) refs.add(ref);
+    }
   }
   return refs;
 }
