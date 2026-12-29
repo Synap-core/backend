@@ -58436,6 +58436,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sourceProposalId: string | null;
 					storageKey: string | null;
 					storageUrl: string | null;
+					structure: Record<string, unknown> | null;
 					title: string;
 					type: string;
 					updatedAt: Date;
