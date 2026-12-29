@@ -101,6 +101,7 @@ import {
   documentContent,
   isLivingDocument,
 } from "../../_lib/object/content/document-model";
+import { leaveBy } from "../../_lib/object/content/leave-holds";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import {
   RenderedObject,
@@ -350,7 +351,11 @@ export function DocumentView({
         active: showing,
         onSelect: (key: string) => {
           if (key === "edit") setEdited(true);
-          setMode(key === "source" || key === "edit" ? key : "read");
+          const next = key === "source" || key === "edit" ? key : "read";
+          // Out of the slides: held while they have changes not saved.
+          if (showing === "edit" && next !== "edit")
+            leaveBy(() => setMode(next));
+          else setMode(next);
         },
       }
     : null;
@@ -513,7 +518,14 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <VersionChip documentId={id} />
+            <VersionChip
+              documentId={id}
+              reading={
+                past && version.address.compare === null
+                  ? version.address.at
+                  : null
+              }
+            />
           </>
         ),
       }}

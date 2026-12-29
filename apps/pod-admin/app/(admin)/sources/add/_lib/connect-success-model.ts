@@ -380,3 +380,60 @@ export function feedMarkOf(
       return "attention";
   }
 }
+
+// ─── A saved key's check ────────────────────────────────────────────
+
+/** What `capabilities.credentials.check` answers (decision 746c54ba). */
+export type KeyCheckAnswer =
+  | { status: "none" }
+  | { status: "ok" }
+  | {
+      status: "failed";
+      code:
+        | "refused"
+        | "rejected"
+        | "service_error"
+        | "unreachable"
+        | "timeout"
+        | "not_runnable";
+      httpStatus: number | null;
+      reason: string;
+    };
+
+/** Why a key failed its check, as the step says it. */
+export type KeyFailedCode = Exclude<
+  Extract<KeyCheckAnswer, { status: "failed" }>["code"],
+  "not_runnable"
+>;
+
+/**
+ * The state a saved key's success step is in, one at a time:
+ *   checking   the check is running (or running again): no mark yet;
+ *   connected  the service answered with this key;
+ *   saved      the package declares no check: saved, nothing more claimed;
+ *   failed     the service did not take the key, or could not be reached;
+ *   unchecked  the check itself could not run (the request failed, or the
+ *              pod could not make the call): the key is saved, not judged.
+ * A failed request is never folded into `saved` or `connected`.
+ */
+export type KeyCheckView =
+  | { state: "checking" }
+  | { state: "connected" }
+  | { state: "saved" }
+  | { state: "failed"; code: KeyFailedCode; httpStatus: number | null }
+  | { state: "unchecked" };
+
+export function keyCheckViewOf(read: {
+  isError: boolean;
+  isFetching: boolean;
+  data?: KeyCheckAnswer;
+}): KeyCheckView {
+  if (read.isFetching) return { state: "checking" };
+  if (read.isError) return { state: "unchecked" };
+  const answer = read.data;
+  if (!answer) return { state: "checking" };
+  if (answer.status === "ok") return { state: "connected" };
+  if (answer.status === "none") return { state: "saved" };
+  if (answer.code === "not_runnable") return { state: "unchecked" };
+  return { state: "failed", code: answer.code, httpStatus: answer.httpStatus };
+}

@@ -52,6 +52,7 @@ import {
 } from "../../../services/library/organize.js";
 import { listLibraryItems } from "../../../services/library/read-model.js";
 import { searchLibraryWithReadText } from "../../../services/library/search.js";
+import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
   AGENT_USE_CAPTURE,
   AGENT_USE_CAPTURE_MESSAGE,
@@ -178,6 +179,19 @@ export function registerLibraryRoutes(app: HubHono): void {
         400
       );
     }
+    // "Add to your Library" (`library.create`, founder 29 Dec 2026): a key
+    // holding a grant (a connected app's) keeps a link only when the person
+    // gave it, in the space and project the item is kept for. Asked BEFORE
+    // anything is staged; a person's own session or key carries no grant and
+    // passes. No space named = the pod place, which a key pinned to spaces
+    // does not reach: the app names the space it keeps the link for.
+    const denial = await grantWriteDenial({
+      subjectType: "library",
+      action: "create",
+      workspaceId: parsed.data.workspaceId ?? null,
+      projectId: parsed.data.projectId ?? null,
+    });
+    if (denial) return c.json({ error: denial }, 403);
     const userId = c.get("userId");
     try {
       const result: LibraryAddResult = await addToLibrary({

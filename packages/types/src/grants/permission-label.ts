@@ -11,6 +11,7 @@
  */
 
 import { intentRunLabel } from "../capability-intents/index.js";
+import { resolveGrantPermissionSentence } from "../vocabulary/index.js";
 import {
   grantActionLabel,
   grantKindLabel,
@@ -160,6 +161,12 @@ export function permissionLabel(permission: string): string {
   if (subject === "event" && action) {
     const family = resolveEventFamilyPermissionLabel(permission);
     if (family) return family;
+  }
+  // "Add to your Library", never "Create library groups": the act is keeping
+  // a link, not making a group (founder, 29 Dec 2026).
+  if (subject === "library" && action === "create") {
+    const said = resolveGrantPermissionSentence(permission);
+    if (said) return said;
   }
   if (subject === "facet" && action && ROLE_ON_RECORD_WORDS[action]) {
     return ROLE_ON_RECORD_WORDS[action];
