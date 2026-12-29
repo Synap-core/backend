@@ -50,6 +50,7 @@ import {
   getRequestGrant,
   inArray,
   isNull,
+  namesSubject,
   or,
   podSharedFacetForSpacesWhere,
   uuidFromTextSql,
@@ -730,12 +731,12 @@ export function personGrantReadClause(
 ): SQL | undefined {
   const s = GRANT_READ_SPECS.get(table);
   if (s && !s.workspaceColumn)
-    return grantReadClause(
+    return personScopeReadClause(
       table,
       { permissions: person.podPermissions },
       userId
     );
-  const clause = keyGrantReadClause(table, person.grant, userId);
+  const clause = personKeyReadClause(table, person.grant, userId);
   // An event about a record FOLLOWS the record: a role that does not read
   // deals reads no deal's history (its title and fields ride in the event).
   if (table === events)
@@ -747,6 +748,39 @@ export function personGrantReadClause(
 }
 
 /**
+ * A person's role narrows reads ONLY along what it names, as it does writes
+ * (`namesSubject`, founder 29 Dec 2026): a table whose subject the scope's
+ * permissions do not name adds no clause, and the person's floor and base
+ * decide. A key's grant is not this: it reads only what it names
+ * (`keyGrantReadClause`).
+ */
+function personScopeReadClause(
+  table: object,
+  scope: GrantScope,
+  userId?: string
+): SQL | undefined {
+  const s = GRANT_READ_SPECS.get(table);
+  if (s && !namesSubject(scope.permissions, s.subject)) return undefined;
+  return grantReadClause(table, scope, userId);
+}
+
+/** `keyGrantReadClause` for a person's scopes: see `personScopeReadClause`. */
+function personKeyReadClause(
+  table: object,
+  grant: KeyGrant,
+  userId?: string
+): SQL | undefined {
+  const clauses: SQL[] = [];
+  for (const scope of grant.scopes) {
+    const clause = personScopeReadClause(table, scope, userId);
+    if (clause === undefined) return undefined;
+    clauses.push(clause);
+  }
+  if (clauses.length === 0) return NONE;
+  return clauses.length === 1 ? clauses[0] : or(...clauses);
+}
+
+/**
  * A document that is the body of a record is read only when every record it
  * is the body of is, under the same grant. Any other document passes.
  */
@@ -754,7 +788,7 @@ function documentBodyReadWhere(
   grant: KeyGrant,
   userId?: string
 ): SQL | undefined {
-  const record = keyGrantReadClause(entities, grant, userId);
+  const record = personKeyReadClause(entities, grant, userId);
   if (record === undefined) return undefined;
   return not(
     exists(
@@ -786,7 +820,7 @@ function eventSubjectReadWhere(grant: KeyGrant, userId?: string): SQL {
         .where(
           and(
             eq(entities.id, uuidFromTextSql(sql`${events.subjectId}`)),
-            keyGrantReadClause(entities, grant, userId)
+            personKeyReadClause(entities, grant, userId)
           )
         )
     )
