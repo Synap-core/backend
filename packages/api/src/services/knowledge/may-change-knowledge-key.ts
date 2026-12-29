@@ -1,16 +1,17 @@
 /**
- * May `userId` change (update or archive) a STORED knowledge key? Its author,
- * or a writer in its space; a pod-wide key (no space) also takes a pod admin,
- * the pod's own writer. Reading a key is not enough to change it.
+ * May `userId` change (update or archive) a STORED knowledge key? The access
+ * door's write floor on the row (`mayWriteStoredRow`): a key in a space, a
+ * writer there; a pod-wide key, its author. A pod-wide key also takes a pod
+ * admin, the pod's own writer. Reading a key is not enough to change it.
  *
- * The one rule for every door that rewrites a key by name: the Hub
- * `PUT` / `DELETE /knowledge/{key}` and the MCP capture global lane.
+ * Asked by the one write of a key (`write-knowledge-key.ts`) for every door:
+ * Hub `PUT` / `DELETE /knowledge/{key}` and the MCP capture global lane.
  */
 
 import {
   actingPerson,
-  isOwnerOrSpaceWriter,
-} from "../../utils/owner-or-space-writer.js";
+  mayWriteStoredRow,
+} from "../../utils/stored-row-write.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 
 export async function mayChangeKnowledgeKey(
@@ -18,7 +19,7 @@ export async function mayChangeKnowledgeKey(
   row: { author: string | null; workspaceId: string | null }
 ): Promise<boolean> {
   if (
-    await isOwnerOrSpaceWriter(userId, {
+    await mayWriteStoredRow(userId, {
       ownerId: row.author,
       workspaceId: row.workspaceId,
     })

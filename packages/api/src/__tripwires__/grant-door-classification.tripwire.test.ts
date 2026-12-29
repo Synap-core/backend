@@ -374,6 +374,26 @@ const GATED_ELSEWHERE: Readonly<
     load: () => import("../services/whiteboards/scoped-board.js"),
     why: "the board of a place: the place's read floor (space readable, project visible, the key's binding and grant), then the make bounded by grantWriteDenial (view.create in the place); shared with tRPC views.resolveScopedSurface",
   },
+  "POST /knowledge": {
+    via: "createKnowledgeKey",
+    load: () => import("../services/knowledge/write-knowledge-key.js"),
+    why: "the one write of a knowledge key: knowledgeKey/create through checkPermissionOrPropose (an agent's create follows its review rules), shared with PUT /knowledge/:key and MCP synap_capture global",
+  },
+  "POST /agent-runs": {
+    via: "mayWriteStoredRow",
+    load: () => import("../utils/stored-row-write.js"),
+    why: "a run stamped with a space needs write access there: the access door's canWrite on that space, judged for the acting person",
+  },
+  "POST /channels/:externalChannelId/pins/:messageId": {
+    via: "mayWriteStoredRow",
+    load: () => import("../utils/stored-row-write.js"),
+    why: "pinning in a Discord channel needs write access in the channel's stored space: the access door's canWrite, after resolveActingContext's membership",
+  },
+  "POST /channels/:externalChannelId/rename": {
+    via: "mayWriteStoredRow",
+    load: () => import("../utils/stored-row-write.js"),
+    why: "renaming a Discord channel needs write access in the channel's stored space: the access door's canWrite, after resolveActingContext's membership",
+  },
   "POST /comments": {
     via: "postComment",
     load: () => import("../services/comments/comments.js"),

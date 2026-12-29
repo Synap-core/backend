@@ -1219,8 +1219,9 @@ const captureHandler = async (
         .replace(/^-+|-+$/g, "")}`;
     // The one write of a knowledge key (`write-knowledge-key.ts`), as on
     // `PUT /knowledge/{key}`: a NEW key is a governed create (NULL = pod-wide,
-    // see the note above); an existing one is changed only by its author or a
-    // writer in its space, and keeps its space and author.
+    // see the note above); an existing one is a governed update by a person
+    // who may change it, and keeps its space and author. An agent's write
+    // follows its review rules (`proposed` is success).
     const written = await upsertKnowledgeKey({
       userId,
       agentUserId: agentUserId ?? null,

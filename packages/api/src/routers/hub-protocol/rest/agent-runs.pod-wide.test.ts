@@ -72,8 +72,8 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 // The space write check has its own PGlite test
 // (`hub-writes-need-write-access.pglite.test.ts`); this file is about the body
 // shape and the notification routing.
-vi.mock("../../../utils/owner-or-space-writer.js", () => ({
-  isOwnerOrSpaceWriter: async () => true,
+vi.mock("../../../utils/stored-row-write.js", () => ({
+  mayWriteStoredRow: async () => true,
   actingPerson: async (userId: string) => userId,
 }));
 

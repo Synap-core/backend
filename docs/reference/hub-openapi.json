@@ -33809,6 +33809,23 @@
               }
             }
           },
+          "202": {
+            "description": "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "key": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "key"]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Bad request — the wrapped door refused the input",
             "content": {

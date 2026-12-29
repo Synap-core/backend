@@ -100,7 +100,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { isOwnerOrSpaceWriter } from "../../../utils/owner-or-space-writer.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
 import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
@@ -466,7 +466,7 @@ export function registerThreadsRoutes(app: HubHono): void {
       return c.json({ error: "Thread not found or not accessible" }, 403);
     }
     // Seeing a thread is not changing it: its owner, or a writer in its space.
-    if (!(await isOwnerOrSpaceWriter(authUserId, thread))) {
+    if (!(await mayWriteStoredRow(authUserId, thread))) {
       return c.json(
         {
           error:

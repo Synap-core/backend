@@ -2867,9 +2867,14 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "focus_session/create": "reversible",
   "focus_session/grant_capability": "disruptive", // egress
   "focus_session/update": "reversible", // a criteria change is floored (2.1)
+  // Archiving or rewriting a runbook by name (`DELETE` / `PUT
+  // /knowledge/{key}`, the MCP global capture): the value it replaces is not
+  // kept, so no undo.
+  "knowledgeKey/archive": "disruptive", // destroy (soft: the row stays)
   // A pod-wide runbook (`POST /knowledge`): a create, archivable — the same
   // class as the document it folds to on the grant (S6).
   "knowledgeKey/create": "reversible",
+  "knowledgeKey/update": "disruptive", // struct (overwrites a runbook)
   "link/create": "reversible",
   "link/delete": "disruptive", // destroy (and un-filing)
   // An agent's proposal to ORGANISE the person's Library (groups, membership,
@@ -3100,7 +3105,9 @@ export const GATE_DOOR_REACH = {
   "focus_session/create": "internal",
   "focus_session/grant_capability": "egress",
   "focus_session/update": "internal",
+  "knowledgeKey/archive": "destroy-soft", // the row stays, status archived
   "knowledgeKey/create": "internal",
+  "knowledgeKey/update": "internal",
   "link/create": "internal",
   "link/delete": "destroy-hard",
   "library/organize": "struct",
@@ -3637,7 +3644,12 @@ export const GATE_WRITE_DOORS = {
   "focus_session/update": "gate+automation",
   // `POST /knowledge` (S6, 2026-10-20): a pod-wide runbook create, replayed on
   // approval by `routers/proposals/executors/knowledge-key.ts`.
+  // Archiving or rewriting an existing key by name (the one write of a key,
+  // `services/knowledge/write-knowledge-key.ts`), replayed on approval by the
+  // same executors file.
+  "knowledgeKey/archive": "gate",
   "knowledgeKey/create": "gate",
+  "knowledgeKey/update": "gate",
   "library/organize": "gate",
   "link/create": "gate",
   // Removing an edge — today only `project --uses--> workspace` (MCP

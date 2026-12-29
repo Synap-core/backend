@@ -36,6 +36,10 @@ import {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+import {
+  knowledgeKeyRequestView,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -78,6 +82,12 @@ export {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+export {
+  KNOWLEDGE_KEY_EXCERPT_CHARS,
+  knowledgeKeyRequestView,
+  type KnowledgeKeyExcerpt,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 export { releaseRequestView, type ReleaseRequestView } from "./release.js";
 export {
   personalityRequestView,
@@ -213,6 +223,7 @@ export type ProposalReadingBody =
   | { kind: "release"; release: ReleaseRequestView }
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
+  | { kind: "knowledgeKey"; knowledgeKey: KnowledgeKeyRequestView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -302,6 +313,12 @@ function bodyOf(
       const credential = credentialUpdateView(payload);
       return credential
         ? { kind: "credentialUpdate", credential }
+        : { kind: "generic" };
+    }
+    case "knowledgeKey": {
+      const knowledgeKey = knowledgeKeyRequestView(payload, row.proposalType);
+      return knowledgeKey
+        ? { kind: "knowledgeKey", knowledgeKey }
         : { kind: "generic" };
     }
     default:

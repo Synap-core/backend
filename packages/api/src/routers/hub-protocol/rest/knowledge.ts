@@ -431,6 +431,7 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         workspaceId: parsed.workspaceId || null,
         namespace: body.namespace,
         slug: body.slug,
+        author: body.author,
       });
       return knowledgeWriteResponse(c, result, parsed.key) as never;
     } catch (err) {
@@ -470,7 +471,7 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         content: { "application/json": { schema: KnowledgeEntrySchema } },
       },
       202: {
-        // A NEW key is a governed create: an agent's may become a proposal.
+        // A governed create or update: an agent's may become a proposal.
         description:
           "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
         content: {
@@ -525,8 +526,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         status: body.status ?? "active",
       });
 
-      // A new key is a governed create; an existing one is changed only by
-      // its author or a writer in its space, and keeps its space and author.
+      // A new key is a governed create; an existing one is a governed update
+      // by a person who may change it, and keeps its space and author.
       const result = await upsertKnowledgeKey({
         userId: authUserId,
         agentUserId: c.get("agentUserId") as string | undefined,
@@ -536,6 +537,7 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         workspaceId: null,
         namespace: parsed.namespace,
         slug: parsed.slug,
+        author: body.author,
       });
       return knowledgeWriteResponse(c, result, decodedKey) as never;
     } catch (err) {
@@ -566,6 +568,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         description: "Archived",
         content: {
           "application/json": { schema: ArchiveKnowledgeResponseSchema },
+        },
+      },
+      202: {
+        // An agent's archive follows its review rules: it may be a proposal.
+        description:
+          "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+        content: {
+          "application/json": {
+            schema: z.object({
+              status: z.literal("proposed"),
+              proposalId: z.string(),
+              reviewUrl: z.string().optional(),
+              key: z.string(),
+            }),
+          },
         },
       },
       403: {

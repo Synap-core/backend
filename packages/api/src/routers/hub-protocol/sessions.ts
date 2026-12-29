@@ -28,7 +28,7 @@ import { sessions, channels, SessionStatus } from "@synap/database/schema";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { sessionVisibilityWhere } from "../../utils/session-visibility.js";
 import { assertChannelWrite } from "../../utils/assert-channel-write.js";
-import { isOwnerOrSpaceWriter } from "../../utils/owner-or-space-writer.js";
+import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 
 /**
  * Floor a channel-scoped procedure: the caller must be able to SEE the channel
@@ -68,7 +68,7 @@ async function assertSessionWritable(sessionId: string, userId: string) {
   if (!row[0]) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Session not found" });
   }
-  if (!(await isOwnerOrSpaceWriter(userId, row[0]))) {
+  if (!(await mayWriteStoredRow(userId, row[0]))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:

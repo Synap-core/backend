@@ -6,8 +6,9 @@
  * admin) is refused and nothing is written; the rightful writer succeeds.
  *
  *  - PUT / DELETE /knowledge/{key}, and the MCP capture global lane that
- *    rewrites the same row: the key's author or a writer in its space (a
- *    pod-wide key: its author or a pod admin);
+ *    rewrites the same row (one write, `write-knowledge-key.ts`): a writer in
+ *    its space (a pod-wide key: its author or a pod admin), governed: an
+ *    agent's change is a proposal, approved through its executor;
  *  - POST /agent-runs with a workspaceId: write access in that space;
  *  - POST /channels/{id}/pins/{m}, /rename: write access in the channel's space;
  *  - POST /agents/sync: the pod's AI service key (or a pod admin);
@@ -15,6 +16,8 @@
  *    /sessions/{id}/close: the conversation's owner or a writer in its space.
  *
  * Stubbed: the auth middleware (each request sets the principal directly), the
+ * governance gate (an agent's write is proposed, a person's granted: what it
+ * files is asserted), the
  * owed-event delivery (recorded: the agent run is "written" when it is owed),
  * the failure notifier, the egress queue (recorded), the guest check.
  *
@@ -72,16 +75,23 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 }));
 // The governance gate: an agent's create is proposed, a person's is granted.
 // What the gate decides is its own tests'; here, that a new key goes through it.
+const gate = vi.hoisted(() => ({
+  calls: [] as Array<Record<string, unknown>>,
+}));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: vi.fn(async (o: { agentUserId?: string }) =>
-    o.agentUserId
-      ? {
-          proposalId: "proposal-1",
-          proposalType: "create",
-          reviewUrl: "https://pod.test/proposal/proposal-1",
-        }
-      : { granted: true }
+  checkPermissionOrPropose: vi.fn(
+    async (o: { agentUserId?: string; action?: string }) => {
+      gate.calls.push(o as Record<string, unknown>);
+      return o.agentUserId
+        ? {
+            granted: false,
+            proposalId: "proposal-1",
+            proposalType: o.action ?? "create",
+            reviewUrl: "https://pod.test/proposal/proposal-1",
+          }
+        : { granted: true };
+    }
   ),
 }));
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
@@ -99,6 +109,8 @@ import { registerSessionsRoutes } from "./sessions.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import { contextRouter } from "../context.js";
 import { captureHandlers } from "../../mcp/handlers/capture.js";
+import { registerKnowledgeKeyExecutors } from "../../proposals/executors/knowledge-key.js";
+import { proposalExecRegistry } from "../../proposals/execution-registry.js";
 import { db as pgliteDb } from "@synap/database";
 
 const hubDb = () => pgliteDb as unknown;
@@ -331,18 +343,109 @@ describe("an agent's knowledge-key writes (one write for every door)", () => {
     expect(await knowledgeRow("ops:new")).toBeUndefined();
   });
 
-  it("PUT and DELETE of an EXISTING key are a person's act: refused, unchanged", async () => {
+  it("PUT and DELETE of an EXISTING key are governed: proposed, with what the reviewer reads, nothing written", async () => {
+    gate.calls.length = 0;
     const path = `/knowledge/${encodeURIComponent("ops:space")}`;
     const put = await call(agentOf(EDITOR), "PUT", path, {
       value: "agent text",
     });
-    expect(put.status, await put.clone().text()).toBe(403);
+    expect(put.status, await put.clone().text()).toBe(202);
     const del = await call(agentOf(EDITOR), "DELETE", path);
-    expect(del.status, await del.clone().text()).toBe(403);
+    expect(del.status, await del.clone().text()).toBe(202);
     expect(await knowledgeRow("ops:space")).toMatchObject({
       value: "space v1",
       status: "active",
     });
+    // Filed on the STORED space, with the key, its space, the old and new value.
+    expect(gate.calls).toEqual([
+      expect.objectContaining({
+        subjectType: "knowledgeKey",
+        action: "update",
+        workspaceId: WS,
+        data: expect.objectContaining({
+          key: "ops:space",
+          value: "agent text",
+          before: "space v1",
+          spaceName: "W",
+        }),
+      }),
+      expect.objectContaining({
+        subjectType: "knowledgeKey",
+        action: "archive",
+        workspaceId: WS,
+        data: expect.objectContaining({ key: "ops:space", before: "space v1" }),
+      }),
+    ]);
+  });
+
+  it("an agent whose person may not change the key is refused, not proposed", async () => {
+    const res = await call(
+      agentOf(VIEWER),
+      "PUT",
+      `/knowledge/${encodeURIComponent("ops:space")}`,
+      { value: "agent text" }
+    );
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect((await knowledgeRow("ops:space"))?.value).toBe("space v1");
+  });
+
+  it("approving an update applies it, keeping the stored space and author", async () => {
+    registerKnowledgeKeyExecutors();
+    const exec = proposalExecRegistry.resolveExact("knowledgeKey/update");
+    expect(exec).toBeDefined();
+    await exec!.execute({
+      proposal: {
+        id: randomUUID(),
+        workspaceId: WS,
+        agentUserId: randomUUID(),
+        data: {
+          data: {
+            key: "ops:space",
+            value: "approved text",
+            status: "active",
+            before: "space v1",
+          },
+        },
+      },
+      userId: EDITOR,
+      input: { proposalId: randomUUID() },
+      deps: { reportProposalOutcome: vi.fn(), emitProposalReviewed: vi.fn() },
+    } as never);
+    expect(await knowledgeRow("ops:space")).toMatchObject({
+      value: "approved text",
+      workspace_id: WS,
+      author: OWNER,
+    });
+  });
+
+  it("approving a change filed against an older value is refused, nothing written", async () => {
+    registerKnowledgeKeyExecutors();
+    const exec = proposalExecRegistry.resolveExact("knowledgeKey/archive");
+    await expect(
+      exec!.execute({
+        proposal: {
+          id: randomUUID(),
+          workspaceId: WS,
+          agentUserId: randomUUID(),
+          data: { data: { key: "ops:space", before: "an older value" } },
+        },
+        userId: EDITOR,
+        input: { proposalId: randomUUID() },
+        deps: { reportProposalOutcome: vi.fn(), emitProposalReviewed: vi.fn() },
+      } as never)
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await knowledgeRow("ops:space"))?.status).toBe("active");
+  });
+
+  it("a sent author that names someone else is refused", async () => {
+    const res = await call(
+      person(EDITOR),
+      "PUT",
+      `/knowledge/${encodeURIComponent("ops:space")}`,
+      { value: "editor text", author: OWNER }
+    );
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect((await knowledgeRow("ops:space"))?.value).toBe("space v1");
   });
 });
 

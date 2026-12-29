@@ -30,7 +30,7 @@ import {
 import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 import { assertChannelWrite } from "../../utils/assert-channel-write.js";
-import { isOwnerOrSpaceWriter } from "../../utils/owner-or-space-writer.js";
+import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 
 export const contextRouter = router({
@@ -387,7 +387,7 @@ export const contextRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Thread not found" });
       }
       // Seeing a thread is not changing it: its owner, or a writer in its space.
-      if (!(await isOwnerOrSpaceWriter(ctx.userId!, visible[0]))) {
+      if (!(await mayWriteStoredRow(ctx.userId!, visible[0]))) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:

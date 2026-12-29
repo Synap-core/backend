@@ -27,7 +27,7 @@ import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
-import { isOwnerOrSpaceWriter } from "../../../utils/owner-or-space-writer.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
 import {
   getUserAccessibleWorkspaceIds,
   hasScope,
@@ -566,7 +566,7 @@ export function registerEventsRoutes(app: HubHono): void {
     // able to write there.
     if (
       b.workspaceId &&
-      !(await isOwnerOrSpaceWriter(userId, {
+      !(await mayWriteStoredRow(userId, {
         ownerId: null,
         workspaceId: b.workspaceId,
       }))
@@ -575,6 +575,8 @@ export function registerEventsRoutes(app: HubHono): void {
         {
           error:
             "Recording an agent run in a space needs write access in that space. Nothing was recorded.",
+          // Named for the AI service's log (its run recorder never throws).
+          code: "SPACE_WRITE_REQUIRED",
         },
         403
       );
