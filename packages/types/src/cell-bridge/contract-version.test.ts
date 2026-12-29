@@ -257,8 +257,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 67: this test's own shape code run in Node (the same script reproduces the
   // recorded 66 hash); CI checks it.
   67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
-  // 68: printed by this test on the devbox (the Mac runs no tests).
-  68: "PENDING-DEVBOX",
+  // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
+  68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
 };
 
 describe("the frame contract's version", () => {
