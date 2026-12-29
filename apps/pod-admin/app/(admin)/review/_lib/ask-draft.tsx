@@ -13,8 +13,7 @@
  * document never draws a document by itself.
  */
 
-import { useId, useState } from "react";
-import dynamic from "next/dynamic";
+import { Suspense, lazy, useId, useState } from "react";
 import { Button } from "@heroui/react";
 import { trpc } from "../../../../lib/trpc";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -35,11 +34,13 @@ import {
 } from "./ask-draft-model";
 
 // Loaded when a draft is drawn: it draws documents, whose embeds draw this
-// ask card (a static import would be a cycle).
-const DocumentUpdateChanges = dynamic(() =>
-  import("../../../proposal/[id]/DocumentUpdateChanges").then(
-    (m) => m.DocumentUpdateChanges
-  )
+// ask card (a static import would be a cycle). React's own `lazy`, not
+// `next/dynamic`: the content tests' double of that module loads the markdown
+// view, which reaches this file, and would wait on itself.
+const DocumentUpdateChanges = lazy(() =>
+  import("../../../proposal/[id]/DocumentUpdateChanges").then((m) => ({
+    default: m.DocumentUpdateChanges,
+  }))
 );
 
 export function AskDrafts({
@@ -128,16 +129,18 @@ function Draft({
       </div>
       <div id={id} hidden={!open} className="min-w-0">
         {open && (
-          <DocumentUpdateChanges
-            payload={payload}
-            envelope={change.data}
-            documentId={document.id}
-            workspaceId={change.workspaceId ?? null}
-            status="pending"
-            actionable
-            regions={regions}
-            fallback={<DocumentChanges changes={regions} />}
-          />
+          <Suspense fallback={<DocumentChanges changes={regions} />}>
+            <DocumentUpdateChanges
+              payload={payload}
+              envelope={change.data}
+              documentId={document.id}
+              workspaceId={change.workspaceId ?? null}
+              status="pending"
+              actionable
+              regions={regions}
+              fallback={<DocumentChanges changes={regions} />}
+            />
+          </Suspense>
         )}
       </div>
       {others > 0 && (

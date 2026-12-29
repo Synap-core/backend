@@ -1,12 +1,13 @@
+// @vitest-environment jsdom
 /**
  * The draft a question is about, drawn with it: a text change waiting on a
  * document the ask shows, or one the asker filed on a document it read. The
  * change is drawn by the request page's own body, handed the request's data;
  * inside a document it starts closed; a failed check is said.
  */
-import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   items: [] as unknown[],
@@ -15,8 +16,8 @@ const state = vi.hoisted(() => ({
   drawn: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("next/dynamic", () => ({
-  default: () => (props: Record<string, unknown>) => {
+vi.mock("../../../proposal/[id]/DocumentUpdateChanges", () => ({
+  DocumentUpdateChanges: (props: Record<string, unknown>) => {
     state.drawn.push(props);
     return createElement("div", { "data-draft-body": "" });
   },
@@ -43,6 +44,10 @@ import type { Ask } from "@synap-core/types/ask";
 import { pendingChangesInput } from "../../../_lib/object/proposed/proposed-changes-model";
 import type { AskSlot } from "./ask-detail";
 import { AskDrafts } from "./ask-draft";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const DOC = "d0000000-0000-4000-8000-000000000001";
 const ASKER = "a0000000-0000-4000-8000-000000000001";
@@ -73,25 +78,44 @@ const slot = (refs: Record<string, unknown>, askerId: string | null = ASKER) =>
   }) as AskSlot;
 const REF = [{ kind: "document", id: DOC, title: "Launch brief" }];
 
-const draw = (s: AskSlot, folded = false) =>
-  renderToStaticMarkup(<AskDrafts slot={s} folded={folded} />);
+let root: Root;
+let host: HTMLElement;
+
+/** Drawn afresh, its lazily loaded body included. */
+async function draw(s: AskSlot, folded = false): Promise<string> {
+  act(() => root.render(null));
+  await act(async () => {
+    root.render(<AskDrafts slot={s} folded={folded} />);
+    await import("../../../proposal/[id]/DocumentUpdateChanges");
+  });
+  return host.innerHTML;
+}
 
 beforeEach(() => {
   state.items = [change("p-1")];
   state.failed = false;
   state.asked = [];
   state.drawn = [];
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = "";
 });
 
 describe("the draft a question is about", () => {
-  it("draws the waiting change with a door to review it on the page", () => {
-    const html = draw(slot({ show: REF }));
-    expect(state.asked).toEqual([pendingChangesInput(DOC)]);
+  it("draws the waiting change with a door to review it on the page", async () => {
+    const html = await draw(slot({ show: REF }));
+    expect(state.asked[0]).toEqual(pendingChangesInput(DOC));
     expect(html).toContain('data-ask-draft="p-1"');
     expect(html).toContain("Launch brief");
     expect(html).toContain('href="/proposal/p-1"');
-    expect(state.drawn).toHaveLength(1);
-    expect(state.drawn[0]).toMatchObject({
+    await vi.waitFor(() =>
+      expect(host.querySelector("[data-draft-body]")).not.toBeNull()
+    );
+    expect(state.drawn.at(-1)).toMatchObject({
       documentId: DOC,
       status: "pending",
       actionable: true,
@@ -99,15 +123,17 @@ describe("the draft a question is about", () => {
     });
   });
 
-  it("a document only read: the asker's own change, never another's", () => {
-    expect(draw(slot({ lookedAt: REF }))).toContain('data-ask-draft="p-1"');
+  it("a document only read: the asker's own change, never another's", async () => {
+    expect(await draw(slot({ lookedAt: REF }))).toContain(
+      'data-ask-draft="p-1"'
+    );
     state.items = [change("p-2", { agentUserId: "someone-else" })];
-    expect(draw(slot({ lookedAt: REF }))).toBe("");
+    expect(await draw(slot({ lookedAt: REF }))).toBe("");
     // Shown to the person, any change waiting on it is what they look at.
-    expect(draw(slot({ show: REF }))).toContain('data-ask-draft="p-2"');
+    expect(await draw(slot({ show: REF }))).toContain('data-ask-draft="p-2"');
   });
 
-  it("the asker's own comes first, the others are counted", () => {
+  it("the asker's own comes first, the others are counted", async () => {
     state.items = [
       change("p-0", {
         agentUserId: "someone-else",
@@ -115,28 +141,28 @@ describe("the draft a question is about", () => {
       }),
       change("p-1"),
     ];
-    const html = draw(slot({ show: REF }));
+    const html = await draw(slot({ show: REF }));
     expect(html).toContain('data-ask-draft="p-1"');
     expect(html).toContain("1 other change waits on this page.");
   });
 
-  it("nothing waits, or the ask names no document: nothing drawn", () => {
+  it("nothing waits, or the ask names no document: nothing drawn", async () => {
     state.items = [];
-    expect(draw(slot({ show: REF }))).toBe("");
+    expect(await draw(slot({ show: REF }))).toBe("");
     state.asked = [];
-    expect(draw(slot({ show: [{ kind: "entity", id: DOC }] }))).toBe("");
-    expect(draw(slot({ lookedAt: REF }, null))).toBe("");
+    expect(await draw(slot({ show: [{ kind: "entity", id: DOC }] }))).toBe("");
+    expect(await draw(slot({ lookedAt: REF }, null))).toBe("");
     expect(state.asked).toEqual([]);
   });
 
-  it("inside a document it starts closed", () => {
-    const html = draw(slot({ show: REF }), true);
+  it("inside a document it starts closed", async () => {
+    const html = await draw(slot({ show: REF }), true);
     expect(html).toContain('aria-expanded="false"');
     expect(state.drawn).toHaveLength(0);
   });
 
-  it("a failed check is said, never read as nothing waiting", () => {
+  it("a failed check is said, never read as nothing waiting", async () => {
     state.failed = true;
-    expect(draw(slot({ show: REF }))).toContain('role="alert"');
+    expect(await draw(slot({ show: REF }))).toContain('role="alert"');
   });
 });
