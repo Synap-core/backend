@@ -95,7 +95,7 @@ export function endDateToSend(input: {
 type PersonInvite = Exclude<Out["sharePage"], { status: "proposed" }>["person"];
 /** What sharing a page, or a copy of a view (which has no end date), answered. */
 type SharedAnswer =
-  | { status: "proposed" }
+  | { status: "proposed"; proposalId: string }
   | {
       status: "created" | "updated" | "exists";
       email: string;
