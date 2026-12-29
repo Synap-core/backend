@@ -359,11 +359,11 @@ export async function aggregateEntities(
     dateField,
   });
 
-  const value = drizzleSql`(${entities.properties} -> ${field})`;
+  const value = drizzleSql`(${entities.properties} -> ${field}::text)`;
   const isNumber = drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
-  const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field})::numeric END)`;
+  const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field}::text)::numeric END)`;
   const dated = dateField
-    ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}) = 'string' AND (${entities.properties} ->> ${dateField}) ~ ${ISO_DATE_RE} THEN (${entities.properties} ->> ${dateField})::timestamptz END)`
+    ? drizzleSql`(CASE WHEN jsonb_typeof(${entities.properties} -> ${dateField}::text) = 'string' AND (${entities.properties} ->> ${dateField}::text) ~ ${ISO_DATE_RE}::text THEN (${entities.properties} ->> ${dateField}::text)::timestamptz END)`
     : drizzleSql`${entities.createdAt}`;
   const windowStart = windowDays
     ? Date.now() - windowDays * 86_400_000
