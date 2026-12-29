@@ -32,7 +32,16 @@
  *    owner's own door).
  */
 
-import { and, asc, count, eq, isNull, or, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNull,
+  or,
+  type SQL,
+} from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
 import {
@@ -437,7 +446,7 @@ async function seatRoleOf(
           .where(
             and(
               eq(workspaceMembers.workspaceId, seat.workspaceId),
-              eq(workspaceMembers.userId, seat.userId)
+              inArray(workspaceMembers.userId, membershipHolderIds(seat.userId))
             )
           )
       : seat.kind === "project"
@@ -447,7 +456,7 @@ async function seatRoleOf(
             .where(
               and(
                 eq(projectMembers.projectId, seat.projectId),
-                eq(projectMembers.userId, seat.userId)
+                inArray(projectMembers.userId, membershipHolderIds(seat.userId))
               )
             )
         : await database
@@ -478,7 +487,7 @@ async function writeSeat(
         .where(
           and(
             eq(workspaceMembers.workspaceId, seat.workspaceId),
-            eq(workspaceMembers.userId, seat.userId)
+            inArray(workspaceMembers.userId, membershipHolderIds(seat.userId))
           )
         )
         .returning({ id: workspaceMembers.id })
@@ -491,7 +500,7 @@ async function writeSeat(
         .where(
           and(
             eq(projectMembers.projectId, seat.projectId),
-            eq(projectMembers.userId, seat.userId)
+            inArray(projectMembers.userId, membershipHolderIds(seat.userId))
           )
         )
         .returning({ id: projectMembers.id })

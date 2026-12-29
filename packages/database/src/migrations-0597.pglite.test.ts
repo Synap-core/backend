@@ -32,6 +32,8 @@ import { grantRoles } from "./schema/grant-roles.js";
 import { projectMembers } from "./schema/project-members.js";
 import { podMembers, workspaceMembers } from "./schema/workspaces.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
+import * as schema from "./schema/index.js";
+import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
@@ -85,23 +87,25 @@ const rows = async () =>
     )
   ).rows;
 
-/** The tables 0597 touches besides grant_roles, as they stand before it. */
-const SEAT_DDL = `
-  CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
-  CREATE TABLE workspace_members (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL);
-  CREATE TABLE project_members (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer');
-  CREATE TABLE pod_members (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id text NOT NULL, pod_role text NOT NULL, removed_at timestamptz);
-`;
+/**
+ * The tables 0597 touches besides grant_roles, as they stand before it: from
+ * the schema (the shared helper), with the pointer 0597 adds taken off again.
+ */
+async function seatTables(db: PGlite): Promise<void> {
+  for (const table of [
+    schema.grants,
+    schema.workspaceMembers,
+    schema.projectMembers,
+    schema.podMembers,
+  ])
+    await db.exec(pgliteTableDdl(table));
+  for (const table of SEAT_TABLES)
+    await db.exec(`alter table ${table} drop column team_role_id`);
+}
 
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(SEAT_DDL);
+  await seatTables(pg);
   await pg.exec(read("0307_grant_roles.sql"));
   await pg.exec(
     `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`
@@ -234,14 +238,17 @@ describe("0597 — team roles", () => {
   });
 
   it("the fresh-DB baseline block builds the same table, constraints and indexes", async () => {
-    const start = BASELINE.indexOf(`CREATE TABLE IF NOT EXISTS "grant_roles"`);
+    // The baseline's grant_roles block: from the line that opens the table.
+    const start =
+      BASELINE.lastIndexOf("\n", BASELINE.indexOf(`EXISTS "grant_roles" (`)) +
+      1;
     const end = BASELINE.indexOf(
       `ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id"`
     );
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     const fresh = new PGlite();
-    await fresh.exec(SEAT_DDL);
+    await seatTables(fresh);
     await fresh.exec(BASELINE.slice(start, end));
     await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
     await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it

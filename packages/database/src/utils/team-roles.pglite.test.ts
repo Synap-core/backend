@@ -31,6 +31,7 @@ import {
   TeamRoleRefusal,
 } from "../repositories/grant-role-repository.js";
 import { roleAnswerOf, teamRoleOf } from "./team-roles.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
@@ -75,24 +76,17 @@ const crewInput = {
 
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(`
-    CREATE TABLE users (id text PRIMARY KEY, user_type text NOT NULL DEFAULT 'human', created_by_user_id text);
-    CREATE TABLE api_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id text, linked_user_id text, is_active boolean DEFAULT true, revoked_at timestamptz);
-    CREATE TABLE grants (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
-    CREATE TABLE workspace_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      workspace_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL,
-      joined_at timestamptz NOT NULL DEFAULT now(), invited_by text);
-    CREATE TABLE project_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      project_id uuid NOT NULL, user_id text NOT NULL, role text NOT NULL DEFAULT 'viewer',
-      granted_via_share_id uuid, invited_by text,
-      invited_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now());
-    CREATE TABLE pod_members (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id text NOT NULL, pod_role text NOT NULL, invited_by text,
-      created_at timestamptz NOT NULL DEFAULT now(), removed_at timestamptz);
-  `);
+  // The tables from the schema (the shared helper); grant_roles from its
+  // real migrations, so its checks and indexes are the pod's.
+  for (const table of [
+    schema.users,
+    schema.apiKeys,
+    schema.grants,
+    schema.workspaceMembers,
+    schema.projectMembers,
+    schema.podMembers,
+  ])
+    await pg.exec(pgliteTableDdl(table));
   await pg.exec(read("0307_grant_roles.sql"));
   await pg.exec(
     `ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];`

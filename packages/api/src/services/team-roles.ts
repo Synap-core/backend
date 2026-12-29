@@ -22,6 +22,7 @@ import {
   db,
   eq,
   GrantRoleRepository,
+  isPodAdminSpace,
   podRoleOf,
   systemTeamRole,
   teamRoleOf,
@@ -31,10 +32,10 @@ import {
 } from "@synap/database";
 import {
   projects,
+  users,
   workspaces,
   type GrantRoleRecord,
 } from "@synap/database/schema";
-import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import {
   ANSWERED_ROLE_ACTS,
   answerWithin,
@@ -185,15 +186,29 @@ export async function giveTeamRole(args: {
       message: "This role is for keys and agents. Choose a role for people.",
     });
   const base = role.base as MemberRole;
+  // A role is given to a person. An agent holds no seat: it acts through its
+  // person's, within its key's grant.
+  const [target] = await db
+    .select({ userType: users.userType })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!target) throw new TRPCError({ code: "NOT_FOUND" });
+  if (target.userType === "agent")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "An AI holds no seat: it acts through its person's role. Give the role to the person.",
+    });
   let seat: TeamRoleSeat;
   if (at.kind === "space") {
     const [space] = await db
-      .select({ systemSlug: workspaces.systemSlug })
+      .select({ id: workspaces.id })
       .from(workspaces)
       .where(eq(workspaces.id, at.workspaceId))
       .limit(1);
     if (!space) throw new TRPCError({ code: "NOT_FOUND" });
-    if (space.systemSlug === POD_ADMIN_SYSTEM_SLUG)
+    if (await isPodAdminSpace(at.workspaceId, db))
       throw new TRPCError({
         code: "BAD_REQUEST",
         message:

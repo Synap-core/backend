@@ -46,7 +46,7 @@ import {
 } from "../schema/workspaces.js";
 import { projects } from "../schema/projects.js";
 import { users } from "../schema/users.js";
-import { relations } from "../schema/relations.js";
+import { liveRelationWhere, relations } from "../schema/relations.js";
 import { membershipHolderIds } from "./owner-person.js";
 import { podRoleOf } from "./pod-role.js";
 
@@ -310,7 +310,8 @@ export async function projectIdsOfRecord(
     .where(
       and(
         eq(relations.type, "belongs_to_project"),
-        eq(relations.sourceEntityId, entityId)
+        eq(relations.sourceEntityId, entityId),
+        liveRelationWhere()
       )
     );
   return rows.flatMap((r) => (r.projectId ? [r.projectId] : []));
@@ -473,7 +474,7 @@ export async function seatTeamRole(
           .where(
             and(
               eq(projectMembers.projectId, at.projectId),
-              eq(projectMembers.userId, userId)
+              inArray(projectMembers.userId, membershipHolderIds(userId))
             )
           )
           .limit(1);
@@ -510,6 +511,6 @@ export async function projectSeatsOf(
     })
     .from(projectMembers)
     .leftJoin(projects, eq(projects.id, projectMembers.projectId))
-    .where(eq(projectMembers.userId, userId))
+    .where(inArray(projectMembers.userId, membershipHolderIds(userId)))
     .orderBy(asc(projects.name));
 }

@@ -48,8 +48,10 @@ import { projects, users, type GrantRoleRecord } from "@synap/database/schema";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { assertAnchorAdmin } from "../services/sharing/anchor-admin.js";
 import {
+  PlaceError,
   ROLE_ANSWERS,
   isKeyUseId,
+  parsePlace,
   teamRoleBase,
   type MemberRole,
   type TeamRoleActs,
@@ -119,11 +121,21 @@ type RoleInput = z.infer<typeof RoleInputSchema>;
  */
 function assertTeamRoleShape(input: RoleInput): void {
   const g = input.grant;
-  const placed =
-    (g.workspaceIds?.length ?? 0) > 0 ||
-    (g.projectIds?.length ?? 0) > 0 ||
-    (g.entityIds?.length ?? 0) > 0;
-  if (placed || g.expiresInDays !== undefined || (input.uses?.length ?? 0) > 0)
+  // Where it reaches, read through the one parse: anything but "unbounded"
+  // (or a contradiction the parse refuses) names a place.
+  let placed: boolean;
+  try {
+    placed = parsePlace(g, "key").kind !== "unbounded";
+  } catch (err) {
+    if (!(err instanceof PlaceError)) throw err;
+    placed = true;
+  }
+  if (
+    placed ||
+    (g.entityIds?.length ?? 0) > 0 ||
+    g.expiresInDays !== undefined ||
+    (input.uses?.length ?? 0) > 0
+  )
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -386,7 +398,9 @@ export const grantRolesRouter = router({
    * manages the place, signed in as themself, never giving a role wider than
    * their own there (`services/team-roles.ts`).
    */
-  give: protectedProcedure
+  // A credential door: it changes what a person's seat may do (a device
+  // token re-authenticates first, `requireFreshAuthentication`).
+  give: credentialProcedure
     .input(
       z.object({
         roleId: z.string().uuid(),

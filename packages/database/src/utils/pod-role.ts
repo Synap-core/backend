@@ -201,6 +201,18 @@ export function podAdminWhere(userId: string): SQL {
   );
 }
 
+/**
+ * Is `workspaceId` the live Pod Admin space? For a door that must refuse a
+ * write there (a seat in it IS a pod role) without naming the space itself:
+ * the one place that names it is this file.
+ */
+export async function isPodAdminSpace(
+  workspaceId: string,
+  conn: PodRoleReadConn = db
+): Promise<boolean> {
+  return (await livePodAdminSpaceId(conn)) === workspaceId;
+}
+
 async function livePodAdminSpaceId(
   conn: PodRoleReadConn
 ): Promise<string | null> {

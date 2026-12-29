@@ -27,7 +27,7 @@ import {
   roleAnswerOf,
   type TeamRoleAnswer,
 } from "@synap/database";
-import { relations } from "@synap/database/schema";
+import { liveRelationWhere, relations } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 
 /** A record a door is about to remove: its space, and its id when known. */
@@ -86,7 +86,8 @@ export async function assertRoleMayRemove(
       .where(
         and(
           eq(relations.type, "belongs_to_project"),
-          inArray(relations.sourceEntityId, ids)
+          inArray(relations.sourceEntityId, ids),
+          liveRelationWhere()
         )
       );
     for (const { entityId, projectId } of edges)
