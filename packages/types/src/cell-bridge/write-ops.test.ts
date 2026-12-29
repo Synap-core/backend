@@ -556,7 +556,10 @@ describe("what the bar keeps (capture_text, keep_link: frame contract 68)", () =
   });
 
   it("only capture_text waits longer than the usual; a wait that ran out never says 'not saved'", () => {
-    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({ capture_text: 90_000 });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
+      capture_text: 90_000,
+      keep_link: 30_000,
+    });
     expect(CELL_BRIDGE_WRITE_WAIT_OVER).toMatch(/not known whether/i);
     expect(CELL_BRIDGE_WRITE_WAIT_OVER).not.toMatch(/not saved\./i);
   });

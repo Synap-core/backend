@@ -138,11 +138,13 @@ export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
  * the usual (the SDK's wait is 10 s for any call). The HOST writes the limit,
  * never the cell. `capture_text` waits for the pod to organise the words:
  * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
- * quick retry and the filing, so 90 s. Every other op keeps the usual wait.
+ * quick retry and the filing, so 90 s. `keep_link` reads the page for its
+ * title and picture before it answers, so a slow site gets 30 s. Every other
+ * op keeps the usual wait.
  */
 export const CELL_BRIDGE_WRITE_WAIT_MS: Readonly<
   Partial<Record<CellBridgeWriteOp, number>>
-> = { capture_text: 90_000 };
+> = { capture_text: 90_000, keep_link: 30_000 };
 
 /**
  * What a frame reads when a write's wait ran out. The pod may have stored the

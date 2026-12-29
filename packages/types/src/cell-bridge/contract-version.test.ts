@@ -633,7 +633,10 @@ describe("the frame contract at 68", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
     expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
     expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
-    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({ capture_text: 90_000 });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
+      capture_text: 90_000,
+      keep_link: 30_000,
+    });
   });
 });
 

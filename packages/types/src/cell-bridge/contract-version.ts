@@ -566,8 +566,8 @@
  *      `{ result: "kept_as_typed", why, sourceDocumentId, sessionId, ai }`
  *      (kept as typed is a success), or `proposed` when the organised version
  *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
- *      host gives `capture_text` its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`,
- *      the others keep the usual), and a write whose wait ran out reads
+ *      host gives each its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`, the other
+ *      ops keep the usual), and a write whose wait ran out reads
  *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved. A
  *      bundle that declares either op needs 68: a pod on 67 refuses the op,
  *      so it holds the bundle.
