@@ -13,7 +13,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, drizzleSql, eq } from "@synap/database";
+import { eq } from "@synap/database";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { proposals } from "@synap/database/schema";
 import {
@@ -65,17 +65,4 @@ export async function readRefusableInApp(args: {
   // who may not decide it.
   assertReviewedRevision(args.expectedRevision, proposal.revisionHistory);
   return { proposal, caller: verdict.caller };
-}
-
-/** The audit line names the app, as `approvedInApp` does for a yes. */
-export async function stampRejectedInApp(
-  proposalId: string,
-  caller: OrdinaryCaller
-): Promise<void> {
-  await db
-    .update(proposals)
-    .set({
-      data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object('rejectedInApp', jsonb_build_object('clientId', ${caller.clientId}::text, 'name', ${caller.appName}::text))`,
-    })
-    .where(eq(proposals.id, proposalId));
 }

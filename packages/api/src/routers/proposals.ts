@@ -268,10 +268,7 @@ export {
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
-import {
-  readRefusableInApp,
-  stampRejectedInApp,
-} from "./proposals/reject-in-app.js";
+import { readRefusableInApp } from "./proposals/reject-in-app.js";
 import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
   alreadyDecidedApprovalError,
@@ -590,9 +587,12 @@ async function applyRejection(args: {
     reasonCode?: (typeof PROPOSAL_REJECTION_REASONS)[number];
   };
   asSeen?: number;
+  /** The app the person tapped in, kept on the row as `approvedInApp` is for a yes. */
+  inApp?: { clientId: string; appName: string };
 }): Promise<{ success: boolean }> {
-  const { ctx, userId, proposal, input, asSeen } = args;
+  const { ctx, userId, proposal, input, asSeen, inApp } = args;
   const reviewer = rejectionReviewer(ctx, userId);
+  const declined = declinedStateSet(proposal);
   const rejected = await transitionProposal(db, {
     to: ProposalStatus.REJECTED,
     set: {
@@ -604,7 +604,12 @@ async function applyRejection(args: {
       reviewedAt: new Date(),
       updatedAt: new Date(),
       // What a rule's card was about, as it is at the no.
-      ...declinedStateSet(proposal),
+      ...declined,
+      ...(inApp
+        ? {
+            data: drizzleSql`(${declined.data ?? drizzleSql`coalesce(${proposals.data}, '{}'::jsonb)`}) || jsonb_build_object('rejectedInApp', jsonb_build_object('clientId', ${inApp.clientId}::text, 'name', ${inApp.appName}::text))`,
+          }
+        : {}),
     },
     actor: reviewer.actor,
     ...(asSeen !== undefined ? { from: [ProposalStatus.PENDING] } : {}),
@@ -3438,15 +3443,14 @@ export const proposalsRouter = router({
         expectedRevision: input.expectedRevision,
         roster: rosterReadFor(ctx),
       });
-      const rejected = await applyRejection({
+      return applyRejection({
         ctx,
         userId,
         proposal,
         input,
         asSeen: input.expectedRevision,
+        inApp: caller,
       });
-      await stampRejectedInApp(input.proposalId, caller);
-      return rejected;
     }),
 
   /**

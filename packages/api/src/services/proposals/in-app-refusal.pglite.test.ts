@@ -341,7 +341,8 @@ describe("hostile: everything else changes nothing", () => {
   it("is rate limited per person", async () => {
     const id = await file({ workspaceId: W2 });
     let last: unknown;
-    for (let i = 0; i < 31; i++) last = await refuse(id).catch((e) => e);
+    for (let i = 0; i < 31; i++)
+      last = await refuse(id).catch((e: unknown) => e);
     expect(last).toMatchObject({ code: "TOO_MANY_REQUESTS" });
   });
 });
