@@ -55,6 +55,7 @@ import {
   deriveDuplicateReview,
   isItemPackProposal,
   needsIdentityChoice,
+  proposalOpenTarget,
   proposalRequesterParts,
   readPlaceDoubles,
   type ProposalPrincipalView,
@@ -1470,6 +1471,12 @@ export function ProposalReviewBody({
     <UpdatedDoor
       updated={objectDoor}
       kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+      // A waiting document edit: the page opens in review, on this change.
+      changeId={
+        status === "pending" && docChanges
+          ? (proposalOpenTarget({ ...boardRequest, status })?.change ?? null)
+          : null
+      }
     />
   ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */

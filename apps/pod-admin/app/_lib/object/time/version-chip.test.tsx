@@ -71,7 +71,8 @@ import { VersionChip } from "./version-chip";
 import { pendingChangesInput } from "../proposed/proposed-changes-model";
 
 const DOC = "66666666-6666-4666-8666-666666666666";
-const render = () => renderToStaticMarkup(<VersionChip documentId={DOC} />);
+const render = (reading: string | null = null) =>
+  renderToStaticMarkup(<VersionChip documentId={DOC} reading={reading} />);
 
 function row(id: string, over: Partial<VersionListRow> = {}): VersionListRow {
   return {
@@ -125,6 +126,24 @@ describe("the version chip", () => {
     const dots = html.slice(html.indexOf("data-version-chip-drafts"));
     expect(dots.match(/<svg/g)).toHaveLength(3);
     expect(html).toContain("An agent saved drafts since");
+  });
+
+  it("reading an older release: names that one, with a dot for the newer", () => {
+    state.rows = [
+      row("a-1"),
+      R2,
+      row("r-1", { kind: "release", releaseNumber: 1 }),
+    ];
+    expect(render()).not.toContain("data-version-chip-newer");
+    expect(render("r-2")).not.toContain("data-version-chip-newer");
+    const html = render("r-1");
+    expect(html).toContain('data-version-chip-newer="r-2"');
+    expect(html).toContain(
+      'aria-label="v1. Release 1. A newer release exists: v2. '
+    );
+    expect(html).toContain('title="A newer release exists: v2."');
+    // The drafts since are the newer release's, not this one's.
+    expect(html).not.toContain("data-version-chip-drafts");
   });
 
   it("no release yet: invites only who may make one", () => {
