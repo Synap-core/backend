@@ -1,22 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import {
+  PAGE_PAPER,
   PAGE_TYPES,
   defaultRecipe,
   settingsOf,
   templatesOf,
+  type PageSettingField,
 } from "../object/content/made-page";
 import { NO_PEOPLE } from "../object/share/page-people-model";
 import { PERSONALIZE_CATALOGS, en } from "./copy";
 import {
   PANEL_START,
   currentRecipe,
-  isAsShown,
   myTemplateShown,
-  pageOnScreen,
+  pageToUpdate,
   panelMove,
+  panelStart,
+  saveProblem as problemOf,
   whoSees,
   type MadePage,
+  type NotSaved,
   type PanelMove,
   type PanelState,
 } from "./personalize-model";
@@ -40,13 +44,12 @@ describe("the recipe on screen", () => {
       settings: { width: "wide" },
     });
     expect(s.recipes.slides.template).toBe("recap");
-    expect(s.recipes.pdf).toEqual(defaultRecipe("pdf"));
   });
 
   it("one of the person's own templates brings its whole recipe, type included", () => {
     const recipe = {
-      ...defaultRecipe("pdf"),
-      template: "memo" as const,
+      ...defaultRecipe("slides"),
+      template: "recap" as const,
     };
     expect(currentRecipe(run([{ do: "recipe", recipe }]))).toEqual(recipe);
   });
@@ -83,126 +86,157 @@ describe("undo and redo", () => {
   });
 });
 
-describe("making", () => {
-  const recipe = currentRecipe(PANEL_START);
-
-  it("leads where it was asked to: saved, or on to Share", () => {
-    for (const then of ["made", "share"] as const) {
-      const s = run([
-        { do: "make", then },
-        { do: "madeIt", pageId: "p1", recipe },
-      ]);
-      expect(s.step).toBe(then);
-      expect(pageOnScreen(s, null)?.pageId).toBe("p1");
-    }
-  });
-
-  it("a failure keeps the page made before, and where the retry leads", () => {
-    const s = run([
-      { do: "make", then: "made" },
-      { do: "madeIt", pageId: "p1", recipe },
-      { do: "make", then: "share" },
-      { do: "failed" },
-    ]);
-    expect(s).toMatchObject({ step: "failed", then: "share" });
-    expect(s.made?.pageId).toBe("p1");
-  });
-
-  it("a page changed by hand asks first, and keeps where the make leads", () => {
-    const s = run([{ do: "make", then: "share" }, { do: "edited" }]);
-    expect(s).toMatchObject({ step: "edited", then: "share" });
-  });
-});
-
-describe("while the full page is open over what the panel says", () => {
-  const recipe = currentRecipe(PANEL_START);
+describe("a save that saved nothing", () => {
+  const save: PanelMove = { do: "save", pageId: null };
+  /** No page of its own yet, unless given. */
+  const saveProblem = (s: PanelState, pages: MadePage[] = []) =>
+    problemOf(s, pages);
+  const refused = (why: NotSaved): PanelMove => ({ do: "notSaved", why });
   const wide: PanelMove = { do: "setting", key: "width", value: "wide" };
 
-  it("what was said of one recipe is over with the next: type, setting, undo", () => {
-    for (const said of ["failed", "edited"] as const) {
-      const s = run([wide, { do: "make", then: "made" }, { do: said }]);
-      expect(s.step).toBe(said);
-      for (const next of [
-        { do: "type", type: "pdf" },
-        { do: "template", template: "update" },
-        { do: "undo" },
-      ] as PanelMove[])
-        expect(run([next], s).step).toBe("personalize");
+  it("stays on the preview with its reason, until the next try", () => {
+    for (const why of ["failed", "notAllowed"] as const) {
+      const s = run([{ do: "preview" }, save, refused(why), wide]);
+      expect(s).toMatchObject({ step: "preview", saving: null });
+      expect(saveProblem(s)).toBe(why);
+      expect(saveProblem(run([save], s))).toBeNull();
     }
   });
 
-  it("a page being made goes on, whatever is opened or pressed meanwhile", () => {
-    const making = run([{ do: "make", then: "made" }]);
-    expect(run([{ do: "personalize" }], making).step).toBe("making");
-    expect(run([wide], making).step).toBe("making");
-    const share = run([{ do: "share" }], making);
-    expect(share).toMatchObject({ step: "making", then: "share" });
-    const done = { do: "madeIt", pageId: "p1", recipe } as const;
-    expect(run([done], share).step).toBe("share");
-  });
-
-  it("settings moved while it was made: it is kept, and they are not called saved", () => {
-    const s = run([
-      { do: "make", then: "made" },
-      wide,
-      { do: "madeIt", pageId: "p1", recipe },
-    ]);
-    expect(s.step).toBe("personalize");
-    expect(s.made).toEqual({ pageId: "p1", recipe });
-  });
-
-  it("changed by hand is asked only over the recipe it was about", () => {
-    const asked = run([{ do: "make", then: "made" }]);
-    expect(run([{ do: "edited" }], asked).step).toBe("edited");
-    expect(run([wide, { do: "edited" }], asked).step).toBe("personalize");
-  });
-
-  it("nothing saved, and never read: kept to be said, until the next try", () => {
-    const making = run([{ do: "make", then: "made" }]);
-    const said = (moves: PanelMove[]) => run(moves, making).notSaved;
-    // The answer came after the settings moved, or before.
-    expect(said([wide, { do: "edited" }])).toBe(true);
-    expect(said([{ do: "edited" }, wide])).toBe(true);
-    expect(said([wide, { do: "failed" }, { do: "undo" }])).toBe(true);
-    // Read in the panel, where Back to settings leads on.
-    expect(said([{ do: "failed" }, { do: "personalize" }, wide])).toBe(false);
-    expect(said([wide, { do: "edited" }, { do: "make", then: "made" }])).toBe(
-      false
+  it("changed by hand: the yes is for the recipe it was about, and no other", () => {
+    const asked = run([save, refused("edited")]);
+    expect(saveProblem(asked)).toBe("replace");
+    expect(saveProblem(run([wide], asked))).toBe("moved");
+    expect(saveProblem(run([{ do: "type", type: "slides" }], asked))).toBe(
+      "moved"
     );
-    expect(said([wide, { do: "madeIt", pageId: "p1", recipe }])).toBe(false);
+    expect(saveProblem(run([wide, { do: "undo" }], asked))).toBe("replace");
+    // The answer came after the settings moved.
+    expect(saveProblem(run([save, wide, refused("edited")]))).toBe("moved");
+  });
+
+  it("the yes is for the page it was about, never another of the same settings", () => {
+    const recipe = defaultRecipe("page");
+    const page = (pageId: string): MadePage => ({
+      pageId,
+      recipe,
+      mine: true,
+      public: "off",
+      pdf: false,
+      changedAt: new Date(0),
+    });
+    const pages = [page("a"), page("b")];
+    // A is being saved; the person goes to B before the answer.
+    const s = run([
+      { do: "update", pageId: "a", recipe },
+      { do: "save", pageId: "a" },
+      { do: "start" },
+      { do: "update", pageId: "b", recipe },
+      refused("edited"),
+    ]);
+    expect(pageToUpdate(s, pages)?.pageId).toBe("b");
+    expect(saveProblem(s, pages)).toBe("moved");
+    const onA = run([
+      { do: "update", pageId: "a", recipe },
+      { do: "save", pageId: "a" },
+      refused("edited"),
+    ]);
+    expect(saveProblem(onA, pages)).toBe("replace");
+  });
+
+  it("reopened after it: the preview and its reason, before the pages", () => {
+    const s = run([save, refused("failed"), { do: "reopen", pages: true }]);
+    expect(s.step).toBe("preview");
+    expect(saveProblem(s)).toBe("failed");
+  });
+
+  it("the page already picked keeps what was changed since", () => {
+    const pick = {
+      do: "update",
+      pageId: "p1",
+      recipe: defaultRecipe("page"),
+    } as const;
+    const s = run([pick, wide, { do: "reopen", pages: true }, pick]);
+    expect(s.step).toBe("preview");
+    expect(currentRecipe(s).settings.width).toBe("wide");
+    // Slides looked at meanwhile.
+    const back = run([{ do: "type", type: "slides" }, pick], s);
+    expect(currentRecipe(back)).toEqual(currentRecipe(s));
+    // Another one, or another template since: that page's own recipe.
+    const other = run([{ ...pick, pageId: "p2" }], s);
+    expect(currentRecipe(other).settings.width).toBe("narrow");
+  });
+
+  it("another page picked to update starts clean", () => {
+    const s = run([
+      save,
+      refused("edited"),
+      { do: "update", pageId: "p2", recipe: defaultRecipe("slides") },
+    ]);
+    expect(s).toMatchObject({ step: "preview", type: "slides" });
+    expect(saveProblem(s)).toBeNull();
   });
 });
 
-describe("the page on screen", () => {
+describe("where the panel opens", () => {
+  it("on the preview, when the address names a recipe", () => {
+    const recipe = defaultRecipe("slides");
+    expect(panelStart(recipe)).toMatchObject({
+      step: "preview",
+      type: "slides",
+    });
+    expect(panelStart(null).step).toBe("start");
+  });
+
+  it("again: its pages if it has some, never over a save under way", () => {
+    const at = run([{ do: "preview" }]);
+    const reopen = (pages: boolean): PanelMove => ({ do: "reopen", pages });
+    expect(run([reopen(false)], at).step).toBe("preview");
+    expect(run([reopen(true)], at).step).toBe("start");
+    expect(run([{ do: "save", pageId: null }, reopen(true)], at).step).toBe(
+      "preview"
+    );
+    // Sharing the document as it is was a visit.
+    expect(run([{ do: "document" }, reopen(false)]).step).toBe("start");
+  });
+});
+
+describe("the page a save would update", () => {
   const recipe = defaultRecipe("page");
-  const older = {
-    ...recipe,
-    settings: { ...recipe.settings, width: "wide" },
-  };
   const page = (over: Partial<MadePage>): MadePage => ({
     pageId: "p9",
-    recipe: older,
+    recipe: { ...recipe, settings: { ...recipe.settings, width: "wide" } },
     mine: true,
     public: "live",
+    pdf: false,
+    changedAt: new Date(0),
     ...over,
   });
 
-  it("is the one the pod holds, though this browser never made it, and says its settings are older", () => {
-    const shown = pageOnScreen(PANEL_START, [page({})])!;
-    expect(shown.pageId).toBe("p9");
-    expect(isAsShown(shown, PANEL_START)).toBe(false);
-    const back = run([{ do: "setting", key: "width", value: "wide" }]);
-    expect(isAsShown(shown, back)).toBe(true);
-  });
-
-  it("is never someone else's page, nor another template's", () => {
-    expect(pageOnScreen(PANEL_START, [page({ mine: false })])).toBeNull();
+  it("is the person's own of the same type and template, whatever its settings", () => {
+    expect(pageToUpdate(PANEL_START, [page({})])?.pageId).toBe("p9");
+    expect(pageToUpdate(PANEL_START, [page({ mine: false })])).toBeNull();
     expect(
-      pageOnScreen(PANEL_START, [
+      pageToUpdate(PANEL_START, [
         page({ recipe: { ...recipe, template: "update" } }),
+        page({ recipe: defaultRecipe("slides") }),
       ])
     ).toBeNull();
-    expect(pageOnScreen(PANEL_START, null)).toBeNull();
+    expect(pageToUpdate(PANEL_START, [])).toBeNull();
+  });
+
+  it("a PDF of before is updated only when it is picked, and only as what it was", () => {
+    const old = page({ pageId: "old", pdf: true });
+    const now = page({ pageId: "now" });
+    expect(pageToUpdate(PANEL_START, [old])).toBeNull();
+    expect(pageToUpdate(PANEL_START, [old, now])?.pageId).toBe("now");
+    const picked = run([{ do: "update", pageId: "old", recipe: old.recipe }]);
+    expect(pageToUpdate(picked, [now, old])?.pageId).toBe("old");
+    const memo = run([{ do: "template", template: "memo" }], picked);
+    expect(pageToUpdate(memo, [now, old])).toBeNull();
+    // "Make another": the pick is over.
+    const another = run([{ do: "start" }, { do: "choose" }], picked);
+    expect(pageToUpdate(another, [now, old])?.pageId).toBe("now");
   });
 });
 
@@ -220,17 +254,11 @@ describe("who can see it now", () => {
     over: Partial<Parameters<typeof whoSees>[0]> = {}
   ) =>
     whoSees({
-      exists: true,
       inSpace: true,
       publicCopy,
       people: NO_PEOPLE,
       ...over,
     });
-
-  it("nobody only once the pod said there is no page; before that, not checked", () => {
-    expect(see(null, { exists: false }).audience).toBe("nobody");
-    expect(see(null, { exists: null }).audience).toBe("unread");
-  });
 
   it("anyone, while a public copy is live, even while Stop is asked", () => {
     expect(see("live").audience).toBe("anyone");
@@ -269,15 +297,20 @@ describe("words", () => {
   });
 
   it("every template, setting and option has words", () => {
-    const missing = PAGE_TYPES.flatMap((type) => [
-      ...templatesOf(type).map((template) => `template.${template}`),
-      ...settingsOf(type).flatMap((field) => [
-        settingKey(field),
-        ...(field.type === "enum"
-          ? field.options.map((option) => optionKey(field, option))
-          : []),
+    const words = (field: PageSettingField) => [
+      settingKey(field),
+      ...(field.type === "enum"
+        ? field.options.map((option) => optionKey(field, option))
+        : []),
+    ];
+    const missing = [
+      ...PAGE_TYPES.flatMap((type) => [
+        ...templatesOf(type).map((template) => `template.${template}`),
+        ...templatesOf(type).map((template) => `template.${template}.for`),
+        ...settingsOf(type).flatMap(words),
       ]),
-    ]).filter((key) => !(key in en));
+      ...PAGE_PAPER.flatMap(words),
+    ].filter((key) => !(key in en));
     expect(missing).toEqual([]);
   });
 });

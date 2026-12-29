@@ -209,6 +209,8 @@ export const en = {
     "Your own setups that could be switched on couldn’t be read.",
   "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
   "success.offers.applyFailed": "Switching on didn’t go through.",
+  "success.offers.notNow": "Not now",
+  "success.offers.declineFailed": "“Not now” wasn’t saved.",
   "success.verbsFailed": "What it can do couldn’t be read.",
   "success.skip": "Skip for now",
   "success.another": "Add another source",
@@ -451,6 +453,8 @@ export const fr: Catalog<typeof en> = {
   "success.offers.catalogFailed":
     "Les réglages du catalogue n’ont pas pu être lus.",
   "success.offers.applyFailed": "L’activation n’a pas abouti.",
+  "success.offers.notNow": "Pas maintenant",
+  "success.offers.declineFailed": "« Pas maintenant » n’a pas été enregistré.",
   "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
   "success.skip": "Passer pour l’instant",
   "success.another": "Ajouter une autre source",

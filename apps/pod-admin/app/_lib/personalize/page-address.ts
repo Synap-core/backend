@@ -38,7 +38,15 @@ export function recipeFromAddress(
 ): PageRecipe | null {
   if (!raw) return null;
   const [type, template, ...rest] = raw.split(".");
-  if (!isPageType(type)) return defaultRecipe("page");
+  if (!isPageType(type)) {
+    // An address of the time a PDF was a type: the page of that template.
+    const old = parseRecipe({
+      type,
+      template,
+      settings: { byline: rest.includes("byline_true") },
+    });
+    return old.ok ? old.recipe : defaultRecipe("page");
+  }
   const booleans = new Set(
     settingsOf(type)
       .filter((f) => f.type === "boolean")

@@ -6,8 +6,8 @@
  * parts, so what is chosen in one is chosen in the other and nothing is made
  * by opening it.
  *
- * It only sets up. Back, Esc and "Share…" lead to the panel, which holds the
- * steps that make, save and share: there is one of each.
+ * It is the panel's preview step, enlarged: Save is the same button and opens
+ * the page. Back and Esc lead to the panel, on its preview.
  *
  * At most 15 controls, ONE filled (counted in `personalize.dom.test.tsx`).
  * The list of slides or sections beside the preview is navigation, one door a
@@ -19,16 +19,17 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button, Modal, ModalContent } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
-import { NotSavedNote } from "./not-saved-note";
-import { DocumentFacts, PdfFile, Preview } from "./page-preview";
+
+import { DocumentFacts, Preview } from "./page-preview";
 import {
   currentRecipe,
-  triedInVain,
   type PanelMove,
   type PanelState,
 } from "./personalize-model";
+import { SaveButton, SaveNote, type MadePagesRead } from "./save";
 import { SettingsFields } from "./settings-fields";
 import { TemplateGallery } from "./template-gallery";
 import { TypeTabs } from "./type-tabs";
@@ -39,6 +40,10 @@ export interface PageStudioProps {
   onMove: (move: PanelMove) => void;
   /** Back to the document, where the panel is open. */
   onClose: () => void;
+  onSave: (replaceEdits: boolean) => void;
+  /** The page just saved is opening in this one's place. */
+  opening: boolean;
+  made: MadePagesRead;
   documentId: string;
   /** The document's name. */
   title: string;
@@ -71,12 +76,17 @@ function Studio({
   state,
   onMove,
   onClose,
+  onSave,
+  opening,
+  made,
   documentId,
   title,
   workspaceId,
 }: PageStudioProps) {
   const t = useT(PERSONALIZE_CATALOGS);
   const recipe = currentRecipe(state);
+  // Not only hidden on a narrow one: each card runs a frame.
+  const wide = useMediaQuery(LG_UP);
   const mine = useMyTemplates();
   const [naming, setNaming] = useState(false);
   // A narrow window only: a wide one always shows them.
@@ -119,7 +129,10 @@ function Studio({
           {title}
         </h1>
         <div className="flex items-center justify-between gap-2 max-sm:order-last max-sm:w-full">
-          <TypeTabs type={state.type} onMove={onMove} />
+          {/* What is being saved is not changed under it. */}
+          <div inert={state.saving !== null}>
+            <TypeTabs type={state.type} onMove={onMove} />
+          </div>
           {!naming && (
             <Button
               size="sm"
@@ -145,18 +158,12 @@ function Studio({
               onSave={() => setNaming(true)}
               onMove={onMove}
             />
-            <Button
-              size="sm"
-              color="primary"
-              radius="md"
-              className="shrink-0"
-              onPress={() => {
-                onMove({ do: "share" });
-                onClose();
-              }}
-            >
-              {t("act.share")}
-            </Button>
+            <SaveButton
+              state={state}
+              made={made}
+              onSave={onSave}
+              opening={opening}
+            />
           </>
         )}
       </header>
@@ -165,6 +172,9 @@ function Studio({
           aria-label={t("full.preview")}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
+          <div className="px-4 pt-4 empty:hidden max-sm:px-2">
+            <SaveNote state={state} made={made} title={title} />
+          </div>
           <Preview
             documentId={documentId}
             workspaceId={workspaceId}
@@ -184,10 +194,18 @@ function Studio({
               onDone={() => setNaming(false)}
             />
           )}
-          {(state.notSaved || triedInVain(state)) && <NotSavedNote />}
-          <TemplateGallery recipe={recipe} onMove={onMove} />
-          <SettingsFields recipe={recipe} onMove={onMove} />
-          {recipe.type === "pdf" && <PdfFile documentId={documentId} />}
+          <div className="flex flex-col gap-4" inert={state.saving !== null}>
+            {/* A phone chose it one step before; naming one is its own step. */}
+            {!naming && wide && (
+              <TemplateGallery
+                recipe={recipe}
+                documentId={documentId}
+                workspaceId={workspaceId}
+                onMove={onMove}
+              />
+            )}
+            <SettingsFields recipe={recipe} onMove={onMove} />
+          </div>
           <DocumentFacts documentId={documentId} />
         </section>
       </div>

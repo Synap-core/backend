@@ -76,6 +76,13 @@ export interface UIPreferences {
    * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
    */
   console?: ConsoleViewPreferences;
+  /**
+   * The setup offers the person answered "Not now" to (founder, 29 Dec 2026,
+   * decision 6fa8eb11): offer keys `kind:id` / `kind:slug`, newest last, at
+   * most 500. Written by `connectors.declineSetupOffers`; `setupOffers` leaves
+   * them out.
+   */
+  declinedSetupOffers?: string[];
 }
 
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */

@@ -501,6 +501,13 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  HOME_OVERRIDE,
+  SPACE_NAME_OVERRIDE,
+  kindNameOverride,
+  overriddenByPacks,
+  overriddenKeys,
+} from "./utils/template-overrides.js";
+export {
   accessKey,
   addTemplateGiven,
   AUTOMATIONS_LISTED,
