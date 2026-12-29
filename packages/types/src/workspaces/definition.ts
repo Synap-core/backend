@@ -279,6 +279,11 @@ export interface WorkspaceDefinitionInput {
     properties?: Array<{
       slug: string;
       label?: string;
+      /**
+       * Labels this template gave the field before: an update renames a field
+       * that still holds one of them; any other name is the person's and stays.
+       */
+      formerNames?: string[];
       valueType: string;
       inputType?: string;
       placeholder?: string;
