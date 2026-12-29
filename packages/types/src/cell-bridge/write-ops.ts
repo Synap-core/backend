@@ -112,6 +112,13 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
+  // A PAGE edited by hand, saved whole (frame contract 67; `pageLayout.get`
+  // reads it): a deck's own rules, for its sections, columns and blocks.
+  save_page: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    page: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -130,6 +137,7 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     CELL_BRIDGE_ACT_OP,
     "attach_file",
     "save_slides",
+    "save_page",
   ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
@@ -262,7 +270,7 @@ export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
 /**
  * A `structure!` field: at most this many characters of JSON. The pod's own
- * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ * reader of it may hold less (`MAX_DECK_CHARS`, `MAX_PAGE_CHARS`, `@synap-core/markdown-core`).
  */
 export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */

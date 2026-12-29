@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { CellFrameWriteRequest } from "@synap-core/types/cell-bridge";
-import { NOT_THIS_DECK, writeForFrame } from "./bridge-writes";
+import { NOT_THIS_DECK, NOT_THIS_PAGE, writeForFrame } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
 
 const DECK = "11111111-1111-4111-8111-111111111111";
@@ -73,5 +73,54 @@ describe("save_slides", () => {
         documentId: DECK,
       })
     ).rejects.toThrow("Changed.");
+  });
+});
+
+describe("save_page (frame contract 67)", () => {
+  const page = { documentId: DECK, baseRevision: 3, page: { kind: "page" } };
+  const asPage = {
+    ...request,
+    op: "save_page",
+    payload: page,
+  } as unknown as CellFrameWriteRequest;
+  const podOf = (answer: () => Promise<{ revision: number }>) => {
+    const asked: unknown[] = [];
+    const client = {
+      documents: {
+        savePageLayout: {
+          mutate: (input: unknown) => {
+            asked.push(input);
+            return answer();
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    return { client, asked };
+  };
+
+  it("reaches the page's own door, for the frame's own document alone", async () => {
+    const { client, asked } = podOf(async () => ({ revision: 4 }));
+    expect(await writeForFrame(client, asPage, { documentId: OTHER })).toEqual({
+      status: "denied",
+      error: NOT_THIS_PAGE,
+      code: "FORBIDDEN",
+    });
+    expect(asked).toEqual([]);
+    expect(await writeForFrame(client, asPage, { documentId: DECK })).toEqual({
+      status: "approved",
+      data: { revision: 4 },
+    });
+    expect(asked).toEqual([page]);
+  });
+
+  it("says the page changed since", async () => {
+    const { client } = podOf(async () => {
+      throw Object.assign(new Error("Changed."), {
+        data: { code: "CONFLICT" },
+      });
+    });
+    expect(
+      await writeForFrame(client, asPage, { documentId: DECK })
+    ).toMatchObject({ status: "denied", data: { result: "conflict" } });
   });
 });

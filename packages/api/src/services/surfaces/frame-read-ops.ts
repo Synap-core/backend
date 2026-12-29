@@ -1853,6 +1853,13 @@ export async function runFrameReadOp(
         documentId: required(op, "a documentId", str(p.documentId)),
       });
     }
+    // A page edited by hand (frame contract 67): the same, for its layout.
+    case "pageLayout.get": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).pageLayout({
+        documentId: required(op, "a documentId", str(p.documentId)),
+      });
+    }
     // The viewer's own live source (frame contract 62): the door let only a
     // signed-in person through.
     case "source.live":

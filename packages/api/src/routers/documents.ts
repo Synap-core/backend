@@ -1575,7 +1575,7 @@ export const documentsRouter = router({
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
 
-  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  /** Slides and pages edited by hand: read, save (`document-slides.ts`). */
   ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.

@@ -18,10 +18,10 @@ import {
   type Shape,
   type Slide,
   type SlideObject,
-  type TextLine,
   type TextObject,
   type TextStyle,
 } from "./model.js";
+import type { TextLine } from "../structure/text.js";
 
 export const slideHeight = (deck: Pick<Deck, "size">): number =>
   SLIDE_HEIGHTS[deck.size];

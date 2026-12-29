@@ -572,6 +572,8 @@ describe("the read allowlist", () => {
         "source.image",
         // Frame contract 66: a deck edited by hand.
         "slides.get",
+        // Frame contract 67: a page edited by hand.
+        "pageLayout.get",
       ].sort()
     );
   });

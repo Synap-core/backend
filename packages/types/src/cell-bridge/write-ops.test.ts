@@ -45,16 +45,18 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
-        // Frame contract 66: a deck edited by hand.
+        // Frame contract 66: a deck edited by hand; 67: a page.
         "save_slides",
+        "save_page",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, and from 66 a deck's save.
+    // a room's attachment, from 66 a deck's save, from 67 a page's.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
       "save_slides",
+      "save_page",
     ]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
@@ -535,5 +537,17 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
       "deck",
       "documentId",
     ]);
+  });
+
+  it("a page is saved under the same rules (save_page, frame contract 67)", () => {
+    const page = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
+    const base = { documentId: ID, baseRevision: 3 };
+    expect(
+      pickBridgeWritePayload("save_page", { ...base, page, html: "<b>" })
+    ).toEqual({ ok: true, payload: { ...base, page } });
+    for (const bad of ["<h1>Mine</h1>", [], undefined])
+      expect(
+        pickBridgeWritePayload("save_page", { ...base, page: bad }).ok
+      ).toBe(false);
   });
 });

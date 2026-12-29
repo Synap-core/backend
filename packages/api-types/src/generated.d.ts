@@ -10097,6 +10097,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "pageLayout.get": readonly [
+		"documentId"
+	];
 	readonly "palette.search": readonly [
 		"query",
 		"kinds",
@@ -10332,6 +10335,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_page: {
+		readonly baseRevision: "posint!";
+		readonly documentId: "uuid!";
+		readonly page: "structure!";
 	};
 	readonly save_slides: {
 		readonly baseRevision: "posint!";
@@ -58808,6 +58816,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: MakePageResult;
 		}>;
+		pageLayout: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				page: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_a_page";
+			};
+		}>;
 		pageSource: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -58858,6 +58885,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		savePageLayout: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+				page: unknown;
+			};
+			meta: object;
+			output: {
+				revision: number;
 			};
 		}>;
 		saveSlides: import("@trpc/server").TRPCMutationProcedure<{

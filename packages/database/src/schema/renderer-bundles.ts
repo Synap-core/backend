@@ -45,6 +45,8 @@ export interface RendererBundleDefaultsRow {
   document?: string;
   /** The cell slides are edited in (frame contract 66). */
   slides?: string;
+  /** The cell a made page is edited in (frame contract 67). */
+  page?: string;
 }
 
 export const rendererBundles = pgTable("renderer_bundles", {

@@ -204,7 +204,7 @@ export function DocumentView({
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode | "edit">("read");
-  // Slides stay mounted once edited, so a save on its way still lands.
+  // The editor stays mounted once opened, so a save on its way still lands.
   const [edited, setEdited] = useState(false);
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
@@ -217,18 +217,18 @@ export function DocumentView({
   );
   const from = madeFrom.data?.madeFrom ?? null;
   const madePage = from !== null;
-  // Slides are edited by hand in the pack's own cell (frame contract 66), by
-  // who may edit them. Anybody else, and a pod without that cell, reads the
-  // page, which the pod writes from the slides at every save.
-  const deckSubject = {
+  // Slides and pages are edited by hand in the pack's own cell (frame
+  // contracts 66 and 67), by who may edit them. Anybody else, and a pod
+  // without that cell, reads the page, which the pod writes at every save.
+  const editSubject = {
     kind: "document" as const,
     documentId: id,
     documentType: "html",
-    deck: true as const,
+    edits: from?.recipe.type ?? ("page" as const),
   };
-  const deckDraws = useDrawsCell(deckSubject, workspaceId);
-  const editsDeck =
-    deckDraws && from?.recipe.type === "slides" && query.data?.canEdit === true;
+  const editDraws = useDrawsCell(editSubject, workspaceId);
+  const editsByHand =
+    editDraws && from !== null && query.data?.canEdit === true;
 
   if (query.isLoading)
     return frame ? (
@@ -338,13 +338,13 @@ export function DocumentView({
     frame || editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
-  const showing = !source || (mode === "edit" && !editsDeck) ? "read" : mode;
+  const showing = !source || (mode === "edit" && !editsByHand) ? "read" : mode;
   const modes = source
     ? {
         label: t("document.modes.aria"),
         options: [
           { key: "read", label: t("document.mode.read") },
-          ...(editsDeck
+          ...(editsByHand
             ? [{ key: "edit", label: t("document.mode.edit") }]
             : []),
           { key: "source", label: t("document.mode.source") },
@@ -426,10 +426,10 @@ export function DocumentView({
             readBody
           )}
         </div>
-        {edited && editsDeck && (
-          <div hidden={showing !== "edit"} data-slides-edit="">
+        {edited && editsByHand && (
+          <div hidden={showing !== "edit"} data-hand-edit="">
             <RenderedObject
-              subject={deckSubject}
+              subject={editSubject}
               workspaceId={workspaceId}
               title={title}
               anchor={{ kind: "document", id }}

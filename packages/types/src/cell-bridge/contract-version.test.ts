@@ -173,6 +173,7 @@ import {
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
+ * 67 adds a page edited by hand (`pageLayout.get`, `save_page`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -706,6 +707,19 @@ describe("the frame contract at 66", () => {
       documentId: "uuid!",
       baseRevision: "posint!",
       deck: "structure!",
+    });
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from a page edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
+    expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_page).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      page: "structure!",
     });
   });
 });

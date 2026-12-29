@@ -216,6 +216,14 @@ export function moduleFrameHostIdentity(
  * doors. Pure of React: the component below runs it, tests drive it with a
  * fake window and a recording client.
  */
+/** A save of what a person edits by hand: its editor says what became of it. */
+const savesByHand = (
+  request: CellFrameWriteRequest
+): request is Extract<
+  CellFrameWriteRequest,
+  { op: "save_slides" | "save_page" }
+> => request.op === "save_slides" || request.op === "save_page";
+
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
@@ -1439,7 +1447,7 @@ export function ModuleFrame({
         // a retry, a stale card redrawn): no second word from the host.
         // So do slides: their editor says what was saved, and what was not.
         const receipt =
-          request.op === "act" || request.op === "save_slides"
+          request.op === "act" || savesByHand(request)
             ? null
             : writeReceipt(result);
         if (receipt) showReceipt(receipt);
@@ -1460,8 +1468,8 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
-        // Slides saved: the page written from them is read again.
-        if (request.op === "save_slides" && result.status === "approved") {
+        // Saved by hand: the page written from it is read again.
+        if (savesByHand(request) && result.status === "approved") {
           void utils.documents.get.invalidate({
             documentId: request.payload.documentId,
           });
@@ -1474,7 +1482,7 @@ export function ModuleFrame({
       },
       onWriteError: (err, request) => {
         // The editor keeps trying, and says so itself.
-        if (request.op === "save_slides") return;
+        if (savesByHand(request)) return;
         showReceipt(writeErrorReceipt(err));
       },
     });
