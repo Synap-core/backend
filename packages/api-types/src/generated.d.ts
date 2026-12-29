@@ -77723,7 +77723,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				createdBy: string | null;
 				data: unknown;
-				decidableHere: boolean;
+				decidableHere?: true | undefined;
 				dedupHash: string | null;
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;
