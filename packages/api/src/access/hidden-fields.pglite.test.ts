@@ -396,14 +396,19 @@ describe("the three conditions", () => {
       workspaceId: W,
       properties: { value: VALUE, site: SITE },
     }));
-    // Every round trip to the database (drizzle's PGlite session calls `query`).
+    // The mask's own round trips to the database (drizzle's PGlite session
+    // calls `query`): its lookup is the one read over entities and facets.
+    // Writes an earlier test left in flight share the connection, so only
+    // the mask's reads are counted.
     let reads = 0;
     const client = h.client as unknown as {
       query: (...a: unknown[]) => Promise<unknown>;
     };
     const realQuery = client.query.bind(client);
     client.query = (...a: unknown[]) => {
-      reads++;
+      const text = String(a[0] ?? "");
+      if (/from "entities"/.test(text) || /from "entity_facets"/.test(text))
+        reads++;
       return realQuery(...a);
     };
     const mask = (await viewerMaskOf(db, FW))!;

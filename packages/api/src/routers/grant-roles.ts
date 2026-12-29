@@ -191,8 +191,11 @@ function toRole(row: GrantRoleRecord, makers: ReadonlyMap<string, Maker>) {
     base: row.base ?? null,
     /** A team role's own answers per act (an act not named takes its base's). */
     acts: (row.acts ?? {}) as TeamRoleActs,
-    /** The fields a team role never sees, `kind.field` (hidden fields). */
-    cannotSee: row.cannotSee ?? [],
+    /**
+     * The fields a team role never sees, `kind.field` (hidden fields);
+     * absent when it hides none.
+     */
+    ...(row.cannotSee?.length ? { cannotSee: row.cannotSee } : {}),
     /** `system`, `template` or `person`; null for a key role. */
     cameFrom: row.cameFrom ?? null,
     /** Who made it (null when unknown). */

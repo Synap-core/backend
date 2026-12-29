@@ -65927,7 +65927,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
-				cannotSee: string[];
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -65996,7 +65996,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
-				cannotSee: string[];
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66104,7 +66104,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
-				cannotSee: string[];
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66149,7 +66149,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
-				cannotSee: string[];
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66213,7 +66213,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
-				cannotSee: string[];
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
