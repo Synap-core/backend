@@ -49,6 +49,8 @@
     "governanceRules.setOrchestratorHandOff",
     "governanceRules.setPodFloorDefault",
     "governanceRules.setPodSetting",
+    "grantRoles.give",
+    "grantRoles.setActs",
     "graph.addDependency",
     "graph.removeDependency",
     "hub.generateAccessToken",
