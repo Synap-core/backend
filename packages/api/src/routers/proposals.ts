@@ -2028,16 +2028,20 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
-        // The same verdict `approveInApp` enforces: a tap in this app may
-        // approve it (false for anything but a trusted app's person token).
-        decidableHere: (
+        // The same verdict `approveInApp` enforces: `true` when a tap in this
+        // app may approve it. Absent means no (never set for anything but a
+        // trusted app's person token), so a client that predates the field
+        // still types against this read.
+        ...((
           await ordinaryApprovalVerdict({
             proposal,
             userId,
             ctx,
             roster: rosterReadFor(ctx),
           }).catch(() => ({ ok: false as const }))
-        ).ok,
+        ).ok
+          ? { decidableHere: true as const }
+          : {}),
         // The SAME derivation `list` stamps and the `package` filter reads.
         package: reviewPackageOfRow(proposal),
         // The "allow without review" tick the card may offer (an agent-made
