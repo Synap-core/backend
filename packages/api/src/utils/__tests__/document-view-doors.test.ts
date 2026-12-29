@@ -34,6 +34,8 @@ type Check =
   | "checkPermissionOrPropose"
   /** The governed soft delete (`document/delete`): it asks the gate above. */
   | "requestDocumentDelete"
+  /** Its undo: asks the team role what the delete asks (`document/delete`). */
+  | "restoreDocument"
   /** No write on a document or a view of its own: said why. */
   | { none: string };
 
@@ -43,11 +45,7 @@ const DOCUMENT_DOORS: Record<string, readonly Check[]> = {
   makePage: ["assertWorkspaceWrite+asks"],
   update: ["loadEditableDocument"],
   delete: ["requestDocumentDelete"],
-  restore: [
-    {
-      none: "puts back what the governed delete removed, for whoever may decide on the document (`mayDecideOnDocument`); a team role is not asked yet",
-    },
-  ],
+  restore: ["restoreDocument"],
   saveVersion: ["loadEditableDocument"],
   restoreVersion: ["loadEditableDocument"],
   startSession: ["loadEditableDocument"],
@@ -111,6 +109,15 @@ describe("the shared floors ask the team role", () => {
     );
     expect(read("routers/views.ts")).toMatch(
       /assertTeamRoleMayWrite\(callerUserId,\s*\{\s*subjectType: "view"/
+    );
+  });
+
+  it("the document delete asks the gate, and its restore asks the role what the delete asks", () => {
+    expect(read("services/document-delete/delete-document.ts")).toMatch(
+      /checkPermissionOrPropose\(\{[\s\S]*?subjectType: "document",\s*action: "delete"/
+    );
+    expect(read("services/document-delete/restore-document.ts")).toMatch(
+      /assertTeamRoleMayWrite\(input\.userId,\s*\{\s*subjectType: "document",\s*action: "delete"/
     );
   });
 

@@ -16,6 +16,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { assertTeamRoleMayWrite } from "../../utils/team-role-write-check.js";
 import {
   db,
   and,
@@ -66,6 +67,15 @@ export async function restoreDocument(
         "This document cannot be restored: it was removed for good, or it is not yours to restore.",
     });
   }
+  // Restoring undoes a delete: the person's team role is asked what the
+  // governed delete asks (`document/delete`, `requestDocumentDelete`), so a
+  // role that may not delete documents may not bring one back either.
+  await assertTeamRoleMayWrite(input.userId, {
+    subjectType: "document",
+    action: "delete",
+    workspaceId: doc.workspaceId,
+    data: { id: doc.id },
+  });
   if (isLibraryItem(doc.metadata)) {
     throw new TRPCError({
       code: "CONFLICT",

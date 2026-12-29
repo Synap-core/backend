@@ -200,6 +200,28 @@ describe("a role that names documents and views is enforced at the human doors",
     expect(row!.title).toBe("Seeded");
   });
 
+  it("documents.restore asks what the delete asks: a role without document.delete brings nothing back", async () => {
+    // A document of their own, deleted: theirs to decide on, so only the
+    // role refuses it.
+    const gone = randomUUID();
+    await q(
+      `insert into documents (id, title, type, mime_type, workspace_id, user_id, current_version, content_revision, size, metadata, created_at, updated_at, deleted_at)
+       values ($1,'Gone','markdown','text/markdown',$2,$3,1,1,0,'{}'::jsonb,now(),now(),now())`,
+      [gone, WS, FIELD]
+    );
+    await expect(
+      as(FIELD).restore({ documentId: gone } as never)
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: refusal("document.delete"),
+    });
+    const [row] = await q<{ deleted: boolean }>(
+      `select deleted_at is not null as deleted from documents where id = $1`,
+      [gone]
+    );
+    expect(row!.deleted).toBe(true);
+  });
+
   it("a view write is refused for a role with view.read and no view.update", async () => {
     const view = { id: VIEW, workspaceId: WS, userId: OWNER };
     await expect(assertViewAccess(view, FIELD, "write")).rejects.toMatchObject({
