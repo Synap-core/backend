@@ -126,7 +126,7 @@ export const GRANT_SUBJECT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   track: "Goals on your projects, and how far each has come",
   artifact: "What agents made and kept for you",
   cell: "Cells placed on pages, and the kinds of cell there are",
-  library: "The groups you made in your Library",
+  library: "The groups in your Library, and adding links to it",
   feed: "Research feeds an AI keeps up to date",
   link: "How playbooks, tools, skills and sessions connect",
   notification: "Notifications sent to you",

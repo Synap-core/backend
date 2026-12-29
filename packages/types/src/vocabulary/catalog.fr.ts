@@ -987,6 +987,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.place.wholeCompany": "Toute votre entreprise",
   "vocabulary.grant.packageInstall":
     "Ajouter des packs et des modèles à votre pod",
+  "vocabulary.grant.libraryCreate": "Ajouter à votre Bibliothèque",
   "vocabulary.needsYou.count.uncurated":
     "{n, plural, one {# {noun}} many {# de {nouns}} other {# {nouns}}}",
   // ── Process health: `vocabulary.processHealth.<code>.label|reason` ──
