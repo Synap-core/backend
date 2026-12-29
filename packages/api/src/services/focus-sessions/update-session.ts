@@ -230,6 +230,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
@@ -3644,6 +3645,36 @@ const applySessionUpdate = async (
           ],
         })
       : undefined;
+
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that wrote it
+  // (`bare-permission-ask.ts`), before anything is filed.
+  if (agentUserId && askContext) {
+    const stored = Array.isArray(existing.expectedOutputs)
+      ? (existing.expectedOutputs as OutputItem[])
+      : [];
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId,
+      before: stored as ExpectedOutput[],
+      after: applyOutputMutations(
+        stored,
+        {
+          ...(params.expectedOutputs !== undefined
+            ? { expectedOutputs: params.expectedOutputs }
+            : {}),
+          ...(params.addOutput ? { addOutput: params.addOutput } : {}),
+        },
+        { keepUnlisted: true }
+      ).outputs as ExpectedOutput[],
+      knownRequestId: askContext.openAccessRequestId,
+    });
+    if (permissionAsk.refusal) {
+      return { status: "denied", reason: permissionAsk.refusal };
+    }
+    if (permissionAsk.requestId) {
+      askContext.openAccessRequestId = permissionAsk.requestId;
+      askContext.keepOwnCard = permissionAsk.keepOwnCard;
+    }
+  }
 
   // A title is ONE line of at most SESSION_TITLE_MAX — refused, never clipped.
   if (

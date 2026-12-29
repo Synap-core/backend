@@ -86,6 +86,7 @@ import {
   sanitizeDeclaredOutputs,
 } from "./update-session.js";
 import { fileAskList } from "./file-ask-list.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import { readFittingStart } from "./fitting-start.js";
 import {
   withBirthStageSlots,
@@ -1446,6 +1447,25 @@ export async function createFocusSession(
     }
   }
 
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that wrote it
+  // (`bare-permission-ask.ts`). One it names is filed here, and joined below.
+  let permissionRequestId: string | undefined;
+  let keepOwnCard: ReadonlySet<string> | undefined;
+  if (agentUserId && expectedOutputs.length > 0) {
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId: null,
+      before: [],
+      after: sanitizeDeclaredOutputs(expectedOutputs),
+    });
+    if (permissionAsk.refusal) {
+      throw Object.assign(new Error(permissionAsk.refusal), {
+        code: "BAD_REQUEST",
+      });
+    }
+    permissionRequestId = permissionAsk.requestId;
+    keepOwnCard = permissionAsk.keepOwnCard;
+  }
+
   const perm = await checkPermissionOrPropose({
     userId,
     agentUserId,
@@ -1612,7 +1632,19 @@ export async function createFocusSession(
   const declaredSlots = fileAskList(
     [],
     sanitizeDeclaredOutputs(expectedOutputs),
-    { door: "session_start", provenance: { askedBy: agentUserId } }
+    {
+      door: "session_start",
+      provenance: { askedBy: agentUserId },
+      ...(permissionRequestId
+        ? {
+            context: {
+              now: new Date(),
+              openAccessRequestId: permissionRequestId,
+              keepOwnCard,
+            },
+          }
+        : {}),
+    }
   );
   // A record already further on: the run is born at the step that fits it, and
   // owes nothing of the steps behind (`fitting-start.ts`).
