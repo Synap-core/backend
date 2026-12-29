@@ -205,7 +205,12 @@ function packSection(html: string): string {
 
 /** One item's row. */
 function row(html: string, ref: string): string {
-  const start = html.indexOf(`data-pack-item="${ref}"`);
+  // A link's ref holds ">" (relates_to>target); markup writes it escaped.
+  const escaped = ref
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const start = html.indexOf(`data-pack-item="${escaped}"`);
   if (start < 0) return "";
   return html.slice(start, html.indexOf("</li>", start));
 }
