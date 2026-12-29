@@ -314,7 +314,7 @@ export async function submitPersonCapture(
       entities,
       relations,
       ...(rawSource ? { rawSource } : {}),
-      ...(summary ? { summary } : {}),
+      summary: summary || undefined,
     });
   } catch (error) {
     // The words are safe: the caller must not read this as "nothing was kept"

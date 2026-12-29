@@ -457,7 +457,8 @@ export async function stageIntakeSource(
  * person's Tab in the palette, `submitPersonCapture`) and then saw structuring
  * fail marks it here. Keeps an existing marker (the first reason stands).
  *
- * Returns `false` (and logs) when the row could not be marked: the words are
+ * Returns `false` when the row was not marked (already marked, or the write
+ * failed, which is logged): the words are
  * still stored, they just wait for a person's "Structure again" instead of the
  * sweep. Never throws.
  */
@@ -469,44 +470,36 @@ export async function markIntakeSourceDegraded(args: {
 }): Promise<boolean> {
   const { database, userId, documentId } = args;
   try {
-    const [row] = await database
-      .select({ metadata: documentsTable.metadata })
-      .from(documentsTable)
+    const marker: Record<string, unknown> = {
+      reason: args.degraded.reason,
+      ...(args.degraded.failureClass
+        ? { failureClass: args.degraded.failureClass }
+        : {}),
+      ...(args.degraded.agentUserId !== undefined
+        ? { agentUserId: args.degraded.agentUserId }
+        : {}),
+      at: new Date().toISOString(),
+    };
+    // One key, set in place (as the sweep records its attempts): the structure
+    // call may have just rewritten this row, which a whole-metadata write would
+    // race. Bookkeeping on the source, so nothing is owed for it.
+    const marked = await database
+      .update(documentsTable)
+      .set({
+        metadata: drizzleSql`jsonb_set(${documentsTable.metadata}, ${`{${INTAKE_SOURCE_METADATA_KEY},degraded}`}::text[], ${JSON.stringify(marker)}::jsonb, true)`,
+      })
       .where(
         and(
           eq(documentsTable.id, documentId),
           eq(documentsTable.userId, userId),
-          isNull(documentsTable.deletedAt)
+          isNull(documentsTable.deletedAt),
+          drizzleSql`${documentsTable.metadata} ? ${INTAKE_SOURCE_METADATA_KEY}`,
+          // The first reason stands.
+          drizzleSql`${documentsTable.metadata} #> ${`{${INTAKE_SOURCE_METADATA_KEY},degraded}`}::text[] is null`
         )
       )
-      .limit(1);
-    const meta = (row?.metadata ?? {}) as Record<string, unknown>;
-    const source = meta[INTAKE_SOURCE_METADATA_KEY] as
-      IntakeSourceMetadata | undefined;
-    if (!source) return false;
-    if (source.degraded) return true;
-    await new DocumentRepository(database, eventRepository).update(
-      documentId,
-      {
-        metadata: {
-          ...meta,
-          [INTAKE_SOURCE_METADATA_KEY]: {
-            ...source,
-            degraded: {
-              reason: args.degraded.reason,
-              ...(args.degraded.failureClass
-                ? { failureClass: args.degraded.failureClass }
-                : {}),
-              ...(args.degraded.agentUserId !== undefined
-                ? { agentUserId: args.degraded.agentUserId }
-                : {}),
-              at: new Date().toISOString(),
-            },
-          },
-        },
-      },
-      userId
-    );
+      .returning({ id: documentsTable.id });
+    if (marked.length === 0) return false;
     return true;
   } catch (err) {
     logger.error(

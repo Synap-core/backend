@@ -824,6 +824,13 @@ export function registerCaptureRoutes(app: HubHono): void {
       if (structureAgentUserId) {
         result = await caller.structure(structureCall);
       } else {
+        // Before anything is stored: the words are a document of the person's.
+        const denial = await grantWriteDenial({
+          subjectType: "document",
+          action: "create",
+          workspaceId: workspaceId ?? null,
+        });
+        if (denial) return c.json({ error: denial }, 403);
         personOutcome = await submitPersonCapture({
           userId,
           workspaceId: workspaceId ?? null,

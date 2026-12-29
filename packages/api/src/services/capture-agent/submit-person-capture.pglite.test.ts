@@ -51,8 +51,8 @@ vi.mock("./submit-capture-graph.js", async (importOriginal) => ({
   submitCaptureGraph,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { documents, documentVersions } from "@synap/database";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { AI_UNAVAILABLE_DEGRADED_REASONS } from "./capture-degraded-guidance.js";
 import {
   PersonCaptureNotStoredError,
@@ -61,17 +61,6 @@ import {
 
 const USER = "user-a";
 const TEXT = "met Dana about the lease, follow up Friday";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-const ddlFor = (table: PgTable) => {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-};
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -99,8 +88,7 @@ const run = (structure: (i: any) => Promise<unknown>, over = {}) =>
 
 describe("submitPersonCapture", () => {
   beforeAll(async () => {
-    for (const t of [documents, documentVersions])
-      await h.client!.exec(ddlFor(t));
+    await h.client!.exec(pgliteSchemaDdl([documents, documentVersions]));
   });
   beforeEach(async () => {
     await q(`delete from documents`);

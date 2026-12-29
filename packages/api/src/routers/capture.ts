@@ -25,6 +25,7 @@ import {
 } from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
+import { assertKeyMayWrite } from "../utils/grant-write-check.js";
 import { submitPersonCapture } from "../services/capture-agent/submit-person-capture.js";
 import type { PersonCaptureAi } from "../services/capture-agent/submit-person-capture.js";
 import type { Context } from "../context.js";
@@ -6008,6 +6009,13 @@ const captureAnswerRouter = router({
             });
           }
         }
+        // Before anything is stored: a key bounded by a grant keeps words only
+        // when it may write a document in this space.
+        await assertKeyMayWrite({
+          subjectType: "document",
+          action: "create",
+          workspaceId: ctx.workspaceId ?? null,
+        });
         const caller = captureBaseRouter.createCaller(ctx);
         const outcome = await submitPersonCapture({
           userId,
