@@ -24,6 +24,7 @@
  */
 import {
   baseOfSystemKey,
+  permits,
   roleAnswer,
   seatRoleOfBase,
   systemKeyOfSeatRole,
@@ -33,9 +34,14 @@ import {
   type TeamRoleActs,
   type TeamRolePlaceKind,
   type TeamRoleSystemKey,
+  type GrantRequest,
 } from "@synap-core/types/grants";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { grantRoles } from "../schema/grant-roles.js";
+import { entities } from "../schema/entities.js";
+import { profiles } from "../schema/profiles.js";
+import { relations } from "../schema/relations.js";
+import { projects } from "../schema/projects.js";
 import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 import { membershipHolderIds } from "./owner-person.js";
@@ -235,5 +241,160 @@ export async function roleAnswerOf(
     answer: roleAnswer(held.role, act),
     role: held.role,
     seat: held.seat,
+  };
+}
+
+/**
+ * Does the person hold a role a person made or a template shipped on any
+ * seat (pod, space or project)? ONE read, so a person whose seats all hold
+ * system rows is asked nothing more (`teamRoleWriteRefusal`). Whether such a
+ * pointer is honoured is `teamRoleOf`'s to say: this only spares the reads.
+ */
+export async function holdsCustomTeamRole(
+  database: Database,
+  personId: string
+): Promise<boolean> {
+  const holders = membershipHolderIds(personId);
+  const [row] = await database
+    .select({ id: grantRoles.id })
+    .from(grantRoles)
+    .where(
+      and(
+        eq(grantRoles.forPeople, true),
+        isNull(grantRoles.systemKey),
+        sql`(exists (select 1 from ${workspaceMembers} where ${workspaceMembers.teamRoleId} = ${grantRoles.id} and ${workspaceMembers.userId} in ${holders})
+          or exists (select 1 from ${projectMembers} where ${projectMembers.teamRoleId} = ${grantRoles.id} and ${projectMembers.userId} in ${holders})
+          or exists (select 1 from ${podMembers} where ${podMembers.teamRoleId} = ${grantRoles.id} and ${podMembers.userId} in ${holders} and ${podMembers.removedAt} is null))`
+      )
+    )
+    .limit(1);
+  return !!row;
+}
+
+/** What a team role refused: the role's name and the permission it lacks. */
+export interface TeamRoleWriteRefusal {
+  role: string;
+  key: string;
+}
+
+/**
+ * THE write check of a team role (design 0c7c93e2, step 4): may the person
+ * make these requests, by the role they hold where each one lands?
+ *
+ * A request is the key grammar's, derived by the door from the stored row
+ * (its kind, its space, the projects it is filed in), exactly as a key's
+ * grant is asked. Where it lands: each project it is filed in, else its
+ * space, else the pod; the nearest seat the person holds there answers
+ * (`teamRoleOf`). Only a role a person made or a template shipped is asked: a
+ * system row answers as the seat's member role always has. EVERY write is
+ * asked, of every kind: a permission the role does not list is a write it
+ * may not make, as for a key.
+ *
+ * `actions`: the spellings any one of which permits the request (a door
+ * folded onto update is also permitted by its own name, `grantRequestKeys`);
+ * default the request's own. The person is asked, never the AI acting for
+ * them: pass the person, or the agent (its person's seats answer,
+ * `membershipHolderIds`). Null when allowed. A failed read THROWS.
+ */
+export async function teamRoleWriteRefusal(
+  database: Database,
+  args: {
+    personId: string;
+    /** The requests, or how to read them: read only once a custom role is held. */
+    requests:
+      readonly GrantRequest[] | (() => Promise<readonly GrantRequest[]>);
+    actions?: readonly string[];
+  }
+): Promise<TeamRoleWriteRefusal | null> {
+  if (!(await holdsCustomTeamRole(database, args.personId))) return null;
+  const requests =
+    typeof args.requests === "function" ? await args.requests() : args.requests;
+  for (const req of requests) {
+    const space =
+      req.workspaceId === undefined ? {} : { workspaceId: req.workspaceId };
+    const places: TeamRolePlace[] = req.projectIds?.length
+      ? req.projectIds.map((projectId) => ({ ...space, projectId }))
+      : [space];
+    for (const place of places) {
+      const held = await teamRoleOf(database, args.personId, place);
+      if (!held || held.role.systemKey !== null || held.role.id === null)
+        continue;
+      const scope = { permissions: held.role.permissions };
+      const actions = args.actions?.length ? args.actions : [req.action];
+      if (actions.some((action) => permits(scope, { ...req, action })))
+        continue;
+      return {
+        role: held.role.name,
+        key: [req.subject, req.qualifier, req.action].filter(Boolean).join("."),
+      };
+    }
+  }
+  return null;
+}
+
+/** What somebody whose team role does not allow a write is told. */
+export function teamRoleRefusalSentence(refusal: TeamRoleWriteRefusal): string {
+  return `Your role "${refusal.role}" does not allow "${refusal.key}" here. The pod's owners and admins can change what your role may do in Permissions.`;
+}
+
+/**
+ * The request a write on a RECORD makes of a team role, for a door that has
+ * no key grant to derive it from (the automation door): its kind, space and
+ * projects are the STORED row's (`data.id` / `data.entityId`), a new record's
+ * are where it lands. The gate derives the same from the same row
+ * (`grantRequestsForWrite`).
+ */
+export async function recordRoleRequest(
+  database: Database,
+  write: {
+    action: string;
+    workspaceId: string | null;
+    data?: Record<string, unknown> | null;
+    /** The kind the door says, when no row is stored. */
+    kind?: string | null;
+  }
+): Promise<GrantRequest> {
+  const data = write.data ?? {};
+  const str = (v: unknown) =>
+    typeof v === "string" && v.length > 0 ? v : undefined;
+  const entityId =
+    write.action === "create"
+      ? undefined
+      : (str(data.id) ?? str(data.entityId));
+  const landsIn = str(data.projectId);
+  const request: GrantRequest = {
+    subject: "entity",
+    qualifier:
+      str(data.profileSlug) ?? str(write.kind) ?? str(data.type) ?? null,
+    action: write.action,
+    workspaceId: write.workspaceId,
+    entityId: entityId ?? null,
+    projectIds: landsIn ? [landsIn] : null,
+  };
+  if (!entityId) return request;
+  const [row] = await database
+    .select({ slug: profiles.slug, type: entities.type })
+    .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  if (!row) return request;
+  const filed: { id: string | null }[] = await database
+    .select({ id: relations.targetEntityId })
+    .from(relations)
+    .innerJoin(projects, eq(projects.id, relations.targetEntityId))
+    .where(
+      and(
+        eq(relations.type, "belongs_to_project"),
+        eq(relations.sourceEntityId, entityId)
+      )
+    );
+  const projectIds = [
+    ...new Set(filed.map((f) => f.id).filter((id): id is string => !!id)),
+  ];
+  return {
+    ...request,
+    qualifier: row.slug ?? row.type ?? request.qualifier,
+    projectIds: projectIds.length ? projectIds : null,
   };
 }

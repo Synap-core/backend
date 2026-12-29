@@ -1,5 +1,5 @@
 /**
- * What a person's TEAM ROLE lets them write, per kind (0595, design step 4),
+ * What a person's TEAM ROLE lets them write (0595, design step 4),
  * through the REAL gate (`checkPermissionOrPropose`) and the REAL record
  * doors (`entities.create` / `entities.update`). On PGlite with every
  * @synap/database table and the real 0595 migration (its five default rows);
@@ -17,7 +17,17 @@
  *  - an "Office" role creates and changes every kind, and never deletes,
  *    the AI acting for them neither;
  *  - a plain editor (a system row) writes exactly as before: creates a
- *    deal, changes an invoice, and a deletion still asks first.
+ *    deal, changes an invoice, and a deletion still asks first;
+ *  - EVERY write is asked, not only records: a Field worker files no
+ *    document and makes no view, nor does their AI; Office, which lists
+ *    documents, files one; a plain editor too (NEGATIVE CONTROL: check
+ *    records only, and these go red);
+ *  - WHERE it lands decides, the nearest seat wins (NEGATIVE CONTROL: ask
+ *    only the space seat, and these go red): a plain editor holding Field
+ *    worker on a project creates no deal there and changes no invoice filed
+ *    there, yet creates a deal elsewhere in the space; a Field worker
+ *    holding a plain editor seat on that project creates a deal there; a
+ *    role given at the pod answers a write in no space.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -101,7 +111,10 @@ const OFFICE = randomUUID();
 const EDITOR = randomUUID();
 const FIELD_AGENT = randomUUID();
 const OFFICE_AGENT = randomUUID();
+const CLERK = randomUUID();
+const CLERK_AGENT = randomUUID();
 const SPACE = randomUUID();
+const PROJECT = randomUUID();
 const OTHER_SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
@@ -116,7 +129,10 @@ const MIGRATION_0595 = readFileSync(
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-async function seed(kind: string, workspaceId = SPACE): Promise<string> {
+async function seed(
+  kind: string,
+  workspaceId: string | null = SPACE
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
@@ -133,12 +149,23 @@ type Write = {
   kind: string;
   /** For an update: the kind it converts to. */
   to?: string;
-  workspaceId?: string;
+  /** null: a write in no space (a pod-wide kind). */
+  workspaceId?: string | null;
+  /** A create lands in this project; any other write's record is filed in it. */
+  projectId?: string;
 };
+
+async function fileIn(entityId: string, projectId: string) {
+  await q(
+    `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
+     values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project')`,
+    [OWNER, entityId, projectId]
+  );
+}
 
 /** One write through the real gate, as the record doors ask it. */
 async function gate(w: Write) {
-  const workspaceId = w.workspaceId ?? SPACE;
+  const workspaceId = w.workspaceId === undefined ? SPACE : w.workspaceId;
   const data =
     w.action === "create"
       ? { id: randomUUID(), profileSlug: w.kind, title: `New ${w.kind}` }
@@ -146,14 +173,33 @@ async function gate(w: Write) {
           id: await seed(w.kind, workspaceId),
           ...(w.to ? { profileSlug: w.to } : {}),
         };
+  if (w.projectId && w.action !== "create") await fileIn(data.id, w.projectId);
   return checkPermissionOrPropose({
     userId: w.person,
     ...(w.agent ? { agentUserId: w.agent } : {}),
     workspaceId,
+    ...(w.projectId && w.action === "create" ? { projectId: w.projectId } : {}),
     subjectType: "entity",
     action: w.action,
     source: w.agent ? "intelligence" : "user",
     data,
+  });
+}
+
+/** A write of something that is no record, through the real gate. */
+async function gateOther(
+  person: string,
+  subjectType: "document" | "view",
+  agent?: string
+) {
+  return checkPermissionOrPropose({
+    userId: person,
+    ...(agent ? { agentUserId: agent } : {}),
+    workspaceId: SPACE,
+    subjectType,
+    action: "create",
+    source: agent ? "intelligence" : "user",
+    data: { title: "Site notes", name: "Site notes" },
   });
 }
 
@@ -201,12 +247,20 @@ beforeAll(async () => {
     "entity.*.read",
     "entity.*.create",
     "entity.*.update",
+    "document.read",
+    "document.create",
+    "document.update",
+  ]);
+  const clerk = await role("Pod clerk", [
+    "entity.contact.read",
+    "entity.contact.create",
   ]);
   for (const [id, email] of [
     [OWNER, "owner@x.test"],
     [FIELD, "field@x.test"],
     [OFFICE, "office@x.test"],
     [EDITOR, "editor@x.test"],
+    [CLERK, "clerk@x.test"],
   ] as const)
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -215,6 +269,7 @@ beforeAll(async () => {
   for (const [id, person] of [
     [FIELD_AGENT, FIELD],
     [OFFICE_AGENT, OFFICE],
+    [CLERK_AGENT, CLERK],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type)
@@ -240,14 +295,38 @@ beforeAll(async () => {
         [id, userId, seat, teamRole]
       );
   }
-  for (const slug of ["engagement", "deal", "invoice"]) {
+  for (const [slug, scope] of [
+    ["engagement", "workspace"],
+    ["deal", "workspace"],
+    ["invoice", "workspace"],
+    ["contact", "pod"],
+  ] as const) {
     const { rows } = await q<{ id: string }>(
       `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
-       values (gen_random_uuid(), $1, $1, 'kind', 'system', 'workspace', null, true, '{}'::jsonb) returning id`,
-      [slug]
+       values (gen_random_uuid(), $1, $1, 'kind', 'system', $2, null, true, '{}'::jsonb) returning id`,
+      [slug, scope]
     );
     KIND_IDS[slug] = rows[0]!.id;
   }
+  // A project in the space: the plain editor holds Field worker there, the
+  // Field worker a plain editor seat.
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site A')`,
+    [PROJECT, OWNER, SPACE]
+  );
+  for (const [userId, teamRole] of [
+    [EDITOR, fieldWorker],
+    [FIELD, null],
+  ] as const)
+    await q(
+      `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+      [PROJECT, userId, teamRole]
+    );
+  // A role given at the pod: a member of no space.
+  await q(
+    `insert into pod_members (user_id, pod_role, team_role_id) values ($1, 'member', $2)`,
+    [CLERK, clerk]
+  );
 }, 120_000);
 
 beforeEach(async () => {
@@ -388,5 +467,98 @@ describe("a system role writes exactly as before", () => {
     expect(
       await gate({ person: EDITOR, action: "delete", kind: "invoice" })
     ).toMatchObject({ granted: false, proposalId: expect.any(String) });
+  });
+});
+
+describe("every write is asked, not only records", () => {
+  it("a Field worker files no document and makes no view, nor does their AI", async () => {
+    for (const agent of [undefined, FIELD_AGENT]) {
+      expect(await gateOther(FIELD, "document", agent)).toEqual({
+        denied: true,
+        reason: roleRefusal("Field worker", "document.create"),
+      });
+      expect(await gateOther(FIELD, "view", agent)).toEqual({
+        denied: true,
+        reason: roleRefusal("Field worker", "view.create"),
+      });
+    }
+    expect(await filed()).toBe(0);
+  });
+
+  it("a role that lists documents files one; a plain editor too", async () => {
+    expect(await gateOther(OFFICE, "document")).not.toMatchObject({
+      denied: true,
+    });
+    expect(await gateOther(EDITOR, "document")).not.toMatchObject({
+      denied: true,
+    });
+  });
+});
+
+describe("where a write lands decides: the nearest seat wins", () => {
+  it("a role given on a project answers in it, and only in it", async () => {
+    expect(
+      await gate({
+        person: EDITOR,
+        action: "create",
+        kind: "deal",
+        projectId: PROJECT,
+      })
+    ).toEqual({
+      denied: true,
+      reason: roleRefusal("Field worker", "entity.deal.create"),
+    });
+    expect(
+      await gate({
+        person: EDITOR,
+        action: "update",
+        kind: "invoice",
+        projectId: PROJECT,
+      })
+    ).toEqual({
+      denied: true,
+      reason: roleRefusal("Field worker", "entity.invoice.update"),
+    });
+    // Elsewhere in the space, the space seat (a system row) answers.
+    expect(
+      await gate({ person: EDITOR, action: "create", kind: "deal" })
+    ).toEqual({ granted: true });
+    expect(await filed()).toBe(0);
+  });
+
+  it("a plain seat on the project answers there over the space's role", async () => {
+    expect(
+      await gate({
+        person: FIELD,
+        action: "create",
+        kind: "deal",
+        projectId: PROJECT,
+      })
+    ).toEqual({ granted: true });
+  });
+
+  it("a role given at the pod answers a write in no space, the person's and their AI's", async () => {
+    expect(
+      await gate({
+        person: CLERK,
+        action: "create",
+        kind: "contact",
+        workspaceId: null,
+      })
+    ).not.toMatchObject({ denied: true });
+    for (const agent of [undefined, CLERK_AGENT])
+      expect(
+        await gate({
+          person: CLERK,
+          agent,
+          action: "create",
+          kind: "deal",
+          workspaceId: null,
+        })
+      ).toEqual({
+        denied: true,
+        reason: roleRefusal("Pod clerk", "entity.deal.create"),
+      });
+    expect(await filed()).toBe(0);
   });
 });
