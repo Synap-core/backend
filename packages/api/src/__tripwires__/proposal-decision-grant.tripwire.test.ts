@@ -39,6 +39,8 @@ const DECIDES: Record<string, "approve" | "reject" | "approve_ordinary"> = {
   // The narrow in-app lane of a trusted pod app (`approve-in-app.ts`): its own
   // right, never `proposal.approve`.
   approveInApp: "approve_ordinary",
+  // Its no, under the same right (`reject-in-app.ts`).
+  rejectInApp: "approve_ordinary",
   batchApprove: "approve",
   approveSession: "approve",
   revert: "approve", // executes writes with the reviewer's authority
