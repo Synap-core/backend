@@ -182,7 +182,7 @@ describe("a goal template in a package", () => {
           },
         ],
       });
-      expect(r).toContain("criteria.1.check.params.params");
+      expect(r).toContain("criteria.1.check.params.params.profileSlug");
     });
 
     it("is refused when the param is not declared, is not a number, or has a default out of range", () => {
