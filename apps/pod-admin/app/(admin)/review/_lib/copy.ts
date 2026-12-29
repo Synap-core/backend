@@ -69,8 +69,9 @@ export const en = {
     "{n, plural, one {Accepted # decision} other {Accepted # decisions}}",
   "decisions.some": "Accepted {n} of {sent} decisions",
   "decisions.confirm":
-    "{n, plural, one {# decision will be marked accepted.} other {# decisions will be marked accepted.}} You can’t undo this from this page.",
-  "decisions.confirmYes": "Confirm",
+    "{n, plural, one {# decision will be marked accepted.} other {# decisions will be marked accepted.}} This page has no undo: open a decision to change it afterwards.",
+  "decisions.unseen": "{n} more not shown.",
+  "decisions.confirmYes": "Accept {n}",
   "decisions.cancel": "Cancel",
   "decisions.noAccept":
     "These can’t be accepted in one press: this kind’s lifecycle has no accepted step reserved for a person. Open one to decide it.",
@@ -87,7 +88,8 @@ export const en = {
   "decisions.ignored":
     "{n, plural, one {# part of the link was left out} other {# parts of the link were left out}}",
   "decisions.noIds": "This link names no decision.",
-  "decisions.failedRead": "Some of these decisions couldn’t be read.",
+  "decisions.failedRead":
+    "Some of these decisions couldn’t be read, so Accept all is off until they can. Try again, or open one to decide it.",
   "decisions.untitled": "Untitled decision",
   // Group by Project, and the one "approve everything" confirm.
   "project.none": "No project",
@@ -199,8 +201,9 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# décision acceptée} other {# décisions acceptées}}",
   "decisions.some": "{n} décisions acceptées sur {sent}",
   "decisions.confirm":
-    "{n, plural, one {# décision sera marquée acceptée.} other {# décisions seront marquées acceptées.}} Vous ne pourrez pas l’annuler depuis cette page.",
-  "decisions.confirmYes": "Confirmer",
+    "{n, plural, one {# décision sera marquée acceptée.} other {# décisions seront marquées acceptées.}} Cette page n’a pas d’annulation : ouvrez une décision pour la modifier ensuite.",
+  "decisions.unseen": "{n} de plus non affichées.",
+  "decisions.confirmYes": "Accepter {n}",
   "decisions.cancel": "Annuler",
   "decisions.noAccept":
     "Impossible de les accepter d’une seule pression : le cycle de vie de ce type n’a pas d’étape « acceptée » réservée à une personne. Ouvrez-en une pour la décider.",
@@ -218,7 +221,8 @@ export const fr: Catalog<typeof en> = {
   "decisions.ignored":
     "{n, plural, one {# élément du lien a été écarté} other {# éléments du lien ont été écartés}}",
   "decisions.noIds": "Ce lien ne nomme aucune décision.",
-  "decisions.failedRead": "Certaines de ces décisions n’ont pas pu être lues.",
+  "decisions.failedRead":
+    "Certaines de ces décisions n’ont pas pu être lues : Tout accepter est désactivé tant qu’elles ne le sont pas. Réessayez, ou ouvrez-en une pour la décider.",
   "decisions.untitled": "Décision sans titre",
   "project.none": "Sans projet",
   "project.another": "Un autre projet",
