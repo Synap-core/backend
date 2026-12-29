@@ -68,8 +68,8 @@ export async function viewPinFor(
   if (!view.projectId) return null;
   const madeBySharing =
     !!view.exposedAt && bag(view.metadata)[SHARE_PIN_KEY] === true;
-  if (!madeBySharing || keyIsLimitedToSome()) return null;
-  return (await opensWithoutTheShare(view, userId)) ? view.projectId : null;
+  if (!madeBySharing || keyIsLimitedToSome()) return view.projectId;
+  return (await opensWithoutTheShare(view, userId)) ? null : view.projectId;
 }
 
 /**
@@ -84,5 +84,5 @@ export function withStoredSharePin(
 ): Record<string, unknown> {
   const { [SHARE_PIN_KEY]: _sent, ...rest } = sent;
   const held = bag(stored)[SHARE_PIN_KEY];
-  return held === null ? rest : sent;
+  return held === undefined ? rest : { ...rest, [SHARE_PIN_KEY]: held };
 }
