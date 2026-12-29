@@ -115,8 +115,7 @@ vi.mock("../../presence/gate.js", async (importOriginal) => ({
   assertPresenceForApproval: vi.fn(async () => null),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   DELETE_PACK_MAX_ITEMS,
   UPDATE_PACK_SCHEMA,
@@ -145,36 +144,6 @@ const OTHER = randomUUID();
 const AGENT = randomUUID();
 let KIND = "";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const isArray = t.endsWith("[]");
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    let def = "";
-    if (c.name === "created_at" || c.name === "updated_at")
-      def = " default now()";
-    else if (
-      c.hasDefault &&
-      c.default !== undefined &&
-      typeof c.default !== "object"
-    ) {
-      const d = c.default as unknown;
-      def =
-        typeof d === "string"
-          ? ` default '${d.replace(/'/g, "''")}'`
-          : ` default ${String(d)}`;
-    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -307,12 +276,7 @@ async function entityFactsOwed(): Promise<number> {
 }
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into users (id, email, user_type) values ($1, 'owner@x.test', 'human'), ($2, 'other@x.test', 'human')`,
     [OWNER, OTHER]

@@ -38,14 +38,15 @@ export async function assertMayPutRecordsBack(
 ): Promise<void> {
   const ids = recordsPutBack(plan);
   if (ids.length === 0) return;
-  // One row per owner and space: that is all the rule asks about.
   const rows = await db
-    .selectDistinct({
-      userId: entities.userId,
-      workspaceId: entities.workspaceId,
-    })
+    .select({ userId: entities.userId, workspaceId: entities.workspaceId })
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  for (const row of rows) await mayDecideOnRecord(row, userId, "record.undo");
+  // Asked once per owner and space: that is all the rule reads of a record.
+  const places = new Map(
+    rows.map((row) => [`${row.userId}|${row.workspaceId ?? ""}`, row])
+  );
+  for (const row of places.values())
+    await mayDecideOnRecord(row, userId, "record.undo");
 }

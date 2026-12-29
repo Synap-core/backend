@@ -3275,6 +3275,9 @@ const INTERNAL_CLASS_WITHHELD_DOORS = [
   // Archiving a personality takes away what agents wear: a person's act in
   // every mode (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
   "personality/archive",
+  // One review over up to 10,000 records: a person's yes in every mode, though
+  // each is a soft delete (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
+  "entity/delete_pack",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */

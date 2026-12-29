@@ -55,7 +55,7 @@ import { eventOutbox } from "../schema/event-outbox.js";
 import { events } from "../schema/events.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { ProposalStatus, proposals } from "../schema/proposals.js";
-import { relations } from "../schema/relations.js";
+import { liveRelationWhere, relations } from "../schema/relations.js";
 import { readPodNumberSetting } from "./pod-settings.js";
 
 type DbHandle = typeof import("../client-pg.js").db;
@@ -335,7 +335,7 @@ function notAMachineSource(source: SQL): SQL {
  * owed in its own transaction and logged only after it, so the OWED facts are
  * read too; and a body is typed long before its version is saved, so an open
  * draft and a version a person wrote count. THROWS on a failed read. NOT SEEN:
- * a link a person took away (its row is gone).
+ * a link a person took away (its row is gone, or no longer active).
  */
 export async function personChangedRecordsSince(
   db: Pick<DbHandle, "select" | "selectDistinct">,
@@ -376,6 +376,7 @@ export async function personChangedRecordsSince(
     .where(
       and(
         gte(relations.createdAt, since),
+        liveRelationWhere(),
         or(
           inArray(relations.sourceEntityId, ids),
           inArray(relations.targetEntityId, ids)
