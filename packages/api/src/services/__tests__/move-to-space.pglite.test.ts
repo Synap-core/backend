@@ -751,21 +751,18 @@ describe("moveToSpace — an automation keeps what it listens to", () => {
     );
   });
 
-  it("someone else moving it lets the owner's approval lapse, and the reply says so", async () => {
+  it("someone else cannot move it: only its owner moves it, and nothing changes", async () => {
     const id = await rule("Digest du lundi", A, {
       owner: READER,
       agent: AGENT,
       approvedBy: READER,
     });
-    const before = (await automationRow(id)).approved_definition_hash;
-    const out = await moveAutomation(id, B);
-    expect(out).toMatchObject({ status: "moved" });
-    expect((out as { warnings: string[] }).warnings).toEqual([
-      expect.stringMatching(
-        /"Digest du lundi" runs under its agent's rules until its owner saves it again/
-      ),
-    ]);
-    expect((await automationRow(id)).approved_definition_hash).toBe(before);
+    const before = await automationRow(id);
+    await expect(moveAutomation(id, B)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/Only the owner of the automation/),
+    });
+    expect(await automationRow(id)).toEqual(before);
   });
 
   it("a pod-wide automation is not moved into one space", async () => {
