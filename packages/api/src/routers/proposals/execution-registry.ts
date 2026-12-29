@@ -42,6 +42,7 @@ import type {
 } from "@synap-core/types";
 import type { PropertyDecisionMap } from "@synap/database";
 import type {
+  MaterializeProgress,
   MaterializeRelationFailure,
   MaterializeSkippedTwin,
 } from "../../utils/materialize-composite.js";
@@ -180,6 +181,8 @@ export interface ProposalExecutorArgs {
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
+  /** A background approval's progress writer (`approval-runs.ts`); absent in a request. */
+  onProgress?: (progress: MaterializeProgress) => Promise<void> | void;
 }
 
 /**
@@ -338,7 +341,7 @@ export interface ProposalExecutor {
    */
   widensCredential?: true;
   /**
-   * An ITEM PACK approval (`entity/update_pack`, `pod_hygiene/cleanup_pack`,
+   * An ITEM PACK approval (`entity/update_pack`, `entity/delete_pack`, `pod_hygiene/cleanup_pack`,
    * `agent/held_writes`): it reads the reviewer's per-item dispositions and
    * then applies the kept items. `dispatchProposalApproval` runs it under the
    * proposal's apply lock (`withProposalApplyLock`), the one a per-item door

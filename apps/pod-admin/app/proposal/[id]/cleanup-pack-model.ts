@@ -67,11 +67,15 @@ export interface PackItemFact {
 }
 
 /**
- * What a group of rows does: a cleanup action, or an update pack's one
- * group (`update-pack-model.ts`: the same review, its items field changes).
+ * What a group of rows does: a cleanup action, an update pack's one group
+ * (`update-pack-model.ts`: the same review, its items field changes), or a
+ * removal's (`delete-pack-model.ts`: its items records to delete).
  */
 export type PackGroupAction =
-  CleanupPackAction | LegacyCleanupPackAction | "update_entities";
+  | CleanupPackAction
+  | LegacyCleanupPackAction
+  | "update_entities"
+  | "delete_entities";
 
 export interface CleanupPackRow {
   ref: string;
@@ -123,6 +127,11 @@ export interface CleanupPackReview {
   unreadable: number;
   /** No item could be read: a failed read, never an empty pack. */
   readFailed: boolean;
+  /**
+   * Many records to delete: what goes and what stays, in sentences. They take
+   * the place of the pack's counts, and an item's words are Delete and Keep.
+   */
+  removal?: { lines: string[] };
 }
 
 const APPLIED_STATUSES: ReadonlySet<string> = new Set([
@@ -221,6 +230,8 @@ export function deriveCleanupPackReview(
 
 /** Rows drawn before "Show all N items" (the screen budget: two controls a row). */
 export const PACK_ROWS_SHOWN = 5;
+/** Rows one press adds: a removal can hold thousands, never drawn at once. */
+export const PACK_ROWS_STEP = 100;
 
 /** PURE: the rows drawn now, group by group, at most `limit` in all. */
 export function shownGroups(

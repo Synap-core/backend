@@ -1954,12 +1954,19 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Propose deleting an entity. For you, this is ALWAYS a proposal the person reviews — 'proposed' is success, never retry it. Nothing is removed until they approve; then the entity is hidden (soft delete), its body document is kept, and they can undo it. Use it to clean up what you created by mistake or what the person asked you to remove. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why.",
+        "Propose deleting an entity. For you, this is ALWAYS a proposal the person reviews — 'proposed' is success, never retry it. Nothing is removed until they approve; then the entity is hidden (soft delete), its body document is kept, and they can undo it. Use it to clean up what you created by mistake or what the person asked you to remove. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why. Many at once: entityIds files ONE request.",
       input: z.object({
         entityId: z
           .string()
+          .optional()
           .describe(
             "UUID of the entity to delete (from synap_ask, synap_find or synap_get_entity)."
+          ),
+        entityIds: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Instead of entityId: up to 10,000 UUIDs, ONE approval. The answer counts what it left out."
           ),
         reasoning: z
           .string()

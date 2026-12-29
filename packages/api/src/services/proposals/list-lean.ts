@@ -19,6 +19,8 @@
  *     `request.data`) past {@link LIST_LEAN_OPERATIONS_MAX};
  *   - the apply receipt, one entry per operation
  *     (`data.materialized.receipt`), past the same bound;
+ *   - a removal's records (`entity/delete_pack`: `items`, and the outcome of
+ *     each) past the same bound; its counts by kind stay, so its title does;
  *   - the review graph's links (`review.graph.relations`) past
  *     {@link LIST_LEAN_RELATIONS_MAX} (its `relationCount` stays).
  * What a list row reads stays: the summary, the review graph's records (a
@@ -38,6 +40,8 @@
  * document editor's inline suggestions and the web review board read bodies
  * from list rows (finding 9b2f9d5f).
  */
+
+import { isDeletePackData } from "@synap-core/types/proposals/item-pack";
 
 /** Operations a list row carries before it leaves them out. */
 export const LIST_LEAN_OPERATIONS_MAX = 100;
@@ -62,6 +66,7 @@ export type ListOmitted = {
   operations?: number;
   receipt?: number;
   relations?: number;
+  items?: number;
   texts?: string[];
 };
 
@@ -76,13 +81,16 @@ function pastBound(value: unknown): number {
     : 0;
 }
 
-/** `data` without its operations and its receipt, each past the bound. */
+/** `data` without its operations, its receipt and its records to remove, each past the bound. */
 function leanPayload(data: unknown): {
   data: unknown;
   operations: number;
   receipt: number;
+  items: number;
 } {
-  if (!isObj(data)) return { data, operations: 0, receipt: 0 };
+  if (!isObj(data)) return { data, operations: 0, receipt: 0, items: 0 };
+  const removal = leanRemoval(data);
+  if (removal) return { ...removal, operations: 0, receipt: 0 };
   let lean = data;
   const operations = pastBound(data.operations);
   if (operations) {
@@ -95,7 +103,21 @@ function leanPayload(data: unknown): {
     const { receipt: _left, ...rest } = record as Obj;
     lean = { ...lean, materialized: rest };
   }
-  return { data: lean, operations, receipt };
+  return { data: lean, operations, receipt, items: 0 };
+}
+
+/** A removal of many records without them, or null when it is not a large one. */
+export function leanRemoval(data: Obj): { data: Obj; items: number } | null {
+  const pack = isDeletePackData(data) ? data : null;
+  const inner = isDeletePackData(data.data) ? data.data : null;
+  const items = pastBound((pack ?? inner)?.items);
+  if (!items) return null;
+  const { outcomes: _each, ...rest } = data;
+  const without = (p: object) => ({ ...p, items: undefined });
+  return {
+    data: pack ? without(rest) : { ...rest, data: without(inner!) },
+    items,
+  };
 }
 
 /**
@@ -171,6 +193,7 @@ export function leanListRow<
     operations?: number;
     receipt?: number;
     relations?: number;
+    items?: number;
     texts?: string[];
   };
 } {
@@ -179,10 +202,11 @@ export function leanListRow<
   const data = leanPayload(row.data);
   if (data.operations) omitted.operations = data.operations;
   if (data.receipt) omitted.receipt = data.receipt;
+  if (data.items) omitted.items = data.items;
   let request = row.request;
   if (isObj(request)) {
     const inner = leanPayload(request.data);
-    if (inner.operations || inner.receipt) {
+    if (inner.operations || inner.receipt || inner.items) {
       request = { ...request, data: inner.data };
     }
     if (inner.operations) {
@@ -215,6 +239,7 @@ export function leanListRow<
     omitted.operations === undefined &&
     omitted.receipt === undefined &&
     omitted.relations === undefined &&
+    omitted.items === undefined &&
     omitted.texts === undefined
   ) {
     return row;

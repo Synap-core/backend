@@ -14,7 +14,9 @@
  *   update    an update pack (`entity/update_pack`, a batch update's items)
  *             is the same review on its request page: its target is the
  *             batch id, no entity, so it never opens on it (finding
- *             01d02cdc: "This entity couldn't be found").
+ *             01d02cdc: "This entity couldn't be found");
+ *   removal   many records to delete (`entity/delete_pack`): what goes and
+ *             what stays, a sample of thousands, what was kept and why.
  *
  * What it does NOT see: the menu opening and the row re-reading after a
  * write (a browser's job) — NEEDS-DOGFOOD.
@@ -174,6 +176,7 @@ import {
   sessionItem,
   widenItem,
 } from "./cleanup-pack-fixture";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 
 const AT = "2026-12-01T00:00:00.000Z";
@@ -515,5 +518,98 @@ describe("an update pack (a batch update's items) on its request page", () => {
         input: { proposalId: PACK_IDS.PROPOSAL, itemRef: itemId(2) },
       },
     ]);
+  });
+});
+
+describe("many records to delete with one approval", () => {
+  const REMOVAL_ID = "77777777-7777-4777-8777-777777777777";
+  const recordId = (n: number) =>
+    `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
+  const removal = (count: number, extra: Record<string, unknown> = {}) => {
+    const pack = {
+      id: REMOVAL_ID,
+      schema: "delete_pack/1",
+      batchId: REMOVAL_ID,
+      filedAt: "2026-12-29T00:00:00.000Z",
+      total: count,
+      kinds: [
+        { kind: "note", count: count - 1 },
+        { kind: "task", count: 1 },
+      ],
+      items: Array.from({ length: count }, (_, i) => ({
+        ref: recordId(i),
+        name: `Old record ${i}`,
+        kind: i === 0 ? "task" : "note",
+      })),
+    };
+    const data = {
+      data: pack,
+      targetId: REMOVAL_ID,
+      changeType: "delete_pack",
+      targetType: "entity",
+      ...extra,
+    };
+    return {
+      ...packProposal(data),
+      targetType: "entity",
+      targetId: REMOVAL_ID,
+      proposalType: "delete_pack",
+      request: { targetType: "entity", targetId: REMOVAL_ID, data: pack },
+      review: { reasoning: "The list was taken out of its source" },
+    };
+  };
+
+  it("says how many of which kind go, why, and what stays; draws a sample, never all", () => {
+    state.proposal = removal(6400);
+    const html = render();
+    expect(html).not.toContain(`/open/entity/${REMOVAL_ID}`);
+    expect(text(html)).toContain("The list was taken out of its source");
+    const section = packSection(html);
+    expect(text(section)).toContain("6399 notes · 1 task");
+    expect(text(section)).toContain("Everything else stays.");
+    expect(section.match(/data-pack-item=/g)).toHaveLength(5);
+    expect(presses.has("Show 100 more (5 of 6400 shown)")).toBe(true);
+    const first = row(section, recordId(0));
+    expect(first).toContain(`href="/open/entity/${recordId(0)}"`);
+    expect(text(first)).toContain("Delete");
+    actions.get("What to do with Old record 0")!("leave_out");
+    expect(calls).toEqual([
+      {
+        door: "rejectItem",
+        input: { proposalId: PACK_IDS.PROPOSAL, itemRef: recordId(0) },
+      },
+    ]);
+  });
+
+  it("applied: what went, what stayed and why, in words", () => {
+    const at = "2026-12-29T00:01:00.000Z";
+    state.proposal = {
+      ...removal(3, {
+        outcomes: {
+          [recordId(0)]: { outcome: "applied", at },
+          [recordId(1)]: { outcome: "refused", reason: "changed", at },
+          [recordId(2)]: { outcome: "refused", reason: "gone", at },
+        },
+      }),
+      status: "approved",
+    };
+    const said = text(packSection(render()));
+    expect(said).toContain("1 deleted");
+    expect(said).toContain(
+      "1 not deleted: a person changed it after this was asked"
+    );
+    expect(said).toContain("1 not deleted: it was already gone");
+  });
+
+  it("in French", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      state.proposal = removal(3);
+      expect(text(packSection(render()))).toContain(
+        "Tout le reste est conservé."
+      );
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });

@@ -233,6 +233,28 @@ export const en = {
   "pack.undo": "Undo",
   "pack.undoFailed": "Couldn’t undo it. Try again.",
   "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
+  "pack.showMore": "Show {step} more ({shown} of {total} shown)",
+  // Many records to delete with one approval (`delete-pack-model.ts`).
+  "removalPack.kind": "{n, plural, one {# {obj}} other {# {objs}}}",
+  "removalPack.records": "{n, plural, one {# record} other {# records}}",
+  "removalPack.leftOut":
+    "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
+  "removalPack.stays":
+    "Everything else stays. A record a person changes before you approve is kept too. One Undo puts them all back.",
+  "removalPack.removed": "{n, plural, one {# deleted} other {# deleted}}",
+  "removalPack.back": "{n, plural, one {# put back} other {# put back}}",
+  "removalPack.keptLine":
+    "{n, plural, one {# not deleted} other {# not deleted}}: {why}",
+  "removalPack.kept.gone":
+    "{n, plural, one {it was already gone} other {they were already gone}}",
+  "removalPack.kept.changed":
+    "{n, plural, one {a person changed it after this was asked} other {a person changed them after this was asked}}",
+  "removalPack.kept.notAllowed":
+    "{n, plural, one {you may not delete it} other {you may not delete them}}",
+  "removalPack.decision.delete": "Delete",
+  "removalPack.decision.keep": "Keep",
+  "removalPack.decisionHint.delete": "Deleted when you approve",
+  "removalPack.decisionHint.keep": "Stays as it is",
   "pack.unreadable":
     "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Details.",
   "pack.readFailed": "This pack’s items couldn’t be read",
@@ -648,6 +670,29 @@ export const fr: Catalog<typeof en> = {
   "pack.undoFailed": "Impossible de l’annuler. Réessayez.",
   "pack.showAll":
     "Afficher {n, plural, one {l’élément} other {les # éléments}}",
+  "pack.showMore": "Afficher {step} de plus ({shown} sur {total} affichés)",
+  "removalPack.kind":
+    "{n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
+  "removalPack.records":
+    "{n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
+  "removalPack.leftOut":
+    "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
+  "removalPack.stays":
+    "Tout le reste est conservé. Une fiche modifiée par une personne avant votre approbation est gardée aussi. Un seul Annuler les remet toutes.",
+  "removalPack.removed": "{n, plural, one {# supprimée} other {# supprimées}}",
+  "removalPack.back": "{n, plural, one {# remise} other {# remises}}",
+  "removalPack.keptLine":
+    "{n, plural, one {# non supprimée} other {# non supprimées}} : {why}",
+  "removalPack.kept.gone":
+    "{n, plural, one {elle n’existait déjà plus} other {elles n’existaient déjà plus}}",
+  "removalPack.kept.changed":
+    "{n, plural, one {une personne l’a modifiée après cette demande} other {une personne les a modifiées après cette demande}}",
+  "removalPack.kept.notAllowed":
+    "{n, plural, one {vous ne pouvez pas la supprimer} other {vous ne pouvez pas les supprimer}}",
+  "removalPack.decision.delete": "Supprimer",
+  "removalPack.decision.keep": "Garder",
+  "removalPack.decisionHint.delete": "Supprimée quand vous approuvez",
+  "removalPack.decisionHint.keep": "Reste telle quelle",
   "pack.unreadable":
     "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Détails.",
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",

@@ -326,6 +326,7 @@ const BY_PROPOSAL_TYPE: Readonly<Record<string, ReviewPackage>> = {
   "messaging.external.send": "data-changes",
   cleanup_pack: "data-changes",
   update_pack: "data-changes",
+  delete_pack: "data-changes",
   merge: "data-changes",
   user_edit: "data-changes",
 };

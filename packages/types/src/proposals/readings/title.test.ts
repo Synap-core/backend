@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildObjectActionTitle } from "../../vocabulary/index.js";
 import { setAmbientCatalogLocale } from "../../i18n/ambient.js";
 import { proposalHeading } from "./title.js";
@@ -502,5 +502,49 @@ describe("an update says what it changes and to what", () => {
       {}
     );
     expect(h.heading).toContain('"Unfold a thought"');
+  });
+});
+
+describe("a removal of many records is titled by what goes", () => {
+  const titleOf = (kinds: Array<{ kind: string | null; count: number }>) =>
+    proposalHeading({
+      targetType: "entity",
+      targetName: null,
+      proposalType: "delete_pack",
+      // As a list row carries it: the counts, without the records.
+      data: {
+        data: {
+          schema: "delete_pack/1",
+          batchId: "b",
+          total: kinds.reduce((n, k) => n + k.count, 0),
+          kinds,
+        },
+      },
+    } as never).heading;
+
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("one kind, two kinds, more", () => {
+    expect(titleOf([{ kind: "note", count: 6400 }])).toBe("Delete 6400 notes");
+    expect(
+      titleOf([
+        { kind: "note", count: 12 },
+        { kind: "task", count: 1 },
+      ])
+    ).toBe("Delete 12 notes and 1 task");
+    expect(
+      titleOf([
+        { kind: "note", count: 2 },
+        { kind: "task", count: 1 },
+        { kind: "person", count: 1 },
+      ])
+    ).toBe("Delete 4 records");
+  });
+
+  it("in French", () => {
+    setAmbientCatalogLocale("fr");
+    expect(titleOf([{ kind: "note", count: 6400 }])).toBe(
+      "Supprimer 6400 notes"
+    );
   });
 });

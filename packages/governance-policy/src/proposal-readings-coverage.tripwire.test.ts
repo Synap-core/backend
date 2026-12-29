@@ -131,6 +131,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "entity/capture.graph": CAPTURE_RECEIPT,
   "entity/create": OWN_CARD,
   "entity/delete": REMOVAL,
+  "entity/delete_pack": OWN_CARD,
   "entity/purge": REMOVAL,
   "entity/merge": OWN_CARD,
   "entity/renderer.set": FIELD_DIFF,

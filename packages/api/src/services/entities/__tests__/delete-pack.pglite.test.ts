@@ -1,0 +1,580 @@
+/**
+ * MANY RECORDS REMOVED WITH ONE APPROVAL (`entity/delete_pack`), end to end on
+ * PGlite with every @synap/database table: `synap_delete_entity {entityIds}` →
+ * the real hub door → the REAL gate → one pending request → the real approve
+ * door (`applyProposalApproval`) → the approval job → the real executor → the
+ * real `proposals.revert`.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - filing: ONE pending request, nothing removed, and what cannot be asked
+ *    for (gone, somebody else's, a space where the person may not delete) is
+ *    left out with a count;
+ *  - approval: a record a PERSON changed since (itself, its body, a role, a
+ *    link) stays; one a sync or an agent changed goes; one left out stays; one
+ *    gone meanwhile is counted;
+ *  - one act: no fact is owed per record, one search job per record;
+ *  - an approval that stops midway, approved again, finishes the rest, and
+ *    undo still puts ALL of it back;
+ *  - undo is one act, and leaves alone what somebody removed again since;
+ *  - 6,400 records are one request and one approval.
+ *
+ * NOT covered: `db.transaction` is a pass-through here (PGlite has one
+ * connection), so a chunk's all-or-nothing is Postgres's word, not this
+ * file's; presence (a deletion asks for it) has its own suites.
+ */
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    jobs: [] as Array<{ queue: string; data: Record<string, unknown> }>,
+    audits: [] as Array<Record<string, unknown>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // ONE connection: a body that reads through the global `db` inside its
+        // transaction would wait on itself (a pool gives production a second).
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db, eventRepository };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    send: async (queue: string, data: Record<string, unknown>) => {
+      h.jobs.push({ queue, data });
+      return globalThis.crypto.randomUUID();
+    },
+  }),
+}));
+vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async (entry: Record<string, unknown>) => {
+    h.audits.push(entry);
+    return null;
+  }),
+}));
+vi.mock("../../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("../../presence/gate.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertPresenceForApproval: vi.fn(async () => null),
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  DELETE_PACK_MAX_ITEMS,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
+import { entityHandlers } from "../../../routers/mcp/handlers/entity.js";
+import {
+  createHubProtocolCaller,
+  type McpToolContext,
+} from "../../../routers/mcp/handlers/shared.js";
+import { proposalsRouter } from "../../../routers/proposals.js";
+import { applyProposalApproval } from "../../../routers/proposals/apply-approval.js";
+import { runApprovalJob } from "../../proposals/approval-runs.js";
+import { recordGate } from "../../proposals/record-gate.js";
+import type { Context } from "../../../context.js";
+
+const OWNER = randomUUID();
+const OTHER = randomUUID();
+const AGENT = randomUUID();
+let KIND = "";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const isArray = t.endsWith("[]");
+    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
+    const pk = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    let def = "";
+    if (c.name === "created_at" || c.name === "updated_at")
+      def = " default now()";
+    else if (
+      c.hasDefault &&
+      c.default !== undefined &&
+      typeof c.default !== "object"
+    ) {
+      const d = c.default as unknown;
+      def =
+        typeof d === "string"
+          ? ` default '${d.replace(/'/g, "''")}'`
+          : ` default ${String(d)}`;
+    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
+    return `"${c.name}" ${type}${pk}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+/** `count` records of one owner, titled in order. */
+async function seed(
+  count: number,
+  opts: { owner?: string; space?: string | null } = {}
+): Promise<string[]> {
+  const ids = Array.from({ length: count }, () => randomUUID());
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+     select r.id, $2, $3::uuid, $4::uuid, 'note', 'Record ' || r.n, '{}'::jsonb
+     from unnest($1::uuid[]) with ordinality as r(id, n)`,
+    [ids, opts.owner ?? OWNER, opts.space ?? null, KIND]
+  );
+  return ids;
+}
+/** Which of `ids` are removed, in their order. */
+async function removedOf(ids: readonly string[]): Promise<string[]> {
+  const { rows } = await q<{ id: string }>(
+    `select id from entities where id = any($1::uuid[]) and deleted_at is not null`,
+    [ids]
+  );
+  const gone = new Set(rows.map((r) => r.id));
+  return ids.filter((id) => gone.has(id));
+}
+/** A completed write on `subjectId`, after whatever was filed before it. */
+async function changed(
+  subjectType: string,
+  subjectId: string,
+  by: "person" | "agent" | "sync"
+): Promise<void> {
+  await q(
+    `insert into events (id, type, subject_type, subject_id, data, user_id, is_agent, agent_user_id, source, timestamp)
+     values (gen_random_uuid(), $1, $2, $3, '{}'::jsonb, $4, $5, $6, $7, now() + interval '1 second')`,
+    [
+      `${subjectType}.update.completed`,
+      subjectType,
+      subjectId,
+      OWNER,
+      by === "agent",
+      by === "agent" ? AGENT : null,
+      by === "sync" ? "sync" : "api",
+    ]
+  );
+}
+
+type Filed = {
+  status: string;
+  proposalId: string;
+  count: number;
+  leftOut: Array<{ reason: string; count: number; ids: string[] }>;
+};
+/** The tool as the MCP adapter calls it. */
+async function ask(entityIds: string[]): Promise<Filed> {
+  const scopes = ["mcp.read", "mcp.write"];
+  const lensCaller = await createHubProtocolCaller(OWNER, scopes, AGENT);
+  const result = await entityHandlers.synap_delete_entity!({
+    toolName: "synap_delete_entity",
+    args: { entityIds, reasoning: "The list was taken out of its source" },
+    userId: OWNER,
+    agentUserId: AGENT,
+    apiKeyScopes: scopes,
+    lensCaller,
+    caller: lensCaller,
+  } as unknown as McpToolContext);
+  const text = (result.content as Array<{ text?: string }>)
+    .map((c) => c.text ?? "")
+    .join("");
+  expect(result.isError, text).not.toBe(true);
+  return JSON.parse(text) as Filed;
+}
+
+async function proposalRow(id: string) {
+  const row = await (
+    h.db as typeof import("@synap/database").db
+  ).query.proposals.findFirst({ where: (p, { eq }) => eq(p.id, id) });
+  return row!;
+}
+const approve = async (id: string) =>
+  applyProposalApproval({
+    proposal: await proposalRow(id),
+    userId: OWNER,
+    input: { proposalId: id },
+    ctx: {
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+    } as unknown as Context,
+    background: true,
+  });
+const person = () =>
+  proposalsRouter.createCaller({
+    db: h.db,
+    authenticated: true,
+    userId: OWNER,
+    workspaceId: null,
+  } as unknown as Context);
+async function lastRun(proposalId: string) {
+  const { rows } = await q<Record<string, unknown>>(
+    `select * from proposal_apply_runs where proposal_id = $1 order by created_at desc limit 1`,
+    [proposalId]
+  );
+  return rows[0]!;
+}
+const searchJobs = (operation: string) =>
+  h.jobs
+    .filter((j) => j.queue === "search-index" && j.data.operation === operation)
+    .map((j) => j.data.documentId as string);
+async function entityFactsOwed(): Promise<number> {
+  const { rows } = await q<{ n: number }>(
+    `select count(*)::int as n from event_outbox where payload->>'subjectType' = 'entity'`
+  );
+  return rows[0]!.n;
+}
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'owner@x.test', 'human'), ($2, 'other@x.test', 'human')`,
+    [OWNER, OTHER]
+  );
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id, agent_type)
+     values ($1, 'agent@x.test', 'agent', $2, 'claude-code')`,
+    [AGENT, OWNER]
+  );
+  const { rows } = await q<{ id: string }>(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
+     values (gen_random_uuid(),'note','Note','kind','system','pod',null,true,'{}'::jsonb) returning id`
+  );
+  KIND = rows[0]!.id;
+}, 120_000);
+
+beforeEach(() => {
+  h.jobs.length = 0;
+  h.audits.length = 0;
+});
+// The agent's pending cap (10) is another suite's.
+afterEach(async () => {
+  await q(`update proposals set status = 'rejected' where status = 'pending'`);
+});
+
+describe("asking: one request, nothing removed", () => {
+  it("files ONE pending request over the records it may ask for, and counts what it left out", async () => {
+    const mine = await seed(3);
+    const gone = (await seed(1))[0]!;
+    await q(`update entities set deleted_at = now() where id = $1`, [gone]);
+    const theirs = (await seed(1, { owner: OTHER }))[0]!;
+    const never = randomUUID();
+    // A space the person only reads in: visible, not theirs to delete.
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Shared', $2)`,
+      [space, OTHER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'viewer')`,
+      [space, OWNER]
+    );
+    const readOnly = (await seed(1, { owner: OTHER, space }))[0]!;
+
+    const filed = await ask([...mine, mine[0]!, gone, theirs, never, readOnly]);
+
+    expect(filed).toMatchObject({ status: "proposed", count: 3 });
+    const why = JSON.stringify(filed.leftOut);
+    expect(
+      filed.leftOut.reduce((n, l) => n + l.count, 0),
+      why
+    ).toBe(4);
+    expect(
+      filed.leftOut.find((l) => /role/.test(l.reason))?.ids,
+      `the record they may only read is named as such: ${why}`
+    ).toEqual([readOnly]);
+    const { rows } = await q<Record<string, unknown>>(
+      `select status, agent_user_id, target_type, proposal_type from proposals where status = 'pending'`
+    );
+    expect(rows).toEqual([
+      {
+        status: "pending",
+        agent_user_id: AGENT,
+        target_type: "entity",
+        proposal_type: "delete_pack",
+      },
+    ]);
+    expect(
+      readDeletePack((await proposalRow(filed.proposalId)).data)
+    ).toMatchObject({
+      total: 3,
+      kinds: [{ kind: "note", count: 3 }],
+      items: mine.map((ref, i) => ({
+        ref,
+        kind: "note",
+        name: `Record ${i + 1}`,
+      })),
+    });
+    expect(await removedOf(mine)).toEqual([]);
+  });
+
+  it("files nothing when no record can be asked for", async () => {
+    const filed = await ask([randomUUID()]);
+    expect(filed).toMatchObject({ status: "nothing_to_remove", count: 0 });
+    const { rows } = await q(
+      `select id from proposals where status = 'pending'`
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("approving", () => {
+  it("keeps what a person changed since, what was left out and what is gone; removes the rest as one act", async () => {
+    const ids = await seed(9);
+    const at = {
+      plain: ids[0]!,
+      self: ids[1]!,
+      body: ids[2]!,
+      role: ids[3]!,
+      link: ids[4]!,
+      sync: ids[5]!,
+      agent: ids[6]!,
+      out: ids[7]!,
+      gone: ids[8]!,
+    };
+    const doc = randomUUID();
+    await q(`update entities set document_id = $1 where id = $2`, [
+      doc,
+      at.body,
+    ]);
+    const filed = await ask(ids);
+
+    await changed("entity", at.self, "person");
+    await changed("document", doc, "person");
+    const facet = randomUUID();
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, updated_at) values ($1, $2, $3, $4, now() + interval '1 second')`,
+      [facet, at.role, KIND, OWNER]
+    );
+    await changed("entity_facet", facet, "person");
+    const relation = randomUUID();
+    await q(
+      `insert into relations (id, source_entity_id, target_entity_id, type, user_id, created_at) values ($1, $2, $3, 'relates_to', $4, now() + interval '1 second')`,
+      [relation, at.link, randomUUID(), OWNER]
+    );
+    await changed("relation", relation, "person");
+    await changed("entity", at.sync, "sync");
+    await changed("entity", at.agent, "agent");
+    await person().rejectItem({
+      proposalId: filed.proposalId,
+      itemRef: at.out,
+    });
+    await q(`update entities set deleted_at = now() where id = $1`, [at.gone]);
+    const owedBefore = await entityFactsOwed();
+    h.jobs.length = 0;
+    h.audits.length = 0;
+
+    const result = await approve(filed.proposalId);
+
+    expect(result.queued).toBeUndefined();
+    expect(result).toMatchObject({
+      success: true,
+      effect: { applied: "verified", rows: 3 },
+    });
+    expect((await removedOf(ids)).sort()).toEqual(
+      [at.plain, at.sync, at.agent, at.gone].sort()
+    );
+    const row = await proposalRow(filed.proposalId);
+    expect(row.status).toBe("approved");
+    const { outcomes } = row.data as unknown as {
+      outcomes: Record<string, { outcome: string; reason?: string }>;
+    };
+    expect(
+      Object.fromEntries(
+        Object.entries(at).map(([name, id]) => [
+          name,
+          [outcomes[id]?.outcome, outcomes[id]?.reason]
+            .filter(Boolean)
+            .join(":"),
+        ])
+      )
+    ).toEqual({
+      plain: "applied",
+      self: "refused:changed",
+      body: "refused:changed",
+      role: "refused:changed",
+      link: "refused:changed",
+      sync: "applied",
+      agent: "applied",
+      out: "skipped_by_reviewer",
+      gone: "refused:gone",
+    });
+    // One act: no fact per record, so no automation, webhook or notification,
+    // and no history line per record.
+    expect(await entityFactsOwed()).toBe(owedBefore);
+    expect(h.audits.filter((a) => a.subjectType === "entity")).toEqual([]);
+    // Search follows, record by record.
+    expect(searchJobs("delete").sort()).toEqual(
+      [at.plain, at.sync, at.agent].sort()
+    );
+
+    // Approved again: nothing happens twice.
+    expect(await approve(filed.proposalId)).toMatchObject({
+      alreadyApproved: true,
+    });
+  });
+
+  it("a large one runs in the worker; stopped midway and approved again it finishes, and undo puts ALL of it back", async () => {
+    const ids = await seed(450);
+    const filed = await ask(ids);
+    // The third chunk of 200 fails once: the first two are done by then.
+    await h.client!.exec(`
+      create function stop_here() returns trigger as $$
+      begin raise exception 'stopped'; end $$ language plpgsql;
+      create trigger stop_here before update on entities for each row
+        when (old.id = '${ids[430]}') execute function stop_here();`);
+
+    const queued = await approve(filed.proposalId);
+    expect(queued).toMatchObject({
+      queued: true,
+      approvalRun: { kind: "removal", total: 450, state: "queued" },
+    });
+    expect(await removedOf(ids)).toEqual([]);
+    expect(await runApprovalJob({ runId: queued.approvalRun!.runId })).toEqual({
+      status: "failed",
+    });
+    expect(await removedOf(ids)).toEqual(ids.slice(0, 400));
+    expect(await lastRun(filed.proposalId)).toMatchObject({
+      status: "failed",
+      done: 400,
+      total: 450,
+      failed: 0,
+    });
+
+    await h.client!.exec(`drop trigger stop_here on entities`);
+    const again = await approve(filed.proposalId);
+    expect(await runApprovalJob({ runId: again.approvalRun!.runId })).toEqual({
+      status: "succeeded",
+    });
+    expect(await removedOf(ids)).toEqual(ids);
+    expect(await lastRun(filed.proposalId)).toMatchObject({
+      status: "succeeded",
+      done: 450,
+      failed: 0,
+    });
+
+    // One was put back and removed again by somebody since: not this act's.
+    await q(
+      `update entities set deleted_at = now() + interval '1 hour' where id = $1`,
+      [ids[7]]
+    );
+    h.jobs.length = 0;
+    h.audits.length = 0;
+    const undone = await person().revert({ proposalId: filed.proposalId });
+    expect(undone).toMatchObject({ success: true, restoredCount: 449 });
+    expect(await removedOf(ids)).toEqual([ids[7]]);
+    expect((await proposalRow(filed.proposalId)).status).toBe("reverted");
+    expect(searchJobs("upsert")).toHaveLength(449);
+    // One line for the undo.
+    expect(
+      h.audits.filter((a) => a.phase === "completed").map((a) => a.action)
+    ).toEqual(["restore"]);
+  });
+
+  it("undone and put back to review, approving removes them again", async () => {
+    const ids = await seed(3);
+    const filed = await ask(ids);
+    await approve(filed.proposalId);
+    await person().revert({ proposalId: filed.proposalId, reopen: true });
+    expect(await removedOf(ids)).toEqual([]);
+    expect((await proposalRow(filed.proposalId)).status).toBe("pending");
+    await approve(filed.proposalId);
+    expect(await removedOf(ids)).toEqual(ids);
+  });
+});
+
+describe("the size it was made for", () => {
+  it("6,400 records are ONE request, one approval and one undo", async () => {
+    const ids = await seed(6_400);
+    const at = [performance.now()];
+    const filed = await ask(ids);
+    at.push(performance.now());
+    expect(filed).toMatchObject({ status: "proposed", count: 6_400 });
+    const queued = await approve(filed.proposalId);
+    await runApprovalJob({ runId: queued.approvalRun!.runId });
+    at.push(performance.now());
+    expect(await removedOf(ids)).toHaveLength(6_400);
+    const { rows } = await q<{ bytes: number }>(
+      `select octet_length(data::text)::int as bytes from proposals where id = $1`,
+      [filed.proposalId]
+    );
+    const undone = await person().revert({ proposalId: filed.proposalId });
+    at.push(performance.now());
+    expect(undone).toMatchObject({ restoredCount: 6_400 });
+    console.info(
+      `delete-pack 6,400: file ${Math.round(at[1]! - at[0]!)} ms, apply ${Math.round(at[2]! - at[1]!)} ms, undo ${Math.round(at[3]! - at[2]!)} ms, row ${rows[0]!.bytes} bytes`
+    );
+    // The bound the cap is chosen for: a full request stays near 2 MB.
+    expect((rows[0]!.bytes / 6_400) * DELETE_PACK_MAX_ITEMS).toBeLessThan(
+      3_000_000
+    );
+  }, 120_000);
+
+  it("a page of requests may name more records than one statement takes parameters", async () => {
+    const data = { ids: Array.from({ length: 70_000 }, () => randomUUID()) };
+    const gate = await recordGate(
+      [{ targetType: "entity", targetId: null, data }],
+      OWNER
+    );
+    expect(gate.withheld.size).toBe(0);
+  }, 60_000);
+});

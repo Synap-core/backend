@@ -19,7 +19,9 @@
  *             whose action has an undo offers Undo (`proposals.revertItem`).
  *
  * An update pack (`entity/update_pack`, `update-pack-model.ts`) is drawn by
- * the same rows: each item's change as its why, Apply or Leave out.
+ * the same rows: each item's change as its why, Apply or Leave out. So is a
+ * removal of many records (`entity/delete_pack`, `delete-pack-model.ts`): what
+ * goes and what stays first, then a sample, the rest a hundred at a time.
  *
  * A pack with no readable item is a failed read, never an empty one.
  */
@@ -39,6 +41,7 @@ import { StatusPill } from "../../(admin)/components/status-pill";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import {
   PACK_ROWS_SHOWN,
+  PACK_ROWS_STEP,
   decisionWrite,
   rowOutcomeState,
   shownGroups,
@@ -60,6 +63,18 @@ const DECISION_WORDS = {
     hint: "pack.decisionHint.leave_out",
   },
   keep: { label: "pack.decision.keep", hint: "pack.decisionHint.keep" },
+} as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
+/** The same choices said of a record to delete. */
+const REMOVAL_WORDS = {
+  ...DECISION_WORDS,
+  apply: {
+    label: "removalPack.decision.delete",
+    hint: "removalPack.decisionHint.delete",
+  },
+  leave_out: {
+    label: "removalPack.decision.keep",
+    hint: "removalPack.decisionHint.keep",
+  },
 } as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
 
 function Subject({ row }: { row: CleanupPackRow }) {
@@ -156,6 +171,7 @@ function DecisionMenu({
     }
   };
   const name = row.subject.name || kindLabel(row.subject.kind);
+  const words = review.removal ? REMOVAL_WORDS : DECISION_WORDS;
   return (
     <span className="flex shrink-0 items-center gap-2">
       {failed && (
@@ -176,7 +192,7 @@ function DecisionMenu({
             isLoading={pending}
             endContent={<ChevronDown aria-hidden size={13} />}
           >
-            {t(DECISION_WORDS[row.decision].label)}
+            {t(words[row.decision].label)}
           </Button>
         </DropdownTrigger>
         <DropdownMenu
@@ -189,10 +205,10 @@ function DecisionMenu({
           {review.decisions.map((d) => (
             <DropdownItem
               key={d}
-              description={t(DECISION_WORDS[d].hint)}
+              description={t(words[d].hint)}
               data-pack-choice={d}
             >
-              {t(DECISION_WORDS[d].label)}
+              {t(words[d].label)}
             </DropdownItem>
           ))}
         </DropdownMenu>
@@ -381,7 +397,7 @@ export function CleanupPackReview({
 }) {
   const t = proposalPageT();
   const utils = trpc.useUtils();
-  const [all, setAll] = useState(false);
+  const [shown, setShown] = useState(PACK_ROWS_SHOWN);
   const [showFacts, setShowFacts] = useState(false);
 
   if (review.readFailed) {
@@ -400,9 +416,8 @@ export function CleanupPackReview({
     );
   }
 
-  const groups = all
-    ? review.groups
-    : shownGroups(review.groups, PACK_ROWS_SHOWN);
+  const groups = shownGroups(review.groups, shown);
+  const hidden = review.rows.length - shown;
   return (
     <section
       aria-label={t("pack.count", { n: review.total })}
@@ -426,7 +441,19 @@ export function CleanupPackReview({
           </Button>
         )}
       </div>
-      <Glance review={review} t={t} />
+      {review.removal ? (
+        review.removal.lines.map((line) => (
+          <p
+            key={line}
+            data-removal-line=""
+            className="type-caption text-foreground/80"
+          >
+            {line}
+          </p>
+        ))
+      ) : (
+        <Glance review={review} t={t} />
+      )}
       {groups.map((group) => (
         <div key={group.action} data-pack-group={group.action}>
           <h3 className="pt-1 type-meta font-medium text-foreground/80">
@@ -446,14 +473,20 @@ export function CleanupPackReview({
           </ul>
         </div>
       ))}
-      {!all && review.total > PACK_ROWS_SHOWN && (
+      {hidden > 0 && (
         <Button
           size="sm"
           variant="light"
           className="self-start px-1 type-meta text-foreground/65"
-          onPress={() => setAll(true)}
+          onPress={() => setShown((n) => n + PACK_ROWS_STEP)}
         >
-          {t("pack.showAll", { n: review.total })}
+          {hidden > PACK_ROWS_STEP
+            ? t("pack.showMore", {
+                step: PACK_ROWS_STEP,
+                shown: Math.min(shown, review.rows.length),
+                total: review.total,
+              })
+            : t("pack.showAll", { n: review.total })}
         </Button>
       )}
       {review.unreadable > 0 && (

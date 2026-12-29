@@ -273,6 +273,9 @@ async function gateBy<R extends RecordRequestRow>(
   const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
   if (ids.length === 0)
     return { withheld, undecidable, notShown, partly, gone };
+  // ONE parameter for them all: a removal names up to 10,000 records, a page
+  // holds many requests, and Postgres takes 65,535 parameters a statement.
+  const isNamed = drizzleSql`${entities.id} = ANY(${`{${ids.join(",")}}`}::uuid[])`;
   const [existing, readable] = await Promise.all([
     db
       .select({
@@ -280,11 +283,11 @@ async function gateBy<R extends RecordRequestRow>(
         deletedAt: entities.deletedAt,
       })
       .from(entities)
-      .where(inArray(entities.id, ids)),
+      .where(isNamed),
     db
       .select({ id: entities.id })
       .from(entities)
-      .where(and(inArray(entities.id, ids), readableWhere)),
+      .where(and(isNamed, readableWhere)),
   ]);
   const exists = new Set(existing.map((r) => r.id));
   const live = new Set(existing.filter((r) => !r.deletedAt).map((r) => r.id));

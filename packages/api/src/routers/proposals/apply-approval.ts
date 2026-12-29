@@ -134,6 +134,7 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
+import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
@@ -720,14 +721,15 @@ export async function applyProposalApproval(args: {
   // approval keeps this one, and nothing else in `data` can pose as it.
   args = await withoutKeptApproval(args);
 
-  // A LARGE graph, or a run of a verb that declares itself async (report
+  // A LARGE graph, a removal of many records, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
   // One being applied right now is joined (background caller) or refused
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
+    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
@@ -2771,6 +2773,7 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {
       // Guard against a concurrent winner: if another approval attempt already

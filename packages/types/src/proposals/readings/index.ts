@@ -46,6 +46,7 @@ export {
   type ReadingKind,
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
+export { deletePackTitle } from "./delete-pack.js";
 export {
   IMPORT_GRAPH_PROPOSAL_TYPES,
   importFileCount,

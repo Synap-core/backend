@@ -15,6 +15,8 @@ function recordsPutBack(plan: ProposalRevertPlan): string[] {
   switch (plan.kind) {
     case "restore-delete":
       return [plan.entityId];
+    case "restore-records":
+      return plan.records.map((record) => record.id);
     case "unmerge":
       return [plan.winnerId, plan.loserId];
     case "delete-creations":
@@ -36,8 +38,12 @@ export async function assertMayPutRecordsBack(
 ): Promise<void> {
   const ids = recordsPutBack(plan);
   if (ids.length === 0) return;
+  // One row per owner and space: that is all the rule asks about.
   const rows = await db
-    .select({ userId: entities.userId, workspaceId: entities.workspaceId })
+    .selectDistinct({
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);

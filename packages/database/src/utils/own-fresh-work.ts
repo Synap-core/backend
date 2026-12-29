@@ -33,13 +33,26 @@
  * (the project the person named; a `done` option of a task).
  */
 
-import { and, count, eq, gte, inArray, isNull, min, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  min,
+  or,
+  sql,
+} from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { entities } from "../schema/entities.js";
+import { entityFacets } from "../schema/entity-facets.js";
 import { events } from "../schema/events.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { ProposalStatus, proposals } from "../schema/proposals.js";
+import { relations } from "../schema/relations.js";
 import { readPodNumberSetting } from "./pod-settings.js";
 
 type DbHandle = typeof import("../client-pg.js").db;
@@ -287,17 +300,93 @@ export async function personTouchedSubjectIds(
               sql`NOT (${events.type} = ${`${subjectType}.create.completed`} AND ${inArray(events.subjectId, madeByPlan)})`,
             ]
           : []),
-        sql`COALESCE(${events.isAgent}, false) = false`,
-        isNull(events.agentUserId),
-        sql`COALESCE(${events.source}, 'api') NOT IN (${sql.join(
-          NON_PERSON_SOURCES.map((s) => sql`${s}`),
-          sql`, `
-        )})`
+        byAPersonWhere()
       )
     );
   return new Set(
     touched.map((r) => r.id).filter((id): id is string => id != null)
   );
+}
+
+/** An event a PERSON made: no agent on it, and not a machine's own source. */
+function byAPersonWhere() {
+  return and(
+    sql`COALESCE(${events.isAgent}, false) = false`,
+    isNull(events.agentUserId),
+    sql`COALESCE(${events.source}, 'api') NOT IN (${sql.join(
+      NON_PERSON_SOURCES.map((s) => sql`${s}`),
+      sql`, `
+    )})`
+  );
+}
+
+/**
+ * Which of `entityIds` a PERSON changed since `since`: the record itself, its
+ * body document, a role on it, or a link made to or from it. The SAME reading
+ * of "a person" as {@link personTouchedSubjectIds}, so a sync refreshing the
+ * record, or an agent's write, is not a change by a person. THROWS on a failed
+ * read. NOT SEEN: a link a person took away (its row is gone).
+ */
+export async function personChangedRecordsSince(
+  db: Pick<DbHandle, "select" | "selectDistinct">,
+  entityIds: readonly string[],
+  since: Date
+): Promise<Set<string>> {
+  if (entityIds.length === 0) return new Set();
+  const ids = [...entityIds];
+  const bodies = await db
+    .select({ part: entities.documentId, record: entities.id })
+    .from(entities)
+    .where(and(inArray(entities.id, ids), isNotNull(entities.documentId)));
+  const roles = await db
+    .select({ part: entityFacets.id, record: entityFacets.entityId })
+    .from(entityFacets)
+    .where(
+      and(
+        inArray(entityFacets.entityId, ids),
+        gte(entityFacets.updatedAt, since)
+      )
+    );
+  const links = await db
+    .select({
+      part: relations.id,
+      source: relations.sourceEntityId,
+      target: relations.targetEntityId,
+    })
+    .from(relations)
+    .where(
+      and(
+        gte(relations.createdAt, since),
+        or(
+          inArray(relations.sourceEntityId, ids),
+          inArray(relations.targetEntityId, ids)
+        )
+      )
+    );
+  // What each event's subject is a part of.
+  const recordsOf = new Map<string, string[]>(ids.map((id) => [id, [id]]));
+  for (const { part, record } of [...bodies, ...roles]) {
+    if (part) recordsOf.set(part, [...(recordsOf.get(part) ?? []), record]);
+  }
+  const asked = new Set(ids);
+  for (const { part, source, target } of links) {
+    recordsOf.set(
+      part,
+      [source, target].filter((id): id is string => !!id && asked.has(id))
+    );
+  }
+  const touched = await db
+    .selectDistinct({ id: events.subjectId })
+    .from(events)
+    .where(
+      and(
+        gte(events.timestamp, since),
+        inArray(events.subjectId, [...recordsOf.keys()]),
+        sql`${events.type} LIKE '%.completed'`,
+        byAPersonWhere()
+      )
+    );
+  return new Set(touched.flatMap((r) => recordsOf.get(r.id) ?? []));
 }
 
 /**

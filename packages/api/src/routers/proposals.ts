@@ -244,6 +244,8 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
+import { outcomesAfterRestore } from "@synap-core/types/proposals/item-pack";
+import { restoreDeletePack } from "../services/entities/delete-pack.js";
 import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
@@ -4209,7 +4211,7 @@ export const proposalsRouter = router({
         revertCtx as unknown as Context
       );
 
-      // Apply the inverse. Three shapes:
+      // Apply the inverse. These shapes:
       //   - "delete-creations": the proposal CREATED rows — undo by deleting
       //     them through the SAME canonical routers approve uses, so the undo
       //     is governed and emits its own delete events. Idempotent (entities
@@ -4219,6 +4221,8 @@ export const proposalsRouter = router({
       //     undo by clearing `deletedAt` directly, guarded against the row
       //     having since been hard-purged. Also the legacy fallback for merge
       //     proposals that only stamped loserId (partial unmerge).
+      //   - "restore-records": the proposal removed MANY records in one act —
+      //     they come back together, where still as it left them.
       //   - "unmerge": full entity-merge inverse via unmergeEntities.
       let deleted: CompleteMaterializedRecord = {
         entityIds: [],
@@ -4232,6 +4236,8 @@ export const proposalsRouter = router({
       let remainingRecord: CompleteMaterializedRecord | undefined;
       let undoneRecord: CompleteMaterializedRecord | undefined;
       let restoredEntityId: string | undefined;
+      let restoredRecords:
+        Awaited<ReturnType<typeof restoreDeletePack>> | undefined;
       let unmerged: { winnerId: string; loserId: string } | undefined;
 
       if (plan.kind === "unmerge") {
@@ -4372,6 +4378,14 @@ export const proposalsRouter = router({
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
         restoredEntityId = plan.entityId;
+      } else if (plan.kind === "restore-records") {
+        restoredRecords = await restoreDeletePack(plan.records);
+        const lost = restoredRecords.notRestored.length;
+        if (lost > 0) {
+          failures.push(
+            `${lost} of ${plan.records.length} records could not be put back: they were removed again or deleted for good since`
+          );
+        }
       } else if (plan.kind === "move-status-back") {
         // FB1020 B3: a status move is undone by moving it BACK through the
         // one status door, as the person undoing it — its checks, its event
@@ -4562,6 +4576,15 @@ export const proposalsRouter = router({
         revertedBy: userId,
         revertedAt: revertedAt.toISOString(),
         revertReason: input.reason,
+        ...(restoredRecords
+          ? {
+              outcomes: outcomesAfterRestore(existingData, {
+                restored: restoredRecords.restored,
+                userId,
+                reopen: input.reopen,
+              }),
+            }
+          : {}),
         // The record keeps naming only what is still live (the skipped items);
         // what was undone moves to `revertedMaterialized` for audit. A
         // re-accept after `reopen` then merges onto the leftovers, never onto
@@ -4666,7 +4689,7 @@ export const proposalsRouter = router({
       // subject for attribution.
       await auditLog({
         subjectType: "proposal",
-        action: restoredEntityId ? "restore" : "delete",
+        action: restoredEntityId || restoredRecords ? "restore" : "delete",
         phase: "completed",
         subjectId: input.proposalId,
         userId,
@@ -4679,6 +4702,10 @@ export const proposalsRouter = router({
           deletedRelationIds: deleted.relationIds,
           deletedDocumentIds: deleted.documentIds,
           ...(restoredEntityId ? { restoredEntityId } : {}),
+          // One line for the act, never one per record.
+          ...(restoredRecords
+            ? { restoredCount: restoredRecords.restored.length }
+            : {}),
           ...(unmerged
             ? {
                 unmergeWinnerId: unmerged.winnerId,
@@ -4731,6 +4758,9 @@ export const proposalsRouter = router({
         reverted: deleted,
         ...(input.reopen ? { reopened: true } : {}),
         ...(restoredEntityId ? { restoredEntityId } : {}),
+        ...(restoredRecords
+          ? { restoredCount: restoredRecords.restored.length }
+          : {}),
         ...(failures.length > 0 ? { partialFailures: failures } : {}),
         // Items left alone because they were changed since — structured, so a
         // surface can say WHY each one is still there.
