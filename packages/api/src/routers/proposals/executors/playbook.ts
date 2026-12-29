@@ -13,6 +13,7 @@ import {
   ownerOfProposal,
   automations,
   pinAutomationPlaybooks,
+  ownedByPerson,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
@@ -1033,9 +1034,7 @@ export function registerPlaybookExecutors(): void {
           })
           .from(automations)
           .where(eq(automations.id, raw.automationId));
-        const { isAutomationOwner } =
-          await import("../../../services/automations/owner-rule.js");
-        if (rule && (await isAutomationOwner(db, userId, rule.createdBy))) {
+        if (rule && (await ownedByPerson(db, rule.createdBy, userId))) {
           await pinAutomationPlaybooks(
             db,
             raw.automationId,

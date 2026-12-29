@@ -13,7 +13,9 @@
  *   - one never pinned runs on its own only when the playbook's latest
  *     version is the owner's own;
  *   - a node naming its playbook only by name is pinned on the playbook the
- *     run door resolves; a name that now resolves elsewhere, or to two, asks.
+ *     run door resolves; a name that now resolves elsewhere, or to two, asks;
+ *   - the run starts the version the check stood behind: an edit landing
+ *     between the check and the start does not run as the owner.
  *
  * Real: `automations.trigger`, the executor (`handleAutomationExecute`), the
  * `playbook_run` step, `playbooks.update`, the move door. Stubbed: the session
@@ -35,6 +37,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     sends: [] as Array<{ queue: string; payload: Record<string, unknown> }>,
     starts: [] as Array<Record<string, unknown>>,
+    /** Runs once, after the pin check and before the run door reads. */
+    beforeStart: null as null | (() => Promise<unknown>),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -118,7 +122,10 @@ import {
   registerPlaybookReadinessGate,
   registerPlaybookRunner,
 } from "@synap/jobs/workers/capability-dispatch.js";
+import { db, eq } from "@synap/database";
+import { playbooks } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { playbookAtVersion } from "../services/playbooks/playbook-versions.js";
 import { automationsRouter } from "./automations.js";
 import { playbooksRouter } from "./playbooks.js";
 import { moveObjectDoor } from "../services/workspace-ops-doors.js";
@@ -195,6 +202,9 @@ beforeAll(async () => {
   );
   registerPlaybookReadinessGate(async () => ({ ready: true }));
   registerPlaybookRunner(async (input) => {
+    const between = h.beforeStart;
+    h.beforeStart = null;
+    if (between) await between();
     h.starts.push(input as unknown as Record<string, unknown>);
     return {
       run: { id: randomUUID(), status: "running" },
@@ -223,6 +233,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.sends = [];
   h.starts = [];
+  h.beforeStart = null;
   await h.client!.exec(
     `delete from automations; delete from automation_runs; delete from automation_step_runs;
      delete from proposals; delete from playbooks; delete from playbook_versions;
@@ -262,7 +273,35 @@ describe("the playbook an automation starts", () => {
     await editGoal(OWNER, "Review the week and the next one");
     await runOnce();
     expect(h.starts).toHaveLength(1);
+    expect(h.starts[0]).toMatchObject({
+      playbookId: PLAYBOOK,
+      pinnedVersion: 2,
+    });
     expect(await cards()).toBe(0);
+  });
+
+  it("an edit landing after the check does not run: the run starts the version its owner stood behind", async () => {
+    await editGoal(OWNER, "Review the week and the next one");
+    // Another member's edit lands between the pin check and the start.
+    h.beforeStart = () =>
+      editGoal(EDITOR, "Review the week, then mail the summary out");
+    await runOnce();
+    expect(h.starts).toHaveLength(1);
+    expect(h.starts[0]).toMatchObject({
+      playbookId: PLAYBOOK,
+      pinnedVersion: 2,
+    });
+    // The run door runs it as kept at that version, not the live one.
+    const live = await db.query.playbooks.findFirst({
+      where: eq(playbooks.id, PLAYBOOK),
+    });
+    expect(live!.version).toBe(3);
+    const ran = await playbookAtVersion(db as never, live!, 2);
+    expect(ran.goalTemplate).toBe("Review the week and the next one");
+    // The next run sees the edit and asks the owner.
+    await runOnce();
+    expect(h.starts).toHaveLength(1);
+    expect(await cards()).toBe(1);
   });
 
   it("the owner saving the automation re-approves the lapsed playbook", async () => {
