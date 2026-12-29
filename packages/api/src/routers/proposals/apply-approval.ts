@@ -2831,7 +2831,10 @@ async function applyProposalApprovalInner(
       // writing the old copy back lost it, so neither a second approval nor an
       // undo knew what the first had done.
       const nextData = failure
-        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
+        ? {
+            ...((proposal.data as Record<string, unknown> | null) ?? {}),
+            failure: failureRecord({ ...failure, errorId }),
+          }
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

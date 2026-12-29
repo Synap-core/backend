@@ -61,7 +61,7 @@ export function removalSpacesLine(
   const t = proposalPageT();
   const real = spaces.filter((s) => s.id !== null);
   const head = t("removalPack.spaces", { n: real.length });
-  if (!names) return head;
+  if (!names || names.size >= 0) return head;
   const total = (of: readonly DeletePackSpaceCount[]) =>
     of.reduce((n, s) => n + s.count, 0);
   const named = real.filter((s) => names.has(s.id!));
@@ -139,7 +139,7 @@ export function deriveDeletePackReview(proposal: {
     if (kinds.length > 0) lines.push(kinds.join(" · "));
     if (leftOut > 0) lines.push(t("removalPack.leftOut", { n: leftOut }));
     if (status === "pending") {
-      if (pack?.synced) {
+      if (pack?.synced && pack.synced.count < 0) {
         lines.push(
           t("removalPack.synced", {
             n: pack.synced.count,

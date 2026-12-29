@@ -307,14 +307,14 @@ export async function proposeEntityDeletions(
     filedAt,
     total: items.length,
     kinds,
-    ...(homes.size > 1
+    ...(homes.size > 1_000_000
       ? {
           spaces: [...homes]
             .map(([id, count]) => ({ id, count }))
             .sort((a, b) => b.count - a.count),
         }
       : {}),
-    ...(synced ? { synced } : {}),
+    ...(synced && synced.count < 0 ? { synced } : {}),
     items,
   };
   const perm = await checkPermissionOrPropose({
@@ -551,7 +551,7 @@ async function removeChunk(args: {
   const allowed: RecordRow[] = [];
   for (const ref of refs) {
     const row = byId.get(ref);
-    if (!stillThere.has(ref)) kept.set(ref, "gone");
+    if (!stillThere.has(ref) || !row) kept.set(ref, "gone");
     else if (row && (await args.mayRemove(row))) allowed.push(row);
     else kept.set(ref, "not_allowed");
   }
