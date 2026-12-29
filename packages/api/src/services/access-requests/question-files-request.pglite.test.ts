@@ -622,19 +622,27 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
   const holdsHealth = (w: { macKey: string; mac: string }) =>
     grant(w.macKey, w.mac, ["entity.read", "entity.create", "health.read"]);
 
-  const allow = (
+  const allow = async (
     id: string,
     levels?: Record<string, string>,
     by: string = OWNER
-  ) =>
-    accessRouter
-      .createCaller({
-        db: h.db,
-        authenticated: true,
-        userId: by,
-        session: { identity: { id: by } },
-      } as never)
-      .requests.allow({ id, ...(levels ? { levels: levels as never } : {}) });
+  ) => {
+    const { requests } = accessRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: by,
+      session: { identity: { id: by } },
+    } as never);
+    const read = await requests.get({ id });
+    return requests.allow({
+      id,
+      shown: {
+        permissions: read.lines.map((l) => l.permission),
+        computer: [...(read.preview?.ceilingRaise?.permissions ?? [])],
+      },
+      ...(levels ? { levels: levels as never } : {}),
+    });
+  };
 
   it("closes the key's open question for that permission, with a receipt; not another permission, another key, or a question with choices", async () => {
     const w = await world();

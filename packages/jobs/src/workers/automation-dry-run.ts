@@ -64,6 +64,7 @@ import {
   AUTOMATION_WRITE_NEEDS_SPACE,
   decideAutomationWrite,
   guardAgentOutwardEffect,
+  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
   type AutomationWriteDecision,
@@ -466,6 +467,7 @@ export async function previewEffectStep(
             workspaceId: env.workspaceId,
             producerAgentUserId: env.producerAgentUserId,
             governedAgentUserId: env.runContext.actorAgentUserId,
+            asksFirstWrites: env.runContext.asksFirstWrites,
           }
         );
       } catch (err) {
@@ -1027,12 +1029,19 @@ async function previewOutputStep(
               subjectType,
               action: "send",
             });
+      // ASKS FIRST: under the stamp the live step never sends (the same guard).
+      const askedFirst = guardAsksFirstOutboundSend({
+        asksFirstWrites: env.runContext.asksFirstWrites,
+        subjectType,
+      });
       const blocked =
         "block" in producer
           ? producer
-          : "block" in outward && outputType === "webhook"
-            ? outward
-            : null;
+          : "block" in askedFirst
+            ? askedFirst
+            : "block" in outward && outputType === "webhook"
+              ? outward
+              : null;
       const blockedIfExternal =
         outputType === "channel_message" && !blocked && "block" in outward;
 

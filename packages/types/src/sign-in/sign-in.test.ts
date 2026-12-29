@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanLoginHint,
+  cleanSignInHint,
   compareSignedInDevices,
   confirmItsYouReason,
   signedInDeviceView,
@@ -22,6 +23,23 @@ describe("cleanLoginHint", () => {
   });
   it("keeps exactly an email's longest length", () => {
     expect(cleanLoginHint("x".repeat(254))).toHaveLength(254);
+  });
+});
+
+describe("cleanSignInHint", () => {
+  it("accepts exactly `cloud`", () => {
+    expect(cleanSignInHint("cloud")).toBe("cloud");
+  });
+  it.each([
+    [undefined],
+    [null],
+    [""],
+    ["Cloud"],
+    [" cloud"],
+    ["password"],
+    [1],
+  ])("drops %j", (raw) => {
+    expect(cleanSignInHint(raw)).toBeNull();
   });
 });
 

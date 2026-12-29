@@ -158,7 +158,7 @@ describe("capture.structure: a file's type is its bytes'", () => {
       file: {
         content: b64(avif()),
         mimeType: "image/png",
-        filename: "winesafeTech.png",
+        filename: "trailmateTech.png",
         encoding: "base64",
       },
     })) as {
@@ -171,7 +171,7 @@ describe("capture.structure: a file's type is its bytes'", () => {
     expect(out.degradedReason).toBe("image_format_not_read");
     expect(out.extraction?.degradedReason).toBe("image_format_not_read");
     expect(out.extraction?.warnings?.[0]).toMatch(
-      /winesafeTech\.png is an AVIF image/
+      /trailmateTech\.png is an AVIF image/
     );
     // The kept source carries the true type.
     const recorded = h.record.mock.calls[0]?.[0] as {
@@ -186,7 +186,7 @@ describe("capture.structure: a file's type is its bytes'", () => {
         file: {
           content: b64(avif()),
           mimeType: "image/png",
-          filename: "winesafeTech.png",
+          filename: "trailmateTech.png",
           encoding: "base64",
         },
       }) as Promise<{ extraction?: { warnings?: string[] } }>;

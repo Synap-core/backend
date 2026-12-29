@@ -599,7 +599,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   // ── A request to widen a key (Access P3): its own page, or Allow inline ──
   // Its page decides it (it says when a computer's limit must rise first);
-  // the row's Allow takes exactly what it asks, and a refusal that needs
+  // the row's Allow sends what the row shows, and a refusal that needs
   // the page to say more (PRECONDITION_FAILED) opens the page instead.
   const allowFromRow = useAllowRequestFromRow();
   function openRow(row: ReviewRow) {
@@ -613,8 +613,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   }
   async function allowRow(row: ReviewRow) {
     const id = accessRequestIdOf(row);
-    if (!id) return;
-    const out = await allowFromRow.allow(id);
+    if (!id || !row.inlineAllow) return;
+    const out = await allowFromRow.allow(id, row.inlineAllow);
     if (out === "review") openRow(row);
     else if (out === "done") refresh();
   }

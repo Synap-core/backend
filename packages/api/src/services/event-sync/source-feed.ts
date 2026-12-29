@@ -61,6 +61,7 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
 import type { KindSyncState } from "./sync-state-store.js";
+import { membersSummary, type MembersSummary } from "./member-progress.js";
 import type { SkipSample } from "./skip-samples.js";
 import type { SyncSkipCounts } from "./sync-skips.js";
 import { DAY_MS } from "@synap-core/types/time";
@@ -216,6 +217,16 @@ export interface SourceFeedKindSummary {
     retryAt?: string;
     setupUrl?: string;
   } | null;
+  /**
+   * The records inside this kind's records (its members): how far bringing
+   * them in is, and why it stopped. Null: the kind read none.
+   */
+  members:
+    | (MembersSummary & {
+        error: string | null;
+        failure: SourceFeedKindSummary["failure"];
+      })
+    | null;
   /** The decision on the import this kind last waited on, once decided. */
   lastImport?: { proposalId: string; decision: ImportDecision };
   /** The import waiting for review, if any. */
@@ -969,7 +980,16 @@ export async function readSourceFeed(
         phase: decided.phase,
         lastRunAt: state.lastRunAt ?? null,
         error: state.error ?? null,
-        failure: state.error ? feedFailure(state) : null,
+        failure: state.error ? feedFailure(state.failure) : null,
+        members: state.members
+          ? {
+              ...membersSummary(state.members),
+              error: state.members.error ?? null,
+              failure: state.members.error
+                ? feedFailure(state.members.failure)
+                : null,
+            }
+          : null,
         ...(decided.lastImport ? { lastImport: decided.lastImport } : {}),
         proposalId: state.proposalId ?? null,
         skippedBy: state.counts?.skippedBy ?? {},
@@ -984,9 +1004,8 @@ export async function readSourceFeed(
  * being ours), and the facts that remedy's action needs.
  */
 function feedFailure(
-  state: KindSyncState
+  f: KindSyncState["failure"]
 ): NonNullable<SourceFeedKindSummary["failure"]> {
-  const f = state.failure;
   const remedy =
     f?.remedy ??
     (f

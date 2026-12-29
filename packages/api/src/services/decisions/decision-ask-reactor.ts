@@ -14,17 +14,20 @@
  * ON ENTERING `decisionStatus: 'proposed'` (created so, or moved into it —
  * {@link entersProposed}; any other edit of a proposed decision asks nothing)
  * AND ONLY WHEN AN AGENT WROTE IT ({@link decisionHasAgentAuthor}: a person's
- * own proposed decision is their note, not a question) AND ONLY WHEN IT OFFERS
- * REAL ALTERNATIVES ({@link askForDecision}) — ensure ONE owed human slot
- * asks it:
+ * own proposed decision is their note, not a question) — ensure ONE owed
+ * human slot asks it:
  *   `{kind:'decision', owner:'human', blockedReason:'decision', ask, decisionId,
  *   ref → the decision}`. The ask is a `choose` over the decision's
  *   `decisionOptions` (recommended marked, or via `recommendedOption`), else
  *   over the decision itself and the alternatives its `alternatives` field
- *   lists. A decision with nothing to choose between files NO card (founder
- *   D1, 21 Dec 2026): accepting or rejecting it is a person-only status move
- *   taken on the decision itself, and its needs-you row is derived from its
- *   status (`signals/proposed-decisions.ts`). Stamped with the
+ *   lists ({@link askForDecision}). A decision with nothing to choose between
+ *   is asked as ONE Accept / Reject confirm when it is homed in an OPEN
+ *   session ({@link decisionConfirmAsk}; founder, 28 Dec 2026: the person
+ *   answers it in that session's room, and the room keeps what they decided).
+ *   Outside any open session it still files NO card (founder D1, 21 Dec
+ *   2026): accepting or rejecting it is a person-only status move taken on
+ *   the decision itself, and its needs-you row is derived from its status
+ *   (`signals/proposed-decisions.ts`). Stamped with the
  *   agent that wrote it and the decision as its cause (`stampAskProvenance`).
  *   HOME: the session it was created in (its `sourceSessionId`, else the
  *   writing request's session) when that session is the owner's and open;
@@ -69,6 +72,7 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import type { ExpectedOutput, SlotAsk, SlotAskCause } from "@synap/playbooks";
 import {
+  ASK_CONFIRM_KEYS,
   AskOptionSchema,
   AskSchema,
   askOptionKey,
@@ -92,7 +96,10 @@ import {
   deliverableOwedBy,
   isDeliverableOutstanding,
 } from "@synap-core/types/units";
-import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveActionLabel,
+  resolveStatusLabel,
+} from "@synap-core/types/vocabulary";
 
 const logger = createLogger({ module: "decision-ask-reactor" });
 
@@ -166,10 +173,12 @@ export function alternativesAsOptions(text: unknown): AskOption[] {
  * options) ⇒ a `choose`, with the recommendation taken from an option's own
  * flag or from `recommendedOption` (at most one kept); else the decision
  * itself (recommended) against the alternatives its `alternatives` field
- * lists. Nothing to choose between ⇒ `null`: no card is filed, the person
- * accepts or rejects it on the decision itself, and its needs-you row is
- * derived from its status (`proposed-decisions.ts`). Parsed with the ONE ask
- * schema — an option that does not parse is dropped, never stored.
+ * lists. Nothing to choose between ⇒ `null`: inside an open session it is
+ * asked as a yes / no instead ({@link decisionConfirmAsk}, founder 28 Dec
+ * 2026); outside one no card is filed, the person accepts or rejects it on
+ * the decision itself, and its needs-you row is derived from its status
+ * (`proposed-decisions.ts`). Parsed with the ONE ask schema — an option that
+ * does not parse is dropped, never stored.
  */
 export function askForDecision(
   properties: Record<string, unknown>,
@@ -213,6 +222,34 @@ export function askForDecision(
     options: [{ label: proposal, recommended: true }, ...alternatives],
   });
   return ask.success ? (ask.data as SlotAsk) : null;
+}
+
+/**
+ * The ask for a proposed decision with nothing to choose between, homed in an
+ * open session (founder, 28 Dec 2026): ONE confirm, Accept / Reject, its
+ * words the vocabulary's verbs. The answer door maps it: Accept ⇒ `accepted`,
+ * Reject ⇒ `rejected` (`decisionFromAnswer` on a slot with `decisionId`).
+ * Recommended only where the decision says so in its own field:
+ * `recommendedOption` holding a confirm key (`yes` / `no`), the way the
+ * answer door stores a confirm's recommendation; prose is never read. Pure.
+ */
+export function decisionConfirmAsk(
+  properties: Record<string, unknown>
+): SlotAsk {
+  const recommended = properties.recommendedOption;
+  return AskSchema.parse({
+    mode: "confirm",
+    yes: {
+      label: resolveActionLabel("accept"),
+      description: "Marks the decision accepted",
+      ...(recommended === ASK_CONFIRM_KEYS.yes ? { recommended: true } : {}),
+    },
+    no: {
+      label: resolveActionLabel("reject"),
+      description: "Marks the decision rejected",
+      ...(recommended === ASK_CONFIRM_KEYS.no ? { recommended: true } : {}),
+    },
+  }) as SlotAsk;
 }
 
 /**
@@ -310,6 +347,31 @@ export function decisionHasAgentAuthor(
   decision: Pick<DecisionRow, "createdByKind" | "agentUserId">
 ): boolean {
   return !!decision.agentUserId || decision.createdByKind === "ai_agent";
+}
+
+/**
+ * Is this decision, just created, asked as its own card in this session's
+ * room? An agent's `proposed` decision whose home is this session: its
+ * `sourceSessionId`, else the session it was written in ({@link
+ * ensureDecisionAsk}'s order; every such decision is asked there, with
+ * options or as a yes / no). Its room then gets no "Created decision" line
+ * beside the card (`session-record-line.ts`; one record per thing). Pure.
+ */
+export function decisionAskedInSession(
+  decision: {
+    noun: string | null;
+    properties: unknown;
+    createdByKind: string | null;
+    agentUserId: string | null;
+  },
+  sessionId: string
+): boolean {
+  if (decision.noun !== DECISION_PROFILE_SLUG) return false;
+  const props = (decision.properties ?? {}) as Record<string, unknown>;
+  if (props.decisionStatus !== "proposed") return false;
+  if (!decisionHasAgentAuthor(decision)) return false;
+  const home = props.sourceSessionId;
+  return typeof home !== "string" || home === sessionId;
 }
 
 /**
@@ -443,7 +505,8 @@ async function openHome(
 /**
  * Ensure ONE owed slot asks this proposed decision. Returns the session id,
  * or null when nothing is asked: a decision with no real alternatives
- * ({@link askForDecision}) is accepted or rejected on itself.
+ * ({@link askForDecision}) and no open session to be asked in is accepted or
+ * rejected on itself.
  */
 export async function ensureDecisionAsk(
   decision: DecisionRow,
@@ -453,9 +516,22 @@ export async function ensureDecisionAsk(
   const cited = words
     ? citedConfirm(decisionTitle(decision), decision.properties.summary, words)
     : null;
-  const ask =
+  const homes = [
+    typeof decision.properties.sourceSessionId === "string"
+      ? decision.properties.sourceSessionId
+      : null,
+    writingSessionId,
+  ];
+  let homeId: string | null = null;
+  let ask =
     cited?.ask ?? askForDecision(decision.properties, decisionTitle(decision));
-  if (!ask) return null;
+  if (!ask) {
+    // Nothing to choose between: a yes / no, asked only in an open session.
+    homeId = await openHome(decision, homes);
+    if (!homeId) return null;
+    ask = decisionConfirmAsk(decision.properties);
+  }
+  const posed: SlotAsk = ask;
   const carrying = await sessionsCarrying(decision);
   for (const s of carrying) {
     const outs = Array.isArray(s.expectedOutputs)
@@ -466,12 +542,7 @@ export async function ensureDecisionAsk(
     }
   }
 
-  let homeId = await openHome(decision, [
-    typeof decision.properties.sourceSessionId === "string"
-      ? decision.properties.sourceSessionId
-      : null,
-    writingSessionId,
-  ]);
+  homeId ??= await openHome(decision, homes);
   if (!homeId) {
     const { createFocusSession } =
       await import("../focus-sessions/create-session.js");
@@ -535,7 +606,13 @@ export async function ensureDecisionAsk(
       // A slot that already carries this decision (answered, retired) is
       // re-asked IN PLACE rather than duplicated.
       const prior = current.findIndex((o) => o?.decisionId === decision.id);
-      const fresh = decisionSlot(decision, taken, ask, new Date(), cited?.why);
+      const fresh = decisionSlot(
+        decision,
+        taken,
+        posed,
+        new Date(),
+        cited?.why
+      );
       const asked =
         prior >= 0
           ? current.map((o, i) => {

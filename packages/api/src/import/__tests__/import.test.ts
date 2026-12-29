@@ -32,12 +32,9 @@ describe("obsidian adapter: extractWikilinks", () => {
   });
   it("resolves path-qualified links to the note basename", () => {
     const links = extractWikilinks(
-      "see [[5. Projects/Started/Hashguard]] and [[folder/sub/Note#Heading|alias]]"
+      "see [[5. Projects/Started/Lantern]] and [[folder/sub/Note#Heading|alias]]"
     );
-    expect(links.map((l) => l.targetName).sort()).toEqual([
-      "Hashguard",
-      "Note",
-    ]);
+    expect(links.map((l) => l.targetName).sort()).toEqual(["Lantern", "Note"]);
   });
   it("skips attachment embeds (images/pdf/media), not real note links", () => {
     const links = extractWikilinks(

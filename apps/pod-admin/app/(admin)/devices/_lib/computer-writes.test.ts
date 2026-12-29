@@ -126,7 +126,7 @@ describe("its agents on the computer page", () => {
   });
 
   it("each row shows the mode its writes really follow, and whether this computer set it", () => {
-    // The founder's case: Claude Code on Normal, its Mac ask-first.
+    // The founder's case: Claude Code on Acts, with Undo, its Mac ask-first.
     expect(
       agentModeOnComputer(read(null, eff("ask-first", "computer")))
     ).toEqual({ mode: "ask-first", source: "computer" });
@@ -156,9 +156,9 @@ describe("its agents on the computer page", () => {
 
   it("before saving, says how many agents a new computer mode changes: the stricter of the two moves", () => {
     const agents = [read(null), read("create-with-undo"), read("ask-first")];
-    // Ask first → Normal frees the first two; the third asks first itself.
+    // Checks with you → Acts, with Undo frees the first two; the third asks first itself.
     expect(agentsChangedBy(agents, "ask-first", "pod-default")).toBe(2);
-    // Normal → Creates only: only the agent on Normal is held back.
+    // Acts, with Undo → Creates only: only the agent that acts freely is held back.
     expect(agentsChangedBy(agents, "pod-default", "create-with-undo")).toBe(1);
     expect(agentsChangedBy(agents, "ask-first", "ask-first")).toBe(0);
     expect(agentsChangedBy([], "ask-first", "pod-default")).toBe(0);

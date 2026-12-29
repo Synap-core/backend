@@ -227,6 +227,20 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The owner's read rule is proven on PGlite (api
+// `automation-messages-owner-scope.pglite.test.ts`); here it admits every row,
+// so these cases stay about the run's space.
+vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  channelVisibilityWhere: () => ({ _tag: "and", parts: [] }),
+  readableObjectIds: async (
+    _db: unknown,
+    _type: string,
+    _userId: string,
+    ids: string[]
+  ) => new Set(ids),
+}));
+
 const { executeMessagesQueryStep } = await import("../automation-executor.js");
 
 const WS_OWN = "ws-own";
@@ -308,7 +322,8 @@ describe("messages_query — DEFAULT single-external is unchanged (claim a)", ()
     const out = await executeMessagesQueryStep(
       { subjectEntityId: E1 },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     expect(out.channelId).toBe("ch-ext");
     expect(out.count).toBe(2);
@@ -335,7 +350,8 @@ describe("messages_query — all-channels fan-out (claim b)", () => {
     const out = await executeMessagesQueryStep(
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     expect(out.channelId).toBeNull();
     expect(out.count).toBe(3);
@@ -369,7 +385,8 @@ describe("messages_query — all-channels fan-out (claim b)", () => {
         channelTypes: ["external"],
       },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     expect((out.channels as any[]).map((c) => c.id)).toEqual(["ch-ext"]);
     expect((out.messages as any[]).map((m) => m.content)).toEqual([
@@ -421,7 +438,8 @@ describe("messages_query — includeDocuments (claim c)", () => {
     const out = await executeMessagesQueryStep(
       { subjectEntityId: E1, includeDocuments: true },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     const docs = out.documents as any[];
     expect(docs.map((d) => d.documentId).sort()).toEqual(["D1", "D2"]);
@@ -462,7 +480,8 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
     const out = await executeMessagesQueryStep(
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     // ch-foreign never enters the gathered set...
     expect((out.channels as any[]).map((c) => c.id)).not.toContain(
@@ -487,7 +506,8 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
     const out = await executeMessagesQueryStep(
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
-      WS_OWN
+      WS_OWN,
+      "user-owner"
     );
     expect((out.messages as any[]).map((m) => m.content)).not.toContain(
       "EPHEMERAL-recap"

@@ -4,7 +4,7 @@
  * limit becomes an ask, never silently widened).
  *
  * Governance inside the turn judges Synap AI (its posture, its rules). The
- * outside AI's own write mode ("Ask first" / "Creates only", a named posture
+ * outside AI's own write mode ("Checks with you" / "Creates only", a named posture
  * stored on that agent) would be skipped, so an Ask-first AI could get its
  * writes applied directly by asking Synap AI to make them. The write gate
  * reads the outside AI here (`caller_agent` on the turn's delegation, set by

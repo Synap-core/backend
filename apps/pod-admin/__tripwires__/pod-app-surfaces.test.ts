@@ -113,6 +113,16 @@ describe("pod-app surfaces", () => {
     );
   });
 
+  it("app page: it lists the browsers signed in to the app, each with a way out", () => {
+    // Signing in again no longer ends an earlier sign-in (backend 0592): a
+    // page that stopped mounting this would leave a stranger's unseen.
+    expect(read(APP_PAGE)).toMatch(/<AppSignInsSection\s/);
+    const src = read("app/apps/_lib/app-sign-ins-section.tsx");
+    expect(src).toMatch(/apps\.signIns\.useQuery/);
+    expect(src).toMatch(/signOutOne\.mutate\(\{ publicId, signInId:/);
+    expect(src).toMatch(/signOutAll\.mutate\(\{ publicId \}\)/);
+  });
+
   it("app page: Apply automatically goes through its confirm", () => {
     const src = read(APP_PAGE);
     expect(src).toMatch(/onValueChange=\{requestMode\}/);

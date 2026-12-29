@@ -325,6 +325,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // A sign-in on a connection the person already consented to (founder,
+    // 28 Dec 2026) asks no proof either: it makes nothing new (the code
+    // redeems to the approval already held), and only the consent door can
+    // say so.
+    expect(holders('decision: "silent", source: "remembered"')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -373,6 +380,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "files an app/connect proposal; approving it is gated",
     "apps.rename": "a label",
     "apps.narrow": "only takes reach away",
+    "apps.signOutBrowser": "only takes power away (ends one sign-in)",
+    "apps.signOutEverywhere": "only takes power away (ends every sign-in)",
     "apps.revoke": "only takes power away",
     "apps.remove": "only takes power away",
     "apps.adminRevoke": "only takes power away",

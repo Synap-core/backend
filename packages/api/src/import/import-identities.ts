@@ -47,7 +47,7 @@
  *      NAME with at most ONE file of this import: when several files of
  *      this import name-match it, the one whose folder fits its `folder`
  *      best (the most trailing folder names in common), else none. Every
- *      other file is its own new record (`separate`). Two `Hashguard.md`
+ *      other file is its own new record (`separate`). Two `Lantern.md`
  *      files, a project's folder note and another folder's note, both
  *      matched one older pod note and its one update mixed the two files:
  *      the folder note's body was lost (finding 16497771, 18 Dec 2026).
@@ -222,8 +222,8 @@ const folderNames = (path: string): string[] =>
 
 /**
  * How well a file's folder fits a pod entity's `folder`: the number of
- * trailing folder names they share ("Projects/Hashguard" and "5. Projects/
- * Started/Hashguard" share one). 0 when the entity has no folder. Pure.
+ * trailing folder names they share ("Projects/Lantern" and "5. Projects/
+ * Started/Lantern" share one). 0 when the entity has no folder. Pure.
  */
 function folderFit(file: string, podFolder: unknown): number {
   if (typeof podFolder !== "string" || !podFolder.trim()) return 0;

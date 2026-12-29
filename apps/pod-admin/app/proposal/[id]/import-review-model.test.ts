@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   importApproveCount,
   importChangesOf,
+  readImportLeftOut,
   readImportQuality,
 } from "./import-review-model";
 
@@ -56,6 +57,44 @@ describe("import review model", () => {
     expect(q?.findings.map((f) => f.id)).toEqual(["c", "a"]);
     expect(readImportQuality({})).toBeNull();
     expect(readImportQuality({ quality: { score: "x" } })).toBeNull();
+  });
+
+  it("left-out passages are read with their text, malformed ones skipped", () => {
+    const data = {
+      quality: {
+        score: 90,
+        summary: "Quality 90/100",
+        findings: [],
+        foldedRecords: [
+          {
+            title: "Lanterns are lit at dusk.",
+            file: "Fair.md",
+            reason: "left out: a greeting",
+            unit: 2,
+            text: "Lanterns are lit at dusk. See you there!",
+          },
+          { title: "no file", reason: "left out: x", unit: 3 },
+          "junk",
+          // A record folded into its note is not a passage left out.
+          { title: "Fair", file: "Fair.md", reason: "it only copied" },
+        ],
+      },
+    };
+    expect(readImportLeftOut(data)).toEqual({
+      count: 1,
+      items: [
+        {
+          title: "Lanterns are lit at dusk.",
+          file: "Fair.md",
+          reason: "a greeting",
+          text: "Lanterns are lit at dusk. See you there!",
+        },
+      ],
+    });
+    expect(readImportLeftOut({})).toBeNull();
+    expect(
+      readImportLeftOut({ quality: { foldedRecords: [null] } })
+    ).toBeNull();
   });
 
   it("what the import changed is read per ref", () => {

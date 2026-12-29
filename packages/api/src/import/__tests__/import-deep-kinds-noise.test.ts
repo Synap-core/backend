@@ -101,9 +101,9 @@ const SLUGS = new Set(KINDS.keys());
 
 describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", () => {
   const body = [
-    "GitHub Copilot, Cursor, et leurs cousins promettent de révolutionner le développement.",
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques environnementales.",
-    "• Souveraineté numérique (Europe vs GAFAM).",
+    "GitHub Copilot, Cursor, et leurs cousins aident à écrire le code du site du club.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe sur les questions environnementales.",
+    "• Indépendance numérique (Europe vs GAFAM).",
     "Jane Roe a rejoint Acme Labs l'an dernier.",
     // Past the atomic size: a shorter note is not split (rule 6).
     "Autre ligne de la note. ".repeat(30),
@@ -116,7 +116,7 @@ describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", (
         title: "Cursor",
         properties: {
           industry: "SaaS",
-          description: "Concurrent direct cité : IDE intégré.",
+          description: "Outil souvent cité : IDE intégré.",
         },
         confidence: 0.9,
       },
@@ -320,7 +320,7 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
   const body = [
     ...essay(8, 180),
     `Lus ici : ${THINKERS.join(", ")}.`,
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe les cyclistes.",
   ].join("\n");
   const answer = {
     entities: [
@@ -370,11 +370,11 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
 
 describe("title variants of one record are one record (finding 6dfcf36d)", () => {
   it("folds accents, case, punctuation and a plural, never two different names", () => {
-    expect(variantTitleKey("Fond d'investissement étatique")).toBe(
-      variantTitleKey("Fonds d’investissement Etatique")
+    expect(variantTitleKey("Fond d'entraide fédéré")).toBe(
+      variantTitleKey("Fonds d’entraide Federe")
     );
-    expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
-      variantTitleKey("fond d investissement etatique")
+    expect(variantTitleKey("Fonds d'entraide fédérés")).toBe(
+      variantTitleKey("fond d entraide federe")
     );
     expect(variantTitleKey("Max Weber")).not.toBe(
       variantTitleKey("Max Webern")
@@ -386,17 +386,17 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const out = await deepStructureImportItems(
       [
         item(
-          "Etat investisseur",
+          "Club solidaire",
           // Two sections, so no idea (none quotes a passage) is folded by the
           // one-per-section rule before the merge.
-          `Un fonds d'investissement étatique financerait les communs.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
+          `Un fonds d'entraide fédéré financerait les réparations.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({
         entities: [
-          "Fond d'investissement étatique",
-          "Fonds d'investissement Etatique",
-          "Fonds d’investissement étatiques",
+          "Fond d'entraide fédéré",
+          "Fonds d'entraide Federe",
+          "Fonds d’entraide fédérés",
         ].map((title, n) => ({
           tempId: `f${n}`,
           profileSlug: "idea",
@@ -412,9 +412,7 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const made = (out.operations as unknown as Op[]).filter(
       (o) => o.op === "create_entity" && o.ref !== "src0"
     );
-    expect(made.map((o) => o.title)).toEqual([
-      "Fond d'investissement étatique",
-    ]);
+    expect(made.map((o) => o.title)).toEqual(["Fond d'entraide fédéré"]);
     expect(out.stats.duplicatesMerged).toBe(2);
   });
 });

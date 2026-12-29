@@ -1,19 +1,14 @@
 /**
- * A document's versions as its time panel shows them (versions plan b24e4f1a,
- * Track 2 slice 4): releases first, the drafts behind "Show all revisions",
- * an agent's run of drafts folded into one row. Pure: `use-document-versions`
- * reads, this folds, `versions-section.tsx` draws.
+ * A document's versions as one line, oldest first (versions plan b24e4f1a),
+ * and where they stand, for the page's chip. Pure: `use-document-versions`
+ * reads, this folds, `version-circles.tsx` and `version-chip.tsx` draw.
  *
  * Two reads of the ONE version list (`documents.versions.list`):
  *   - its releases (`kind: "release"`), so no release is ever dropped by a
  *     page of drafts;
  *   - every row, newest first, paged (`nextCursor`), for the drafts.
  * A release MARKS a saved row; it adds none. Edits the working copy holds
- * since its last save are no row yet: the panel says when that save was,
- * never more than it knows.
- *
- * The same two reads give the one-line history (`line`, drawn by
- * `version-circles.tsx`): every version oldest first, at its place in time.
+ * since its last save are no row yet.
  */
 
 import type { TimeActor } from "./time-panel-model";
@@ -74,19 +69,6 @@ export interface DraftEntry {
   message: string | null;
 }
 
-/** Consecutive drafts of ONE agent, folded: "12 agent edits by Claude". */
-export interface AgentRunEntry {
-  kind: "run";
-  key: string;
-  actor: TimeActor;
-  /** Newest first, as the list reads. */
-  drafts: DraftEntry[];
-  /** The newest draft's time. */
-  at: string;
-}
-
-export type RevisionEntry = DraftEntry | AgentRunEntry;
-
 /** One mark of the one-line history, oldest first. */
 export type LineMark =
   | {
@@ -119,14 +101,40 @@ export interface VersionsModel {
   lastSaved: { id: string; at: string } | null;
   /** Newest number first. */
   releases: ReleaseEntry[];
-  /** Drafts newest first, an agent's consecutive drafts folded. */
-  revisions: RevisionEntry[];
   /** Every version oldest first, each release at its save's place. */
   line: LineMark[];
-  /** Older rows wait behind "Load older revisions". */
-  moreRevisions: boolean;
   /** The number the next release gets (the pod assigns it; this says it ahead). */
   nextReleaseNumber: number;
+}
+
+/** Where a document's versions stand, for the chip on its page. */
+export type VersionChipState =
+  /** Not read yet, or the read failed (the panel says which). */
+  | { kind: "unread" }
+  /** Nothing saved. */
+  | { kind: "none" }
+  /** Saved, never released, and this reader may make the first release. */
+  | { kind: "unreleased" }
+  /** Saved, never released, and this reader may not. */
+  | { kind: "draft" }
+  /** Its release, and the agents' drafts saved after the last one. */
+  | { kind: "release"; release: ReleaseEntry; drafts: DraftEntry[] };
+
+export function chipState(
+  model: VersionsModel,
+  canRelease: boolean
+): VersionChipState {
+  if (model.status !== "ok") return { kind: "unread" };
+  if (model.line.length === 0) return { kind: "none" };
+  const release = model.releases.find((r) => r.current) ?? model.releases[0];
+  if (!release) return { kind: canRelease ? "unreleased" : "draft" };
+  const last = model.line.map((m) => m.kind).lastIndexOf("release");
+  const drafts = model.line
+    .slice(last + 1)
+    .filter(
+      (m): m is DraftEntry => m.kind === "draft" && m.actor.kind === "agent"
+    );
+  return { kind: "release", release, drafts };
 }
 
 /** Drafts a stretch between two releases shows before the rest fold. */
@@ -209,52 +217,6 @@ function draftOf(row: VersionListRow, viewerId: string | null): DraftEntry {
 }
 
 /**
- * The drafts of `rows` (newest first), each agent's consecutive drafts folded
- * into one run. A release between two drafts ends a run (it is a moment the
- * person marked), and so does another author. One draft alone stays a draft.
- */
-export function foldRevisions(
-  rows: readonly VersionListRow[],
-  viewerId: string | null
-): RevisionEntry[] {
-  const out: RevisionEntry[] = [];
-  let run: { authorId: string; rows: VersionListRow[] } | null = null;
-  const flush = () => {
-    if (!run) return;
-    const drafts = run.rows.map((r) => draftOf(r, viewerId));
-    if (drafts.length === 1) out.push(drafts[0]!);
-    else
-      out.push({
-        kind: "run",
-        key: `run:${drafts[0]!.id}`,
-        actor: drafts[0]!.actor,
-        drafts,
-        at: drafts[0]!.at,
-      });
-    run = null;
-  };
-  for (const row of rows) {
-    if (row.kind === "release") {
-      flush();
-      continue;
-    }
-    if (row.authorKind === "ai") {
-      if (run && run.authorId === row.authorId) {
-        run.rows.push(row);
-        continue;
-      }
-      flush();
-      run = { authorId: row.authorId, rows: [row] };
-      continue;
-    }
-    flush();
-    out.push(draftOf(row, viewerId));
-  }
-  flush();
-  return out;
-}
-
-/**
  * Every version oldest first: the rows read, each release drawn as one, and
  * before them the releases older than those rows (the releases read reaches
  * further back), with the gap that says unread rows sit between.
@@ -313,9 +275,7 @@ export function versionsModel(
     retry,
     lastSaved: null,
     releases: [],
-    revisions: [],
     line: [],
-    moreRevisions: false,
     nextReleaseNumber: 1,
   };
   // Both reads are needed to say anything true: releases alone cannot say
@@ -346,7 +306,7 @@ export function versionsModel(
     };
   });
   const newest = rows[0] ?? null;
-  const moreRevisions = Boolean(allPages[allPages.length - 1]?.nextCursor);
+  const more = Boolean(allPages[allPages.length - 1]?.nextCursor);
 
   return {
     status: "ok",
@@ -354,9 +314,7 @@ export function versionsModel(
     retry,
     lastSaved: newest ? { id: newest.id, at: iso(newest.createdAt) } : null,
     releases,
-    revisions: foldRevisions(rows, viewerId),
-    line: lineOf(rows, releaseRows, releases, moreRevisions, viewerId),
-    moreRevisions,
+    line: lineOf(rows, releaseRows, releases, more, viewerId),
     nextReleaseNumber: (releaseRows[0]?.releaseNumber ?? 0) + 1,
   };
 }

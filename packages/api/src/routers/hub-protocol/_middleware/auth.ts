@@ -43,6 +43,7 @@ import {
   eq,
   runWithProbeWrites,
   runWithActingAgent,
+  runWithBoundingKey,
   runWithCallingKey,
   runWithClientKey,
   runWithRunReport,
@@ -104,7 +105,7 @@ import {
 } from "../../../utils/device-session.js";
 import type { HubVariables } from "../rest/_shared.js";
 import { hubAuthSkipped, hubRelativePath } from "./auth-skip.js";
-import { keyFenceRefusal } from "./fence-refusal.js";
+import { isCapabilityRun, keyFenceRefusal } from "./fence-refusal.js";
 import { guestOrReported, turnRights } from "./turn-rights.js";
 
 const logger = createLogger({ module: "hub-protocol-auth" });
@@ -388,6 +389,15 @@ async function authenticateIsDelegation(
       bounded = false;
     }
   }
+  // The key whose grant bounds this turn (the person's Synap AI): what a
+  // refusal inside it asks to widen. Never the calling key (attribution).
+  const boundingKey =
+    ceiling.status === "ok"
+      ? {
+          keyId: ceiling.keyId,
+          permissions: ceiling.grant.scopes.flatMap((s) => [...s.permissions]),
+        }
+      : undefined;
   if (bounded) {
     // The same door fence an API key's grant meets (see the key path above).
     // Plus the turn's own conversation and the AI service's runtime reads
@@ -406,6 +416,26 @@ async function authenticateIsDelegation(
         c.req.query("channelId") ?? null
       )
     ) {
+      // Only a run the agent asked for files a request: a turn's background
+      // reads are refused every turn.
+      if (isCapabilityRun(c.req.method, rel)) {
+        const body = await c.req.json().catch(() => null);
+        return c.json(
+          await runWithBoundingKey(boundingKey, () =>
+            keyFenceRefusal({
+              method: c.req.method,
+              path: rel,
+              grant,
+              run: {
+                body,
+                sessionHeader: c.req.header("x-session-id"),
+                userId: delegation.operatorUserId,
+              },
+            })
+          ),
+          403
+        );
+      }
       const refusal = isDelegationDoorRefusal(
         c.req.method,
         rel,
@@ -452,7 +482,9 @@ async function authenticateIsDelegation(
           // beside Synap AI's (`outside-agent-write-mode.ts`, decision 4).
           () =>
             runWithTurnChannel(delegation.channelId, () =>
-              runWithTurnCallerAgent(delegation.callerAgentUserId, () => next())
+              runWithTurnCallerAgent(delegation.callerAgentUserId, () =>
+                runWithBoundingKey(boundingKey, () => next())
+              )
             )
         )
       )
@@ -833,6 +865,15 @@ export const hubAuthMiddleware = async (
             path: rel,
             grant: keyIdentity.grant!,
             keyId: keyRecord.id,
+            ...(isCapabilityRun(c.req.method, rel)
+              ? {
+                  run: {
+                    body: await c.req.json().catch(() => null),
+                    sessionHeader: c.req.header("x-session-id"),
+                    userId: c.get("userId") as string,
+                  },
+                }
+              : {}),
           }),
           403
         );
