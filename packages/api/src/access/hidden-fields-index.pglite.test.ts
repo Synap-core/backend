@@ -63,6 +63,7 @@ import { markServedRequest } from "./guest-containment.js";
 import { handleEntityEmbedding } from "@synap/jobs/workers/entity-embedding.js";
 import { indexingService } from "@synap/search";
 import { grantRolesRouter } from "../routers/grant-roles.js";
+import { applyTemplateTeamRoles } from "../services/template-team-roles.js";
 
 const OWNER = "hfi-owner";
 const W = randomUUID();
@@ -72,7 +73,8 @@ const ENG = randomUUID();
 const VALUE = 987654;
 const SITE = "North yard";
 
-const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+const q = <T = unknown>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
 const setHidden = (specs: string[] | null) =>
   q(`update grant_roles set cannot_see = $2::text[] where id = $1`, [
     ROLE,
@@ -99,6 +101,10 @@ async function indexedDocument(): Promise<string> {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // Active pod role names are distinct (a migration's index, not the schema's).
+  await h.client!.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq" ON "grant_roles" (lower(btrim("name"))) WHERE "scope" = 'pod' AND "archived_at" IS NULL`
+  );
   await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
     OWNER,
     `${OWNER}@example.test`,
@@ -214,5 +220,98 @@ describe("changing a role's hidden fields (grantRoles.setHiddenFields)", () => {
       ["entity-embedding", ENG],
       ["search-index", ENG],
     ]);
+  });
+});
+
+describe("a template's team roles (applyTemplateTeamRoles)", () => {
+  const TPL = "field-ops";
+  const decl = (over: Record<string, unknown> = {}) => ({
+    key: "technician",
+    label: { en: "Technician", fr: "Technicien terrain" },
+    can: { engagement: ["read", "update"] },
+    cannotSee: ["engagement.value", "engagement.price"],
+    ...over,
+  });
+  const install = (teamRoles: unknown[]) =>
+    applyTemplateTeamRoles({
+      userId: OWNER,
+      templateSlug: TPL,
+      teamRoles,
+    });
+  const stored = async () =>
+    (
+      await q<{
+        id: string;
+        cannot_see: string[] | null;
+        permissions: string[];
+        came_from: string;
+      }>(
+        `select id, cannot_see, permissions, came_from from grant_roles where template_slug = $1 and template_key = 'technician'`,
+        [TPL]
+      )
+    ).rows;
+
+  it("installs it once, naming a hidden field that is not real", async () => {
+    const [first] = await install([decl()]);
+    expect(first).toMatchObject({ key: "technician", status: "created" });
+    expect(first!.unknownFields?.map((u) => u.field)).toEqual([
+      "engagement.price",
+    ]);
+    const rows = await stored();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      cannot_see: ["engagement.value"],
+      came_from: "template",
+    });
+    expect(rows[0]!.permissions).toEqual([
+      "entity.engagement.read",
+      "entity.engagement.update",
+    ]);
+  });
+
+  it("installed twice: no second role", async () => {
+    const [again] = await install([decl()]);
+    expect(again!.status).toBe("unchanged");
+    expect(await stored()).toHaveLength(1);
+  });
+
+  it("the template moves, nobody edited it: the update applies", async () => {
+    const [moved] = await install([
+      decl({ can: { engagement: ["read", "create", "update"] } }),
+    ]);
+    expect(moved!.status).toBe("updated");
+    expect((await stored())[0]!.permissions).toContain(
+      "entity.engagement.create"
+    );
+  });
+
+  it("a person edits it: the update keeps their edit and asks", async () => {
+    const [row] = await stored();
+    const req = new Request("http://pod.test/trpc/x");
+    markServedRequest(req);
+    await (
+      grantRolesRouter.createCaller({
+        authenticated: true,
+        userId: OWNER,
+        workspaceId: null,
+        req,
+      } as never) as unknown as {
+        setHiddenFields: (i: unknown) => Promise<unknown>;
+      }
+    ).setHiddenFields({ id: row!.id, cannotSee: [] });
+    const [asks] = await install([decl()]);
+    expect(asks!.status).toBe("asks");
+    const [kept] = await stored();
+    expect(kept!.cannot_see ?? []).toEqual([]);
+    expect(kept!.came_from).toBe("person");
+  });
+
+  it("a role the template drops is never removed; a name already taken is said", async () => {
+    await install([]);
+    expect(await stored()).toHaveLength(1);
+    const [taken] = await install([
+      decl({ key: "other", label: { en: "Field worker" } }),
+    ]);
+    expect(taken!.status).toBe("name_taken");
   });
 });

@@ -763,6 +763,8 @@ export const definitionEngineProcedures = {
              * each links to the space's brief. Untrusted like `rules`.
              */
             skills: z.array(z.unknown()).optional(),
+            /** Ready-made team roles → `applyTemplateTeamRoles`. Untrusted. */
+            teamRoles: z.array(z.unknown()).optional(),
           })
           .passthrough(),
         packageSlug: z.string().optional(),
@@ -1093,6 +1095,8 @@ export const definitionEngineProcedures = {
            * Declared skills — stripped by zod without this, exactly like rules.
            */
           skills: z.array(z.unknown()).optional(),
+          /** Ready-made team roles — stripped by zod without this. */
+          teamRoles: z.array(z.unknown()).optional(),
         }),
       })
     )

@@ -359,6 +359,8 @@ export const grantRolesRouter = router({
         )
       );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      // A template's role a person changed is theirs now (`template-team-roles.ts`).
+      await repo().markEditedByPerson(input.id);
       const count = (state: string) =>
         before.filter((h) => h.state === state).length;
       return {
@@ -395,6 +397,7 @@ export const grantRolesRouter = router({
       );
       const row = await door(() => repo().setActs(input.id, input.acts));
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      await repo().markEditedByPerson(input.id);
       return (await toRoles([row]))[0]!;
     }),
 
@@ -421,6 +424,7 @@ export const grantRolesRouter = router({
         repo().setCannotSee(input.id, input.cannotSee)
       );
       if (!saved) throw new TRPCError({ code: "NOT_FOUND" });
+      await repo().markEditedByPerson(input.id);
       const reindex = await queueReindexForHiddenFields(
         changedHiddenFields(saved.before, saved.row.cannotSee ?? [])
       );

@@ -63,11 +63,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("@synap/search", () => ({
   searchService: { search: async () => ({ results: [] }) },
 }));
+// The IS of ask's synthesis: its request is read (what the model is shown).
 vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getDefaultActiveService: async () => {
-    throw new Error("no IS in this test");
-  },
+  getDefaultActiveService: async () => ({
+    endpoint: "http://is.test",
+    apiKey: "test-key",
+  }),
 }));
 
 import { Hono } from "hono";
@@ -80,6 +82,7 @@ import {
   runWithPersonGrantOf,
 } from "./person-grant.js";
 import { maskAnswer, maskToolResult } from "./hidden-fields.js";
+import { synthesizeAnswer } from "../services/knowledge/synthesize.js";
 import { canJoinRoom, userPrincipal } from "./door.js";
 import { entitiesRouter } from "../routers/entities.js";
 import { viewsRouter } from "../routers/views.js";
@@ -360,6 +363,130 @@ describe("acts on a hidden field are refused, named", () => {
         `update grant_roles set cannot_see = ARRAY['engagement.value']::text[] where id = $1`,
         [FIELD_ROLE]
       );
+    }
+  });
+});
+
+describe("the three conditions", () => {
+  it("(1) fails closed: a bag tied to no record id loses every field any role hides", async () => {
+    const answer = {
+      draft: { properties: { value: VALUE, site: SITE } },
+      orphan: { id: randomUUID(), properties: { value: VALUE, site: SITE } },
+    };
+    const worker = await runWithPersonGrantOf(FW, () => maskAnswer(answer));
+    expect(carriesValue(worker), text(worker)).toBe(false);
+    expect(text(worker)).toContain(SITE);
+    // The control, unmasked, gets the very same object back.
+    expect(await runWithPersonGrantOf(ED, () => maskAnswer(answer))).toBe(
+      answer
+    );
+  });
+
+  it("(2) one read per answer, and no walk at all without a mask (500 rows)", async () => {
+    const ids = Array.from({ length: 500 }, () => randomUUID());
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       select id, $2, $3, $4, 'engagement', 'Visit', jsonb_build_object('value', ${VALUE}, 'site', $5::text), '{}'::jsonb
+       from unnest($1::uuid[]) as id`,
+      [ids, OWNER, W, ENGAGEMENT, SITE]
+    );
+    const rows = ids.map((id) => ({
+      id,
+      type: "engagement",
+      workspaceId: W,
+      properties: { value: VALUE, site: SITE },
+    }));
+    // Every round trip to the database (drizzle's PGlite session calls `query`).
+    let reads = 0;
+    const client = h.client as unknown as {
+      query: (...a: unknown[]) => Promise<unknown>;
+    };
+    const realQuery = client.query.bind(client);
+    client.query = (...a: unknown[]) => {
+      reads++;
+      return realQuery(...a);
+    };
+    const mask = (await viewerMaskOf(db, FW))!;
+    const t0 = performance.now();
+    const masked = await maskAnswer({ items: rows }, mask);
+    const maskedMs = performance.now() - t0;
+    expect(reads).toBe(1);
+    expect(carriesValue(masked)).toBe(false);
+    reads = 0;
+    const t1 = performance.now();
+    const plain = { items: rows };
+    expect(await maskAnswer(plain, undefined)).toBe(plain);
+    const plainMs = performance.now() - t1;
+    expect(reads).toBe(0);
+    client.query = realQuery;
+    console.log(
+      `[hidden-fields] 500-row list: masked ${maskedMs.toFixed(1)} ms (one read), no mask ${plainMs.toFixed(3)} ms (no walk)`
+    );
+  });
+
+  it("(3) search highlights and snippets lose a hidden field's mention", async () => {
+    const hit = {
+      results: [
+        {
+          id: ENG,
+          collection: "entities",
+          document: { id: ENG, propsText: `value: ${VALUE} · site: ${SITE}` },
+          highlights: [
+            { field: "propsText", snippet: `value: <mark>${VALUE}</mark>` },
+          ],
+        },
+      ],
+    };
+    const control = await runWithPersonGrantOf(ED, () => maskAnswer(hit));
+    expect(carriesValue(control)).toBe(true);
+    const worker = await runWithPersonGrantOf(FW, () => maskAnswer(hit));
+    expect(carriesValue(worker), text(worker)).toBe(false);
+    expect(text(worker)).toContain(SITE);
+  });
+
+  it("(3) ask: the model never reads a hidden field, so its answer and citations cannot", async () => {
+    const shown: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      shown.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ answer: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const answers = [
+        {
+          substrate: "structured" as const,
+          status: "ok" as const,
+          items: [
+            {
+              id: ENG,
+              title: "Site visit",
+              type: "engagement",
+              workspaceId: W,
+              properties: { value: VALUE, site: SITE },
+              snippet: `value: ${VALUE}`,
+            },
+          ],
+        },
+      ];
+      for (const [who, sees] of [
+        [ED, true],
+        [FW, false],
+      ] as const) {
+        shown.length = 0;
+        const result = await runWithPersonGrantOf(who, () =>
+          synthesizeAnswer(answers as never, "what is the value?", [], W)
+        );
+        expect(shown, "the model was asked").toHaveLength(1);
+        expect(shown[0]!.includes(String(VALUE)), `${who}: ${shown[0]}`).toBe(
+          sees
+        );
+        if (!sees) expect(carriesValue(result)).toBe(false);
+      }
+    } finally {
+      globalThis.fetch = realFetch;
     }
   });
 });

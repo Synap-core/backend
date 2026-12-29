@@ -28,24 +28,36 @@ import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "hidden-fields-reindex" });
 
-/** Refuse a `kind.field` that is not a real field of a real kind or role. */
-export async function assertRealFields(
+/** A `kind.field` that names no real field, and why. */
+export interface UnknownHiddenField {
+  field: string;
+  reason: string;
+}
+
+/**
+ * The `kind.field` entries that name no real field of a real kind or role
+ * (each with its sentence); empty when every one is real.
+ */
+export async function unknownHiddenFields(
   specs: readonly string[]
-): Promise<void> {
+): Promise<UnknownHiddenField[]> {
+  const unknown: UnknownHiddenField[] = [];
   const byKind = new Map<string, Set<string>>();
   for (const spec of specs) {
     const parts = splitHiddenField(spec);
-    if (!parts)
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `"${spec}" is not a field: write it as kind.field.`,
+    if (!parts) {
+      unknown.push({
+        field: spec,
+        reason: `"${spec}" is not a field: write it as kind.field.`,
       });
+      continue;
+    }
     byKind.set(
       parts.kind,
       (byKind.get(parts.kind) ?? new Set()).add(parts.field)
     );
   }
-  if (byKind.size === 0) return;
+  if (byKind.size === 0) return unknown;
   const rows = await db
     .select({ id: profiles.id, slug: profiles.slug })
     .from(profiles)
@@ -53,11 +65,14 @@ export async function assertRealFields(
   const resolver = new ProfileResolutionService(db);
   for (const [kind, fields] of byKind) {
     const ids = rows.filter((r) => r.slug === kind).map((r) => r.id);
-    if (ids.length === 0)
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `There is no kind "${kind}" on this pod.`,
-      });
+    if (ids.length === 0) {
+      for (const field of fields)
+        unknown.push({
+          field: `${kind}.${field}`,
+          reason: `There is no kind "${kind}" on this pod.`,
+        });
+      continue;
+    }
     const known = new Set<string>();
     // Every space's fields of the kind: a role is given in any of them.
     for (const id of ids)
@@ -65,11 +80,21 @@ export async function assertRealFields(
         known.add(p.slug);
     for (const field of fields)
       if (!known.has(field))
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `The kind "${kind}" has no field "${field}".`,
+        unknown.push({
+          field: `${kind}.${field}`,
+          reason: `The kind "${kind}" has no field "${field}".`,
         });
   }
+  return unknown;
+}
+
+/** Refuse a `kind.field` that is not a real field of a real kind or role. */
+export async function assertRealFields(
+  specs: readonly string[]
+): Promise<void> {
+  const [first] = await unknownHiddenFields(specs);
+  if (first)
+    throw new TRPCError({ code: "BAD_REQUEST", message: first.reason });
 }
 
 /** The kinds whose hidden fields differ between two `cannot_see` lists. */

@@ -42,7 +42,7 @@ import {
   runAsMaskExit,
   type ViewerMask,
 } from "@synap/database";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql as drizzleSql, type AnyColumn } from "drizzle-orm";
 
 type Database = any;
 
@@ -67,6 +67,14 @@ const VALUE_KEYS = [
   "proposed",
   "proposedValue",
 ] as const;
+/**
+ * Text a search or an answer wrote FROM a record's fields (a search hit's
+ * highlights and snippets, the indexed properties text, an excerpt, a
+ * citation): every `field: value` mention of a hidden field is taken out of
+ * each string below these keys.
+ */
+const TEXT_KEYS =
+  /^(snippets?|highlights?|excerpts?|propsText|matchedText|quotes?|citations?)$/;
 /** The keys that may name the record a node belongs to. */
 const ID_KEYS = ["entityId", "subjectId", "id"] as const;
 
@@ -137,7 +145,8 @@ interface Located {
 /**
  * The real kind and place of each id: an entity (its `type`, its space, its
  * projects) or a facet (its role's slug, its space, its entity's projects).
- * One read per table, only for ids the answer carries.
+ * ONE read for the whole answer (a union of the two), only for the ids it
+ * carries; the projects ride on it only when the person holds a project seat.
  */
 async function locate(
   database: Database,
@@ -146,78 +155,48 @@ async function locate(
 ): Promise<Map<string, Located>> {
   const located = new Map<string, Located>();
   if (ids.length === 0) return located;
-  const [entityRows, facetRows] = await Promise.all([
-    database
-      .select({
-        id: entities.id,
-        kind: entities.type,
-        workspaceId: entities.workspaceId,
-      })
-      .from(entities)
-      .where(inArray(entities.id, [...ids])),
-    database
-      .select({
-        id: entityFacets.id,
-        entityId: entityFacets.entityId,
-        kind: profiles.slug,
-        workspaceId: entityFacets.workspaceId,
-      })
-      .from(entityFacets)
-      .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
-      .where(inArray(entityFacets.id, [...ids])),
-  ]);
-  // Projects matter only when the person holds a project seat.
-  const projectsOf = new Map<string, string[]>();
-  if (mask.projects.size > 0) {
-    const owners = [
-      ...new Set([
-        ...entityRows.map((r: { id: string }) => r.id),
-        ...facetRows.map((r: { entityId: string }) => r.entityId),
-      ]),
-    ];
-    if (owners.length > 0) {
-      const edges: Array<{ source: string; project: string }> = await database
-        .select({
-          source: relations.sourceEntityId,
-          project: relations.targetEntityId,
-        })
-        .from(relations)
-        .where(
-          and(
-            eq(relations.type, "belongs_to_project"),
-            inArray(relations.sourceEntityId, owners),
-            liveRelationWhere()
-          )
-        );
-      for (const e of edges)
-        projectsOf.set(e.source, [
-          ...(projectsOf.get(e.source) ?? []),
-          e.project,
-        ]);
-    }
-  }
-  for (const r of entityRows as Array<{
+  const projectsOf = (owner: AnyColumn) =>
+    mask.projects.size > 0
+      ? drizzleSql<
+          string[] | null
+        >`(select array_agg(${relations.targetEntityId}) from ${relations} where ${relations.type} = 'belongs_to_project' and ${relations.sourceEntityId} = ${owner} and ${liveRelationWhere()})`
+      : drizzleSql<string[] | null>`null::uuid[]`;
+  const rows: Array<{
     id: string;
     kind: string;
     workspaceId: string | null;
-  }>)
+    projectIds: string[] | null;
+    facet: boolean;
+  }> = await database
+    .select({
+      id: entities.id,
+      kind: entities.type,
+      workspaceId: entities.workspaceId,
+      projectIds: projectsOf(entities.id),
+      facet: drizzleSql<boolean>`false`,
+    })
+    .from(entities)
+    .where(inArray(entities.id, [...ids]))
+    .unionAll(
+      database
+        .select({
+          id: entityFacets.id,
+          kind: profiles.slug,
+          workspaceId: entityFacets.workspaceId,
+          projectIds: projectsOf(entityFacets.entityId),
+          facet: drizzleSql<boolean>`true`,
+        })
+        .from(entityFacets)
+        .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+        .where(inArray(entityFacets.id, [...ids]))
+    );
+  // An entity's own id wins over a facet that shares it (never in practice).
+  for (const r of [...rows].sort((a, b) => Number(b.facet) - Number(a.facet)))
     located.set(r.id, {
       kind: r.kind,
       workspaceId: r.workspaceId,
-      projectIds: projectsOf.get(r.id) ?? [],
+      projectIds: r.projectIds ?? [],
     });
-  for (const r of facetRows as Array<{
-    id: string;
-    entityId: string;
-    kind: string;
-    workspaceId: string | null;
-  }>)
-    if (!located.has(r.id))
-      located.set(r.id, {
-        kind: r.kind,
-        workspaceId: r.workspaceId,
-        projectIds: projectsOf.get(r.entityId) ?? [],
-      });
   return located;
 }
 
@@ -246,6 +225,7 @@ export async function maskAnswer<T>(
     return { kind: null, hidden: mask.any };
   };
 
+  const anyNames = hiddenFieldNames(mask.any, null);
   const seen = new WeakMap<object, unknown>();
   const transform = (
     v: unknown,
@@ -292,6 +272,11 @@ export async function maskAnswer<T>(
     }
     for (const [k, child] of Object.entries(v)) {
       if (dropped.has(k)) continue;
+      if (TEXT_KEYS.test(k)) {
+        const next = maskTextDeep(child, anyNames, depth + 1);
+        if (next !== child) set(k, next);
+        continue;
+      }
       if (BAG_KEY.test(k) && isPlainObject(child)) {
         const { kind, hidden } = scoped();
         const masked = maskFields(kind, child, hidden);
@@ -430,6 +415,51 @@ export async function maskResourceResult<T extends { contents?: unknown }>(
   return content === result.contents
     ? result
     : { ...result, contents: content };
+}
+
+/**
+ * Text without its `field: value` mentions of a hidden field (`value: 5000`,
+ * `value: <mark>5000</mark>`): a search highlight, the indexed properties
+ * text (`key: value · key: value`), an excerpt. Fails closed: the name is
+ * matched whatever kind wrote it.
+ */
+export function maskFieldMentions(
+  text: string,
+  names: ReadonlySet<string>
+): string {
+  if (names.size === 0 || !text) return text;
+  const named = [...names].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const mention = new RegExp(
+    `(^|[\\s·;,(|"'*_])(?:<mark>)?(?:${named.join("|")})(?:</mark>)?["']?\\s*[:=][^·;,|\\n)]*`,
+    "gi"
+  );
+  return text.replace(mention, "$1");
+}
+
+/** Every string below a text key, through `maskFieldMentions`. */
+function maskTextDeep(
+  v: unknown,
+  names: ReadonlySet<string>,
+  depth: number
+): unknown {
+  if (typeof v === "string") return maskFieldMentions(v, names);
+  if (depth > MAX_DEPTH || !v || typeof v !== "object") return v;
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((item) => {
+      const next = maskTextDeep(item, names, depth + 1);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? out : v;
+  }
+  if (!isPlainObject(v)) return v;
+  let out: Node | null = null;
+  for (const [k, child] of Object.entries(v)) {
+    const next = maskTextDeep(child, names, depth + 1);
+    if (next !== child) (out ??= { ...v })[k] = next;
+  }
+  return out ?? v;
 }
 
 /** Prose without the lines that name a hidden field (`value:`, `**value**`). */

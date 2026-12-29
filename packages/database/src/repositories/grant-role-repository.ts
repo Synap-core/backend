@@ -399,6 +399,81 @@ export class GrantRoleRepository {
     return row ? { row, before: current.cannotSee ?? [] } : null;
   }
 
+  // ── A template's team roles (templates, 0597) ───────────────────────────
+
+  /** The live team role a template shipped under `key`, or null. */
+  async findTemplateRole(
+    templateSlug: string,
+    templateKey: string
+  ): Promise<GrantRoleRecord | null> {
+    const [row] = await this.db
+      .select()
+      .from(grantRoles)
+      .where(
+        and(
+          eq(grantRoles.templateSlug, templateSlug),
+          eq(grantRoles.templateKey, templateKey),
+          eq(grantRoles.forPeople, true),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * A team role a template ships: made as `create` makes one, then stamped
+   * with where it came from (`came_from` template, its slug and key) and the
+   * fields it never sees.
+   */
+  async createFromTemplate(
+    createdBy: string,
+    input: GrantRoleInput & {
+      templateSlug: string;
+      templateKey: string;
+      cannotSee: readonly string[];
+    }
+  ): Promise<GrantRoleRecord> {
+    const row = await this.create(createdBy, { ...input, forPeople: true });
+    return (await this.write(row.id, {
+      cameFrom: "template",
+      templateSlug: input.templateSlug,
+      templateKey: input.templateKey,
+      cannotSee: [...new Set(input.cannotSee)].sort(),
+      updatedAt: new Date(),
+    }))!;
+  }
+
+  /**
+   * A template's newer version of a role no person has edited: its content
+   * replaced as `update` replaces it (holders rewritten on a change of base),
+   * its hidden fields too. It stays the template's.
+   */
+  async updateFromTemplate(
+    actorId: string,
+    id: string,
+    input: GrantRoleInput & { cannotSee: readonly string[] }
+  ): Promise<GrantRoleRecord | null> {
+    const row = await this.update(actorId, id, input);
+    if (!row) return null;
+    return this.write(id, {
+      cannotSee: [...new Set(input.cannotSee)].sort(),
+      cameFrom: "template",
+      updatedAt: new Date(),
+    });
+  }
+
+  /**
+   * A person changed a role a template shipped: it is theirs now, and a
+   * template update never overwrites it (it asks instead).
+   */
+  async markEditedByPerson(id: string): Promise<void> {
+    await this.db
+      .update(grantRoles)
+      .set({ cameFrom: "person" })
+      .where(and(eq(grantRoles.id, id), eq(grantRoles.cameFrom, "template")));
+  }
+
   private async write(
     id: string,
     set: Partial<typeof grantRoles.$inferInsert>
