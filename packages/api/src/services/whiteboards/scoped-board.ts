@@ -70,10 +70,7 @@ import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { permits } from "@synap/governance-policy/grants";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
-import {
-  PROJECT_WRITE_ROLES,
-  holdsProjectRole,
-} from "../../utils/project-board.js";
+import { holdsProjectRole } from "../../utils/project-board.js";
 
 const logger = createLogger({ module: "scoped-board" });
 
@@ -215,7 +212,7 @@ async function assertPlaceReadable(
  * May the caller MAKE this place's board? Reading a place is not enough to
  * write a row into it (review of #2474, principled default): a space or
  * junction needs the space's write floor; a project or junction needs the
- * project's: a writing role in it (`PROJECT_WRITE_ROLES`, its owner
+ * project's: a role in it whose base writes (its owner
  * included), or the project's own write floor (a writer of the space it is
  * filed in; a pod-personal project is visible to its owner only, so a caller
  * who sees it may write it). The pod place is the caller's own.
@@ -237,7 +234,7 @@ async function mayMakePlaceBoard(
     ).allowed;
   if (workspaceId && !(await writesSpace(workspaceId))) return false;
   if (projectId && project) {
-    if (await holdsProjectRole(userId, projectId, PROJECT_WRITE_ROLES)) {
+    if (await holdsProjectRole(userId, projectId, "write")) {
       return true;
     }
     return project.workspaceId ? writesSpace(project.workspaceId) : true;
