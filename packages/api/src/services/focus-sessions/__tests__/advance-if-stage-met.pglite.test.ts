@@ -238,9 +238,14 @@ async function runAt(input: {
   subject?: string | null;
   status?: string;
   metadata?: Record<string, unknown>;
+  /** The process names its status property: the session's own read is not the lifecycle's. */
+  statusProperty?: string;
 }): Promise<string> {
   const stages = input.stages ?? STAGES;
-  const subjectProfile = { profileSlug: "post" };
+  const subjectProfile = {
+    profileSlug: "post",
+    ...(input.statusProperty ? { statusProperty: input.statusProperty } : {}),
+  };
   const playbookId = randomUUID();
   await q(
     `insert into playbooks
@@ -688,7 +693,11 @@ describe("a step is never taken over a stage the rule must not leave or enter", 
 });
 
 describe("a failed read leaves the step where it is", () => {
-  /** The lifecycle options of the subject cannot be read while `run` runs. */
+  /**
+   * The lifecycle options of the subject cannot be read while `run` runs. The
+   * process names its status property, so the first read that fails is the
+   * step's own (`readReachedMoveTarget`), not the process loader's.
+   */
   async function whileLifecycleUnreadable<T>(run: () => Promise<T>) {
     await h.client!.exec("alter table property_defs rename to property_defs_x");
     try {
@@ -712,6 +721,7 @@ describe("a failed read leaves the step where it is", () => {
       outputs: [spec()],
       stages: humanOnlyStages,
       subject: post,
+      statusProperty: "status",
     });
     await satisfyClaimsByEvidence({ sessionId: id, userId: USER });
     await whileLifecycleUnreadable(() =>
@@ -737,6 +747,7 @@ describe("a failed read leaves the step where it is", () => {
       ],
       stages: humanOnlyStages,
       subject: post,
+      statusProperty: "status",
     });
     await whileLifecycleUnreadable(() =>
       gradeCriterionAsOwner({
