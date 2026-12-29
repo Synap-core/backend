@@ -24,8 +24,8 @@ import { Button } from "@heroui/react";
 import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { areaLevelsOfPermissions } from "@synap-core/types/grants";
 import type { GrantRole } from "@synap-core/types/grants";
-import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { navHref, personHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
@@ -42,7 +42,8 @@ import {
   roleLine,
   roleName,
   podRoleName,
-  spaceRoleViews,
+  podRoleLevels,
+  type RolesT,
 } from "../../../_lib/access/roles";
 import { FilterChip, ListToolbar } from "../../components/list-page";
 import {
@@ -63,6 +64,7 @@ import {
   type RoleSection,
 } from "../../components/access-grid/who-can-model";
 import { PERMISSIONS_CATALOGS } from "../_lib/copy";
+import { NewRoleDialog } from "../_lib/new-role-dialog";
 import { useCreateRole } from "../_lib/use-create-role";
 import { RoleHoldersMark } from "../_lib/role-holders";
 import { useRolesData } from "../_lib/use-roles";
@@ -99,13 +101,15 @@ function RolesInner() {
     held,
     members,
     custom,
+    team,
     roles,
     holders,
     canManage,
     meta,
     people,
   } = useRolesData({ people: forWho !== "agents" });
-  const newRole = useCreateRole(roles);
+  const newRole = useCreateRole([...roles, ...team]);
+  const [naming, setNaming] = useState(false);
   const wide = useMediaQuery(MD_UP);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
@@ -188,66 +192,67 @@ function RolesInner() {
       );
   }
   if (forWho !== "agents") {
-    for (const p of members.isSuccess ? people : [])
-      holderMarks.set(
-        `pod:${p.role}`,
-        p.holders.length === 0 ? (
-          <span className="text-foreground/45">{tr("role.holders.none")}</span>
-        ) : (
-          <HolderStack
-            max={3}
-            label={tr("role.holders.people", { n: p.holders.length })}
-            holders={p.holders.map((m) => ({
-              id: m.id,
-              name: m.name,
-              kind: "person" as const,
-              href: personHref(m.id),
-            }))}
-          />
-        )
-      );
-    // People by their role over the pod; a person's role is changed on the
-    // person, in People.
+    // Who holds a default row, where the pod says so: a person's role over
+    // the pod (`access.list`). A custom role's holders are not readable yet.
+    const podHolders = new Map(people.map((p) => [p.role as string, p]));
+    const teamRow = (r: (typeof team)[number]) => {
+      const key = r.row.systemKey;
+      const system = key !== null;
+      const held = key ? podHolders.get(key) : undefined;
+      if (held && members.isSuccess)
+        holderMarks.set(
+          `team:${r.id}`,
+          held.holders.length === 0 ? (
+            <span className="text-foreground/45">
+              {tr("role.holders.none")}
+            </span>
+          ) : (
+            <HolderStack
+              max={3}
+              label={tr("role.holders.people", { n: held.holders.length })}
+              holders={held.holders.map((m) => ({
+                id: m.id,
+                name: m.name,
+                kind: "person" as const,
+                href: personHref(m.id),
+              }))}
+            />
+          )
+        );
+      return {
+        key: `team:${r.id}`,
+        name: system ? podRoleName(tr, key, locale) : r.name,
+        line: system ? defaultRoleLine(tr, key) : roleLine(tr, r, words),
+        levels:
+          key === "member"
+            ? podRoleLevels("member")
+            : areaLevelsOfPermissions(r.grant.permissions),
+        href: roleHref(r.id),
+      };
+    };
+    // The roles for people: the five default rows, then the pod's own. One
+    // list; a person is given one on their page (People).
     sections.push({
       key: "people",
       label: t("roles.group.people"),
-      roles: members.isSuccess
-        ? people.map((p) => ({
-            key: `pod:${p.role}`,
-            name: podRoleName(tr, p.role, locale),
-            line: tr(`role.pod.${p.role}.line`),
-            levels: p.levels,
-            href: navHref("members"),
-          }))
-        : [],
-    });
-    // What each role in a space allows. No holders: a person's role differs
-    // from one space to the next.
-    sections.push({
-      key: "space",
-      label: t("roles.group.space"),
-      roles: spaceRoleViews().map((v) => ({
-        key: `member:${v.role}`,
-        name: resolveMemberRoleLabel(v.role, locale),
-        line: tr(`role.member.${v.role}.line`),
-        levels: v.levels,
-        href: navHref("members"),
-      })),
+      roles: stored.isSuccess ? team.map(teamRow) : [],
     });
     notes.push(
-      members.isLoading ? (
+      stored.isLoading ? (
         <ResourceRowSkeleton key="people" count={2} />
+      ) : stored.isError ? (
+        <ResourceRowError
+          key="people"
+          message={t("home.rolesFailed")}
+          onRetry={() => void stored.refetch()}
+        />
       ) : members.isError ? (
         <ResourceRowError
           key="people"
           message={t("home.peopleFailed")}
           onRetry={() => void members.refetch()}
         />
-      ) : (
-        <span key="people" className="type-meta text-foreground/55">
-          {t("roles.peopleReadOnly")}
-        </span>
-      )
+      ) : null
     );
   }
   const rows = roleOnlyRows(sections, folded);
@@ -274,7 +279,7 @@ function RolesInner() {
               {
                 id: "people",
                 label: t("roles.filter.people"),
-                count: people.length + spaceRoleViews().length,
+                count: stored.isSuccess ? team.length : undefined,
               },
             ]}
           />
@@ -286,13 +291,18 @@ function RolesInner() {
               color="primary"
               radius="md"
               startContent={<Plus className="h-4 w-4" />}
-              isLoading={newRole.isPending}
-              onPress={() => newRole.run()}
+              onPress={() => setNaming(true)}
             >
               {t("home.newRole")}
             </Button>
           ) : undefined
         }
+      />
+      <NewRoleDialog
+        isOpen={naming}
+        onClose={() => setNaming(false)}
+        onCreate={(who) => newRole.runFor(who)}
+        isPending={newRole.isPending}
       />
       {held.isError && forWho !== "people" ? (
         // ONE failed read with its way back; the rows then draw no holders.
@@ -316,6 +326,25 @@ function RolesInner() {
       <div className="mt-3 flex flex-col gap-3">{notes}</div>
     </PageShell>
   );
+}
+
+/** What a default row allows, in one line. */
+function defaultRoleLine(
+  tr: RolesT,
+  key: "owner" | "admin" | "editor" | "viewer" | "member"
+): string {
+  switch (key) {
+    case "owner":
+      return tr("role.pod.owner.line");
+    case "admin":
+      return tr("role.pod.admin.line");
+    case "member":
+      return tr("role.pod.member.line");
+    case "editor":
+      return tr("role.member.editor.line");
+    case "viewer":
+      return tr("role.member.viewer.line");
+  }
 }
 
 /** The Roles grid on a phone: each section's roles as rows, each a door. */

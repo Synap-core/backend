@@ -15,6 +15,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { AccessPanel } from "../../../_lib/access/access-panel";
+import { TeamRolePicker } from "../../../_lib/access/team-role-picker";
 import { podRoleName } from "../../../_lib/access/roles";
 import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
@@ -36,6 +37,7 @@ export function PersonMayDo({
   podRole,
   isSelf,
   viewerIsOwner,
+  viewerIsAdmin,
 }: {
   userId: string;
   name: string;
@@ -43,6 +45,7 @@ export function PersonMayDo({
   podRole: PodRole | null;
   isSelf: boolean;
   viewerIsOwner: boolean;
+  viewerIsAdmin: boolean;
 }) {
   const t = useT(CATALOGS);
   return (
@@ -58,6 +61,7 @@ export function PersonMayDo({
             podRole={podRole}
             isSelf={isSelf}
             viewerIsOwner={viewerIsOwner}
+            viewerIsAdmin={viewerIsAdmin}
           />
         ) : undefined
       }
@@ -73,12 +77,14 @@ function PodRoleLead({
   podRole,
   isSelf,
   viewerIsOwner,
+  viewerIsAdmin,
 }: {
   userId: string;
   name: string;
   podRole: PodRole;
   isSelf: boolean;
   viewerIsOwner: boolean;
+  viewerIsAdmin: boolean;
 }) {
   const t = useT(CATALOGS);
   const tr = useT(ROLES_CATALOGS);
@@ -135,6 +141,19 @@ function PodRoleLead({
           {tr(`role.pod.${podRole}.line`)}
         </span>
       </div>
+      {/* A pod member is given a role for the whole pod here; an owner and
+          admins are made by the owner's doors. The pod cannot say which role
+          the pod seat holds yet, so this gives, it does not show. */}
+      {viewerIsAdmin && podRole === "member" ? (
+        <TeamRolePicker
+          userId={userId}
+          at={{ kind: "pod" }}
+          placeName={tr("pick.pod")}
+          seatRole="member"
+          teamRoleId={null}
+          known={false}
+        />
+      ) : null}
       {change}
       {changeOwner.isOpen ? (
         <ChangeOwnerModal isOpen onClose={changeOwner.onClose} />

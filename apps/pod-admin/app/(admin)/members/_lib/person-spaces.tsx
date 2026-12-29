@@ -2,13 +2,14 @@
 
 /**
  * A person's Spaces tab: their seat in each space, with its role. A pod
- * admin changes the role, removes the seat, or invites them to more spaces;
+ * admin picks the role (a default row, or a role for people: team roles,
+ * `TeamRolePicker`), removes the seat, or invites them to more spaces;
  * an owner's seat is shown and never changed here. Listed from the reader's
  * own spaces. The pod is the rule (`updateMemberRole`, `removeMember`): a
  * change may come back as a request waiting for approval.
  */
 
-import { addToast, Button, Select, SelectItem } from "@heroui/react";
+import { addToast, Button } from "@heroui/react";
 import { ArrowRight, Plus, UserMinus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -22,15 +23,12 @@ import { personError } from "../../../_lib/person-error";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { TeamRolePicker } from "../../../_lib/access/team-role-picker";
 import { AddPeopleModal } from "./add-people-modal";
 import { en, fr } from "./copy";
 import type { PodMember } from "./helpers";
 
 const CATALOGS = { en, fr };
-
-/** The roles a seat can be given here; owner is not one of them. */
-const SEAT_ROLES = ["admin", "editor", "viewer"] as const;
-type SeatRole = (typeof SEAT_ROLES)[number];
 
 export function PersonSpaces({
   userId,
@@ -73,13 +71,6 @@ export function PersonSpaces({
       color: "default",
     });
 
-  const setRole = trpc.workspaces.updateMemberRole.useMutation({
-    onSuccess: (res) => {
-      refresh();
-      said(res, t("person.spaces.saved"));
-    },
-    onError: failed,
-  });
   const leave = trpc.workspaces.removeMember.useMutation({
     onSuccess: (res) => {
       refresh();
@@ -127,32 +118,11 @@ export function PersonSpaces({
                 actions={
                   <div className="flex items-center gap-1">
                     {editable ? (
-                      <Select
-                        size="sm"
-                        radius="md"
-                        className="w-32"
-                        aria-label={t("person.spaces.role", {
-                          space: space.name,
-                        })}
-                        selectedKeys={[space.role]}
-                        disallowEmptySelection
-                        isDisabled={setRole.isPending}
-                        onSelectionChange={(keys) => {
-                          const next = [...keys][0] as SeatRole | undefined;
-                          if (next && next !== space.role)
-                            setRole.mutate({
-                              workspaceId: space.id,
-                              userId,
-                              role: next,
-                            });
-                        }}
-                      >
-                        {SEAT_ROLES.map((role) => (
-                          <SelectItem key={role}>
-                            {resolveMemberRoleLabel(role, locale)}
-                          </SelectItem>
-                        ))}
-                      </Select>
+                      <SpaceSeatPicker
+                        userId={userId}
+                        space={space}
+                        disabled={leave.isPending}
+                      />
                     ) : (
                       <span className="type-meta text-foreground/65">
                         {resolveMemberRoleLabel(space.role, locale)}
@@ -215,5 +185,38 @@ export function PersonSpaces({
         isPending={leave.isPending}
       />
     </SectionCard>
+  );
+}
+
+/**
+ * The role picker of one seat: the team role the seat points to is read from
+ * the space's members (`workspaces.listMembers`, one read per space, shared
+ * with the space's own pages). A failed read leaves the picker a GIVE: it
+ * never claims "as their seat" for a pointer it could not read.
+ */
+function SpaceSeatPicker({
+  userId,
+  space,
+  disabled,
+}: {
+  userId: string;
+  space: PodMember["workspaces"][number];
+  disabled: boolean;
+}) {
+  const seats = trpc.workspaces.listMembers.useQuery(
+    { workspaceId: space.id },
+    { staleTime: 30_000 }
+  );
+  const seat = seats.data?.find((m) => m.userId === userId);
+  return (
+    <TeamRolePicker
+      userId={userId}
+      at={{ kind: "space", workspaceId: space.id }}
+      placeName={space.name}
+      seatRole={space.role}
+      teamRoleId={seat?.teamRoleId ?? null}
+      known={Boolean(seat)}
+      isDisabled={disabled || seats.isLoading}
+    />
   );
 }

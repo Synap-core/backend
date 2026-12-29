@@ -1,0 +1,292 @@
+// @vitest-environment jsdom
+/**
+ * Roles for people (team roles) in a real DOM, tRPC stubbed and every write
+ * recorded: "New role" asks what it is for and creates a role FOR PEOPLE;
+ * the people's role picker gives a custom role through `grantRoles.give` and
+ * a default row through the seat's own door; a role wider than the giver's
+ * own is refused by the pod and the picker says why, with a door to the role.
+ * Not covered: the look, the pod's own checks (those are the API's tests).
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+const h = vi.hoisted(() => ({
+  answers: new Map<string, unknown>(),
+  sent: [] as Array<{ path: string; input: unknown }>,
+  /** A write that the pod refuses: path → the error it answers. */
+  refuse: new Map<string, { message: string; data: { code: string } }>(),
+}));
+
+vi.mock("../../../lib/trpc", () => {
+  const leaf = (path: string): unknown =>
+    new Proxy(() => undefined, {
+      get(_t, key: string) {
+        if (key === "useQuery")
+          return () => ({
+            data: h.answers.get(path),
+            isLoading: false,
+            isError: false,
+            isSuccess: h.answers.has(path),
+            error: null,
+            refetch: () => undefined,
+          });
+        if (key === "useMutation")
+          return (opts?: {
+            onSuccess?: (r: unknown, v: unknown) => void;
+            onError?: (e: unknown, v: unknown) => void;
+          }) => ({
+            isPending: false,
+            mutate: (input: unknown) => {
+              h.sent.push({ path, input });
+              const refusal = h.refuse.get(path);
+              if (refusal) opts?.onError?.(refusal, input);
+              else opts?.onSuccess?.({ status: "done", id: "new" }, input);
+            },
+          });
+        if (key === "useUtils") return () => leaf("utils");
+        if (key === "invalidate") return () => Promise.resolve();
+        return leaf(path ? `${path}.${key}` : key);
+      },
+    });
+  return { trpc: leaf("") };
+});
+vi.mock("next/link", () => ({
+  default: ({ children, href }: { children: unknown; href: string }) => (
+    <a href={href}>{children as never}</a>
+  ),
+}));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({}),
+  usePathname: () => "/permissions/roles",
+  useRouter: () => ({ push() {}, replace() {} }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+import RolesPage from "../../(admin)/permissions/roles/page";
+import { TeamRolePicker } from "./team-role-picker";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener() {},
+  removeListener() {},
+  addEventListener() {},
+  removeEventListener() {},
+  dispatchEvent: () => false,
+})) as unknown as typeof window.matchMedia;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const ID = {
+  owner: "a0000000-0000-4000-8000-000000000001",
+  admin: "a0000000-0000-4000-8000-000000000002",
+  editor: "a0000000-0000-4000-8000-000000000003",
+  viewer: "a0000000-0000-4000-8000-000000000004",
+  member: "a0000000-0000-4000-8000-000000000005",
+  field: "b0000000-0000-4000-8000-000000000001",
+  keyRole: "b0000000-0000-4000-8000-000000000002",
+};
+const USER = "u-1";
+const SPACE = "c0000000-0000-4000-8000-000000000001";
+
+const row = (
+  id: string,
+  name: string,
+  extra: Record<string, unknown>
+): Record<string, unknown> => ({
+  id,
+  name,
+  description: "",
+  stored: true,
+  scope: "pod",
+  createdBy: null,
+  forPeople: false,
+  systemKey: null,
+  base: null,
+  acts: {},
+  cameFrom: null,
+  grant: { permissions: ["entity.*.read"] },
+  ...extra,
+});
+const system = (key: string, base: string) =>
+  row(ID[key as keyof typeof ID], key, {
+    forPeople: true,
+    systemKey: key,
+    base,
+    cameFrom: "system",
+  });
+
+function answerRoles() {
+  h.answers.set("grantRoles.list", [
+    system("owner", "owner"),
+    system("admin", "admin"),
+    system("editor", "editor"),
+    system("viewer", "viewer"),
+    system("member", "viewer"),
+    row(ID.field, "Field worker", {
+      forPeople: true,
+      base: "viewer",
+      cameFrom: "person",
+    }),
+    row(ID.keyRole, "Sales helper", {}),
+  ]);
+  h.answers.set("grantRoles.holders", {
+    canManage: true,
+    scope: "pod",
+    roles: [],
+  });
+  h.answers.set("access.list", { holders: [] });
+}
+
+let root: Root | null = null;
+function mount(el: React.ReactElement) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host);
+    root.render(el);
+  });
+}
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  h.answers.clear();
+  h.sent.length = 0;
+  h.refuse.clear();
+});
+
+const button = (label: string) =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label
+  ) ?? null;
+
+/** Choose an option of the picker through its native select (what a form posts). */
+function choose(id: string) {
+  const select = document.querySelector("select");
+  expect(select).toBeTruthy();
+  act(() => {
+    const set = Object.getOwnPropertyDescriptor(
+      HTMLSelectElement.prototype,
+      "value"
+    )!.set!;
+    set.call(select, id);
+    select!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+describe("New role for people", () => {
+  it("asks what it is for, then creates a role for people and lists the people's roles apart from the keys'", async () => {
+    answerRoles();
+    mount(<RolesPage />);
+    // The people's roles are rows of their own: the default rows and the
+    // pod's own; a key role is not among them.
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Field worker");
+    expect(text).toContain("Sales helper");
+    expect(h.sent).toEqual([]);
+
+    await act(async () => button("New role")!.click());
+    // The one question, "People" chosen first.
+    expect(document.body.textContent).toContain("What is it for?");
+    const people = document.querySelector<HTMLInputElement>(
+      'input[type="radio"][value="people"]'
+    );
+    expect(people?.checked).toBe(true);
+    await act(async () => button("Create role")!.click());
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.create"]);
+    expect(h.sent[0]!.input).toMatchObject({
+      forPeople: true,
+      grant: { permissions: ["entity.*.read"] },
+    });
+  });
+
+  it("creates a key role when it is for agents and keys", async () => {
+    answerRoles();
+    mount(<RolesPage />);
+    await act(async () => button("New role")!.click());
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>('input[type="radio"][value="keys"]')!
+        .click()
+    );
+    await act(async () => button("Create role")!.click());
+    expect(h.sent[0]!.input).not.toHaveProperty("forPeople");
+  });
+});
+
+describe("the people's role picker", () => {
+  const space = { kind: "space" as const, workspaceId: SPACE };
+  const picker = (over: Record<string, unknown> = {}) => (
+    <TeamRolePicker
+      userId={USER}
+      at={space}
+      placeName="Brand"
+      seatRole="editor"
+      teamRoleId={null}
+      {...over}
+    />
+  );
+
+  it("reads 'as their seat' by default and offers the roles that fit a space", () => {
+    answerRoles();
+    mount(picker());
+    const options = [...document.querySelectorAll("select option")].map(
+      (o) => o.textContent
+    );
+    expect(options).toContain("As their seat · Editor");
+    expect(options).toContain("Field worker");
+    // Owner is never offered; the key role is not a role for people.
+    expect(options).not.toContain("Owner");
+    expect(options).not.toContain("Sales helper");
+    expect(document.querySelector("select")!.value).toBe(ID.editor);
+  });
+
+  it("gives a custom role to the seat through grantRoles.give", () => {
+    answerRoles();
+    mount(picker());
+    choose(ID.field);
+    expect(h.sent).toEqual([
+      {
+        path: "grantRoles.give",
+        input: { roleId: ID.field, userId: USER, at: space },
+      },
+    ]);
+  });
+
+  it("gives a default row through the seat's own door", () => {
+    answerRoles();
+    mount(picker());
+    choose(ID.viewer);
+    expect(h.sent).toEqual([
+      {
+        path: "workspaces.updateMemberRole",
+        input: { workspaceId: SPACE, userId: USER, role: "viewer" },
+      },
+    ]);
+  });
+
+  it("says why a role wider than the giver's own is refused, with a door to it", () => {
+    answerRoles();
+    h.refuse.set("grantRoles.give", {
+      message:
+        "You cannot make or give a role wider than your own: your role does not allow entity.*.delete.",
+      data: { code: "FORBIDDEN" },
+    });
+    mount(picker());
+    choose(ID.field);
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(
+      "allows more than yours does, so you can’t give it"
+    );
+    expect(alert?.querySelector("a")?.getAttribute("href")).toContain(ID.field);
+  });
+});
