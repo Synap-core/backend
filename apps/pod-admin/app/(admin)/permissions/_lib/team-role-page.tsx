@@ -54,7 +54,7 @@ import {
   ANSWERED_ROLE_ACTS,
   ROLE_ANSWERS,
   answerWithin,
-  isInteractionRoleAct,
+  isNoAskRoleAct,
   maxRoleAnswer,
   roleAnswer,
   type AnsweredRoleAct,
@@ -704,7 +704,7 @@ function ActsSection({
                 const offered = ROLE_ANSWERS.filter(
                   (a) =>
                     answerWithin(a, max) &&
-                    !(a === "asks_first" && isInteractionRoleAct(act))
+                    !(a === "asks_first" && isNoAskRoleAct(act))
                 );
                 return (
                   <div
