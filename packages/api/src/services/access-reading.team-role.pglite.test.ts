@@ -143,4 +143,17 @@ describe("the access reading names the team role a seat holds", () => {
     expect(field.work).toBe("change");
     expect(field.content).toBe("change");
   });
+
+  // Last: it edits the Editor row for the rest of the file.
+  it("an edited default row reads as what it lists, as enforcement reads it", async () => {
+    // An owner narrows Editor to seeing (within its seed, as the write door
+    // allows): a plain editor then reads See, never Change.
+    await q(
+      `update grant_roles set permissions = $1::text[] where system_key = 'editor'`,
+      [["entity.*.read", "document.read", "view.read"]]
+    );
+    const editor = await levelsOf(EDITOR, JOBS);
+    expect(editor.work).not.toBe("change");
+    expect(editor.content).toBe("see");
+  });
 });
