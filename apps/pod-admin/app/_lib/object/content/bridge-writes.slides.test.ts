@@ -1,5 +1,5 @@
 /**
- * A deck saved from its frame (`save_slides`, frame contract 67): it reaches
+ * A deck saved from its frame (`save_slides`, frame contract 66): it reaches
  * the ONE save door as the person, and only for the document the frame was
  * opened on. What the pod said is what the editor reads: the new revision, or
  * that the slides changed since.

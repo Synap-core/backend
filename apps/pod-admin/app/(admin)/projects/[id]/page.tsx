@@ -17,6 +17,10 @@
  * keeps the page named. An old `?layer=` map link lands on the Map page.
  * `/open/project/<id>` lands here for a pod admin (`openRedirect`).
  *
+ * Under the Home, a quiet Sub-projects section (`SubProjects`): its rows, or
+ * one invitation to add one. A sub-project's own page names its parent as a
+ * breadcrumb door in the top bar's lens.
+ *
  * States: loading (the page's skeleton), not found (no Retry: the link is
  * stale), failed (Retry), then the Home (its own failure keeps the lens and
  * says so with Retry, never the invitation).
@@ -28,6 +32,7 @@ import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
+import { SubProjects } from "../../../_lib/sub-projects/sub-projects";
 import { FrameProjectProvider } from "../../../_lib/lens/frame-project";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
@@ -104,6 +109,7 @@ function ProjectPageInner() {
         />
       </FrameProjectProvider>
       <HomePicker scope={homeScope} control={homeControl} />
+      <SubProjects projectId={project.id} />
     </PageShell>
   );
 }

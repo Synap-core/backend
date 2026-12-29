@@ -109,6 +109,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
+import { MadePageShare } from "../../_lib/personalize/made-page-share";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { VersionChip } from "../../_lib/object/time/version-chip";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -212,8 +213,9 @@ export function DocumentView({
     { documentId: id },
     { enabled: query.data?.document.type === "html", retry: false }
   );
-  const madePage = Boolean(madeFrom.data?.madeFrom);
-  // Slides are edited by hand in the pack's own cell (frame contract 67), by
+  const from = madeFrom.data?.madeFrom ?? null;
+  const madePage = from !== null;
+  // Slides are edited by hand in the pack's own cell (frame contract 66), by
   // who may edit them. Anybody else, and a pod without that cell, reads the
   // page, which the pod writes from the slides at every save.
   const deckSubject = {
@@ -224,9 +226,7 @@ export function DocumentView({
   };
   const deckDraws = useDrawsCell(deckSubject, workspaceId);
   const editsDeck =
-    deckDraws &&
-    madeFrom.data?.madeFrom?.recipe.type === "slides" &&
-    query.data?.canEdit === true;
+    deckDraws && from?.recipe.type === "slides" && query.data?.canEdit === true;
 
   if (query.isLoading)
     return frame ? (
@@ -469,7 +469,20 @@ export function DocumentView({
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : undefined
+          : from
+            ? (share) => (
+                <MadePageShare
+                  key={id}
+                  share={share}
+                  pageId={id}
+                  sourceId={from.documentId}
+                  recipe={from.recipe}
+                  paper={from.paper}
+                  workspaceId={workspaceId}
+                  spaceName={spaceName ?? null}
+                />
+              )
+            : undefined
       }
       header={{
         kind: "document",

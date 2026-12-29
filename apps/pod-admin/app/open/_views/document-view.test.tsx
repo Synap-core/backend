@@ -117,6 +117,11 @@ let forcedMode: string | null = null;
 /** `documents.pageSource`'s `madeFrom`: a test may open a made page. */
 let pageMadeFrom: unknown = null;
 const modeAsks: unknown[] = [];
+// The Page button goes on to the page it saved: no router is mounted here.
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRouter: () => ({ push() {}, replace() {} }),
+}));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return {
@@ -266,9 +271,17 @@ describe("/open/document: the header", () => {
         }
       ).shareMadePage;
     expect(asMade()).toBe(false);
-    pageMadeFrom = { documentId: "d0", revision: 1 };
+    pageMadeFrom = {
+      documentId: "d0",
+      revision: 1,
+      recipe: { type: "page", template: "report", settings: {} },
+    };
     try {
       expect(asMade()).toBe(true);
+      // Its one Share stands in the bar at every width, never folded in ⋯.
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
+      expect(out).toMatch(/bg-primary[^>]*>Share<\/button>/);
     } finally {
       pageMadeFrom = null;
     }
@@ -506,7 +519,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     expect(reading).not.toContain("data-document-source");
   });
 
-  describe("slides edited by hand (frame contract 67)", () => {
+  describe("slides edited by hand (frame contract 66)", () => {
     const SLIDES_PACK = {
       bundle: {
         slug: "synap",

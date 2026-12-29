@@ -1792,7 +1792,7 @@ export async function runFrameReadOp(
         params: pageReadParams(str(p.params)),
       });
     }
-    // A deck edited by hand (frame contract 67): its own door, which answers
+    // A deck edited by hand (frame contract 66): its own door, which answers
     // only who may edit the document.
     case "slides.get": {
       const { documentsRouter } = await import("../../routers/documents.js");

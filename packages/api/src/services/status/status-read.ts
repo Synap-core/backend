@@ -373,7 +373,10 @@ async function stageEnteredEvents(
       refs: { sessionId },
       stageKey: e.stageKey,
       fromStage: typeof e.fromStage === "string" ? e.fromStage : null,
-      via: e.via === "approval" ? ("approval" as const) : ("advance" as const),
+      via:
+        e.via === "approval" || e.via === "hands_off_window"
+          ? e.via
+          : ("advance" as const),
     };
   });
 }

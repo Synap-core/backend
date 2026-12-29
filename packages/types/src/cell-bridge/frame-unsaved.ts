@@ -1,5 +1,5 @@
 /**
- * What a frame holds that the pod does not have yet (frame contract 67). An
+ * What a frame holds that the pod does not have yet (frame contract 66). An
  * editor in a frame saves by itself a moment after each change; only the host
  * can hold a person who leaves its page in that moment.
  *

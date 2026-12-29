@@ -69,7 +69,7 @@
  *                     45), answered `{ entityId, fileName, mimeType, size }`.
  *                     A person-gesture op: only a frame its host lets act.
  *
- *   save_slides     → documents.saveSlides (frame contract 67), as the person,
+ *   save_slides     → documents.saveSlides (frame contract 66), as the person,
  *                     only for the document THIS frame was opened on
  *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
  *                     a deck changed since is denied with

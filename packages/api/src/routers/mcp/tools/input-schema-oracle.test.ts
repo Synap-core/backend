@@ -79,7 +79,7 @@ const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
 const BOARD_TOOLS_HONEST =
-  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
+  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the top-left corner; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
 const EVERY_QUESTION_ASKS =
   "a question with no slotLabel is its own ask (one ask path, D2): synap_post_message's kind and slotLabel say so, after the manifest was frozen";
 

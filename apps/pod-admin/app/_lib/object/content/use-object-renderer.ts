@@ -67,7 +67,7 @@ export type RendererPackDefaults = {
   views?: Record<string, string>;
   /** The live document editor (frame contract v6, `defaults.document`). */
   document?: string;
-  /** Where slides are edited by hand (frame contract 67, `defaults.slides`). */
+  /** Where slides are edited by hand (frame contract 66, `defaults.slides`). */
   slides?: string;
   /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
   "command-bar"?: string;

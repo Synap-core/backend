@@ -101,7 +101,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // send carries (`attachmentEntityIds`). A person-gesture op
   // (`CELL_BRIDGE_PERSON_WRITE_OPS`): only a frame its host lets act sends it.
   attach_file: { fileName: "string!", mimeType: "string!", data: "base64!" },
-  // A DECK edited by hand, saved whole (frame contract 67; `slides.get` reads
+  // A DECK edited by hand, saved whole (frame contract 66; `slides.get` reads
   // it). `deck` is the structure, never HTML: the pod checks it, writes the
   // page from it and stores both. `baseRevision` is the revision it was read
   // at: a deck changed since is refused (`data.result: "conflict"`). Not an
@@ -179,7 +179,7 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
  * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
  * integer (a version). `structure!` one object of JSON values, at most
- * `CELL_BRIDGE_MAX_STRUCTURE_CHARS` characters (frame contract 67).
+ * `CELL_BRIDGE_MAX_STRUCTURE_CHARS` characters (frame contract 66).
  */
 export type CellBridgeFieldRule =
   | "string!"

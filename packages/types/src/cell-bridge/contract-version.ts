@@ -525,7 +525,7 @@
  *      its page, as before; any other kind opens as it did. A host on 63
  *      sends no list and drops the placement (a document opens as its
  *      page), so a bundle works on both and need not require 64.
- *  67  a deck edited by hand: the read `slides.get` (`documentId`: the deck
+ *  66  a deck edited by hand: the read `slides.get` (`documentId`: the deck
  *      and the revision to save against, for who may edit it; Synap-only)
  *      and the person-gesture write `save_slides` (`documentId`,
  *      `baseRevision`, `deck`, its own size limit), which the host sends only
@@ -534,8 +534,8 @@
  *      frame says what the pod does not have yet (`synap:unsaved`,
  *      `frame-unsaved.ts`), so the host holds a person who leaves. A
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
- *      that declares `save_slides` needs 67: an older pod refuses the op and
- *      the default, so it holds the bundle. (65 and 66 are left to the two
+ *      that declares `save_slides` needs 66: an older pod refuses the op and
+ *      the default, so it holds the bundle. (65 is left to the
  *      changes open beside it.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 67;
+export const CELL_BRIDGE_CONTRACT_VERSION = 66;

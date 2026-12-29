@@ -444,7 +444,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
   "source.live": ["provider", "kind", "parentId", "cursor"],
   "source.image": ["provider", "kind", "parentId", "id"],
-  // A deck a person edits by hand (frame contract 67; `documents.slides`):
+  // A deck a person edits by hand (frame contract 66; `documents.slides`):
   // `{ state: "ready", deck, revision }`, or why it only reads as a page.
   // Answered to who may EDIT the document alone: it holds the notes its page
   // does not print. `revision` goes back in `save_slides`.
@@ -559,7 +559,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 63: the questions waiting on the person are their work,
     // listed only by Synap's own cells (each drawn by the ask card).
     "sessions.openAsks",
-    // Frame contract 67: a deck's structure and its notes, for the editor.
+    // Frame contract 66: a deck's structure and its notes, for the editor.
     "slides.get",
   ]);
 

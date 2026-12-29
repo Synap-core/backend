@@ -45,12 +45,12 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
-        // Frame contract 67: a deck edited by hand.
+        // Frame contract 66: a deck edited by hand.
         "save_slides",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, and from 67 a deck's save.
+    // a room's attachment, and from 66 a deck's save.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
@@ -504,7 +504,7 @@ describe("the palette brain's writes (frame contract 39)", () => {
   });
 });
 
-describe("a deck's save (save_slides, frame contract 67)", () => {
+describe("a deck's save (save_slides, frame contract 66)", () => {
   const save = (deck: unknown, baseRevision: unknown = 3) =>
     pickBridgeWritePayload("save_slides", {
       documentId: ID,

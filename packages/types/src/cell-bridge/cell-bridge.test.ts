@@ -569,7 +569,7 @@ describe("the read allowlist", () => {
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
-        // Frame contract 67: a deck edited by hand.
+        // Frame contract 66: a deck edited by hand.
         "slides.get",
       ].sort()
     );
