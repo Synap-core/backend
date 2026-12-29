@@ -9,6 +9,8 @@
  *                           with Back to working copy; the editor is never
  *                           mounted and nothing offers an edit. A draft also
  *                           offers Make release (the pod decides who may).
+ *                           Older than the document's release, the bar also
+ *                           says so and opens that release.
  *   ?compare=<ref>[&at=…]   what changed between two versions (the working
  *                           copy when `at` is absent): the counts first, the
  *                           changes on demand, drawn by the ONE text diff the
@@ -44,6 +46,7 @@ import { documentContent, documentFormat } from "../content/document-model";
 import { TIME_CATALOGS, type en } from "./copy";
 import { MakeRelease } from "./make-release";
 import { useDocumentVersions } from "./use-document-versions";
+import { readingOn } from "./versions-model";
 import { WORKING_COPY, type VersionAddress } from "./version-address";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { readableError } from "../../../../lib/format";
@@ -297,6 +300,7 @@ function VersionRead({
   const isDraft = !answer.at.isLatest && !answer.at.release;
   const content = documentContent(null, answer);
   const model = versions.model;
+  const newer = readingOn(model, answer.at.versionId ?? at)?.newer ?? null;
 
   return (
     <div data-version-reading="read" className="flex h-full min-h-0 flex-col">
@@ -310,8 +314,24 @@ function VersionRead({
           <span className="whitespace-nowrap rounded-full border border-foreground/15 px-1.5 type-meta text-foreground/70">
             {t("reading.readOnly")}
           </span>
+          {newer && (
+            <span data-version-newer-said="" className="block">
+              {t("newer.exists", { n: newer.number })}
+            </span>
+          )}
         </p>
         <div className="flex flex-wrap gap-2">
+          {newer && (
+            <Button
+              size="sm"
+              variant="flat"
+              radius="full"
+              data-version-newer={newer.id}
+              onPress={() => go({ at: newer.id, compare: null })}
+            >
+              {t("newer.open")}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="flat"

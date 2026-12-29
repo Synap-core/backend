@@ -10,6 +10,7 @@ import {
   LINE_DRAFTS,
   chipState,
   foldLine,
+  readingOn,
   versionsModel,
   type LineMark,
   type VersionListPage,
@@ -65,6 +66,43 @@ const page = (
 const ok = (...pages: VersionListPage[]): VersionsRead => ({
   status: "ok",
   pages,
+});
+
+describe("the version a page reads, among the others", () => {
+  const r1 = release("r-1", 300, 1, "Pricing agreed");
+  const r2 = release("r-2", 100, 2);
+  const rows = [agent("a-3", 10), r2, row("d-1", 200), r1, row("d-0", 400)];
+  const m = versionsModel(
+    { releases: ok(page([r2, r1], "r-2")), all: ok(page(rows, "r-2")) },
+    null
+  );
+  const newerThan = (at: string | null) =>
+    readingOn(m, at)?.newer?.number ?? null;
+
+  it("an older release, by id, number or label, has a newer one", () => {
+    for (const at of ["r-1", "1", "Pricing agreed"]) {
+      expect(readingOn(m, at)).toMatchObject({ id: "r-1" });
+      expect(newerThan(at)).toBe(2);
+    }
+  });
+
+  it("the document's release has none, however it is named", () => {
+    for (const at of ["r-2", "2", "released"]) {
+      expect(readingOn(m, at)).toMatchObject({ id: "r-2", newer: null });
+    }
+  });
+
+  it("a draft: only when the release came after it", () => {
+    expect(newerThan("d-0")).toBe(2);
+    expect(newerThan("d-1")).toBe(2);
+    expect(newerThan("a-3")).toBeNull();
+  });
+
+  it("claims nothing of the working copy or of a version it does not hold", () => {
+    expect(readingOn(m, null)).toBeNull();
+    expect(readingOn(m, "unknown")).toBeNull();
+    expect(readingOn({ ...m, status: "loading" }, "r-1")).toBeNull();
+  });
 });
 
 describe("the versions model", () => {

@@ -33,6 +33,11 @@ import {
   bodyPlacementFor,
   withPlacementWarning,
 } from "../../../services/entity-body/body-placement.js";
+import { documentHomeFor } from "../../../services/document-home/document-home.js";
+import {
+  findDocumentSiblings,
+  withSimilarWarning,
+} from "../../../services/document-siblings/find-siblings.js";
 import type { Context } from "hono";
 import type { HubVariables } from "./_shared.js";
 
@@ -221,13 +226,39 @@ export function registerDocumentsRoutes(app: HubHono): void {
           : body.workspaceId === null
             ? null
             : undefined;
-      const result = await caller.documents.createDocument({
+      const placedIn = placement ? placement.workspaceId : named;
+      // A new version of a document the person has: SAID on the receipt, never
+      // refused (the MCP doors refuse). The callers of this route run
+      // unattended, and nobody would answer a refusal. Looked up before the
+      // create, which would find itself.
+      const type = body.type ?? "markdown";
+      const siblings =
+        body.title && !body.url && (type === "markdown" || type === "text")
+          ? await findDocumentSiblings({
+              userId: acting.userId,
+              agentUserId: resolvedAgentUserId,
+              title: body.title,
+              sessionId,
+              forAnObject: !!body.entityId,
+              space: async () =>
+                (
+                  await documentHomeFor({
+                    userId: acting.userId,
+                    agentUserId: resolvedAgentUserId,
+                    named: placedIn,
+                    sessionId,
+                    focus: workspaceId,
+                  })
+                ).workspaceId,
+            })
+          : { same: [], similar: [] };
+      const created = await caller.documents.createDocument({
         userId: acting.userId,
-        workspaceId: placement ? placement.workspaceId : named,
+        workspaceId: placedIn,
         ...(workspaceId ? { focusWorkspaceId: workspaceId } : {}),
         title: body.title,
         content: body.content ?? "",
-        type: body.type ?? "markdown",
+        type,
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
         ...(body.expectedLabel ? { expectedLabel: body.expectedLabel } : {}),
@@ -239,6 +270,13 @@ export function registerDocumentsRoutes(app: HubHono): void {
           : {}),
         ...(body.reads !== undefined ? { reads: body.reads } : {}),
       });
+      // A retry answered with the first document is not its own sibling.
+      const result = withSimilarWarning(
+        created,
+        [...siblings.same, ...siblings.similar].filter(
+          (d) => d.id !== created.id
+        )
+      );
       if (!body.entityId) return jsonGoverned(c, result);
       return jsonGoverned(
         c,

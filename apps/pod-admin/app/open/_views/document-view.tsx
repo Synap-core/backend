@@ -513,7 +513,14 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} madePage={madePage} />
               ))}
-            <VersionChip documentId={id} />
+            <VersionChip
+              documentId={id}
+              reading={
+                past && version.address.compare === null
+                  ? version.address.at
+                  : null
+              }
+            />
           </>
         ),
       }}

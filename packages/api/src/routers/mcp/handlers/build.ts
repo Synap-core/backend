@@ -93,6 +93,13 @@ import {
   PLAYBOOK_STAGES_PAGE_DEFAULT,
   PLAYBOOK_STAGES_PAGE_MAX,
 } from "./shared.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  readWhyNew,
+  reasonWithWhyNew,
+  siblingGate,
+  surfaceDocument,
+} from "./document-siblings.js";
 import type { ToolArgs } from "../define-tool.js";
 import type { PlaybookStageInput } from "../../../schemas/playbook-stage.js";
 import {
@@ -776,24 +783,46 @@ export const buildHandlers = {
       bodyWorkspaceId: ((args.spec ?? {}) as SurfaceSpec).workspaceId,
     });
     if (offKey) return surfaceAnswer(toolName, offKey);
+    const spec = (args.spec ?? {}) as SurfaceSpec;
+    // A document that is a new version of an existing one is an edit of it
+    // (the rule of `synap_create_document`); a link has no body to edit.
+    const whyNew = readWhyNew(args.whyNew);
+    const siblings = await siblingGate(
+      ctx,
+      args.body === "document" && spec.url === undefined
+        ? [
+            surfaceDocument(ctx, {
+              anchor: args.anchor,
+              title: args.title,
+              workspaceId: spec.workspaceId,
+            }),
+          ]
+        : [],
+      whyNew
+    );
+    if (siblings.refusal) return siblings.refusal;
+    const reasoning = reasonWithWhyNew(readReasoning(args), whyNew);
     const outcome = await createSurface(
       {
         userId,
         agentUserId: agentUserId ?? null,
         sessionId: sessionId ?? null,
-        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+        ...(reasoning ? { reasoning } : {}),
         door: toolName,
       },
       {
         anchor: args.anchor,
         body: args.body,
         title: args.title,
-        spec: (args.spec ?? {}) as SurfaceSpec,
+        spec,
         ...(args.slot !== undefined ? { slot: args.slot } : {}),
         ...(args.label !== undefined ? { label: args.label } : {}),
       }
     );
-    return surfaceAnswer(toolName, outcome);
+    return surfaceAnswer(
+      toolName,
+      withSimilarWarning(outcome, siblings.similar)
+    );
   },
   /**
    * Put an existing surface on one object, or take it off (`detach: true`):

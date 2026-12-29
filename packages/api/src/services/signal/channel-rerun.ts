@@ -48,6 +48,11 @@ export interface ResolvedChannelRerun {
   boundEntityId: string | null;
   automationId: string;
   automationName: string | null;
+  /**
+   * The automation fires for this channel on its own (it is on the channel's
+   * stack). False: an automation named by hand that is not bound to it.
+   */
+  firesForChannel: boolean;
   /** Inbound external messages in scope for this sweep (floored + capped). */
   scanned: number;
 }
@@ -110,6 +115,7 @@ export async function resolveChannelRerun(input: {
   let target = input.automationId
     ? (stack.automations.find((a) => a.id === input.automationId) ?? null)
     : pickPrimaryChannelAutomation(stack.automations);
+  const firesForChannel = target !== null;
 
   if (!target && input.automationId) {
     // An explicit automation that isn't bound to this channel is still a
@@ -151,6 +157,7 @@ export async function resolveChannelRerun(input: {
     boundEntityId: channel.contextObjectId,
     automationId: target.id,
     automationName: target.name,
+    firesForChannel,
     scanned: rows.length,
   };
 }
