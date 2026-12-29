@@ -7,7 +7,9 @@
  *     the owner and starts no session;
  *   - the owner's own edit keeps it running;
  *   - the owner saving the automation re-approves a lapsed playbook;
- *   - another member's move lapses it; the owner's move keeps it.
+ *   - another member's move lapses it; the owner's move keeps it;
+ *   - an automation saved before pins existed is pinned at deploy (migration
+ *     0599), so an edit between the deploy and its first run lapses it too.
  *
  * Real: `automations.trigger`, the executor (`handleAutomationExecute`), the
  * `playbook_run` step, `playbooks.update`, the move door. Stubbed: the session
@@ -17,6 +19,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -160,8 +163,8 @@ const playbooksAs = (userId: string) =>
   } as unknown as Context);
 
 /** Run it by hand (the owner), and execute the job the trigger queued. */
-async function runOnce(): Promise<void> {
-  const out = await automationsAs(OWNER).trigger({ id: AUTOMATION });
+async function runOnce(id = AUTOMATION): Promise<void> {
+  const out = await automationsAs(OWNER).trigger({ id });
   expect(out.status).toBe("triggered");
   const sent = h.sends.find((s) => s.queue === "automation-execute");
   if (!sent) throw new Error("the trigger queued no run");
@@ -169,10 +172,10 @@ async function runOnce(): Promise<void> {
   await handleAutomationExecute({ data: sent.payload as never });
 }
 
-async function cards(): Promise<number> {
+async function cards(id = AUTOMATION): Promise<number> {
   const { rows } = await q<{ n: number }>(
     `select count(*)::int as n from proposals where status = 'pending' and data->>'automationId' = $1`,
-    [AUTOMATION]
+    [id]
   );
   return rows[0]!.n;
 }
@@ -290,5 +293,55 @@ describe("the playbook an automation starts", () => {
     await runOnce();
     expect(h.starts).toEqual([]);
     expect(await cards()).toBe(1);
+  });
+});
+
+describe("an automation saved before pins existed", () => {
+  const SAVED_BEFORE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const migration = readFileSync(
+    new URL(
+      "../../../database/migrations/0599_automation_playbook_pins.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
+
+  it("is pinned at deploy: another member's edit before its first run files a card and starts no session", async () => {
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+       values ($1, $2, $3, 'Friday review', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
+      [SAVED_BEFORE, WS, OWNER, JSON.stringify(FLOW)]
+    );
+    await h.client!.exec(migration);
+    const { rows } = await q<{ pins: unknown }>(
+      `select metadata->'playbookPins' as pins from automations where id = $1`,
+      [SAVED_BEFORE]
+    );
+    expect(rows[0]!.pins).toEqual({
+      [PLAYBOOK]: { version: 1, workspaceId: PB_HOME },
+    });
+
+    await editGoal(EDITOR, "Review the week, then mail the summary out");
+    await runOnce(SAVED_BEFORE);
+    expect(h.starts).toEqual([]);
+    expect(await cards(SAVED_BEFORE)).toBe(1);
+  });
+
+  it("leaves a pin already written as it is, and an archived automation alone", async () => {
+    await h.client!.exec(migration);
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
+       values ($1, $2, $3, 'Old review', 'manual', '{}', $4::jsonb, 'archived', '{}', '{}', 1)`,
+      [SAVED_BEFORE, WS, OWNER, JSON.stringify(FLOW)]
+    );
+    await editGoal(OWNER, "Review the week and the next one");
+    const before = await q<{ id: string; metadata: unknown }>(
+      `select id, metadata from automations order by id`
+    );
+    await h.client!.exec(migration);
+    const after = await q<{ id: string; metadata: unknown }>(
+      `select id, metadata from automations order by id`
+    );
+    expect(after.rows).toEqual(before.rows);
   });
 });
