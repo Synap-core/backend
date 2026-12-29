@@ -8,9 +8,13 @@
  * does it. The pure half is `person-share-model.ts`.
  *
  * The acts: send a copy (`shares.shareViewCopy`, with the columns that were
- * just named), add somebody to the view's space (`workspaces.addMember`, only
- * when the pod says this person may), stop (`shares.unsharePage`). Live needs
- * no act: they already open it, and are sent the link.
+ * just named; what it came to says the rows it really holds), add somebody to
+ * the view's space (`workspaces.addMember`, only when the pod says this person
+ * may), stop (`shares.unsharePage`). Live needs no act: they already open it,
+ * and are sent the link.
+ *
+ * Adding somebody opens the WHOLE space to them, so it is never what Enter
+ * does, and a copy stands beside it as the smaller choice, filled.
  *
  * ONE state per page, held OUTSIDE the popover (`usePersonShare`, from
  * `WithShare`), so an invite link given once is still there when it reopens.
@@ -39,6 +43,8 @@ import {
 } from "./page-people-model";
 import {
   copiesReadOf,
+  copyOf,
+  copyWords,
   inviteLinkPath,
   standingReadOf,
   standingWords,
@@ -48,6 +54,7 @@ import {
   type StandingRead,
   type ViewCopyHolder,
   type ViewShareFailure,
+  type ViewStanding,
 } from "./person-share-model";
 
 /** What Share can share with a person here. A view, today. */
@@ -74,7 +81,10 @@ export interface PersonShare {
   onOpen: () => void;
   onRetry: () => void;
   onEmail: (value: string) => void;
+  /** Send the copy on offer. */
   onSubmit: () => void;
+  /** Add them to the view's space, when the pod says this person may. */
+  onAdd: () => void;
   onAskStop: (shareId: string | null) => void;
   onStop: (holder: ViewCopyHolder) => void;
   onCopyResult: (ok: boolean) => void;
@@ -86,6 +96,7 @@ export const ASK_AFTER_MS = 400;
 const FAILED_WORDS = {
   changed: "share.view.failed.changed",
   notAllowed: "share.view.notAllowed",
+  often: "share.view.failed.often",
   unsure: "share.view.failed.unsure",
 } as const satisfies Record<ViewShareFailure, ExportCopyKey>;
 
@@ -199,13 +210,23 @@ export function usePersonShare(
     void run("send", async () => {
       const result = await share.mutateAsync({ viewId, email: asked, columns });
       const invite = pageInviteOf(result, asked);
-      const words = t(SENT_WORDS[invite.kind], {
+      const came = t(SENT_WORDS[invite.kind], {
         email: invite.email,
         mail:
           invite.kind === "copyLink"
             ? t(`share.page.mail.${invite.issue}`)
             : "",
       });
+      // The rows as they went, which may not be the ones counted before.
+      const words =
+        result.status === "proposed"
+          ? came
+          : `${came} ${t(
+              result.copy.more
+                ? "share.view.sent.rows.more"
+                : "share.view.sent.rows",
+              { rows: result.copy.rows }
+            )}`;
       const token = "token" in invite ? invite.token : null;
       return {
         words,
@@ -238,7 +259,7 @@ export function usePersonShare(
         result.status === "proposed"
           ? "share.view.added.proposed"
           : "share.view.added",
-        { name: blocked.name ?? asked, space: blocked.space.name }
+        { email: asked, space: blocked.space.name }
       );
       return {
         words,
@@ -256,7 +277,8 @@ export function usePersonShare(
     invalid,
     standing,
     hasNextMove:
-      now?.mode === "copy" || (now?.mode === "live_blocked" && !!now.add),
+      !!now &&
+      (!!copyOf(now) || (now.mode === "live_blocked" && now.add !== null)),
     pending,
     failure,
     outcome,
@@ -285,8 +307,11 @@ export function usePersonShare(
         return;
       }
       // Enter before the pod answered does nothing: it was not said yet.
-      if (now?.mode === "copy") sendCopy(now.copy.columns.map((c) => c.key));
-      else if (now?.mode === "live_blocked" && now.add) {
+      const copy = now && copyOf(now);
+      if (copy) sendCopy(copy.columns.map((c) => c.key));
+    },
+    onAdd: () => {
+      if (now?.mode === "live_blocked" && now.add) {
         addToSpace(now, now.add.userId);
       }
     },
@@ -412,48 +437,96 @@ function ShareForm({
             onRetry={person.onRetry}
           />
         )}
+        {standing.state === "often" && (
+          <p className={LINE} role="status">
+            {t("share.view.failed.often")}
+          </p>
+        )}
         {standing.state === "read" && (
-          <>
-            {/* Announced: it is what the next press does. */}
-            <div
-              role="status"
-              className="flex flex-col gap-1"
-              data-person-standing={standing.standing.mode}
-            >
-              {standingWords(standing.standing, email, has, t).map(
-                (words, i) => (
-                  <p
-                    key={words}
-                    className={
-                      i === 0
-                        ? "type-meta leading-relaxed text-foreground"
-                        : LINE
-                    }
-                  >
-                    {words}
-                  </p>
-                )
-              )}
-            </div>
-            {person.hasNextMove && (
-              <Button
-                type="submit"
-                size="sm"
-                color="primary"
-                variant="solid"
-                radius="md"
-                isLoading={person.pending !== null}
-              >
-                {standing.standing.mode === "live_blocked"
-                  ? t("share.view.blocked.add", {
-                      space: standing.standing.space.name,
-                    })
-                  : t("share.view.copy.send")}
-              </Button>
-            )}
-          </>
+          <Standing
+            person={person}
+            standing={standing.standing}
+            email={email}
+            has={has}
+          />
         )}
       </form>
+    </>
+  );
+}
+
+function Standing({
+  person,
+  standing,
+  email,
+  has,
+}: {
+  person: PersonShare;
+  standing: ViewStanding;
+  email: string;
+  /** They hold a copy already: sending again replaces it. */
+  has: boolean;
+}) {
+  const t = exportT();
+  const copy = copyOf(standing);
+  const add = standing.mode === "live_blocked" ? standing.add : null;
+  return (
+    <>
+      {/* Announced: it is what the next press does. */}
+      <div
+        role="status"
+        className="flex flex-col gap-1"
+        data-person-standing={standing.mode}
+      >
+        {standingWords(standing, email, t).map((words, i) => (
+          <p
+            key={words}
+            className={
+              i === 0 ? "type-meta leading-relaxed text-foreground" : LINE
+            }
+          >
+            {words}
+          </p>
+        ))}
+      </div>
+      {add && standing.mode === "live_blocked" && (
+        <Button
+          size="sm"
+          color={copy ? "default" : "primary"}
+          variant={copy ? "bordered" : "solid"}
+          radius="md"
+          isLoading={person.pending === "add"}
+          onPress={person.onAdd}
+        >
+          {t("share.view.blocked.add", { space: standing.space.name })}
+        </Button>
+      )}
+      {copy && (
+        <>
+          <div className="flex flex-col gap-1" data-person-copy="">
+            {[
+              ...(standing.mode === "live_blocked"
+                ? [t("share.view.blocked.orCopy")]
+                : []),
+              ...copyWords(copy, has, t),
+            ].map((words) => (
+              <p key={words} className={LINE}>
+                {words}
+              </p>
+            ))}
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            color="primary"
+            variant="solid"
+            radius="md"
+            isLoading={person.pending === "send"}
+          >
+            {t("share.view.copy.send")}
+          </Button>
+        </>
+      )}
     </>
   );
 }

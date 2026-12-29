@@ -14,6 +14,8 @@ import {
 import { exportT } from "../export/copy";
 import {
   copiesReadOf,
+  copyOf,
+  copyWords,
   inviteLinkPath,
   standingReadOf,
   standingWords,
@@ -30,8 +32,14 @@ beforeEach(() => {
 afterEach(() => setAmbientCatalogLocale(was));
 
 const ANA = "ana@x.test";
-const words = (standing: ViewStanding, has = false) =>
-  standingWords(standing, ANA, has, exportT()).join(" ");
+/** Everything on screen for this standing: what it does, and what a copy holds. */
+const words = (standing: ViewStanding, has = false) => {
+  const copy = copyOf(standing);
+  return [
+    ...standingWords(standing, ANA, exportT()),
+    ...(copy ? copyWords(copy, has, exportT()) : []),
+  ].join(" ");
+};
 const COPY = {
   rows: 12,
   more: false,
@@ -44,9 +52,9 @@ const COPY = {
 
 describe("standingWords", () => {
   it("an outsider gets a copy as it is now, with its rows and columns", () => {
-    const said = words({ mode: "copy", name: null, copy: COPY });
+    const said = words({ mode: "copy", here: false, copy: COPY });
     expect(said).toBe(
-      "ana@x.test is not on this pod: they get a copy as it is now. Rows: 12. Columns: Title, Budget."
+      "ana@x.test is not on your team here: they get a copy as it is now. Rows: 12. Columns: Title, Budget."
     );
   });
 
@@ -54,7 +62,7 @@ describe("standingWords", () => {
     const said = words(
       {
         mode: "copy",
-        name: null,
+        here: false,
         copy: { ...COPY, rows: 500, more: true, leftOut: ["Company"] },
       },
       true
@@ -66,16 +74,18 @@ describe("standingWords", () => {
   });
 
   it("a member the view can't be opened to live is told apart from an outsider", () => {
-    const said = words({ mode: "copy", name: "Ana", copy: COPY });
-    expect(said).toContain("Ana is on this pod, but this view is in no space");
-    expect(said).not.toContain("is not on this pod");
+    const said = words({ mode: "copy", here: true, copy: COPY });
+    expect(said).toContain(
+      "ana@x.test is on your team here, but this view is in no space"
+    );
+    expect(said).not.toContain("is not on your team here");
   });
 
   it("a teammate sees it live, with how many of these rows, and is sent the link", () => {
     const live = (rows: Extract<ViewStanding, { mode: "live" }>["rows"]) =>
-      words({ mode: "live", name: "Ana", rows });
+      words({ mode: "live", rows });
     expect(live({ seen: 40, of: 40, more: false })).toBe(
-      "Ana is on this pod: they see the live view. They see all the rows you see (40). They aren’t notified: copy the link above and send it to them."
+      "ana@x.test is on your team here: they see the live view. They see all the rows you see (40). They aren’t notified: copy the link above and send it to them."
     );
     expect(live({ seen: 12, of: 40, more: false })).toContain(
       "They see 12 of the 40 rows you see."
@@ -95,12 +105,14 @@ describe("standingWords", () => {
   it("somebody who can't open it: what adding them opens, or who can", () => {
     const blocked = {
       mode: "live_blocked" as const,
-      name: "Ana",
+      copy: null,
       space: { id: "w", name: "Sales" },
     };
     const mine = words({ ...blocked, add: { userId: "u" }, admins: [] });
     expect(mine).toContain("can’t open this view");
-    expect(mine).toContain("everything in Sales, not only this view");
+    expect(mine).toContain(
+      "the Viewer role in Sales: they can read everything in it, not only this view"
+    );
     expect(words({ ...blocked, add: null, admins: ["Ada", "Bo"] })).toContain(
       "Ask Ada, Bo to add them to Sales."
     );
@@ -111,7 +123,7 @@ describe("standingWords", () => {
 
   it("each reason nothing can go has its own sentence", () => {
     const said = (["type", "policy", "filter", "nothing"] as const).map((why) =>
-      words({ mode: "no_copy", name: null, why })
+      words({ mode: "no_copy", here: false, why })
     );
     expect(new Set(said).size).toBe(4);
     expect(said[0]).toContain("only a table or a list");
@@ -133,6 +145,11 @@ describe("standingReadOf", () => {
     expect(at()).toBe("read");
     expect(at({ typed: "other@x.test" })).toBe("checking");
     expect(at({ typed: "ana@" })).toBe("none");
+  });
+  it("asked too often is its own state, never a failure to try again", () => {
+    expect(at({ error: { data: { code: "TOO_MANY_REQUESTS" } } })).toBe(
+      "often"
+    );
   });
   it("a failed read is a failure, even with an old answer in memory", () => {
     expect(at({ error: {} })).toBe("failed");

@@ -19,6 +19,10 @@ export type ViewCopies = Out["listViewCopies"];
 export type ViewCopyHolder = ViewCopies["people"][number];
 type CopyPreview = Extract<ViewStanding, { mode: "copy" }>["copy"];
 
+/** The copy this standing offers, if any. */
+export const copyOf = (standing: ViewStanding): CopyPreview | null =>
+  "copy" in standing ? standing.copy : null;
+
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** An address worth sending: the door's own shape check, trimmed. */
@@ -52,6 +56,8 @@ export type StandingRead =
   | { state: "none" }
   | { state: "checking" }
   | { state: "failed" }
+  /** Too many addresses asked about: the pod answers again later. */
+  | { state: "often" }
   | { state: "read"; standing: ViewStanding };
 
 export function standingReadOf(input: {
@@ -65,6 +71,9 @@ export function standingReadOf(input: {
   if (input.typed.trim().toLowerCase() !== input.asked) {
     return { state: "checking" };
   }
+  if (input.error?.data?.code === "TOO_MANY_REQUESTS") {
+    return { state: "often" };
+  }
   if (input.error) return { state: "failed" };
   return input.data
     ? { state: "read", standing: input.data }
@@ -76,54 +85,51 @@ type Say = ReturnType<typeof exportT>;
 const columnName = (column: CopyPreview["columns"][number], t: Say): string =>
   column.core ? t(`share.view.col.${column.core}`) : column.label;
 
+/** What a copy holds, in sentences: said beside the button that sends it. */
+export function copyWords(copy: CopyPreview, has: boolean, t: Say): string[] {
+  return [
+    ...(has ? [t("share.view.copy.again")] : []),
+    `${t(copy.more ? "share.view.copy.rows.more" : "share.view.copy.rows", {
+      rows: copy.rows,
+    })} ${t("share.view.copy.columns", {
+      columns: copy.columns.map((c) => columnName(c, t)).join(", "),
+    })}`,
+    ...(copy.leftOut.length > 0
+      ? [t("share.view.copy.leftOut", { columns: copy.leftOut.join(", ") })]
+      : []),
+  ];
+}
+
 /** What sharing with `email` does, in sentences, before anything is pressed. */
 export function standingWords(
   standing: ViewStanding,
   email: string,
-  /** They hold a copy already: sending again replaces it. */
-  has: boolean,
   t: Say
 ): string[] {
-  const name = ("name" in standing && standing.name) || email;
   switch (standing.mode) {
     case "self":
       return [t("share.view.self")];
-    case "copy": {
-      const { copy } = standing;
+    case "copy":
       return [
-        standing.name
-          ? t("share.view.copy.member", { name })
-          : t("share.view.copy", { email }),
-        ...(has ? [t("share.view.copy.again")] : []),
-        `${t(copy.more ? "share.view.copy.rows.more" : "share.view.copy.rows", {
-          rows: copy.rows,
-        })} ${t("share.view.copy.columns", {
-          columns: copy.columns.map((c) => columnName(c, t)).join(", "),
-        })}`,
-        ...(copy.leftOut.length > 0
-          ? [
-              t("share.view.copy.leftOut", {
-                columns: copy.leftOut.join(", "),
-              }),
-            ]
-          : []),
+        t(standing.here ? "share.view.copy.here" : "share.view.copy", {
+          email,
+        }),
       ];
-    }
     case "no_copy":
       return [
         standing.why === "type"
           ? t(
-              standing.name
-                ? "share.view.none.type.member"
+              standing.here
+                ? "share.view.none.type.here"
                 : "share.view.none.type",
-              { name }
+              { email }
             )
           : t(`share.view.none.${standing.why}`),
       ];
     case "live": {
       const { rows } = standing;
       return [
-        t("share.view.live", { name }),
+        t("share.view.live", { email }),
         ...(rows && rows.of > 0 ? [liveRowsWords(rows, t)] : []),
         t("share.view.live.send"),
       ];
@@ -131,7 +137,8 @@ export function standingWords(
     case "live_blocked": {
       const space = standing.space.name;
       return [
-        t("share.view.blocked", { name, space }),
+        t("share.view.blocked", { email, space }),
+        // The whole space, not this view: said before the button that does it.
         standing.add
           ? t("share.view.blocked.reach", { space })
           : standing.admins.length > 0
@@ -160,12 +167,13 @@ function liveRowsWords(
   });
 }
 
-export type ViewShareFailure = "changed" | "notAllowed" | "unsure";
+export type ViewShareFailure = "changed" | "notAllowed" | "often" | "unsure";
 
 /** Why an act did not go: the pod refused (nothing was done), or no answer came. */
 export function viewShareFailureOf(error: unknown): ViewShareFailure {
   const code = (error as ReadError)?.data?.code;
   if (code === "FORBIDDEN") return "notAllowed";
+  if (code === "TOO_MANY_REQUESTS") return "often";
   return code === "CONFLICT" ||
     code === "BAD_REQUEST" ||
     code === "PRECONDITION_FAILED" ||

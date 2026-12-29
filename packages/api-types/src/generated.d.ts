@@ -39140,36 +39140,38 @@ export type ViewPersonStanding =
 	mode: "self";
 }
 /**
- * `name`: somebody on this pod whom the view can't be opened to live, because
- * it is in no space. Null for anybody else.
+ * `here`: somebody on this pod, but the view is in no space, so it can't be
+ * opened to them live.
  */
  | {
 	copy: ViewCopyPreview;
+	here: boolean;
 	mode: "copy";
-	name: string | null;
 } | {
+	here: boolean;
 	mode: "no_copy";
-	name: string | null;
 	why: "filter" | "nothing" | "policy" | "type";
 }
 /** They open it now. `rows`: of the rows the sharer sees, how many they do. */
  | {
 	mode: "live";
-	name: string | null;
 	rows: {
 		more: boolean;
 		of: number;
 		seen: number;
 	} | null;
 }
-/** They can't open it yet. `add`: the sharer may add them to its space. */
+/**
+ * They can't open it yet. `add`: the sharer may add them to its space, which
+ * opens ALL of it. `copy`: the smaller choice, when a copy can be made.
+ */
  | {
 	add: {
 		userId: string;
 	} | null;
 	admins: string[];
+	copy: ViewCopyPreview | null;
 	mode: "live_blocked";
-	name: string | null;
 	space: {
 		id: string;
 		name: string;

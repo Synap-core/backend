@@ -16,6 +16,11 @@
  * about; a column that was added since is refused, never sent quietly. The rows
  * are the ones of the moment it is sent.
  *
+ * WHO IS HERE is said to a signed-in person who may share the view and is no
+ * guest, a bounded number of times ({@link mayAskWhoIsHere}), and only as
+ * that: never a name. An agent or a key is not told, by a refusal either: its
+ * request goes to a person as it is.
+ *
  * LIVE writes nothing: the person already reads the view, or is added to its
  * space through that door (`workspaces.addMember`), which widens what they see
  * and is the sharer's own choice.
@@ -52,6 +57,8 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import type { Locale } from "@synap-core/types/i18n";
+import { AccessContext } from "../../access/index.js";
+import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolveExposurePolicy } from "./exposure-policy.js";
 import {
@@ -77,6 +84,7 @@ import { agentKeyReach } from "./published-page.js";
 import {
   assertHumanSession,
   attributedShareCaller,
+  isHumanSession,
   mayReceiveShareSecret,
   type ShareActor,
 } from "./share-service.js";
@@ -142,9 +150,9 @@ async function loadSharableView(
 async function memberAt(
   database: Db,
   email: string
-): Promise<{ id: string; name: string | null } | null> {
+): Promise<{ id: string } | null> {
   const [person] = await database
-    .select({ id: users.id, name: users.name })
+    .select({ id: users.id })
     .from(users)
     .where(
       and(
@@ -155,6 +163,21 @@ async function memberAt(
     )
     .limit(1);
   return person ?? null;
+}
+
+/** Throws unless this caller may learn whether an address belongs to somebody here. */
+async function mayAskWhoIsHere(actor: ShareActor): Promise<void> {
+  assertHumanSession(actor, "Seeing who a view can be shared with");
+  const audience = await AccessContext.operator({
+    userId: actor.userId,
+  }).audience();
+  if (audience !== "member") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only a member can share a view with a person.",
+    });
+  }
+  checkHubRateLimit(actor.userId, "viewPerson");
 }
 
 // ── Before sending ───────────────────────────────────────────────────────────
@@ -173,25 +196,27 @@ export type ViewPersonStanding =
   /** The sharer's own address. */
   | { mode: "self" }
   /**
-   * `name`: somebody on this pod whom the view can't be opened to live, because
-   * it is in no space. Null for anybody else.
+   * `here`: somebody on this pod, but the view is in no space, so it can't be
+   * opened to them live.
    */
-  | { mode: "copy"; name: string | null; copy: ViewCopyPreview }
+  | { mode: "copy"; here: boolean; copy: ViewCopyPreview }
   | {
       mode: "no_copy";
-      name: string | null;
+      here: boolean;
       why: "type" | "policy" | "filter" | "nothing";
     }
   /** They open it now. `rows`: of the rows the sharer sees, how many they do. */
   | {
       mode: "live";
-      name: string | null;
       rows: { seen: number; of: number; more: boolean } | null;
     }
-  /** They can't open it yet. `add`: the sharer may add them to its space. */
+  /**
+   * They can't open it yet. `add`: the sharer may add them to its space, which
+   * opens ALL of it. `copy`: the smaller choice, when a copy can be made.
+   */
   | {
       mode: "live_blocked";
-      name: string | null;
+      copy: ViewCopyPreview | null;
       space: { id: string; name: string };
       add: { userId: string } | null;
       admins: string[];
@@ -216,30 +241,55 @@ export async function viewPersonStanding(
   actor: ShareActor,
   req: { viewId: string; email: string }
 ): Promise<ViewPersonStanding> {
-  assertHumanSession(actor, "Seeing who a view can be shared with");
   const database = await getDb();
   const view = await loadSharableView(database, actor.userId, req.viewId);
   const email = addressOf(req.email);
+  await mayAskWhoIsHere(actor);
   const member = await memberAt(database, email);
   if (member?.id === actor.userId) return { mode: "self" };
-  if (member) {
-    const live = await liveStanding(database, actor.userId, view, member);
-    if (live) return live;
-  }
+  const live = member
+    ? await liveStanding(database, actor.userId, view, member.id)
+    : null;
+  if (live?.mode === "live") return live;
 
-  const name = member?.name?.trim() || null;
-  const none = (why: "type" | "policy" | "filter" | "nothing") =>
-    ({ mode: "no_copy", name, why }) as const;
+  const offer = await copyOffer(database, actor.userId, view);
+  if (live) return { ...live, copy: offer.copy ?? null };
+  const here = member !== null;
+  return offer.copy
+    ? { mode: "copy", here, copy: offer.copy }
+    : { mode: "no_copy", here, why: offer.why };
+}
+
+/** What a copy would hold now, or why there is none. */
+async function copyOffer(
+  database: Db,
+  userId: string,
+  view: ViewRow
+): Promise<
+  | { copy: ViewCopyPreview }
+  | { copy?: undefined; why: "type" | "policy" | "filter" | "nothing" }
+> {
   if (!(await spaceLetsViewsOut(database, view.workspaceId))) {
-    return none("policy");
+    return { why: "policy" };
   }
   try {
-    const freeze = await freezeView(database, view, { userId: actor.userId });
-    return { mode: "copy", name, copy: previewOf(freeze) };
+    return { copy: previewOf(await freezeView(database, view, { userId })) };
   } catch (err) {
-    if (err instanceof ViewCopyRefused) return none(err.why);
+    if (err instanceof ViewCopyRefused) return { why: err.why };
     throw err;
   }
+}
+
+/** Can this person open the view now? */
+async function opensNow(view: ViewRow, userId: string): Promise<boolean> {
+  const { assertViewAccess } = await import("../../routers/views.js");
+  return assertViewAccess(view, userId, "read").then(
+    () => true,
+    (err) => {
+      if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+      throw err;
+    }
+  );
 }
 
 /** Null: this view can't be live for anybody but its owner (it is in no space). */
@@ -247,23 +297,18 @@ async function liveStanding(
   database: Db,
   sharerId: string,
   view: ViewRow,
-  member: { id: string; name: string | null }
-): Promise<ViewPersonStanding | null> {
-  const { assertViewAccess, entityLensWhereForViews } =
-    await import("../../routers/views.js");
-  const name = member.name?.trim() || null;
-  const opens = await assertViewAccess(view, member.id, "read").then(
-    () => true,
-    (err) => {
-      if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
-      throw err;
-    }
-  );
-  if (opens) {
+  memberId: string
+): Promise<
+  | Extract<ViewPersonStanding, { mode: "live" }>
+  | Omit<Extract<ViewPersonStanding, { mode: "live_blocked" }>, "copy">
+  | null
+> {
+  if (await opensNow(view, memberId)) {
+    const { entityLensWhereForViews } = await import("../../routers/views.js");
     // Counted among the SHARER's rows only: a number of rows the sharer can't
     // see themselves would tell them those exist.
     const seen = await recordsOf(database, sharerId, view);
-    if (!seen) return { mode: "live", name, rows: null };
+    if (!seen) return { mode: "live", rows: null };
     const [count] =
       seen.ids.length > 0
         ? await database
@@ -273,7 +318,7 @@ async function liveStanding(
               and(
                 inArray(entities.id, seen.ids),
                 entityLensWhereForViews(
-                  member.id,
+                  memberId,
                   view.workspaceId ?? undefined,
                   true
                 )
@@ -282,7 +327,6 @@ async function liveStanding(
         : [{ n: 0 }];
     return {
       mode: "live",
-      name,
       rows: { seen: count?.n ?? 0, of: seen.ids.length, more: seen.more },
     };
   }
@@ -321,9 +365,8 @@ async function liveStanding(
         .limit(NAMED_ADMINS);
   return {
     mode: "live_blocked",
-    name,
     space: { id: view.workspaceId, name: space.name },
-    add: mayAdd ? { userId: member.id } : null,
+    add: mayAdd ? { userId: memberId } : null,
     admins: admins.flatMap((a) => (a.name?.trim() ? [a.name.trim()] : [])),
   };
 }
@@ -382,13 +425,6 @@ export async function planViewCopy(
         "This space does not let its views be shared with people outside it.",
     });
   }
-  // Live for the team: a copy would go stale beside the view they can open.
-  const member = await memberAt(database, email);
-  if (member && (view.workspaceId || member.id === userId)) {
-    throw badRequest(
-      "This person is on this pod: they see the live view, not a copy."
-    );
-  }
   return { view, email, columns: req.columns };
 }
 
@@ -414,6 +450,16 @@ export async function shareViewWithPerson(
   );
   const database = await getDb();
   const plan = await planViewCopy(database, actor.userId, req);
+  if (isHumanSession(actor)) {
+    // Live for the team: a copy would go stale beside the view they can open.
+    await mayAskWhoIsHere(actor);
+    const member = await memberAt(database, plan.email);
+    if (member && (await opensNow(plan.view, member.id))) {
+      throw badRequest(
+        "This person is on this pod and can open the live view: send them the link."
+      );
+    }
+  }
   const by = {
     userId: actor.userId,
     agentUserId,

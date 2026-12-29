@@ -355,7 +355,7 @@ describe("what sharing with an address does, said before it is done", () => {
       await shares(A).viewPerson({ viewId: TABLE, email: "ana@x.test" })
     ).toEqual({
       mode: "copy",
-      name: null,
+      here: false,
       copy: {
         rows: 2,
         more: false,
@@ -390,9 +390,76 @@ describe("what sharing with an address does, said before it is done", () => {
       })
     ).toEqual({
       mode: "live",
-      name: "Vera Viewer",
       rows: { seen: 1, of: 2, more: false },
     });
+  });
+
+  it("says nothing of a person but that they are here", async () => {
+    for (const [viewId, who] of [
+      [TABLE, VW],
+      [TABLE, FAR],
+      [LOOSE, FAR],
+    ] as const) {
+      const said = JSON.stringify(
+        await shares(A).viewPerson({ viewId, email: mail(who) })
+      );
+      expect(said).toContain("mode");
+      expect(said).not.toMatch(/Vera|Fay|@example/);
+    }
+  });
+
+  it("is asked a bounded number of times, and sending counts too", async () => {
+    // A person of their own: the count is kept for the life of the process.
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      mail(id),
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), W, id]
+    );
+    const ask = () =>
+      codeOf(shares(id).viewPerson({ viewId: TABLE, email: mail(id) }));
+    const answers: string[] = [];
+    for (let i = 0; i < 61; i++) answers.push(await ask());
+    expect(answers.slice(0, 60).every((a) => a === "OK")).toBe(true);
+    expect(answers[60]).toBe("TOO_MANY_REQUESTS");
+    expect(
+      await codeOf(
+        shares(id).shareViewCopy({
+          viewId: TABLE,
+          email: "z@x.test",
+          columns: KEPT,
+        })
+      )
+    ).toBe("TOO_MANY_REQUESTS");
+  });
+
+  it("is never said to a guest, even about a view of their own", async () => {
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      mail(id),
+    ]);
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+      [randomUUID(), randomUUID(), id]
+    );
+    const own = randomUUID();
+    await insertView(own, id, null, "table", TABLE_CONFIG);
+    expect(
+      await codeOf(shares(id).viewPerson({ viewId: own, email: mail(FAR) }))
+    ).toBe("FORBIDDEN");
+    expect(
+      await codeOf(
+        shares(id).shareViewCopy({
+          viewId: own,
+          email: mail(FAR),
+          columns: KEPT,
+        })
+      )
+    ).toBe("FORBIDDEN");
   });
 
   it("a view that can't be copied is still live for the team", async () => {
@@ -401,15 +468,15 @@ describe("what sharing with an address does, said before it is done", () => {
     ).toMatchObject({ mode: "live" });
     expect(
       await shares(A).viewPerson({ viewId: BOARD, email: "ana@x.test" })
-    ).toEqual({ mode: "no_copy", name: null, why: "type" });
+    ).toEqual({ mode: "no_copy", here: false, why: "type" });
   });
 
   it("somebody on the pod who can't open it: the space's owner may add them", async () => {
     expect(
       await shares(A).viewPerson({ viewId: TABLE, email: mail(FAR) })
-    ).toEqual({
+    ).toMatchObject({
       mode: "live_blocked",
-      name: "Fay Faraway",
+      copy: { rows: 2, more: false },
       space: { id: W, name: "Sales" },
       add: { userId: FAR },
       admins: [],
@@ -419,9 +486,9 @@ describe("what sharing with an address does, said before it is done", () => {
   it("an editor sharing their own view is told who can add them instead", async () => {
     expect(
       await shares(ED).viewPerson({ viewId: ED_VIEW, email: mail(FAR) })
-    ).toEqual({
+    ).toMatchObject({
       mode: "live_blocked",
-      name: "Fay Faraway",
+      copy: { rows: 2, more: false },
       space: { id: W, name: "Sales" },
       add: null,
       admins: ["Ada Owner"],
@@ -431,7 +498,7 @@ describe("what sharing with an address does, said before it is done", () => {
   it("a view in no space can't be live for anybody else, so a member gets a copy", async () => {
     expect(
       await shares(A).viewPerson({ viewId: LOOSE, email: mail(FAR) })
-    ).toMatchObject({ mode: "copy", name: "Fay Faraway" });
+    ).toMatchObject({ mode: "copy", here: true });
   });
 
   it("your own address, and a space that lets no view out, are said plainly", async () => {
@@ -440,7 +507,7 @@ describe("what sharing with an address does, said before it is done", () => {
     ).toEqual({ mode: "self" });
     expect(
       await shares(A).viewPerson({ viewId: CLOSED_VIEW, email: "ana@x.test" })
-    ).toEqual({ mode: "no_copy", name: null, why: "policy" });
+    ).toEqual({ mode: "no_copy", here: false, why: "policy" });
   });
 
   it("only the people who may share the view may ask, signed in", async () => {
@@ -465,7 +532,7 @@ describe("what sharing with an address does, said before it is done", () => {
     });
     expect(
       await shares(A).viewPerson({ viewId: id, email: "ana@x.test" })
-    ).toEqual({ mode: "no_copy", name: null, why: "filter" });
+    ).toEqual({ mode: "no_copy", here: false, why: "filter" });
   });
 });
 
@@ -512,7 +579,48 @@ describe("the copy", () => {
     expect(JSON.stringify(cpCalls)).not.toContain("Private deal");
   });
 
-  it("is refused to somebody on the pod: they have the live view", async () => {
+  it("is the smaller choice for somebody here who can't open the view: no seat comes with it", async () => {
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      mail(id),
+    ]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), id]
+    );
+    const res = await shares(A).shareViewCopy({
+      viewId: TABLE,
+      email: mail(id),
+      columns: KEPT,
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    await people(id).acceptInvite({ token: res.person.token! });
+    expect((await shares(id).openPage({ shareId: res.shareId })).copy).toEqual({
+      rows: 2,
+      more: false,
+    });
+    expect(await codeOf(views(id).execute({ id: TABLE }))).toBe("FORBIDDEN");
+  });
+
+  it("holds the rows of the moment it is sent, and says how many", async () => {
+    const said = await shares(A).viewPerson({
+      viewId: TABLE,
+      email: "now@x.test",
+    });
+    expect(said).toMatchObject({ copy: { rows: 2 } });
+    const added = await insertDeal("Just in time", W, { stage: "won" });
+    expect(
+      await shares(A).shareViewCopy({
+        viewId: TABLE,
+        email: "now@x.test",
+        columns: KEPT,
+      })
+    ).toMatchObject({ copy: { rows: 3 } });
+    await q(`delete from entities where id=$1`, [added]);
+  });
+
+  it("is refused to somebody who can open the view: they have it live", async () => {
     const res = await errOf(
       shares(A).shareViewCopy({
         viewId: TABLE,
@@ -767,6 +875,14 @@ describe("an agent", () => {
         )
       ).rows
     ).toEqual([]);
+  });
+
+  it("is not told who is here: its request is filed the same for a member", async () => {
+    const res = await runWithCallingKey(KEY, () =>
+      agent().shareViewCopy({ viewId: TABLE, email: mail(VW), columns: KEPT })
+    );
+    expect(res.status).toBe("proposed");
+    expect(JSON.stringify(res)).not.toMatch(/live|here/);
   });
 
   it("whose key can't be found reads nothing", async () => {

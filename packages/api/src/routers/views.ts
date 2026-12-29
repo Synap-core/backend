@@ -77,7 +77,11 @@ import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
-import { viewPinFor, withStoredSharePin } from "../utils/view-share-pin.js";
+import {
+  viewPinFor,
+  metadataKeepingSharePin,
+  withoutSharePin,
+} from "../utils/view-share-pin.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
@@ -910,7 +914,7 @@ export const viewsRouter = router({
       const baseMetadata = {
         entityCount: 0,
         createdBy: ctx.userId,
-        ...withStoredSharePin(input.metadata ?? {}),
+        ...withoutSharePin(input.metadata ?? {}),
       };
 
       // Canvas views need a yjsRoomId for Yjs collaboration
@@ -1770,7 +1774,7 @@ export const viewsRouter = router({
         await db
           .update(views)
           .set({
-            metadata: withStoredSharePin(input.metadata, view.metadata),
+            metadata: metadataKeepingSharePin(input.metadata),
             updatedAt: new Date(),
           })
           .where(eq(views.id, input.id));
@@ -1921,7 +1925,10 @@ export const viewsRouter = router({
             snapshotUpdatedAt: input.snapshotUpdatedAt,
             // Merge the metadata patch onto existing metadata (never replace).
             metadata: input.metadata
-              ? withStoredSharePin({ ...metadata, ...input.metadata }, metadata)
+              ? (metadataKeepingSharePin({
+                  ...metadata,
+                  ...input.metadata,
+                }) as unknown as Record<string, unknown>)
               : undefined,
           },
           ctx.userId,
@@ -2258,10 +2265,7 @@ export const viewsRouter = router({
       await db
         .update(views)
         .set({
-          metadata: {
-            ...metadata,
-            entityOrders,
-          },
+          metadata: metadataKeepingSharePin({ ...metadata, entityOrders }),
           updatedAt: new Date(),
         })
         .where(eq(views.id, input.viewId));

@@ -156,7 +156,7 @@ function Harness() {
 const ANA = "ana@x.test";
 const COPY = {
   mode: "copy",
-  name: null,
+  here: false,
   copy: {
     rows: 12,
     more: false,
@@ -169,12 +169,11 @@ const COPY = {
 };
 const LIVE = {
   mode: "live",
-  name: "Vera",
   rows: { seen: 1, of: 2, more: false },
 };
 const BLOCKED = {
   mode: "live_blocked",
-  name: "Fay",
+  copy: COPY.copy as unknown,
   space: { id: "w1", name: "Sales" },
   add: { userId: "u-fay" },
   admins: [],
@@ -182,6 +181,7 @@ const BLOCKED = {
 const invited = (person: Record<string, unknown>) => ({
   status: "created",
   email: ANA,
+  copy: { ...COPY.copy, rows: 13 },
   person: { status: "invited", expiresAt: null, ...person },
 });
 const holder = (n: number, status = "joined") => ({
@@ -265,7 +265,7 @@ describe("before anything is sent", () => {
     expect(h.listEnabled.at(-1)).toBe(true);
     await settle();
     expect(h.asked).toEqual([]);
-    expect(text()).toContain("Someone on this pod sees the live view.");
+    expect(text()).toContain("Someone on your team here sees the live view.");
     expect(text()).not.toMatch(/project/i);
   });
 
@@ -279,7 +279,7 @@ describe("before anything is sent", () => {
     await settle();
     expect(h.asked.at(-1)).toBe(ANA);
     expect(text()).toContain(
-      "is not on this pod: they get a copy as it is now."
+      "is not on your team here: they get a copy as it is now."
     );
     expect(text()).toContain("Rows: 12. Columns: Title, Budget (k€).");
     expect(text()).toContain("Company");
@@ -332,7 +332,10 @@ describe("a copy", () => {
         input: { viewId: "v1", email: ANA, columns: ["title", "budget"] },
       },
     ]);
-    expect(live()).toBe("Invitation sent to ana@x.test.");
+    // The rows that went, not the 12 counted before.
+    expect(live()).toBe(
+      "Invitation sent to ana@x.test. The copy holds 13 rows."
+    );
     expect(text()).toContain("Invitation sent to ana@x.test.");
     expect(inviteLink()).toBe("https://pod.example/invite/tok%2F1");
     expect(host.querySelector("input")!.value).toBe("");
@@ -345,8 +348,8 @@ describe("a copy", () => {
       token: "t",
     });
     await send();
-    expect(live()).toContain("This pod can’t send email");
-    expect(text()).toContain("This pod can’t send email");
+    expect(live()).toContain("Email can’t be sent from here");
+    expect(text()).toContain("Email can’t be sent from here");
     expect(live()).not.toContain("Invitation sent");
     expect(inviteLink()).toBe("https://pod.example/invite/t");
   });
@@ -358,6 +361,7 @@ describe("a copy", () => {
     h.answers.shareViewCopy = {
       status: "updated",
       email: ANA,
+      copy: { ...COPY.copy, rows: 1 },
       person: { status: "joined", emailSent: false, expiresAt: null },
     };
     await mount();
@@ -366,7 +370,7 @@ describe("a copy", () => {
     expect(text()).toContain("It replaces the copy they have.");
     await press("Send a copy");
     expect(live()).toBe(
-      "ana@x.test sees the new copy now. They aren’t notified."
+      "ana@x.test sees the new copy now. They aren’t notified. The copy holds 1 row."
     );
     expect(inviteLink()).toBeUndefined();
   });
@@ -391,7 +395,9 @@ describe("somebody on this pod", () => {
     await mount();
     await type("vera@x.test");
     await settle();
-    expect(text()).toContain("Vera is on this pod: they see the live view.");
+    expect(text()).toContain(
+      "vera@x.test is on your team here: they see the live view."
+    );
     expect(text()).toContain("They see 1 of the 2 rows you see.");
     expect(text()).toContain("They aren’t notified");
     expect(host.querySelector('button[type="submit"]')).toBeNull();
@@ -400,29 +406,50 @@ describe("somebody on this pod", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("who can't open it is added to its space as a viewer, once that is said", async () => {
+  it("who can't open it: what adding them opens is said first, and Enter never adds", async () => {
     h.standing = { data: BLOCKED };
     await mount();
     await type("fay@x.test");
     await settle();
-    expect(text()).toContain("everything in Sales, not only this view");
-    await press("Add to Sales");
+    expect(text()).toContain(
+      "the Viewer role in Sales: they can read everything in it, not only this view"
+    );
+    // The copy is the filled one, with what it holds.
+    expect(button("Add to Sales as Viewer")!.dataset.variant).toBe("bordered");
+    expect(button("Send a copy")!.dataset.variant).toBe("solid");
+    expect(text()).toContain("Or send only a copy of this view");
+    expect(text()).toContain("Rows: 12.");
+    await enter();
+    expect(h.calls.map((c) => c.door)).toEqual(["shareViewCopy"]);
+  });
+
+  it("is added to its space as a viewer when that is what was pressed", async () => {
+    h.standing = { data: { ...BLOCKED, copy: null } };
+    await mount();
+    await type("fay@x.test");
+    await settle();
+    expect(button("Send a copy")).toBeUndefined();
+    await enter();
+    expect(h.calls).toEqual([]);
+    await press("Add to Sales as Viewer");
     expect(h.calls).toEqual([
       {
         door: "addMember",
         input: { workspaceId: "w1", userId: "u-fay", role: "viewer" },
       },
     ]);
-    expect(live()).toBe("Fay is now in Sales.");
+    expect(live()).toBe("fay@x.test is now in Sales, as Viewer.");
   });
 
   it("whom this person may not add: who can, and no button", async () => {
-    h.standing = { data: { ...BLOCKED, add: null, admins: ["Ada"] } };
+    h.standing = {
+      data: { ...BLOCKED, copy: null, add: null, admins: ["Ada"] },
+    };
     await mount();
     await type("fay@x.test");
     await settle();
     expect(text()).toContain("Ask Ada to add them to Sales.");
-    expect(button("Add to Sales")).toBeUndefined();
+    expect(button("Add to Sales as Viewer")).toBeUndefined();
     await enter();
     expect(h.calls).toEqual([]);
   });
