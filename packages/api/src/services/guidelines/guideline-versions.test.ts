@@ -260,6 +260,7 @@ describe("D1 — approval authority: whoever the guideline applies to decides", 
     return {
       isPodAdmin: async (u) => (opts.admins ?? []).includes(u),
       workspaceRole: async (u) => opts.roles?.[u],
+      roleApproves: async () => undefined,
     };
   }
 

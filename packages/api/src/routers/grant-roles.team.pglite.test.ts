@@ -195,6 +195,28 @@ describe("team roles — making one", () => {
     });
   });
 
+  it("a viewer base never approves: setActs refuses goes_ahead for proposal.approve, and asks_first anywhere", async () => {
+    const member = (await roles(ALICE).list()).find(
+      (r) => r.systemKey === "member"
+    )!;
+    expect(member.base).toBe("viewer");
+    await expect(
+      roles(ALICE).setActs({
+        id: member.id,
+        acts: { "proposal.approve": "goes_ahead" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const editor = (await roles(ALICE).list()).find(
+      (r) => r.systemKey === "editor"
+    )!;
+    await expect(
+      roles(ALICE).setActs({
+        id: editor.id,
+        acts: { "proposal.approve": "asks_first" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
   it("a role for people says what, never where or for how long", async () => {
     await expect(
       roles(ALICE).create({

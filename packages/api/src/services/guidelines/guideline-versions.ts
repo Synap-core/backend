@@ -54,6 +54,7 @@ import type { ConfigSetting } from "@synap/database/schema";
 import { deliverOwedCreated } from "../../notifications/notify-proposal-created-ordered.js";
 import { isGuidelineSourceKind } from "./source-kind.js";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
+import { roleMayApprove } from "../proposals/role-may-approve.js";
 import { mergeProposalRevision } from "../proposals/proposals-service.js";
 import {
   DEFAULT_APPROVAL_POLICY,
@@ -417,11 +418,17 @@ export interface StructureGuidelineAuthorityDeps {
     userId: string,
     workspaceId: string
   ): Promise<string | undefined>;
+  /** What the seat's team role answers for approving (`roleMayApprove`). */
+  roleApproves(
+    userId: string,
+    workspaceId: string
+  ): Promise<boolean | undefined>;
 }
 
 const authorityDbDeps: StructureGuidelineAuthorityDeps = {
   isPodAdmin,
   workspaceRole: getWorkspaceRole,
+  roleApproves: roleMayApprove,
 };
 
 /**
@@ -447,6 +454,10 @@ export async function assertCanApproveStructureGuideline(
   const seatRole = input.workspaceId
     ? await deps.workspaceRole(input.userId, input.workspaceId)
     : undefined;
+  const roleApproves =
+    input.workspaceId && seatRole
+      ? await deps.roleApproves(input.userId, input.workspaceId)
+      : undefined;
   const ownsIt = Boolean(
     input.subjectUserId && input.userId === input.subjectUserId
   );
@@ -456,7 +467,7 @@ export async function assertCanApproveStructureGuideline(
       // This rung reads no policy: the review ladder applies it.
       policy: DEFAULT_APPROVAL_POLICY,
       inSpace,
-      seat: { role: seatRole },
+      seat: { role: seatRole, roleApproves },
       ownsIt,
       viewerIsPodAdmin,
     });

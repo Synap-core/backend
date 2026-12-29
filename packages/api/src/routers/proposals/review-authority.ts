@@ -34,6 +34,7 @@ import {
   mayApprove,
   type ProposalApprovalPolicy,
 } from "../../services/proposals/who-may-approve.js";
+import { roleMayApprove } from "../../services/proposals/role-may-approve.js";
 import {
   proposalSessionIds,
   proposalSessionGate,
@@ -66,6 +67,8 @@ export type { ProposalApprovalPolicy };
 export function canReviewProposal(args: {
   policy: ProposalApprovalPolicy;
   memberRole: string | undefined;
+  /** False: the seat's team role says never for approving (see `mayApprove`). */
+  roleApproves?: boolean;
   isOwner: boolean;
 }): boolean {
   return (
@@ -73,7 +76,7 @@ export function canReviewProposal(args: {
       rung: "policy",
       policy: args.policy,
       inSpace: true,
-      seat: { role: args.memberRole },
+      seat: { role: args.memberRole, roleApproves: args.roleApproves },
       ownsIt: args.isOwner,
       viewerIsPodAdmin: false,
     }) !== null
@@ -231,6 +234,11 @@ export type ReviewAuthorityFacts = {
   policy: ProposalApprovalPolicy;
   /** The VIEWER's role in that workspace; `undefined` = not a member. */
   memberRole: string | undefined;
+  /**
+   * What the viewer's team role answers for approving here (`roleMayApprove`):
+   * false narrows the seat out of the rule; undefined = no role answered.
+   */
+  roleApproves?: boolean;
   /** `users.user_type === 'agent'` for the VIEWER — the agent-class floor. */
   viewerIsAgent: boolean;
   /**
@@ -407,7 +415,7 @@ export function computeCanReviewApprovalFromFacts(args: {
       rung,
       policy: facts.policy,
       inSpace: place,
-      seat: { role: facts.memberRole },
+      seat: { role: facts.memberRole, roleApproves: facts.roleApproves },
       ownsIt,
       viewerIsPodAdmin: facts.viewerIsPodAdmin,
     });
@@ -547,7 +555,7 @@ export function computeCanReviewApprovalFromFacts(args: {
     rung: "policy",
     policy: facts.policy,
     inSpace: true,
-    seat: { role: facts.memberRole },
+    seat: { role: facts.memberRole, roleApproves: facts.roleApproves },
     ownsIt: isOwner,
     viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
@@ -663,6 +671,9 @@ async function resolveReviewAuthorityFacts(args: {
   return {
     policy,
     memberRole: membership?.role,
+    roleApproves: membership?.role
+      ? await roleMayApprove(userId, proposal.workspaceId)
+      : undefined,
     viewerIsAgent,
     // Every proposal reads it: a pod admin decides a space proposal too.
     viewerIsPodAdmin: await isPodAdmin(userId),
@@ -777,6 +788,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
 
   const policyByWs = new Map<string, ProposalApprovalPolicy>();
   const roleByWs = new Map<string, string>();
+  const roleApprovesByWs = new Map<string, boolean | undefined>();
   if (wsIds.length > 0) {
     const wsRows = await db
       .select({ id: workspaces.id, settings: workspaces.settings })
@@ -795,6 +807,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       ),
     });
     for (const m of memberRows) roleByWs.set(m.workspaceId, m.role);
+    // One read per distinct space the viewer holds a seat in, never per row.
+    for (const wsId of roleByWs.keys())
+      roleApprovesByWs.set(wsId, await roleMayApprove(userId, wsId));
   }
 
   // The viewer's agent class, read once: the approve floor below and whether
@@ -845,6 +860,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   return (row) => ({
     policy: policyByWs.get(row.workspaceId ?? "") ?? DEFAULT_APPROVAL_POLICY,
     memberRole: roleByWs.get(row.workspaceId ?? ""),
+    roleApproves: roleApprovesByWs.get(row.workspaceId ?? ""),
     viewerIsAgent,
     viewerIsPodAdmin,
     agentCreatedByUserId: row.agentUserId

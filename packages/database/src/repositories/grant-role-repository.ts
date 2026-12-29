@@ -48,7 +48,7 @@ import {
   ROLE_ANSWERS,
   answerWithin,
   isAnsweredRoleAct,
-  isInteractionRoleAct,
+  isNoAskRoleAct,
   baseOfSystemKey,
   maxRoleAnswer,
   systemKeyOfSeatRole,
@@ -128,7 +128,7 @@ export function validTeamRoleActs(
         "BAD_REQUEST",
         `"${String(answer)}" is not an answer. Use never, asks_first or goes_ahead.`
       );
-    if (isInteractionRoleAct(act) && answer === "asks_first")
+    if (isNoAskRoleAct(act) && answer === "asks_first")
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `"${act}" is allowed or not: a role may say never or goes_ahead, there is no asking first for it.`
