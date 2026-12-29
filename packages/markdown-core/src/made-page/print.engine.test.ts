@@ -104,6 +104,17 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     expect(fonts).toMatch(/Helvetica|Arial|LiberationSans/);
   }, 60_000);
 
+  it("the bug of before, its styles dropped, would be seen here", async () => {
+    const request = printRequest(made("page"), parsePaper({}), TITLE);
+    const file = await print("no-styles", {
+      ...request,
+      html: request.html.replace(/<style>[\s\S]*?<\/style>/g, ""),
+    });
+    expect(page(file, 1)).toContain("Where we are");
+    expect(page(file, 1)).not.toMatch(/1\.\s+Where we are/);
+    expect(tool("pdffonts", file)).not.toMatch(/Georgia|Helvetica|Arial/);
+  }, 60_000);
+
   it("a landscape sheet, with no header, is that", async () => {
     const file = await print(
       "landscape",
@@ -136,8 +147,12 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     "frame, file": () => `<iframe src="file:///etc/passwd"></iframe>`,
     "object, file": () => `<object data="file:///etc/passwd"></object>`,
     "embed, file": () => `<embed src="file:///etc/passwd">`,
-    refresh: (at) => `<meta http-equiv="refresh" content="0;url=${at}/go">`,
   };
+
+  HOSTILE["all of them"] = (() => {
+    const each = Object.values(HOSTILE);
+    return (at) => each.map((piece) => piece(at)).join("");
+  })();
 
   it.each(Object.keys(HOSTILE))(
     "hostile page, %s: prints its words, runs nothing, reaches nothing",
@@ -155,6 +170,15 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     },
     60_000
   );
+
+  it("a page that sends its reader away is printed or refused, and goes nowhere", async () => {
+    hits = [];
+    const html = `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${reach}/go"></head><body><main><p>Still here.</p></main></body></html>`;
+    const res = await post(printRequest(html, parsePaper({}), TITLE));
+    // The refused address can win over the print: then there is no page left.
+    expect([200, 400]).toContain(res.status);
+    expect(hits).toEqual([]);
+  }, 60_000);
 
   it("the address was there to reach: a plain request to this browser does", async () => {
     hits = [];
