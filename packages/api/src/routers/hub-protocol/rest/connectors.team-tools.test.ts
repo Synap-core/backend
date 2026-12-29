@@ -95,6 +95,12 @@ vi.mock("../../../connectors/team-tools.js", async (importOriginal) => ({
   teamToolRefusal: (...a: unknown[]) => h.refusal(...a),
   readTeamTools: () => h.readTeamTools(),
 }));
+// A key naming an app is classified against the apps table; here it is a
+// plain limited key held by a person (adopted by the auth door).
+vi.mock("../../../services/app-person-token.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  classifyAppPersonKey: async () => ({ kind: "not_person" }),
+}));
 vi.mock("../../../connectors/app-return.js", () => ({
   appReturnFor: (...a: unknown[]) => h.appReturnFor(...a),
 }));
