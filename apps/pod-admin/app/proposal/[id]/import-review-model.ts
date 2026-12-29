@@ -85,11 +85,11 @@ export function cleanLeftOutReason(reason: string): string {
     if (clause.includes(UNIT_MARK)) continue;
     kept += kept ? `${parts[i - 1] ?? " "}${clause}` : clause;
   }
-  return kept.replace(/[\s,;:—–-]+$/, "");
+  return kept.replace(/(?<![\s,;:—–-])[\s,;:—–-]+$/, "");
 }
 
 /** A passage and its title as compared: what each says, marks aside. */
-const said = (s: string) => plainLine(s).replace(/[\s.…:]+$/, "");
+const said = (s: string) => plainLine(s).replace(/(?<![\s.…:])[\s.…:]+$/, "");
 
 /** A passage the import left out, as the reviewer reads it. */
 export interface ImportLeftOutItem {
@@ -151,13 +151,13 @@ export function importApproveCount(input: {
   const { refs, dispositions, structure } = input;
   let ticked = 0;
   for (const ref of refs) {
-    if (isApplied(ref, dispositions, structure)) ticked++;
+    if (itemWillApply(ref, dispositions, structure)) ticked++;
   }
   return { ticked, total: refs.length };
 }
 
 /** Whether the approval applies an item: not left out, nor is its project. */
-function isApplied(
+function itemWillApply(
   ref: string,
   dispositions: unknown,
   structure: VaultStructure | null
@@ -179,7 +179,7 @@ export function importAdditions(input: {
   const { records, dispositions, structure } = input;
   const byKind = new Map<string | null, number>();
   for (const r of records) {
-    if (r.op !== "create" || !isApplied(r.ref, dispositions, structure))
+    if (r.op !== "create" || !itemWillApply(r.ref, dispositions, structure))
       continue;
     byKind.set(r.kind, (byKind.get(r.kind) ?? 0) + 1);
   }
