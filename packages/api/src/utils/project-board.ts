@@ -27,6 +27,9 @@ import {
   projects,
   membershipHolderIds,
   teamRoleOf,
+  users,
+  agentRoleCap,
+  type UserRole,
 } from "@synap/database";
 
 /**
@@ -39,9 +42,10 @@ import {
  */
 export type ProjectSeatLevel = "write" | "manage";
 
+// A project has no admin seat (`seatRoleOfBase`): no base "admin" here.
 const BASES_AT_LEVEL: Record<ProjectSeatLevel, readonly string[]> = {
-  write: ["owner", "admin", "editor"],
-  manage: ["owner", "admin"],
+  write: ["owner", "editor"],
+  manage: ["owner"],
 };
 
 /** The view columns that decide whether a row is a project's own board. */
@@ -81,10 +85,19 @@ export async function holdsProjectRole(
   projectId: string,
   level: ProjectSeatLevel
 ): Promise<boolean> {
+  // An AI acts through its person's seat, at most as an editor: it writes,
+  // it never manages (`agentRoleCap`, as `getMembership` caps it).
+  const [who] = await db
+    .select({ type: users.userType })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const cap = (role: string): string =>
+    who?.type === "agent" ? agentRoleCap(role as UserRole) : role;
   const held = await teamRoleOf(db, userId, { projectId });
   if (
     held?.seat === "project" &&
-    BASES_AT_LEVEL[level].includes(held.role.base)
+    BASES_AT_LEVEL[level].includes(cap(held.role.base))
   )
     return true;
   const [owned] = await db
@@ -97,7 +110,7 @@ export async function holdsProjectRole(
       )
     )
     .limit(1);
-  return Boolean(owned);
+  return Boolean(owned) && BASES_AT_LEVEL[level].includes(cap("owner"));
 }
 
 /** Does `userId` hold a role at `level` in the project this board belongs to? */

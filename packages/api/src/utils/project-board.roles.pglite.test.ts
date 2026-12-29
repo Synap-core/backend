@@ -10,6 +10,7 @@
  * NEGATIVE CONTROLS (see the lane report):
  *  - make `holdsProjectRole` ignore the base (any project seat counts) and the
  *    viewer-based custom role goes red;
+ *  - drop the agent cap (`agentRoleCap`) and the agents of an owner manage;
  *  - drop the `seat === "project"` check and the space-only and pod-only
  *    members go red (a seat elsewhere must not widen a project).
  */
@@ -47,7 +48,11 @@ const PLAIN_EDITOR = "plain-editor";
 const PLAIN_VIEWER = "plain-viewer";
 const CUSTOM_VIEWER = "custom-viewer-based";
 const CUSTOM_EDITOR = "custom-editor-based";
-const ADMIN_SEAT = "legacy-admin-seat";
+const ADMIN_SEAT = "impossible-admin-seat";
+const OWNER_SEAT = "owner-by-member-row";
+const MAKER_AGENT = "agent-of-the-maker";
+const OWNER_SEAT_AGENT = "agent-of-the-owner-seat";
+const VIEWER_AGENT = "agent-of-custom-viewer";
 const SPACE_ONLY = "space-editor-not-in-project";
 const POD_ONLY = "pod-admin-not-in-project";
 
@@ -100,11 +105,21 @@ beforeAll(async () => {
     [CUSTOM_VIEWER, "viewer", VIEWER_ROLE],
     [CUSTOM_EDITOR, "editor", EDITOR_ROLE],
     [ADMIN_SEAT, "admin", null],
+    [OWNER_SEAT, "owner", null],
   ];
   for (const [user, role, teamRoleId] of seats)
     await q(
       `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,$4,$5)`,
       [randomUUID(), PROJECT, user, role, teamRoleId]
+    );
+  for (const [id, boss] of [
+    [MAKER_AGENT, MAKER],
+    [OWNER_SEAT_AGENT, OWNER_SEAT],
+    [VIEWER_AGENT, CUSTOM_VIEWER],
+  ])
+    await q(
+      `insert into users (id, user_type, created_by_user_id) values ($1,'agent',$2)`,
+      [id, boss]
     );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
@@ -121,7 +136,12 @@ describe("a project seat writes and manages by its role's base", () => {
     [MAKER, true, true], // the project's own owner, no member row
     [PLAIN_EDITOR, true, false], // no team role: as before
     [PLAIN_VIEWER, false, false],
-    [ADMIN_SEAT, true, true],
+    [ADMIN_SEAT, false, false], // a project has no admin seat: no admin reading
+    [OWNER_SEAT, true, true],
+    // An AI acts through its person's seat, at most as an editor.
+    [MAKER_AGENT, true, false],
+    [OWNER_SEAT_AGENT, true, false],
+    [VIEWER_AGENT, false, false],
     [CUSTOM_EDITOR, true, false], // editor-based custom role
     [CUSTOM_VIEWER, false, false], // viewer-based custom role
     [SPACE_ONLY, false, false], // a seat elsewhere never widens the project
