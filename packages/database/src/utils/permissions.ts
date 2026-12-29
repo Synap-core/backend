@@ -43,6 +43,13 @@ export interface PermissionResult {
   reason?: string;
   role?: UserRole;
   context?: "workspace" | "project";
+  /**
+   * The team role the workspace seat points to (0595), set only when it
+   * points to one: a seat holding a system row carries none. Whether the
+   * pointer is honoured is `teamRoleOf`'s to say; this only spares a read
+   * for the many seats that point to none.
+   */
+  teamRoleId?: string;
 }
 
 // ============================================================================
@@ -96,7 +103,7 @@ function roleOfRow(
 export async function getMembership(
   db: any,
   context: MembershipContext
-): Promise<{ role: UserRole } | null> {
+): Promise<{ role: UserRole; teamRoleId?: string } | null> {
   if (context.type === "workspace") {
     const member = await db.query.workspaceMembers.findFirst({
       where: (members: any, { eq, and, inArray }: any) =>
@@ -106,7 +113,12 @@ export async function getMembership(
         ),
     });
 
-    return member ? { role: roleOfRow(member, context.userId) } : null;
+    return member
+      ? {
+          role: roleOfRow(member, context.userId),
+          ...(member.teamRoleId ? { teamRoleId: member.teamRoleId } : {}),
+        }
+      : null;
   }
 
   if (context.type === "project") {
@@ -131,7 +143,7 @@ export async function getWorkspaceMembership(
   db: any,
   workspaceId: string,
   userId: string
-): Promise<{ role: UserRole } | null> {
+): Promise<{ role: UserRole; teamRoleId?: string } | null> {
   return getMembership(db, {
     type: "workspace",
     id: workspaceId,
@@ -200,7 +212,11 @@ export async function verifyPermission(
 
   const found = await getWorkspaceMembership(db, workspace.id, userId);
   const workspaceMember =
-    found && asAgent ? { role: agentRoleCap(found.role) } : found;
+    found && asAgent ? { ...found, role: agentRoleCap(found.role) } : found;
+  // The seat's team role pointer, when it has one (`PermissionResult`).
+  const pointer = workspaceMember?.teamRoleId
+    ? { teamRoleId: workspaceMember.teamRoleId }
+    : {};
 
   if (!workspaceMember) {
     return {
@@ -285,6 +301,7 @@ export async function verifyPermission(
       reason: `Insufficient workspace permissions (role: ${workspaceMember.role})`,
       role: workspaceMember.role,
       context: "workspace",
+      ...pointer,
     };
   }
 
@@ -292,6 +309,7 @@ export async function verifyPermission(
     allowed: true,
     role: workspaceMember.role,
     context: "workspace",
+    ...pointer,
   };
 }
 

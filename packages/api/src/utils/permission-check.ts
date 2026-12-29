@@ -191,6 +191,7 @@ import {
   recordDeleteAnswer,
   ROLE_NEVER_DELETES,
 } from "./record-delete-answer.js";
+import { teamRoleWriteDenial } from "./team-role-write-check.js";
 import {
   decideAgentPolicy,
   findMatchingPattern,
@@ -2006,6 +2007,24 @@ async function evaluatePermission(
           : null;
       if (deleteAnswer?.answer === "never")
         return { denied: true, reason: ROLE_NEVER_DELETES };
+
+      // What the person's team role lets them write, per kind
+      // (`team-role-write-check.ts`): only a role a person made or a template
+      // shipped is asked, so a seat that points to none (a system row) reads
+      // nothing more and writes as before. Asked of the person, so an AI
+      // acting for them is refused too, never proposed: approving it would
+      // let the role do what it may not.
+      const roleDenied = checked.teamRoleId
+        ? await teamRoleWriteDenial({
+            personId: userId,
+            workspaceId,
+            subjectType: judged.subjectType,
+            action: judged.action,
+            data: data as Record<string, unknown> | undefined,
+          })
+        : null;
+      if (roleDenied) return { denied: true, reason: roleDenied };
+
       const result =
         deleteAnswer && !agentUserId && judged.action === "delete"
           ? { ...checked, allowed: deleteAnswer.answer === "goes_ahead" }
