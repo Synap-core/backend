@@ -112,7 +112,8 @@ describe.skipIf(!BROWSER)("printed by the real browser", () => {
     });
     expect(page(file, 1)).toContain("Where we are");
     expect(page(file, 1)).not.toMatch(/1\.\s+Where we are/);
-    expect(tool("pdffonts", file)).not.toMatch(/Georgia|Helvetica|Arial/);
+    // (The header is the browser's own: its font stays.)
+    expect(tool("pdffonts", file)).not.toContain("Georgia");
   }, 60_000);
 
   it("a landscape sheet, with no header, is that", async () => {

@@ -25,13 +25,16 @@ function withPolicy(html: string): string {
   return doctype + POLICY + html.slice(doctype.length);
 }
 
+/** One line of a header holds less; the rest is only weight on every page. */
+const HEADER_TITLE_MAX = 200;
+
 /** Chrome's header has its own 4 mm above it, and no style of the page's. */
 function headerTemplate(paper: PageSettings, title: string): string {
   const margin = MARGIN[String(paper.margins)]!;
   const cell = "overflow:hidden;white-space:nowrap;text-overflow:ellipsis";
   return (
     `<div style="box-sizing:border-box;width:100%;padding:calc(${margin}/3 - 4mm) ${margin} 0;display:flex;justify-content:space-between;gap:16px;font:9.75px Helvetica,Arial,'Liberation Sans',sans-serif;color:#685f54;-webkit-print-color-adjust:exact">` +
-    `<span style="${cell}">${hasTitle(paper) ? esc(title) : ""}</span>` +
+    `<span style="${cell}">${hasTitle(paper) ? esc(title.slice(0, HEADER_TITLE_MAX)) : ""}</span>` +
     `<span${hasNumbers(paper) ? ' class="pageNumber"' : ""}></span></div>`
   );
 }

@@ -5,8 +5,8 @@ import { printPage, probePageRender } from "../page-print.js";
 const answer = (status: number, body = "") => ({
   fetch: async () => new Response(body, { status }),
 });
-const print = (deps: { fetch: () => Promise<Response> }) =>
-  printPage({ html: "<p>x</p>", title: "T", paper: null }, deps).then(
+const print = (deps: { fetch: () => Promise<Response> }, html = "<p>x</p>") =>
+  printPage({ html, title: "T", paper: null }, deps).then(
     (r) => r.mimeType,
     (e: { code?: string }) => e.code
   );
@@ -27,6 +27,20 @@ describe("the pod's browser as an engine", () => {
     vi.stubEnv("PAGE_RENDER_URL", "");
     expect(await probePageRender(answer(200))).toBe("off");
     expect(await print(answer(200, "%PDF-1.4"))).toBe("PDF_ENGINE_OFF");
+  });
+
+  it("a page over the page door's 2 MB is refused, and nothing is sent", async () => {
+    let sent = 0;
+    const deps = {
+      fetch: async () => {
+        sent += 1;
+        return new Response("%PDF-1.4");
+      },
+    };
+    expect(await print(deps, "x".repeat(2 * 1024 * 1024 + 1))).toBe(
+      "FILE_TOO_LARGE"
+    );
+    expect(sent).toBe(0);
   });
 
   it("a PDF is a PDF; busy or stopped is down; anything else is said", async () => {

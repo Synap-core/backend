@@ -61,6 +61,8 @@ describe("a page as the pod's browser prints it", () => {
     expect(options.headerTemplate).toContain('class="pageNumber"');
     expect(html).toContain("@top-left{content:none}@top-right{content:none}");
     expect(html).not.toContain('class="running"');
+    const long = printRequest(PAGE, paper(), "x".repeat(5000));
+    expect(long.options.headerTemplate!.length).toBeLessThan(1000);
     const numbers = printRequest(PAGE, paper({ header: "numbers" }), "Plan");
     expect(numbers.options.headerTemplate).not.toContain("Plan");
     for (const none of [paper({ header: "none" }), null]) {

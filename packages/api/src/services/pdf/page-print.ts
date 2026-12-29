@@ -12,6 +12,7 @@ import {
   printRequest,
   type PageSettings,
 } from "@synap-core/markdown-core/made-page";
+import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
 import { pdfText } from "./copy.js";
 import { pageRenderBaseUrl } from "./engine-config.js";
 import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
@@ -61,6 +62,17 @@ export async function printPage(
 ): Promise<StirlingResult> {
   const base = pageRenderBaseUrl();
   if (!base) throw engineOffRefusal();
+  // The page door's own cap: nothing bigger is sent to a browser of 400 MB.
+  if (Buffer.byteLength(page.html) > CELL_FRAME_MAX_BYTES) {
+    throw refuse(
+      pdfText("pdf.refusal.file_too_large", {
+        file: page.title,
+        mb: CELL_FRAME_MAX_BYTES / (1024 * 1024),
+      }),
+      "validation",
+      PDF_REFUSAL_CODES.fileTooLarge
+    );
+  }
   let res: Response;
   try {
     res = await (deps.fetch ?? fetch)(`${base}/pdf`, {
