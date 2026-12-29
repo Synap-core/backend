@@ -171,6 +171,9 @@ const FROM_ANSWER =
 const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
+const OWN_PENDING_PIECES =
+  "an agent corrects the pieces it placed that the person has not kept, with no new proposal: `update` and `remove` say which pieces and what a kept one does (backend#3069), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
   "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
@@ -184,6 +187,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
   "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
   "synap_place_on_board.required": BOARD_OF_A_PLACE,
+  "synap_place_on_board.properties.update.description": OWN_PENDING_PIECES,
+  "synap_place_on_board.properties.remove.description": OWN_PENDING_PIECES,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
