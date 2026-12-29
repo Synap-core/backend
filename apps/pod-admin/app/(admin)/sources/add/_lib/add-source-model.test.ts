@@ -31,6 +31,7 @@ import {
   sourcesOfIntake,
   stepPosition,
   followOutcomeOf,
+  feedFailureOf,
   firstSyncView,
   firstSyncPollMs,
   followAnswer,
@@ -891,17 +892,34 @@ describe("the first sync, as the done step says it", () => {
         read([sub({ status: "error", errorMessage: " Fetch: 404 " })]),
         now
       )
-    ).toEqual({ state: "failed", detail: "Fetch: 404" });
+    ).toEqual({ state: "failed", detail: "Fetch: 404", retrying: false });
     expect(firstSyncView(read([sub({ status: "error" })]), now)).toEqual({
       state: "failed",
       detail: null,
+      retrying: false,
     });
   });
 
   it("a first check that failed for now says why, though it stays active", () => {
     expect(
       firstSyncView(read([sub({ errorMessage: "Fetch: 503" })]), now)
-    ).toEqual({ state: "failed", detail: "Fetch: 503" });
+    ).toEqual({ state: "failed", detail: "Fetch: 503", retrying: true });
+  });
+
+  it("names a feed's failure from the pod's own line, never a guess", () => {
+    const of = feedFailureOf;
+    expect(of("Fetch: The feed answered: 429 Too Many Requests")).toBe(
+      "rateLimited"
+    );
+    expect(of("Fetch: The feed answered: 404 Not Found")).toBe("notFound");
+    expect(of("HTTP 410 Gone")).toBe("notFound");
+    expect(of("status code 403")).toBe("refused");
+    expect(of("Fetch: The feed answered: 502 Bad Gateway")).toBe("serverError");
+    expect(of("getaddrinfo ENOTFOUND feeds.example")).toBe("unreachable");
+    // A number that is not a status is not read as one; words stay words.
+    expect(of("The feed has 404 items")).toBeNull();
+    expect(of("The feed address no longer exists.")).toBeNull();
+    expect(of(null)).toBeNull();
   });
 
   it("a failure outranks an earlier success; paused says no check will run", () => {

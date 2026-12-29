@@ -323,6 +323,7 @@ Frame contract 66. Every op a frame may declare in `reads` and ask with `window.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
+- `entities.aggregate`: `profileSlug`, `field`, `fn`, `statuses`, `dateField`, `windowDays`, `trackId`
 - `entities.get`: `id`, `ids`
 - `views.list`: `type`, `profileSlug`, `limit`, `offset`
 - `profiles.list`: `creatableOnly`

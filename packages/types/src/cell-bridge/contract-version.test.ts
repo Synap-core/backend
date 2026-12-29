@@ -171,6 +171,7 @@ import {
  * 63 adds the open questions for the viewer (`sessions.openAsks`).
  * 64 adds the init's `besideKinds` and an open's `placement: "side"`, not the
  * tables: its shape is 63's.
+ * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -246,6 +247,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 64 adds an init field and an open message's placement, neither in the
   // tables hashed here: its shape is 63's.
   64: "14b3bb993da7968bafa424ecf6c8d77a042d0e83c267b585f6fee723c021d689",
+  // 65: printed by this test in backend#3076's draft run (the Mac runs no tests).
+  65: "5b471040dc16802ec970116509ed5746e4419f59731aac80042037913a1f69b1",
   // 66: printed by this test in CI, on backend#3096's first run.
   66: "e4fe78e5276d375ab6c984ed6e16efe8a6c039c5a0e4d2ed37b22d645d355cda",
 };
@@ -556,6 +559,8 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.aggregate` (frame contract 65): that WHERE, aggregated
+    // (goal-number-field.pglite.test.ts, "space × project").
     // `entities.window` (frame contract 33): space x project is their
     // intersection (entities/window.pglite.test.ts, "a space scope is that
     // space; space × project is their intersection").
@@ -563,6 +568,7 @@ describe("the frame contract's version", () => {
     // and the session's project (`sessionScopeConditions`); the door hands it
     // both (frame-read-ops.open-asks.test.ts, "under a project filter").
     expect(narrowed.sort()).toEqual([
+      "entities.aggregate",
       "entities.count",
       "entities.list",
       "entities.recent",

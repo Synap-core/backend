@@ -525,6 +525,14 @@
  *      its page, as before; any other kind opens as it did. A host on 63
  *      sends no list and drops the placement (a document opens as its
  *      page), so a bundle works on both and need not require 64.
+ *  65  one number over a kind's records: `entities.aggregate` (`profileSlug`,
+ *      `field`, `fn`, `statuses`, `dateField`, `windowDays`, `trackId`; the
+ *      count door's WHERE, one SQL aggregate of a number field, answered
+ *      `{ value, counted, skipped }`, `EntityAggregateAnswer`), narrowed under
+ *      a project filter and read once over a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`). What a goal's check reads to say
+ *      "the paid invoices sum to at least 10 000". A bundle that reads it
+ *      needs 65; a pod on 64 refuses it, so it holds the bundle.
  *  66  a deck edited by hand: the read `slides.get` (`documentId`: the deck
  *      and the revision to save against, for who may edit it; Synap-only)
  *      and the person-gesture write `save_slides` (`documentId`,
@@ -535,7 +543,6 @@
  *      `frame-unsaved.ts`), so the host holds a person who leaves. A
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
- *      the default, so it holds the bundle. (65 is left to the
- *      changes open beside it.)
+ *      the default, so it holds the bundle.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 66;

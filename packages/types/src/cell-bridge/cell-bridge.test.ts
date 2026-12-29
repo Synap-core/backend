@@ -482,6 +482,7 @@ describe("the read allowlist", () => {
       [
         "entities.list",
         "entities.count",
+        "entities.aggregate",
         "entities.get",
         "views.list",
         "profiles.list",

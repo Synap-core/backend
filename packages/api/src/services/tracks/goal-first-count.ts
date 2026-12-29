@@ -15,8 +15,9 @@
  *
  * ONLY WHAT WAS FINISHED SINCE THE GOAL BEGAN (`countSinceGoalBegan`): the pod
  * counts by itself here, and work done before the goal is not the goal's. A
- * thing in an open status is counted as it stands. A count of another kind
- * (throughput, what waits on a person) is left to the run.
+ * thing in an open status is counted as it stands. A number field
+ * (`entities.aggregate`) reads only the records dated since the goal began. A
+ * count of another kind (throughput, what waits on a person) is left to the run.
  *
  * WHICH: `measure.check` naming the goal, on an open goal, whose latest started
  * run that carries it is not ACTIVE (paused, stale or ended), asked today as

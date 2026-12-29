@@ -26,7 +26,9 @@ import { TRPCError } from "@trpc/server";
 import { db } from "@synap/database";
 import {
   TIME_READ_CAPS,
+  cellBridgeListKeys,
   pickBridgeParams,
+  type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
 import {
   nounInSentence,
@@ -129,6 +131,31 @@ async function readOp(
         })
       );
     }
+    case "entities.aggregate": {
+      const input = defined({
+        profileSlug: str(p.profileSlug)!,
+        field: str(p.field)!,
+        // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
+        fn: str(p.fn) as EntityAggregateFn,
+        statuses: cellBridgeListKeys(p.statuses ?? "") ?? undefined,
+        dateField: str(p.dateField),
+        windowDays: int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays),
+        trackId: str(p.trackId),
+        workspaceId: ws,
+      });
+      if (notBefore) {
+        // What the procedure does not take: the same read, called itself.
+        const { aggregateEntities } =
+          await import("../../routers/entities/read.js");
+        return aggregateEntities(
+          input,
+          { userId: lens.userId, workspaceId: null },
+          { notBefore }
+        );
+      }
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesRouter.createCaller(callerCtx).aggregate(input);
+    }
     case "lifecycle.board": {
       const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       const input = defined({
@@ -201,8 +228,9 @@ export interface MeasureOptions {
   boardDays?: number;
   /**
    * `lifecycle.board`: a done/lost column counts nothing that entered it
-   * before this moment, whatever the window. The pod's own first count sets
-   * it (`tracks/goal-first-count.ts`), never a wire input.
+   * before this moment, whatever the window. `entities.aggregate`: nothing
+   * dated before it is read. The pod's own first count sets it
+   * (`tracks/goal-first-count.ts`), never a wire input.
    */
   notBefore?: Date;
   /**
@@ -250,7 +278,10 @@ export async function runMeasureCheck(
     trackId &&
     // What waits on the person is theirs alone: nothing of it is hidden.
     spec.op !== "attention.count" &&
-    moreCouldChange(measured.value, comparator, spec.threshold)
+    // A hidden record only ADDS to a count; to a sum, a mean or a latest it
+    // may add, take away or be the answer: one is enough to refuse it.
+    (spec.op === "entities.aggregate" ||
+      moreCouldChange(measured.value, comparator, spec.threshold))
   ) {
     const { goalCountOf, goalsHoldingUnread } =
       await import("../tracks/goal-count-reader.js");
@@ -285,11 +316,14 @@ export async function runMeasureCheck(
   }
   // "None is open" of a project that holds none at all says nothing of work
   // done: the records may stand in the project above (finding fe896431).
+  // Nor does a sum of nothing: "at most 500 spent" of no expense at all.
   if (
     trackId &&
     !opts.emptyPasses &&
-    spec.op === "lifecycle.board" &&
-    (answer as { total?: unknown }).total === 0 &&
+    ((spec.op === "lifecycle.board" &&
+      (answer as { total?: unknown }).total === 0) ||
+      (spec.op === "entities.aggregate" &&
+        (answer as { counted?: unknown }).counted === 0)) &&
     compareMeasure(measured.value, comparator, spec.threshold)
   ) {
     throw new NotMeasurable(nothingToCountYet(str(params.profileSlug)!));
@@ -301,6 +335,9 @@ export async function runMeasureCheck(
       threshold: spec.threshold,
       comparator,
       op: spec.op,
+      ...(spec.op === "entities.aggregate"
+        ? { fn: str(params.fn) as EntityAggregateFn, field: str(params.field) }
+        : {}),
       ...(trackId ? { scope: "project" as const } : {}),
     },
   };
