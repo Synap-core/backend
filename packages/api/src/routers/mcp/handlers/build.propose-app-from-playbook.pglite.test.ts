@@ -165,6 +165,7 @@ const WS = randomUUID();
 const WS_OTHER = randomUUID();
 const DEAL = randomUUID();
 const NOTE = randomUUID();
+const APP = randomUUID();
 const DEAL_STAGE_DEF = randomUUID();
 const NOTE_PLAYBOOK = randomUUID();
 const LOOSE_PLAYBOOK = randomUUID();
@@ -320,8 +321,9 @@ beforeAll(async () => {
   await q(
     `insert into profiles (id, slug, display_name, plural, profile_kind, entity_scope, scope) values
       ($1, 'deal', 'Deal', 'Deals', 'kind', 'workspace', 'system'),
-      ($2, 'note', 'Note', null, 'kind', 'workspace', 'system')`,
-    [DEAL, NOTE]
+      ($2, 'note', 'Note', null, 'kind', 'workspace', 'system'),
+      ($3, 'app', 'App', 'Apps', 'kind', 'workspace', 'system')`,
+    [DEAL, NOTE, APP]
   );
   await q(
     `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
@@ -402,7 +404,7 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
       reasoning: "Ada asked for an app for her deal pipeline",
     });
     // The reply rides in the message: a `denied` names its reason there.
-    expect(reply, JSON.stringify(reply)).toMatchObject({
+    expect(reply).toMatchObject({
       status: "proposed",
       deduped: false,
       parts: ["pipeline", "bento", "cell", "binding", "record"],
