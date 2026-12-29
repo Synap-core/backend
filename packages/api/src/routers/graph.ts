@@ -40,6 +40,7 @@ import {
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { grantReadPredicate } from "../access/grant-read.js";
 import {
   getObjectGraph,
   connectionsToNeighbors,
@@ -730,23 +731,30 @@ export const graphRouter = router({
         return { entities: fetchedEntities, relations: [] };
       }
 
-      // 2. Fetch relations
+      // 2. Fetch relations — around the records the caller READ above, never
+      // the ids it asked for: an edge to a record its floor or its grant (a
+      // key's, a team role's) hides would name that record.
+      const readIds = fetchedEntities.map((e) => e.id);
+      if (readIds.length === 0)
+        return { entities: fetchedEntities, relations: [] };
       let relationWhere;
 
       if (input.includeInternalRelations && !input.includeExternalRelations) {
         // Only relations where BOTH entities are in the set
         relationWhere = and(
           graphRelationsFloor(ctx.userId),
-          inArray(relations.sourceEntityId, input.entityIds),
-          inArray(relations.targetEntityId, input.entityIds)
+          grantReadPredicate(relations, ctx.userId),
+          inArray(relations.sourceEntityId, readIds),
+          inArray(relations.targetEntityId, readIds)
         );
       } else {
         // Relations where at least ONE entity is in the set
         relationWhere = and(
           graphRelationsFloor(ctx.userId),
+          grantReadPredicate(relations, ctx.userId),
           or(
-            inArray(relations.sourceEntityId, input.entityIds),
-            inArray(relations.targetEntityId, input.entityIds)
+            inArray(relations.sourceEntityId, readIds),
+            inArray(relations.targetEntityId, readIds)
           )
         );
       }
@@ -760,7 +768,7 @@ export const graphRouter = router({
         readDependencyRelations({
           access: AccessContext.from(ctx),
           touching: {
-            entityIds: input.entityIds,
+            entityIds: readIds,
             mode: input.includeExternalRelations ? "either" : "both",
           },
         }),

@@ -44,19 +44,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  // The event reads run raw SQL through the repository (`readVisibleEvents`).
+  const Repo = actual.EventRepository as new (sql: unknown) => unknown;
+  const repo = new Repo({
+    unsafe: async (sql: string, params: unknown[]) =>
+      (await client.query(sql, params)).rows,
+  });
   return {
     ...actual,
     db,
     getDb: async () => db,
-    eventRepository: {
-      append: async () => undefined,
-      emitCompleted: async () => undefined,
-    },
-    EventRepository: class {
-      async append() {
-        return undefined;
-      }
-    },
+    eventRepository: repo,
+    getEventRepository: () => repo,
   };
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
@@ -185,7 +184,9 @@ async function answer(read: () => Promise<unknown>): Promise<unknown> {
   try {
     return await read();
   } catch (err) {
-    return { refused: (err as Error).message };
+    // Logged, never returned: a refusal's words may name the id asked for.
+    console.warn("refused:", err, (err as { cause?: unknown }).cause);
+    return { refused: true };
   }
 }
 
@@ -281,7 +282,8 @@ const DOORS: Record<string, (userId: string) => Promise<unknown>> = {
   "synap_ask recall (retrieve)": (u) =>
     runWithPersonGrantOf(u, () => {
       h.indexHits = [ENG, DEAL1];
-      return retrieve({ query: "deal", userId: u, catalog: [], limit: 10 });
+      // Not "deal": a kind's name makes the recall keep hits typed as it.
+      return retrieve({ query: "secret", userId: u, catalog: [], limit: 10 });
     }),
   "raw search hits (Hub /search)": (u) =>
     runWithPersonGrantOf(u, () =>
