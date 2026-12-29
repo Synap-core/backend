@@ -76,6 +76,21 @@ vi.mock("../../capture.js", async (importOriginal) => {
   };
 });
 
+// A person's words are stored before the structurer runs (`submitPersonCapture`):
+// no database here, so the store answers a row.
+vi.mock(
+  "../../../services/intake/stage-intake-source.js",
+  async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+      ...actual,
+      stageIntakeSource: async () => ({
+        documentId: "22222222-2222-4222-8222-222222222222",
+      }),
+    };
+  }
+);
+
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerCaptureRoutes } from "./capture.js";
 import type { HubHono, HubVariables } from "./_shared.js";

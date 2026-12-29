@@ -852,7 +852,7 @@ export function registerCaptureRoutes(app: HubHono): void {
       // /capture/graph write. Degraded / clarifying-followUp / empty plans are
       // returned unchanged — we only change what happens AFTER a plan exists.
       if (personOutcome?.kind === "filed") {
-        const { entities, relations, graph } = personOutcome;
+        const { entities, graph } = personOutcome;
         const targetWorkspaceId = personOutcome.targetWorkspaceId;
         const structurePendingSwitch = personOutcome.pendingSwitch;
         // Forward the WHOLE submit result, not a hand-picked subset. This door
