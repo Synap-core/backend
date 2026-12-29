@@ -20,3 +20,16 @@ export function personError(err: unknown, fallback?: string): string {
     appT()("error.tryAgain")
   );
 }
+
+/** The machine code a refusal carries (`data.reasonCode`), if any. */
+export function reasonCodeOf(err: unknown): string | null {
+  const data = (err as { data?: { reasonCode?: unknown } | null } | null)?.data;
+  return typeof data?.reasonCode === "string" ? data.reasonCode : null;
+}
+
+/**
+ * The pod's code for a project name that is taken (`PROJECT_NAME_TAKEN`,
+ * `services/projects/project-parent.ts`): a page says "that name is taken"
+ * by it, never by the message's words.
+ */
+export const PROJECT_NAME_TAKEN = "PROJECT_NAME_TAKEN";
