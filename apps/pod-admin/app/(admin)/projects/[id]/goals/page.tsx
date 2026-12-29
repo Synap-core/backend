@@ -14,7 +14,8 @@
  *
  * States: loading (the page's skeleton), not found (no Retry: the link is
  * stale), failed (Retry), then the map; the map's own states (no goal yet,
- * a failed read, what it left out) are the cell's. A pod whose bundle has
+ * a failed read, what it left out) are the cell's. The header's one filled
+ * button starts a goal (`goal-start/`: a template or from scratch). A pod whose bundle has
  * no such cell says the map comes with a Synap plan.
  */
 
@@ -27,6 +28,7 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
+import { NewGoalButton } from "../../../../_lib/goal-start/new-goal-button";
 import { FrameProjectProvider } from "../../../../_lib/lens/frame-project";
 import { ObjectHeader } from "../../../../_lib/object/object-header";
 import { WORK_MAP_CATALOGS } from "../../../../_lib/work-map/copy";
@@ -76,6 +78,7 @@ function ProjectGoalsInner() {
         kind="track"
         noun={project.name}
         title={goals}
+        primaryAction={<NewGoalButton projectId={project.id} />}
         breadcrumb={[
           {
             label: resolveObjectNounPlural("project", locale),

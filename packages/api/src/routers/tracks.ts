@@ -42,6 +42,13 @@ import {
   startTrack,
   type TrackActor,
 } from "../services/tracks/tracks-service.js";
+import {
+  matchStartables,
+  readStartables,
+  startableGoalRow,
+} from "../services/playbooks/startable.js";
+import { loadVisibleProject } from "../services/projects/load-visible-project.js";
+import { getDb } from "@synap/database";
 import { readCriterionPlaybooks } from "../services/tracks/goal-criterion-playbooks.js";
 import { listMemberWorkspaces } from "../utils/workspace-membership.js";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
@@ -287,6 +294,39 @@ export const tracksRouter = router({
     .query(({ ctx, input }) =>
       previewGoalHome({ ...input, actor: actorOf(ctx) })
     ),
+
+  /**
+   * The goal templates a person may start in this project: the SAME read the
+   * agent doors name (`readStartables`), those whose words fit the project's
+   * name first. A key that does not read playbooks is refused, never told
+   * "none". Reads only.
+   */
+  readyTemplates: podProcedure
+    .input(z.object({ projectId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const project = await loadVisibleProject(
+        await getDb(),
+        input.projectId,
+        ctx.userId
+      );
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Project not found",
+        });
+      }
+      const found = await readStartables(actorOf(ctx));
+      if (!found) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This key does not read playbooks.",
+        });
+      }
+      const fits = matchStartables(found.goals, project.name);
+      const seen = new Set(fits.map((g) => g.id));
+      const ordered = [...fits, ...found.goals.filter((g) => !seen.has(g.id))];
+      return { templates: ordered.map(startableGoalRow) };
+    }),
 
   /**
    * What moving a goal to another project would change: the counts, what is
