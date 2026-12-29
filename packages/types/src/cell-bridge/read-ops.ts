@@ -467,6 +467,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // Answered to who may EDIT the document alone: it holds the notes its page
   // does not print. `revision` goes back in `save_slides`.
   "slides.get": ["documentId"],
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -957,6 +962,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "source.image": "unaffected",
   // One deck by its document's id.
   "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

@@ -99,6 +99,7 @@ import {
   type InviteEmailIssue,
 } from "../../routers/workspaces/helpers.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
+import { SHARE_PIN_KEY } from "../../utils/view-share-pin.js";
 import { sharePageBase } from "../../utils/deep-links.js";
 import { isPublicCopyDrawn } from "@synap-core/types/documents";
 import { assertAnchorAdmin } from "./anchor-admin.js";
@@ -755,7 +756,7 @@ export async function applyShare(
             : {
                 metadata: {
                   ...target.metadata,
-                  exposurePinnedProject: true,
+                  [SHARE_PIN_KEY]: true,
                 },
               }),
           updatedAt: new Date(),
@@ -1114,8 +1115,8 @@ export async function unshareResource(
     }
   } else if (target.kind === "view") {
     if (target.projectId === anchor.id && target.exposedAt) {
-      const pinnedByShare = target.metadata.exposurePinnedProject === true;
-      const { exposurePinnedProject: _drop, ...metadata } = target.metadata;
+      const pinnedByShare = target.metadata[SHARE_PIN_KEY] === true;
+      const { [SHARE_PIN_KEY]: _drop, ...metadata } = target.metadata;
       await database
         .update(views)
         .set({

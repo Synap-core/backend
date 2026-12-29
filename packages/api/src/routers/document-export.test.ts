@@ -25,10 +25,8 @@ vi.mock("../trpc.js", () => {
   };
   return { protectedProcedure: procedure };
 });
-vi.mock("../services/pdf/stirling-client.js", () => ({
-  probePdfEngine: h.probe,
-}));
 vi.mock("../services/pdf/run-pdf-verb.js", () => ({
+  pdfOfDocumentEngine: h.probe,
   pdfOfDocumentKeep: h.keep,
 }));
 
@@ -36,6 +34,7 @@ import {
   documentExportProcedures,
   documentPdfAnswer,
 } from "./document-export.js";
+import { VerbRefusal } from "../services/capabilities/verb-refusal.js";
 import { PDF_REFUSAL_CODES } from "../services/pdf/refusal-codes.js";
 
 describe("documentPdfAnswer: a refusal's code is a field", () => {
@@ -103,6 +102,7 @@ describe("documents.exportStatus: two independent reads", () => {
       await status({ ctx: { userId: "u1" }, input: { documentId: DOC } })
     ).toEqual({ pdfEngine: "ok", keep: "read_only" });
     expect(h.keep).toHaveBeenCalledWith("u1", DOC);
+    expect(h.probe).toHaveBeenCalledWith("u1", DOC);
   });
 
   it("a failed keep read says unread and keeps the engine's answer", async () => {
@@ -111,5 +111,15 @@ describe("documents.exportStatus: two independent reads", () => {
     expect(
       await status({ ctx: { userId: "u1" }, input: { documentId: DOC } })
     ).toEqual({ pdfEngine: "ok", keep: "unread" });
+  });
+
+  it("a document they cannot read is not found, never a fault", async () => {
+    h.probe.mockRejectedValueOnce(
+      new VerbRefusal("no", "permission", "DOCUMENT_NOT_READABLE")
+    );
+    h.keep.mockRejectedValueOnce(new Error("no"));
+    await expect(
+      status({ ctx: { userId: "u1" }, input: { documentId: DOC } })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

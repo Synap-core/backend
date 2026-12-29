@@ -1571,7 +1571,9 @@ describe("Share, on the page", () => {
     await click(named("PDF", panel()));
     expect(panel().querySelector("select")).toBeNull();
     expect(panel().textContent).toContain("One slide a page.");
-    expect(preview()).toContain(STORED);
+    expect(preview()).toContain("My own words");
+    // As it prints: light, on white, whatever the console wears.
+    expect(preview()).toContain("--synap-background:#fff");
     expect(preview()).not.toContain("@page");
     await click(named("Make the PDF"));
     expect(h.printed).toEqual([{ documentId: PAGE }]);

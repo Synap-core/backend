@@ -36,9 +36,22 @@ describe("rejecting a held-writes pack records its kept writes", () => {
     return next === -1 ? src.slice(start) : src.slice(start, next);
   }
 
+  /** The one rejection `reject` and `rejectInApp` both run. */
+  function core(): string {
+    const start = src.indexOf("async function applyRejection(");
+    expect(start, "applyRejection not found").toBeGreaterThan(-1);
+    return src.slice(start, src.indexOf("\n}\n", start));
+  }
+
+  it("reject and rejectInApp run the one rejection", () => {
+    for (const door of ["reject", "rejectInApp"]) {
+      expect(body(door)).toMatch(/applyRejection\(\{/);
+    }
+  });
+
   for (const door of ["reject", "batchReject"]) {
     it(`${door}: calls recordRejectedDeferredWrites on a held-writes pack, after the REJECTED flip`, () => {
-      const b = body(door);
+      const b = door === "reject" ? core() : body(door);
       // The flip goes through the status door (`transitionProposal`).
       const flip = b.indexOf("to: ProposalStatus.REJECTED");
       const call = b.indexOf("recordRejectedDeferredWrites(");
