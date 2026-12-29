@@ -14,7 +14,8 @@
  *
  *   OWNER reads spaces A and B; WIDE reads A, B and C. A project's home is A,
  *   its practice logs live in B (and one in C). The practice-log kind declares
- *   its lifecycle (planned, done), `minutes` (a number) and `pin` (a secret).
+ *   its lifecycle (planned, done), `practice` (which practice, a text),
+ *   `minutes` (a number) and `pin` (a secret).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -124,7 +125,7 @@ async function field(slug: string, valueType: string, constraints = {}) {
   return def;
 }
 
-/** A practice log titled `practice`, filed in the project. */
+/** A practice log of `practice` (its title and its field), filed in the project. */
 async function log(
   projectId: string,
   practice: string,
@@ -144,7 +145,10 @@ async function log(
       LOG,
       practice,
       o.status ?? "done",
-      JSON.stringify(o.minutes === undefined ? {} : { minutes: o.minutes }),
+      JSON.stringify({
+        practice,
+        ...(o.minutes === undefined ? {} : { minutes: o.minutes }),
+      }),
     ]
   );
   await q(
@@ -207,7 +211,7 @@ const KEEP_A_PRACTICE_UP = {
           },
           filters: [
             {
-              field: "title",
+              field: "properties.practice",
               operator: "equals",
               value: { param: "practice" },
             },
@@ -324,6 +328,7 @@ beforeAll(async () => {
     [LOG, status]
   );
   for (const [slug, type] of [
+    ["practice", "string"],
     ["minutes", "number"],
     ["pin", "secret"],
   ] as const) {
@@ -357,7 +362,7 @@ describe('"Keep a practice up": the practice param filters the count', () => {
       )
     ).rows[0]!.criteria[0]!.check.params;
     expect(stored.filters).toEqual([
-      { field: "title", operator: "equals", value: "Run" },
+      { field: "properties.practice", operator: "equals", value: "Run" },
     ]);
     expect(stored.params).toMatchObject({ windowDays: 7, trackId: w.trackId });
     expect(stored.threshold).toBe(2);
