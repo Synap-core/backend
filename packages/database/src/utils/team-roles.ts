@@ -36,6 +36,7 @@ import {
   type TeamRoleSystemKey,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
@@ -346,9 +347,9 @@ export async function teamRoleHolders(
   database: Database,
   filter: { roleId?: string | null; userId?: string | null } = {}
 ): Promise<TeamRoleHolder[]> {
-  const byRole = (col: typeof workspaceMembers.teamRoleId) =>
+  const byRole = (col: AnyPgColumn) =>
     filter.roleId ? eq(col, filter.roleId) : isNotNull(col);
-  const byUser = (col: typeof workspaceMembers.userId) =>
+  const byUser = (col: AnyPgColumn) =>
     filter.userId ? eq(col, filter.userId) : undefined;
   const [spaceSeats, projectSeats, podSeats] = await Promise.all([
     database
@@ -382,12 +383,7 @@ export async function teamRoleHolders(
       .leftJoin(users, eq(users.id, projectMembers.userId))
       .leftJoin(projects, eq(projects.id, projectMembers.projectId))
       .where(
-        and(
-          byRole(
-            projectMembers.teamRoleId as typeof workspaceMembers.teamRoleId
-          ),
-          byUser(projectMembers.userId as typeof workspaceMembers.userId)
-        )
+        and(byRole(projectMembers.teamRoleId), byUser(projectMembers.userId))
       ),
     database
       .select({
@@ -400,8 +396,8 @@ export async function teamRoleHolders(
       .leftJoin(users, eq(users.id, podMembers.userId))
       .where(
         and(
-          byRole(podMembers.teamRoleId as typeof workspaceMembers.teamRoleId),
-          byUser(podMembers.userId as typeof workspaceMembers.userId),
+          byRole(podMembers.teamRoleId),
+          byUser(podMembers.userId),
           isNull(podMembers.removedAt)
         )
       ),

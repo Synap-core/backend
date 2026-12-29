@@ -17,15 +17,15 @@
  * other. An INSERT of a new seat needs neither: it points to no team role.
  */
 import { sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 
 type SeatPointer = string | null | SQL;
 
 function pointer(
-  roleColumn: typeof workspaceMembers.role | typeof podMembers.podRole,
-  teamRoleColumn:
-    typeof workspaceMembers.teamRoleId | typeof podMembers.teamRoleId,
+  roleColumn: AnyPgColumn,
+  teamRoleColumn: AnyPgColumn,
   role: string,
   teamRoleId: string | null | undefined
 ): SeatPointer {
@@ -41,12 +41,7 @@ export function seatRoleWrite(
 ): { role: string; teamRoleId: SeatPointer } {
   return {
     role,
-    teamRoleId: pointer(
-      table.role as typeof workspaceMembers.role,
-      table.teamRoleId as typeof workspaceMembers.teamRoleId,
-      role,
-      teamRoleId
-    ),
+    teamRoleId: pointer(table.role, table.teamRoleId, role, teamRoleId),
   };
 }
 
