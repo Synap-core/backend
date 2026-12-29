@@ -102,11 +102,15 @@ export const SYNAP_WIDGET_SDK = `
   // v2: promise-based data API
   var _pending = {};
   var _pendingId = 0;
-  // A refusal as an Error: its words, and the code the host typed it with
-  // (frame contract 36) as \`code\` and \`data.code\`; none from an older host.
+  // A refusal as an Error: its words, what the host said of it (\`status\`, and
+  // \`data\`: a write's typed result, "conflict" or "stale"), and the code it
+  // typed it with (frame contract 36) as \`code\` and \`data.code\`; none from
+  // an older host. As \`createFrameBridge\` (hooks) rejects.
   function _bridgeError(m) {
     var err = new Error(m.error);
-    if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+    if (typeof m.status === 'string') err.status = m.status;
+    if (m.data && typeof m.data === 'object') err.data = Object.assign({}, m.data);
+    if (typeof m.code === 'string') { err.code = m.code; err.data = Object.assign({}, err.data, { code: m.code }); }
     return err;
   }
 
@@ -215,7 +219,9 @@ export const SYNAP_VIEW_SDK: string = `
     // A refusal as an Error, with the host's code (frame contract 36).
     var _bridgeError = function(m) {
       var err = new Error(m.error);
-      if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+      if (typeof m.status === 'string') err.status = m.status;
+      if (m.data && typeof m.data === 'object') err.data = Object.assign({}, m.data);
+      if (typeof m.code === 'string') { err.code = m.code; err.data = Object.assign({}, err.data, { code: m.code }); }
       return err;
     };
 

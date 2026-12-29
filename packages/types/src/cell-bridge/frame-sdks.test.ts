@@ -7,7 +7,7 @@
  * the config: its own keys are unchanged.
  */
 import { describe, expect, it } from "vitest";
-import { SYNAP_WIDGET_SDK } from "./frame-sdks.js";
+import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 
 const ENTITY_ID = "b25e9b3e-0000-4000-8000-000000000001";
 
@@ -181,4 +181,67 @@ describe("onInit hands the context to every form a cell is written in", () => {
       ENTITY_ID
     );
   });
+});
+
+describe("a refused write, in both SDKs", () => {
+  /** The write door of a frame running `sdk`, and the host's answer to it. */
+  function door(sdk: string, global: "synap" | "__synap") {
+    const listeners: Array<(e: { data: unknown }) => void> = [];
+    const posted: Array<{ type: string; id: string }> = [];
+    const win: Record<string, unknown> = {
+      parent: { postMessage: (m: never) => posted.push(m) },
+      addEventListener: (type: string, fn: (e: { data: unknown }) => void) => {
+        if (type === "message") listeners.push(fn);
+      },
+    };
+    const doc = { documentElement: { setAttribute: () => {} } };
+    new Function("window", "document", SYNAP_WIDGET_SDK)(win, doc);
+    if (sdk !== SYNAP_WIDGET_SDK)
+      new Function("window", "document", sdk)(win, doc);
+    const synap = win[global] as {
+      mutate: (op: string, payload: object) => Promise<unknown>;
+    };
+    return async (answer: Record<string, unknown>) => {
+      const sent = synap.mutate("save_slides", {});
+      const { id } = posted.filter((m) => m.type === "synap:mutate").at(-1)!;
+      const data = { type: "synap:mutate:result", id, ...answer };
+      for (const fn of listeners) fn({ data });
+      return sent.then(
+        () => null,
+        (e: Error & { status?: string; data?: unknown; code?: string }) => e
+      );
+    };
+  }
+
+  it.each([
+    ["window.synap", SYNAP_WIDGET_SDK, "synap"],
+    ["window.__synap", SYNAP_VIEW_SDK, "__synap"],
+  ] as const)(
+    "%s: the host's typed result arrives, beside its code",
+    async (_name, sdk, global) => {
+      const answer = door(sdk, global);
+      expect(
+        await answer({
+          status: "denied",
+          error: "Changed since.",
+          data: { result: "conflict" },
+        })
+      ).toMatchObject({
+        message: "Changed since.",
+        status: "denied",
+        data: { result: "conflict" },
+      });
+      expect(
+        await answer({
+          status: "denied",
+          error: "No.",
+          code: "FORBIDDEN",
+          data: { result: "stale" },
+        })
+      ).toMatchObject({
+        code: "FORBIDDEN",
+        data: { result: "stale", code: "FORBIDDEN" },
+      });
+    }
+  );
 });
