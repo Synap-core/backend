@@ -33,6 +33,7 @@
  * public body.
  */
 
+import { maskAnswer } from "../../access/hidden-fields.js";
 import { runForPerson } from "../../access/person-grant.js";
 import { and, eq, GrantRepository } from "@synap/database";
 import type { getDb, KeyGrant } from "@synap/database";
@@ -283,7 +284,11 @@ export async function buildPublishedPage(
         });
       // An agent in the chain: its key's grant bounds the read.
       // And the publisher's team roles: the page reads as they do.
-      data = await runForPerson(args.publisherUserId, reach?.grant, read);
+      // Hidden fields (step 5): what the publisher never sees, the page
+      // never freezes (the publisher's own mask, entered just above).
+      data = await runForPerson(args.publisherUserId, reach?.grant, async () =>
+        maskAnswer(await read())
+      );
     } catch (err) {
       reads.push({
         ...base,

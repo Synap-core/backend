@@ -13,6 +13,8 @@ import {
   isNull,
   loadDocumentBodyTexts,
   indexableDocumentWhere,
+  fieldsHiddenByAnyRole,
+  maskFields,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { markdownToPlainText } from "@synap-core/markdown-core/plain-text";
@@ -214,7 +216,10 @@ export class IndexingService {
         return this.withStoredBodies(
           "entities",
           db,
-          await this.attachFacetSlugs(db, entityRows)
+          await this.attachFacetSlugs(
+            db,
+            await this.withoutHiddenFields(db, entityRows)
+          )
         );
       }
 
@@ -421,9 +426,12 @@ export class IndexingService {
           case "entities":
             dbRecords = await this.attachFacetSlugs(
               db,
-              await db.query.entities.findMany({
-                where: (e, { isNull }) => isNull(e.deletedAt),
-              })
+              await this.withoutHiddenFields(
+                db,
+                await db.query.entities.findMany({
+                  where: (e, { isNull }) => isNull(e.deletedAt),
+                })
+              )
             );
             break;
           case "documents":
@@ -546,6 +554,22 @@ export class IndexingService {
    * for slugs. Search documents are per-entity; user visibility is enforced by
    * the query path (owner + `visibleInWorkspaces` membership/role-lens floor).
    */
+  /**
+   * Hidden fields (team roles, step 5): the search body is read by every
+   * person, so a field ANY role of the pod hides is left out of what is
+   * indexed (`fieldsHiddenByAnyRole`, through the one door `maskFields`).
+   */
+  private async withoutHiddenFields<
+    T extends { type: string; properties: unknown },
+  >(db: Awaited<ReturnType<typeof getDb>>, rows: T[]): Promise<T[]> {
+    const hidden = await fieldsHiddenByAnyRole(db);
+    if (hidden.size === 0) return rows;
+    return rows.map((row) => {
+      const properties = maskFields(row.type, row.properties, hidden);
+      return properties === row.properties ? row : { ...row, properties };
+    });
+  }
+
   private async attachFacetSlugs(
     db: Awaited<ReturnType<typeof getDb>>,
     entityRows: any[]

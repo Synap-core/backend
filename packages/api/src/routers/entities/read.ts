@@ -34,6 +34,8 @@ import {
   listableEntityWhere,
   type SQL,
   type StatusFilterSubject,
+  assertFieldVisible,
+  getRequestViewerMask,
 } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { EntitySchema } from "@synap-core/types";
@@ -324,6 +326,12 @@ export async function aggregateEntities(
 ): Promise<EntityAggregateAnswer> {
   const { field, fn, statuses, dateField, windowDays, trackId, ...rest } =
     entityAggregateInput.parse(raw);
+  // Hidden fields (team roles, step 5): a number read over a field hidden
+  // from the reader (a goal's check included) is refused, named.
+  const viewerMask = getRequestViewerMask();
+  assertFieldVisible(viewerMask, [rest.profileSlug], field, "add up");
+  if (dateField)
+    assertFieldVisible(viewerMask, [rest.profileSlug], dateField, "read dates of");
   let projectId = rest.projectId;
   let workspaceId = rest.workspaceId;
   if (trackId) {

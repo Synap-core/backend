@@ -362,6 +362,43 @@ export class GrantRoleRepository {
     });
   }
 
+  /**
+   * The fields a team role never sees (`kind.field`, hidden fields, step 5),
+   * replaced whole (system rows included, the Owner row never). Returns the
+   * row and what it hid before; null = no such team role. The caller checks
+   * each field is real (`grantRoles.setHiddenFields`).
+   */
+  async setCannotSee(
+    id: string,
+    cannotSee: readonly string[]
+  ): Promise<{ row: GrantRoleRecord; before: string[] } | null> {
+    const [current] = await this.db
+      .select({
+        systemKey: grantRoles.systemKey,
+        cannotSee: grantRoles.cannotSee,
+      })
+      .from(grantRoles)
+      .where(
+        and(
+          eq(grantRoles.id, id),
+          eq(grantRoles.forPeople, true),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .limit(1);
+    if (!current) return null;
+    if (current.systemKey === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "An owner is never limited: the Owner role hides nothing."
+      );
+    const row = await this.write(id, {
+      cannotSee: [...new Set(cannotSee)].sort(),
+      updatedAt: new Date(),
+    });
+    return row ? { row, before: current.cannotSee ?? [] } : null;
+  }
+
   private async write(
     id: string,
     set: Partial<typeof grantRoles.$inferInsert>
