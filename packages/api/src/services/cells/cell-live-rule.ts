@@ -18,16 +18,7 @@
  * replication, not a write by a person). Those keep their own gates.
  */
 
-import {
-  isSpaceManageRole,
-  SPACE_MANAGE_ROLES,
-} from "@synap-core/types/workspaces";
-
-/**
- * The space roles that make a cell version live: the roles that manage the
- * space (`@synap-core/types/workspaces`), the one list pod admin reads too.
- */
-export const CELL_LIVE_ROLES = SPACE_MANAGE_ROLES;
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 
 /** Machine-readable reason on a refusal. */
 export const CELL_LIVE_REQUIRES_ADMIN = "CELL_LIVE_REQUIRES_ADMIN" as const;

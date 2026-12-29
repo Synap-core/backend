@@ -3621,7 +3621,17 @@
         "properties": {
           "id": { "type": "string" },
           "status": { "type": "string" },
-          "sessionId": { "type": "string" }
+          "sessionId": { "type": "string" },
+          "handsOff": {
+            "type": "object",
+            "properties": {
+              "answered": { "type": "boolean" },
+              "windowId": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": ["answered"],
+            "description": "Present only while the person's hands-off window runs: whether it answered (never the person's own approval), or why the approval waits."
+          }
         },
         "required": ["id", "status", "sessionId"]
       },
@@ -3702,7 +3712,22 @@
                       "passed": { "type": "boolean" },
                       "summary": { "type": "string", "maxLength": 4000 },
                       "command": { "type": "string", "maxLength": 2000 },
-                      "reportedAt": { "type": "string" }
+                      "reportedAt": { "type": "string" },
+                      "commitSha": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "The full commit id the gate ran on."
+                      },
+                      "excludes": {
+                        "type": "object",
+                        "properties": {
+                          "irreversibleData": { "type": "boolean" },
+                          "stableRelease": { "type": "boolean" },
+                          "secretsOrAccess": { "type": "boolean" },
+                          "spending": { "type": "boolean" }
+                        },
+                        "description": "Whether shipping it involves each of these. A person's hands-off window answers only when all four are declared false."
+                      }
                     },
                     "required": ["passed"],
                     "description": "Headline of the session's stored verification_report — the evidence the deploy ask rests on."
@@ -7223,15 +7248,20 @@
           "providers": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "provider": { "type": "string" },
-                "displayName": { "type": "string" },
-                "connected": { "type": "boolean" },
-                "connectionId": { "type": "string" }
-              },
-              "required": ["id", "provider", "connected"]
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "provider": { "type": "string" },
+                    "displayName": { "type": "string" },
+                    "connected": { "type": "boolean" },
+                    "connectionId": { "type": "string" }
+                  },
+                  "required": ["id", "provider", "connected"]
+                },
+                { "$ref": "#/components/schemas/ConnectorAppTool" }
+              ]
             }
           },
           "nangoStatus": { "type": "string", "enum": ["ok", "error"] },
@@ -7258,6 +7288,19 @@
           }
         },
         "required": ["providers", "nangoStatus"]
+      },
+      "ConnectorAppTool": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "state": {
+            "type": "string",
+            "enum": ["connected", "not_connected", "expired"]
+          },
+          "connectUrl": { "type": ["string", "null"] }
+        },
+        "required": ["id", "name", "state", "connectUrl"]
       },
       "BrokerTrustDiagnostics": {
         "type": "object",
@@ -15633,6 +15676,98 @@
         }
       }
     },
+    "/entities/batch-delete": {
+      "post": {
+        "tags": ["Entities"],
+        "summary": "Ask to delete many entities with one approval",
+        "description": "Files ONE proposal to delete up to 10000 entities. Always a proposal, whatever the key: nothing is deleted until a person approves it. Entities already gone, not visible, or not the person's to delete are left out and counted by reason (`leftOut`). Approving soft-deletes the rest, keeps any a person changed meanwhile, and one Undo puts them all back. Supports `Idempotency-Key`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userId": { "type": "string" },
+                  "agentUserId": { "type": "string", "format": "uuid" },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "sessionId": { "type": "string", "format": "uuid" },
+                  "entityIds": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uuid" },
+                    "minItems": 1,
+                    "maxItems": 10000
+                  },
+                  "reasoning": { "type": "string" }
+                },
+                "required": ["entityIds"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`proposed` (with `proposalId`, `count`, `kinds`, `leftOut`), or `nothing_to_remove`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/entities/{entityId}": {
       "patch": {
         "tags": ["Entities"],
@@ -18646,6 +18781,90 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{id}/approve-in-app": {
+      "post": {
+        "tags": ["Proposals"],
+        "summary": "Approve an ordinary request with a tap inside a trusted app",
+        "description": "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The revision the person saw (`revisionHistory.length`). Required: a request revised since is refused with 409 and nothing changes."
+                  },
+                  "comment": { "type": "string", "maxLength": 2000 }
+                },
+                "required": ["expectedRevision"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposal approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "proposalId": { "type": "string" },
+                    "proposal": { "$ref": "#/components/schemas/Proposal" }
+                  },
+                  "required": ["success", "proposalId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "`code: OPEN_THE_SHEET` — approve on the pod's sheet",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many approvals",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -47902,6 +48121,15 @@
       "get": {
         "tags": ["Connectors"],
         "summary": "List available connector providers and connection status",
+        "description": "For an app's person token (`tool.read`) the answer is the tools the team offers, as `{ id, name, state, connectUrl }`: nothing of anyone else's, no connection id. `?return=` (an https address of the app, whose origin is one of its registered redirect URIs) is where pod admin sends the person back after they connect.",
+        "parameters": [
+          {
+            "schema": { "type": "string", "maxLength": 2000 },
+            "required": false,
+            "name": "return",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Provider list",
@@ -47910,6 +48138,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/ConnectorProviderList"
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "`return` is not an address this app registered",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },

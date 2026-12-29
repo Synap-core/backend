@@ -183,6 +183,9 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
       ...(e.started === true ? { started: true as const } : {}),
       ...(isNotAdded(e.notAdded) ? { notAdded: e.notAdded } : {}),
+      ...(strings(e.overrides)?.length
+        ? { overrides: strings(e.overrides)! }
+        : {}),
     });
   }
   return out;
@@ -397,6 +400,8 @@ export function withPack(
     firstInstall?: string;
     /** What this apply could not add; `null` or a version earned clears it. */
     notAdded?: TemplatePackNotAdded | null;
+    /** The keys it overrides (`template-overrides.ts`); absent = keep. */
+    overrides?: readonly string[];
   },
   now: string
 ): TemplatePackEntry[] {
@@ -431,6 +436,9 @@ export function withPack(
       ? { started: true as const }
       : {}),
     ...(notAdded ? { notAdded } : {}),
+    ...((pack.overrides ?? existing?.overrides)?.length
+      ? { overrides: [...(pack.overrides ?? existing!.overrides!)] }
+      : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -637,6 +645,7 @@ export function upsertPack(
     version?: string | null;
     started?: boolean;
     firstInstall?: string;
+    overrides?: readonly string[];
   },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {

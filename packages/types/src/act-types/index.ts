@@ -142,6 +142,7 @@ export const ACT_TYPE_BY_DOOR = {
   "document/update": "create_edit",
   "entity/create": "create_edit",
   "entity/delete": "tidy", // soft delete: to the trash, restored with Undo
+  "entity/delete_pack": "tidy", // many soft deletes, undone as one
   "entity/purge": "delete", // delete for good: nothing left to restore
   "entity/renderer.set": "create_edit",
   "entity/restore": "tidy",

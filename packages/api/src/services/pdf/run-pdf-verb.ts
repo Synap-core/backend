@@ -32,7 +32,8 @@
  * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
  * directive reaches the engine) sent as a `.md` to the Markdown route, then
  * the same steps 4-5, linked `derived_from` the document's entity. An HTML page
- * is sent as stored, as a `.html` to the HTML route: no pod read answers it
+ * is sent as stored, as a `.html` to the HTML route (laid out for the `paper`
+ * asked for, `forPaper`): no pod read answers it
  * there and no host hands it the reader's theme (`--synap-*` values). A document
  * with a RELEASE prints the release (not a newer draft) and records which one
  * (`sourceVersionId`, `releaseNumber`, and on the edge's metadata).
@@ -49,6 +50,7 @@
  * NEVER the ungoverned writers (`store-entity-source-blob.ts`,
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
  */
+import { forPaper, parsePaper } from "@synap-core/markdown-core/made-page";
 import { Readable } from "node:stream";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { scanContainers, splitLines } from "@synap-core/markdown-core/scan";
@@ -277,13 +279,20 @@ export async function runPdfFromDocument(
   { caller }: { caller: DerivedLinkCaller },
   deps: StirlingDeps = {}
 ): Promise<PdfVerbResult> {
-  const { documentId } = PDF_VERB_PARAMS["pdf.from_document"].parse(params);
+  const { documentId, paper: rawPaper } =
+    PDF_VERB_PARAMS["pdf.from_document"].parse(params);
+  const paper = rawPaper ? parsePaper(rawPaper) : null;
   await assertEngineUp(deps);
 
   const source = await loadSourceDocument(ctx.userId, documentId);
   await assertMayKeepIn(ctx.userId, source.home);
   const route = toPdfRouteFor(source.mimeType)!;
-  const bytes = Buffer.from(source.content, "utf8");
+  const bytes = Buffer.from(
+    paper && source.mimeType === "text/html" && !source.slides
+      ? forPaper(source.content, paper, source.title)
+      : source.content,
+    "utf8"
+  );
   // The engine reads its parts from storage; this document's readable form is
   // stored nowhere, so its one part is served from memory under a key that
   // names nothing in the pod's storage.
@@ -499,6 +508,8 @@ interface SourceDocument {
   /** What the engine is sent: the readable Markdown, or the page's HTML. */
   content: string;
   mimeType: "text/markdown" | "text/html";
+  /** A made page of slides: each is its own sheet, whatever paper is asked. */
+  slides: boolean;
   /** The document's entity (the `derived_from` target), when it has one. */
   entityId: string | null;
   /** Where its readers are decided (`sourceHomeOf`). */
@@ -542,6 +553,17 @@ async function releaseBodyOf(
     content: read.content,
     release: { versionId, releaseNumber: release.number },
   };
+}
+
+/** A page this pod made as slides (`metadata.madeFrom`). */
+function isMadeSlides(metadata: unknown): boolean {
+  const from = (
+    metadata as {
+      madeFrom?: { recipe?: { type?: unknown }; look?: unknown };
+    } | null
+  )?.madeFrom;
+  // (`look`: a page made before recipes.)
+  return from?.recipe?.type === "slides" || from?.look === "slides";
 }
 
 /**
@@ -602,6 +624,7 @@ async function loadSourceDocument(
     title,
     content: isPage ? content : printableMarkdown(content),
     mimeType: isPage ? "text/html" : "text/markdown",
+    slides: isPage && isMadeSlides(doc.metadata),
     ...(released ? { release: released.release } : {}),
     ...(await documentHolder(documentId, doc)),
   };

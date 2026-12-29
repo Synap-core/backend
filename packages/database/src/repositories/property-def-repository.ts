@@ -58,6 +58,11 @@ export interface CreatePropertyDefInput {
    */
   targetProfileId?: string | null;
   /**
+   * A link to SEVERAL kinds: the whole list, first = `targetProfileId`. NULL
+   * (or omitted) = the single `targetProfileId`. Read with `targetsOf`.
+   */
+  targetProfileIds?: string[] | null;
+  /**
    * For `valueType: "entity_id"` defs — the relation_def a value of this
    * property is synced to (`utils/property-relation-sync.ts`). NULL = the
    * property links nothing.
@@ -96,6 +101,7 @@ export class PropertyDefRepository {
         profileId: input.profileId ?? null,
         workspaceId,
         targetProfileId: input.targetProfileId ?? null,
+        targetProfileIds: input.targetProfileIds ?? null,
         relationDefId: input.relationDefId ?? null,
       } as NewPropertyDef)
       .returning();
@@ -283,6 +289,8 @@ export class PropertyDefRepository {
     }
     if (input.targetProfileId !== undefined)
       updateData.targetProfileId = input.targetProfileId;
+    if (input.targetProfileIds !== undefined)
+      updateData.targetProfileIds = input.targetProfileIds;
     if (input.relationDefId !== undefined)
       updateData.relationDefId = input.relationDefId;
 

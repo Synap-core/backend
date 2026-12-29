@@ -314,6 +314,18 @@ describe("a failure the AI can fix is handed back to it", () => {
     }
   );
 
+  it("one that already removed records stays with the person: the AI is never told nothing was applied", async () => {
+    const { sessionId } = await session();
+    const id = await failed({ errorClass: "validation", sessionId });
+    await q(
+      `update proposals set data = data || '{"outcomes":{"r1":{"outcome":"applied","at":"2026-12-29"}}}'::jsonb where id = $1`,
+      [id]
+    );
+    expect((await handBackFailedApproval(id)).status).toBe("stamped");
+    expect((await rowOf(id)).data.failure.handling.owner).toBe("person");
+    expect(h.triggers).toHaveLength(0);
+  });
+
   it("the same failure handled again does nothing the second time", async () => {
     const { sessionId, channelId } = await session();
     const id = await failed({ errorClass: "validation", sessionId });

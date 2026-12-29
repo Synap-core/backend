@@ -42,6 +42,7 @@ import type {
 } from "@synap-core/types";
 import type { PropertyDecisionMap } from "@synap/database";
 import type {
+  MaterializeProgress,
   MaterializeRelationFailure,
   MaterializeSkippedTwin,
 } from "../../utils/materialize-composite.js";
@@ -71,6 +72,7 @@ export {
 import {
   classifyThrownFailure,
   leavesRowToOtherAttempt,
+  keepRowAsRecorded,
   keepsRowAsRecorded,
   safeApprovalError,
   safeFailureSentence,
@@ -180,6 +182,8 @@ export interface ProposalExecutorArgs {
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
+  /** A background approval's progress writer (`approval-runs.ts`); absent in a request. */
+  onProgress?: (progress: MaterializeProgress) => Promise<void> | void;
 }
 
 /**
@@ -338,7 +342,7 @@ export interface ProposalExecutor {
    */
   widensCredential?: true;
   /**
-   * An ITEM PACK approval (`entity/update_pack`, `pod_hygiene/cleanup_pack`,
+   * An ITEM PACK approval (`entity/update_pack`, `entity/delete_pack`, `pod_hygiene/cleanup_pack`,
    * `agent/held_writes`): it reads the reviewer's per-item dispositions and
    * then applies the kept items. `dispatchProposalApproval` runs it under the
    * proposal's apply lock (`withProposalApplyLock`), the one a per-item door
@@ -443,8 +447,11 @@ async function executeUnderApplyLock(
   executor: ProposalExecutor,
   args: ProposalExecutorArgs
 ): Promise<ProposalExecutorResult> {
-  const { withProposalApplyLock, readCurrentDispositions } =
-    await import("../../services/proposals/item-pack.js");
+  const {
+    withProposalApplyLock,
+    readCurrentDispositions,
+    stillClaimedByThePod,
+  } = await import("../../services/proposals/item-pack.js");
   return withProposalApplyLock(args.input.proposalId, async (tx) => {
     const dispositions = await readCurrentDispositions(
       args.input.proposalId,
@@ -453,6 +460,22 @@ async function executeUnderApplyLock(
     const data = args.proposal.data;
     const isObject =
       data !== null && typeof data === "object" && !Array.isArray(data);
+    // Only the pod's own retry carries a claim: a person's approval drops it.
+    const claimed = isObject
+      ? (data as { autoApply?: { claimed?: unknown } }).autoApply?.claimed
+      : undefined;
+    if (
+      typeof claimed === "string" &&
+      !(await stillClaimedByThePod(args.input.proposalId, claimed, tx))
+    ) {
+      throw keepRowAsRecorded(
+        new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This request was undone or decided before the pod tried it again, so nothing was applied.",
+        })
+      );
+    }
     const proposal =
       isObject && dispositions !== undefined
         ? { ...args.proposal, data: { ...data, dispositions } }

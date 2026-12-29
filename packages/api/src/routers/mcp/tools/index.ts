@@ -1954,13 +1954,16 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Propose deleting an entity. For you, this is ALWAYS a proposal the person reviews — 'proposed' is success, never retry it. Nothing is removed until they approve; then the entity is hidden (soft delete), its body document is kept, and they can undo it. Use it to clean up what you created by mistake or what the person asked you to remove. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why.",
+        "Propose deleting an entity, or many in ONE request (entityIds). For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Once approved, an entity is hidden (soft delete, its body kept) and they can undo it. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why.",
       input: z.object({
         entityId: z
           .string()
-          .describe(
-            "UUID of the entity to delete (from synap_ask, synap_find or synap_get_entity)."
-          ),
+          .optional()
+          .describe("UUID of the entity to delete."),
+        entityIds: z
+          .array(z.string())
+          .optional()
+          .describe("Instead of entityId: up to 10,000 UUIDs, one approval."),
         reasoning: z
           .string()
           .optional()
@@ -7345,7 +7348,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. A refusal (an error with a `reason`) wrote nothing. `layout`: layout faults to fix. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the top-left corner of the first piece, as in `update`. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. A refusal (an error with a `reason`) wrote nothing. `layout`: layout faults to fix. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7367,7 +7370,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "Where to put new shapes: {x?, y?, w?, h?, frameId?, layout?: stack|grid|flow|freeform}. x and y are the centre of the (first) piece."
+            "Where to put new shapes: {x?, y?, w?, h?, frameId?, layout?: stack|grid|flow|freeform}. x and y are the top-left corner of the (first) piece."
           ),
         update: z
           .array(z.record(z.string(), z.unknown()))
