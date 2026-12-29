@@ -592,10 +592,27 @@ export function flowHref(flow: {
 }
 
 /** The same step, keeping where the flow goes back to once connected. */
-export function withReturn(href: string, returnTo: string | null): string {
-  if (!returnTo) return href;
-  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: returnTo })}`;
+export function withReturn(
+  href: string,
+  returnTo: string | null,
+  appReturn: AppReturn | null = null
+): string {
+  const back = returnTo
+    ? { return: returnTo }
+    : appReturn
+      ? { return: appReturn.url, app: appReturn.app }
+      : null;
+  if (!back) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams(back)}`;
 }
+
+/** An app's id and the https address it asked to be sent back to. */
+export interface AppReturn {
+  app: string;
+  url: string;
+}
+
+const APP_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 // ─── The connect step's link: an ask to answer, an approval, a way back ──
 
@@ -611,6 +628,13 @@ export interface ConnectParams {
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
+  /**
+   * An APP's https address to go back to (`return` + `app`, from the pod's
+   * providers door for an app). Only read here, never followed: the pod
+   * checks it against the app's registered redirect URIs first
+   * (`connectors.appReturn`).
+   */
+  appReturn: AppReturn | null;
   /** `replaces`: a reconnect, of this broker connection alone. */
   replaces?: string;
 }
@@ -624,10 +648,16 @@ export function readConnectParams(params: {
   }
   const p = readLandingParams(source);
   const replaces = params.get("replaces")?.trim();
+  const app = params.get("app")?.trim() ?? "";
+  const url = params.get("return") ?? "";
   return {
     ask: p.ask,
     proposalId: p.proposalId,
     returnTo: p.returnTo,
+    appReturn:
+      !p.returnTo && APP_ID.test(app) && url.startsWith("https://")
+        ? { app, url }
+        : null,
     ...(replaces ? { replaces } : {}),
   };
 }

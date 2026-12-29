@@ -44,6 +44,10 @@ import {
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import {
+  APP_RETURN_MAX_CHARS,
+  appReturnFor,
+} from "../connectors/app-return.js";
+import {
   readTeamTools,
   updateTeamTools,
   TEAM_TOOLS_MAX,
@@ -617,6 +621,24 @@ export const connectorsRouter = router({
     ...(await readTeamTools()),
     canManage: await isPodAdmin(requireUserId(ctx.userId)),
   })),
+
+  /**
+   * Where an APP asked to send the person back after they connect a tool
+   * (`connect?return=<https>&app=<id>`, built by the pod's providers door for
+   * an app). The address is followed only when it is one the app registered
+   * (`connectors/app-return.ts`: https, its origin equal to the origin of a
+   * registered redirect URI); `href: null` = stay in pod admin.
+   */
+  appReturn: protectedProcedure
+    .input(
+      z.object({
+        app: z.string().min(1).max(200),
+        return: z.string().min(1).max(APP_RETURN_MAX_CHARS),
+      })
+    )
+    .query(async ({ input }) => ({
+      href: await appReturnFor(input.app, input.return),
+    })),
 
   /**
    * Choose the offered tools: `offered` = the provider keys (`providers[].id`),
