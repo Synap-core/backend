@@ -23,12 +23,15 @@ export {
   type ParsedRecipe,
 } from "./recipe.js";
 export {
+  PAGE_TOP,
   PAGE_VARIABLES,
   countSpeakerNotes,
   isPageLanguage,
   pageDate,
+  pageOutline,
   renderPage,
   type PageLanguage,
+  type PagePlace,
   type PageVariables,
   type RenderPageInput,
 } from "./render.js";

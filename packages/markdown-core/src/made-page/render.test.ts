@@ -12,7 +12,9 @@ import {
 import {
   countSpeakerNotes,
   esc,
+  PAGE_TOP,
   pageDate,
+  pageOutline,
   renderPage,
   safeHref,
 } from "./render.js";
@@ -410,4 +412,36 @@ describe("the language", () => {
     expect(html).toContain("26 déc. 2026");
     expect(html).not.toMatch(/Report|Contents/);
   });
+});
+
+describe("where a reader can go", () => {
+  const input = (recipe: PageRecipe, markdown: string) => ({
+    title: "Launch plan",
+    markdown,
+    recipe,
+    variables: VARIABLES,
+  });
+  const BODY =
+    'Lead.\n\n## The {{title}} **goals**\n\nShip.\n\n::::synap-section{id="s1"}\n## Risks\n\nFew.\n::::\n\nAfter it.\n\n## Next\n\nGo.\n';
+
+  it.each(RECIPES)(
+    "%s: every place is in the page, in its order",
+    (_, recipe) => {
+      const html = renderPage(input(recipe, BODY));
+      const places = pageOutline(input(recipe, BODY));
+      const drawn = [...html.matchAll(/data-block-id="([^"]+)"/g)].map(
+        (m) => m[1]
+      );
+      const ids = places.map((p) => p.id).filter((id) => id !== PAGE_TOP);
+      expect(ids.length).toBeGreaterThan(2);
+      expect(drawn.filter((id) => ids.includes(id!))).toEqual(ids);
+      expect(places[0]!.title).toBe("Launch plan");
+      expect(places.map((p) => p.title)).toEqual(
+        expect.arrayContaining(["The Launch plan goals", "Risks", "Next"])
+      );
+      // Every slide, a nameless one too; of a page, the named sections.
+      if (recipe.type === "slides") expect(ids).toEqual(drawn);
+      else expect(places.every((p) => p.title !== "")).toBe(true);
+    }
+  );
 });
