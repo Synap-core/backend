@@ -49,6 +49,9 @@ import {
   type StagedSourceBlob,
 } from "../../utils/store-entity-source-blob.js";
 import { fileSha256Of } from "./known-source-hashes.js";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "stage-intake-source" });
 
 export const INTAKE_SOURCE_METADATA_KEY = INTAKE_SOURCE_KEY;
 
@@ -445,4 +448,64 @@ export async function stageIntakeSource(
     deduplicated: false,
     degraded: Boolean(input.degraded),
   };
+}
+
+/**
+ * Mark an intake source ALREADY stored as "structuring did not run", so the
+ * degraded-capture sweep organises it later. `stageIntakeSource` only ever
+ * CLEARS the marker on a reused row; a door that stored the words first (the
+ * person's Tab in the palette, `submitPersonCapture`) and then saw structuring
+ * fail marks it here. Keeps an existing marker (the first reason stands).
+ *
+ * Returns `false` when the row was not marked (already marked, or the write
+ * failed, which is logged): the words are
+ * still stored, they just wait for a person's "Structure again" instead of the
+ * sweep. Never throws.
+ */
+export async function markIntakeSourceDegraded(args: {
+  database: typeof DbType;
+  userId: string;
+  documentId: string;
+  degraded: IntakeDegradedMarker;
+}): Promise<boolean> {
+  const { database, userId, documentId } = args;
+  try {
+    const marker: Record<string, unknown> = {
+      reason: args.degraded.reason,
+      ...(args.degraded.failureClass
+        ? { failureClass: args.degraded.failureClass }
+        : {}),
+      ...(args.degraded.agentUserId !== undefined
+        ? { agentUserId: args.degraded.agentUserId }
+        : {}),
+      at: new Date().toISOString(),
+    };
+    // One key, set in place (as the sweep records its attempts): the structure
+    // call may have just rewritten this row, which a whole-metadata write would
+    // race. Bookkeeping on the source, so nothing is owed for it.
+    const marked = await database
+      .update(documentsTable)
+      .set({
+        metadata: drizzleSql`jsonb_set(${documentsTable.metadata}, ${`{${INTAKE_SOURCE_METADATA_KEY},degraded}`}::text[], ${JSON.stringify(marker)}::jsonb, true)`,
+      })
+      .where(
+        and(
+          eq(documentsTable.id, documentId),
+          eq(documentsTable.userId, userId),
+          isNull(documentsTable.deletedAt),
+          drizzleSql`${documentsTable.metadata} ? ${INTAKE_SOURCE_METADATA_KEY}`,
+          // The first reason stands.
+          drizzleSql`${documentsTable.metadata} #> ${`{${INTAKE_SOURCE_METADATA_KEY},degraded}`}::text[] is null`
+        )
+      )
+      .returning({ id: documentsTable.id });
+    if (marked.length === 0) return false;
+    return true;
+  } catch (err) {
+    logger.error(
+      { err, userId, documentId },
+      "intake source could not be marked degraded (the words are stored; the sweep will not see them)"
+    );
+    return false;
+  }
 }

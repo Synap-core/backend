@@ -59,7 +59,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /box-runs/lease",
   "POST /capabilities/apply",
   "POST /capture/execute",
-  "POST /capture/structure",
   "POST /centrality/recompute",
   "POST /channel-egress/:id/ack",
   "POST /channels",
@@ -147,4 +146,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 121;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 120;
