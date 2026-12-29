@@ -344,10 +344,21 @@ export interface AttachedLooks {
 /** The answer key `profiles.getEffectiveRenderers` carries the looks under. */
 export const ATTACHED_LOOKS_KEY = "attached";
 
+/**
+ * What `installed` answers for a key when the host does NOT know yet (the
+ * installed-cells read failed or has not returned). It is not `undefined`:
+ * `undefined` = "known, and not installed" (the look falls through to the next
+ * level); unknown keeps the look the pod chose, so a slow or failed read never
+ * silently swaps every object to the base card.
+ */
+export const INSTALLED_UNKNOWN = "unknown" as const;
+
 export interface ResolveObjectRendererInput {
   subject: RendererSubject;
   effective?: EffectiveRenderersRead;
-  installed: (key: string) => InstalledRenderer | undefined;
+  installed: (
+    key: string
+  ) => InstalledRenderer | typeof INSTALLED_UNKNOWN | undefined;
   host: RendererHost;
 }
 
@@ -654,13 +665,14 @@ function resolveObjectPage(
       Record<string, string | null | undefined> | undefined
   )?.[slot];
   if (bound && source && source !== "default") {
-    // A bound cell is not checked against `installed`, exactly as the
-    // entity-detail binding path above: the host draws what is bound.
+    // A bound cell counts only when it can be drawn here (`installed`);
+    // else the next level answers: the host's fallback.
     if (
       bound.kind === "cell" &&
       typeof bound.cellKey === "string" &&
       bound.cellKey.length > 0 &&
-      !self.has(bound.cellKey)
+      !self.has(bound.cellKey) &&
+      installed(bound.cellKey) !== undefined
     ) {
       return { kind: "cell", ref: bound, via: "binding", readFailed: false };
     }
@@ -711,7 +723,12 @@ function resolveHostSlot(
     !self.has(bound.cellKey)
   ) {
     const cell = installed(bound.cellKey);
-    if (cell && cell.runtime === "frame" && cell.contentKind === slot) {
+    if (
+      cell &&
+      cell !== INSTALLED_UNKNOWN &&
+      cell.runtime === "frame" &&
+      cell.contentKind === slot
+    ) {
       return { kind: "cell", ref: bound, via: "binding", readFailed: false };
     }
   }
@@ -731,6 +748,7 @@ export function resolveObjectRenderer(
       const cell = installed(key);
       if (
         cell &&
+        cell !== INSTALLED_UNKNOWN &&
         cell.runtime === "frame" &&
         cell.viewTypes.includes(subject.viewType)
       ) {
@@ -796,14 +814,24 @@ export function resolveObjectRenderer(
       }
       const pageRef = lookCell(detail);
       if (detail && pageRef && !self.has(pageRef.cellKey)) {
-        if (installed(pageRef.cellKey)?.contentKind === "entity-card") {
+        const pageCellInstalled = installed(pageRef.cellKey);
+        if (
+          pageCellInstalled &&
+          pageCellInstalled !== INSTALLED_UNKNOWN &&
+          pageCellInstalled.contentKind === "entity-card"
+        ) {
           const via = lookVia(detail);
           return { kind: "cell", ref: pageRef, via, readFailed: false };
         }
       }
     }
     if (override && !self.has(override.cellKey)) {
-      if (installed(override.cellKey)?.contentKind === "entity-card") {
+      const overrideInstalled = installed(override.cellKey);
+      if (
+        overrideInstalled &&
+        overrideInstalled !== INSTALLED_UNKNOWN &&
+        overrideInstalled.contentKind === "entity-card"
+      ) {
         return {
           kind: "cell",
           ref: override,
@@ -822,7 +850,10 @@ export function resolveObjectRenderer(
       bound.ref &&
       bound.ref.kind === "cell" &&
       typeof bound.ref.cellKey === "string" &&
-      !self.has(bound.ref.cellKey)
+      !self.has(bound.ref.cellKey) &&
+      // Bound, or the pod's system default: only when drawable here, else
+      // the host's own card answers.
+      installed(bound.ref.cellKey) !== undefined
     ) {
       return {
         kind: "cell",
@@ -876,6 +907,15 @@ export function resolveObjectRenderer(
     return l === "builtin" ? BUILTIN_REF : l;
   });
   if (picked.via === "none") return { kind: "none", readFailed: false };
+  if (
+    picked.via !== "fallback" &&
+    picked.ref.kind === "cell" &&
+    typeof picked.ref.cellKey === "string" &&
+    installed(picked.ref.cellKey) === undefined
+  ) {
+    // A bound look that cannot be drawn here: the host's fallback answers.
+    return fromFallback(local(), false);
+  }
   if (picked.via === "fallback") {
     return picked.ref === BUILTIN_REF
       ? { kind: "builtin", readFailed: false }
@@ -1510,11 +1550,11 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
     expected: { kind: "builtin", readFailed: false },
   },
   {
-    name: "page: the system default answers when the host has nothing",
+    name: "page: the system default answers when the host has nothing and the cell is installed",
     input: {
       subject: page(),
       effective: answer("entity-detail", cellRef("entity-detail"), "default"),
-      installed: [],
+      installed: [{ ...pageCell, key: "entity-detail" }],
       localFallback: null,
     },
     expected: {
@@ -1523,6 +1563,16 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       via: "system-default",
       readFailed: false,
     },
+  },
+  {
+    name: "page: a system default that is not installed here is not drawn: nothing, the host's own page",
+    input: {
+      subject: page(),
+      effective: answer("entity-detail", cellRef("entity-detail"), "default"),
+      installed: [],
+      localFallback: null,
+    },
+    expected: { kind: "none", readFailed: false },
   },
   {
     name: "page: nothing bound and nothing local: none",

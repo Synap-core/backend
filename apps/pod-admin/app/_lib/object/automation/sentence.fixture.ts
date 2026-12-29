@@ -233,3 +233,26 @@ export const MERGED_PR_SETTLES: AutomationSentenceSource = {
     ],
   },
 };
+
+/** Covers all spaces and starts on something that belongs to none. */
+export const EMAIL_FILING: AutomationSentenceSource = {
+  workspaceId: null,
+  triggerType: "event",
+  triggerConfig: { eventPattern: "email.received", audience: "me" },
+  flowDefinition: {
+    nodes: [
+      { id: "trigger", type: "trigger", position: { x: 0, y: 0 }, data: {} },
+      {
+        id: "file",
+        type: "output",
+        position: { x: 0, y: 150 },
+        data: {
+          label: "entity_create",
+          outputType: "entity_create",
+          config: { profileSlug: "note", title: "Filed email" },
+        },
+      },
+    ],
+    edges: [{ id: "e1", source: "trigger", target: "file" }],
+  },
+};
