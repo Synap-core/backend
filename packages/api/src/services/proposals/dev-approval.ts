@@ -40,7 +40,7 @@ import {
   describeDevDeployProposal,
 } from "@synap-core/types/proposals/dev-deploy";
 import { TRPCError } from "@trpc/server";
-import { db, eq, focusSessions, getRequestGrant } from "@synap/database";
+import { and, db, eq, focusSessions, getRequestGrant } from "@synap/database";
 import { createEventBackedProposal } from "../../utils/event-backed-proposal.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
@@ -265,34 +265,45 @@ export async function createDevApprovalProposal(
   // Approval stamps the session and advances its stage, as the person. A key
   // limited to spaces may file it only for a session its grant lets it update
   // (`focus_session.update` where the session lives, as the answer doors
-  // check), and files it there (issue 314a6554 sibling). Other keys: unchanged.
+  // check), and files it there (issue 314a6554 sibling).
+  // Whatever the key, the session is the person's own; any other id is answered
+  // "not found".
+  const [session] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, payload.sessionId),
+        eq(focusSessions.userId, input.userId)
+      )
+    )
+    .limit(1);
+  if (!session)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Focus session ${payload.sessionId} not found`,
+    });
   let workspaceId = input.workspaceId ?? null;
   let projectId = input.projectId ?? null;
   if (isFencedGrant(getRequestGrant())) {
-    const [session] = await db
-      .select({
-        workspaceId: focusSessions.workspaceId,
-        projectId: focusSessions.projectId,
-      })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, payload.sessionId))
-      .limit(1);
-    const denial = !session
-      ? "This key's grant does not reach that session."
-      : ((await grantWriteDenial({
-          subjectType: "focus_session",
-          action: "update",
-          workspaceId: session.workspaceId ?? null,
-          projectId: session.projectId ?? null,
-          data: { id: payload.sessionId },
-        })) ??
-        (input.workspaceId != null &&
-        input.workspaceId !== (session.workspaceId ?? null)
-          ? "workspaceId must be the session's own space."
-          : null));
+    const denial =
+      (await grantWriteDenial({
+        subjectType: "focus_session",
+        action: "update",
+        workspaceId: session.workspaceId ?? null,
+        projectId: session.projectId ?? null,
+        data: { id: payload.sessionId },
+      })) ??
+      (input.workspaceId != null &&
+      input.workspaceId !== (session.workspaceId ?? null)
+        ? "workspaceId must be the session's own space."
+        : null);
     if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
-    workspaceId = session!.workspaceId ?? null;
-    projectId = session!.projectId ?? null;
+    workspaceId = session.workspaceId ?? null;
+    projectId = session.projectId ?? null;
   }
 
   const summary = summarize(input.type, payload);

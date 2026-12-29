@@ -74,6 +74,7 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import type { EntityConnection } from "./entity-connections.js";
@@ -523,6 +524,7 @@ export function hydrationScopeWhere(
           userVisibleWhere((t as typeof proposals).workspaceId, userId),
           authoredByUser(userId)
         ),
+        ownLibraryProposalWhere(userId),
         lensNarrowing((t as typeof proposals).workspaceId, workspaceId)
       );
     // `automation_runs` is podGlobalConfig — the default lens IS the runs
@@ -1321,7 +1323,8 @@ export async function getTemporalNeighbors(
           or(
             userVisibleWhere(proposals.workspaceId, userId),
             authoredByUser(userId)
-          )
+          ),
+          ownLibraryProposalWhere(userId)
         )
       );
     const names = await proposalNeighborNames(proposalRows, userId);
@@ -1516,7 +1519,8 @@ export async function getReceiptNeighbors(
         or(
           userVisibleWhere(proposals.workspaceId, userId),
           authoredByUser(userId)
-        )
+        ),
+        ownLibraryProposalWhere(userId)
       )
     )
     .limit(1);

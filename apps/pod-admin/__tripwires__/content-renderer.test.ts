@@ -132,9 +132,7 @@ describe("content is drawn, never injected", () => {
   });
 
   it("reads content only through a door floored to the viewer", () => {
-    // `documents.getGlobal` / `getInWorkspace` and `files.getDownloadUrl` are
-    // admin doors with no user floor: a pod admin would see a member's private
-    // document the pod itself would not show them.
+    // Pod admin reads content through the viewer's own doors, never one of these.
     const hits = FILES.filter((f) =>
       /\bdocuments\.(?:getGlobal|getInWorkspace)\b|\bfiles\.getDownloadUrl\b/.test(
         f.body

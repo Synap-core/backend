@@ -286,6 +286,9 @@ export type EventPattern =
  * was made to pass. Check the emit sites.
  */
 export const DOMAIN_SUBJECT_TYPES = [
+  // An automation left out a conversation (`utils/left-out-conversations.ts`,
+  // @synap/jobs): `automation.conversation_left_out`.
+  "automation",
   // A person's decision on an access request
   // (`services/access-requests/requests.ts`): `access_request.decided`.
   "access_request",

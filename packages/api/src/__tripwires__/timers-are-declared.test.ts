@@ -393,11 +393,6 @@ const INTERVALS: Record<string, Declared & { count: number }> = {
     kind: "cache",
     why: "evicts rate entries",
   },
-  "packages/api/src/event-stream-manager.ts": {
-    count: 1,
-    kind: "heartbeat",
-    why: "keeps streams open",
-  },
   "packages/api/src/utils/event-stream-relay.ts": {
     count: 1,
     kind: "heartbeat",

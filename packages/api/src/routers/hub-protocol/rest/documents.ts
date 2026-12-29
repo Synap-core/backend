@@ -2,6 +2,7 @@
  * Hub Protocol REST — documents
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import { z } from "@hono/zod-openapi";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -188,7 +189,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
       // resolveActorId kept for its validation side-effect; return value unused.
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId,
         userId: acting.userId,
@@ -501,7 +502,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         return c.json({ error: "`content` is required." }, 400);
       }
 
-      const sessionId = body.data.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.data.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId,
@@ -557,7 +558,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       );
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId: body.sourceMessageId,
@@ -637,7 +638,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       );
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId: body.sourceMessageId,

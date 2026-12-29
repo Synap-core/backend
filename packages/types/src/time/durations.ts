@@ -54,6 +54,11 @@ export const DURATIONS = {
    */
   hotRetention: { days: 90 },
   /**
+   * How long an automation's person is not told again that it leaves out their
+   * conversations: a daily one would be noise.
+   */
+  leftOutConversationTold: { days: 30 },
+  /**
    * How long the pod's record must read no paused thing lacking a Wait
    * before hold-resume's evaluation may switch off (W-off, decision F3).
    */

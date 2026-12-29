@@ -44,6 +44,11 @@ import {
   toolNotRetiredWhere,
 } from "../services/tools/visibility.js";
 import { toolCapabilityForReader } from "../services/tools/tool-capability.js";
+import {
+  changesWebhookTrust,
+  withoutWebhookToken,
+  withStoredWebhookTokens,
+} from "../services/tools/webhook-token.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { auditLog } from "../utils/audit-log.js";
@@ -130,7 +135,7 @@ export const toolsRouter = router({
         )
         .orderBy(desc(tools.createdAt))
         .limit(input?.limit ?? 100);
-      return rows as Tool[];
+      return (rows as Tool[]).map(withoutWebhookToken);
     }),
 
   /**
@@ -165,7 +170,7 @@ export const toolsRouter = router({
         ? await db.select().from(skills).where(inArray(skills.id, skillIds))
         : [];
       return {
-        tool: tool as Tool,
+        tool: withoutWebhookToken(tool as Tool),
         skills: requiredBy,
         capabilityId: await toolCapabilityForReader(userId, input.id),
       };
@@ -202,9 +207,11 @@ export const toolsRouter = router({
         reasoning: z.string().optional(),
       })
     )
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: sent }) => {
       const userId = requireUserId(ctx.userId);
-      refuseFormRow(input.metadata);
+      refuseFormRow(sent.metadata);
+      // A webhook address is `provisionWebhook`'s to make, never a new row's.
+      const input = withoutWebhookToken(sent);
       if (input.methods && (input.credentialRef || input.authBinding))
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -290,7 +297,7 @@ export const toolsRouter = router({
       });
       await dispatchOwed(owed);
       return {
-        tool: tool as Tool,
+        tool: withoutWebhookToken(tool as Tool),
         status: "created" as const,
         proposalId: null as string | null,
       };
@@ -364,9 +371,16 @@ export const toolsRouter = router({
       // config-only update is gated by workspace-write RBAC only. An EXEC-changing
       // update still routes through the full proposal path so an injected agent
       // can't silently re-point a tool to run untrusted code.
-      if (execChanged) {
+      // An agent changing which signature a webhook trusts asks first, as for
+      // any credential. The token itself no save changes.
+      const agentChangesTrust =
+        !!(ctx.agentUserId ?? getActingAgentUserId()) &&
+        input.metadata !== undefined &&
+        changesWebhookTrust(input.metadata, existing.metadata);
+      if (execChanged || agentChangesTrust) {
         const perm = await checkPermissionOrPropose({
           userId,
+          ...(agentChangesTrust ? { forcePropose: true } : {}),
           workspaceId: existing.workspaceId ?? undefined,
           subjectType: "tool",
           action: "update",
@@ -383,7 +397,8 @@ export const toolsRouter = router({
             description: input.description,
             credentialRef: input.credentialRef,
             config: input.config,
-            metadata: input.metadata,
+            // Never a webhook token: a request must not carry one.
+            metadata: input.metadata && withoutWebhookToken(input).metadata,
             executor: input.executor,
             kind: input.kind,
             inputSchema: input.inputSchema,
@@ -414,7 +429,9 @@ export const toolsRouter = router({
           description: input.description ?? existing.description,
           credentialRef: input.credentialRef ?? existing.credentialRef,
           config: input.config ?? existing.config,
-          metadata: input.metadata ?? existing.metadata,
+          metadata: input.metadata
+            ? withStoredWebhookTokens(input.metadata, existing.metadata)
+            : existing.metadata,
           executor: input.executor ?? existing.executor,
           kind: input.kind ?? existing.kind,
           inputSchema: input.inputSchema ?? existing.inputSchema,
@@ -425,7 +442,7 @@ export const toolsRouter = router({
         .where(eq(tools.id, input.id))
         .returning();
       return {
-        tool: tool as Tool,
+        tool: withoutWebhookToken(tool as Tool),
         status: "updated" as const,
         proposalId: null as string | null,
       };
@@ -466,7 +483,7 @@ export const toolsRouter = router({
         toolId: input.id,
         approved: input.approved,
       });
-      return { tool };
+      return { tool: withoutWebhookToken(tool) };
     }),
 
   /**
@@ -551,7 +568,7 @@ export const toolsRouter = router({
       });
 
       return {
-        tool: tool as Tool | null,
+        tool: tool ? withoutWebhookToken(tool as Tool) : null,
         status: "updated" as const,
         proposalId: null as string | null,
       };

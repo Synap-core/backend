@@ -1872,7 +1872,7 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   ],
   // A person's channels (`listPersonChannels`, services/channels/
   // person-channels.ts): the record through `entityReadVisibleWhere`, its
-  // channels through `channelVisibilityWhere` (a channel follows its person,
+  // channels through `channelVisibilityWhere` (the person's own, narrowed by
   // grant-read.ts), their last messages through the one history door, the
   // pending proposed-message counts through `proposalUserFloor`: each read
   // carries the key's grant, so the answer is what the grant reaches. An app

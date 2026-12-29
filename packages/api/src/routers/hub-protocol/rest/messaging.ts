@@ -1042,7 +1042,10 @@ export function registerMessagingRoutes(app: HubHono): void {
             where: and(
               eq(channels.channelType, ChannelType.EXTERNAL),
               eq(channels.contextObjectType, "entity"),
-              eq(channels.contextObjectId as any, resolvedEntityId)
+              eq(channels.contextObjectId as any, resolvedEntityId),
+              // SECURITY — reading the record is not reading the conversations
+              // with it: only the caller's own (the one channel floor).
+              channelVisibilityWhere(userId)
             ),
           });
 
@@ -1056,6 +1059,7 @@ export function registerMessagingRoutes(app: HubHono): void {
           const userAccountByProvider = new Map(
             userAccounts.map((a) => [a.provider, a])
           );
+          const ownAccountIds = new Set(userAccounts.map((a) => a.externalId));
 
           // Build per-channel metadata; determine effective account per channel
           type ConvSummary = {
@@ -1077,8 +1081,12 @@ export function registerMessagingRoutes(app: HubHono): void {
             const meta = (ch.metadata ?? {}) as ChannelMetadata;
             const provider = ch.externalSource ?? "";
             const ownAccount = userAccountByProvider.get(provider);
+            // SECURITY — the live read below runs as this account, so it is
+            // always one of the caller's own, never the channel owner's.
             const effectiveAccountId =
-              ownAccount?.externalId ?? meta.accountId ?? "";
+              meta.accountId && ownAccountIds.has(meta.accountId)
+                ? meta.accountId
+                : (ownAccount?.externalId ?? "");
             return {
               ch,
               meta,
@@ -1119,8 +1127,12 @@ export function registerMessagingRoutes(app: HubHono): void {
                 participantName:
                   match?.participantName ?? meta.participantName ?? "Unknown",
                 participantExternalId: match?.participantExternalId ?? "",
-                lastMessageAt: match?.lastMessageAt ?? new Date().toISOString(),
-                lastMessagePreview: match?.lastMessagePreview ?? "",
+                lastMessageAt:
+                  match?.lastMessageAt ??
+                  meta.lastMessageAt ??
+                  new Date().toISOString(),
+                lastMessagePreview:
+                  match?.lastMessagePreview ?? meta.lastMessagePreview ?? "",
                 unread: match?.unread ?? false,
                 accountId: effectiveAccountId,
                 readOnly,

@@ -15,6 +15,7 @@
  * route table by `navigate-object` below.
  */
 
+import { windowMs } from "@synap-core/types/time";
 import type { ConnectionNoticeClass } from "./connection-prefs.js";
 
 export type DeliveryChannel = "in_app" | "os" | "telegram" | "email_digest";
@@ -1075,6 +1076,21 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "from_system",
   },
   {
+    // An automation left out a conversation that not everybody who reads its
+    // work may read, said to its person (`left-out-conversation-notice.ts`).
+    type: "automation.conversation_left_out",
+    category: "ai",
+    label: "Automation left a conversation out",
+    icon: "lock",
+    priority: "normal",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{body}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: windowMs("leftOutConversationTold"),
+    needsYou: "from_system",
+  },
+  {
     // An automation the system flipped to status='error' has silently stopped
     // running — surface it so the user can fix/re-enable it (absence-is-invisible
     // otherwise). High (a dead automation means work isn't happening). Deduped per
@@ -1494,6 +1510,21 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     icon: "package",
     priority: "normal",
     titleTemplate: "Check this pod's built-in tools",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
+    // The stored files of private conversations were moved, once, to who keeps
+    // them. Written by migration 0595 in the same transaction (title and
+    // body already filled in); nothing else sends it.
+    type: "system.conversation_files_closed",
+    category: "system",
+    needsYou: "informational",
+    label: "Files from conversations closed",
+    icon: "lock",
+    priority: "normal",
+    titleTemplate: "Files from your conversations have left their spaces",
     bodyTemplate: "{{summary}}",
     defaultChannels: ["in_app"],
     ttl: 0,

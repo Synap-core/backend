@@ -457,6 +457,15 @@ export const AccessRequestDecidedPayload = z.looseObject({
   decidedByUserId: id,
 });
 
+/**
+ * `automation.conversation_left_out`: it read less, a message did not start it,
+ * or the message named no conversation. Its person's own event, in no space.
+ */
+export const AutomationConversationLeftOutPayload = z.looseObject({
+  what: z.enum(["read", "start", "unnamed"]),
+  inSpace: z.boolean(),
+});
+
 /** `automation.turned_off`: the pod moved it to `error`; why, as its author reads it. */
 export const AutomationTurnedOffPayload = z.looseObject({
   errorMessage: z.string(),

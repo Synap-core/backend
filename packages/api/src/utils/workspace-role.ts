@@ -27,6 +27,7 @@ import {
   getWorkspaceMembership,
   podAdmins,
   podRoleOf,
+  seatNamedOwner,
 } from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 
@@ -433,7 +434,7 @@ export async function requireServerManager(
  * gain no new readers. ONE widening remains, by design (decision B,
  * 2026-09-27): a member row in a space a SHARED ROLE is granted to admits that
  * role's pod-shared entities (`podSharedFacetGrantWhere` keys on
- * `workspace_members` ∪ owned spaces, AND `pod_members`) — an admin
+ * `workspace_members` ∪ owned spaces) — an admin
  * administering the space sees what the space was granted. Materializing into a PRIVATE workspace, by contrast,
  * WOULD widen its reads (a member row makes its entities visible) — never do it.
  *
@@ -453,6 +454,7 @@ export async function materializePodAdminsIntoWorkspace(
   const { admins } = await podAdmins(db);
   if (admins.length === 0) return;
   const roleByUser = new Map(admins.map((a) => [a.userId, a.role]));
+  await seatNamedOwner(db, workspaceId);
 
   await db
     .insert(workspaceMembers)

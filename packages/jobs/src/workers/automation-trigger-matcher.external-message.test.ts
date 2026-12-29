@@ -46,7 +46,12 @@ function makeThenable(result: unknown) {
 }
 
 const selectSpy = vi.fn(() => {
-  const result = selectResults[selectCall] ?? [];
+  // Written by the person whose message it is; whose it may otherwise start is
+  // `automation-reads-its-persons-conversations.pglite.test.ts`.
+  const result = (selectResults[selectCall] ?? []).map((row) => ({
+    createdBy: "user-1",
+    ...row,
+  }));
   selectCall += 1;
   return makeThenable(result);
 });

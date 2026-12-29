@@ -37,7 +37,9 @@
  *   - each scheduled pg-boss queue (`job:queue:<name>`, from the run ledger
  *     0532) on the same evidence rule as a TimescaleDB job: a warning;
  *   - inbound webhook secrets still in plain text on a pod with no vault key
- *     (`vaultKey:webhookSecrets`): a warning, one for the pod, not per row.
+ *     (`vaultKey:webhookSecrets`): a warning, one for the pod, not per row;
+ *   - files that left their space and whose titles search still shows there
+ *     (`closedFiles:search`): a warning.
  */
 
 import type { BackupHealth } from "@synap/database";
@@ -503,6 +505,12 @@ export interface PodOwnReadings {
    */
   webhookSecrets?: { vaultKey: boolean; plain: number } | null;
   /**
+   * Files that left their space (0595) and that search, though it answers, still
+   * shows there after a quarter of an hour (`lateClosedFiles`). Absent = not
+   * read; null = not known, or search does not answer (the alert stays as it is).
+   */
+  closedFiles?: number | null;
+  /**
    * The event log's size: an estimated row count and its bytes (cheap reads,
    * never a count over `events`). Absent = not read; null = the read failed
    * (both keep the alert as it is).
@@ -597,6 +605,7 @@ export const TIMESCALE_JOB_METRIC_PREFIX = "job:timescaledb:";
 export const TIMESCALE_EXTENSION_METRIC = "extension:timescaledb";
 export const SCHEDULED_QUEUE_METRIC_PREFIX = "job:queue:";
 export const VAULT_KEY_METRIC = "vaultKey:webhookSecrets";
+export const CLOSED_FILES_METRIC = "closedFiles:search";
 export const EVENT_LOG_METRIC = "events:size";
 
 /**
@@ -628,6 +637,7 @@ export type ReadingKind =
   | "scheduledJob"
   | "extension"
   | "vaultKey"
+  | "closedFiles"
   | "eventLog";
 
 export type ReadingUnit = "percent" | "bytes" | "ratio" | "ms" | "none";
@@ -1045,6 +1055,17 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     }
   }
 
+  const closedFiles = pod.closedFiles;
+  // Only an episode keeps state, as above.
+  if (closedFiles || metrics[CLOSED_FILES_METRIC]) {
+    metrics[CLOSED_FILES_METRIC] = judgedMetric(
+      metrics[CLOSED_FILES_METRIC],
+      closedFiles == null ? null : closedFiles > 0 ? "warning" : "ok",
+      closedFiles ?? null,
+      nowIso
+    );
+  }
+
   const eventLog = pod.eventLog;
   const eventLogPct = eventLog ? eventLogUsedPct(eventLog) : null;
   if (eventLog !== undefined) {
@@ -1313,6 +1334,20 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
       since: vaultState.since,
       alerting: true,
       detail: { plain: vault?.plain ?? null },
+    });
+  }
+
+  const filesState = metrics[CLOSED_FILES_METRIC];
+  if (filesState && filesState.level !== "ok") {
+    readings.push({
+      key: CLOSED_FILES_METRIC,
+      kind: "closedFiles",
+      value: null,
+      unit: "none",
+      mark: filesState.level,
+      since: filesState.since,
+      alerting: true,
+      detail: { files: closedFiles ?? null },
     });
   }
 

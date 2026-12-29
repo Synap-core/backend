@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 207,
+  "eventCount": 208,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2872,6 +2872,29 @@
           "decidedByUserId": { "type": "string" }
         },
         "required": ["requestId", "status", "decidedByUserId"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "AUTOMATION_CONVERSATION_LEFT_OUT",
+      "type": "automation.conversation_left_out.completed",
+      "label": "Conversation left out",
+      "domain": "Automations",
+      "description": "An automation left out a conversation of its person that not everybody who reads its work may read.",
+      "subject": { "type": "automation", "id": "the automation" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["inSpace", "what"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "what": { "type": "string", "enum": ["read", "start", "unnamed"] },
+          "inSpace": { "type": "boolean" }
+        },
+        "required": ["what", "inSpace"],
         "additionalProperties": {}
       }
     },
@@ -6168,6 +6191,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "automation",
       "access_request",
       "automation_run",
       "automation",

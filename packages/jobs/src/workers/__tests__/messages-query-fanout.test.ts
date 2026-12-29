@@ -61,6 +61,8 @@ function evalNode(node: Node, row: Row): boolean {
     }
     case "inArray":
       return node.vals.includes(colValue(node.col, row));
+    case "reads":
+      return (row.readers as string[]).includes(node.userId);
     default:
       throw new Error(`evalNode: unhandled tag ${node?._tag}`);
   }
@@ -207,6 +209,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     ChannelRepository,
     EntityRepository,
     eventRepository: {},
+    // The person an automation's owner stands for (its own suite is
+    // `automation-reads-its-persons-conversations.pglite.test.ts`).
+    personOfOwner: async (_db: unknown, id: string) => id,
     // Tagged-node operators (variadic and/or drop undefined, like drizzle).
     and: (...parts: Node[]) => ({ _tag: "and", parts: parts.filter(Boolean) }),
     or: (...parts: Node[]) => ({ _tag: "or", parts: parts.filter(Boolean) }),
@@ -227,12 +232,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-// The owner's read rule is proven on PGlite (api
-// `automation-messages-owner-scope.pglite.test.ts`); here it admits every row,
-// so these cases stay about the run's space.
+// The person's channel floor, as a tagged node over the fixture's `readers`.
 vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  channelVisibilityWhere: () => ({ _tag: "and", parts: [] }),
+  channelVisibilityWhere: (userId: string) => ({ _tag: "reads", userId }),
   readableObjectIds: async (
     _db: unknown,
     _type: string,
@@ -245,6 +248,8 @@ const { executeMessagesQueryStep } = await import("../automation-executor.js");
 
 const WS_OWN = "ws-own";
 const WS_OTHER = "ws-other";
+const ME = "the-automation-s-person";
+const COLLEAGUE = "a-colleague";
 const E1 = "11111111-1111-1111-1111-111111111111";
 const E2 = "22222222-2222-2222-2222-222222222222";
 
@@ -267,6 +272,7 @@ beforeEach(() => {
       channelType: "external",
       branchPurpose: "client-comms",
       title: "Client comms",
+      readers: [ME],
       updatedAt: ts("2026-08-01T10:00:00Z"),
     },
     {
@@ -277,6 +283,7 @@ beforeEach(() => {
       channelType: "thread",
       branchPurpose: "team",
       title: "Team thread",
+      readers: [ME],
       updatedAt: ts("2026-08-01T09:00:00Z"),
     },
   ];
@@ -323,7 +330,7 @@ describe("messages_query — DEFAULT single-external is unchanged (claim a)", ()
       { subjectEntityId: E1 },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     expect(out.channelId).toBe("ch-ext");
     expect(out.count).toBe(2);
@@ -351,7 +358,7 @@ describe("messages_query — all-channels fan-out (claim b)", () => {
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     expect(out.channelId).toBeNull();
     expect(out.count).toBe(3);
@@ -386,7 +393,7 @@ describe("messages_query — all-channels fan-out (claim b)", () => {
       },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     expect((out.channels as any[]).map((c) => c.id)).toEqual(["ch-ext"]);
     expect((out.messages as any[]).map((m) => m.content)).toEqual([
@@ -439,7 +446,7 @@ describe("messages_query — includeDocuments (claim c)", () => {
       { subjectEntityId: E1, includeDocuments: true },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     const docs = out.documents as any[];
     expect(docs.map((d) => d.documentId).sort()).toEqual(["D1", "D2"]);
@@ -465,6 +472,7 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
       channelType: "external",
       branchPurpose: "client-comms",
       title: "Leaked channel",
+      readers: [ME],
       updatedAt: ts("2026-08-01T11:00:00Z"),
     });
     mocks.messages.push({
@@ -481,7 +489,7 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     // ch-foreign never enters the gathered set...
     expect((out.channels as any[]).map((c) => c.id)).not.toContain(
@@ -491,6 +499,32 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
     const contents = (out.messages as any[]).map((m) => m.content);
     expect(contents).not.toContain("SECRET-cross-workspace");
     expect(out.count).toBe(3);
+  });
+
+  it("a conversation the automation's person does not read is never gathered, whichever way it is asked for", async () => {
+    for (const ch of mocks.channels) ch.readers = [COLLEAGUE];
+    const all = await executeMessagesQueryStep(
+      { subjectEntityId: E1, scope: "all-channels" },
+      ctx() as any,
+      WS_OWN,
+      ME
+    );
+    expect(all).toMatchObject({ count: 0, channels: [], messages: [] });
+    const one = await executeMessagesQueryStep(
+      { subjectEntityId: E1 },
+      ctx() as any,
+      WS_OWN,
+      ME
+    );
+    expect(one).toMatchObject({ count: 0, channelId: null, messages: [] });
+    await expect(
+      executeMessagesQueryStep(
+        { channelId: "ch-ext" },
+        ctx() as any,
+        WS_OWN,
+        ME
+      )
+    ).rejects.toThrow(/not visible/);
   });
 
   it("ephemeral recaps are never gathered into synthesis context", async () => {
@@ -507,7 +541,7 @@ describe("messages_query — the ACCESS FLOOR holds (claim d)", () => {
       { subjectEntityId: E1, scope: "all-channels" },
       ctx() as any,
       WS_OWN,
-      "user-owner"
+      ME
     );
     expect((out.messages as any[]).map((m) => m.content)).not.toContain(
       "EPHEMERAL-recap"
