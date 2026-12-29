@@ -50,6 +50,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import {
   ANSWERED_ROLE_ACTS,
   ROLE_ANSWERS,
@@ -398,11 +400,19 @@ export function TeamRolePage({
   );
 }
 
+type TeamRoleHolder =
+  inferRouterOutputs<AppRouter>["grantRoles"]["teamRoleHolders"][number];
+
 /** Who holds a custom role: the seats that point to it, each a door to the person. */
 function RoleHolders({
   held,
 }: {
-  held: ReturnType<typeof trpc.grantRoles.teamRoleHolders.useQuery>;
+  held: {
+    data: TeamRoleHolder[] | undefined;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
 }) {
   const tr = useT(ROLES_CATALOGS);
   const [all, setAll] = useState(false);

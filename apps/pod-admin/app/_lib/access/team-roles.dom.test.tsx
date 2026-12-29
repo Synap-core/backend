@@ -639,7 +639,7 @@ describe("a person's seats", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Couldn’t read what this seat holds."
     );
-    act(() => button("Retry")!.click());
+    act(() => button("Try again")!.click());
     expect(h.refetched).toContain("grantRoles.seatTeamRole");
   });
 
@@ -661,7 +661,7 @@ describe("a person's seats", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Couldn’t read what this seat holds."
     );
-    act(() => button("Retry")!.click());
+    act(() => button("Try again")!.click());
     expect(h.refetched).toContain("workspaces.listMembers");
   });
 
