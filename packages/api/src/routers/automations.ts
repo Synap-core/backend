@@ -25,6 +25,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertOwnerChangesAutomation,
+  assertRunInputAllowed,
+} from "../services/automations/owner-rule.js";
+import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
@@ -123,7 +127,6 @@ import {
   withCronTimezone,
   syncPlaybookRunStarters,
   verifyPermission,
-  personOfOwner,
 } from "@synap/database";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
@@ -1059,59 +1062,6 @@ async function assertKeyMayActAsFlowOwner(ctx: {
   throw new TRPCError({
     code: "FORBIDDEN",
     message: GRANT_OWNER_WIDE_UNSUPPORTED,
-  });
-}
-
-/** Why a member who is not the owner cannot make the change. */
-export const OWNER_CHANGES_AUTOMATION_MESSAGE =
-  "Only this automation's owner changes what it does: it runs as them, with their accounts. You may pause it, or make your own copy, which runs as you. Nothing was changed.";
-
-/**
- * An automation runs as its OWNER (`createdBy`): with their rights and their
- * connected accounts. So only the owner changes what it does: its flow, its
- * trigger and trigger config, its run state, its metadata, or its status other
- * than a pause (switching it on included). Anyone else who writes in its
- * space may pause it, rename it, or make their own copy, which runs as them.
- *
- *  - An agent acts through its person (`ctx.userId` is that person), so an
- *    agent working for the owner counts as the owner; its own gate still
- *    applies after this one.
- *  - An automation an agent owns belongs to that agent's person
- *    (`personOfOwner`), as the write floor reads it.
- *  - A pod admin is not the owner: administering the pod does not make the
- *    owner's accounts theirs. They pause, archive or delete it, or copy it.
- *
- * The ONE rule for every door that changes an automation: `update` (tRPC, Hub
- * PATCH, MCP, the builtin verb, a rule edit, a replayed proposal) and
- * `activate`. Call it after the write floor, before anything is validated,
- * proposed or written.
- */
-export async function assertOwnerChangesAutomation(
-  database: unknown,
-  userId: string | null | undefined,
-  ownerId: string,
-  change: {
-    triggerType?: unknown;
-    triggerConfig?: unknown;
-    flowDefinition?: unknown;
-    metadata?: unknown;
-    state?: unknown;
-    status?: string;
-  }
-): Promise<void> {
-  const changesWhatItDoes =
-    change.triggerType !== undefined ||
-    change.triggerConfig !== undefined ||
-    change.flowDefinition !== undefined ||
-    change.metadata !== undefined ||
-    change.state !== undefined ||
-    (change.status !== undefined && change.status !== "paused");
-  if (!changesWhatItDoes) return;
-  if (userId && userId === ownerId) return;
-  if (userId && (await personOfOwner(database, ownerId)) === userId) return;
-  throw new TRPCError({
-    code: "FORBIDDEN",
-    message: OWNER_CHANGES_AUTOMATION_MESSAGE,
   });
 }
 
@@ -4367,6 +4317,12 @@ export const automationsRouter = router({
       // UI/CLI "run now" to a proposal. RBAC for the operator path is unchanged
       // (assertWorkspaceWrite above); the agent path additionally runs the gate,
       // which owns the agent's own RBAC + propose/execute decision.
+      // A hand-started run reads as the owner: its input is the owner's to
+      // give (`assertRunInputAllowed`).
+      await assertRunInputAllowed(database, ctx.userId, existing.createdBy, {
+        subjectEntityId: input.subjectEntityId,
+        payload: input.payload,
+      });
       const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
       await assertKeyMayActAsFlowOwner({ ...ctx, agentUserId });
       await assertKeyMayWrite({

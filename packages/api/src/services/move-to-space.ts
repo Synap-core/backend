@@ -77,6 +77,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { flowTriggerConfigOf } from "./automations/space-relevance.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import { isAutomationOwner } from "./automations/owner-rule.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { readPlaybookProcess } from "../schemas/playbook-process.js";
@@ -632,6 +633,18 @@ async function planMove(
 ): Promise<MovePlan> {
   const { objectType, workspaceId } = input;
   await assertMayPlace(input.userId, objectType, object, workspaceId);
+  // Where an automation runs decides where it writes and which webhook
+  // source feeds it, and it runs as its owner: only the owner moves it
+  // (`owner-rule.ts`).
+  if (
+    objectType === "automation" &&
+    !(await isAutomationOwner(db, input.userId, object.ownerId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only the owner of the automation "${object.name}" moves it: it runs as them. Nothing was moved.`,
+    });
+  }
   if (objectType === "automation" && object.workspaceId === null) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -673,6 +686,12 @@ async function planMove(
       a,
       `The playbook "${object.name}" would take the automation "${a.name}" with it, and you cannot change that automation.`
     );
+    if (!(await isAutomationOwner(db, input.userId, a.ownerId))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `The playbook "${object.name}" would take the automation "${a.name}" with it, and only that automation's owner moves it. Leave it where it is, or ask its owner. Nothing was moved.`,
+      });
+    }
   }
   const carriedIds = carried.map((a) => a.id);
 

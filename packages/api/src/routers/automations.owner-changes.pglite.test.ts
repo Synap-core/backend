@@ -12,7 +12,11 @@
  *   - the owner, and an agent working for the owner, may update it;
  *   - an approved change replays as its approver: only the owner applies it;
  *   - a pod admin who is not the owner is refused like any editor;
- *   - a copy the editor makes is theirs and runs as them.
+ *   - a copy the editor makes is theirs and runs as them;
+ *   - `trigger`: the editor runs it as it stands, on a record they can
+ *     read; a payload of their own, or a record only the owner reads, is
+ *     refused and nothing starts; the owner gives any input;
+ *   - `move`: only the owner moves it, alone or carried by a playbook.
  *
  * Stubbed: the chat-door gate (`checkPermissionOrPropose`: the agent's rules
  * let it through), the tRPC read-only and audit middlewares.
@@ -28,6 +32,7 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    sends: [] as Array<{ queue: string; payload: Record<string, unknown> }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -61,6 +66,20 @@ vi.mock("@synap/database", async (importOriginal) => {
   const db = await h.init();
   return { ...actual, db, getDb: async () => db };
 });
+const boss = {
+  send: async (queue: string, payload: Record<string, unknown>) => {
+    h.sends.push({ queue, payload });
+    return "job-1";
+  },
+};
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => boss,
+}));
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => boss,
+}));
 vi.mock("../middleware/read-only-guard.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
@@ -84,10 +103,12 @@ import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
 import { registerAutomationExecutors } from "./proposals/executors/automation.js";
+import { automationsRouter } from "./automations.js";
 import {
-  automationsRouter,
   OWNER_CHANGES_AUTOMATION_MESSAGE,
-} from "./automations.js";
+  OWNER_GIVES_RUN_INPUT_MESSAGE,
+} from "../services/automations/owner-rule.js";
+import { moveObjectDoor } from "../services/workspace-ops-doors.js";
 import type { Context } from "../types/context.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -97,6 +118,10 @@ const EDITOR_AGENT = "44444444-4444-4444-8444-444444444444";
 const POD_ADMIN = "55555555-5555-4555-8555-555555555555";
 const WS = "66666666-6666-4666-8666-666666666666";
 const AUTOMATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const WS2 = "77777777-7777-4777-8777-777777777777";
+const SHARED_RECORD = "88888888-8888-4888-8888-888888888888";
+const OWNERS_PRIVATE_RECORD = "99999999-9999-4999-8999-999999999999";
+const PLAYBOOK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -175,23 +200,41 @@ beforeAll(async () => {
       ($5, 'pa@x.test', 'human', null)`,
     [OWNER, EDITOR, OWNER_AGENT, EDITOR_AGENT, POD_ADMIN]
   );
-  await q(`insert into workspaces (id, name) values ($1, 'Clients')`, [WS]);
+  await q(
+    `insert into workspaces (id, name) values ($1, 'Clients'), ($2, 'Studio')`,
+    [WS, WS2]
+  );
+  // A record of the space, and one of the owner's in no space.
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title) values
+      ($1, $3, $4, 'note', 'Shared brief'),
+      ($2, $3, null, 'note', 'Private note')`,
+    [SHARED_RECORD, OWNERS_PRIVATE_RECORD, OWNER, WS]
+  );
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'admin')`,
     [randomUUID(), POD_ADMIN]
   );
-  for (const member of [OWNER, EDITOR, POD_ADMIN]) {
+  for (const [space, member] of [
+    [WS, OWNER],
+    [WS, EDITOR],
+    [WS, POD_ADMIN],
+    [WS2, OWNER],
+    [WS2, EDITOR],
+  ]) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
-      [randomUUID(), WS, member]
+      [randomUUID(), space, member]
     );
   }
 }, 180_000);
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from automations; delete from proposals; delete from playbook_automations;`
+    `delete from automations; delete from proposals; delete from playbook_automations;
+     delete from playbooks; delete from automation_runs;`
   );
+  h.sends = [];
   await q(
     `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, version)
      values ($1, $2, $3, 'Weekly digest', 'manual', '{}', $4::jsonb, 'active', '{}', '{}', 1)`,
@@ -415,5 +458,110 @@ describe("the owner changes it", () => {
     await refusedAndUnchanged(() =>
       caller(EDITOR).update({ id: AUTOMATION, triggerConfig: { note: "x" } })
     );
+  });
+});
+
+describe("a run started by someone who is not the owner", () => {
+  const runs = async () =>
+    (await q<{ id: string }>(`select id from automation_runs`)).rows.length;
+
+  it("runs it as it stands, on a record they can read", async () => {
+    const out = await caller(EDITOR).trigger({ id: AUTOMATION });
+    expect(out.status).toBe("triggered");
+    const onRecord = await caller(EDITOR).trigger({
+      id: AUTOMATION,
+      subjectEntityId: SHARED_RECORD,
+    });
+    expect(onRecord.status).toBe("triggered");
+    const onPayloadRecord = await caller(EDITOR).trigger({
+      id: AUTOMATION,
+      payload: { entityId: SHARED_RECORD },
+    });
+    expect(onPayloadRecord.status).toBe("triggered");
+    expect(await runs()).toBe(3);
+  });
+
+  it("is refused with input of their own, or on a record only the owner reads, and nothing starts", async () => {
+    const refused = {
+      code: "FORBIDDEN",
+      message: OWNER_GIVES_RUN_INPUT_MESSAGE,
+    };
+    await expect(
+      caller(EDITOR).trigger({ id: AUTOMATION, payload: { query: "x" } })
+    ).rejects.toMatchObject(refused);
+    await expect(
+      caller(EDITOR).trigger({
+        id: AUTOMATION,
+        subjectEntityId: OWNERS_PRIVATE_RECORD,
+      })
+    ).rejects.toMatchObject(refused);
+    await expect(
+      caller(EDITOR).trigger({
+        id: AUTOMATION,
+        payload: { entityId: OWNERS_PRIVATE_RECORD },
+      })
+    ).rejects.toMatchObject(refused);
+    expect(await runs()).toBe(0);
+    expect(h.sends).toEqual([]);
+  });
+
+  it("the owner gives it any input", async () => {
+    const out = await caller(OWNER).trigger({
+      id: AUTOMATION,
+      subjectEntityId: OWNERS_PRIVATE_RECORD,
+      payload: { query: "x" },
+    });
+    expect(out.status).toBe("triggered");
+    expect(await runs()).toBe(1);
+  });
+});
+
+describe("moving an automation to another space", () => {
+  const move = (
+    userId: string,
+    objectType: "automation" | "playbook",
+    objectId: string
+  ) =>
+    moveObjectDoor(
+      { userId, scopes: [], agentUserId: null },
+      { objectType, objectId, workspaceId: WS2 }
+    );
+  const home = async () =>
+    (
+      await q<{ workspace_id: string }>(
+        `select workspace_id from automations where id = $1`,
+        [AUTOMATION]
+      )
+    ).rows[0]!.workspace_id;
+
+  it("is refused to a member who is not the owner, and nothing moves", async () => {
+    await expect(move(EDITOR, "automation", AUTOMATION)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("Only the owner"),
+    });
+    expect(await home()).toBe(WS);
+  });
+
+  it("is refused when a playbook would carry it for a member who is not the owner", async () => {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status)
+       values ($1, $2, $3, 'Weekly review', 'Review the week', 'active')`,
+      [PLAYBOOK, WS, EDITOR]
+    );
+    await q(
+      `insert into playbook_automations (id, playbook_id, automation_id) values ($1, $2, $3)`,
+      [randomUUID(), PLAYBOOK, AUTOMATION]
+    );
+    await expect(move(EDITOR, "playbook", PLAYBOOK)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("only that automation's owner moves it"),
+    });
+    expect(await home()).toBe(WS);
+  });
+
+  it("the owner moves it", async () => {
+    const out = await move(OWNER, "automation", AUTOMATION);
+    expect(out).toMatchObject({ status: "moved" });
+    expect(await home()).toBe(WS2);
   });
 });
