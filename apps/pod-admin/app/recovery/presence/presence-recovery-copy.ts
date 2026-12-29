@@ -46,7 +46,7 @@ const pageFr: Catalog<typeof pageEn> = {
   intro:
     "Si vous ne pouvez plus confirmer que c’est vous (clé d’accès, téléphone ou gestionnaire de mots de passe perdu), vous pouvez réinitialiser vos moyens de confirmation. Par sécurité, cela prend 24 heures : vous en êtes informé partout où vous êtes connecté, et pouvez l’annuler depuis chacune de ces connexions.",
   email:
-    "Un e-mail ne suffit jamais ici : une app ou une IA qui lit votre messagerie pourrait s’en servir.",
+    "Un e-mail ne suffit jamais ici : une application ou une IA qui lit votre messagerie pourrait s’en servir.",
   "none.ask": "Demander une réinitialisation",
   "none.cancelled": "Votre dernière réinitialisation a été annulée {when}.",
   "ask.title": "Demander une réinitialisation ?",
@@ -59,18 +59,18 @@ const pageFr: Catalog<typeof pageEn> = {
   "waiting.cancel": "Annuler la réinitialisation",
   "ready.title": "Votre réinitialisation est prête",
   "ready.body":
-    "Terminer retire tous vos moyens de confirmer que c’est vous sur ce pod : vos clés d’accès ne comptent plus, et vos clés Face ID et Touch ID, votre app d’authentification et vos codes de récupération sont retirés. Vous ajoutez ensuite une nouvelle clé d’accès.",
+    "Terminer retire tous vos moyens de confirmer que c’est vous sur ce pod : vos clés d’accès ne comptent plus, et vos clés Face ID et Touch ID, votre application d’authentification et vos codes de récupération sont retirés. Vous ajoutez ensuite une nouvelle clé d’accès.",
   "ready.finish": "Terminer la réinitialisation",
   "ready.confirm.title": "Terminer la réinitialisation ?",
   "ready.confirm.consequence":
-    "Tous vos moyens de confirmer que c’est vous sont retirés maintenant, et vos autres navigateurs sont déconnectés (celui-ci reste connecté). Vos apps connectées en sont informées.",
+    "Tous vos moyens de confirmer que c’est vous sont retirés maintenant, et vos autres navigateurs sont déconnectés (celui-ci reste connecté). Vos applications connectées en sont informées.",
   "ready.confirm": "Terminer",
   "done.title": "Réinitialisation terminée",
   "done.body":
     "Ajoutez maintenant une clé d’accès, puis un deuxième moyen d’accès, pour qu’en perdre un ne vous bloque plus jamais.",
   "done.addPasskey": "Ajouter une clé d’accès",
   "done.addSecond":
-    "Ajouter une app d’authentification ou des codes de récupération",
+    "Ajouter une application d’authentification ou des codes de récupération",
   "done.signOutFailed":
     "Certains de vos autres navigateurs sont peut-être encore connectés. Déconnectez-les depuis chacun d’eux.",
   signedOut: "Connectez-vous d’abord à ce pod.",

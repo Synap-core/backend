@@ -46,6 +46,7 @@ import {
   type SpaceExtension,
   type SwitchAnswer,
 } from "./extensions-model";
+import { OpensMarketplace } from "../../../marketplace/_lib/marketplace-link";
 
 type T = TFunction<typeof en>;
 
@@ -62,6 +63,9 @@ type Last =
 
 const codeOf = (err: unknown) =>
   (err as { data?: { code?: string | null } | null } | null)?.data?.code;
+
+/** Both doors: the spaces' catalog (an install re-reads `workspaces` itself). */
+const spaceTemplates = () => ({ filter: { kind: "template" as const } });
 
 export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
   const t = useT(EXTENSIONS_CATALOGS);
@@ -144,15 +148,17 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
     body = (
       <div className="flex flex-col items-center pb-4">
         <ResourceRowEmpty message={t("ext.none")} />
-        <Button
-          as={Link}
-          href="/marketplace"
-          size="sm"
-          variant="flat"
-          radius="md"
-        >
-          {t("ext.none.door")}
-        </Button>
+        <OpensMarketplace request={spaceTemplates}>
+          <Button
+            as={Link}
+            href="/marketplace"
+            size="sm"
+            variant="flat"
+            radius="md"
+          >
+            {t("ext.none.door")}
+          </Button>
+        </OpensMarketplace>
       </div>
     );
   } else {
@@ -175,16 +181,18 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
             />
           ))}
         </div>
-        <Button
-          as={Link}
-          href="/marketplace"
-          size="sm"
-          variant="light"
-          radius="md"
-          className="mt-2 self-start"
-        >
-          {t("ext.add")}
-        </Button>
+        <OpensMarketplace request={spaceTemplates}>
+          <Button
+            as={Link}
+            href="/marketplace"
+            size="sm"
+            variant="light"
+            radius="md"
+            className="mt-2 self-start"
+          >
+            {t("ext.add")}
+          </Button>
+        </OpensMarketplace>
       </>
     );
   }

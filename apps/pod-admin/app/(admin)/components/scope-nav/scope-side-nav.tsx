@@ -11,11 +11,11 @@
  *   <name>
  *   Home
  *   Goals ›  Spaces ›  (a project; empty ones omitted)
- *   Data › · Display › · Engine ›   the pod's sections, filtered to the scope
+ *   Interfaces › · Data › · Engine ›   the pod's sections, filtered to the scope
  *   Chats ›            (a space; always shown)
  *   Settings           (a space)
  *
- * Data, Display and Engine ARE the pod sidebar's sections (founder, 9 Dec
+ * Data, Interfaces and Engine ARE the pod sidebar's sections (founder, 9 Dec
  * 2026: "reuse the same capabilities already done by the main product
  * sidebar"): the same section views (`sectionFor`, console-nav), the same
  * row and arrow (`SidebarSection`, `DrawerSection`), the same words and
@@ -27,6 +27,9 @@
  * sheet) opened from the top bar's menu button, with 44px rows. States:
  * loading (row skeletons), not found (no Retry), failed (Retry), a part
  * that failed says so with Retry.
+ *
+ * Settings' menu (`settings-side-nav.tsx`) is drawn with the same pieces:
+ * the column, the sheet, the way back, the title, a heading, a row.
  */
 import { Drawer, DrawerBody, DrawerContent, Tooltip } from "@heroui/react";
 import type {
@@ -71,7 +74,7 @@ import {
   useNavWords,
   useOpenSections,
 } from "../side-nav";
-import { useConsoleGate, useConsoleRole } from "../side-nav-role";
+import { useConsoleRole } from "../side-nav-role";
 import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
 import {
@@ -132,7 +135,7 @@ const GROUP_WORD: Record<
   chats: "scope.group.chats",
 };
 
-type Size = "column" | "sheet";
+export type Size = "column" | "sheet";
 
 const ROW: Record<Size, string> = {
   column: "h-8 gap-2.5 px-2.5 type-caption",
@@ -148,20 +151,37 @@ const ROW_STATE = (active: boolean) =>
     : "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground";
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-const HEADING =
+export const HEADING =
   "px-2.5 pb-1.5 pt-3.5 type-label font-semibold uppercase tracking-[0.08em] text-foreground/65";
 
 /** The ≥ md column. */
 export function ScopeSideNav({ scope }: { scope: SpaceNavScope }) {
   const t = useT(SCOPE_NAV_CATALOGS);
   return (
-    <nav
-      aria-label={t(
+    <NavColumn
+      label={t(
         scope.kind === "workspace" ? "scope.nav.workspace" : "scope.nav.project"
       )}
-      className="hidden w-56 shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex"
     >
       <ScopeNavBody scope={scope} size="column" />
+    </NavColumn>
+  );
+}
+
+/** A menu's own column, 224px and in words from md up (never a rail). */
+export function NavColumn({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <nav
+      aria-label={label}
+      className="hidden w-56 shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex"
+    >
+      {children}
     </nav>
   );
 }
@@ -178,6 +198,31 @@ export function ScopeNavDrawer({
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
   return (
+    <NavSheet
+      label={t(
+        scope.kind === "workspace" ? "scope.nav.workspace" : "scope.nav.project"
+      )}
+      isOpen={isOpen}
+      onClose={onClose}
+    >
+      <ScopeNavBody scope={scope} size="sheet" onNavigate={onClose} />
+    </NavSheet>
+  );
+}
+
+/** A menu's own phone drawer. */
+export function NavSheet({
+  label,
+  isOpen,
+  onClose,
+  children,
+}: {
+  label: string;
+  isOpen: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
@@ -191,15 +236,8 @@ export function ScopeNavDrawer({
     >
       <DrawerContent>
         <DrawerBody className="gap-0 px-2 pb-3 pt-4">
-          <nav
-            aria-label={t(
-              scope.kind === "workspace"
-                ? "scope.nav.workspace"
-                : "scope.nav.project"
-            )}
-            className="flex min-h-full flex-col"
-          >
-            <ScopeNavBody scope={scope} size="sheet" onNavigate={onClose} />
+          <nav aria-label={label} className="flex min-h-full flex-col">
+            {children}
           </nav>
         </DrawerBody>
       </DrawerContent>
@@ -245,20 +283,13 @@ export function ScopeNavView({
 
   return (
     <>
-      <Link
+      <BackRow
         href="/home"
-        onClick={onNavigate}
-        aria-label={t("scope.back.aria")}
-        className={[
-          "flex items-center rounded-lg",
-          ROW[size],
-          FOCUS,
-          ROW_STATE(false),
-        ].join(" ")}
-      >
-        <ChevronLeft className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-        <span className="truncate">{t("scope.back")}</span>
-      </Link>
+        label={t("scope.back")}
+        ariaLabel={t("scope.back.aria")}
+        size={size}
+        onNavigate={onNavigate}
+      />
 
       {state.status === "loading" && (
         <div
@@ -312,6 +343,55 @@ export function ScopeNavView({
         />
       )}
     </>
+  );
+}
+
+/** The first row of a menu that is not the pod's: the way out of it. */
+export function BackRow({
+  href,
+  label,
+  ariaLabel,
+  size,
+  onNavigate,
+}: {
+  href: string;
+  label: string;
+  ariaLabel?: string;
+  size: Size;
+  onNavigate?: () => void;
+}) {
+  return (
+    <Link
+      href={href}
+      onClick={onNavigate}
+      aria-label={ariaLabel}
+      className={[
+        "flex shrink-0 items-center rounded-lg",
+        ROW[size],
+        FOCUS,
+        ROW_STATE(false),
+      ].join(" ")}
+    >
+      <ChevronLeft className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+      <span className="truncate">{label}</span>
+    </Link>
+  );
+}
+
+/** What the menu is of: the space, the project, Settings. */
+export function NavTitle({ children }: { children: string }) {
+  return (
+    // `shrink-0`: a truncating line in the scrolling column would shrink
+    // under the rows below once the nav is taller than the window, and
+    // the Home row would cover the space's name.
+    <p
+      className="shrink-0 truncate px-2.5 pb-2 pt-3 type-body font-semibold leading-normal text-foreground"
+      data-scope-title=""
+      style={{ fontFamily: "var(--synap-font-heading)" }}
+      title={children}
+    >
+      {children}
+    </p>
   );
 }
 
@@ -384,17 +464,7 @@ function ReadyNav({
 
   return (
     <>
-      {/* `shrink-0`: a truncating line in the scrolling column would shrink
-          under the rows below once the nav is taller than the window, and
-          the Home row would cover the space's name. */}
-      <p
-        className="shrink-0 truncate px-2.5 pb-2 pt-3 type-body font-semibold leading-normal text-foreground"
-        data-scope-title=""
-        style={{ fontFamily: "var(--synap-font-heading)" }}
-        title={name}
-      >
-        {name}
-      </p>
+      <NavTitle>{name}</NavTitle>
       <ul className="flex flex-col gap-px">
         <li>{row(nav.home)}</li>
         {nav.underHome?.map((r) => (
@@ -438,9 +508,9 @@ function ReadyNav({
 }
 
 /**
- * Data, Display and Engine as the pod's sidebar draws them: its section
- * views for this viewer (`sectionFor`: a section they cannot open is not
- * drawn), its row and arrow, its words, its open lists (one memory for both
+ * Data, Interfaces and Engine as the pod's sidebar draws them: its section
+ * views for this viewer (`sectionFor`: a section their menu leaves out is
+ * not drawn), its row and arrow, its words, its open lists (one memory for both
  * sidebars), each door opened inside the scope. Lit by the pod sidebar's
  * own reading of the path. No badge: the pod's counts are pod-wide, not the
  * scope's.
@@ -459,7 +529,6 @@ function ScopeSections({
   onNavigate?: () => void;
 }) {
   const role = useConsoleRole();
-  const opens = useConsoleGate();
   const words = useNavWords();
   const activeSection = activeSectionId(pathname);
   const activePage = activeNavId(pathname);
@@ -467,7 +536,7 @@ function ScopeSections({
   const views = sections
     .map((r) => (r.target.kind === "section" ? r.target.section : null))
     .filter((id): id is SpaceNavSection => id !== null)
-    .map((id) => sectionFor(navSection(id), role, opens))
+    .map((id) => sectionFor(navSection(id), role))
     .filter((v): v is NavSectionView => v !== null)
     .map((v) => scopedSectionView(scope, v));
   return (
@@ -567,7 +636,7 @@ function NavGroup({
   );
 }
 
-function NavRow({
+export function NavRow({
   href,
   beside,
   label,
@@ -580,7 +649,8 @@ function NavRow({
   /** The object this row opens beside the page first (a chat), else none. */
   beside?: { kind: string; id: string } | null;
   label: string;
-  Icon: LucideIcon;
+  /** None on a menu of words alone (Settings). */
+  Icon?: LucideIcon;
   active: boolean;
   size: Size;
   onNavigate?: () => void;
@@ -593,7 +663,9 @@ function NavRow({
   ].join(" ");
   const body = (
     <>
-      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+      {Icon ? (
+        <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+      ) : null}
       <span className="truncate">{label}</span>
     </>
   );
@@ -626,7 +698,7 @@ function NavRow({
 }
 
 /** The beside panel's switch: the side nav is where it always comes back on. */
-function BesideSwitch({ size }: { size: Size }) {
+export function BesideSwitch({ size }: { size: Size }) {
   const beside = useBeside();
   const tb = useT(BESIDE_CATALOGS);
   if (!beside) return null;

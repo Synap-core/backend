@@ -213,8 +213,8 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "eyebrow.connection": "Demande de connexion",
   "eyebrow.access": "Demande d’accès",
-  "tier.verified": "App Synap",
-  "tier.unverified": "App non vérifiée",
+  "tier.verified": "Application Synap",
+  "tier.unverified": "Application non vérifiée",
   "who.callsItself": "Se présente comme « {name} ».",
   "who.podAs": "Vers votre pod {host}, en tant que {identity}.",
   "who.pod": "Vers votre pod {host}.",
@@ -237,7 +237,7 @@ export const fr: Catalog<typeof en> = {
   "can.more": "{n, plural, one {# autre} other {# autres}}",
   "can.notDecide": "{what} : désactivé (demandé)",
   "can.onlyPicked":
-    "Pas inclus avec tous les espaces : {names}. L’app n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
+    "Pas inclus avec tous les espaces : {names}. L’application n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
   "list.and": " et ",
   "list.or": ", ou ",
   "place.in": "dans {name}",
@@ -282,7 +282,7 @@ export const fr: Catalog<typeof en> = {
     "Chaque projet est inclus : « Tous les espaces » atteint déjà les fiches classées dans un projet, et celles hors de tout espace.",
   "in.everyProject": "chaque projet, y compris les nouveaux",
   "in.notEverywhere":
-    "Avec tous les espaces, il ne voit toujours pas {names} : l’app n’a nommé aucun de vos espaces pour eux, ils ne valent donc que dans les espaces que vous choisissez.",
+    "Avec tous les espaces, il ne voit toujours pas {names} : l’application n’a nommé aucun de vos espaces pour eux, ils ne valent donc que dans les espaces que vous choisissez.",
   "in.pinnedAcross": "Dans tous vos espaces : {reads}.",
   "in.pinnedOnly": "Seulement dans {spaces} : {reads}.",
   "in.nowhere": "Nulle part pour l’instant",
@@ -331,7 +331,7 @@ export const fr: Catalog<typeof en> = {
   "cant.notGiven": "Non accordé",
   "cant.rest":
     "Il se connecte quand même avec le reste. S’il en a besoin, il vous le dira.",
-  "cant.ignored": "Les apps ne reçoivent jamais cela.",
+  "cant.ignored": "Les applications ne reçoivent jamais cela.",
   "cant.noWriteSpace":
     "Vous n’avez aucun espace où vous pouvez le laisser faire cette modification.",
   "cant.noReadSpace":
@@ -357,8 +357,8 @@ export const fr: Catalog<typeof en> = {
   "revoke.link": "Connectés",
   "revoke.after":
     ". Le révoquer là-bas l’arrête dans tous les navigateurs, pas seulement celui-ci.",
-  "loading.label": "Chargement de ce que cette app demande",
-  "readFailed.title": "Impossible de lire ce que cette app demande",
+  "loading.label": "Chargement de ce que cette application demande",
+  "readFailed.title": "Impossible de lire ce que cette application demande",
   "readFailed.hint": "Votre pod n’a pas répondu. Rien n’a été accordé.",
   "readFailed.decline": "Refuser et revenir",
   "blocked.noSpace": "Vous n’avez pas encore d’espace à lui donner.",
@@ -394,7 +394,7 @@ export const fr: Catalog<typeof en> = {
     "Impossible de lire ce qu’il a demandé. Rien n’a été modifié.",
   "page.nothing": "Il n’a encore aucun accès.",
   "page.confirmHere":
-    "Synap garde désormais un seul « où » par app. Voici son accès sous cette forme ; rien ne change avant votre confirmation ici, ou à sa prochaine connexion.",
+    "Synap garde désormais un seul « où » par application. Voici son accès sous cette forme ; rien ne change avant votre confirmation ici, ou à sa prochaine connexion.",
   "page.saved": "Accès modifié",
   "page.saveFailed": "Impossible de modifier son accès",
   "page.undoChanged": "Il a changé depuis, rien n’a donc été annulé.",
@@ -406,11 +406,11 @@ export const fr: Catalog<typeof en> = {
   "page.confirmLaterTitle": "Un point à confirmer",
   "podApproved.connecting": "Connexion de {name}…",
   "podApproved.why":
-    "L’admin de votre pod l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
+    "L’administrateur de votre pod l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
   "podApproved.remembered":
     "Vous l’avez déjà autorisée. Se connecter suffit, avec le même accès qu’avant.",
   "podApproved.lapsed":
-    "L’admin de votre pod a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
+    "L’administrateur de votre pod a approuvé cette application, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
 };
 
 /** The consent's translator, in the ambient catalog locale. */

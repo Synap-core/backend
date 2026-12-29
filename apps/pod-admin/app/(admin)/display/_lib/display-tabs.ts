@@ -5,12 +5,10 @@
  * old addresses' redirects (`legacyDisplayDestination`) and the tripwire
  * `display-tabs.test.ts`.
  *
- * Display is a sidebar section again (founder, 21 Dec 2026) holding Views,
- * Pages and Building blocks; before (19-20 Dec 2026) it was gone: the
- * pod's own sidebar lists Views and Building blocks as plain entries, and
- * Pages is a list of HTML documents (`/pages`, the Documents collection with
- * an html preset), no place of this file. What stays is the code's module
- * name (`display/`) and the two groups of places:
+ * Views and Building blocks sit under Interfaces in the sidebar; Pages is a
+ * list of HTML documents (`/pages`, the Documents collection with an html
+ * preset), no place of this file. `display/` is only the code's module name
+ * for the two groups of places:
  *
  *   views   `/views`                                 every view of the pod
  *   blocks  `/building-blocks/<cells|in-use|renderers>` the cells, every

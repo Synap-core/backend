@@ -46,22 +46,11 @@ export const en = {
   "change.noSpace":
     "You are not in any space, so the change cannot be sent. Join a space first.",
   "change.failed": "That change wasn't made: {reason}",
-  "reset.title": "Reset the {part} of {name}?",
-  "reset.consequence":
-    "{name} goes back to the look the next choice gives it ({who}). Nothing else changes.",
-  "reset.confirm": "Reset",
-  "reset.who.user": "the space's or the pod's",
-  "reset.who.workspace": "the pod's",
-  "reset.who.pod": "the built-in look",
   "toast.applied": "{name} now looks the new way.",
   "toast.proposed": "Sent for review: {name}",
   "toast.reset": "{name} is back to its default.",
   "use.title.cell": "Use {name} for",
   "use.title.kind": "Change how {kind} looks",
-  "use.open.kind": "Change its default view…",
-  "dv.title": "Default view",
-  "dv.hint": "How this kind is drawn everywhere it shows.",
-  "dv.default": "Synap’s default draws it. Choose a cell to draw it your way.",
   "use.where.part": "Which part",
   "use.where.cellFor":
     "{part, select, card {Which cell draws its card} other {Which cell draws its detail page}}",
@@ -167,23 +156,11 @@ export const fr: Catalog<typeof en> = {
   "change.noSpace":
     "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",
   "change.failed": "Ce changement n’a pas été fait : {reason}",
-  "reset.title": "Remettre la partie {part} de {name} par défaut ?",
-  "reset.consequence":
-    "{name} reprend l’apparence que donne le choix suivant ({who}). Rien d’autre ne change.",
-  "reset.confirm": "Remettre par défaut",
-  "reset.who.user": "celui de l’espace ou du pod",
-  "reset.who.workspace": "celui du pod",
-  "reset.who.pod": "l’apparence intégrée",
   "toast.applied": "{name} a sa nouvelle apparence.",
   "toast.proposed": "Envoyé en relecture : {name}",
   "toast.reset": "{name} a retrouvé sa vue par défaut.",
   "use.title.cell": "Utiliser {name} pour",
   "use.title.kind": "Changer l’apparence de {kind}",
-  "use.open.kind": "Changer sa vue par défaut…",
-  "dv.title": "Vue par défaut",
-  "dv.hint": "La façon dont ce type est dessiné partout où il apparaît.",
-  "dv.default":
-    "La vue par défaut de Synap le dessine. Choisissez une cellule pour le dessiner à votre façon.",
   "use.where.part": "Quelle partie",
   "use.where.cellFor":
     "{part, select, card {Quelle cellule dessine sa carte} other {Quelle cellule dessine sa page détail}}",

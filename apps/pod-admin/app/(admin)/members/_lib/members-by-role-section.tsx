@@ -47,7 +47,6 @@ export function MembersByRoleSection({
   onRetry,
   onOpenMember,
   actions,
-  lead,
 }: {
   members: PodMember[];
   /** The members are one space's, each under the role held there. */
@@ -60,8 +59,6 @@ export function MembersByRoleSection({
   /** Absent for a member: their rows are read-only (Lane M). */
   onOpenMember?: (member: PodMember) => void;
   actions?: ReactNode;
-  /** Rows above the groups (the waiting change of owner). */
-  lead?: ReactNode;
 }) {
   const t = useT(CATALOGS);
   const tp = useT(PEOPLE_CATALOGS);
@@ -123,7 +120,6 @@ export function MembersByRoleSection({
             onChange={search.setInput}
             label={t("listSearch.members")}
           />
-          {lead}
           {found.length === 0 && (
             <ResourceRowEmpty
               message={t("listSearch.none", { query: search.query })}

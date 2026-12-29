@@ -39,7 +39,7 @@ export function ReviewOnboarding({
     <>
       <PageHeader
         title="How do you like to review?"
-        description={`Your agents ask before they change things. Pick how those asks are laid out — each choice shows your own ${waiting} waiting. You can change it any time in Settings › Review.`}
+        description={`Your agents ask before they change things. Pick how those asks are laid out — each choice shows your own ${waiting} waiting. You can change it any time in Settings › How I review.`}
       />
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="lg:w-[340px] lg:shrink-0">

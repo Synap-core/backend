@@ -95,6 +95,7 @@ import {
   pendingIssuerHref,
   SEARCH_DESTINATION,
   type SearchCategory,
+  navHref,
 } from "../../../lib/console-nav";
 import { navWord } from "./copy";
 import { formatRelative } from "../../../lib/format";
@@ -260,6 +261,7 @@ export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
   return CATEGORY_ORDER.filter(
     (c): c is SearchCategory =>
       !isFoundCategory(c) &&
+      (role === "admin" || !SEARCH_DESTINATION[c].adminOnly) &&
       navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
   );
 }
@@ -440,7 +442,10 @@ export function usePodSearch({
         category: "person",
         primary: p.name ?? p.email,
         secondary: `${p.email} · ${p.primaryRole} · ${p.workspaceCount} ws`,
-        href: SEARCH_DESTINATION.person.href(p.id),
+        // One person's page is the admin's: a member lands on their row.
+        href: isAdmin
+          ? SEARCH_DESTINATION.person.href(p.id)
+          : navHref("members", { focus: p.id }),
       });
       if (bucket.length >= cap) break;
     }
@@ -627,6 +632,7 @@ export function usePodSearch({
     findCurrent,
     proposalsQuery.data,
     auditQuery.data,
+    isAdmin,
   ]);
 
   // A catalog or a list whose read failed is said, never folded into "no

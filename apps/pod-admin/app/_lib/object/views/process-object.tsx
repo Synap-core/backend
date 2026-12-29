@@ -91,6 +91,8 @@ import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { personError } from "../../person-error";
+import { OpensMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 export function ProcessObject({
   id,
@@ -766,12 +768,19 @@ function NeedsSection({
               >
                 {t("needs.unfilled", { n: unfilled.length })}
               </Button>
-              <Link
-                href={navHref("marketplace")}
-                className="type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+              <OpensMarketplace
+                request={() => ({
+                  filter: { kind: "capability" },
+                  invalidate: [getQueryKey(trpc.needs.forWorkspace)],
+                })}
               >
-                {t("needs.findOne")}
-              </Link>
+                <Link
+                  href={navHref("marketplace")}
+                  className="type-caption font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+                >
+                  {t("needs.findOne")}
+                </Link>
+              </OpensMarketplace>
             </div>
             {unfilledOpen && (
               <CappedRows

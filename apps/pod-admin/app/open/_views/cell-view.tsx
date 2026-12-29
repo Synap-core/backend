@@ -28,6 +28,7 @@
 
 import { cellKeyName } from "@synap-core/types/renderables";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { routeAccess } from "../../../lib/route-policy";
 import { trpc } from "../../../lib/trpc";
 import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { loadFailure, notFound } from "../../_lib/object/load-failure";
@@ -323,6 +324,12 @@ export function CellPlacements({
   flat?: boolean;
 }) {
   const t = openT();
+  // A kind's page is the pod admin's: a member reads its name, with no door.
+  const role = useConsoleRole();
+  const door = (href: string | null) =>
+    href && (role === "admin" || routeAccess(href.split("?")[0]) !== "admin")
+      ? href
+      : null;
   const usage = trpc.surfaces.usageHealth.useQuery(
     { cellKey },
     { retry: false, staleTime: 60_000 }
@@ -363,9 +370,9 @@ export function CellPlacements({
                   key={item.key}
                   className="flex items-baseline justify-between gap-3 py-2 type-caption"
                 >
-                  {item.href ? (
+                  {door(item.href) ? (
                     <Link
-                      href={item.href}
+                      href={door(item.href)!}
                       prefetch={false}
                       className="min-w-0 truncate rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >

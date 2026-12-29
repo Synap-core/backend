@@ -28,6 +28,7 @@ import {
 import { ModelsTab } from "./_lib/models-tab";
 import { ServiceTab } from "./_lib/service-tab";
 import { YourAiTab } from "./_lib/your-ai-tab";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const CONTENT: Record<
   (typeof INTELLIGENCE_TABS)[number]["key"],
@@ -45,6 +46,7 @@ const SECTIONS: UrlTab[] = INTELLIGENCE_TABS.map((t) => ({
 }));
 
 export default function IntelligencePage() {
+  const settingsTitle = useSettingsTitle("aiProviders");
   return (
     <PageShell>
       <header className="mb-6 flex items-start gap-3">
@@ -60,7 +62,7 @@ export default function IntelligencePage() {
         </span>
         <div className="flex flex-col gap-1">
           <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-            {navWord("intelligence")}
+            {settingsTitle}
           </h1>
           <p className="type-caption text-foreground/65">
             Your AI, the models it may use, and the service that runs it.

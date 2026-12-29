@@ -1042,7 +1042,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         onClose={() => setAlwaysFor(null)}
         onConfirm={() => void confirmAlways()}
         title={`Always let ${alwaysFor?.title ?? "this agent"} take hand-offs?`}
-        consequence="From now on, when this agent hands a session to an agent, it applies without asking you. It never covers deletes or access. You can revoke it in Settings › Review."
+        consequence="From now on, when this agent hands a session to an agent, it applies without asking you. It never covers deletes or access. You can revoke it in Settings › How I review."
         confirmLabel="Always allow"
         isPending={createRule.isPending}
       />

@@ -54,6 +54,7 @@ vi.mock("../../../lib/trpc", () => ({
   },
 }));
 
+import { en as needsPlan } from "../bundle-cell/copy";
 import { bundleCellPlacement } from "../bundle-cell/placement";
 import { en, fr } from "./copy";
 import {
@@ -116,7 +117,7 @@ describe("the work map is the bundle's cell", () => {
     expect(h.cellAsked).toEqual([{ typeKey: KEY }]);
     expect(out).toContain('data-testid="work-map-frame"');
     expect(out).not.toContain("THE LIST");
-    expect(out).not.toContain(en["plan.title"]);
+    expect(out).not.toContain(needsPlan["plan.title"]);
   });
 
   it("starts on the project; a goal rides as the trackId filter, never as the anchor", () => {
@@ -133,7 +134,7 @@ describe("the work map is the bundle's cell", () => {
   it("no bundle, or an older bundle without the cell: the plan note, no Try again, no frame", () => {
     for (const s of OLD_BUNDLES) {
       const out = draw(s);
-      expect(out).toContain(en["plan.title"]);
+      expect(out).toContain(needsPlan["plan.title"]);
       expect(out).toContain(en["goals.plan.body"]);
       expect(out).not.toContain("Try again");
       expect(out).not.toContain('data-testid="work-map-frame"');
@@ -145,7 +146,7 @@ describe("the work map is the bundle's cell", () => {
     for (const s of OLD_BUNDLES) {
       const out = draw(s, { goal: true, fallback: true });
       expect(out).toContain("THE LIST");
-      expect(out).not.toContain(en["plan.title"]);
+      expect(out).not.toContain(needsPlan["plan.title"]);
       expect(h.cellAsked).toEqual([]);
     }
   });
@@ -153,7 +154,7 @@ describe("the work map is the bundle's cell", () => {
   it("a failed renderer read: the failure with Try again and the fallback under it, never the plan note", () => {
     const bare = draw(FAILED);
     expect(bare).toContain("Try again");
-    expect(bare).not.toContain(en["plan.title"]);
+    expect(bare).not.toContain(needsPlan["plan.title"]);
     const withList = draw(FAILED, { goal: true, fallback: true });
     expect(withList).toContain("Try again");
     expect(withList).toContain("THE LIST");

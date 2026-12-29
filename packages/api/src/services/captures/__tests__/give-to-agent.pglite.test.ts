@@ -59,6 +59,8 @@ vi.mock("@synap/database", async (importOriginal) => {
         documents: actual.documents as never,
         documentVersions: actual.documentVersions as never,
         users: actual.users as never,
+        // The roster asks whether the person runs the pod (the Pod Admin space).
+        workspaces: actual.workspaces as never,
         workspaceMembers: actual.workspaceMembers as never,
         apiKeys: actual.apiKeys as never,
       },
@@ -150,7 +152,7 @@ const OTHER = "99999999-9999-4999-8999-999999999999";
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const AGENT_B = "33333333-3333-4333-8333-333333333333";
 const HOUSE = "44444444-4444-4444-8444-444444444444";
-/** An agent another person operates — visible on the pod-wide roster. */
+/** A teammate's agent: on the roster, operated by someone else. */
 const THEIRS = "55555555-5555-4555-8555-555555555555";
 /** An agent the person OWNS, bound for dispatch — no key, never seen. */
 const BOUND = "66666666-6666-4666-8666-666666666666";
@@ -274,6 +276,19 @@ describe("captures.giveToAgent", () => {
         ($6, 'theirs@x.test', 'Their Claude', 'agent', 'cli', false)`,
       [USER, AGENT, AGENT_B, HOUSE, OTHER, THEIRS]
     );
+    // The twin is its person's, as the real writer makes it
+    // (`personal-agent-user.ts`); THEIRS is a teammate's, so it is on the
+    // roster and refused by the route, not merely unread.
+    await q(
+      `update users set created_by_user_id = case id when $1 then $2 else $3 end where id in ($1, $4)`,
+      [HOUSE, USER, OTHER, THEIRS]
+    );
+    const team = randomUUID();
+    for (const userId of [USER, OTHER])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+        [randomUUID(), team, userId]
+      );
     // Operator links: AGENT and AGENT_B act for USER; THEIRS acts for OTHER.
     await q(
       `insert into api_keys (id, user_id, key_type, is_active, last_used_at, instance_id, linked_user_id) values

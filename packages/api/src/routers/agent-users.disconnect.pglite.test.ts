@@ -247,7 +247,8 @@ describe("agentUsers.list — built-in agents are marked, from created_via (neve
         [id, `${name}@x`, name, via, personal]
       );
     }
-    const listed = await caller(OWNER).list({ workspaceId: null });
+    // Most of these belong to nobody: only a pod admin lists them all.
+    const listed = await caller(ADMIN).list({ workspaceId: null });
     const byId = new Map(
       (
         listed as Array<{ id: string; builtIn: boolean; origin: string | null }>
@@ -358,10 +359,25 @@ describe("agentUsers.list — viewer verbs (W4 A4)", () => {
     expect((await listed(ADMIN)).get(AGENT)).toMatchObject({
       viewerCanDisconnect: true,
     });
-    expect((await listed(STRANGER)).get(AGENT)).toMatchObject({
-      viewerCanDisconnect: false,
-      approveUrl: null,
-    });
+    // Its owner is in no space: a stranger does not read it at all.
+    expect((await listed(STRANGER)).has(AGENT)).toBe(false);
+    // A teammate reads it, and is offered neither act.
+    const space = randomUUID();
+    await q(`insert into workspaces (id, name) values ($1, 'Shared')`, [space]);
+    for (const userId of [OWNER, STRANGER])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+        [randomUUID(), space, userId]
+      );
+    try {
+      expect((await listed(STRANGER)).get(AGENT)).toMatchObject({
+        viewerCanDisconnect: false,
+        approveUrl: null,
+      });
+    } finally {
+      await q(`delete from workspace_members where workspace_id = $1`, [space]);
+      await q(`delete from workspaces where id = $1`, [space]);
+    }
   });
 
   it("no pending key ⇒ no approve door", async () => {

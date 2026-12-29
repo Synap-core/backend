@@ -131,17 +131,17 @@ const KEPT: ReadonlyArray<{ file: string; text: string; why: string }> = [
     why: "the same trust tier (first-party), on an app the admin approved, in the onboarding's apps step",
   },
   {
-    file: "app/my-connections/_lib/copy.ts",
+    file: "app/(admin)/my-connections/_lib/copy.ts",
     text: '"company.synapApp": "Synap app"',
     why: "the same trust tier (first-party), on an app the pod admin approved for everyone (Apps your company uses)",
   },
   {
-    file: "app/my-connections/page.tsx",
+    file: "app/(admin)/my-connections/page.tsx",
     text: "Every Synap app you're signed in to",
     why: "the person's own sign-ins to first-party apps, listed to sign out of",
   },
   {
-    file: "app/my-connections/page.tsx",
+    file: "app/(admin)/my-connections/page.tsx",
     text: '"synap app connect"',
     why: "a CLI command shown to copy",
   },

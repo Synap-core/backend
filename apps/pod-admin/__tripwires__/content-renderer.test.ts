@@ -499,9 +499,7 @@ describe("content is drawn, never injected", () => {
     // used only by a cell embed, a cell's page, a view's page, an entity's
     // detail (`entity-body.tsx`: its own page, and an approved request's live
     // entity, which draws the same body), a text document's page (the
-    // bundle's live editor, frame contract v6), Home's "Made for you" card
-    // (its first record only, capped
-    // by `MAX_FRAMED_ENTITY_CARDS`: `member-home.test.tsx`) and the space map
+    // bundle's live editor, frame contract v6), the space map
     // of a space's and a project's page (one frame per page:
     // `space-map.test.tsx`, `scope-frame.test.tsx`), and a pending request on
     // an entity (`ProposedRendered.tsx`: the entity's renderer with the
@@ -552,7 +550,6 @@ describe("content is drawn, never injected", () => {
         // page`; any other cell stays in `entity-body.tsx`
         // (`entity-view-page.test.tsx`).
         join("app", "open", "_views", "entity-view.tsx"),
-        join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),

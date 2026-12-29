@@ -46,7 +46,6 @@ import {
   deriveStartSteps,
   nextStartStep,
   START_STEP_IDS,
-  type StartStepId,
   type StartValues,
 } from "@synap-core/types/onboarding/start";
 import {
@@ -56,9 +55,9 @@ import {
   isStartDue,
   listBundledStarts,
   readCloudAnswers,
+  startValuesForSteps,
 } from "../services/onboarding-start.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
-import { readConsoleView } from "../services/preferences/console-view.js";
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import {
   ownerPrivateVisibleWhere,
@@ -1327,11 +1326,11 @@ export const onboardingRouter = router({
    * pod admin.
    */
   startState: podProcedure.query(async ({ ctx }) => {
-    // Setup is for whoever is shown the admin console (managed pods M4,
-    // founder 15 Dec 2026): a pod admin, or the owner once they turn
-    // operations on. An owner who keeps them off is a member here, and a
+    // Setup is for whoever runs the pod: its owner and its admins. It reads
+    // the pod ROLE, never the level they view the console as (decision
+    // 7020a986): viewing as a member must not lose or restart their setup. A
     // member is never onboarded.
-    const admin = (await readConsoleView(ctx.userId)).view === "admin";
+    const admin = await isPodAdmin(ctx.userId);
     const journey = await findJourney(
       ctx.userId,
       POD_LENS,
@@ -1361,6 +1360,7 @@ export const onboardingRouter = router({
       userId: ctx.userId,
       values,
       journeyStatus: journey?.status ?? null,
+      spacesCount: spaces,
     });
     const steps = deriveStartSteps(facts);
     const intentOpen = !steps[0]!.done;
@@ -1374,6 +1374,7 @@ export const onboardingRouter = router({
         agentsConnected: facts.agentsConnected,
         toolsInstalled: facts.toolsInstalled,
         projectsCount: facts.projectsCount,
+        spacesCount: spaces,
         waysIn: facts.waysIn,
       },
       next: nextStartStep(steps),
@@ -1449,19 +1450,21 @@ export const onboardingRouter = router({
         POD_TEMPLATE_VERSION
       );
       const before = startValuesOf(existing?.progress);
+      const spacesCount = await countNonSystemSpaces();
       const factsOf = (values: StartValues | null, status: string | null) =>
-        gatherStartFacts({ userId: ctx.userId, values, journeyStatus: status });
+        gatherStartFacts({
+          userId: ctx.userId,
+          values,
+          journeyStatus: status,
+          spacesCount,
+        });
 
-      // Transitions: a step may be recorded when every step before it is done
-      // (the next step, or a step already passed, to change a choice).
+      // Home's card offers the steps in any order (founder, 29 Dec 2026);
+      // only the first question comes before all of them.
       const next = nextStartStep(
         deriveStartSteps(await factsOf(before, existing?.status ?? null))
       );
-      if (
-        next !== null &&
-        START_STEP_IDS.indexOf(`start:${step}` as StartStepId) >
-          START_STEP_IDS.indexOf(next)
-      ) {
+      if (next === "start:intent" && step !== "intent") {
         throw new TRPCError({
           code: "CONFLICT",
           message: `Step ${step} cannot be recorded before ${next}`,
@@ -1511,7 +1514,10 @@ export const onboardingRouter = router({
         status: "active",
         progress: (stored) => {
           const merged = mergeStart(startValuesOf(stored));
-          const steps = deriveStartSteps({ ...afterFacts, values: merged });
+          const steps = deriveStartSteps({
+            ...afterFacts,
+            values: startValuesForSteps(merged),
+          });
           return {
             values: { start: merged },
             // Foreign ids (`relay:...`) stay; the start ids are the model's.

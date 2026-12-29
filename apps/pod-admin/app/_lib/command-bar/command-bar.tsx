@@ -13,7 +13,7 @@
  *     frame never reaches this window.
  *   - Who gets it and with which role: `command-bar-model.ts`. A shell that
  *     knows the role better reports it (`useCommandBarRole`): the console
- *     shell (a member preview shrinks it), an `/open` page (it asked the pod).
+ *     shell, an `/open` page (both read what the proxy stamped for them).
  *   - Escape (or a pick) closes it and focus goes back where it was when it
  *     opened, into the frame when the chord came from one.
  *
@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react";
 import { isCommandBarChord } from "@synap-core/types/cell-bridge";
-import type { ConsoleRole } from "../../../lib/route-policy";
+import type { ConsoleRole, ViewAs } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
@@ -65,9 +65,15 @@ export interface CommandBarSlotProps {
 
 /** The bar's controls, or null where there is no bar (signed out). */
 const CommandBarContext = createContext<CommandBarControls | null>(null);
-/** Where a shell reports the role it knows (null when it unmounts). */
+/** What a shell knows of its reader: the console shown, and "View as". */
+interface ReportedReader {
+  role: ConsoleRole;
+  view?: ViewAs;
+}
+
+/** Where a shell reports the reader it knows (null when it unmounts). */
 const CommandBarRoleContext = createContext<
-  ((role: ConsoleRole | null) => void) | null
+  ((reader: ReportedReader | null) => void) | null
 >(null);
 
 /**
@@ -95,7 +101,7 @@ export function CommandBarProvider({
   bar?: (props: CommandBarSlotProps) => ReactNode;
   children: ReactNode;
 }) {
-  const [reported, setReported] = useState<ConsoleRole | null>(null);
+  const [reported, setReported] = useState<ReportedReader | null>(null);
   // The page's beside door (its host reports it): a room the bar opens goes
   // beside the page first, as from any door of the page.
   const [beside, setBeside] = useState<BesideDoor | null>(null);
@@ -103,7 +109,7 @@ export function CommandBarProvider({
   const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
   const returnTo = useRef<FocusTarget | null>(null);
-  const enabled = commandBarEnabled(signedIn, reported);
+  const enabled = commandBarEnabled(signedIn, reported?.role ?? null);
 
   const open = useCallback((query?: string) => {
     if (openRef.current) return;
@@ -151,7 +157,10 @@ export function CommandBarProvider({
       <CommandBarContext.Provider value={enabled ? controls : null}>
         <BesideReport value={setBeside}>{children}</BesideReport>
         {enabled ? (
-          <ConsoleRoleProvider role={commandBarRole(role, reported)}>
+          <ConsoleRoleProvider
+            role={commandBarRole(role, reported?.role ?? null)}
+            view={reported?.view}
+          >
             <BesideDoorProvider value={beside}>
               {bar({ isOpen, onClose: close, initialQuery })}
             </BesideDoorProvider>
@@ -168,17 +177,23 @@ export function useCommandBar(): CommandBarControls | null {
 }
 
 /** A shell that knows the reader's role says so while it is mounted. */
-export function useCommandBarRole(role: ConsoleRole): void {
+export function useCommandBarRole(role: ConsoleRole, view?: ViewAs): void {
   const report = useContext(CommandBarRoleContext);
   useEffect(() => {
     if (!report) return;
-    report(role);
+    report({ role, view });
     return () => report(null);
-  }, [report, role]);
+  }, [report, role, view]);
 }
 
 /** `useCommandBarRole` for a server page: renders nothing. */
-export function CommandBarRole({ role }: { role: ConsoleRole }) {
-  useCommandBarRole(role);
+export function CommandBarRole({
+  role,
+  view,
+}: {
+  role: ConsoleRole;
+  view?: ViewAs;
+}) {
+  useCommandBarRole(role, view);
   return null;
 }

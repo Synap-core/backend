@@ -31,6 +31,7 @@ export const en = {
   "home.whoTakes": "Who takes which",
   "home.exceptions.empty": "No exceptions yet",
   "skills.description": "Know-how an agent loads when the work calls for it.",
+  "skills.find": "Find a skill",
   "skills.search": "Search skills",
   "skills.empty": "No skills yet",
   "skills.empty.hint": "Write down one thing you explain to every agent.",
@@ -271,6 +272,7 @@ export const fr: Catalog<typeof en> = {
   "home.exceptions.empty": "Aucune exception pour l’instant",
   "skills.description":
     "Le savoir-faire qu’un agent charge quand le travail le demande.",
+  "skills.find": "Trouver une compétence",
   "skills.search": "Rechercher des compétences",
   "skills.empty": "Aucune compétence pour l’instant",
   "skills.empty.hint": "Notez une chose que vous expliquez à chaque agent.",
@@ -384,7 +386,7 @@ export const fr: Catalog<typeof en> = {
   "rule.skillOffLead":
     "Les agents lisent la règle, pas la compétence qu’elle relie.",
   "rule.skillOffDetail":
-    "{name} reste désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+    "{name} reste désactivée tant que le propriétaire de son espace ou un administrateur du pod ne l’active pas.",
   "rule.exception":
     "Pour que le pod l’arrête, et pas seulement l’agent, utilisez une exception.",
   "rule.exceptionDoor": "Exceptions",

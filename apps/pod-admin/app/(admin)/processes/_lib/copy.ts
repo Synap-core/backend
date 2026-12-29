@@ -21,6 +21,7 @@ export const en = {
   "list.noMatch": "No process matches these filters.",
   "list.failed": "Couldn’t load processes.",
   "list.steps": "{n, plural, one {# step} other {# steps}}",
+  "list.find": "Find a process",
   "list.allAutomations": "All automations",
   "list.outside":
     "{n, plural, one {# active automation runs outside any process.} other {# active automations run outside any process.}}",
@@ -100,6 +101,7 @@ export const fr: Catalog<typeof en> = {
   "list.noMatch": "Aucun processus ne correspond à ces filtres.",
   "list.failed": "Impossible de charger les processus.",
   "list.steps": "{n, plural, one {# étape} other {# étapes}}",
+  "list.find": "Trouver un processus",
   "list.allAutomations": "Toutes les automatisations",
   "list.outside":
     "{n, plural, one {# automatisation active tourne hors de tout processus.} other {# automatisations actives tournent hors de tout processus.}}",

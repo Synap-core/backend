@@ -71,7 +71,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import type { GrantRole } from "@synap-core/types/grants";
 import { writeModeLabel } from "../../../lib/agent-writes/agent-writes";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { navHref } from "../../../lib/console-nav";
+import { settingsHref } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { KeyPermissionsModal } from "../../(admin)/keys/_lib/key-permissions-modal";
@@ -686,18 +686,27 @@ function ChooserForm(
             </li>
           ))}
         </ul>
-        {/* A door that says where it goes, in a new tab: the draft stays. */}
-        <Link
-          href={navHref("settings")}
-          target="_blank"
-          rel="noopener"
-          className="inline-flex min-h-11 min-w-11 items-center self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          data-testid="chooser-mode-door"
-        >
-          {mode
-            ? t("chooser.asks.mode", { mode: modeWords.mode(mode).label })
-            : t("chooser.asks.modeUnread")}
-        </Link>
+        {/* A door that says where it goes, in a new tab: the draft stays.
+            For whoever may change the mode; the others read it. */}
+        {podMode.data && !podMode.data.canManage ? (
+          <p className="type-meta text-foreground/65">
+            {t("chooser.asks.modeIs", {
+              mode: modeWords.mode(podMode.data.mode).label,
+            })}
+          </p>
+        ) : (
+          <Link
+            href={settingsHref("podDefaults")}
+            target="_blank"
+            rel="noopener"
+            className="inline-flex min-h-11 min-w-11 items-center self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            data-testid="chooser-mode-door"
+          >
+            {mode
+              ? t("chooser.asks.mode", { mode: modeWords.mode(mode).label })
+              : t("chooser.asks.modeUnread")}
+          </Link>
+        )}
       </div>
 
       <div className="flex flex-col gap-2">

@@ -115,7 +115,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "join.passkeyCancelled":
-    "Aucune clé d’accès n’a été créée, vous n’avez donc pas encore rejoint. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une app ne peut pas créer de clé d’accès.",
+    "Aucune clé d’accès n’a été créée, vous n’avez donc pas encore rejoint. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une application ne peut pas créer de clé d’accès.",
   "done.open": "Ouvrir dans l’application mobile Synap",
   "done.home": "Gérer votre compte sur le web",
   "done.signIn": "Se connecter sur le web",

@@ -158,7 +158,7 @@ describe("SpaceMap — what the page draws", () => {
   // without the map. The page says the map comes with a plan, plainly: no
   // error tone, no mark, no Try again, no dead button, never a blank.
   const plainPlanNote = (out: string, noun: "space" | "project") => {
-    expect(out).toContain("The map comes with a Synap plan");
+    expect(out).toContain("comes with a plan.");
     expect(out).toContain(`It shows what this ${noun} holds, runs, shows`);
     expect(out).not.toContain("Try again");
     expect(out).not.toContain("Not drawn");
@@ -179,7 +179,7 @@ describe("SpaceMap — what the page draws", () => {
     const out = map();
     expect(out).toContain("renderers are older than the map");
     expect(out).toContain("Building blocks &gt; Renderers");
-    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("comes with a plan.");
     expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
   });
@@ -205,7 +205,7 @@ describe("SpaceMap — what the page draws", () => {
     };
     const out = map();
     expect(out).toContain("Try again");
-    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("comes with a plan.");
   });
 
   it("with the cell: reads that cell's code, never draws the map itself", () => {

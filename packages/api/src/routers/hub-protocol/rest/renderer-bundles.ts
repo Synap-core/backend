@@ -47,16 +47,16 @@ import {
 /** The `source` stored on a lab preview's rows (the catalog source is `synap`). */
 export const LAB_PREVIEW_SOURCE = "lab-preview" as const;
 
-/** Pod admin's renderers page (`building-blocks/renderers`), or null with no public URL. */
+/** Where pod admin chooses its renderers (`/settings/renderers`), or null with no public URL. */
 export function rendererAdminUrl(): string | null {
   const configured = configuredPodAdminBase();
   if (configured.ok) {
-    return `${configured.base.origin}/building-blocks/renderers`;
+    return `${configured.base.origin}/settings/renderers`;
   }
   const origin = process.env.PUBLIC_URL;
   if (!origin) return null;
   try {
-    return `${toPodAdminOrigin(origin)}/building-blocks/renderers`;
+    return `${toPodAdminOrigin(origin)}/settings/renderers`;
   } catch {
     return null;
   }

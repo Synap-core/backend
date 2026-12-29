@@ -29,6 +29,8 @@ import { RendererSkeleton } from "../object/content/module-frame";
 import { frameT } from "../object/content/frame-copy";
 import type { ScopeFrameAnchor } from "../object/content/use-frame-context";
 import { kindIcon, kindLabel } from "../object/kind-icon";
+import { bundleCellAbsenceKind } from "../bundle-cell/absence";
+import { NeedsPlan } from "../bundle-cell/needs-plan";
 import { SPACE_MAP_CATALOGS } from "./copy";
 import {
   mapFilters,
@@ -41,18 +43,17 @@ import {
 export type MapAbsentReason = SpaceMapAbsence | "unavailable";
 
 /**
- * The map comes with a Synap plan (founder, 2 Dec 2026): a pod with no
- * bundle has no plan that carries it (a bundle without the `space-map` cell is
- * a pod with older renderers: `rendersAreOlder`, `bundleCellAbsenceKind`).
- * Not a failure: the page keeps its identity and its tabs.
+ * The map comes with a Synap plan (founder, 2 Dec 2026), and a full bundle
+ * without the `space-map` cell is older renderers: the ONE derivation is
+ * `bundleCellAbsenceKind`. Not a failure: the page keeps its identity.
  */
 export function comesWithPlan(reason: MapAbsentReason): boolean {
-  return reason === "no-bundle";
+  return reason !== "unavailable" && bundleCellAbsenceKind(reason) === "plan";
 }
 
 /** A bundle without the map cell: the pod's renderers are older than the map. */
 export function rendersAreOlder(reason: MapAbsentReason): boolean {
-  return reason === "no-cell";
+  return reason !== "unavailable" && bundleCellAbsenceKind(reason) === "older";
 }
 
 /**
@@ -74,16 +75,8 @@ export function MapAbsent({
   const t = useT(SPACE_MAP_CATALOGS);
   if (comesWithPlan(reason)) {
     return (
-      <section
-        aria-label={t("map.plan.title")}
-        className="flex flex-col gap-1 rounded-lg bg-content2 px-4 py-4"
-      >
-        <p className="text-small font-medium text-foreground">
-          {t("map.plan.title")}
-        </p>
-        <p className="max-w-prose text-small text-foreground/70">
-          {t("map.plan.body", { kind: anchor.kind })}
-        </p>
+      <section className="flex flex-col items-start gap-1 rounded-lg bg-content2 px-4 py-4">
+        <NeedsPlan body={t("map.plan.body", { kind: anchor.kind })} />
       </section>
     );
   }

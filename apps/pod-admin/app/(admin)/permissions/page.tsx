@@ -54,6 +54,7 @@ import { SynapAiBanner } from "./_lib/synap-ai-banner";
 import { useCreateRole } from "./_lib/use-create-role";
 import { useRolesData } from "./_lib/use-roles";
 import { SectionTitle } from "../components/section-title";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 /** The order the exceptions are counted in: the strongest first. */
 const MODES: readonly ActionRunMode[] = ["never", "ask", "auto"];
@@ -67,6 +68,7 @@ export default function PermissionsPage() {
 }
 
 function PermissionsInner() {
+  const settingsTitle = useSettingsTitle("roles");
   const t = useT(PERMISSIONS_CATALOGS);
   const tr = useT(ROLES_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
@@ -109,7 +111,7 @@ function PermissionsInner() {
   return (
     <PageShell>
       <PageHeader
-        title={t("home.title")}
+        title={settingsTitle}
         actions={
           <>
             <Button

@@ -69,7 +69,7 @@ export function AiStepForm({
         action={aiStepAction(
           arrived ? Math.max(1, agentsConnected ?? 0) : agentsConnected
         )}
-        backHref="/start/apps"
+        backHref={navHref("home")}
         labels={{
           continue: t("continue"),
           skip: t("skip"),

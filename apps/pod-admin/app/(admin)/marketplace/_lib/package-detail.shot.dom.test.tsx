@@ -45,12 +45,16 @@ const ID = {
   name: "Clients",
   version: "h-1",
 };
+const ASK = "Ask an admin to add it";
+
 /** The page once the person pressed "Add". */
 function Added({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       [...document.querySelectorAll("button")]
-        .find((b) => b.textContent === "Add Clients to my pod")
+        .find((b) =>
+          ["Add Clients to my pod", ASK].includes(b.textContent ?? "")
+        )
         ?.click(),
     []
   );
@@ -61,7 +65,8 @@ const draw = (
   state: string,
   needsAccounts: string[],
   shows: string[],
-  added = false
+  added = false,
+  needsAdmin = false
 ) =>
   renderShot({
     screen: "template-preview",
@@ -101,6 +106,7 @@ const draw = (
         requires: { code: false, network: false, connectors: false },
         connect: null,
         setup: [],
+        needsAdmin,
         ...(needsAccounts.length > 0 ? { needsAccounts } : {}),
       } as never)
       .ok("capabilities.catalog", [])
@@ -108,7 +114,7 @@ const draw = (
       .ok("connectors.connections", [] as never)
       .ok("preferences.codeHostConnections", [] as never),
     element: (
-      <ConsoleRoleProvider role="admin">
+      <ConsoleRoleProvider role={needsAdmin ? "member" : "admin"}>
         {added ? (
           <Added>
             <Detail target={{ kind: "template", slug: "crm" }} />
@@ -118,7 +124,11 @@ const draw = (
         )}
       </ConsoleRoleProvider>
     ),
-    shows: ["Clients", ...(added ? [] : ["Add Clients to my pod"]), ...shows],
+    shows: [
+      "Clients",
+      ...(added ? [] : [needsAdmin ? ASK : "Add Clients to my pod"]),
+      ...shows,
+    ],
   });
 
 describe("a template before Add", () => {
@@ -186,5 +196,27 @@ describe("a template just added", () => {
   it("a part failed: install again, as before", async () => {
     const html = await add({}, "added-failed", ["Install again to resume."]);
     expect(html).not.toContain("/marketplace/updates/");
+  });
+});
+
+describe("a member who cannot add it themselves", () => {
+  it("is told before that they ask an admin", async () => {
+    const html = await draw("member-asks", [], [], false, true);
+    expect(html).not.toContain("Add Clients to my pod");
+  });
+
+  it("is told after that the request waits for an admin", async () => {
+    h.install.mockResolvedValue({
+      status: "proposed",
+      proposalId: "22222222-0000-4000-8000-000000000002",
+      reviewUrl: "/open/proposal/22222222-0000-4000-8000-000000000002",
+    });
+    await draw(
+      "member-asked",
+      [],
+      ["Your request is waiting for an admin of this pod."],
+      true,
+      true
+    );
   });
 });

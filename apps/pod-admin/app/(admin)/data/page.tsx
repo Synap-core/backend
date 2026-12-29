@@ -7,17 +7,23 @@
  * map leaves out) or the kind the person selected on the map.
  * Inside a space or a project (`?scope=`), both read in that scope.
  * Decisions 8ec6b558 and 573c6a88; the layout is `MapSectionPage`'s.
+ *
+ * A member gets the simple page instead: their records by type
+ * (`_lib/member-data-page.tsx`).
  */
 
 import { Suspense } from "react";
 import { PageFallback } from "../components/page-header";
 import { MapSectionPage } from "../components/map-section/map-section-page";
+import { useConsoleRole } from "../components/side-nav-role";
+import { MemberDataPage } from "./_lib/member-data-page";
 
 export default function DataSectionPage() {
+  const role = useConsoleRole();
   // The scope (`?scope=`) is read from the address.
   return (
     <Suspense fallback={<PageFallback />}>
-      <MapSectionPage id="data" />
+      {role === "admin" ? <MapSectionPage id="data" /> : <MemberDataPage />}
     </Suspense>
   );
 }

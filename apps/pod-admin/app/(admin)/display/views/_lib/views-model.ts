@@ -1,5 +1,5 @@
 /**
- * Display › Views and boards: what the tab shows, from `views.adminList` and
+ * Views and boards: what the tab shows, from `views.adminList` and
  * `renderers.status`. Pure, so the rules are tested without React.
  *
  * "Drawn here" is the ONE renderer resolution pod admin already runs for
@@ -22,6 +22,7 @@ import {
   resolveForPodAdmin,
   type RenderersStatus,
 } from "../../../../_lib/object/content/use-object-renderer";
+import type { DisplayWhere } from "../../_lib/console/display-where";
 
 /** A row of `views.adminList`. */
 export interface AdminViewRow {
@@ -137,6 +138,30 @@ export function layoutOptions(typeCounts: readonly TypeCount[]): TypeCount[] {
   return [...typeCounts]
     .filter((c) => c.count > 0)
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+}
+
+/** How many of a member's views one read holds. */
+export const MEMBER_VIEWS_READ = 500;
+
+/**
+ * What `views.list` is asked for a member, from where the page stands; null =
+ * ask nothing (a project whose spaces are unread, or that has none: an empty
+ * `workspaceIds` would list every view).
+ */
+export function memberViewsInput(where: DisplayWhere) {
+  const limit = MEMBER_VIEWS_READ;
+  switch (where.kind) {
+    case "all":
+      return { limit };
+    case "pod-wide":
+      return { limit, workspaceId: null };
+    case "space":
+      return { limit, workspaceId: where.id };
+    case "project":
+      return Array.isArray(where.spaces) && where.spaces.length > 0
+        ? { limit, workspaceIds: [...(where.spaces as readonly string[])] }
+        : null;
+  }
 }
 
 /** The census and the renderers, as the tab's one line reads them. */

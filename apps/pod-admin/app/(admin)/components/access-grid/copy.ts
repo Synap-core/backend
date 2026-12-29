@@ -94,7 +94,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "page.title": "Qui peut faire quoi",
   "page.description":
-    "Chaque agent, ordinateur, appareil, clé, app et personne, et ce que chacun peut voir et modifier dans votre pod.",
+    "Chaque agent, ordinateur, appareil, clé, application et personne, et ce que chacun peut voir et modifier dans votre pod.",
 
   "view.label": "Vue",
   "view.grid": "Grille",
@@ -148,8 +148,9 @@ export const fr: Catalog<typeof en> = {
   "why.unread": "Impossible de lire ce domaine pour lui.",
   "why.change": "Modifier",
   "why.open": "Ouvrir {name}",
-  "why.app": "L’accès d’une app se modifie sur sa page.",
-  "why.whoMay": "Seul son propriétaire ou un admin du pod peut modifier cela.",
+  "why.app": "L’accès d’une application se modifie sur sa page.",
+  "why.whoMay":
+    "Seul son propriétaire ou un administrateur du pod peut modifier cela.",
 
   "who.label": "Qui peut",
   "who.level": "Niveau",

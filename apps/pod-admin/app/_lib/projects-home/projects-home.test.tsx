@@ -15,18 +15,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 
-import type { ConsoleRole } from "../../../lib/route-policy";
+import { routeAccess, type ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { en as barEn } from "../command-bar/copy";
+import { en as homeEn, fr as homeFr } from "../../(admin)/home/_lib/copy";
 import { en, fr } from "./copy";
 import { PROJECT_COUNT_WINDOW, PROJECT_ROW_CAP } from "./projects-home-model";
 
 interface Read {
   data?: unknown;
   isError?: boolean;
+  isFetchedAfterMount?: boolean;
 }
 const pod = vi.hoisted(() => ({
-  reads: {} as Record<string, { data?: unknown; isError?: boolean }>,
+  reads: {} as Record<
+    string,
+    { data?: unknown; isError?: boolean; isFetchedAfterMount?: boolean }
+  >,
   calls: [] as Array<{ path: string; input: unknown; options: unknown }>,
   /** What the transcription door and the browser allow (`useVoiceDoor`). */
   voiceShown: false,
@@ -55,6 +60,7 @@ vi.mock("../../../lib/trpc", () => {
                 isError: read.isError ?? false,
                 isLoading: read.data === undefined && !read.isError,
                 isFetching: false,
+                isFetchedAfterMount: read.isFetchedAfterMount ?? false,
                 error: null,
                 refetch: () => undefined,
               };
@@ -116,9 +122,6 @@ vi.mock("../../(admin)/home/_lib/health-band", () => ({
 }));
 vi.mock("../../(admin)/home/_lib/morning-brief", () => ({
   MorningBriefCard: () => <i data-moved="morning-brief" />,
-}));
-vi.mock("../../(admin)/home/_lib/member-cards", () => ({
-  MemberHomeCards: () => <i data-member="cards" />,
 }));
 
 const uuid = (n: number) =>
@@ -248,6 +251,11 @@ async function drawHome(role: ConsoleRole = "admin"): Promise<string> {
 }
 
 const callsTo = (path: string) => pod.calls.filter((c) => c.path === path);
+/** The calls the page really sent: a query held back is not one. */
+const sentTo = (path: string) =>
+  callsTo(path).filter(
+    (c) => (c.options as { enabled?: boolean } | undefined)?.enabled !== false
+  );
 
 beforeEach(() => {
   pod.reads = atRest();
@@ -258,6 +266,7 @@ beforeEach(() => {
 describe("the catalogs", () => {
   it("French holds every English key, with the same params", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+    expect(catalogProblems({ en: homeEn, fr: homeFr })).toEqual([]);
   });
 });
 
@@ -447,10 +456,28 @@ describe("the reads the row makes", () => {
     expect(pod.calls.length).toBeGreaterThan(4);
   });
 
-  it("the projects Home is an admin's: it asks the admin list and never the member's cards", async () => {
+  it("an admin's page sends the admin list, never the member's cards", async () => {
     await drawHome("admin");
-    expect(callsTo("projects.adminList")).toHaveLength(1);
-    expect(callsTo("projects.cards")).toEqual([]);
+    expect(sentTo("projects.adminList")).toHaveLength(1);
+    expect(sentTo("projects.cards")).toEqual([]);
+  });
+
+  it("a member's page sends the cards floored on them, never the admin list nor the pod's health", async () => {
+    await drawHome("member");
+    expect(sentTo("projects.cards")).toHaveLength(1);
+    expect(sentTo("projects.adminList")).toEqual([]);
+    expect(sentTo("diagnose.global")).toEqual([]);
+    // Their own agents, never other people's.
+    expect(sentTo("agentUsers.roster").map((c) => c.input)).toEqual([
+      { mine: true },
+    ]);
+    // Non-vacuity: an admin's page asks for the pod's health and every agent.
+    pod.calls = [];
+    await drawHome("admin");
+    expect(sentTo("diagnose.global")).toHaveLength(1);
+    expect(sentTo("agentUsers.roster").map((c) => c.input)).toEqual([
+      undefined,
+    ]);
   });
 });
 
@@ -471,6 +498,64 @@ describe("no project yet", () => {
       (callsTo("signals.countByProject")[0]!.options as { enabled: boolean })
         .enabled
     ).toBe(false);
+  });
+});
+
+describe("the first day", () => {
+  const due = (over: Record<string, unknown> = {}): Read => ({
+    isFetchedAfterMount: true,
+    data: {
+      due: true,
+      next: "start:tools",
+      journey: { status: "active" },
+      cloud: null,
+      steps: [{ id: "start:intent", done: true }],
+      facts: {
+        toolsInstalled: 0,
+        projectsCount: 0,
+        spacesCount: 0,
+        agentsConnected: 0,
+        waysIn: 1,
+      },
+      ...over,
+    },
+  });
+  beforeEach(() => {
+    pod.reads["projects.adminList"] = { data: [] };
+    pod.reads["onboarding.startState"] = due();
+  });
+
+  it("the card sits between the pill and the rest, and is the only invitation", async () => {
+    const html = await drawHome();
+    const at = [
+      en["pill.placeholder"],
+      en["setup.title"],
+      en["setup.tools.title"],
+      en["needs.title"],
+    ].map((words) => html.indexOf(words));
+    expect(at.every((i) => i > -1)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(html).not.toContain(en["projects.none.title"]);
+  });
+
+  it("the one filled button is the current step's, not the pill's", async () => {
+    const html = await drawHome();
+    const filled = html.match(/<(?:a|button)[^>]*\bbg-primary\b[^>]*>/g) ?? [];
+    expect(filled).toHaveLength(1);
+    expect(filled[0]).toContain(en["setup.tools.action"]);
+  });
+
+  it("projects that could not be read are still said under the card", async () => {
+    pod.reads["projects.adminList"] = { isError: true };
+    expect(await drawHome()).toContain(en["projects.failed"]);
+  });
+
+  it("the invitation is back once setup is over", async () => {
+    pod.reads["onboarding.startState"] = due({
+      due: false,
+      journey: { status: "completed" },
+    });
+    expect(await drawHome()).toContain(en["projects.none.title"]);
   });
 });
 
@@ -498,6 +583,17 @@ describe("a failed read", () => {
     const html = await drawHome();
     expect(html).toContain(en["needs.none"]);
     expect(html).not.toContain(en["needs.failed"]);
+  });
+
+  it.each([
+    ["admin", "/agents"],
+    ["member", "/welcome?step=ai"],
+  ] as const)("with no agent yet, %s is sent to %s", async (role, href) => {
+    pod.reads = atRest();
+    pod.reads["agentUsers.roster"] = { data: { agents: [], computers: [] } };
+    const html = await drawHome(role);
+    expect(html).toContain("No agent is connected yet");
+    expect(html).toContain(`href="${href}"`);
   });
 
   it("failed agents are not 'No agent is connected yet'", async () => {
@@ -573,14 +669,33 @@ describe("pod administration left Home for the Status and Safety pages", () => {
     );
   });
 
-  it("a member keeps the member Home: their own security, the brief and their cards; no pod health and no projects Home", async () => {
+  it("a member gets the same Home: their projects, what needs them, their agents and the brief; no pod health", async () => {
+    pod.reads["projects.cards"] = pod.reads["projects.adminList"]!;
+    delete pod.reads["projects.adminList"];
     const html = await drawHome("member");
-    // No pod health band on a member's Home (founder, 15 Dec 2026, managed
-    // pods U4): running the pod is the operator's, on Status.
-    expect(moved(html)).toEqual(["security-nudge", "morning-brief"]);
-    expect(html).not.toContain("data-admin=");
-    expect(html).toContain('data-member="cards"');
-    expect(html).not.toContain(en["pill.placeholder"]);
+    expect(moved(html)).toEqual(["morning-brief"]);
+    expect(html).toContain(en.description);
+    expect(html).toContain(en["pill.placeholder"]);
+    expect(html).toContain("Show all 2 projects");
+    expect(html).toContain("Request 1");
+    expect(html).toContain(en["agents.title.member"]);
     expect(html).not.toContain(en["agents.title"]);
+    // Stuck work leads to the Status page, an admin's.
+    expect(html).not.toContain(en["stuck.door"]);
+    expect(html).not.toContain("/status");
+  });
+
+  it("every door a member's Home draws opens for a member", async () => {
+    pod.reads["projects.cards"] = pod.reads["projects.adminList"]!;
+    const html = await drawHome("member");
+    const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]!);
+    // Non-vacuity: a project, a request and an agent each drew their door.
+    expect(hrefs).toContain(`/open/project/${uuid(2)}`);
+    expect(hrefs).toContain(`/open/agent/${uuid(501)}`);
+    expect(hrefs).toContain("/review?focus=sig-1");
+    const refused = hrefs.filter(
+      (h) => routeAccess(h.split(/[?#]/)[0]!) !== "signed-in"
+    );
+    expect(refused).toEqual([]);
   });
 });

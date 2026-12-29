@@ -103,23 +103,23 @@ export const fr: Catalog<typeof en> = {
   "start.failed":
     "La page de connexion {service} n’a pas pu s’ouvrir. Réessayez.",
   "start.refused.limit":
-    "{service} ne peut pas être connecté : ce pod connecte déjà autant de comptes que son offre le permet. Demandez à un admin du pod.",
+    "{service} ne peut pas être connecté : ce pod connecte déjà autant de comptes que son offre le permet. Demandez à un administrateur du pod.",
   "start.refused.unavailable":
-    "{service} ne peut pas être connecté sur ce pod pour le moment. Demandez à un admin du pod de vérifier.",
+    "{service} ne peut pas être connecté sur ce pod pour le moment. Demandez à un administrateur du pod de vérifier.",
   "start.refused.ask":
     "Ce lien ne correspond plus à la demande de Synap AI. Redemandez à Synap AI.",
   "noBroker.mark": "Pas configuré",
   "noBroker.line": "Les comptes ne peuvent pas encore être connectés ici.",
   "noBroker.why":
     "Connecter {service} demande d’abord de configurer les connexions de comptes de ce pod.",
-  "noBroker.who": "Demandez à un admin du pod de le configurer.",
+  "noBroker.who": "Demandez à un administrateur du pod de le configurer.",
   "codeHost.notConnected.why":
     "Votre compte {service} n’est pas connecté. Vous vous connectez à {service} sur sa propre page, puis vous revenez ici.",
   "start.refused.codeHostNotConfigured":
-    "{service} n’est pas encore configuré sur ce pod. Un admin du pod le configure.",
+    "{service} n’est pas encore configuré sur ce pod. Un administrateur du pod le configure.",
   "notOffered.mark": "Non proposé",
   "notOffered.line": "{service} ne peut pas encore être connecté sur ce pod.",
-  "notOffered.member": "Demandez à un admin du pod de l’ajouter.",
+  "notOffered.member": "Demandez à un administrateur du pod de l’ajouter.",
   "notOffered.admin":
     "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez ici.",
   "pending.mark": "En attente d’approbation",

@@ -202,6 +202,7 @@ describe("renderers router", () => {
         version: "1.0.0",
         setSha256: SET,
         reactVersion: "19.2.3",
+        part: "full",
       },
       defaults: { "entity-card": "entity-card" },
       installed: [

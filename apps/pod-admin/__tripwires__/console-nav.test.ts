@@ -19,13 +19,16 @@ import {
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
   NAV_SECTIONS,
+  SETTINGS_GROUPS,
   navFor,
   navItem,
   navHref,
   pendingIssuerHref,
   SEARCH_DESTINATION,
+  settingsFor,
   WORK_MOVED_TO_APP,
   type NavId,
+  type SettingsPage,
 } from "../lib/console-nav";
 import {
   isBannedAdminPath,
@@ -77,10 +80,11 @@ describe("console nav", () => {
     expect(missing).toEqual([]);
   });
 
-  it("points every section of its own at a page that exists, gated as an admin page", () => {
+  it("points every section of its own at a page that exists", () => {
     // Decision 8ec6b558: a section without a landing item has a page of its
-    // own (`/data`, `/pod`…). A missing page is a dead row; one under a
-    // self-service or matcher-excluded prefix renders with the wrong gate.
+    // own (`/data`, `/status`…) or opens one of its pages (Team). A missing
+    // page is a dead row; one under a self-service or matcher-excluded prefix
+    // renders with the wrong gate.
     const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
     const own = NAV_SECTIONS.filter((s) => !s.landing);
     expect(own.length).toBeGreaterThan(3);
@@ -95,51 +99,71 @@ describe("console nav", () => {
           (s) =>
             isSelfService(s.href) ||
             isMatcherExcluded(s.href) ||
-            isBannedAdminPath(s.href) ||
-            routeAccess(s.href) !== "admin"
+            isBannedAdminPath(s.href)
         )
         .map((s) => s.href)
     ).toEqual([]);
   });
 
-  it("sends a member's row only to a page their session may open", () => {
-    // A member's row is their OWN self-service page (signed-in tier); an
-    // admin page there would 403 every member who clicks it.
-    const memberRows = NAV_SECTIONS.flatMap((s) =>
-      s.memberHref ? [s.memberHref] : []
+  it("opens a section's own page to members exactly when their menu leads there", () => {
+    // A page a member's row opens must let them in; one it does not (Engine,
+    // Know-how, Status) must stay an admin's: opening it is an audit of its
+    // reads, never a nav edit.
+    const memberRows = new Set(
+      navFor("member").flatMap((g) => g.sections.map((s) => s.href))
     );
-    expect(memberRows.length).toBeGreaterThan(0);
-    expect(memberRows.filter((h) => routeAccess(h) !== "signed-in")).toEqual(
-      []
+    const wrong = NAV_SECTIONS.filter((s) => !s.landing)
+      .filter(
+        (s) => (routeAccess(s.href) === "signed-in") !== memberRows.has(s.href)
+      )
+      .map((s) => s.href);
+    expect(wrong).toEqual([]);
+  });
+
+  it("points every page of Settings at a page that exists, gated for whom it is", () => {
+    const app = fileURLToPath(new URL("../app", import.meta.url));
+    const pages: SettingsPage[] = SETTINGS_GROUPS.flatMap(
+      (g): SettingsPage[] => [...g.pages]
     );
+    expect(pages.length).toBeGreaterThan(15);
+    const missing = pages.filter(
+      (p) =>
+        !existsSync(join(app, p.href, "page.tsx")) &&
+        !existsSync(join(app, "(admin)", p.href, "page.tsx"))
+    );
+    expect(missing.map((p) => p.href)).toEqual([]);
+    // Sources is a member's page too (their own), only not in their Settings.
+    const open = pages.filter(
+      (p) => p.audience !== "member" && routeAccess(p.href) !== "admin"
+    );
+    expect(open.map((p) => p.href)).toEqual(["/sources"]);
   });
 
   it("offers each viewer only doors the route policy opens for them: no dead doors", () => {
     // Derived from routeAccess itself, never the nav's own audience: every
-    // row and listed page each viewer's sidebar draws must open for that
-    // viewer's gate. A plain member's gate is the signed-in tier; an owner
-    // who keeps operations off and an admin hold the admin gate (any gated
-    // page). Viewers: [shown console, what they may open].
-    const viewers = [
-      ["admin", "admin"],
-      ["member", "admin"],
-      ["member", "member"],
-    ] as const;
-    for (const [shown, opens] of viewers) {
-      const hrefs = navFor(shown, opens)
-        .flatMap((g) => g.sections)
-        .flatMap((s) => [s.href, ...s.pages.map((p) => p.href)]);
+    // row and listed page of the menu and of Settings must open for the
+    // viewer's session. A member's gate is the signed-in tier; an admin's is
+    // any gated page.
+    for (const role of ["admin", "member"] as const) {
+      const hrefs = [
+        ...navFor(role)
+          .flatMap((g) => g.sections)
+          .flatMap((s) => [s.href, ...s.pages.map((p) => p.href)]),
+        ...settingsFor(role, role === "admin" ? "owner" : "member").flatMap(
+          (g) => g.pages.map((p) => p.href)
+        ),
+      ];
       // Non-vacuous: every viewer is drawn a real sidebar.
-      expect(hrefs.length, `${shown}/${opens}`).toBeGreaterThan(8);
+      expect(hrefs.length, role).toBeGreaterThan(8);
       const dead = hrefs.filter((h) =>
-        opens === "member"
+        role === "member"
           ? routeAccess(h) === "admin"
           : routeAccess(h) === "public"
       );
-      expect(dead, `${shown}/${opens}`).toEqual([]);
+      expect(dead, role).toEqual([]);
     }
     // Self-check: the scan sees an admin page as dead for a member.
-    expect(routeAccess("/agents")).toBe("admin");
+    expect(routeAccess("/kinds")).toBe("admin");
   });
 
   it("has unique ids and unique hrefs", () => {
@@ -166,6 +190,13 @@ describe("console nav", () => {
     );
     expect([...memberIds].sort()).toEqual(
       [
+        // Decision 7020a986: a member sees what an admin does of Interfaces,
+        // Data and Team, their own rows only (route-policy says how).
+        "agents",
+        "buildingBlocks",
+        "entities",
+        "views",
+        "yourApps",
         "automations",
         // Data › Documents: `documents.list` floored on the caller
         // (founder, 17 Dec 2026; route-policy).
@@ -226,11 +257,14 @@ describe("console nav", () => {
   it("a person's door is their page, never the People list with ?focus", () => {
     // Lane T5: `/members/[id]` replaced the drawer the list opened on focus.
     const app = fileURLToPath(new URL("../app", import.meta.url));
+    // The one other door: a MEMBER has no person page, so the palette's
+    // member branch lands them on the list, on that row.
+    const MEMBER_BRANCH = /: navHref\("members", \{ focus: p\.id \}\)/;
     const offenders = (readdirSync(app, { recursive: true }) as string[])
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
       .filter((f) =>
         /navHref\(\s*"members",\s*\{\s*focus/.test(
-          readFileSync(join(app, f), "utf8")
+          readFileSync(join(app, f), "utf8").replace(MEMBER_BRANCH, "")
         )
       );
     expect(offenders).toEqual([]);

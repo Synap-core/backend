@@ -18,7 +18,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
+import { settingsHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import { displayPlaceHref } from "../../(admin)/display/_lib/display-tabs";
+import { NeedsPlan } from "../bundle-cell/needs-plan";
 import { bundleCellPlacement } from "../bundle-cell/placement";
 import { CellByKey, FailedWithDoor } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
@@ -47,6 +51,7 @@ export function EditableIdentityMark({
   /** The lens: the space itself, or the project's own space (null: none). */
   workspaceId: string | null;
 }) {
+  const isAdmin = useConsoleRole() === "admin";
   const t = useT(ICON_PICKER_CATALOGS);
   const [open, setOpen] = useState(false);
   // The icon is told to the frame as it was when the popover opened: a save
@@ -79,6 +84,13 @@ export function EditableIdentityMark({
         );
       case "absent": {
         const words = iconPickerAbsentWords(placement.reason);
+        if (words.kind === "plan") {
+          return (
+            <section className="flex flex-col items-start gap-1 px-1 py-1">
+              <NeedsPlan body={t(words.body)} />
+            </section>
+          );
+        }
         return (
           <section
             aria-label={t(words.title)}
@@ -88,14 +100,18 @@ export function EditableIdentityMark({
               {t(words.title)}
             </p>
             <p className="text-small text-foreground/70">{t(words.body)}</p>
-            {words.door && (
-              <Link
-                href="/building-blocks/renderers"
-                className="text-small font-medium text-primary hover:underline"
-              >
-                {t(words.door)}
-              </Link>
-            )}
+            {/* The controls are the admin's Settings page; a member reads
+                about renderers in Building blocks. */}
+            <Link
+              href={
+                isAdmin
+                  ? settingsHref("renderers")
+                  : displayPlaceHref("renderers")
+              }
+              className="text-small font-medium text-primary hover:underline"
+            >
+              {t(isAdmin ? "icon.old.door.admin" : words.door)}
+            </Link>
           </section>
         );
       }

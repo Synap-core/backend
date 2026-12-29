@@ -3,14 +3,15 @@
 /**
  * A person's May do tab: what they can do, read through the one access
  * reading (`access.forHolder`, a member's), headed by their pod role. The
- * pod role changes here by the owner's two doors (Make / Remove admin, and
- * Change the owner on their own page); a role in a space changes on Spaces.
+ * pod role changes here by the owner (Make / Remove admin); on the owner's
+ * own page, a door to Settings › Ownership; a role in a space changes on Spaces.
  * Under it, the AI that acts for them: it can do no more than they can.
  */
 
-import { addToast, Button, useDisclosure } from "@heroui/react";
+import { addToast, Button } from "@heroui/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { agentHref } from "../../../../lib/console-nav";
+import { agentHref, settingsHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -25,7 +26,6 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { en, fr } from "./copy";
-import { ChangeOwnerModal } from "./owner-change";
 import type { PodRole } from "./use-pod-roles";
 
 const CATALOGS = { en, fr };
@@ -84,7 +84,6 @@ function PodRoleLead({
   const tr = useT(ROLES_CATALOGS);
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
-  const changeOwner = useDisclosure();
   const setPodAdmin = trpc.workspaces.setPodAdmin.useMutation({
     onSuccess: (_res, vars) => {
       void utils.access.list.invalidate();
@@ -110,7 +109,13 @@ function PodRoleLead({
   // own page changes the owner, anyone else's makes or removes an admin.
   const change = !viewerIsOwner ? null : podRole === "owner" ? (
     isSelf ? (
-      <Button size="md" radius="md" variant="flat" onPress={changeOwner.onOpen}>
+      <Button
+        as={Link}
+        href={settingsHref("ownership")}
+        size="md"
+        radius="md"
+        variant="flat"
+      >
         {t("owner.change")}
       </Button>
     ) : null
@@ -136,9 +141,6 @@ function PodRoleLead({
         </span>
       </div>
       {change}
-      {changeOwner.isOpen ? (
-        <ChangeOwnerModal isOpen onClose={changeOwner.onClose} />
-      ) : null}
     </div>
   );
 }

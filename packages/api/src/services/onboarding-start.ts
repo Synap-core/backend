@@ -257,10 +257,27 @@ export async function readCloudAnswers(
 
 // ── Facts for the pure model (§2.2) ────────────────────────────────────────
 
+/**
+ * The values as the steps read them. "The apps you trust" is no longer asked
+ * during setup (founder, 29 Dec 2026): approving an app lives in Settings.
+ * Nothing on the pod ever marks that step, so it counts as passed once the
+ * first question is answered; otherwise a journey could never complete. What
+ * is stored is not changed.
+ */
+export function startValuesForSteps(
+  values: StartValues | null
+): StartValues | null {
+  return values?.intent && !values.apps
+    ? { ...values, apps: { at: values.intent.at } }
+    : values;
+}
+
 export async function gatherStartFacts(input: {
   userId: string;
   values: StartValues | null;
   journeyStatus: string | null;
+  /** `countNonSystemSpaces()`: the caller counts, the gate reads it too. */
+  spacesCount: number;
 }): Promise<StartFacts> {
   // The secure-access step is done once the owner holds two ways in. A
   // failed count is null, never 0 and never "two": the step stays open and
@@ -317,10 +334,11 @@ export async function gatherStartFacts(input: {
     logger.warn({ err }, "could not count the AIs connected for the person");
   }
   return {
-    values: input.values,
+    values: startValuesForSteps(input.values),
     waysIn,
     toolsInstalled,
     projectsCount,
+    spacesCount: input.spacesCount,
     agentsConnected,
     journeyStatus: input.journeyStatus,
   };

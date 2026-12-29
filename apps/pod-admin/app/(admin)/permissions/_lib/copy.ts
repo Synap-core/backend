@@ -18,7 +18,6 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   // Home.
-  "home.title": "Permissions",
   "home.whoCan": "Who can do what",
   "home.newRole": "New role",
   "home.agents": "Roles for agents",
@@ -109,7 +108,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "home.title": "Autorisations",
   "home.whoCan": "Qui peut faire quoi",
   "home.newRole": "Nouveau rôle",
   "home.agents": "Rôles des agents",
@@ -130,7 +128,7 @@ export const fr: Catalog<typeof en> = {
 
   "banner.title": "Votre Synap AI n’a encore aucun accès",
   "banner.body":
-    "Les apps ne peuvent pas agir pour vous tant qu’il n’est pas connecté.",
+    "Les applications ne peuvent pas agir pour vous tant qu’il n’est pas connecté.",
   "banner.connect": "Connecter avec Normal",
   "banner.customise": "Personnaliser",
   "banner.connected": "Synap AI connecté avec Normal",

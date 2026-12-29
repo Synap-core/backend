@@ -1,5 +1,5 @@
 /**
- * Display › Renderers: ONE pure function from what the pod answered
+ * Settings › Renderers: ONE pure function from what the pod answered
  * to what the card shows (`renderersCardView`): the mark, a short secondary
  * line, the quiet lines under it, ONE primary act and the ⋯ menu.
  *
@@ -8,7 +8,11 @@
  *     parser): which bundle is installed;
  *   - `renderers.updates` (pod admins): what the pod's 10-minute pass last
  *     read: the newest version, why it waits, a hold, a refusal, a pause;
- *   - the bundle's last receipt (`packageUpdates.history`), for Undo.
+ *   - the bundle's last receipt (`packageUpdates.history`), for Undo;
+ *   - `renderers.coverage`: may this pod have the full renderer NOW. The pod
+ *     cannot tell by itself, so Synap is asked on arrival and on focus:
+ *     Install comes first when it says yes, See plans otherwise, with
+ *     Install one step away.
  * Has-an-update is the ONE rule `packageHasUpdate`; a refusal is worded by
  * the ONE reason map below, whether the person's install or the pod's own
  * pass met it.
@@ -205,6 +209,8 @@ export type RenderersUpdatesRead =
 
 export type RenderersPrimary =
   | { kind: "install" }
+  /** Nothing says this pod may have the full renderer: where the plans are. */
+  | { kind: "see-plans" }
   | { kind: "open-request"; proposalId: string }
   | { kind: "update"; version: string }
   /** A door to Pod updates' "How to update now" card. */
@@ -212,7 +218,7 @@ export type RenderersPrimary =
   | { kind: "undo"; receiptId: string; version: string }
   | { kind: "resume" };
 
-export type RenderersOverflow = "reinstall" | "pause" | "resume";
+export type RenderersOverflow = "install" | "reinstall" | "pause" | "resume";
 
 export interface RenderersCardView {
   /** Absent on a healthy row. */
@@ -246,6 +252,8 @@ export interface RenderersCardView {
   updates: "ok" | "failed" | "omit";
   /** A filed request, with its door. */
   proposalId: string | null;
+  /** The pod runs the full renderer: its licence is worth a door. */
+  full: boolean;
   /**
    * The release notes behind a "What's new" disclosure (closed at rest): what
    * the available version brings, else the installed version's own notes.
@@ -255,8 +263,16 @@ export interface RenderersCardView {
   whatsNew: { title: RenderersLine; changes: RendererBundleChange[] } | null;
 }
 
+/**
+ * May this pod have the full renderer, as Synap answers now: `unknown` when
+ * it gave no answer, never read as a no.
+ */
+export type RenderersCoverage =
+  "loading" | "yes" | "no" | "unknown" | "not-enrolled";
+
 export interface RenderersCardInput {
   status: RenderersStatus;
+  coverage: RenderersCoverage;
   updates: RenderersUpdatesRead;
   /** The bundle's newest receipt, if any. */
   receipt: PackageUpdateReceipt | null;
@@ -358,7 +374,7 @@ function actError(last: RenderersLast): RenderersCardView["error"] {
 export function renderersCardView(
   input: RenderersCardInput
 ): RenderersCardView {
-  const { status, updates, receipt, last, now } = input;
+  const { status, coverage, updates, receipt, last, now } = input;
   // Synap's own pack, wherever it sits among the pod's packs (decision
   // d69849d3): another pack being the default never makes this card
   // describe that pack.
@@ -374,14 +390,56 @@ export function renderersCardView(
         : "omit";
 
   // The pod's own refusal (the pass), when this visit has none of its own.
-  const passError: RenderersCardView["error"] = ours?.refusal
-    ? {
-        line: line(REFUSED_KEY(refusalOfReason(ours.refusal.reasonCode))),
-        detail: ours.refusal.message || null,
-        byPassAt: ours.refusal.at,
-        enroll: refusalOfReason(ours.refusal.reasonCode) === "pod_not_enrolled",
-      }
-    : null;
+  // A missing plan is not a failure of the pass: it is offered, not alarmed.
+  const passNeedsPlan =
+    !!ours?.refusal &&
+    refusalOfReason(ours.refusal.reasonCode) === "plan_required";
+  const visitNeedsPlan =
+    last?.kind === "refused" && last.refusal === "plan_required";
+  // The answer of now beats the pass's, up to ten minutes old.
+  const needsPlan =
+    visitNeedsPlan ||
+    coverage === "no" ||
+    (coverage !== "yes" && passNeedsPlan);
+  /** What to offer a pod without the full renderer. */
+  const offer: Pick<RenderersCardView, "primary" | "overflow" | "notes"> =
+    proposalId
+      ? // A request already filed: its door, never a second Install.
+        {
+          primary: { kind: "open-request", proposalId },
+          overflow: [],
+          notes: [],
+        }
+      : needsPlan || coverage === "unknown" || coverage === "not-enrolled"
+        ? {
+            primary: { kind: "see-plans" },
+            overflow: ["install"],
+            notes: [
+              line("renderers.plan.gives"),
+              ...(needsPlan
+                ? []
+                : [
+                    line(
+                      coverage === "not-enrolled"
+                        ? "renderers.plan.notEnrolled"
+                        : "renderers.plan.unknown"
+                    ),
+                  ]),
+            ],
+          }
+        : coverage === "loading"
+          ? { primary: null, overflow: ["install"], notes: [] }
+          : { primary: { kind: "install" }, overflow: [], notes: [] };
+  const passError: RenderersCardView["error"] =
+    ours?.refusal && !passNeedsPlan
+      ? {
+          line: line(REFUSED_KEY(refusalOfReason(ours.refusal.reasonCode))),
+          detail: ours.refusal.message || null,
+          byPassAt: ours.refusal.at,
+          enroll:
+            refusalOfReason(ours.refusal.reasonCode) === "pod_not_enrolled",
+        }
+      : null;
   const error = actError(last) ?? passError;
 
   if (!bundle) {
@@ -408,16 +466,12 @@ export function renderersCardView(
       },
       secondary: line("renderers.none"),
       version: null,
-      notes: [],
       door: null,
-      // A request already filed: its door, never a second Install.
-      primary: proposalId
-        ? { kind: "open-request", proposalId }
-        : { kind: "install" },
-      overflow: [],
+      ...offer,
       error: error ?? heldError,
       updates: "omit",
       proposalId,
+      full: false,
       whatsNew: null,
     };
   }
@@ -433,20 +487,46 @@ export function renderersCardView(
         version: bundle.version,
       }),
       version: null,
-      notes: [line("renderers.other.why")],
       door: null,
-      primary: proposalId
-        ? { kind: "open-request", proposalId }
-        : { kind: "install" },
-      overflow: [],
+      ...offer,
+      notes: [line("renderers.other.why"), ...offer.notes],
       error,
       updates: "omit",
       proposalId,
+      full: false,
       whatsNew: null,
     };
   }
 
   const installed = bundle.version;
+  // The version reads as the day it was installed; the hash is on demand.
+  const installedAt = synapPackOf(status)?.versionInstalledAt ?? null;
+  const version =
+    last?.kind === "installed"
+      ? line("renderers.version.justInstalled")
+      : installedAt
+        ? line("renderers.version", { date: input.when.date(installedAt) })
+        : line("renderers.version.undated");
+  // The part every pod gets draws some of it; the rest is the full renderer.
+  const publicPart =
+    status.bundle?.slug === SYNAP_RENDERERS_SLUG &&
+    status.bundle.part === "public";
+  if (publicPart && coverage === "yes" && !visitNeedsPlan) {
+    // Installing replaces the part: nothing else is worth a button here.
+    return {
+      mark: null,
+      secondary: version,
+      version: installed || null,
+      door: null,
+      ...offer,
+      notes: proposalId ? [] : [line("renderers.plan.ready")],
+      error,
+      updates: updatesPart,
+      proposalId,
+      full: false,
+      whatsNew: null,
+    };
+  }
   const paused = !!ours?.pausedAt;
   const latest = ours?.latestVersion ?? null;
   const available =
@@ -464,6 +544,7 @@ export function renderersCardView(
     const wait = paused ? "paused" : (hold ?? ours?.waitReason ?? null);
     const waits = waitLine(wait, ours?.applyAfter ?? null, input);
     if (waits) notes.push(waits);
+    if (needsPlan || publicPart) notes.push(line("renderers.plan.gives"));
     const needsPod = wait === "requires";
     // What the update brings: the newest version's notes the installed one
     // lacks (none when the control plane sent no notes).
@@ -491,11 +572,14 @@ export function renderersCardView(
           ? { kind: "update-pod" }
           : wait === "frozen"
             ? null
-            : { kind: "update", version: available },
+            : visitNeedsPlan
+              ? { kind: "see-plans" }
+              : { kind: "update", version: available },
       overflow: pauseItem,
       error,
       updates: updatesPart,
       proposalId,
+      full: !publicPart,
       whatsNew:
         brings.length > 0
           ? {
@@ -526,14 +610,21 @@ export function renderersCardView(
       )
     );
   }
-  // The version reads as the day it was installed; the hash is on demand.
-  const installedAt = synapPackOf(status)?.versionInstalledAt ?? null;
-  const version =
-    last?.kind === "installed"
-      ? line("renderers.version.justInstalled")
-      : installedAt
-        ? line("renderers.version", { date: input.when.date(installedAt) })
-        : line("renderers.version.undated");
+  if (publicPart) notes.push(...offer.notes);
+  else if (needsPlan) notes.push(line("renderers.plan.gives"));
+  // A pod on the public part is offered the full renderer first; Undo stays
+  // on Pod updates.
+  const primary: RenderersPrimary | null = proposalId
+    ? { kind: "open-request", proposalId }
+    : publicPart
+      ? offer.primary
+      : undoable && updatesPart === "ok"
+        ? { kind: "undo", receiptId: undoable.id, version: installed }
+        : paused
+          ? { kind: "resume" }
+          : needsPlan
+            ? { kind: "see-plans" }
+            : null;
   return {
     mark: paused
       ? { kind: "unknown", label: line("renderers.state.paused") }
@@ -542,20 +633,15 @@ export function renderersCardView(
     version: installed || null,
     notes,
     door: null,
-    primary: proposalId
-      ? { kind: "open-request", proposalId }
-      : undoable && updatesPart === "ok"
-        ? { kind: "undo", receiptId: undoable.id, version: installed }
-        : paused
-          ? { kind: "resume" }
-          : null,
+    primary,
     overflow: [
-      "reinstall",
-      ...(paused ? [] : pauseItem),
+      publicPart ? "install" : "reinstall",
+      ...(paused && !publicPart ? [] : pauseItem),
     ] as RenderersOverflow[],
     error,
     updates: updatesPart,
     proposalId,
+    full: !publicPart,
     whatsNew:
       installedChanges.length > 0
         ? {
@@ -566,7 +652,7 @@ export function renderersCardView(
   };
 }
 
-// ─── Needs attention (the Display page's strip) ─────────────────────────────
+// ─── Needs attention (the place frame's strip) ─────────────────────────────
 
 /** How `renderers.status` read, for the strip. */
 export type RenderersStatusRead =
@@ -640,4 +726,23 @@ export function renderersAttention(input: {
     });
   }
   return items;
+}
+
+/** A pack as a person reads it: Synap's by its name, any other by its slug. */
+export function rendererPackName(
+  slug: string,
+  t: (key: "renderers.name") => string
+): string {
+  return slug === SYNAP_RENDERERS_SLUG ? t("renderers.name") : slug;
+}
+
+/** `renderers.coverage`, in this card's words. */
+export function coverageOf(read: {
+  covered: boolean | null;
+  reasonCode: string | null;
+}): RenderersCoverage {
+  if (read.covered !== null) return read.covered ? "yes" : "no";
+  return refusalOfReason(read.reasonCode) === "pod_not_enrolled"
+    ? "not-enrolled"
+    : "unknown";
 }

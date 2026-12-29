@@ -3,9 +3,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
-  CONSOLE_OPERATIONS_HEADER,
-  CONSOLE_ROLE_HEADER,
-  consoleGate,
   consoleShown,
   isBannedAdminPath,
   isMatcherExcluded,
@@ -13,8 +10,11 @@ import {
   isSelfService,
   MATCHER_EXCLUDED_PREFIXES,
   parseConsoleRole,
-  parseOperationsChoice,
+  parseViewAs,
   routeAccess,
+  showsConsoleRole,
+  stampedConsoleRole,
+  type PodConsoleView,
 } from "./route-policy";
 
 const PROXY_SOURCE = readFileSync(
@@ -151,6 +151,19 @@ describe("member console", () => {
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",
+    // Decision 7020a986: Interfaces, Data and their agents, each page asking
+    // an admin's whole-pod read for an admin only.
+    "/interfaces",
+    "/interfaces/apps",
+    "/views",
+    "/building-blocks",
+    "/building-blocks/cells",
+    "/building-blocks/cells/cell%3Aa",
+    "/building-blocks/in-use",
+    "/building-blocks/renderers",
+    "/data",
+    "/entities",
+    "/agents",
     // The invited member's setup.
     "/welcome",
     // One space's update, for its owner: its doors refuse anyone else.
@@ -198,19 +211,28 @@ describe("member console", () => {
     "/welcome/x",
     "/welcomex",
     "/display",
-    // The old Display's two parts stay admin (pod admin reads).
-    "/views",
-    "/building-blocks",
-    "/building-blocks/cells",
-    "/data",
+    // Nothing deeper than the audited parts of Interfaces, Data and Agents.
+    "/interfaces/x",
+    "/interfaces/apps/x",
+    "/views/x",
+    "/building-blocks/x",
+    "/building-blocks/cells/a/b",
+    "/data/x",
+    "/entities/x",
+    // One agent's console page: a member's is /open/agent/<id>.
+    "/agents/a1",
+    // What the pod looks like and who owns it is set by whoever runs it.
+    "/settings",
+    "/settings/look",
+    "/settings/renderers",
+    "/settings/pod",
+    "/settings/ownership",
     "/kinds",
-    "/entities",
     "/engine",
     "/applications",
     "/devices",
     "/people",
     "/sources/x/y",
-    "/agents",
     "/governance",
     "/pod",
     "/knowhow",
@@ -276,102 +298,108 @@ describe("isBannedAdminPath", () => {
   });
 });
 
-describe("consoleGate: what the viewer may open, from what the proxy stamped", () => {
-  it("lets an owner who keeps operations off open admin pages while shown the member console", () => {
-    // The stamp the proxy sends that owner (consoleShown above).
-    const owner = consoleShown("admin", {
-      podRole: "owner",
-      showOperations: false,
-      view: "member",
-    });
-    expect(owner.role).toBe("member");
-    expect(consoleGate(owner.role, owner.operations)).toBe("admin");
-  });
-
-  it("opens no more than a member's pages for a plain member, whatever the view says", () => {
-    const member = consoleShown("member", {
-      podRole: "owner",
-      showOperations: false,
-      view: "member",
-    });
-    expect(consoleGate(member.role, member.operations)).toBe("member");
-  });
-
-  it("opens an admin's pages for whoever is shown the admin console", () => {
-    expect(consoleGate("admin", null)).toBe("admin");
-    expect(consoleGate("admin", "on")).toBe("admin");
-  });
-
-  it("opens a member's pages in a member preview (the role shrunk, the choice on or absent)", () => {
-    expect(consoleGate("member", "on")).toBe("member");
-    expect(consoleGate("member", null)).toBe("member");
-  });
-});
-
-describe("consoleShown (founder, 15 Dec 2026: the owner sees the member console by default)", () => {
+describe("consoleShown: View as (decision 7020a986)", () => {
   const view = (
-    podRole: "owner" | "admin" | null,
-    showOperations: boolean,
-    shown: "admin" | "member"
-  ) => ({ podRole, showOperations, view: shown });
+    podRole: PodConsoleView["podRole"],
+    viewAs: PodConsoleView["viewAs"]
+  ): PodConsoleView => ({
+    podRole,
+    viewAs,
+    view: viewAs === "member" ? "member" : "admin",
+  });
 
-  it("shows the owner the member console, with their switch off, until they turn it on", () => {
-    expect(consoleShown("admin", view("owner", false, "member"))).toEqual({
-      role: "member",
-      operations: "off",
-      settled: true,
-    });
-    expect(consoleShown("admin", view("owner", true, "admin"))).toEqual({
+  it("shows the owner and an admin the admin console, as their own role", () => {
+    for (const role of ["owner", "admin"] as const) {
+      expect(consoleShown("admin", view(role, role))).toEqual({
+        role: "admin",
+        podRole: role,
+        viewAs: role,
+        settled: true,
+      });
+    }
+  });
+
+  it("shows the member console to whoever views as a member, and says who they are", () => {
+    for (const role of ["owner", "admin"] as const) {
+      expect(consoleShown("admin", view(role, "member"))).toEqual({
+        role: "member",
+        podRole: role,
+        viewAs: "member",
+        settled: true,
+      });
+    }
+    // An owner viewing as an admin keeps the admin console.
+    expect(consoleShown("admin", view("owner", "admin"))).toMatchObject({
       role: "admin",
-      operations: "on",
-      settled: true,
+      viewAs: "admin",
     });
   });
 
-  it("always shows an admin the admin console, with no switch", () => {
-    expect(consoleShown("admin", view("admin", false, "admin"))).toEqual({
-      role: "admin",
-      operations: null,
-      settled: true,
-    });
-  });
-
-  it("never shows a member more than the gate allows, whatever the view says", () => {
+  it("never shows more than the gate allows, whatever the view says", () => {
     for (const answer of [
-      view("owner", true, "admin"),
+      view("owner", "owner"),
       "unavailable",
       null,
     ] as const) {
       expect(consoleShown("member", answer)).toEqual({
         role: "member",
-        operations: null,
+        podRole: null,
+        viewAs: "member",
         settled: true,
       });
     }
+    // A level above their role is their role.
+    expect(consoleShown("admin", view("admin", "owner")).viewAs).toBe("admin");
   });
 
   it("an unread view shows the probe's answer, unsettled", () => {
     for (const answer of ["unavailable", null] as const) {
       expect(consoleShown("admin", answer)).toEqual({
         role: "admin",
-        operations: null,
+        podRole: null,
+        viewAs: "admin",
         settled: false,
       });
     }
   });
 
-  it("parses only on or off from the operations header", () => {
-    expect(parseOperationsChoice("on")).toBe("on");
-    expect(parseOperationsChoice("off")).toBe("off");
-    expect(parseOperationsChoice(null)).toBeNull();
-    expect(parseOperationsChoice("ON")).toBeNull();
+  it("reads the headers back, anything malformed as the smaller console", () => {
+    expect(parseViewAs("owner", "member")).toEqual({
+      podRole: "owner",
+      viewAs: "member",
+    });
+    expect(parseViewAs(null, null)).toEqual({
+      podRole: null,
+      viewAs: "member",
+    });
+    expect(parseViewAs("OWNER", "boss")).toEqual({
+      podRole: null,
+      viewAs: "member",
+    });
+  });
+});
+
+describe("showsConsoleRole: self-service pages that follow the role", () => {
+  it("is the receivers and the person's own Settings pages", () => {
+    for (const path of [
+      "/open/project/p1",
+      "/proposal/p1",
+      "/settings/security",
+      "/my-connections",
+      "/my-devices/d1",
+      "/my-notifications",
+      "/accounts",
+      "/my-vault/s1",
+    ]) {
+      expect(isSelfService(path), path).toBe(true);
+      expect(showsConsoleRole(path), path).toBe(true);
+    }
   });
 
-  it("the proxy never forwards either header from the client", () => {
-    for (const header of ["CONSOLE_ROLE_HEADER", "CONSOLE_OPERATIONS_HEADER"]) {
-      expect(PROXY_SOURCE).toContain(`requestHeaders.delete(${header})`);
+  it("is no page that only answers a request or signs someone in", () => {
+    for (const path of ["/connect", "/oauth/consent", "/device", "/shared/x"]) {
+      expect(showsConsoleRole(path), path).toBe(false);
     }
-    expect(CONSOLE_ROLE_HEADER).not.toBe(CONSOLE_OPERATIONS_HEADER);
   });
 });
 
@@ -381,5 +409,12 @@ describe("parseConsoleRole", () => {
     expect(parseConsoleRole("member")).toBe("member");
     expect(parseConsoleRole(null)).toBe("member");
     expect(parseConsoleRole("ADMIN")).toBe("member");
+  });
+
+  it("tells a member from a role the pod never gave", () => {
+    expect(stampedConsoleRole("admin")).toBe("admin");
+    expect(stampedConsoleRole("member")).toBe("member");
+    expect(stampedConsoleRole(null)).toBeNull();
+    expect(stampedConsoleRole("ADMIN")).toBeNull();
   });
 });

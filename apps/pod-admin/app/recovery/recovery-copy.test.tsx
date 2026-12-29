@@ -16,7 +16,7 @@ import { NoDoors } from "./RecoveryView";
 import {
   RECOVERED_COPY,
   securitySectionOrder,
-} from "../settings/security/SecurityView";
+} from "../(admin)/settings/security/SecurityView";
 import {
   recoveryCallDetail,
   redeemFailureMessage,

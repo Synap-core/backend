@@ -49,12 +49,13 @@ import {
   withoutPodHeaders,
 } from "./lib/public-copy";
 import {
-  CONSOLE_OPERATIONS_HEADER,
+  CONSOLE_POD_ROLE_HEADER,
   CONSOLE_ROLE_HEADER,
+  CONSOLE_VIEW_AS_HEADER,
   isMatcherExcluded,
   isMemberConsolePath,
   isSelfService,
-  type ConsoleRole,
+  showsConsoleRole,
 } from "./lib/route-policy";
 import { signInHref } from "./lib/sign-in-href";
 
@@ -161,18 +162,26 @@ async function gate(req: NextRequest): Promise<NextResponse> {
     path === "/connection-requests/new" ||
     path === "/connection-requests/error"
   ) {
-    return NextResponse.next();
+    return NextResponse.next({
+      request: { headers: withoutPodHeaders(req.headers) },
+    });
   }
 
   // Self-service receivers need only the session (each one's reason lives
   // in `lib/route-policy.ts`). The member console (`/home`, `/review`)
   // opens for any member but still asks the role, because the nav it
-  // renders depends on it. Everything else is pod_admin or /forbidden.
+  // renders depends on it; so do the few self-service pages that show
+  // something by role (`showsConsoleRole`), where the answer gates nothing.
+  // Everything else is pod_admin or /forbidden.
   // Both questions go out together and a positive answer is reused for 30 s
   // (`lib/gate-cache.ts`); the verdicts below are read in the same order as
   // before: the session first, then the role.
   const needsRole = isMemberConsolePath(path) || !isSelfService(path);
-  const answers = await gateAnswers(req.headers, needsRole);
+  const answers = await gateAnswers(
+    req.headers,
+    needsRole || showsConsoleRole(path),
+    needsRole
+  );
 
   // ── 1. Kratos session ─────────────────────────────────────────────
   const { session } = answers;
@@ -185,41 +194,36 @@ async function gate(req: NextRequest): Promise<NextResponse> {
 
   // ── 2. pod_admin role ─────────────────────────────────────────────
   // The probe's answer is the GATE (may they open admin pages?). The console
-  // they are SHOWN can be smaller: the pod owner sees the member console
-  // until they turn operations on (founder, 15 Dec 2026), yet keeps the
-  // admin gate, so a link to an operations page still opens for them.
-  let role: ConsoleRole | null = null;
-  let operations: string | null = null;
+  // they are SHOWN can be smaller: an owner or admin who views as a member
+  // sees the member console, yet keeps the admin gate, so a link to an admin
+  // page still opens for them.
   if (needsRole) {
     const answer = answers.role;
     if (answer === null || answer === "unavailable") return podUnavailable();
     if (answer === "member" && !isMemberConsolePath(path)) {
       return NextResponse.redirect(new URL("/forbidden", req.url));
     }
-    role = answers.shown?.role ?? answer;
-    operations = answers.shown?.operations ?? null;
   }
+  const { shown } = answers;
 
   // Pass identity to downstream pages via request headers — useful for
   // server components that want to render the operator's name without
-  // re-doing the whoami call.
-  const requestHeaders = new Headers(req.headers);
+  // re-doing the whoami call. Every header only the proxy sets is dropped
+  // first, so none is ever the client's; the public-page mark stays off.
+  const requestHeaders = withoutPodHeaders(req.headers);
   requestHeaders.set("x-pod-admin-id", identity.id);
   requestHeaders.set("x-pod-admin-email", identity.email);
-  // A nameless identity must not inherit a client-sent name header.
   if (identity.name) requestHeaders.set("x-pod-admin-name", identity.name);
-  else requestHeaders.delete("x-pod-admin-name");
-  // The role shapes the console nav only (data stays gated server-side).
-  // Never forwarded from the client: deleted first, then set only where the
-  // proxy asked the pod.
-  requestHeaders.delete(CONSOLE_ROLE_HEADER);
-  if (role) requestHeaders.set(CONSOLE_ROLE_HEADER, role);
-  // The owner's own "Show pod operations" choice, for their account menu:
-  // the same never-forwarded rule.
-  requestHeaders.delete(CONSOLE_OPERATIONS_HEADER);
-  if (operations) requestHeaders.set(CONSOLE_OPERATIONS_HEADER, operations);
-  // Only the proxy marks a public copy page; a gated page never carries it.
-  requestHeaders.delete(PUBLIC_PAGE_HEADER);
+  // The role, their pod role and the level they view as shape what the
+  // console shows (data stays gated server-side): set only where the pod
+  // answered.
+  if (shown) {
+    requestHeaders.set(CONSOLE_ROLE_HEADER, shown.role);
+    if (shown.podRole) {
+      requestHeaders.set(CONSOLE_POD_ROLE_HEADER, shown.podRole);
+    }
+    requestHeaders.set(CONSOLE_VIEW_AS_HEADER, shown.viewAs);
+  }
 
   return NextResponse.next({ request: { headers: requestHeaders } });
 }

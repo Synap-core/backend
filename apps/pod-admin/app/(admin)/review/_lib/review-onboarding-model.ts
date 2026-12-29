@@ -5,7 +5,7 @@
  *
  * Shown ONCE: to a person with items waiting and no saved choice
  * (`uiPreferences.review` absent). Choosing — or keeping the default — saves
- * one, and the step never comes back; Settings › Review changes it later.
+ * one, and the step never comes back; Settings › How I review changes it later.
  */
 import { resolveReviewPackageLabel } from "@synap-core/types/vocabulary";
 import type { ReviewGroupBy } from "@synap-core/types/proposals/review-package";
@@ -54,7 +54,7 @@ export const ONBOARDING_PRESETS: ReadonlyArray<{
  * only to whoever is shown the admin console: a member (and a pod owner who
  * keeps operations off) is never asked, and reviews in the default layout,
  * by kind of decision (founder, 15 Dec 2026, managed pods U5: no
- * power-user choice reaches a member; Settings › Review still lets them
+ * power-user choice reaches a member; Settings › How I review still lets them
  * change it).
  */
 export function showReviewOnboarding(args: {

@@ -12,9 +12,6 @@ export const en = {
   "agent.synapAi.title": "Synap AI",
   "agent.synapAi.summary":
     "Your own AI: it acts for you in Synap and in your apps, within what you allow below.",
-  "agent.trust.change": "What it may do in each space",
-  "agent.trust.askAdmin":
-    "An admin of your company’s Synap can change what it may do without asking.",
   "agent.writes.saved": "Changed: {mode}",
   "agent.writes.failed": "Couldn’t change how its writes land",
   "agent.writes.loadFailed": "Couldn’t load how its writes land.",
@@ -360,10 +357,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "agent.synapAi.title": "Synap AI",
   "agent.synapAi.summary":
-    "Votre propre IA : elle agit pour vous dans Synap et dans vos apps, dans ce que vous autorisez ci-dessous.",
-  "agent.trust.change": "Ce qu’il peut faire dans chaque espace",
-  "agent.trust.askAdmin":
-    "Un administrateur du Synap de votre entreprise peut changer ce qu’il peut faire sans demander.",
+    "Votre propre IA : elle agit pour vous dans Synap et dans vos applications, dans ce que vous autorisez ci-dessous.",
   "agent.writes.saved": "Modifié\u00a0: {mode}",
   "agent.writes.failed":
     "Impossible de changer la façon dont ses écritures s’appliquent",
@@ -526,7 +520,7 @@ export const fr: Catalog<typeof en> = {
   "agent.runsOn.line.computer":
     "Un programme sur un ordinateur. Le pod peut le démarrer.",
   "agent.runsOn.line.self":
-    "Une app d’IA munie d’une clé. Elle se connecte quand elle veut ; le pod ne peut pas la démarrer.",
+    "Une application d’IA munie d’une clé. Elle se connecte quand elle veut ; le pod ne peut pas la démarrer.",
   "agent.runsOn.model": "{model}",
   "agent.runsOn.modelDefault": "{model} · le choix par défaut du pod",
   "agent.runsOn.modelFailed":
@@ -567,7 +561,7 @@ export const fr: Catalog<typeof en> = {
   "agent.knows.open": "Ouvrir Savoir-faire",
   "agent.connect.title": "Choisissez ce qu’elle peut faire",
   "agent.connect.lead":
-    "Les apps ne peuvent pas discuter avec elle tant qu’elle n’a pas d’accès. Normal est l’accès de départ de toute nouvelle IA.",
+    "Les applications ne peuvent pas discuter avec elle tant qu’elle n’a pas d’accès. Normal est l’accès de départ de toute nouvelle IA.",
   "nextStep.title": "Prochaine étape",
   "nextStep.actOn": "{act} : {name}",
   "nextStep.move.proposed": "Envoyé pour validation",

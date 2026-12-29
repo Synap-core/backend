@@ -53,6 +53,7 @@ export function SegmentedChoice<K extends string>({
   ariaLabel,
   className = "",
   radio = false,
+  disabled = false,
 }: {
   options: readonly SegmentedOption<K>[];
   active: K;
@@ -61,6 +62,8 @@ export function SegmentedChoice<K extends string>({
   className?: string;
   /** A radio group (one always chosen) instead of pressed buttons. */
   radio?: boolean;
+  /** While a choice is being saved. */
+  disabled?: boolean;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -87,6 +90,7 @@ export function SegmentedChoice<K extends string>({
               buttons.current[i] = el;
             }}
             type="button"
+            disabled={disabled}
             {...(radio
               ? {
                   role: "radio",

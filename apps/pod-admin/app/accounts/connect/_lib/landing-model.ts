@@ -81,6 +81,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "history",
   "home",
   "intelligence",
+  "interfaces",
   "invite",
   "keys",
   "kinds",

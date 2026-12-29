@@ -145,10 +145,11 @@ export const NAV_PAGES = [
   },
   {
     // How the person reviews (founder B-3/B-4): grouping, each package's
-    // layout, and the "always allow" rules they set for an agent.
+    // layout, and the "always allow" rules they set for an agent. The id is
+    // older than the Settings pages (`SETTINGS_GROUPS`), of which it is one.
     id: "settings",
     href: "/settings/review",
-    label: "Settings",
+    label: "How I review",
     icon: "SlidersHorizontal",
     audience: "member",
   },
@@ -285,23 +286,33 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
+    // The apps the person can open (decision 7020a986), under Interfaces.
+    // How apps connect to the pod is Connected apps, in Settings.
+    id: "yourApps",
+    href: "/interfaces/apps",
+    label: "Apps",
+    icon: "AppWindow",
+    audience: "member",
+  },
+  {
     // Every view of the pod: tables, boards, calendars, whiteboards
-    // (founder, 19-20 Dec 2026: the sidebar says what the backend holds; the
-    // old Display page is gone, this and Building blocks are its parts).
+    // (founder, 19-20 Dec 2026: the sidebar says what the backend holds). A
+    // member sees the views of their spaces.
     id: "views",
     href: "/views",
     label: "Views",
     icon: "LayoutDashboard",
-    audience: "admin",
+    audience: "member",
   },
   {
     // The cells and the renderers that draw the pod's content. Its Space
-    // chip (Cells) reads `?space=`; Renderers is the pod's.
+    // chip (Cells) reads `?space=`; Renderers is the pod's. Read-only for a
+    // member: choosing what draws the pod is Settings › Renderers.
     id: "buildingBlocks",
     href: "/building-blocks",
     label: "Building blocks",
     icon: "Grid3x3",
-    audience: "admin",
+    audience: "member",
     spaceFilter: true,
   },
   {
@@ -310,7 +321,8 @@ export const NAV_PAGES = [
     label: "Entities",
     icon: "Database",
     kind: "entity",
-    audience: "admin",
+    // A member's: the entities they may read.
+    audience: "member",
     spaceFilter: true,
   },
   {
@@ -342,11 +354,13 @@ export const NAV_PAGES = [
   {
     // Permissions, roles first (founder, 10–11 Dec 2026, variant A): each
     // role with what it allows and who holds it, then the exceptions; the
-    // grid is one click down. The Permissions section lands here.
+    // grid is one click down.
     id: "permissions",
     href: "/permissions",
     label: "Permissions",
     icon: "LockKeyhole",
+    // Rules and access' own page (and, before it, Approvals').
+    legacy: [{ source: "/governance" }],
     audience: "admin",
   },
   {
@@ -371,12 +385,14 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
+    // A member's list holds their own agents; an agent's page here
+    // (`/agents/<id>`) stays an admin's, `/open/agent/<id>` is the member's.
     id: "agents",
     href: "/agents",
     label: "Agents",
     icon: "Bot",
     kind: "agent",
-    audience: "admin",
+    audience: "member",
   },
   {
     // Exceptions (founder, 10–11 Dec 2026): today's Approvals (decision
@@ -392,7 +408,7 @@ export const NAV_PAGES = [
     icon: "Grid3x3",
     legacy: [
       { source: "/governance/agents", destination: "/approvals?view=work" },
-      // `/governance` itself leads to Permissions (its section's `legacy`).
+      // `/governance` itself leads to Permissions (its `legacy`).
     ],
     audience: "admin",
   },
@@ -645,7 +661,7 @@ export function navHref(
 export function objectHrefFor(
   role: NavAudience,
   adminHref: string,
-  kind: "workspace" | "project" | "playbook" | "automation" | "skill",
+  kind: "workspace" | "project" | "playbook" | "automation" | "skill" | "agent",
   id: string
 ): string {
   return role === "admin"
@@ -736,32 +752,27 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
   return role === "admin" || item.audience === "member";
 }
 
-// ─── Sections (decision 8ec6b558) ────────────────────────────────────────────
+// ─── The menu (decisions 8ec6b558, 7020a986) ────────────────────────────────
 
 /**
  * The sidebar: groups of SECTIONS, each section a row that opens its page and
- * whose arrow lists its pages (founder, 6 Dec 2026, decision 8ec6b558). The
- * present comes first: Home and Requests head the list; History is a page of
- * Requests (`within`), the Audit log the last page of Safety. The groups and
- * their order are the founder's (10–11 Dec 2026, plan 3f986963 revision 4):
- * Your pod, Team, Your network, Running the pod.
+ * whose arrow lists its pages (founder, 6 Dec 2026, decision 8ec6b558). It
+ * holds what a person opens every day; what is set up once is in Settings
+ * ({@link SETTINGS_GROUPS}), one row at the foot of the menu (founder, 29 Dec
+ * 2026, decision 7020a986). The present comes first: Home and Requests head
+ * the list; History is a page of Requests (`within`).
  *
  * A section either LANDS on a page of the table (`landing`: Spaces opens
- * `/workspaces`) or has a page of its own (`/data`, the section's door to its
- * pages). Its `pages` are table items, in order; an item that is a section's
- * landing is not listed again under it.
+ * `/workspaces`), has a page of its own (`/data`, the section's door to its
+ * pages), or opens its first page (Team). Its `pages` are table items, in
+ * order; an item that is a section's landing is not listed again under it.
  *
- * Who sees a row is decided twice (founder, 15 Dec 2026). The console the
- * viewer is SHOWN picks the sections: the admin console has every one; the
- * member console leaves out those marked `memberMenu: false`. What the
- * viewer may OPEN (the route policy's gate, mirrored by each item's
- * `audience` and pinned both ways by the console-nav tripwire) picks the
- * pages: no dead doors. So a pod owner who keeps operations off (shown the
- * member console, the admin gate kept) sees those sections whole; a plain
- * member sees a section whose landing they may open, or one that sends them
- * to their OWN self-service page (`memberHref`), with only the pages they
- * may open, and a section with none of those is omitted. Opening a page to
- * members is a decision about its server reads (route-policy
+ * The menu is decided by ONE thing, the console the viewer is shown
+ * (`useConsoleRole`, their "View as" choice included): an admin's has every
+ * section; a member's leaves out those marked `memberMenu: false` and lists
+ * `memberPages` where they differ. Every row a member is drawn opens for a
+ * member's session (the console-nav tripwire asks the route policy). Opening
+ * a page to members is a decision about its server reads (route-policy
  * `MEMBER_CONSOLE_PATHS`), never a nav edit.
  */
 export interface NavSection {
@@ -775,26 +786,17 @@ export interface NavSection {
   /** The vocabulary kind whose PLURAL noun this section's name is. */
   kind?: string;
   icon: NavIconName;
-  /** Where the row leads an admin: its own page, or its landing item's href. */
+  /** Where the row leads: the section's own page, or its landing item's href. */
   href: string;
   /** The table item the row stands for: lit up and badged as that item. */
   landing?: NavId;
-  /**
-   * A member's row, when its landing is an admin page: their own
-   * self-service page (signed-in tier in route-policy, reads floored to the
-   * caller), e.g. Devices → `/my-devices`.
-   */
+  /** Where a member's row leads, when the section's own page is an admin's. */
   memberHref?: string;
-  /**
-   * `false`: never a row of the MEMBER console, whoever is shown it and
-   * whatever they may open (founder, 15 Dec 2026, managed pods). The member
-   * console is Home, Requests, Your work, the full Your pod and Team groups,
-   * and Your network's Apps and Devices; Sources, AI providers and Running
-   * the pod (Marketplace included) belong to whoever runs the pod. Their
-   * pages stay open by link to whoever the route policy lets in.
-   */
+  /** `false`: never a row of a member's menu. */
   memberMenu?: false;
   pages: readonly NavId[];
+  /** The pages a member's menu lists, when they are not `pages`. */
+  memberPages?: readonly NavId[];
   /**
    * A URL that used to be this section's own page, or the page of a section
    * it replaced; a redirect to the section's `href` unless it says where.
@@ -855,6 +857,15 @@ export const NAV_GROUPS = [
         landing: "projects",
         pages: [],
       },
+      {
+        // Everything a person looks at (decision 7020a986): the apps they
+        // open, the pod's pages and views, and what draws them.
+        id: "interfaces",
+        label: "Interfaces",
+        icon: "Layers",
+        href: "/interfaces",
+        pages: ["yourApps", "pages", "views", "buildingBlocks"],
+      },
     ],
   },
   {
@@ -867,25 +878,30 @@ export const NAV_GROUPS = [
         icon: "Database",
         href: "/data",
         pages: ["kinds", "entities", "documents"],
-      },
-      {
-        // The three pages that draw the pod's content, one section like Data
-        // and Engine (founder, 21 Dec 2026): the pod's views, its HTML pages
-        // and the building blocks. No page of its own (never a fourth hub):
-        // the row opens its first page, Views, and a member (who has Pages
-        // only) lands on Pages. Pages is a member path.
-        id: "display",
-        label: "Display",
-        icon: "Layers",
-        href: "/views",
-        pages: ["views", "pages", "buildingBlocks"],
+        // A kind is changed by whoever runs the pod.
+        memberPages: ["entities", "documents"],
       },
       {
         id: "engine",
         label: "Engine",
         icon: "Cog",
         href: "/engine",
+        memberMenu: false,
         pages: ["processes", "automations"],
+      },
+      {
+        // What the work is told: the instruction skills, the rules and the
+        // personalities (founder, 10–11 Dec 2026). Its own page (their
+        // three sections, capped), then one row per part. A member, who has
+        // no Engine, finds the processes they can run here; its own page is
+        // an admin's, so their row opens the first of theirs.
+        id: "knowhow",
+        label: "Know-how",
+        icon: "BookOpen",
+        href: "/knowhow",
+        memberHref: "/processes",
+        pages: ["skills", "rules", "personalities"],
+        memberPages: ["processes", "skills", "rules"],
       },
       {
         id: "tools",
@@ -897,108 +913,19 @@ export const NAV_GROUPS = [
         pages: [],
       },
       {
-        // What the work is told: the instruction skills, the rules and the
-        // personalities (founder, 10–11 Dec 2026). Its own page (their
-        // three sections, capped), then one row per part.
-        id: "knowhow",
-        label: "Know-how",
-        icon: "BookOpen",
-        href: "/knowhow",
-        pages: ["skills", "rules", "personalities"],
-      },
-    ],
-  },
-  {
-    // Who works on the pod and what they may do (founder, 10–11 Dec 2026):
-    // it replaces Running the pod's "People and agents" and "Rules and
-    // access".
-    id: "team",
-    label: "Team",
-    sections: [
-      {
-        id: "people",
-        label: "People",
+        // Who works on the pod, people and agents. It has no page of its
+        // own: its row opens People.
+        id: "team",
+        label: "Team",
         icon: "Users",
         href: "/members",
-        landing: "members",
-        pages: [],
+        pages: ["members", "agents"],
         // People and agents' own page.
         legacy: [{ source: "/people" }],
       },
       {
-        id: "agents",
-        label: "Agents",
-        kind: "agent",
-        icon: "Bot",
-        href: "/agents",
-        landing: "agents",
-        pages: [],
-      },
-      {
-        // Lands on its home, roles first (`/permissions`); Roles and
-        // Exceptions (Approvals, with Limits and Calibration as its tabs)
-        // are its pages, and Who can do what sits one click down.
-        id: "permissions",
-        label: "Permissions",
-        icon: "LockKeyhole",
-        href: "/permissions",
-        landing: "permissions",
-        pages: ["permRoles", "approvals"],
-        // Rules and access' own page (and, before it, Approvals').
-        legacy: [{ source: "/governance" }],
-      },
-    ],
-  },
-  {
-    id: "network",
-    label: "Your network",
-    sections: [
-      {
-        // Not the `application` kind's plural ("Connected apps"), on
-        // purpose: the section holds the apps made on your pod too
-        // (decision 8ec6b558), a wider thing than the kind.
-        id: "apps",
-        label: "Apps",
-        icon: "AppWindow",
-        href: "/applications",
-        landing: "apps",
-        memberHref: "/my-connections",
-        pages: [],
-      },
-      {
-        id: "devices",
-        label: "Devices",
-        icon: "Laptop",
-        href: "/devices",
-        landing: "computers",
-        memberHref: "/my-devices",
-        pages: [],
-      },
-      {
-        id: "sources",
-        label: "Sources",
-        kind: "source",
-        icon: "Plug",
-        href: "/sources",
-        landing: "sources",
-        pages: [],
-      },
-      {
-        id: "aiProviders",
-        label: "AI providers",
-        icon: "Sparkles",
-        href: "/intelligence",
-        landing: "intelligence",
-        memberMenu: false,
-        pages: [],
-      },
-    ],
-  },
-  {
-    id: "running",
-    label: "Running the pod",
-    sections: [
-      {
+        // Its row opens the Marketplace window over the page (`side-nav.tsx`);
+        // the page is where the link leads otherwise.
         id: "marketplace",
         label: "Marketplace",
         icon: "Store",
@@ -1007,53 +934,57 @@ export const NAV_GROUPS = [
         memberMenu: false,
         pages: [],
       },
-      {
-        // How the pod is doing: its machine, its disk, its server errors.
-        // Its page is the old Pod page's read-outs (health checks, morning
-        // brief, glance).
-        id: "status",
-        label: "Status",
-        icon: "Activity",
-        href: "/status",
-        memberMenu: false,
-        pages: ["health", "storage", "errors"],
-        // The Pod section's own page.
-        legacy: [{ source: "/pod" }],
-      },
-      {
-        // What keeps the pod safe: who may sign in, its keys, its backups,
-        // and the audit log, the past, last.
-        id: "safety",
-        label: "Safety",
-        icon: "ShieldCheck",
-        href: "/safety",
-        memberMenu: false,
-        pages: ["security", "keys", "backups", "audit"],
-      },
-      {
-        id: "updates",
-        label: "Updates",
-        icon: "RefreshCw",
-        href: "/updates",
-        landing: "updates",
-        memberMenu: false,
-        pages: [],
-      },
     ],
   },
 ] as const satisfies readonly NavGroupDef[];
 
-export type NavSectionId =
-  (typeof NAV_GROUPS)[number]["sections"][number]["id"];
+/**
+ * Sections with a page of their own that Settings opens, not the menu: the
+ * page still lists its parts (`section-hub.tsx`).
+ */
+const SETTINGS_SECTIONS = [
+  {
+    // How the pod is doing: its machine, its disk, its server errors.
+    // Its page is the old Pod page's read-outs (health checks, morning
+    // brief, glance).
+    id: "status",
+    label: "Status",
+    icon: "Activity",
+    href: "/status",
+    pages: ["health", "storage", "errors"],
+    // The Pod section's own page.
+    legacy: [{ source: "/pod" }],
+  },
+  {
+    // What keeps the pod safe: who may sign in, its keys, its backups,
+    // and the audit log, the past, last.
+    id: "safety",
+    label: "Safety",
+    icon: "ShieldCheck",
+    href: "/safety",
+    pages: ["security", "keys", "backups", "audit"],
+  },
+] as const satisfies readonly NavSection[];
 
-export const NAV_SECTIONS: readonly NavSection[] = NAV_GROUPS.flatMap(
+export type NavSectionId =
+  | (typeof NAV_GROUPS)[number]["sections"][number]["id"]
+  | (typeof SETTINGS_SECTIONS)[number]["id"];
+
+/** The sections the menu lists. */
+export const MENU_SECTIONS: readonly NavSection[] = NAV_GROUPS.flatMap(
   (g): readonly NavSection[] => g.sections
 );
+
+/** Every section: the menu's, then the ones Settings opens. */
+export const NAV_SECTIONS: readonly NavSection[] = [
+  ...MENU_SECTIONS,
+  ...SETTINGS_SECTIONS,
+];
 
 const SECTION_BY_ID = new Map(NAV_SECTIONS.map((s) => [s.id, s]));
 
 export function navSection(id: NavSectionId): NavSection {
-  // Every `NavSectionId` is a literal from `NAV_GROUPS`.
+  // Every `NavSectionId` is a literal from the tables above.
   return SECTION_BY_ID.get(id) as NavSection;
 }
 
@@ -1071,69 +1002,69 @@ export interface NavGroupView {
 }
 
 /**
- * The section a viewer sees, or null when its row is not for them. `role` is
- * the console they are shown; `opens` is what the route policy lets them
- * open (`useConsoleGate`), the same as `role` except for a pod owner who
- * keeps operations off: shown the member console, the admin gate kept.
+ * The pages of a section for a viewer shown the `role` console, in the
+ * menu's order; a section's own page lists them even where the menu has no
+ * row for it (Engine for a member, Status for anyone).
  */
-export function sectionFor(
+export function sectionPagesFor(
   section: NavSection,
-  role: NavAudience,
-  opens: NavAudience = role
-): NavSectionView | null {
-  if (role === "member" && section.memberMenu === false) return null;
-  const pages = section.pages
+  role: NavAudience
+): readonly NavItem[] {
+  const ids =
+    role === "member" ? (section.memberPages ?? section.pages) : section.pages;
+  return ids
     .map((id) => navItem(id))
-    .filter((i) => navVisibleTo(i, opens));
-  if (opens === "admin") return { section, href: section.href, pages };
-  const landing = section.landing ? navItem(section.landing) : null;
-  if (landing && navVisibleTo(landing, opens)) {
-    return { section, href: section.href, pages };
-  }
-  if (section.memberHref) return { section, href: section.memberHref, pages };
-  // A section with its own page: a member sees it once a page under it is
-  // theirs to open (plan Lane C opens them page by page).
-  return !landing && pages.length > 0 && pages[0]
-    ? { section, href: pages[0].href, pages }
-    : null;
+    .filter((item) => navVisibleTo(item, role));
 }
 
-/**
- * The groups a viewer sees, empty groups dropped: `role` is the console they
- * are shown, `opens` what they may open (see `sectionFor`).
- */
-export function navFor(
-  role: NavAudience,
-  opens: NavAudience = role
-): NavGroupView[] {
+/** The section's row in the `role` console's menu, or null when it has none. */
+export function sectionFor(
+  section: NavSection,
+  role: NavAudience
+): NavSectionView | null {
+  if (role === "member" && section.memberMenu === false) return null;
+  return {
+    section,
+    href:
+      role === "member" ? (section.memberHref ?? section.href) : section.href,
+    pages: sectionPagesFor(section, role),
+  };
+}
+
+/** The menu of the `role` console, empty groups dropped. */
+export function navFor(role: NavAudience): NavGroupView[] {
   return NAV_GROUPS.map((g) => ({
     id: g.id,
     label: g.label,
     sections: (g.sections as readonly NavSection[])
-      .map((s) => sectionFor(s, role, opens))
+      .map((s) => sectionFor(s, role))
       .filter((s): s is NavSectionView => s !== null),
   })).filter((g) => g.sections.length > 0);
 }
 
 /**
- * The section a pathname belongs to: the one whose own page or member page
- * it is, else the one that lists (or lands on) the page it lights up.
+ * The menu section a pathname belongs to: the one whose own page it is, else
+ * the one that lists (or lands on) the page it lights up, in the menu of
+ * `role` (a process is under Engine for an admin, Know-how for a member).
+ * Null when the menu has no row for it: every Settings address, for one.
  */
-export function activeSectionId(pathname: string): NavSectionId | null {
-  for (const s of NAV_SECTIONS) {
-    if (!s.landing && segmentPrefix(pathname, s.href)) {
-      return s.id as NavSectionId;
-    }
-    if (s.memberHref && segmentPrefix(pathname, s.memberHref)) {
-      return s.id as NavSectionId;
-    }
-  }
-  const page = activeNavId(pathname);
-  if (!page) return null;
-  const owner = NAV_SECTIONS.find(
-    (s) => s.landing === page || s.pages.includes(page)
+export function activeSectionId(
+  pathname: string,
+  role: NavAudience = "admin"
+): NavSectionId | null {
+  const views = navFor(role).flatMap((g) => g.sections);
+  const own = views.find(
+    ({ section }) => !section.landing && segmentPrefix(pathname, section.href)
   );
-  return (owner?.id as NavSectionId | undefined) ?? null;
+  const page = activeNavId(pathname);
+  const owner =
+    own ??
+    views.find(
+      ({ section, pages }) =>
+        page !== null &&
+        (section.landing === page || pages.some((p) => p.id === page))
+    );
+  return (owner?.section.id as NavSectionId | undefined) ?? null;
 }
 
 function segmentPrefix(pathname: string, prefix: string): boolean {
@@ -1157,6 +1088,237 @@ export function activeNavId(pathname: string): NavId | null {
     }
   }
   return best?.id ?? null;
+}
+
+// ─── Settings (decision 7020a986) ────────────────────────────────────────────
+
+/**
+ * One page of Settings. It has its own word (`settings.page.<id>` in the
+ * shell catalog, English equal to `label`): Settings says "Safety and
+ * backups" where the page's section says "Safety".
+ */
+export interface SettingsPage {
+  id: string;
+  href: string;
+  label: string;
+  /** Who it is for; `owner` is the pod owner alone. */
+  audience: NavAudience | "owner";
+  /** Addresses that belong to it without sitting below its `href`. */
+  match?: readonly string[];
+}
+
+export interface SettingsGroup {
+  id: string;
+  /** English, equal to `settings.group.<id>`. */
+  label: string;
+  pages: readonly SettingsPage[];
+}
+
+/** Everything a person sets up once, theirs first, then the pod's. */
+export const SETTINGS_GROUPS = [
+  {
+    id: "you",
+    label: "You",
+    pages: [
+      {
+        id: "profile",
+        href: "/settings/security",
+        label: "Profile and security",
+        audience: "member",
+      },
+      {
+        id: "myConnections",
+        href: "/my-connections",
+        label: "My connections",
+        audience: "member",
+        // One of their apps opens on its own page.
+        match: ["/apps"],
+      },
+      {
+        id: "myDevices",
+        href: "/my-devices",
+        label: "My devices",
+        audience: "member",
+      },
+      {
+        id: "notifications",
+        href: "/my-notifications",
+        label: "Notifications",
+        audience: "member",
+      },
+      {
+        id: "mySecrets",
+        href: "/accounts",
+        label: "My secrets",
+        audience: "member",
+        // One secret opens on its own page.
+        match: ["/my-vault"],
+      },
+      {
+        id: "review",
+        href: navHref("settings"),
+        label: "How I review",
+        audience: "member",
+      },
+    ],
+  },
+  {
+    id: "pod",
+    label: "Your pod",
+    pages: [
+      { id: "look", href: "/settings/look", label: "Look", audience: "admin" },
+      {
+        id: "renderers",
+        href: "/settings/renderers",
+        label: "Renderers",
+        audience: "admin",
+      },
+      {
+        id: "podDefaults",
+        href: "/settings/pod",
+        label: "Purpose and defaults",
+        audience: "admin",
+      },
+    ],
+  },
+  {
+    id: "access",
+    label: "Access",
+    pages: [
+      {
+        id: "roles",
+        href: navHref("permissions"),
+        label: "Roles and permissions",
+        audience: "admin",
+        match: ["/access"],
+      },
+      {
+        id: "exceptions",
+        href: navHref("approvals"),
+        label: "Exceptions",
+        audience: "admin",
+      },
+    ],
+  },
+  {
+    id: "connections",
+    label: "Connections",
+    pages: [
+      {
+        id: "connectedApps",
+        href: navHref("apps"),
+        label: "Connected apps",
+        audience: "admin",
+      },
+      {
+        id: "sources",
+        href: navHref("sources"),
+        label: "Sources",
+        // Members keep the page (their own sources) and find it by search.
+        audience: "admin",
+      },
+      {
+        id: "devices",
+        href: navHref("computers"),
+        label: "Devices",
+        audience: "admin",
+      },
+      {
+        id: "aiProviders",
+        href: navHref("intelligence"),
+        label: "AI providers",
+        audience: "admin",
+      },
+      { id: "keys", href: navHref("keys"), label: "Keys", audience: "admin" },
+    ],
+  },
+  {
+    id: "running",
+    label: "Running the pod",
+    pages: [
+      {
+        id: "status",
+        href: "/status",
+        label: "Status",
+        audience: "admin",
+        match: ["/health", "/disk", "/errors"],
+      },
+      {
+        id: "safety",
+        href: "/safety",
+        label: "Safety and backups",
+        audience: "admin",
+        match: ["/security", "/backups"],
+      },
+      {
+        id: "updates",
+        href: navHref("updates"),
+        label: "Updates",
+        audience: "admin",
+      },
+      {
+        id: "audit",
+        href: navHref("audit"),
+        label: "Audit log",
+        audience: "admin",
+      },
+      {
+        id: "ownership",
+        href: "/settings/ownership",
+        label: "Ownership",
+        audience: "owner",
+      },
+    ],
+  },
+] as const satisfies readonly SettingsGroup[];
+
+export type SettingsPageId =
+  (typeof SETTINGS_GROUPS)[number]["pages"][number]["id"];
+
+const SETTINGS_PAGES: readonly SettingsPage[] = SETTINGS_GROUPS.flatMap(
+  (g): readonly SettingsPage[] => g.pages
+);
+
+/** Where one page of Settings is. */
+export function settingsHref(id: SettingsPageId): string {
+  // Every `SettingsPageId` is a literal from the table.
+  return (SETTINGS_PAGES.find((p) => p.id === id) as SettingsPage).href;
+}
+
+/**
+ * The Settings a viewer is shown, empty groups dropped. `level` is what they
+ * view the console AS (`useViewAs().viewAs`): only `owner` shows the owner's
+ * pages, so an owner viewing as an admin sees an admin's Settings.
+ */
+export function settingsFor(
+  role: NavAudience,
+  level: "owner" | "admin" | "member" | null
+): SettingsGroup[] {
+  const shown = ({ audience }: SettingsPage) =>
+    audience === "member" ||
+    (role === "admin" && (audience === "admin" || level === "owner"));
+  return (SETTINGS_GROUPS as readonly SettingsGroup[])
+    .map((g) => ({ ...g, pages: g.pages.filter(shown) }))
+    .filter((g) => g.pages.length > 0);
+}
+
+/**
+ * The page of Settings a pathname belongs to, on segment boundaries: the
+ * page itself, an address below it (`/permissions/roles/<id>`), or one of its
+ * `match` (`/disk` is Status's). Null outside Settings.
+ */
+export function activeSettingsPage(pathname: string): SettingsPageId | null {
+  const page = SETTINGS_PAGES.find((p) =>
+    [p.href, ...(p.match ?? [])].some((prefix) =>
+      segmentPrefix(pathname, prefix)
+    )
+  );
+  return (page?.id as SettingsPageId | undefined) ?? null;
+}
+
+/** Whether a pathname is a page of Settings, or below one. */
+export function isSettingsPath(pathname: string): boolean {
+  return activeSettingsPage(pathname) !== null;
 }
 
 // ─── Where other surfaces send people ────────────────────────────────────────
@@ -1192,6 +1354,11 @@ export interface SearchDestination {
   kind?: string;
   /** The href for one result id. */
   href: (id: string) => string;
+  /**
+   * Its results open an admin page and come from an admin read, though the
+   * list page itself (`nav`) opens to members: only an admin searches it.
+   */
+  adminOnly?: true;
 }
 
 /**
@@ -1219,6 +1386,7 @@ export const SEARCH_DESTINATION: Readonly<
     nav: "agents",
     label: "Agents",
     href: agentHref,
+    adminOnly: true,
   },
   computer: {
     nav: "computers",
