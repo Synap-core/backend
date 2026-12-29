@@ -20,9 +20,8 @@
  *              anchor);
  *       words  `rankRouteCandidates` (the ONE route ranker) admits it for the
  *              words of the line, and its reason is the ranker's;
- *       recent breaks ties (newest first); alone it admits ONE session, only
- *              when the lens is a project, the session is that project's and
- *              it was touched in the last 24 hours.
+ *     Equal evidence: the newest first. Recency alone admits nothing: a line
+ *     that names nothing shows no suggestion (founder's brief, 28 Dec 2026).
  *     A session is offered once, under the strongest evidence it has.
  *
  * No model, no classifier (`classify.ts`, `classify-intent.ts`), no scorer or
@@ -51,9 +50,6 @@ import {
   rankRouteCandidates,
   type RouteCandidate,
 } from "../routing/suggest-routes.js";
-
-/** A session counts as "recent" when it was touched within this long. */
-export const PALETTE_ROUTE_RECENT_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The source signal a session's title is scored with. A session is not ranked
@@ -122,8 +118,7 @@ const titleOf = (s: RouteSession) =>
 export async function paletteRoute(
   principal: Principal,
   input: PaletteRouteInput,
-  deps: PaletteRouteDeps,
-  now: Date = new Date()
+  deps: PaletteRouteDeps
 ): Promise<PaletteRouteAnswer> {
   const query = input.query.trim();
   const anchor = input.anchor ?? null;
@@ -131,12 +126,14 @@ export async function paletteRoute(
   if (query.length === 0 && !anchor) return { suggestions: [] };
 
   // 1. The sessions, once. A failed read throws: never an empty list.
-  const sessions = await deps.sessions(
+  // One more than the cap is asked, so "there are older ones" is a fact.
+  const read = await deps.sessions(
     principal,
     input.scope,
-    PALETTE_ROUTE_SESSION_CAP
+    PALETTE_ROUTE_SESSION_CAP + 1
   );
-  const truncated = sessions.length >= PALETTE_ROUTE_SESSION_CAP;
+  const truncated = read.length > PALETTE_ROUTE_SESSION_CAP;
+  const sessions = read.slice(0, PALETTE_ROUTE_SESSION_CAP);
   const answer = (picks: Chosen[]): PaletteRouteAnswer => ({
     suggestions: picks.map((p): PaletteRouteSuggestion => ({
       sessionId: p.session.id,
@@ -269,22 +266,6 @@ export async function paletteRoute(
           order.get(a.candidate.id)! - order.get(b.candidate.id)!
       )
       .forEach((r) => take(bySession.get(r.candidate.id)!, "words", r.reason));
-  }
-
-  // (4) recent, alone: one session, only of the lens' project, touched today.
-  const lensProject =
-    input.scope.kind === "project" ? input.scope.projectId : null;
-  if (lensProject && picks.length < PALETTE_ROUTE_MAX_SUGGESTIONS) {
-    const since = now.getTime() - PALETTE_ROUTE_RECENT_MS;
-    const recent = sessions.find(
-      (s) =>
-        !taken.has(s.id) &&
-        s.projectId === lensProject &&
-        s.updatedAt.getTime() >= since
-    );
-    if (recent) {
-      take(recent, "recent", "Worked on in the last day in this project");
-    }
   }
 
   return answer(picks);

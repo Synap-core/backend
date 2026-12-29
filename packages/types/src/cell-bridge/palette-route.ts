@@ -9,8 +9,8 @@
  * `because` says which evidence admitted the session, strongest first:
  *  - `name`:   the line names the session (the palette's name match);
  *  - `page`:   the session is the page's anchor, is about it or is linked to it;
- *  - `words`:  the words of the line are the words of the session's work;
- *  - `recent`: the session was touched in the last day, in the lens' project.
+ *  - `words`:  the words of the line are the words of the session's work.
+ * Recency only breaks ties: a line that names nothing gets no suggestion.
  *
  * `truncated` is present (true) when the pod read only the newest sessions
  * (`PALETTE_ROUTE_SESSION_CAP`): an older one that fits may be missing, and
@@ -21,12 +21,7 @@ export const PALETTE_ROUTE_MAX_SUGGESTIONS = 3;
 /** The most sessions the pod reads to choose from, newest first. */
 export const PALETTE_ROUTE_SESSION_CAP = 200;
 
-export const PALETTE_ROUTE_BECAUSE = [
-  "name",
-  "page",
-  "words",
-  "recent",
-] as const;
+export const PALETTE_ROUTE_BECAUSE = ["name", "page", "words"] as const;
 export type PaletteRouteBecause = (typeof PALETTE_ROUTE_BECAUSE)[number];
 
 export interface PaletteRouteSuggestion {

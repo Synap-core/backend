@@ -549,7 +549,7 @@
  *      a search word; `anchorKind` and `anchorId`, what the page shows),
  *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
  *      most three of the viewer's live work sessions the line fits, each
- *      with how it was found (`because`: name, page, words or recent) and
+ *      with how it was found (`because`: name, page or words) and
  *      a reason in plain words; nothing fits is an empty list. It only
  *      suggests, it sends nothing. A command bar may stamp it pod-wide
  *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once

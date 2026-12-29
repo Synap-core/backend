@@ -15,9 +15,10 @@
  *    ignored" and "a link read per candidate");
  *  - the order is name, page, words, at most three (rules out "the weakest
  *    evidence fills the list");
- *  - recent admits ONE session alone, only under a project lens, only of that
- *    project, only within a day (rules out "recent is a feed");
- *  - 200 sessions read set `truncated` (rules out "the list reads as all");
+ *  - a line that names nothing gets nothing, however recent the sessions
+ *    (rules out "recent is a feed");
+ *  - more than 200 sessions set `truncated`, exactly 200 do not (rules out
+ *    "the list reads as all" and a false "there are more");
  *  - a failed read throws (rules out "a failure is 'nothing fits'");
  *  - no classifier or model client is imported (rules out "an AI call per
  *    keystroke").
@@ -28,7 +29,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   paletteRoute,
-  PALETTE_ROUTE_RECENT_MS,
   type PaletteRouteDeps,
   type RouteSession,
 } from "./palette-route.js";
@@ -87,7 +87,7 @@ const run = (
   const d = depsOf(rows, linked);
   return {
     ...d,
-    answer: paletteRoute(principal, { scope: POD, ...input }, d.deps, NOW),
+    answer: paletteRoute(principal, { scope: POD, ...input }, d.deps),
   };
 };
 
@@ -300,39 +300,17 @@ describe("palette.route: order and cap", () => {
   });
 });
 
-describe("palette.route: recent, alone", () => {
-  const rows = [
-    session("r1", "Alpha", { projectId: "p1", ageHours: 1 }),
-    session("r2", "Beta", { projectId: "p1", ageHours: 2 }),
-    session("r-other", "Gamma", { projectId: "p2", ageHours: 1 }),
-    session("r-old", "Delta", { projectId: "p1", ageHours: 30 }),
-  ];
-
-  it("under a project lens it admits ONE session of that project touched within a day, the newest", async () => {
-    const r = run(rows, { query: "xylophone", scope: projectScope("p1") });
-    const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => [s.sessionId, s.because])).toEqual([
-      ["r1", "recent"],
-    ]);
-    expect(suggestions[0]!.reason).toBe(
-      "Worked on in the last day in this project"
-    );
-  });
-
-  it("a project whose sessions are all older than a day admits none", async () => {
-    const r = run(
-      [session("r-old", "Delta", { projectId: "p1", ageHours: 30 })],
-      {
-        query: "xylophone",
-        scope: projectScope("p1"),
-      }
-    );
-    expect(await r.answer).toEqual({ suggestions: [] });
-    expect(PALETTE_ROUTE_RECENT_MS).toBe(24 * HOUR);
-  });
-
-  it("with no project lens, recency alone admits nothing", async () => {
-    for (const scope of [POD, { kind: "space", workspaceId: "w1" } as const]) {
+describe("palette.route: a line that names nothing", () => {
+  it("shows no suggestion, however recent the sessions and whatever the lens", async () => {
+    const rows = [
+      session("r1", "Alpha", { projectId: "p1", ageHours: 1 }),
+      session("r2", "Beta", { projectId: "p1", ageHours: 2 }),
+    ];
+    for (const scope of [
+      POD,
+      { kind: "space", workspaceId: "w1" } as const,
+      projectScope("p1"),
+    ]) {
       const r = run(rows, { query: "xylophone", scope });
       expect(await r.answer).toEqual({ suggestions: [] });
     }
@@ -340,19 +318,19 @@ describe("palette.route: recent, alone", () => {
 });
 
 describe("palette.route: the cap and failures", () => {
-  it("asks for at most 200 sessions, once, as the caller in the lens", async () => {
+  it("asks for one more than the 200 it reads, once, as the caller in the lens", async () => {
     const r = run([session("s1", "Pricing deck")], { query: "pricing" });
     await r.answer;
     expect(r.sessions).toHaveBeenCalledTimes(1);
-    expect(r.sessions).toHaveBeenCalledWith(principal, POD, 200);
+    expect(r.sessions).toHaveBeenCalledWith(principal, POD, 201);
   });
 
-  it("sets truncated when the cap is reached, and only then", async () => {
+  it("sets truncated when there are more than the cap, and only then", async () => {
     const many = (n: number) =>
       Array.from({ length: n }, (_, i) => session(`s${i}`, `Session ${i}`));
-    const full = await run(many(200), { query: "xylophone" }).answer;
+    const full = await run(many(201), { query: "xylophone" }).answer;
     expect(full).toEqual({ suggestions: [], truncated: true });
-    const under = await run(many(199), { query: "xylophone" }).answer;
+    const under = await run(many(200), { query: "xylophone" }).answer;
     expect(under).toEqual({ suggestions: [] });
     expect("truncated" in under).toBe(false);
   });
@@ -365,7 +343,7 @@ describe("palette.route: the cap and failures", () => {
       linked: async () => new Set(),
     };
     await expect(
-      paletteRoute(principal, { query: "pricing", scope: POD }, deps, NOW)
+      paletteRoute(principal, { query: "pricing", scope: POD }, deps)
     ).rejects.toThrow("db down");
   });
 
@@ -380,8 +358,7 @@ describe("palette.route: the cap and failures", () => {
       paletteRoute(
         principal,
         { query: "", scope: POD, anchor: { kind: "entity", id: "e1" } },
-        deps,
-        NOW
+        deps
       )
     ).rejects.toThrow("links down");
   });
