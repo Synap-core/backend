@@ -41,7 +41,16 @@ vi.mock("@synap/database", async (importOriginal) => {
     return query(...a);
   };
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client, { schema }) };
+  // Some checks read on the raw postgres.js client (`selectProjectTwins`):
+  // a tagged template over PGlite, as in project-twins.pglite.test.ts.
+  const sql = async (strings: TemplateStringsArray, ...values: unknown[]) =>
+    (
+      (await client.query(
+        strings.reduce((t, s, i) => t + "$" + i + s),
+        values
+      )) as { rows: unknown[] }
+    ).rows;
+  return { ...actual, db: drizzle(client, { schema }), sql };
 });
 
 /**
