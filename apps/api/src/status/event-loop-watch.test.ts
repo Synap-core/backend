@@ -10,6 +10,8 @@
  *     could run. Driven on the test's own clock (exact), then once on real
  *     time with a real busy loop (a loaded machine may log extra stalls, so
  *     that case asserts "some line names it, none leaks");
+ *   - a short request that ended inside the stall is named first, ahead of
+ *     more than a cap's worth of longer ones still waiting;
  *   - a request that started after the block is not blamed; a tick on time
  *     logs nothing;
  *   - a histogram that cannot be read is `unavailable`, an empty one `empty`:
@@ -189,20 +191,59 @@ describe("a blocked event loop names the request that blocked it", () => {
       expect(fields.requests).toEqual([
         {
           method: "GET",
+          path: "/calendar/feed/[redacted]",
+          runningMs: 5_000,
+          ended: true,
+          endedInStall: true,
+        },
+        {
+          method: "GET",
           path: "/api/hub/wait",
           runningMs: 5_100,
           ended: false,
           agentUserId: "agent-7",
         },
-        {
-          method: "GET",
-          path: "/calendar/feed/[redacted]",
-          runningMs: 5_000,
-          ended: true,
-        },
       ]);
       watch.end(longPoll);
       watch.end(after);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it("names a short request that ended inside the stall before the longer ones still running", () => {
+    let clock = 1_000_000;
+    const lines: Line[] = [];
+    const watch = createEventLoopWatch({
+      config: { stallMs: 2_000, tickMs: 500, windowMs: 3_600_000 },
+      warn: (fields, msg) => lines.push({ fields, msg }),
+      now: () => clock,
+    });
+    watch.start();
+    try {
+      for (let i = 0; i < 12; i++) watch.begin("POST", "/mcp");
+      clock += 25_000;
+      watch.tick(); // the backlog of the clock jump: not the stall under test
+      lines.length = 0;
+
+      clock += 500;
+      const culprit = watch.begin("GET", "/api/hub/culprit");
+      clock += 4_000; // the loop is held
+      watch.end(culprit);
+      watch.tick();
+
+      expect(lines).toHaveLength(1);
+      expect(lines[0].fields.inFlight).toBe(13);
+      const requests = lines[0].fields.requests as Array<
+        Record<string, unknown>
+      >;
+      expect(requests).toHaveLength(10);
+      expect(requests[0]).toMatchObject({
+        path: "/api/hub/culprit",
+        runningMs: 4_000,
+        endedInStall: true,
+      });
+      expect(requests[1]).toMatchObject({ path: "/mcp", ended: false });
     } finally {
       watch.stop();
     }
