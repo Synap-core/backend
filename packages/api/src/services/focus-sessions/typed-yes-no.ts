@@ -40,7 +40,10 @@ export function typedYesNo(text: string): boolean | null {
   const word = text
     .trim()
     .toLowerCase()
-    .replace(/^[\s.!?,;:…"“”«»()-]+|[\s.!?,;:…"“”«»()-]+$/gu, "");
+    // Two replaces, the trailing run started only at its first mark: one walk
+    // per run, never one per mark (trailing-run-regex tripwire).
+    .replace(/^[\s.!?,;:…"“”«»()-]+/u, "")
+    .replace(/(?<![\s.!?,;:…"“”«»()-])[\s.!?,;:…"“”«»()-]+$/u, "");
   if (YES.has(word)) return true;
   if (NO.has(word)) return false;
   return null;
