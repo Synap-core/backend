@@ -401,7 +401,8 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
       playbookId: WIN_A_DEAL_ID,
       reasoning: "Ada asked for an app for her deal pipeline",
     });
-    expect(reply).toMatchObject({
+    // The reply rides in the message: a `denied` names its reason there.
+    expect(reply, JSON.stringify(reply)).toMatchObject({
       status: "proposed",
       deduped: false,
       parts: ["pipeline", "bento", "cell", "binding", "record"],

@@ -23,9 +23,11 @@ const h = vi.hoisted(() => {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
         const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
         const client = new PGlite();
         state.client = client as unknown as typeof state.client;
-        state.db = drizzle(client);
+        // With the schema: a team role is read through relational queries.
+        state.db = drizzle(client, { schema });
       }
       return state.db;
     },

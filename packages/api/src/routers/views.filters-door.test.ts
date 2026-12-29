@@ -23,6 +23,13 @@ const { mockDb, repoUpdate } = vi.hoisted(() => ({
   })),
 }));
 
+// A person's team role is not under test here: nobody's role says anything.
+// The check is pinned in documents.team-role.pglite.test.ts.
+vi.mock("../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertTeamRoleMayWrite: async () => undefined,
+  teamRoleWriteDenial: async () => null,
+}));
 vi.mock("@synap-core/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({

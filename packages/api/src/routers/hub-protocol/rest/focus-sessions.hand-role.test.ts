@@ -24,6 +24,11 @@ const h = vi.hoisted(() => ({
   handOffs: [] as Array<Record<string, unknown>>,
 }));
 
+// A person's team role is not under test here. Pinned in role-interaction.pglite.test.ts.
+vi.mock("../../../utils/role-interaction.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  assertRoleMayInteract: async () => undefined,
+}));
 vi.mock("../../../utils/permission-check.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),

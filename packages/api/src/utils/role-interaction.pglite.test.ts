@@ -101,8 +101,9 @@ const migration = (file: string) =>
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const CHANNEL: Record<string, string> = {};
-const OWN_DOC: Record<string, string> = {};
+type Uuid = ReturnType<typeof randomUUID>;
+const CHANNEL: Record<string, Uuid> = {};
+const OWN_DOC: Record<string, Uuid> = {};
 
 const narrate = (userId: string) =>
   router({ narrate: crudProcedures.narrate }).createCaller({
