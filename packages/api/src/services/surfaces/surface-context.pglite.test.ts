@@ -356,6 +356,34 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
     ]);
   });
 
+  it("a view SHARED through a project is that project's only for who the share admits; a view made for it is, for everyone", async () => {
+    const GUEST = "user-guest";
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+      [randomUUID(), S, GUEST]
+    );
+    const view = async (metadata: Record<string, unknown>) => {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, workspace_id, user_id, project_id, exposed_at, name, type, metadata)
+         values ($1,$2,$3,$4,now(),'v','bento',$5::jsonb)`,
+        [id, CONTENT_SPACE, USER, S, JSON.stringify(metadata)]
+      );
+      return id;
+    };
+    const projectOf = async (userId: string, id: string) => {
+      const result = await resolveSurfaceContext({
+        userId,
+        anchor: { kind: "view", id },
+      });
+      return result.ok ? result.context.projectId : "no context";
+    };
+    const shared = await view({ exposurePinnedProject: true });
+    expect(await projectOf(USER, shared)).toBeNull();
+    expect(await projectOf(GUEST, shared)).toBe(S);
+    expect(await projectOf(USER, await view({}))).toBe(S);
+  });
+
   it("an engine object is anchored in its own space: an automation, its run, a playbook's run", async () => {
     for (const anchor of [
       { kind: "automation" as const, id: AUTOMATION },
