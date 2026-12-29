@@ -3162,43 +3162,81 @@ async function adoptionGoalCriteria(
  * an agent supplies it. Kept only when that proposal exists, is PENDING and was
  * filed by this author on this session; otherwise just the proposalId is
  * dropped (the card and its line stay) and the sentence names what was dropped.
- * ONE check for every door that files an ask through `updateFocusSession`
- * (synap_ask_person, synap_update_session).
+ * ONE check for EVERY door that files an ask: this module's
+ * `vetAskNextTimeProposals` (synap_ask_person, synap_update_session), the block
+ * door (`blockExpectedOutput`: tRPC and Hub REST) and the session start
+ * (`createFocusSession`) all call it.
  */
+export async function vetAskNextTime<A extends { mode?: string } | null>(
+  ask: A | undefined,
+  label: string,
+  ctx: { sessionId: string; author: string },
+  notes: string[]
+): Promise<A | undefined> {
+  const act = ask as
+    | { mode: string; nextTime?: { line: string; proposalId?: string } }
+    | null
+    | undefined;
+  if (!act || act.mode !== "act" || !act.nextTime?.proposalId) return ask;
+  const proposalId = act.nextTime.proposalId;
+  const valid = z.string().uuid().safeParse(proposalId).success;
+  const [row] = valid
+    ? await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(
+          and(
+            eq(proposals.id, proposalId),
+            eq(proposals.sessionId, ctx.sessionId),
+            or(
+              eq(proposals.agentUserId, ctx.author),
+              eq(proposals.createdBy, ctx.author)
+            )
+          )
+        )
+        .limit(1)
+    : [];
+  if (row?.status === "pending") return ask;
+  notes.push(
+    row
+      ? `"${label}": ask.nextTime.proposalId was dropped: proposal ${proposalId} is already ${row.status}, so "Automate this next time" has nothing left to open. The line stays on the card. File a new proposal on this session, then send its id.`
+      : `"${label}": ask.nextTime.proposalId was dropped: ${proposalId} is not a pending proposal you filed on this session, so "Automate this next time" would open nothing of yours. The line stays on the card. File the proposal on this session first, then send its id.`
+  );
+  const { proposalId: _dropped, ...nextTime } = act.nextTime;
+  return { ...act, nextTime } as unknown as A;
+}
+
+/** {@link vetAskNextTime} over a list of declared slots (a session start). */
+export async function vetAskNextTimeOutputs(
+  outputs: ExpectedOutput[],
+  ctx: { sessionId: string; author: string }
+): Promise<{ outputs: ExpectedOutput[]; notes: string[] }> {
+  const notes: string[] = [];
+  const vetted = await Promise.all(
+    outputs.map(async (item) =>
+      item?.ask
+        ? {
+            ...item,
+            ask: await vetAskNextTime(item.ask, item.label, ctx, notes),
+          }
+        : item
+    )
+  );
+  return { outputs: vetted as ExpectedOutput[], notes };
+}
+
 export async function vetAskNextTimeProposals(
   params: UpdateFocusSessionParams
 ): Promise<{ params: UpdateFocusSessionParams; notes: string[] }> {
   const notes: string[] = [];
-  const author = params.agentUserId ?? params.userId;
-  const vet = async (item: OutputItem): Promise<OutputItem> => {
-    const ask = item?.ask;
-    if (!ask || ask.mode !== "act" || !ask.nextTime?.proposalId) return item;
-    const proposalId = ask.nextTime.proposalId;
-    const valid = z.string().uuid().safeParse(proposalId).success;
-    const [row] = valid
-      ? await db
-          .select({ id: proposals.id })
-          .from(proposals)
-          .where(
-            and(
-              eq(proposals.id, proposalId),
-              eq(proposals.status, "pending"),
-              eq(proposals.sessionId, params.sessionId),
-              or(
-                eq(proposals.agentUserId, author),
-                eq(proposals.createdBy, author)
-              )
-            )
-          )
-          .limit(1)
-      : [];
-    if (row) return item;
-    notes.push(
-      `"${item.label}": ask.nextTime.proposalId was dropped: ${proposalId} is not a pending proposal you filed on this session, so "Automate this next time" would open nothing of yours. The line stays on the card. File the proposal on this session first, then send its id.`
-    );
-    const { proposalId: _dropped, ...nextTime } = ask.nextTime;
-    return { ...item, ask: { ...ask, nextTime } };
+  const ctx = {
+    sessionId: params.sessionId,
+    author: params.agentUserId ?? params.userId,
   };
+  const vet = async (item: OutputItem): Promise<OutputItem> =>
+    item?.ask
+      ? { ...item, ask: await vetAskNextTime(item.ask, item.label, ctx, notes) }
+      : item;
   const expectedOutputs = params.expectedOutputs
     ? await Promise.all(params.expectedOutputs.map(vet))
     : undefined;
