@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildProposalChanges } from "./changes.js";
-import shareView from "./__fixtures__/share-view-as-filed.json";
+
+const shareView = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/share-view-as-filed.json", import.meta.url),
+    "utf8"
+  )
+) as {
+  data: Record<string, unknown> & { copy: Record<string, unknown> };
+  review: { changes: unknown[] };
+};
 
 /**
  * An HTML page's review card says what the page reads, when approving also

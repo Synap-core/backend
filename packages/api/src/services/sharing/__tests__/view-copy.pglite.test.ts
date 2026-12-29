@@ -517,30 +517,33 @@ describe("what sharing with an address does, said before it is done", () => {
       [randomUUID(), project, FAR]
     );
     const id = randomUUID();
-    await insertView(id, A, W, "table", TABLE_CONFIG);
-    // Opened to the project by sharing: it filters FAR, and never A.
+    await insertView(id, A, null, "table", TABLE_CONFIG);
+    // In no space, opened to the project by sharing: it filters FAR, and never A.
     await q(
       `update views set project_id=$2, exposed_at=now(), metadata='{"exposurePinnedProject":true}'::jsonb where id=$1`,
       [id, project]
     );
-    const shown = await insertDeal("Shown to FAR", W, { stage: "won" });
+    const shown = await insertDeal("Shown to FAR", null, { stage: "won" });
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'visible_to')`,
-      [randomUUID(), A, W, shown, project]
+      [randomUUID(), A, null, shown, project]
     );
     const ask = () => shares(A).viewPerson({ viewId: id, email: mail(FAR) });
-    // They may read the record, but it is not in the project.
-    expect(await ask()).toMatchObject({
-      mode: "live",
-      rows: { seen: 0, of: 3 },
-    });
-    await q(
-      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'belongs_to_project')`,
-      [randomUUID(), A, W, shown, project]
-    );
-    expect(await ask()).toMatchObject({ rows: { seen: 1, of: 3 } });
-    await q(`delete from entities where id=$1`, [shown]);
-    await q(`delete from project_members where project_id=$1`, [project]);
+    try {
+      // They may read the record, but it is not in the project.
+      expect(await ask()).toMatchObject({
+        mode: "live",
+        rows: { seen: 0, of: 2 },
+      });
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'belongs_to_project')`,
+        [randomUUID(), A, null, shown, project]
+      );
+      expect(await ask()).toMatchObject({ rows: { seen: 1, of: 2 } });
+    } finally {
+      await q(`delete from entities where id=$1`, [shown]);
+      await q(`delete from project_members where project_id=$1`, [project]);
+    }
   });
 
   it("somebody on the pod who can't open it: the space's owner may add them", async () => {
