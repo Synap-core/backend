@@ -15,7 +15,8 @@
 
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
-import { db, eq, EventRepository, sql } from "@synap/database";
+import { eq, EventRepository, sql } from "@synap/database";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import { proposals } from "@synap/database/schema";
 import {
   OPEN_THE_SHEET,
@@ -59,9 +60,11 @@ export async function approveOrdinaryInApp(args: {
   refuseAgentProposalApprover(args.ctx);
   assertUserRateLimit(args.userId, IN_APP_APPROVAL_LIMIT);
 
-  const proposal = await db.query.proposals.findFirst({
-    where: eq(proposals.id, args.proposalId),
-  });
+  const read = (id: string) =>
+    scopedDb(AccessContext.from(args.ctx)).findFirst<
+      typeof proposals.$inferSelect
+    >(proposals, { where: eq(proposals.id, id) });
+  const proposal = await read(args.proposalId);
   if (!proposal) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
@@ -82,10 +85,7 @@ export async function approveOrdinaryInApp(args: {
   try {
     // Read again once claimed: a second press that read it pending while the
     // first was applying finds it decided, and is refused.
-    const fresh = await db.query.proposals.findFirst({
-      where: eq(proposals.id, proposal.id),
-      columns: { status: true, revisionHistory: true },
-    });
+    const fresh = await read(proposal.id);
     if (!fresh || fresh.status !== proposal.status) {
       throw openTheSheet("not_pending");
     }

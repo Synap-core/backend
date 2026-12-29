@@ -464,6 +464,36 @@ describe("hostile: everything else opens the pod's confirm sheet", () => {
     }
   });
 
+  it("a create that could merge onto an existing record (strong identity) changes it beyond undo", async () => {
+    const single = await file({
+      data: {
+        data: {
+          profileSlug: "person",
+          title: "Ada",
+          properties: { email: "ada@example.com" },
+        },
+      },
+    });
+    await opensSheet(tap(single), single);
+    const batch = await file({
+      data: {
+        operations: [
+          {
+            op: "create_entity",
+            profileSlug: "person",
+            properties: { phone: "+33 6 12 34 56 78" },
+          },
+        ],
+      },
+    });
+    await opensSheet(tap(batch), batch);
+    // The same person with no identity signal cannot merge: ordinary.
+    const plain = await file({
+      data: { data: { profileSlug: "person", title: "Ada", properties: {} } },
+    });
+    expect((await tap(plain)).success).toBe(true);
+  });
+
   it("a request filed as the person (it asks a proof of presence)", async () => {
     const asPerson = await file({
       data: { asPerson: true, data: { profileSlug: "note", title: "x" } },

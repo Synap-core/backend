@@ -41,7 +41,7 @@
  * ordinary (tripwire `ordinary-approval-one-door`).
  */
 
-import { getRequestGrant } from "@synap/database";
+import { extractIdentitySignals, getRequestGrant } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import {
   GATE_DOOR_REACH,
@@ -134,6 +134,28 @@ const ORDINARY_CREATE_OP_KEYS: ReadonlySet<string> = new Set([
 /** A composite this large is applied by the background job, never in a tap. */
 const ORDINARY_COMPOSITE_MAX_OPS = 25;
 
+/**
+ * Would this create carry a STRONG identity signal (email, phone, a profile or
+ * site URL)? `entities.create` then MERGES it onto a matching existing record
+ * and fills its empty fields, and the approval records nothing to undo
+ * (`materialized: {}`, executors/entity.ts: "revert can never delete a row this
+ * proposal did not create"). Such a create changes an existing record in a way
+ * the pod cannot put back, so it is not ordinary. The same signals the create
+ * door itself reads (`extractIdentitySignals`); a create with none cannot merge.
+ */
+function mayMergeOntoExisting(
+  profileSlug: unknown,
+  properties: unknown
+): boolean {
+  const props = asBag(properties);
+  return (
+    !!props &&
+    extractIdentitySignals(props, {
+      kind: typeof profileSlug === "string" ? profileSlug : null,
+    }).length > 0
+  );
+}
+
 /** The proposal fields the verdict reads (a stored row fits). */
 export interface OrdinaryProposalRow {
   id: string;
@@ -170,7 +192,8 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
         return (
           !!op &&
           op.op === "create_entity" &&
-          Object.keys(op).every((k) => ORDINARY_CREATE_OP_KEYS.has(k))
+          Object.keys(op).every((k) => ORDINARY_CREATE_OP_KEYS.has(k)) &&
+          !mayMergeOntoExisting(op.profileSlug, op.properties)
         );
       })
     );
@@ -188,6 +211,14 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
   }
   const inner = asBag(data.data) ?? data;
   if (!Object.keys(inner).every((k) => ORDINARY_PAYLOAD_KEYS.has(k))) {
+    return false;
+  }
+  // A create that could merge onto an existing record is not undoable.
+  if (
+    p.proposalType === "create" &&
+    p.targetType === "entity" &&
+    mayMergeOntoExisting(inner.profileSlug, inner.properties)
+  ) {
     return false;
   }
   // It lands where it was filed, never in another space.
@@ -272,6 +303,7 @@ export async function ordinaryApprovalVerdict(args: {
   }
   if (proposalPageOnlyReason(p) !== null) return refuse("needs_its_page");
   if (
+    !p.targetId ||
     !wouldBeRevertable({
       targetType: p.targetType,
       targetId: p.targetId,
