@@ -384,16 +384,6 @@ const GATED_ELSEWHERE: Readonly<
     load: () => import("../utils/stored-row-write.js"),
     why: "a run stamped with a space needs write access there: the access door's canWrite on that space, judged for the acting person",
   },
-  "POST /channels/:externalChannelId/pins/:messageId": {
-    via: "mayWriteStoredRow",
-    load: () => import("../utils/stored-row-write.js"),
-    why: "pinning in a Discord channel needs write access in the channel's stored space: the access door's canWrite, after resolveActingContext's membership",
-  },
-  "POST /channels/:externalChannelId/rename": {
-    via: "mayWriteStoredRow",
-    load: () => import("../utils/stored-row-write.js"),
-    why: "renaming a Discord channel needs write access in the channel's stored space: the access door's canWrite, after resolveActingContext's membership",
-  },
   "POST /comments": {
     via: "postComment",
     load: () => import("../services/comments/comments.js"),

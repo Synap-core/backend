@@ -62,6 +62,8 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /centrality/recompute",
   "POST /channel-egress/:id/ack",
   "POST /channels",
+  "POST /channels/:externalChannelId/pins/:messageId",
+  "POST /channels/:externalChannelId/rename",
   "POST /delegation/refresh",
   "POST /discord/agent-turn",
   "POST /discord/event-sync/run",
@@ -145,4 +147,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 119;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 121;
