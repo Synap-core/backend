@@ -73,6 +73,15 @@ export const documents = pgTable(
     metadata: jsonb("metadata"), // Custom metadata
 
     /**
+     * What a person edits when the body is only its printed result: today a
+     * deck (`@synap-core/markdown-core/slides`). NULL = the body is all there
+     * is. Written with the body, in the same claim, by
+     * `claimDocumentRevision` alone. It holds what the page does not print
+     * (notes), so no document read answers it: only the deck's own door does.
+     */
+    structure: jsonb("structure").$type<Record<string, unknown>>(),
+
+    /**
      * The `LensScope` a living document reads through (0387; plan 678c56c4
      * contract 3): pod, workspace (+ projectId), project, track or session.
      * Hosts stamp it on every embedded cell's lens; a cell never takes scope
@@ -170,6 +179,9 @@ export const documentVersions = pgTable(
     version: integer("version").notNull(),
     content: text("content").notNull(), // Legacy/preview content; prefer storageKey when present.
 
+    /** `documents.structure` as it stood with this body. */
+    structure: jsonb("structure").$type<Record<string, unknown>>(),
+
     // Immutable version storage
     storageUrl: text("storage_url"),
     storageKey: text("storage_key"),
@@ -265,18 +277,24 @@ export type NewDocument = typeof documents.$inferInsert;
  * A document row without `workingState`: the live Y.Doc of the document's
  * room as base64 text, rewritten every 10 s by the realtime server and often
  * larger than the document. Only the realtime room (load and persist) reads
- * it; every other read of `documents` leaves it out at the query.
+ * it; every other read of `documents` leaves it out at the query. And without
+ * `structure`, which holds what the page does not print (a deck's notes).
  */
-export type DocumentRead = Omit<Document, "workingState">;
+export type DocumentRead = Omit<Document, "workingState" | "structure">;
 
 /**
  * The `documents` columns a read selects: every one but `workingState`.
  * `db.select(documentReadColumns).from(documents)`; the relational API says
- * `columns: { workingState: false }`. Guarded by `scripts/ci/read-patterns.mjs`
+ * `columns: { workingState: false }` (and `structure: false` when the row
+ * answers a reader). Guarded by `scripts/ci/read-patterns.mjs`
  * (`document-working-state`).
  */
 export const documentReadColumns = (() => {
-  const { workingState: _workingState, ...rest } = getTableColumns(documents);
+  const {
+    workingState: _workingState,
+    structure: _structure,
+    ...rest
+  } = getTableColumns(documents);
   return rest;
 })();
 
@@ -289,6 +307,8 @@ export const documentReadColumns = (() => {
  * reads likewise drop `releasedVersionId` before answering.
  */
 export const documentVersionPreReleaseColumns = {
+  // Never in an answer: it holds what the page does not print.
+  structure: false,
   kind: false,
   releaseNumber: false,
   label: false,
