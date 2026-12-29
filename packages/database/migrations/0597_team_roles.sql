@@ -135,7 +135,7 @@ VALUES
   ('pod', NULL, 'Viewer', 'Sees everything but secrets, changes nothing.',
    ARRAY['entity.*.read','document.read','view.read','relation.read','project.read','session.read','proposal.read','channel.read','automation.read','playbook.read','event.read','agent.read','skill.read','tool.read','installation.read','preference.read','facet.read','track.read','artifact.read','cell.read','library.read','feed.read','link.read','notification.read','inbox.read','command.read','source.read','messaging.read','relation_def.read','renderer.read','role.read','share.read','profile.read','property_def.read']::text[],
    true, 'viewer', 'viewer', '{}'::jsonb, 'system'),
-  ('pod', NULL, 'Member', 'On the pod with no role of their own: sees, and takes part (posts, comments, starts sessions, answers), changes no record.',
+  ('pod', NULL, 'Member', 'On the pod with no role of their own: sees, posts, comments and answers; changes no records.',
    ARRAY['entity.*.read','document.read','view.read','relation.read','project.read','session.read','proposal.read','channel.read','automation.read','playbook.read','event.read','agent.read','skill.read','tool.read','installation.read','preference.read','facet.read','track.read','artifact.read','cell.read','library.read','feed.read','link.read','notification.read','inbox.read','command.read','source.read','messaging.read','relation_def.read','renderer.read','role.read','share.read','profile.read','property_def.read']::text[],
    true, 'member', 'viewer',
    '{"message.post": "goes_ahead", "comment.create": "goes_ahead", "session.start": "goes_ahead", "ask.answer": "goes_ahead"}'::jsonb, 'system')

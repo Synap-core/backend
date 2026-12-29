@@ -17,7 +17,10 @@
  *    given there) still asks; ANOTHER editor in the same space still asks
  *    (NEGATIVE CONTROL: rules out "an answer is keyed by the member role, so
  *    it reaches every editor");
- *  - an answer for the Editor row does not reach a viewer;
+ *  - an answer for the Editor row does not reach a viewer; a "goes ahead" for
+ *    deleting on the Viewer row is refused when stored and, stored by hand,
+ *    still lets a plain viewer delete nothing (a role never goes beyond its
+ *    base);
  *  - an AI acting for an editor who goes ahead still asks, and one acting for
  *    an editor who may never is refused: rules out "an AI gets more than its
  *    person", both ways;
@@ -102,6 +105,7 @@ import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
+import { GrantRoleRepository } from "@synap/database";
 import { checkPermissionOrPropose } from "./permission-check.js";
 import {
   assertRoleMayRemove,
@@ -188,7 +192,7 @@ beforeAll(async () => {
   await h.client!.exec(MIGRATION_0597);
   const { rows: crew } = await q<{ id: string }>(
     `insert into grant_roles (name, permissions, for_people, base, came_from)
-     values ('Crew', array['entity.*.read','entity.*.create','entity.*.update'], true, 'editor', 'person')
+     values ('Crew', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', 'person')
      returning id`
   );
   CREW = crew[0]!.id;
@@ -285,6 +289,27 @@ describe("deleting a record asks the person's team role", () => {
       granted: false,
       proposalId: expect.any(String),
     });
+  });
+
+  it("a viewer is never let delete, whatever the Viewer row stores: refused to store, and read as asking first", async () => {
+    const viewerRow = (
+      await q<{ id: string }>(
+        `select id from grant_roles where system_key = 'viewer'`
+      )
+    ).rows[0]!;
+    // The write door refuses it.
+    await expect(
+      new GrantRoleRepository(h.db as never).setActs(viewerRow.id, {
+        "record.delete": "goes_ahead",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Stored by hand (an older release, a raw write), it still lets nobody delete.
+    await rowSays("viewer", "goes_ahead");
+    expect(await deleteAs(VIEWER)).toMatchObject({
+      granted: false,
+      proposalId: expect.any(String),
+    });
+    expect(await deleteAs(VIEWER)).not.toEqual({ granted: true });
   });
 
   it("an AI acting for an editor gets no more than the editor", async () => {
