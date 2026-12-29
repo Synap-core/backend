@@ -10,6 +10,8 @@
  *   Draft               no release, and this reader cannot make one
  *   No version yet      nothing saved
  *   a pulsing ring      a change waits on the person
+ *   a small dot         the page reads an older version (`reading`): a newer
+ *                       release exists. The chip then names the release read.
  *
  * While the versions load, or when their read failed, it is a plain clock:
  * the panel says that failure, with its retry.
@@ -40,12 +42,19 @@ import {
   WaitingGlyph,
   releaseTitle,
 } from "./version-marks";
-import { chipState } from "./versions-model";
+import { chipState, readingOn } from "./versions-model";
 
 /** Agent drafts drawn after the release before the chip stops counting. */
 const CHIP_DRAFTS = 3;
 
-export function VersionChip({ documentId }: { documentId: string }) {
+export function VersionChip({
+  documentId,
+  reading = null,
+}: {
+  documentId: string;
+  /** The past version the page reads (`VersionAddress.at`); null = none. */
+  reading?: string | null;
+}) {
   const door = useBeside();
   const t = useT(TIME_CATALOGS);
   const panelT = useT(BESIDE_CATALOGS);
@@ -60,22 +69,30 @@ export function VersionChip({ documentId }: { documentId: string }) {
 
   const waits = (waiting.data?.items?.length ?? 0) > 0;
   const state = chipState(versions.model, versions.canRelease);
-  const drafts = state.kind === "release" ? state.drafts : [];
+  const on = readingOn(versions.model, reading);
+  const newer = on?.newer ?? null;
+  // Which version THIS is: the release read, else where the document stands.
+  const release =
+    on?.release ?? (state.kind === "release" ? state.release : null);
+  const drafts =
+    state.kind === "release" && release === state.release ? state.drafts : [];
   const word =
     state.kind === "unread"
       ? null
       : state.kind === "release"
-        ? t("chip.release", { n: state.release.number })
+        ? t("chip.release", { n: (release ?? state.release).number })
         : t(`chip.${state.kind}`);
   // The visible words first, then what the marks say, then what it opens.
   const name = [
     word,
-    state.kind === "release" ? releaseTitle(state.release, t) : null,
+    release ? releaseTitle(release, t) : null,
+    newer ? t("newer.exists", { n: newer.number }) : null,
     drafts.length > 0 ? t("chip.drafts") : null,
     waits ? t("door.waits") : null,
     t("door.title"),
   ]
     .filter(Boolean)
+    .map((said) => said!.replace(/\.$/, ""))
     .join(". ");
 
   return (
@@ -88,7 +105,7 @@ export function VersionChip({ documentId }: { documentId: string }) {
         data-version-chip={state.kind}
         data-version-waits={waits ? "" : undefined}
         aria-label={name}
-        title={t("door.title")}
+        title={newer ? t("newer.exists", { n: newer.number }) : t("door.title")}
         // The flag and the pulse reach past the button's edge.
         className="min-w-0 gap-1.5 overflow-visible"
         onPress={() => {
@@ -113,6 +130,13 @@ export function VersionChip({ documentId }: { documentId: string }) {
               <DraftGlyph key={d.id} kind={d.actor.kind} />
             ))}
           </span>
+        )}
+        {newer && (
+          <span
+            aria-hidden
+            data-version-chip-newer={newer.id}
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+          />
         )}
         {waits && <WaitingGlyph />}
       </Button>

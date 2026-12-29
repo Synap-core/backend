@@ -21,6 +21,18 @@ vi.mock("../connectors/index.js", async (importOriginal) => ({
   resolveBroker: vi.fn(async () => h.resolved),
 }));
 
+// The team's choice of tools is read from the pod's settings (proven in
+// connectors/team-tools.pglite.test.ts): a pod that never chose.
+vi.mock("../connectors/team-tools.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readTeamTools: async () => ({
+    restricted: false,
+    offered: [],
+    changedBy: null,
+    changedAt: null,
+  }),
+}));
+
 vi.mock("../connectors/sync-kinds.js", () => ({
   loadProviderSyncKinds: vi.fn(async () => new Map()),
 }));

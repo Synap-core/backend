@@ -7248,15 +7248,20 @@
           "providers": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "provider": { "type": "string" },
-                "displayName": { "type": "string" },
-                "connected": { "type": "boolean" },
-                "connectionId": { "type": "string" }
-              },
-              "required": ["id", "provider", "connected"]
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "provider": { "type": "string" },
+                    "displayName": { "type": "string" },
+                    "connected": { "type": "boolean" },
+                    "connectionId": { "type": "string" }
+                  },
+                  "required": ["id", "provider", "connected"]
+                },
+                { "$ref": "#/components/schemas/ConnectorAppTool" }
+              ]
             }
           },
           "nangoStatus": { "type": "string", "enum": ["ok", "error"] },
@@ -7283,6 +7288,19 @@
           }
         },
         "required": ["providers", "nangoStatus"]
+      },
+      "ConnectorAppTool": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "state": {
+            "type": "string",
+            "enum": ["connected", "not_connected", "expired"]
+          },
+          "connectUrl": { "type": ["string", "null"] }
+        },
+        "required": ["id", "name", "state", "connectUrl"]
       },
       "BrokerTrustDiagnostics": {
         "type": "object",
@@ -27944,6 +27962,99 @@
         }
       }
     },
+    "/capabilities/{capabilityId}/credentials/{id}/check": {
+      "post": {
+        "tags": ["Capabilities"],
+        "summary": "Test a capability credential",
+        "description": "Runs the capability's declared key check (`metadata.keyCheck`: one of its own declarative reads, no parameters) with THIS credential, and answers `ok`, `failed` (with a code and a short reason) or `none` when the capability declares no check. A read: nothing is written or proposed; the key and the service's answer are never returned. Requires hub-protocol.read.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "capabilityId",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check's outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["none"] }
+                      },
+                      "required": ["status"]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["ok"] }
+                      },
+                      "required": ["status"]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": { "type": "string", "enum": ["failed"] },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "refused",
+                            "rejected",
+                            "service_error",
+                            "unreachable",
+                            "timeout",
+                            "not_runnable"
+                          ]
+                        },
+                        "httpStatus": { "type": ["integer", "null"] },
+                        "reason": { "type": "string" }
+                      },
+                      "required": ["status", "code", "httpStatus", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/capabilities/{capabilityId}/credentials/{id}": {
       "patch": {
         "tags": ["Capabilities"],
@@ -48069,6 +48180,15 @@
       "get": {
         "tags": ["Connectors"],
         "summary": "List available connector providers and connection status",
+        "description": "For an app's person token (`tool.read`) the answer is the tools the team offers, as `{ id, name, state, connectUrl }`: nothing of anyone else's, no connection id. `?return=` (an https address of the app, whose origin is one of its registered redirect URIs) is where pod admin sends the person back after they connect.",
+        "parameters": [
+          {
+            "schema": { "type": "string", "maxLength": 2000 },
+            "required": false,
+            "name": "return",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Provider list",
@@ -48077,6 +48197,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/ConnectorProviderList"
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "`return` is not an address this app registered",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },

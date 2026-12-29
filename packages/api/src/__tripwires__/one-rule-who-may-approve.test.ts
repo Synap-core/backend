@@ -13,7 +13,10 @@
  *  (2) a policy value (`"any_editor"`, `"admins_only"`, `"owner_and_admins"`)
  *      is named ONLY by the rule: nobody else branches on one;
  *  (3) the three former answers call the rule, and the old role lists are
- *      gone.
+ *      gone;
+ *  (4) naming who else may decide a request (`othersWhoDecide`,
+ *      `services/proposals/approved-act.ts`) takes its candidates from the
+ *      rule's seats and the pod admins, never a role list of its own.
  *
  * The scanned set is derived: every non-test `.ts` file under
  * `packages/api/src` and `packages/jobs/src`, comments stripped. A type that
@@ -125,5 +128,17 @@ describe("one rule decides who may approve a request", () => {
       )
     ).toMatch(/mayApprove\(\s*\{\s*rung:\s*"guideline-audience"/);
     expect(guideline).not.toMatch(/WORKSPACE_GUIDELINE_APPROVER_ROLES/);
+  });
+
+  it("(4) who else may decide a request is named from the rule", () => {
+    const act = read("api/src/services/proposals/approved-act.ts");
+    const others = bodyOf(act, "async function othersWhoDecide(");
+    expect(others).toMatch(/approverSeatRoles\(\s*\{\s*rung:\s*"policy"/);
+    expect(others).toMatch(/podAdminRolesOf\(/);
+    expect(
+      act,
+      "Take the candidate seats from `approverSeatRoles`: a role list of " +
+        "its own leaves out people the rule lets decide."
+    ).not.toMatch(/SPACE_MANAGE_ROLES|\[\s*["']owner["'],\s*["']admin["']/);
   });
 });
