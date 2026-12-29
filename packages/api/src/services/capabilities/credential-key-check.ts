@@ -13,7 +13,15 @@
  * never carries the key or the service's response body.
  */
 
-import { db, and, eq, isNull, or } from "@synap/database";
+import {
+  db,
+  and,
+  drizzleSql,
+  eq,
+  isNull,
+  liveLinkWhere,
+  or,
+} from "@synap/database";
 import {
   capabilities,
   links,
@@ -116,10 +124,11 @@ export async function checkCredentialKey(input: {
       links,
       and(
         eq(links.fromType, "skill"),
-        eq(links.fromId, skills.id),
+        eq(links.fromId, drizzleSql`${skills.id}::text`),
         eq(links.toType, "capability"),
         eq(links.toId, input.capabilityId),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        liveLinkWhere()
       )
     )
     .where(eq(skills.name, skillName))
@@ -145,10 +154,11 @@ export async function checkCredentialKey(input: {
       links,
       and(
         eq(links.fromType, "tool"),
-        eq(links.fromId, tools.id),
+        eq(links.fromId, drizzleSql`${tools.id}::text`),
         eq(links.toType, "capability"),
         eq(links.toId, input.capabilityId),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        liveLinkWhere()
       )
     )
     .where(eq(tools.name, spec.tool))
