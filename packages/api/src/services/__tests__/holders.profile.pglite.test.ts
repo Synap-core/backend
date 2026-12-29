@@ -318,6 +318,8 @@ describe("listGrantRoleHolders at the founder pod's size", () => {
     );
 
     // Non-vacuity: a pod's worth of holders, in more than one state.
+    // The answer before the normalising cache (devbox ux2-holders-speed).
+    expect(answerHash).toBe("5237a451f3eda7fe");
     expect(r.scope).toBe("pod");
     expect(r.canManage).toBe(true);
     expect(holders).toBeGreaterThan(55);
