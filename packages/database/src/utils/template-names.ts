@@ -551,7 +551,7 @@ export async function readTemplateNames(
         r.type === "bento" && !claimedByViews.has(r.id)
     );
     const [item] = named([
-      { name: bentoTo, formerNames: template.formerBentoNames },
+      { name: bentoTo, formerNames: [] },
     ]);
     if (item)
       await each("view", [item], bentos.map(asRow), true, all.map(asRow));
