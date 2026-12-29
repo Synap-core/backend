@@ -173,6 +173,7 @@ import {
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
+ * 67 adds where a typed line could be sent (`palette.route`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -252,6 +253,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 66: this test's own shape code run on the devbox (the same script
   // reproduces the recorded 65 hash); CI checks it.
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
+  // 67: NOT RECORDED YET (the Mac cannot print it): the devbox run of this
+  // check fails with the shape, record it here.
 };
 
 describe("the frame contract's version", () => {
@@ -488,9 +491,10 @@ describe("the frame contract's version", () => {
       expect.arrayContaining(["channel", "project"])
     );
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
-    // 39's two searches; 51 adds `palette.search`.
+    // 39's two searches; 51 adds `palette.search`; 67 `palette.route`.
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.route",
       "palette.search",
       "search.records",
     ]);
@@ -604,6 +608,18 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from where a line could be sent on (palette.route: the line, the page's anchor; pod-wide for the bar)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["palette.route"]).toEqual([
+      "query",
+      "anchorKind",
+      "anchorId",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.route"]).toBe("refused");
   });
 });
 

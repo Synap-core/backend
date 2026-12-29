@@ -78,6 +78,7 @@ import {
   SEARCH_RECORDS_COLLECTIONS,
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
+  paletteRouteAnswer,
   spaceHealthAnswer,
   RECENT_OPENED_KINDS,
   RECENT_OPENED_MAX,
@@ -1272,6 +1273,18 @@ export async function runFrameReadOp(
         )
       );
     }
+    case "palette.route": {
+      // WHERE a typed line could be sent (frame contract 67): at most three of
+      // the viewer's live sessions, each with its reason. Same lens as
+      // `palette.search`; it only suggests.
+      return paletteRouteAnswer(
+        await runPaletteRoute(
+          viewerCtx,
+          workspaceId ? { kind: "space", workspaceId } : { kind: "pod" },
+          p
+        )
+      );
+    }
     case "entities.recent": {
       // What changed last on the viewer's floor in the lens: `entities.list`
       // (its floor, its lens and its project narrow), newest change first.
@@ -2188,6 +2201,60 @@ async function runPaletteSearch(
         ? { limit: int(p.limit, 1, PALETTE_MAX_LIMIT) }
         : {}),
     }
+  );
+}
+
+/** `palette.route`'s read from a frame's params, in the lens given. */
+async function runPaletteRoute(
+  viewerCtx: Context,
+  scope: import("../palette-search/palette-search.js").PaletteScope,
+  p: Params
+) {
+  const [{ paletteRoute }, { defaultPaletteRouteDeps }, { callerPrincipal }] =
+    await Promise.all([
+      import("../palette-route/palette-route.js"),
+      import("../palette-route/palette-route.deps.js"),
+      import("./frame-read.js"),
+    ]);
+  const viewer = viewerOf(viewerCtx);
+  // The line may be empty when the page gives an anchor (both names, or none).
+  const anchorKind = str(p.anchorKind);
+  const anchorId = str(p.anchorId);
+  return paletteRoute(
+    callerPrincipal({
+      userId: viewer.userId,
+      agentUserId: viewer.agentUserId,
+      keyWorkspaceId: viewerCtx.keyWorkspaceId,
+    }),
+    {
+      query: str(p.query)?.trim() ?? "",
+      scope,
+      anchor:
+        anchorKind && anchorId ? { kind: anchorKind, id: anchorId } : null,
+    },
+    defaultPaletteRouteDeps
+  );
+}
+
+/**
+ * `palette.route` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * ONE read over the sessions of the project's spaces the caller reads; the
+ * project is the lens' too, so a session of it touched today may be offered.
+ */
+export async function readProjectPaletteRoute(
+  viewerCtx: Context,
+  projectId: string,
+  spaces: readonly string[],
+  limited: boolean,
+  lens: string | null,
+  p: Params
+): Promise<unknown> {
+  return paletteRouteAnswer(
+    await runPaletteRoute(
+      viewerCtx,
+      { kind: "project", projectId, spaceIds: spaces, limited, lens },
+      p
+    )
   );
 }
 

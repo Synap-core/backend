@@ -186,6 +186,15 @@ export {
   type PaletteUnderstood,
 } from "./palette-search.js";
 export {
+  PALETTE_ROUTE_MAX_SUGGESTIONS,
+  PALETTE_ROUTE_SESSION_CAP,
+  PALETTE_ROUTE_BECAUSE,
+  paletteRouteAnswer,
+  type PaletteRouteAnswer,
+  type PaletteRouteBecause,
+  type PaletteRouteSuggestion,
+} from "./palette-route.js";
+export {
   POD_BRIDGE_CONTRACT,
   unmetRendererBundleRequirements,
 } from "./bundle-requirements.js";
@@ -312,6 +321,7 @@ export {
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   isCellBridgePersonOnlyReadOp,
   SOURCE_LIVE_CURSOR_MAX_CHARS,
+  PALETTE_ROUTE_QUERY_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
   RECENT_OPENED_KINDS,

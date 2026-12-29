@@ -544,5 +544,17 @@
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
  *      the default, so it holds the bundle.
+ *  67  where a typed line could be sent: the read `palette.route` (`query`,
+ *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
+ *      a search word; `anchorKind` and `anchorId`, what the page shows),
+ *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
+ *      most three of the viewer's live work sessions the line fits, each
+ *      with how it was found (`because`: name, page, words or recent) and
+ *      a reason in plain words; nothing fits is an empty list. It only
+ *      suggests, it sends nothing. A command bar may stamp it pod-wide
+ *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
+ *      filter. A bundle that reads it needs 67; a pod on 66 refuses the op,
+ *      so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 66;
+export const CELL_BRIDGE_CONTRACT_VERSION = 67;

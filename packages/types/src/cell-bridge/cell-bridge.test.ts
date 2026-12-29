@@ -564,6 +564,8 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 67: where a typed line could be sent.
+        "palette.route",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",

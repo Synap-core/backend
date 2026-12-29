@@ -10097,6 +10097,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
+	];
 	readonly "palette.search": readonly [
 		"query",
 		"kinds",
