@@ -641,6 +641,20 @@ describe("the other write doors ask the role too", () => {
     expect(await filed()).toBe(0);
   });
 
+  it("a pod-wide system kind created in a space gets the role's answer, never a missing-kind refusal", async () => {
+    // `contact` is a system kind of the whole pod (entity_scope 'pod'): the
+    // gate resolves it in the space as the apply does, and the role answers.
+    expect(
+      await gate({ person: OFFICE, action: "create", kind: "contact" })
+    ).not.toMatchObject({ denied: true });
+    expect(
+      await gate({ person: FIELD, action: "create", kind: "contact" })
+    ).toEqual({
+      denied: true,
+      reason: roleRefusal("Field worker", "entity.contact.create"),
+    });
+  });
+
   it("a merge: refused, both records kept", async () => {
     const winner = await seed("invoice");
     const loser = await seed("invoice");
