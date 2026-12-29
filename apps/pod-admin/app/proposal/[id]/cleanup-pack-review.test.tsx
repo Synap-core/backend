@@ -565,10 +565,10 @@ describe("many records to delete with one approval", () => {
     expect(html).not.toContain(`/open/entity/${REMOVAL_ID}`);
     expect(text(html)).toContain("The list was taken out of its source");
     const section = packSection(html);
-    expect(text(section)).toContain("6399 notes · 1 task");
+    expect(text(section)).toContain("6,399 notes · 1 task");
     expect(text(section)).toContain("Everything else stays.");
     expect(section.match(/data-pack-item=/g)).toHaveLength(5);
-    expect(presses.has("Show 100 more (5 of 6400 shown)")).toBe(true);
+    expect(presses.has("Show 100 more (5 of 6,400 shown)")).toBe(true);
     const first = row(section, recordId(0));
     expect(first).toContain(`href="/open/entity/${recordId(0)}"`);
     expect(text(first)).toContain("Delete");

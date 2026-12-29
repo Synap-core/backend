@@ -525,7 +525,7 @@ describe("a removal of many records is titled by what goes", () => {
   afterEach(() => setAmbientCatalogLocale("en"));
 
   it("one kind, two kinds, more", () => {
-    expect(titleOf([{ kind: "note", count: 6400 }])).toBe("Delete 6400 notes");
+    expect(titleOf([{ kind: "note", count: 6400 }])).toBe("Delete 6,400 notes");
     expect(
       titleOf([
         { kind: "note", count: 12 },
@@ -543,8 +543,8 @@ describe("a removal of many records is titled by what goes", () => {
 
   it("in French", () => {
     setAmbientCatalogLocale("fr");
-    expect(titleOf([{ kind: "note", count: 6400 }])).toBe(
-      "Supprimer 6400 notes"
+    expect(titleOf([{ kind: "note", count: 6400 }])).toMatch(
+      /^Supprimer 6\s400 notes$/
     );
   });
 });

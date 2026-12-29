@@ -272,6 +272,21 @@ const searchJobs = (operation: string) =>
   h.jobs
     .filter((j) => j.queue === "search-index" && j.data.operation === operation)
     .map((j) => j.data.documentId as string);
+/** What approving did to each named record: `<outcome>[:<reason>]`. */
+async function outcomesOf(
+  proposalId: string,
+  named: Record<string, string>
+): Promise<Record<string, string>> {
+  const { outcomes } = (await proposalRow(proposalId)).data as unknown as {
+    outcomes: Record<string, { outcome: string; reason?: string }>;
+  };
+  return Object.fromEntries(
+    Object.entries(named).map(([name, id]) => [
+      name,
+      [outcomes[id]?.outcome, outcomes[id]?.reason].filter(Boolean).join(":"),
+    ])
+  );
+}
 async function entityFactsOwed(): Promise<number> {
   const { rows } = await q<{ n: number }>(
     `select count(*)::int as n from event_outbox where payload->>'subjectType' = 'entity'`
@@ -378,8 +393,8 @@ describe("asking: one request, nothing removed", () => {
 });
 
 describe("approving", () => {
-  it("keeps what a person changed since, what was left out and what is gone; removes the rest as one act", async () => {
-    const ids = await seed(9);
+  it("keeps what a person changed since (the record, its body, a role, a link), not what a sync or an agent did", async () => {
+    const ids = await seed(7);
     const at = {
       plain: ids[0]!,
       self: ids[1]!,
@@ -388,8 +403,6 @@ describe("approving", () => {
       link: ids[4]!,
       sync: ids[5]!,
       agent: ids[6]!,
-      out: ids[7]!,
-      gone: ids[8]!,
     };
     const doc = randomUUID();
     await q(`update entities set document_id = $1 where id = $2`, [
@@ -414,40 +427,12 @@ describe("approving", () => {
     await changed("relation", relation, "person");
     await changed("entity", at.sync, "sync");
     await changed("entity", at.agent, "agent");
-    await person().rejectItem({
-      proposalId: filed.proposalId,
-      itemRef: at.out,
-    });
-    await q(`update entities set deleted_at = now() where id = $1`, [at.gone]);
-    const owedBefore = await entityFactsOwed();
-    h.jobs.length = 0;
-    h.audits.length = 0;
 
     const result = await approve(filed.proposalId);
 
+    // A small one applies in the request.
     expect(result.queued).toBeUndefined();
-    expect(result).toMatchObject({
-      success: true,
-      effect: { applied: "verified", rows: 3 },
-    });
-    expect((await removedOf(ids)).sort()).toEqual(
-      [at.plain, at.sync, at.agent, at.gone].sort()
-    );
-    const row = await proposalRow(filed.proposalId);
-    expect(row.status).toBe("approved");
-    const { outcomes } = row.data as unknown as {
-      outcomes: Record<string, { outcome: string; reason?: string }>;
-    };
-    expect(
-      Object.fromEntries(
-        Object.entries(at).map(([name, id]) => [
-          name,
-          [outcomes[id]?.outcome, outcomes[id]?.reason]
-            .filter(Boolean)
-            .join(":"),
-        ])
-      )
-    ).toEqual({
+    expect(await outcomesOf(filed.proposalId, at)).toEqual({
       plain: "applied",
       self: "refused:changed",
       body: "refused:changed",
@@ -455,25 +440,56 @@ describe("approving", () => {
       link: "refused:changed",
       sync: "applied",
       agent: "applied",
+    });
+    expect(await removedOf(ids)).toEqual([at.plain, at.sync, at.agent]);
+    expect(result).toMatchObject({
+      success: true,
+      effect: { applied: "verified", rows: 3 },
+    });
+    expect((await proposalRow(filed.proposalId)).status).toBe("approved");
+  });
+
+  it("keeps what the person left out, and counts what is gone already", async () => {
+    const ids = await seed(3);
+    const at = { plain: ids[0]!, out: ids[1]!, gone: ids[2]! };
+    const filed = await ask(ids);
+    await person().rejectItem({
+      proposalId: filed.proposalId,
+      itemRef: at.out,
+    });
+    await q(`update entities set deleted_at = now() where id = $1`, [at.gone]);
+    const result = await approve(filed.proposalId);
+    expect(await outcomesOf(filed.proposalId, at)).toEqual({
+      plain: "applied",
       out: "skipped_by_reviewer",
       gone: "refused:gone",
     });
-    // One act: no fact per record, so no automation, webhook or notification,
-    // and no history line per record.
+    expect(await removedOf([at.plain, at.out])).toEqual([at.plain]);
+    expect(result.refusals).toEqual(["1 were already gone."]);
+  });
+
+  it("is ONE act: no fact and no history line per record; the search index follows", async () => {
+    const ids = await seed(3);
+    const filed = await ask(ids);
+    const owedBefore = await entityFactsOwed();
+    h.jobs.length = 0;
+    h.audits.length = 0;
+    await approve(filed.proposalId);
+    expect(await removedOf(ids)).toEqual(ids);
     expect(await entityFactsOwed()).toBe(owedBefore);
     expect(h.audits.filter((a) => a.subjectType === "entity")).toEqual([]);
-    // Search follows, record by record.
-    expect(searchJobs("delete").sort()).toEqual(
-      [at.plain, at.sync, at.agent].sort()
-    );
+    expect(searchJobs("delete").sort()).toEqual([...ids].sort());
+  });
 
-    // Approved again: nothing happens twice.
+  it("approved twice, it happens once", async () => {
+    const filed = await ask(await seed(2));
+    await approve(filed.proposalId);
     expect(await approve(filed.proposalId)).toMatchObject({
       alreadyApproved: true,
     });
   });
 
-  it("a large one runs in the worker; stopped midway and approved again it finishes, and undo puts ALL of it back", async () => {
+  it("a large one runs in the worker; stopped midway, approved again it finishes the rest", async () => {
     const ids = await seed(450);
     const filed = await ask(ids);
     // The third chunk of 200 fails once: the first two are done by then.
@@ -506,25 +522,36 @@ describe("approving", () => {
       status: "succeeded",
     });
     expect(await removedOf(ids)).toEqual(ids);
+    // Nothing the first attempt removed reads as kept by the second...
     expect(await lastRun(filed.proposalId)).toMatchObject({
       status: "succeeded",
       done: 450,
       failed: 0,
     });
+    // ...so undo puts ALL of it back.
+    expect(
+      await person().revert({ proposalId: filed.proposalId })
+    ).toMatchObject({ restoredCount: 450 });
+    expect(await removedOf(ids)).toEqual([]);
+  });
+});
 
-    // One was put back and removed again by somebody since: not this act's.
+describe("undo", () => {
+  it("is ONE act, and leaves alone what somebody removed again since", async () => {
+    const ids = await seed(3);
+    const filed = await ask(ids);
+    await approve(filed.proposalId);
     await q(
       `update entities set deleted_at = now() + interval '1 hour' where id = $1`,
-      [ids[7]]
+      [ids[1]]
     );
     h.jobs.length = 0;
     h.audits.length = 0;
     const undone = await person().revert({ proposalId: filed.proposalId });
-    expect(undone).toMatchObject({ success: true, restoredCount: 449 });
-    expect(await removedOf(ids)).toEqual([ids[7]]);
+    expect(undone).toMatchObject({ success: true, restoredCount: 2 });
+    expect(await removedOf(ids)).toEqual([ids[1]]);
     expect((await proposalRow(filed.proposalId)).status).toBe("reverted");
-    expect(searchJobs("upsert")).toHaveLength(449);
-    // One line for the undo.
+    expect(searchJobs("upsert").sort()).toEqual([ids[0], ids[2]].sort());
     expect(
       h.audits.filter((a) => a.phase === "completed").map((a) => a.action)
     ).toEqual(["restore"]);

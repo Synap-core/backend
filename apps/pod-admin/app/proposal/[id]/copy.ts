@@ -233,7 +233,8 @@ export const en = {
   "pack.undo": "Undo",
   "pack.undoFailed": "Couldn’t undo it. Try again.",
   "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
-  "pack.showMore": "Show {step} more ({shown} of {total} shown)",
+  "pack.showMore":
+    "Show {step} more ({shown, plural, other {#}} of {total, plural, other {#}} shown)",
   // Many records to delete with one approval (`delete-pack-model.ts`).
   "removalPack.kind": "{n, plural, one {# {obj}} other {# {objs}}}",
   "removalPack.records": "{n, plural, one {# record} other {# records}}",
@@ -670,7 +671,8 @@ export const fr: Catalog<typeof en> = {
   "pack.undoFailed": "Impossible de l’annuler. Réessayez.",
   "pack.showAll":
     "Afficher {n, plural, one {l’élément} other {les # éléments}}",
-  "pack.showMore": "Afficher {step} de plus ({shown} sur {total} affichés)",
+  "pack.showMore":
+    "Afficher {step} de plus ({shown, plural, other {#}} sur {total, plural, other {#}} affichés)",
   "removalPack.kind":
     "{n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
   "removalPack.records":

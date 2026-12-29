@@ -27,6 +27,7 @@ import {
 import { captureView, type CaptureView } from "./capture.js";
 import { dutyRequestView, type DutyRequestView } from "./duty.js";
 import { outboundFlowView, type OutboundFlow } from "./outbound.js";
+import { readDeletePack, type DeletePackKindCount } from "../item-pack.js";
 import { releaseRequestView, type ReleaseRequestView } from "./release.js";
 import {
   personalityRequestView,
@@ -212,6 +213,8 @@ export type ProposalReadingBody =
   | { kind: "duty"; duty: DutyRequestView }
   | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "release"; release: ReleaseRequestView }
+  /** Many records removed at once: how many, and by kind, most first. */
+  | { kind: "removal"; total: number; kinds: DeletePackKindCount[] }
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
   | { kind: "generic" };
@@ -288,6 +291,12 @@ function bodyOf(
     case "outbound": {
       const flow = outboundFlowView(row, payload);
       return flow ? { kind: "outbound", flow } : { kind: "generic" };
+    }
+    case "removal": {
+      const pack = readDeletePack(payload) ?? readDeletePack(row.data);
+      return pack
+        ? { kind: "removal", total: pack.total, kinds: pack.kinds }
+        : { kind: "generic" };
     }
     case "release": {
       const release = releaseRequestView(payload);

@@ -2810,11 +2810,13 @@ async function applyProposalApprovalInner(
       //
       // No receipt here: a graph (the only payload with a plan of ops) returned
       // or threw in the composite branch above and never reaches this dispatch.
+      //
+      // Merged into the row as it is NOW, never the copy this approval read:
+      // an item pack wrote what it applied (`data.outcomes`) while it ran, and
+      // writing the old copy back lost it, so neither a second approval nor an
+      // undo knew what the first had done.
       const nextData = failure
-        ? {
-            ...((proposal.data as Record<string, unknown> | null) ?? {}),
-            failure: failureRecord({ ...failure, errorId }),
-          }
+        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

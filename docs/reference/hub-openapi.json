@@ -15633,6 +15633,98 @@
         }
       }
     },
+    "/entities/batch-delete": {
+      "post": {
+        "tags": ["Entities"],
+        "summary": "Ask to delete many entities with one approval",
+        "description": "Files ONE proposal to delete up to 10000 entities. Always a proposal, whatever the key: nothing is deleted until a person approves it. Entities already gone, not visible, or not the person's to delete are left out and counted by reason (`leftOut`). Approving soft-deletes the rest, keeps any a person changed meanwhile, and one Undo puts them all back. Supports `Idempotency-Key`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userId": { "type": "string" },
+                  "agentUserId": { "type": "string", "format": "uuid" },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "sessionId": { "type": "string", "format": "uuid" },
+                  "entityIds": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uuid" },
+                    "minItems": 1,
+                    "maxItems": 10000
+                  },
+                  "reasoning": { "type": "string" }
+                },
+                "required": ["entityIds"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`proposed` (with `proposalId`, `count`, `kinds`, `leftOut`), or `nothing_to_remove`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/entities/{entityId}": {
       "patch": {
         "tags": ["Entities"],
