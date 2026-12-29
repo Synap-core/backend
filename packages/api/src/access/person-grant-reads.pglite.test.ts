@@ -130,7 +130,7 @@ function ddlFor(table: PgTable): string {
             : "";
     return `"${c.name}" ${type}${pk}${def}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
 
 const OWNER = "pg-owner";
