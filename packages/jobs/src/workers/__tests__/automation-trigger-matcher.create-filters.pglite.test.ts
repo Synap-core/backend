@@ -108,7 +108,7 @@ async function automation(
   const id = randomUUID();
   await q(
     `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version, metadata, state)
-     values ($1, $2, $3, $1, 'event', $4::jsonb, '{"nodes":[],"edges":[]}'::jsonb, 'active', 0, 0, 0, 1, '{}'::jsonb, '{}'::jsonb)`,
+     values ($1::uuid, $2, $3, $1::text, 'event', $4::jsonb, '{"nodes":[],"edges":[]}'::jsonb, 'active', 0, 0, 0, 1, '{}'::jsonb, '{}'::jsonb)`,
     [
       id,
       input.workspaceId === undefined ? WS : input.workspaceId,

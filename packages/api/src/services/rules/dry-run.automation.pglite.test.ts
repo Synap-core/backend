@@ -312,7 +312,7 @@ describe("a creation filtered on a field its fact does not carry", () => {
     const eventId = await created("Task", minutesAgo);
     await q(
       `insert into entities (id, user_id, workspace_id, type, title, properties)
-       select subject_id::uuid, user_id, workspace_id, 'contact', 'Task', $2::jsonb from events where id = $1`,
+       select subject_id::uuid, user_id, workspace_id::uuid, 'contact', 'Task', $2::jsonb from events where id = $1`,
       [eventId, JSON.stringify(properties)]
     );
     return eventId;
