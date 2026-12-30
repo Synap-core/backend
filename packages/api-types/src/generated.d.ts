@@ -59148,6 +59148,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		madePages: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
+				names?: boolean | undefined;
 			};
 			meta: object;
 			output: {

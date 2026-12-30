@@ -90,9 +90,16 @@ export function DocumentSwitch({
   const [all, setAll] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<Part>(page ? "page" : "document");
+  const [listed, setListed] = useState(false);
+  // One light query, beside the document and never before it: the text is
+  // drawn whatever it answers. Who can open each page is asked with the list.
   const read = trpc.documents.madePages.useQuery(
-    { documentId: document.id },
+    { documentId: document.id, names: true },
     { retry: false }
+  );
+  const full = trpc.documents.madePages.useQuery(
+    { documentId: document.id },
+    { enabled: listed, retry: false, staleTime: 0 }
   );
   const pageId = page?.id;
   useEffect(() => {
@@ -101,11 +108,13 @@ export function DocumentSwitch({
   const to = (id: string) => () =>
     leaveBy(() => router.push(`/open/document/${id}`));
 
-  const pages = read.data?.pages ?? [];
+  const known = full.data ?? read.data;
+  const pages = known?.pages ?? [];
   const last = page || pages.length === 0 ? null : lastOpened(document.id);
   /** What the right part leads to, from the document. */
   const next = pages.find((p) => p.pageId === last) ?? pages[0];
-  const several = pages.length > 1 || read.isError;
+  const failed = read.isError && !known;
+  const several = pages.length > 1 || failed;
 
   // The open page is always there, wherever it stands among them.
   const shown = all
@@ -114,10 +123,11 @@ export function DocumentSwitch({
   const rows: Row[] = shown.map((p) => ({
     key: p.pageId,
     name: pageName(t, p.recipe),
-    line: lineOf(p),
+    // Not asked yet is not "not checked": it says nothing until it is known.
+    line: lineOf(full.data || full.isError ? p : { ...p, public: "off" }),
     ...(p.pageId === page?.id ? { here: true } : { go: to(p.pageId) }),
   }));
-  if (read.isError)
+  if (failed)
     rows.push(
       { key: "failed", name: t("start.failed") },
       {
@@ -134,15 +144,15 @@ export function DocumentSwitch({
       go: () => setAll(true),
       stays: true,
     });
-  else if (read.data?.truncated)
+  else if (known?.truncated)
     rows.push({ key: "more", name: t("switch.more", { n: pages.length }) });
   if (onMake) rows.push({ key: "make", name: t("switch.make"), go: onMake });
 
   const open = page?.recipe ?? next?.recipe;
-  const makes = !open && !read.isError && read.data && onMake;
+  const makes = !open && !failed && known && onMake;
   // Beside another page there is no panel to make one in: with no page, the
   // document has nothing to switch to.
-  if (!open && !read.isError && !onMake) return null;
+  if (!open && !failed && !onMake) return null;
 
   const onKeyDown = (e: KeyboardEvent) => {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -169,7 +179,7 @@ export function DocumentSwitch({
         : "text-foreground/65",
     ].join(" "),
   });
-  const mark = <Check aria-hidden className="h-3.5 w-3.5 max-sm:hidden" />;
+  const mark = <Check aria-hidden className="h-3.5 w-3.5" />;
 
   return (
     <div
@@ -202,11 +212,10 @@ export function DocumentSwitch({
       {makes && (
         <Button
           {...part("page")}
-          aria-label={t("switch.make")}
           startContent={<Plus aria-hidden className="h-3.5 w-3.5" />}
           onPress={onMake}
         >
-          <span className="max-sm:hidden">{t("switch.make")}</span>
+          {t("switch.make")}
         </Button>
       )}
       {!open && read.isLoading && (
@@ -220,10 +229,9 @@ export function DocumentSwitch({
         <Dropdown
           placement="bottom-end"
           onOpenChange={(opens) => {
-            if (!opens) return;
-            setAll(false);
-            // Somebody may have made one since.
-            if (!read.isError) void read.refetch();
+            // Asked again each time: somebody may have made one since.
+            setListed(opens);
+            if (opens) setAll(false);
           }}
         >
           <DropdownTrigger>

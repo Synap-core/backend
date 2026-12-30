@@ -33,7 +33,9 @@ const MADE_PAGES_MAX = 48;
 
 export async function madePagesOf(
   actor: ShareActor,
-  documentId: string
+  documentId: string,
+  /** `names`: whether each is public is not asked, so it reads `unknown`. */
+  { names = false }: { names?: boolean } = {}
 ): Promise<{ pages: MadePage[]; truncated: boolean }> {
   const rows = await scopedDb(
     AccessContext.operator({ userId: actor.userId })
@@ -56,10 +58,12 @@ export async function madePagesOf(
     rows.slice(0, MADE_PAGES_MAX).map(async (row): Promise<MadePage[]> => {
       const madeFrom = readMadeFrom(row.metadata);
       if (!madeFrom) return [];
-      const copy = await publicCopyStatus(actor, {
-        resourceType: "document",
-        resourceId: row.id,
-      });
+      const copy = names
+        ? null
+        : await publicCopyStatus(actor, {
+            resourceType: "document",
+            resourceId: row.id,
+          });
       return [
         {
           pageId: row.id,
@@ -67,9 +71,9 @@ export async function madePagesOf(
           mine: row.userId === actor.userId,
           pdf: wasMadeAsPdf(row.metadata),
           changedAt: row.updatedAt,
-          public: copy.publication?.live
+          public: copy?.publication?.live
             ? "live"
-            : copy.refusal === "not_allowed"
+            : !copy || copy.refusal === "not_allowed"
               ? "unknown"
               : "off",
         },

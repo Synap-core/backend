@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   /** What each read answers; one that is not here has not answered yet. */
   answers: {} as Record<string, unknown>,
   failing: new Set<string>(),
+  asked: [] as [string, unknown][],
   went: [] as string[],
 }));
 
@@ -63,6 +64,7 @@ vi.mock("../../../lib/trpc", () => {
               retry: false,
               staleTime: Infinity,
               queryFn: async () => {
+                h.asked.push([path, input]);
                 if (h.failing.has(path)) throw new Error("sample failure");
                 return path in h.answers
                   ? h.answers[path]
@@ -191,6 +193,10 @@ const key = async (el: Element, name: string) => {
   await settle();
 };
 const switches = () => host.querySelectorAll("[data-document-switch]");
+/** The document's own text, as it is drawn. */
+const text = () => host.querySelector("[data-document-read]")!.textContent;
+const pagesAsked = () =>
+  h.asked.filter(([p]) => p === "documents.madePages").map(([, i]) => i);
 /** The control's parts as they read, the open side in brackets. */
 const parts = () =>
   [...host.querySelectorAll("[data-document-switch] [data-part]")].map((p) => {
@@ -212,6 +218,7 @@ beforeEach(() => {
     "documents.exportStatus": { pdfEngine: "off" },
   };
   h.failing.clear();
+  h.asked = [];
   h.went = [];
   window.localStorage.clear();
   window.matchMedia = ((media: string) => ({
@@ -341,10 +348,32 @@ describe("the switch, on the document", () => {
     expect(h.went).toEqual([]);
   });
 
+  it("the text never waits for its pages, which are read by name alone until the list opens", async () => {
+    onDocument([]);
+    delete h.answers["documents.madePages"];
+    await show(DOC);
+    expect(text()).toContain("Soon.");
+    expect(parts()).toEqual(["[Document]"]);
+    expect(pagesAsked()).toEqual([{ documentId: DOC, names: true }]);
+  });
+
+  it("who can open each page is asked with the list", async () => {
+    onDocument([made("p1", "page", "report"), made(DECK)]);
+    await show(DOC);
+    expect(pagesAsked()).toEqual([{ documentId: DOC, names: true }]);
+    await press(part("list"));
+    expect(pagesAsked()).toEqual([
+      { documentId: DOC, names: true },
+      { documentId: DOC },
+    ]);
+  });
+
   it("a failed read says so, with Try again, never that there is no page", async () => {
     onDocument([]);
     h.failing.add("documents.madePages");
     await show(DOC);
+    // The document itself is untouched.
+    expect(text()).toContain("Soon.");
     expect(parts()).toEqual(["[Document]", "All its pages"]);
     await press(part("list"));
     expect(item("Couldn’t check the pages")).toBeTruthy();
