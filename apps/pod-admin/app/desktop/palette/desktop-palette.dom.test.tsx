@@ -19,6 +19,9 @@ vi.mock("next-themes", () => ({
 }));
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
+    widgetDefinitions: {
+      listMeta: { useQuery: () => ({ data: [] }) },
+    },
     preferences: {
       yourApps: {
         useQuery: () => ({

@@ -202,3 +202,112 @@ describe("proposeRulePlaybookRun — one batch files ONE proposal", () => {
     expect(await pendingRuns()).toHaveLength(2);
   });
 });
+
+/**
+ * ONE pending proposal per (playbook, record), whichever rule files it. Before,
+ * a proposal was unique per (rule, record), so two rules of one playbook asked
+ * twice about one record. Each "stays two" row rules out a wrong "same".
+ */
+describe("proposeRulePlaybookRun: two rules, one start", () => {
+  const by = (subjectId: string, over: Record<string, unknown> = {}) =>
+    proposeRulePlaybookRun({
+      ownerId: OWNER,
+      workspaceId: WS,
+      automationId: randomUUID(),
+      playbookId: PB,
+      playbookName: "Qualify a lead",
+      params: {},
+      subjectId,
+      ...over,
+    } as never);
+  const about = async (subjectId: string) =>
+    (
+      await h.client!.query<{ id: string; data: Record<string, any> }>(
+        `select id, data from proposals where data->'data'->>'subjectId' = $1 and status = 'pending'`,
+        [subjectId]
+      )
+    ).rows;
+  const CREATED = { key: "created", size: "per_thing", profileSlug: "lead" };
+
+  it("the second rule joins the waiting one, which keeps that it asked", async () => {
+    const s = randomUUID();
+    const second = randomUUID();
+    const first = await by(s);
+    const join = { automationId: second, worker: CREATED };
+    expect(await by(s, join)).toEqual({
+      proposalId: first.proposalId,
+      deduped: true,
+    });
+    // It fires again: still one, and it is noted once.
+    expect((await by(s, join)).proposalId).toBe(first.proposalId);
+    const rows = await about(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.data.alsoAskedBy).toEqual([
+      { automationId: second, subjectId: s, worker: CREATED },
+    ]);
+  });
+
+  it("two rules one event fires at once file one", async () => {
+    const s = randomUUID();
+    await Promise.all([by(s), by(s), by(s)]);
+    expect(await about(s)).toHaveLength(1);
+  });
+
+  it("an id that only names the record is not a difference", async () => {
+    const s = randomUUID();
+    await by(s);
+    await by(s, { params: { entityId: s } });
+    expect(await about(s)).toHaveLength(1);
+  });
+
+  it("the waiting one takes the project it lacked; two projects stay two", async () => {
+    const s = randomUUID();
+    const [p1, p2] = [randomUUID(), randomUUID()];
+    await by(s);
+    await by(s, { projectId: p1 });
+    const rows = await about(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.data.data.projectId).toBe(p1);
+    await by(s, { projectId: p2 });
+    expect(await about(s)).toHaveLength(2);
+  });
+
+  it.each([
+    ["other params", { params: { audience: "press" } }],
+    ["another instruction", { goalOverride: "Only write to them" }],
+    ["another playbook of the same name", { playbookId: randomUUID() }],
+    ["a session's own work", { parentSessionId: randomUUID() }],
+    ["another person's rule", { ownerId: randomUUID() }],
+  ])("%s stays two", async (_label, over) => {
+    const s = randomUUID();
+    await by(s);
+    await by(s, over);
+    expect(await about(s)).toHaveLength(2);
+  });
+
+  it("one already decided is not joined: a new one is filed", async () => {
+    const s = randomUUID();
+    const { proposalId } = await by(s);
+    await h.client!.query(
+      `update proposals set status = 'expired' where id = $1`,
+      [proposalId]
+    );
+    expect((await by(s)).deduped).toBe(false);
+  });
+
+  it("a record waiting alone does not enter another rule's batch", async () => {
+    const [s, other] = [randomUUID(), randomUUID()];
+    await by(s);
+    const batch = {
+      automationId: randomUUID(),
+      batchId: randomUUID(),
+      batchSubjectKind: "lead",
+    };
+    await by(other, batch);
+    await by(s, batch);
+    expect(await about(s)).toHaveLength(1);
+    expect(readBatchSubjectIds((await about(other))[0]!.data.data)).toEqual([
+      other,
+    ]);
+  });
+});

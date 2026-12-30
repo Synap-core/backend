@@ -796,6 +796,25 @@ describe("documents.madePages", () => {
     expect(pages).toMatchObject([{ pageId, mine: false, public: "unknown" }]);
   });
 
+  it("by name only: the same pages, and nothing asked of who can open them", async () => {
+    const src = await seedDocument({ title: "Nm", body: "# Nm\n\nx\n" });
+    const live = await caller().makePage({ documentId: src.id, ...REPORT });
+    await publish(live.pageId);
+    const { pages } = await caller().madePages({
+      documentId: src.id,
+      names: true,
+    });
+    expect(pages).toMatchObject([
+      { pageId: live.pageId, recipe: REPORT, mine: true, public: "unknown" },
+    ]);
+    await expect(
+      caller({ userId: randomUUID() }).madePages({
+        documentId: src.id,
+        names: true,
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("a document the caller cannot read answers nothing", async () => {
     const src = await seedDocument({ title: "No", body: "x" });
     await expect(

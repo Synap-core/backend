@@ -25,7 +25,7 @@ describe("readerLayout: big content reads in the window", () => {
 
   it("a cell that IS its object's page fills, whatever the kind (frame contract 37)", () => {
     // The channel wave (plan b70cb81c): the room on `/open/channel/<id>`,
-    // and an entity drawn by its own renderer (the founder's addition).
+    // and a cell chosen for a record.
     expect(readerLayout("channel", { drawn: true, page: true })).toBe("fill");
     expect(readerLayout("entity", { drawn: true, page: true })).toBe("fill");
     // Not drawn (loading, failed, an older bundle): the card, as before.

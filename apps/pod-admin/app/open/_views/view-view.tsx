@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * `/open/view/:id` — a saved view. When a renderer cell draws its type (the
- * view's own bound cell, else the installed bundle's default for its type,
- * picked by the one resolution in `RenderedObject`), the view itself runs in
+ * `/open/view/:id` — a saved view. A renderer chosen for this very view is its
+ * page and takes the whole view, with no bar (`ObjectVersions`). What follows
+ * is its normal version. When the installed bundle draws its type (the one
+ * resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
  * its title, Share and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
@@ -39,10 +40,16 @@ import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
-import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
+import {
+  OPEN_FRAME,
+  OpenFailure,
+  OpenLoading,
+  OpenObject,
+} from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { StopNote } from "../../(admin)/components/stop-note";
 import { openT } from "../copy";
@@ -197,7 +204,7 @@ export function ViewView({
       header: { kind: "view", title, ...(drawn ? {} : { summary }) },
       children: body,
     });
-  return (
+  const normal = (
     <OpenObject
       width="auto"
       // Drawn by a renderer: the view reads in the whole window, full width
@@ -236,5 +243,20 @@ export function ViewView({
     >
       {body}
     </OpenObject>
+  );
+  // A renderer chosen for this view (not its type's default) is its page.
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="view"
+      id={id}
+      title={title}
+      subject={subject}
+      workspaceId={view.workspaceId ?? null}
+      loading="Loading view…"
+      roomDocumentId={canvas ? (view.documentId ?? null) : null}
+    >
+      {normal}
+    </ObjectVersions>
   );
 }

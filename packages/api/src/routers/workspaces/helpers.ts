@@ -207,17 +207,24 @@ class CpRefusedError extends Error {
   }
 }
 
-async function sendToCp(cpUrl: string, path: string, body: unknown) {
+/** Send one signed notice; what the CP answered (null: nothing to read). */
+async function sendToCp(
+  cpUrl: string,
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
   const auth = await podCpAuthHeaders({
     purpose: "invites",
     legacy: "internal-key",
     controlPlaneUrl: cpUrl,
   });
-  if (!auth) return;
+  if (!auth) return null;
   const res = await fetch(`${cpUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...auth.headers },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     throw new CpRefusedError(
@@ -225,6 +232,8 @@ async function sendToCp(cpUrl: string, path: string, body: unknown) {
       res.status
     );
   }
+  // empty-ok: the CP took the notice (2xx); an unreadable answer only says nothing more
+  return res.json().catch(() => null);
 }
 
 /** The `{error}` / `{reason}` a CP answer carries, else its status text. */
@@ -435,6 +444,36 @@ export async function emailInvite(input: {
   if (input.resourceTitle) body.resourceTitle = input.resourceTitle;
   if (input.accessEndsAt) body.accessEndsAt = input.accessEndsAt.toISOString();
   return sendCpInviteEmail(cpUrl, body);
+}
+
+/**
+ * Does the address this invite is for already have a Synap Cloud account?
+ * Asked of the Control Plane from the pod's SERVER with the invite it holds
+ * (`/internal/invites/account-status`: only the calling pod's own pending
+ * invite is answered, one uniform 404 otherwise). The invite page uses it to
+ * send a newcomer to sign-up (`prompt=create`) and a returning person to
+ * sign-in. At most `ACCOUNT_STATUS_TIMEOUT_MS`; any failure, refusal or odd
+ * answer is `null` (no prompt: the person lands on sign-in). Nothing here
+ * logs the token, the email or the answer.
+ */
+export const ACCOUNT_STATUS_TIMEOUT_MS = 2000;
+export async function askCpInviteAccountStatus(
+  inviteToken: string
+): Promise<boolean | null> {
+  const cpUrl = config.server.controlPlaneUrl;
+  if (!cpUrl) return null;
+  try {
+    const answer = (await sendToCp(
+      cpUrl,
+      "/internal/invites/account-status",
+      { ...podSubdomainClaim(), inviteToken },
+      AbortSignal.timeout(ACCOUNT_STATUS_TIMEOUT_MS)
+    )) as { hasAccount?: unknown } | null;
+    return typeof answer?.hasAccount === "boolean" ? answer.hasAccount : null;
+    // empty-ok: null is "unknown", and the person lands on sign-in, where sign-up is one press away
+  } catch {
+    return null;
+  }
 }
 
 export async function notifyCpInviteSync(input: {

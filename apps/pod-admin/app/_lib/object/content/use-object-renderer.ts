@@ -41,8 +41,10 @@
 
 import {
   resolveObjectRenderer,
+  readAttachedLooks,
   resolvePackFallback,
   subjectContentType,
+  type AttachedLook,
   type EffectiveRenderersRead,
   type EngineObjectKind,
   type InstalledRenderer,
@@ -52,6 +54,7 @@ import {
   type RendererResolutionCaseInput,
   type RendererSubject,
 } from "@synap-core/types/renderer-resolution";
+import { isInstalledRenderableKey } from "@synap-core/types/renderables";
 import { trpc } from "../../../../lib/trpc";
 import { readFailure, type DrawFailure } from "./draw-failure";
 import {
@@ -420,6 +423,16 @@ export type ObjectRendererState =
       state: "resolved";
       resolution: RendererResolution;
       status: RenderersStatus;
+      /**
+       * The look attached to the object itself, whether or not the pod-wide
+       * list names its cell (one that lives in a space is not in it).
+       */
+      attached?: AttachedLook;
+      /**
+       * The cell a person or a template bound to the object's page or its
+       * kind's, when this reader's list does not name it.
+       */
+      missing?: string;
       /** Re-read the bindings (a resolution with `readFailed`). */
       retry?: () => void;
     };
@@ -440,6 +453,11 @@ export function objectRendererState(input: {
    * pod's answer for the content types it was chosen for and declares.
    */
   localOverlay?: LocalPackOverlay | null;
+  /**
+   * Resolve as if nothing had been chosen for the object or its kind: how its
+   * normal version draws while its page is the chosen one.
+   */
+  withoutChoice?: boolean;
 }): ObjectRendererState {
   const failed = (failure: DrawFailure): ObjectRendererState => ({
     state: "failed",
@@ -481,9 +499,16 @@ export function objectRendererState(input: {
       if (input.subject.kind !== "document") return { state: "loading" };
     } else effective = { state: "ok", result: input.effective.data };
   }
+  const attached =
+    effective?.state === "ok"
+      ? readAttachedLooks(effective.result)?.["entity-detail"]
+      : null;
+  const bound =
+    effective?.state === "ok" ? boundPageCell(effective.result) : null;
+  const missing = bound && !status.installed.some((c) => c.key === bound);
   const resolution = resolveForPodAdmin({
-    subject: input.subject,
-    effective,
+    subject: input.withoutChoice ? unchosen(input.subject) : input.subject,
+    effective: input.withoutChoice ? undefined : effective,
     installed: status.installed,
     localFallback: bundleFallback(status, input.subject),
   });
@@ -491,8 +516,34 @@ export function objectRendererState(input: {
     state: "resolved",
     resolution: local(resolution),
     status,
+    ...(attached ? { attached } : {}),
+    ...(missing ? { missing: bound } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   };
+}
+
+/**
+ * The installed cell bound to the page slot, or null: nothing bound, the
+ * pod's own default, or a built-in name only the desktop app draws.
+ */
+function boundPageCell(result: unknown): string | null {
+  const answer = result as
+    | {
+        "entity-detail"?: { cellKey?: unknown } | null;
+        sources?: Record<string, string | null | undefined>;
+      }
+    | undefined;
+  const source = answer?.sources?.["entity-detail"];
+  const key = answer?.["entity-detail"]?.cellKey;
+  if (!source || source === "default" || typeof key !== "string") return null;
+  return isInstalledRenderableKey(key) ? key : null;
+}
+
+/** The subject without the choice it carries itself (a view's, a record's older one). */
+function unchosen(subject: RendererSubject): RendererSubject {
+  if (subject.kind === "view") return { ...subject, render: undefined };
+  if (subject.kind === "entity") return { ...subject, systemData: undefined };
+  return subject;
 }
 
 /** Whether a subject's look is read from `profiles.getEffectiveRenderers`. */
@@ -592,9 +643,14 @@ export function effectiveRenderersInput(
 /** Which renderer draws `subject`, read on the viewer's own floor. */
 export function useObjectRenderer(
   subject: RendererSubject,
-  lens: { workspaceId: string | null; projectId?: string | null }
+  lens: { workspaceId: string | null; projectId?: string | null },
+  { withoutChoice = false }: { withoutChoice?: boolean } = {}
 ): ObjectRendererState {
-  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  // With the space's own cells: a template's page for a kind is one of them.
+  const status = trpc.renderers.status.useQuery(
+    lens.workspaceId ? { workspaceId: lens.workspaceId } : undefined,
+    { retry: false }
+  );
   const { overlay } = useLocalPack();
   const reads = readsEffective(subject);
   // The bindings are read only when a cell here could draw the subject.
@@ -608,6 +664,7 @@ export function useObjectRenderer(
     subject,
     status,
     localOverlay: overlay,
+    withoutChoice,
     ...(reads ? { effective } : {}),
     retry: () => {
       void status.refetch();
