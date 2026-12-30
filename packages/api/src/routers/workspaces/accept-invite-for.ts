@@ -272,6 +272,7 @@ export async function acceptInviteFor(
     let access: Awaited<ReturnType<typeof readPodUserAccess>> | undefined;
     try {
       access = await readPodUserAccess(user.id, db);
+      // empty-ok: without it the CP links nothing, and the person keeps the "Link Synap Cloud" step
     } catch (err) {
       logger.warn(
         { err, inviteId: invite.id },
@@ -309,6 +310,7 @@ export async function acceptInviteFor(
 async function rememberCloudLink(userId: string): Promise<void> {
   try {
     await markCloudLinked(userId);
+    // empty-ok: the join stands; the person only keeps the "Link Synap Cloud" step
   } catch (err) {
     logger.warn({ err, userId }, "Could not keep that Synap Cloud is linked");
   }

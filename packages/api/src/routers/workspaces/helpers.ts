@@ -207,10 +207,12 @@ class CpRefusedError extends Error {
   }
 }
 
+/** Send one signed notice; what the CP answered (null: nothing to read). */
 async function sendToCp(
   cpUrl: string,
   path: string,
-  body: unknown
+  body: unknown,
+  signal?: AbortSignal
 ): Promise<unknown> {
   const auth = await podCpAuthHeaders({
     purpose: "invites",
@@ -222,6 +224,7 @@ async function sendToCp(
     method: "POST",
     headers: { "Content-Type": "application/json", ...auth.headers },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     throw new CpRefusedError(
@@ -229,6 +232,7 @@ async function sendToCp(
       res.status
     );
   }
+  // empty-ok: the CP took the notice (2xx); an unreadable answer only says nothing more
   return res.json().catch(() => null);
 }
 
@@ -459,21 +463,14 @@ export async function askCpInviteAccountStatus(
   const cpUrl = config.server.controlPlaneUrl;
   if (!cpUrl) return null;
   try {
-    const auth = await podCpAuthHeaders({
-      purpose: "invites",
-      legacy: "internal-key",
-      controlPlaneUrl: cpUrl,
-    });
-    if (!auth) return null;
-    const res = await fetch(`${cpUrl}/internal/invites/account-status`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...auth.headers },
-      body: JSON.stringify({ ...podSubdomainClaim(), inviteToken }),
-      signal: AbortSignal.timeout(ACCOUNT_STATUS_TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { hasAccount?: unknown };
-    return typeof body.hasAccount === "boolean" ? body.hasAccount : null;
+    const answer = (await sendToCp(
+      cpUrl,
+      "/internal/invites/account-status",
+      { ...podSubdomainClaim(), inviteToken },
+      AbortSignal.timeout(ACCOUNT_STATUS_TIMEOUT_MS)
+    )) as { hasAccount?: unknown } | null;
+    return typeof answer?.hasAccount === "boolean" ? answer.hasAccount : null;
+    // empty-ok: null is "unknown", and the person lands on sign-in, where sign-up is one press away
   } catch {
     return null;
   }
