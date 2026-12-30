@@ -41,6 +41,8 @@ const h = vi.hoisted(() => ({
   place: undefined as unknown,
   /** The page's address query. */
   search: "",
+  pushed: [] as string[],
+  picking: false,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -75,7 +77,10 @@ vi.mock("../../../../lib/trpc", () => {
   return { trpc: door("") };
 });
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push: (href: string) => void h.pushed.push(href),
+    replace: vi.fn(),
+  }),
   usePathname: () => "/processes/x",
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -118,10 +123,13 @@ vi.mock("../../scope-home/scope-home", () => ({
   HomeView: (p: { viewId: string }) => <div data-own-view={p.viewId} />,
   HomePage: (p: { documentId: string; failed?: ReactNode }) =>
     h.pageFails ? <>{p.failed}</> : <div data-own-document={p.documentId} />,
+  useHomeControl: () => ({ open: () => void (h.picking = true) }),
+  HomePicker: () => null,
 }));
 
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { ObjectPage } from "../object-page";
+import { CreateItsPage } from "./create-its-page";
 import type { ObjectFrame } from "./object-frame";
 import { ProcessObject } from "./process-object";
 
@@ -227,13 +235,15 @@ const settle = () =>
     await new Promise((r) => setTimeout(r, 120));
   });
 /** Opens the playbook afresh, as a new visit does. */
-async function open(frame: ObjectFrame = FRAME) {
+const open = (frame: ObjectFrame = FRAME) =>
+  show(<ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />);
+async function show(page: ReactNode) {
   act(() => root?.unmount());
   root = createRoot(host);
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
-        <ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />
+        {page}
       </QueryClientProvider>
     )
   );
@@ -256,6 +266,8 @@ beforeEach(() => {
   h.identity = undefined;
   h.place = undefined;
   h.search = "";
+  h.pushed = [];
+  h.picking = false;
   h.answers = {
     "playbooks.process": playbookRead(),
     "workspaces.list": [{ id: SPACE, name: "Builder" }],
@@ -466,5 +478,139 @@ describe("a chosen page that cannot be shown", () => {
     expect(words().match(/couldn’t be read/g)).toHaveLength(1);
     // Once for the page, once for its body: not a loop.
     expect(h.asked[LOOKS]).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("the page of a playbook opened for an object", () => {
+  const DEAL = "66666666-6666-4666-8666-666666666666";
+  beforeEach(() => {
+    h.answers["entities.get"] = { entity: { title: "Acme renewal" } };
+  });
+
+  it("is told which one, by name, once it can say it", async () => {
+    h.search = `subject=entity:${DEAL}`;
+    h.held.add("entities.get");
+    await open();
+    expect(page()).toBeNull();
+    h.held.clear();
+    await open();
+    expect(h.identity).toEqual({
+      anchor: { kind: "playbook", id: PLAYBOOK },
+      filters: { subject: { kind: "entity", id: DEAL, title: "Acme renewal" } },
+    });
+    // The normal version is one press away, and keeps it for the way back.
+    expect(link()?.getAttribute("href")).toContain("subject=entity");
+  });
+
+  it("is told of an object this reader cannot read without a name, and of nothing malformed", async () => {
+    h.search = `subject=entity:${DEAL}`;
+    h.failing.add("entities.get");
+    await open();
+    expect(h.identity).toMatchObject({
+      filters: { subject: { kind: "entity", id: DEAL } },
+    });
+    h.search = "subject=entity:not-an-id";
+    await open();
+    expect(h.identity).toEqual({ anchor: { kind: "playbook", id: PLAYBOOK } });
+  });
+});
+
+describe("a playbook no page was chosen for", () => {
+  const MAKER = "77777777-7777-4777-8777-777777777777";
+  const invite = () =>
+    host.querySelector<HTMLButtonElement>("[data-create-page]");
+  beforeEach(() => {
+    h.answers[LOOKS] = looks(null);
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "editor" },
+    ];
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+  });
+
+  it("invites to make one, for this playbook, through the pod's own playbook", async () => {
+    await open();
+    expect(link()).toBeNull();
+    expect(invite()?.getAttribute("aria-label")).toBe("Create its page");
+    // First for the keyboard, before anything the page draws.
+    expect(host.querySelector("button, a[href]")).toBe(invite());
+    act(() => invite()!.click());
+    await settle();
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ];
+    // No picker of pages serves a playbook: one row, never one that does nothing.
+    expect(rows.map((r) => r.textContent)).toEqual(["Make a page"]);
+    act(() => rows[0]!.click());
+    await settle();
+    expect(h.pushed).toEqual([
+      `/open/playbook/${MAKER}?subject=playbook%3A${PLAYBOOK}`,
+    ]);
+  });
+
+  it("does not, for a reader who could not give it one, on a pod that cannot make one, or beside a page", async () => {
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "viewer" },
+    ];
+    await open();
+    expect(words()).toContain("Who may run it");
+    expect(invite()).toBeNull();
+    expect(h.asked["playbooks.listAllPage"]).toBeUndefined();
+
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "editor" },
+    ];
+    h.answers["playbooks.listAllPage"] = { playbooks: [] };
+    await open();
+    expect(h.asked["playbooks.listAllPage"]).toBe(1);
+    expect(invite()).toBeNull();
+
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+    await open({ ...FRAME, full: undefined });
+    expect(invite()).toBeNull();
+  });
+
+  it("offers the pages there are where a picker serves them, and nothing for a document", async () => {
+    const at = (kind: string) =>
+      show(
+        <CreateItsPage kind={kind} id={PAGE} title="Acme" workspaceId={SPACE} />
+      );
+    const rows = async () => {
+      act(() => invite()!.click());
+      await settle();
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    await at("project");
+    expect((await rows()).map((r) => r.textContent)).toEqual([
+      "Make a page",
+      "Use an existing one",
+    ]);
+    // A pod that cannot make one still has the pages it has.
+    h.answers["playbooks.listAllPage"] = { playbooks: [] };
+    await at("track");
+    const [existing, ...more] = await rows();
+    expect(existing?.textContent).toBe("Use an existing one");
+    expect(more).toEqual([]);
+    act(() => existing!.click());
+    expect(h.picking).toBe(true);
+    // Its look is a cell, chosen in its own header.
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+    await at("document");
+    expect(invite()).toBeNull();
+  });
+
+  it("does not while its page is known, unread or hidden", async () => {
+    for (const look of [
+      OWN_CELL,
+      { surface: null, body: "hidden", hidden: true },
+    ]) {
+      h.answers[LOOKS] = looks(look);
+      h.search = "version=normal";
+      await open();
+      expect(words()).toContain("Who may run it");
+      expect(invite()).toBeNull();
+    }
+    h.failing.add(LOOKS);
+    await open();
+    expect(invite()).toBeNull();
   });
 });

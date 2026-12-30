@@ -16,7 +16,8 @@
  * document (Tab reaches it before the page's own controls) and sits at the
  * bottom right, clear of the controls a page cell leaves room for at its top
  * (`hostInset`) and of the desktop app's window buttons. What stops the object
- * from working is a mark on it, never a bar over the page.
+ * from working is a mark on it, never a bar over the page. With no page
+ * chosen, the same place invites to make one (`create-its-page.tsx`).
  *
  * Nothing flashes: the frame's loading state shows until the choice is known.
  * A page that cannot be drawn gives way to the normal version, with one line.
@@ -25,6 +26,9 @@
  * versions. Beside a page an object draws its normal version, but a chosen
  * cell made to be a page (`presentation: page`) still takes the whole panel
  * (`ObjectFrame.page`); a frame with neither draws `children`, always.
+ *
+ * A page opened FOR an object (`?subject=`) is told which one, in the filters
+ * its cell is handed.
  *
  * No other file decides this (`__tripwires__/object-versions-one-rule.test.ts`).
  */
@@ -52,7 +56,10 @@ import { CellByKey, subjectIdentity } from "../content/rendered-object";
 import { NormalVersionContext, pickKeyOf } from "../content/renderer-pick";
 import type { FrameAnchor } from "../content/use-frame-context";
 import { framePackOf, useObjectRenderer } from "../content/use-object-renderer";
+import { useAnchorIdentity, type HostedAnchor } from "../anchor-identity";
 import { documentTitleOf } from "../object-header";
+import { CreateItsPage } from "./create-its-page";
+import { SUBJECT_PARAM, handedObject } from "./handed-object";
 import type { ObjectFrame } from "./object-frame";
 import type { PageCellPlace } from "./page-window";
 import { en, fr } from "./versions-copy";
@@ -188,6 +195,17 @@ function Versions({
               sticky
             />
           )}
+          {/* Once the choice is known: never a button that turns into another. */}
+          {full && known && chosen.state === "none" && (
+            <AtTheFoot>
+              <CreateItsPage
+                kind={kind}
+                id={id}
+                title={title}
+                workspaceId={workspaceId}
+              />
+            </AtTheFoot>
+          )}
           {said && (
             <p
               role="status"
@@ -258,11 +276,14 @@ function Versions({
   const { cellKey } = chosen;
   const bundleSlug =
     read.state === "resolved" ? framePackOf(read.status, cellKey) : undefined;
-  const cell = (place: PageCellPlace) => (
+  const drawCell = (place: PageCellPlace, filters?: HandedFilters) => (
     <CellByKey
       key={cellKey}
       cellKey={cellKey}
-      identity={subjectIdentity(subject, anchor)}
+      identity={{
+        ...subjectIdentity(subject, anchor),
+        ...(filters ? { filters } : {}),
+      }}
       workspaceId={workspaceId}
       title={title}
       fill
@@ -274,6 +295,15 @@ function Versions({
       {...(bundleSlug ? { bundleSlug } : {})}
     />
   );
+  const about = full ? handedObject(params?.get(SUBJECT_PARAM)) : null;
+  const cell = (place: PageCellPlace) =>
+    about ? (
+      <NamedObject anchor={about} loading={frame.loading(loading)}>
+        {(filters) => drawCell(place, filters)}
+      </NamedObject>
+    ) : (
+      drawCell(place)
+    );
   return (
     <WithCellPresentation cellKey={cellKey}>
       {(presentation) =>
@@ -308,6 +338,25 @@ function Versions({
   );
 }
 
+/** What a page opened for an object is handed: which one, and its name if it can be read. */
+type HandedFilters = { subject: HostedAnchor & { title?: string } };
+
+/** Waits for the object's name: a frame told it later would start again. */
+function NamedObject({
+  anchor,
+  loading,
+  children,
+}: {
+  anchor: HostedAnchor;
+  loading: ReactNode;
+  children: (filters: HandedFilters) => ReactNode;
+}) {
+  const { loading: reading, title } = useAnchorIdentity(anchor);
+  return reading
+    ? loading
+    : children({ subject: { ...anchor, ...(title ? { title } : {}) } });
+}
+
 /** The whole view, edge to edge: the page and the host's one button. */
 function WholeView({
   full,
@@ -340,9 +389,18 @@ function WholeView({
 }
 
 /**
- * The floating button, the same in both versions. `sticky`: the normal version
- * scrolls, so the button holds to the foot of what is in sight.
+ * Holds a floating button to the foot of what is in sight: the normal version
+ * scrolls. First for the keyboard, drawn last.
  */
+function AtTheFoot({ children }: { children: ReactNode }) {
+  return (
+    <div className="pointer-events-none sticky bottom-0 z-20 order-last h-0">
+      {children}
+    </div>
+  );
+}
+
+/** The floating button, the same in both versions (`sticky`: `AtTheFoot`). */
 function VersionLink({
   href,
   label,
@@ -374,14 +432,7 @@ function VersionLink({
       )}
     </Link>
   );
-  // First for the keyboard, drawn last.
-  return sticky ? (
-    <div className="pointer-events-none sticky bottom-0 z-20 order-last h-0">
-      {link}
-    </div>
-  ) : (
-    link
-  );
+  return sticky ? <AtTheFoot>{link}</AtTheFoot> : link;
 }
 
 /** Stands where the page would be: shown, the page could not be. */

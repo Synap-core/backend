@@ -22,6 +22,9 @@ export const en = {
   "page.retry": "Try again",
   "mark.notConnected": "Not connected yet.",
   "mark.needsYou": "Something here waits for you.",
+  "create.label": "Create its page",
+  "create.make": "Make a page",
+  "create.existing": "Use an existing one",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -36,6 +39,9 @@ export const fr: Catalog<typeof en> = {
   "page.retry": "Réessayer",
   "mark.notConnected": "Pas encore connecté.",
   "mark.needsYou": "Quelque chose vous attend ici.",
+  "create.label": "Créer sa page",
+  "create.make": "Créer une page",
+  "create.existing": "En choisir une qui existe",
 };
 
 /** The two versions' translator, in the ambient catalog locale. */

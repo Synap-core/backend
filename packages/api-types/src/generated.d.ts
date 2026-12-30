@@ -73837,6 +73837,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | undefined;
 				limit?: number | undefined;
+				marketKey?: string | undefined;
 				status?: "active" | "archived" | "draft" | "paused" | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;

@@ -29,6 +29,11 @@ import {
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
 import { agentHref, navHref } from "../../lib/console-nav";
+import {
+  SUBJECT_PARAM,
+  handedObject,
+  handedValue,
+} from "../_lib/object/views/handed-object";
 import { versionHref } from "../_lib/object/views/versions-address";
 
 export const HOST_TYPES = [
@@ -188,6 +193,8 @@ export function openRedirect(
     tab?: string | null;
     /** The link opens the object's normal version (`opensNormal`). */
     normal?: boolean;
+    /** The object it is opened for (`?subject=`), as the address has it. */
+    subject?: unknown;
   } = {}
 ): string | null {
   const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
@@ -202,9 +209,10 @@ export function openRedirect(
       const base = navHref(
         parsed.type === "automation" ? "automations" : "processes"
       );
+      const about = handedObject(link.subject);
       return versionHref(
         `${base}/${encodeURIComponent(parsed.id)}`,
-        null,
+        about && new URLSearchParams({ [SUBJECT_PARAM]: handedValue(about) }),
         link.normal ? "normal" : "page"
       );
     }

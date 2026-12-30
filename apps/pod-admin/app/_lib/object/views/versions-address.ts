@@ -3,16 +3,18 @@
  * and the address of each. PURE: the page and the server's redirect read it.
  */
 import { BESIDE_PARAM } from "../../beside/beside-model";
+import { SUBJECT_PARAM } from "./handed-object";
 
 /** `?version=normal`: the normal version's address; `?version=page`: the page's. */
 export const VERSION_PARAM = "version";
 
-/** What an address may say without pointing INTO the object: an object open beside, a run's kind. */
+/** What an address may say without pointing INTO the object: an object open beside, a run's kind, the object it is opened for. */
 const keptParams = (): readonly string[] => [
   // Read when asked: `beside-model` imports the address parser that imports
   // this file, so its names may not exist yet while this one loads.
   BESIDE_PARAM,
   "flowType",
+  SUBJECT_PARAM,
 ];
 
 /** Which version a bare address opens: the page, except a closed goal's. */

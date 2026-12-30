@@ -11,6 +11,8 @@ describe("which version an address opens", () => {
   it("the page: a bare address, one with something beside it, a run's kind", () => {
     expect(at("")).toBe(false);
     expect(at("beside=track%3A1&flowType=automation", "#")).toBe(false);
+    // The object it is opened for points nowhere inside it.
+    expect(at(`subject=entity%3A${ID}`)).toBe(false);
   });
   it("the normal version: asked for, or pointed into", () => {
     for (const name of ["tab", "change", "layer", "anything-new"])
@@ -46,6 +48,12 @@ describe("which version an address opens", () => {
     expect(openRedirect(link, true, null, { normal: false })).toBe(
       `/processes/${ID}`
     );
+    // The object it is opened for goes along; a malformed one does not.
+    const about = (subject: string) =>
+      openRedirect(link, true, null, { subject });
+    expect(about(`track:${ID}`)).toBe(`/processes/${ID}?subject=track%3A${ID}`);
+    for (const bad of [`run:${ID}`, "track:1", `track:${ID}:x`, ID])
+      expect(about(bad), bad).toBe(`/processes/${ID}`);
     const project = parseOpenParams("project", ID);
     expect(openRedirect(project, true, null, { normal: true })).toBe(
       `/projects/${ID}?version=normal`
