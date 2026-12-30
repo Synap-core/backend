@@ -211,12 +211,38 @@ describe("buildProposalChanges — records published into a site", () => {
     );
     // `entityIds.<n>` is the path the pod resolves to the record's name.
     expect(changes.map((c) => [c.path, c.label, c.after])).toEqual([
+      ["total", "In all", "2 items go public"],
       ["audience", "Who can read them", "Anyone who opens the site"],
       ["entityIds.0", "Record 1", id(3)],
       ["records.0", "Goes public", "Version 3, released. Fields: title, year"],
       ["entityIds.1", "Record 2", id(4)],
       ["records.1", "Goes public", "No text. No fields"],
     ]);
+  });
+});
+
+describe("buildProposalChanges — a site's configuration", () => {
+  it("says what of the project is public, and shows no raw value of it", () => {
+    const filed = (metadataFields: string[]) => ({
+      op: "configure_site",
+      audience: "public",
+      projectId: "0c000000-0000-4000-8000-000000000001",
+      metadataFields,
+      metadataFingerprint: "0".repeat(64),
+    });
+    const said = (fields: string[]) =>
+      new Map(
+        buildProposalChanges(filed(fields), "create").map((c) => [
+          c.label,
+          c.after,
+        ])
+      );
+    const rows = said(["description", "title"]);
+    expect(rows.get("Shown of the project")).toBe("Its description, its name");
+    expect(said([]).get("Shown of the project")).toBe("Nothing");
+    expect(JSON.stringify([...rows])).not.toContain(
+      "0000000000000000000000000"
+    );
   });
 });
 
@@ -245,6 +271,7 @@ describe("buildProposalChanges — charts published into a site", () => {
         "create"
       ).map((c) => [c.label, c.after]);
     expect(said([chart({})])).toEqual([
+      ["In all", "1 chart goes public"],
       ["Who can see them", "Anyone who opens the site"],
       ["Chart 1", "Papers"],
       [

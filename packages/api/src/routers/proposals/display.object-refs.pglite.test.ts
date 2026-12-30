@@ -26,6 +26,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { enrichProposalsForDisplay } from "./display.js";
+import { SITE_PUBLISH_MAX_RECORDS } from "../../services/sharing/site-service.js";
 
 const VIEWER = "viewer-1";
 const OTHER = "other-1";
@@ -155,6 +156,43 @@ describe("objectRefs — the payload's ids, as doors", () => {
         name: "Foundation",
       },
     });
+  });
+
+  it("records going onto a site: every one the viewer may open, whatever its space, and no other", async () => {
+    const elsewhere = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1,'Two',$2)`,
+      [elsewhere, VIEWER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), elsewhere, VIEWER]
+    );
+    const ids = Array.from({ length: SITE_PUBLISH_MAX_RECORDS }, () =>
+      randomUUID()
+    );
+    for (const id of ids) {
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title) values ($1,$2,$3,'lead',$4)`,
+        [id, VIEWER, elsewhere, `Lead ${id}`]
+      );
+    }
+    const asked = [HIDDEN_LEAD, ...ids.slice(1)];
+    const payload = {
+      entityIds: asked,
+      records: asked.map((entityId) => ({ entityId, versionId: null })),
+    };
+    const refs = (await refsOf({ op: "publish_records", ...payload }))!;
+    expect(refs["entityIds.0"]).toBeUndefined();
+    expect(refs[`entityIds.${ids.length - 1}`]).toEqual({
+      id: ids.at(-1),
+      kind: "entity",
+      name: `Lead ${ids.at(-1)}`,
+    });
+    expect(Object.keys(refs)).toHaveLength(ids.length - 1);
+    expect(JSON.stringify(refs)).not.toContain(HIDDEN_LEAD_NAME);
+    // Any other request keeps to its own space.
+    expect(await refsOf(payload)).toBeUndefined();
   });
 
   it("never resolves an id the viewer may not read", async () => {
