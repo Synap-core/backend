@@ -35,6 +35,10 @@ import {
   readTemplateRules,
 } from "../rules/template-rules.js";
 import { applyTemplateSkills } from "../skills/template-skills.js";
+import {
+  applyTemplateTeamRoles,
+  readTemplateTeamRoles,
+} from "../template-team-roles.js";
 import type { LayerTwoKey } from "../template-apply/layer-two-keys.js";
 import { capabilityUpdateActions } from "./capability-actions.js";
 import { catalogCapability } from "./skill-reach.js";
@@ -261,6 +265,51 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
     return out;
   },
 
+  teamRoles: async (items, at) => {
+    const said = new Map(
+      readTemplateTeamRoles(items).flatMap((d) =>
+        "invalid" in d ? [] : [[d.key, d.label.en.trim()] as const]
+      )
+    );
+    const outcomes = await applyTemplateTeamRoles({
+      userId: at.userId,
+      templateSlug: at.slug,
+      teamRoles: items,
+      dryRun: true,
+    });
+    const name = (key: string) => said.get(key) ?? humanizeToken(key);
+    return {
+      applied: outcomes.flatMap((o) =>
+        o.status === "created" ||
+        o.status === "updated" ||
+        o.status === "merged"
+          ? [
+              line(
+                "role",
+                name(o.key),
+                o.status === "created"
+                  ? ""
+                  : o.status === "merged"
+                    ? ": adds to the role already here"
+                    : UP_TO_DATE
+              ),
+            ]
+          : []
+      ),
+      kept: outcomes.flatMap((o) =>
+        o.status === "asks"
+          ? [line("role", name(o.key), ": changed on this pod, kept as it is")]
+          : []
+      ),
+      leftOut: outcomes.flatMap((o) =>
+        o.status === "not_allowed" ||
+        o.status === "name_taken" ||
+        o.status === "invalid"
+          ? [line("role", name(o.key), o.message ? `: ${o.message}` : "")]
+          : []
+      ),
+    };
+  },
   rules: async (items, at) => {
     const said = new Map(
       readTemplateRules(items).map((r) => [r.key, r.intent])

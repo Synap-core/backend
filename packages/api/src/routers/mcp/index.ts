@@ -7,6 +7,11 @@
  * This server runs as a standalone process or can be integrated into the API.
  */
 
+import {
+  maskResourceResult,
+  maskToolResult,
+  runMaskedExit,
+} from "../../access/hidden-fields.js";
 import { createLogger } from "@synap-core/core";
 import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -371,7 +376,12 @@ export function createMCPServer(
       return await readUiResource(request.params.uri, uiRenderer, uiCtx);
     }
 
-    return await resources.read(request.params.uri, userId, scopes);
+    // Hidden fields (step 5): a `synap://` resource (entity lists, thread
+    // context) leaves masked as a tool's answer does.
+    return await runMaskedExit(
+      () => resources.read(request.params.uri, userId, scopes),
+      maskResourceResult
+    );
   });
 
   // Register tool handlers
@@ -505,43 +515,53 @@ export function createMCPServer(
           defaultWorkspaceId && args.workspaceId === undefined
             ? runWithConnectionSpace(defaultWorkspaceId, fn)
             : fn();
-        const { result, notices } = await runWithCallNotices(async () => {
-          // Session attribution is resolved SERVER-SIDE in the adapter (derived
-          // from the caller's open sessions), so nothing session-shaped is spread
-          // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
-          // (derived in `tools.list()`, W-C1) — the handle a run that named no
-          // conversation keeps itself together with — and an explicit one always
-          // wins.
-          return inConnectionSpace(() =>
-            tools.execute(
-              name,
-              scopedArgs,
-              userId,
-              scopes,
-              sessionUserId,
-              agentUserId,
-              // Service-key confinement — pinned per-request through to the executor.
-              keyType,
-              keyWorkspaceId,
-              toolAccessKeyId
-                ? {
-                    keyId: toolAccessKeyId,
-                    // Related to THIS request, so a streaming transport carries it
-                    // on the call's own response stream. The HTTP door answers
-                    // JSON, which drops it: `synap_load_skill` returns the unlocked
-                    // tools' schemas, and `synap_call_tool` runs them in the same
-                    // turn.
-                    notifyToolsChanged: () =>
-                      extra.sendNotification({
-                        method: "notifications/tools/list_changed",
-                      }),
-                  }
-                : undefined,
-              // Cancelled request / closed connection — long waits stop on it.
-              extra.signal
-            )
-          );
-        });
+        // Hidden fields (step 5): the tool's answer leaves masked for the
+        // person it acts for (`access/hidden-fields.ts`); the doors it calls
+        // inside answer it whole.
+        const { result, notices } = await runMaskedExit(
+          () =>
+            runWithCallNotices(async () => {
+              // Session attribution is resolved SERVER-SIDE in the adapter (derived
+              // from the caller's open sessions), so nothing session-shaped is spread
+              // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
+              // (derived in `tools.list()`, W-C1) — the handle a run that named no
+              // conversation keeps itself together with — and an explicit one always
+              // wins.
+              return inConnectionSpace(() =>
+                tools.execute(
+                  name,
+                  scopedArgs,
+                  userId,
+                  scopes,
+                  sessionUserId,
+                  agentUserId,
+                  // Service-key confinement — pinned per-request through to the executor.
+                  keyType,
+                  keyWorkspaceId,
+                  toolAccessKeyId
+                    ? {
+                        keyId: toolAccessKeyId,
+                        // Related to THIS request, so a streaming transport carries it
+                        // on the call's own response stream. The HTTP door answers
+                        // JSON, which drops it: `synap_load_skill` returns the unlocked
+                        // tools' schemas, and `synap_call_tool` runs them in the same
+                        // turn.
+                        notifyToolsChanged: () =>
+                          extra.sendNotification({
+                            method: "notifications/tools/list_changed",
+                          }),
+                      }
+                    : undefined,
+                  // Cancelled request / closed connection — long waits stop on it.
+                  extra.signal
+                )
+              );
+            }),
+          async (answer) => ({
+            ...answer,
+            result: await maskToolResult(answer.result),
+          })
+        );
         const noted = withCallNotices(result, notices);
         return dispatchedDef
           ? withInputSchemaOnError(noted, dispatchedDef)

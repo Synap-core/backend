@@ -362,6 +362,122 @@ export class GrantRoleRepository {
     });
   }
 
+  /**
+   * The fields a team role never sees (`kind.field`, hidden fields, step 5),
+   * replaced whole (system rows included, the Owner row never). Returns the
+   * row and what it hid before; null = no such team role. The caller checks
+   * each field is real (`grantRoles.setHiddenFields`).
+   */
+  async setCannotSee(
+    id: string,
+    cannotSee: readonly string[]
+  ): Promise<{ row: GrantRoleRecord; before: string[] } | null> {
+    const [current] = await this.db
+      .select({
+        systemKey: grantRoles.systemKey,
+        cannotSee: grantRoles.cannotSee,
+      })
+      .from(grantRoles)
+      .where(
+        and(
+          eq(grantRoles.id, id),
+          eq(grantRoles.forPeople, true),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .limit(1);
+    if (!current) return null;
+    if (current.systemKey === "owner")
+      throw new TeamRoleRefusal(
+        "BAD_REQUEST",
+        "An owner is never limited: the Owner role hides nothing."
+      );
+    const row = await this.write(id, {
+      cannotSee: [...new Set(cannotSee)].sort(),
+      updatedAt: new Date(),
+    });
+    return row ? { row, before: current.cannotSee ?? [] } : null;
+  }
+
+  // ── A template's team roles (templates, 0597) ───────────────────────────
+
+  /**
+   * The live team role shipped under `templateKey` by ANY template: one role
+   * per key in the pod. A pack layered on a base template that ships the same
+   * key adds to the base's role, never a second one. The one `templateSlug`
+   * shipped wins a tie, else the oldest.
+   */
+  async findTemplateRoleByKey(
+    templateKey: string,
+    templateSlug: string
+  ): Promise<GrantRoleRecord | null> {
+    const rows: GrantRoleRecord[] = await this.db
+      .select()
+      .from(grantRoles)
+      .where(
+        and(
+          eq(grantRoles.templateKey, templateKey),
+          eq(grantRoles.forPeople, true),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .orderBy(asc(grantRoles.createdAt));
+    return rows.find((r) => r.templateSlug === templateSlug) ?? rows[0] ?? null;
+  }
+
+  /**
+   * A team role a template ships: made as `create` makes one, then stamped
+   * with where it came from (`came_from` template, its slug and key) and the
+   * fields it never sees.
+   */
+  async createFromTemplate(
+    createdBy: string,
+    input: GrantRoleInput & {
+      templateSlug: string;
+      templateKey: string;
+      cannotSee: readonly string[];
+    }
+  ): Promise<GrantRoleRecord> {
+    const row = await this.create(createdBy, { ...input, forPeople: true });
+    return (await this.write(row.id, {
+      cameFrom: "template",
+      templateSlug: input.templateSlug,
+      templateKey: input.templateKey,
+      cannotSee: [...new Set(input.cannotSee)].sort(),
+      updatedAt: new Date(),
+    }))!;
+  }
+
+  /**
+   * A template's newer version of a role no person has edited: its content
+   * replaced as `update` replaces it (holders rewritten on a change of base),
+   * its hidden fields too. It stays the template's.
+   */
+  async updateFromTemplate(
+    actorId: string,
+    id: string,
+    input: GrantRoleInput & { cannotSee: readonly string[] }
+  ): Promise<GrantRoleRecord | null> {
+    const row = await this.update(actorId, id, input);
+    if (!row) return null;
+    return this.write(id, {
+      cannotSee: [...new Set(input.cannotSee)].sort(),
+      cameFrom: "template",
+      updatedAt: new Date(),
+    });
+  }
+
+  /**
+   * A person changed a role a template shipped: it is theirs now, and a
+   * template update never overwrites it (it asks instead).
+   */
+  async markEditedByPerson(id: string): Promise<void> {
+    await this.db
+      .update(grantRoles)
+      .set({ cameFrom: "person" })
+      .where(and(eq(grantRoles.id, id), eq(grantRoles.cameFrom, "template")));
+  }
+
   private async write(
     id: string,
     set: Partial<typeof grantRoles.$inferInsert>

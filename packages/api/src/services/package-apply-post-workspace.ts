@@ -640,6 +640,12 @@ export interface PackagePostWorkspaceBody {
    * install.
    */
   skills?: unknown[];
+  /**
+   * Ready-made team roles the template ships (package `teamRoles[]`) —
+   * installed by `applyTemplateTeamRoles`. Untrusted (`unknown[]`):
+   * `readTemplateTeamRoles` is the one parser.
+   */
+  teamRoles?: unknown[];
   projectId?: string;
 }
 
@@ -1629,6 +1635,36 @@ export async function applyPackagePostWorkspace(
       });
     } catch (e) {
       result.skills = { status: "error", message: (e as Error).message };
+    }
+  }
+
+  // ── Template team roles (→ the pod's Roles list) ────────────────────────
+  // Ready-made roles the template ships (design 0c7c93e2, "Templates"),
+  // through the same door a person's role is made by. Pod-wide, installed
+  // once whatever space the template lands in; a person's edit is never
+  // overwritten (the update asks), a role is never removed, and a hidden
+  // field that is not real is named in the result.
+  if (body.teamRoles?.length) {
+    const roleSlug = body._meta?.slug;
+    try {
+      if (!roleSlug) {
+        result.teamRoles = {
+          status: "skipped",
+          message:
+            "template roles need the package identity (_meta.slug) — none was given",
+        };
+      } else {
+        const { applyTemplateTeamRoles } =
+          await import("./template-team-roles.js");
+        result.teamRoles = await applyTemplateTeamRoles({
+          userId,
+          ...(agentUserId ? { agentUserId } : {}),
+          templateSlug: roleSlug,
+          teamRoles: body.teamRoles,
+        });
+      }
+    } catch (e) {
+      result.teamRoles = { status: "error", message: (e as Error).message };
     }
   }
 

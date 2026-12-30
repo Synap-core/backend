@@ -31856,6 +31856,13 @@ export interface RefusedLatelyRow {
 	 */
 	readonly requestPermissions: readonly string[] | null;
 }
+/** What a change of hidden fields queued: the kinds, and the records. */
+export interface HiddenFieldsReindex {
+	kinds: string[];
+	records: number;
+	/** False when the queue could not be reached: the role is saved, the index is not. */
+	queued: boolean;
+}
 export interface RoleReapplyResult {
 	/** Agents written now. */
 	readonly updated: number;
@@ -66097,6 +66104,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66165,6 +66173,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66272,6 +66281,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -66299,6 +66309,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
+				stored: true;
+				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
+				updatedAt: Date;
+				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
+			};
+		}>;
+		setHiddenFields: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				cannotSee: string[];
+				id: string;
+			};
+			meta: object;
+			output: {
+				acts: TeamRoleActs;
+				base: "admin" | "editor" | "owner" | "viewer" | null;
+				cameFrom: "person" | "system" | "template" | null;
+				cannotSee?: string[] | undefined;
+				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
+				description: string;
+				forPeople: boolean;
+				grant: {
+					entityIds?: string[] | undefined;
+					expiresInDays: null;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				} | {
+					entityIds?: string[] | undefined;
+					expiresInDays: number;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				} | {
+					entityIds?: string[] | undefined;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				};
+				id: string;
+				name: string;
+				reindex: HiddenFieldsReindex;
 				scope: "person" | "pod";
 				stored: true;
 				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
@@ -66334,6 +66390,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
+				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
@@ -88378,6 +88435,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
+					teamRoles?: unknown[] | undefined;
 				};
 				linkedAgentId?: string | undefined;
 				packageSlug?: string | undefined;
@@ -88837,6 +88895,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
+					teamRoles?: unknown[] | undefined;
 					views?: {
 						colorBy?: string | undefined;
 						config?: Record<string, unknown> | undefined;

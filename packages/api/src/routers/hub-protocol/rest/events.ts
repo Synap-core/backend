@@ -4,6 +4,8 @@
  * connectors that previously polled).
  */
 
+import { maskAnswer } from "../../../access/hidden-fields.js";
+import { getRequestViewerMask } from "@synap/database";
 import { randomUUID } from "crypto";
 
 import { z } from "@hono/zod-openapi";
@@ -322,6 +324,9 @@ export function registerEventsRoutes(app: HubHono): void {
     // streamSSE so they make it into the response.
     c.header("X-Accel-Buffering", "no");
     c.header("X-Synap-Stream", "events");
+    // Hidden fields (team roles, step 5): a stream is no JSON answer the
+    // Hub exit can read, so each event leaves masked here.
+    const viewerMask = getRequestViewerMask();
 
     return streamSSE(c, async (stream) => {
       let unsubscribe: (() => void) | null = null;
@@ -389,7 +394,7 @@ export function registerEventsRoutes(app: HubHono): void {
               await stream.writeSSE({
                 event: "event",
                 id: evt.id,
-                data: JSON.stringify(evt),
+                data: JSON.stringify(await maskAnswer(evt, viewerMask)),
               });
             } catch (err) {
               logger.warn(
@@ -441,7 +446,7 @@ export function registerEventsRoutes(app: HubHono): void {
                 await stream.writeSSE({
                   event: "event",
                   id: evt.id,
-                  data: JSON.stringify(evt),
+                  data: JSON.stringify(await maskAnswer(evt, viewerMask)),
                 });
               } catch (err) {
                 logger.warn(
@@ -471,7 +476,7 @@ export function registerEventsRoutes(app: HubHono): void {
             await stream.writeSSE({
               event: "event",
               id: evt.id,
-              data: JSON.stringify(evt),
+              data: JSON.stringify(await maskAnswer(evt, viewerMask)),
             });
           } catch (err) {
             logger.warn(

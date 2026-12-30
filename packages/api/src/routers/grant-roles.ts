@@ -77,6 +77,11 @@ import {
   assertGrantInput,
 } from "../services/key-grant.js";
 import {
+  assertRealFields,
+  changedHiddenFields,
+  queueReindexForHiddenFields,
+} from "../services/hidden-fields-reindex.js";
+import {
   asTrpcError,
   assertNotWider,
   assertPersonActs,
@@ -186,6 +191,11 @@ function toRole(row: GrantRoleRecord, makers: ReadonlyMap<string, Maker>) {
     base: row.base ?? null,
     /** A team role's own answers per act (an act not named takes its base's). */
     acts: (row.acts ?? {}) as TeamRoleActs,
+    /**
+     * The fields a team role never sees, `kind.field` (hidden fields);
+     * absent when it hides none.
+     */
+    ...(row.cannotSee?.length ? { cannotSee: row.cannotSee } : {}),
     /** `system`, `template` or `person`; null for a key role. */
     cameFrom: row.cameFrom ?? null,
     /** Who made it (null when unknown). */
@@ -352,6 +362,8 @@ export const grantRolesRouter = router({
         )
       );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      // A template's role a person changed is theirs now (`template-team-roles.ts`).
+      await repo().markEditedByPerson(input.id);
       const count = (state: string) =>
         before.filter((h) => h.state === state).length;
       return {
@@ -388,7 +400,38 @@ export const grantRolesRouter = router({
       );
       const row = await door(() => repo().setActs(input.id, input.acts));
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      await repo().markEditedByPerson(input.id);
       return (await toRoles([row]))[0]!;
+    }),
+
+  /**
+   * The fields a team role never sees (hidden fields, step 5), replaced
+   * whole: each a real field of a real kind (`kind.field`). A default row's
+   * too; the Owner row's never. A pod admin, signed in as themself. What
+   * search and AI recall read is queued again for every kind it changes
+   * (`queueReindexForHiddenFields`): the answer says how many records.
+   */
+  setHiddenFields: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        cannotSee: z.array(z.string().min(3).max(200)).max(200),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      await assertManager(ctx);
+      const current = await repo().findUsable(ctx.userId, input.id);
+      if (!current?.forPeople) throw new TRPCError({ code: "NOT_FOUND" });
+      await assertRealFields(input.cannotSee);
+      const saved = await door(() =>
+        repo().setCannotSee(input.id, input.cannotSee)
+      );
+      if (!saved) throw new TRPCError({ code: "NOT_FOUND" });
+      await repo().markEditedByPerson(input.id);
+      const reindex = await queueReindexForHiddenFields(
+        changedHiddenFields(saved.before, saved.row.cannotSee ?? [])
+      );
+      return { ...(await toRoles([saved.row]))[0]!, reindex };
     }),
 
   /**

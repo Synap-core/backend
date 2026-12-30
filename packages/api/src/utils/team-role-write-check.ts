@@ -34,8 +34,18 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  entities,
+  entityFacets,
+  eq,
+  profiles,
+  hiddenFieldNames,
+  hiddenFieldRefusal,
+  hiddenFieldsAt,
+  projectIdsOfRecord,
   teamRoleRefusalSentence,
   teamRoleWriteRefusal,
+  viewerMaskOf,
+  type MaskPlace,
 } from "@synap/database";
 import { grantRequestKeys } from "@synap/governance-policy";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -44,6 +54,89 @@ import {
   grantRequestsForWrite,
   type GrantWriteInput,
 } from "./grant-write-check.js";
+
+const isBag = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * HIDDEN FIELDS (team roles, step 5): a person never writes a field their
+ * role hides from them where the record lives (or would live), nor does an AI
+ * acting for them. Asked of the fields the write NAMES (`properties`, a
+ * patch, and `deleteProperties`): a write that leaves a hidden field alone
+ * passes, whatever the record holds there. The kind is the stored record's,
+ * else the one the write names (a create, a facet's role: both are asked).
+ * Null when allowed; the refusal's words otherwise.
+ */
+export async function hiddenFieldWriteDenial(
+  personId: string,
+  write: GrantWriteInput
+): Promise<string | null> {
+  if (write.subjectType !== "entity" && write.subjectType !== "facet")
+    return null;
+  const data = write.data ?? {};
+  const named = [
+    ...(isBag(data.properties) ? Object.keys(data.properties) : []),
+    ...(Array.isArray(data.deleteProperties)
+      ? data.deleteProperties.filter((k): k is string => typeof k === "string")
+      : []),
+  ];
+  // An update pack: each item's own fields, on its own record.
+  if (Array.isArray(data.items)) {
+    for (const item of data.items) {
+      if (!isBag(item)) continue;
+      const denied = await hiddenFieldWriteDenial(personId, {
+        subjectType: "entity",
+        action: "update",
+        data: item,
+      });
+      if (denied) return denied;
+    }
+  }
+  if (named.length === 0) return null;
+  const mask = await viewerMaskOf(db, personId);
+  if (!mask) return null;
+  const kinds = new Set<string>();
+  let place: MaskPlace = {
+    workspaceId: write.workspaceId ?? null,
+    projectIds: write.projectId ? [write.projectId] : [],
+  };
+  // The record: an entity's own id, or a role's parent (`entityId`).
+  const recordId =
+    write.subjectType === "facet" ? data.entityId : (data.id ?? data.entityId);
+  if (typeof recordId === "string") {
+    const [row] = await db
+      .select({ kind: entities.type, workspaceId: entities.workspaceId })
+      .from(entities)
+      .where(eq(entities.id, recordId))
+      .limit(1);
+    if (row) {
+      kinds.add(row.kind);
+      place = {
+        workspaceId: row.workspaceId,
+        projectIds: await projectIdsOfRecord(db, recordId),
+      };
+    }
+  }
+  // A role's update names its facet: the role's own slug is its kind.
+  if (typeof data.facetId === "string") {
+    const [facet] = await db
+      .select({ kind: profiles.slug })
+      .from(entityFacets)
+      .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+      .where(eq(entityFacets.id, data.facetId))
+      .limit(1);
+    if (facet) kinds.add(facet.kind);
+  }
+  for (const k of ["profileSlug", "facetSlug", "roleSlug", "kind"] as const)
+    if (typeof data[k] === "string") kinds.add(data[k] as string);
+  const hidden = hiddenFieldsAt(mask, place);
+  // No kind known: a field hidden for ANY kind is refused (fails closed).
+  const asked = kinds.size > 0 ? [...kinds] : [null];
+  for (const field of named)
+    if (asked.some((kind) => hiddenFieldNames(hidden, kind).has(field)))
+      return hiddenFieldRefusal(field, "change");
+  return null;
+}
 
 /** What somebody whose role does not allow a write is told. */
 export function roleRefusal(roleName: string, key: string): string {
@@ -61,6 +154,9 @@ export async function teamRoleWriteDenial(
 ): Promise<string | null> {
   // Reads are the read rules' (step 3).
   if (write.action === "read") return null;
+  // A field the person cannot see is a field they cannot write (step 5).
+  const hidden = await hiddenFieldWriteDenial(personId, write);
+  if (hidden) return hidden;
   // An update pack: each record it changes, where it lives.
   if (write.subjectType === "entity" && write.action === "update_pack") {
     const items = (write.data as { items?: unknown } | null | undefined)?.items;

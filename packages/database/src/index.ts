@@ -986,6 +986,7 @@ export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/team-roles.js";
+export * from "./utils/hidden-fields.js";
 export * from "./utils/seat-role-write.js";
 export * from "./utils/outside-conversations.js";
 export * from "./utils/personal-proposal-targets.js";

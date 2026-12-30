@@ -11,6 +11,7 @@
  * returns a plain object so behaviour at both call sites stays byte-identical.
  */
 
+import { maskAnswer } from "../../access/hidden-fields.js";
 import type { AskAnswer } from "./ask.js";
 import { describeQueue, type AskQueueBlock } from "./queue-question.js";
 import { supersededByOf } from "./superseded.js";
@@ -1095,6 +1096,10 @@ export async function synthesizeAnswer(
    */
   queue?: AskQueueBlock
 ): Promise<SynthesisResult> {
+  // Hidden fields (team roles, step 5): the model writes prose for the
+  // asking person, which no exit can mask field by field, so it never reads
+  // a field hidden from them (`access/hidden-fields.ts`).
+  answers = await maskAnswer(answers);
   const { sources, context, truncated, superseded } = buildSynthesisContext(
     answers,
     question,

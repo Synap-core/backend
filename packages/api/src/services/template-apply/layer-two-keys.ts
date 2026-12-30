@@ -21,6 +21,8 @@ export const LAYER_TWO_KEYS = [
   "actionPlacements",
   "rules",
   "skills",
+  // Ready-made team roles (pod-wide, `template-team-roles.ts`).
+  "teamRoles",
 ] as const satisfies ReadonlyArray<keyof PackagePostWorkspaceBody>;
 
 /** Body keys that steer the applier but are not layer-2 content. */

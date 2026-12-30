@@ -522,6 +522,10 @@ export const PackageApplySchema = z.object({
   // each to the space's brief. Undeclared, zod STRIPS them and a Hub install
   // never links a skill — the same failure `rules` had. Untrusted on purpose.
   skills: z.array(z.unknown()).optional(),
+  // Ready-made team roles (package `teamRoles[]`) → `applyTemplateTeamRoles`.
+  // Undeclared, zod STRIPS them and no install ever ships a role. Untrusted
+  // on purpose: `readTemplateTeamRoles` is the one parser.
+  teamRoles: z.array(z.unknown()).optional(),
   // Personalities a template brings (package `personalities[]`). Carried so a
   // marketplace install sees them (it parses its body through this schema);
   // written ONLY by that install, under a person's click or approval

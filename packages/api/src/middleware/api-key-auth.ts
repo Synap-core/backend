@@ -12,7 +12,11 @@ import { t } from "../init-trpc.js";
 import { TRPCError } from "@trpc/server";
 import { apiKeyService } from "../services/api-keys.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
-import { runPersonGrantIfServed } from "../access/guest-containment.js";
+import {
+  isServedRequest,
+  runPersonGrantIfServed,
+} from "../access/guest-containment.js";
+import { trpcMaskedExit } from "../access/hidden-fields.js";
 import { createLogger } from "@synap-core/core";
 import {
   runWithProbeWrites,
@@ -208,28 +212,31 @@ export const apiKeyMiddleware = t.middleware(
             runWithGrant(grant, () =>
               // Team roles: the key never reads past its person's role.
               runPersonGrantIfServed(ctx.req, effectiveUserId, () =>
-                next({
-                  ctx: {
-                    ...ctx,
-                    userId: effectiveUserId,
-                    agentUserId,
-                    scopes: keyRecord.scope,
-                    apiKeyId: keyRecord.id,
-                    apiKeyName: keyRecord.keyName,
-                    // The key's type + workspace binding — consumed by the hub-protocol
-                    // service-key workspace confinement (resolveConfinedWorkspace). NOT an
-                    // impersonation grant: identity is always floored to keyRecord.userId.
-                    keyType: keyRecord.keyType,
-                    keyWorkspaceId: keyRecord.workspaceId,
-                    authenticated: true as const,
-                    // Architecturally enforce: hub-protocol keys are always AI-sourced.
-                    ...(isHubProtocolKey
-                      ? { source: "intelligence", isHubProtocol: true }
-                      : {}),
-                    // W1 — what this key may touch (null = no grant).
-                    grant,
-                  },
-                })
+                // Hidden fields (step 5): and its answer leaves masked.
+                trpcMaskedExit(isServedRequest(ctx.req), () =>
+                  next({
+                    ctx: {
+                      ...ctx,
+                      userId: effectiveUserId,
+                      agentUserId,
+                      scopes: keyRecord.scope,
+                      apiKeyId: keyRecord.id,
+                      apiKeyName: keyRecord.keyName,
+                      // The key's type + workspace binding — consumed by the hub-protocol
+                      // service-key workspace confinement (resolveConfinedWorkspace). NOT an
+                      // impersonation grant: identity is always floored to keyRecord.userId.
+                      keyType: keyRecord.keyType,
+                      keyWorkspaceId: keyRecord.workspaceId,
+                      authenticated: true as const,
+                      // Architecturally enforce: hub-protocol keys are always AI-sourced.
+                      ...(isHubProtocolKey
+                        ? { source: "intelligence", isHubProtocol: true }
+                        : {}),
+                      // W1 — what this key may touch (null = no grant).
+                      grant,
+                    },
+                  })
+                )
               )
             )
           )

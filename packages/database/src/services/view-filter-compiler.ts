@@ -11,7 +11,10 @@ import {
   entities,
   entityFacets,
   entityPropertyIndex,
+  profiles,
 } from "../schema/index.js";
+import { getRequestViewerMask } from "../utils/request-write-context.js";
+import { assertFieldVisible } from "../utils/hidden-fields.js";
 import { PropertyMergingService } from "./property-merging-service.js";
 import {
   facetRoleExists,
@@ -225,6 +228,29 @@ export class ViewFilterCompiler {
         scopeProfileIds,
         workspaceId
       );
+    }
+
+    // Hidden fields (team roles, step 5): a filter on a field hidden from
+    // the viewer is refused, never compiled (what it matches tells the value).
+    const mask = getRequestViewerMask();
+    if (mask) {
+      const kinds =
+        scopeProfileIds && scopeProfileIds.length > 0
+          ? (
+              await this.db
+                .select({ slug: profiles.slug })
+                .from(profiles)
+                .where(inArray(profiles.id, scopeProfileIds))
+            ).map((r: { slug: string }) => r.slug)
+          : null;
+      for (const filter of filters)
+        if (filter.field.startsWith("properties."))
+          assertFieldVisible(
+            mask,
+            kinds,
+            filter.field.slice("properties.".length),
+            "filter by"
+          );
     }
 
     const compiledFilters: SQL[] = [];

@@ -41,7 +41,9 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { AccessContext, scopedDb } from "./index.js";
 import {
   getRequestPersonGrant,
+  getRequestViewerMask,
   personReadsWholeStream,
+  personSeesWholeStream,
   runWithPersonGrantOf,
 } from "./person-grant.js";
 import type { ResolvedKeyIdentity } from "./key-identity.js";
@@ -288,7 +290,9 @@ function personReadsWholeStreamOf(
   spaceId: string | null
 ): Promise<boolean> {
   return Promise.resolve(
-    personReadsWholeStream(getRequestPersonGrant(), spaceId)
+    personReadsWholeStream(getRequestPersonGrant(), spaceId) &&
+      // Hidden fields (step 5): and sees every field the stream carries.
+      personSeesWholeStream(getRequestViewerMask(), spaceId)
   );
 }
 
@@ -319,7 +323,16 @@ async function readsRoom(p: Principal, roomId: string): Promise<boolean> {
     case "channel":
     case "view": {
       const row = await readRow(p, prefix === "channel" ? channels : views, id);
-      return row !== null && keyReachesWorkspace(p, row.workspaceId);
+      return (
+        row !== null &&
+        keyReachesWorkspace(p, row.workspaceId) &&
+        // A view's room streams its records: hidden fields refuse it too.
+        (prefix === "channel" ||
+          personSeesWholeStream(
+            getRequestViewerMask(),
+            row.workspaceId ?? null
+          ))
+      );
     }
     default:
       return false;

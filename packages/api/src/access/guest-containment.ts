@@ -127,6 +127,11 @@ export function markServedRequest(req: object): void {
   servedRequests.add(req);
 }
 
+/** Did `req` arrive over tRPC HTTP (`markServedRequest`)? */
+export function isServedRequest(req: object | null | undefined): boolean {
+  return !!req && servedRequests.has(req);
+}
+
 /**
  * The tRPC doors' entry of the person's read grant (team roles, 0597;
  * `access/person-grant.ts`): only for a request that arrived over tRPC HTTP.
