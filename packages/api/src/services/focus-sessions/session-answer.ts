@@ -1206,7 +1206,8 @@ async function wasRefusedAsRevised(
  *     "the EU one" and having it handed to the agent as if it were the pick.
  *     A choose with `allowOther` accepts it, as the typed text answer. ONE
  *     exception (founder, 28 Dec 2026): a confirm takes a reply that is only
- *     a yes or a no ({@link typedYesNo}) as that tap.
+ *     a yes or a no ({@link typedYesNo}) as that tap. A confirm's own words
+ *     ("Something else") come from its card, never from a room reply.
  *   - "ASK ABOUT IT" THREAD: the person opened a thread about this step
  *     (`askAboutSlot`) during the slot's current owed episode, before this
  *     question — the question is the agent's reply in that conversation, and
@@ -1275,6 +1276,9 @@ async function readRoomReplyAsAnswer(p: {
     return { keepOwed: false, text: p.text };
   }
   const yesNo = ask?.mode === "confirm" ? typedYesNo(p.text) : null;
+  // A confirm may take the person's own words from its card, but a plain room
+  // reply that is not a yes or a no stays conversation: the slot stays owed.
+  if (ask?.mode === "confirm" && yesNo === null) return { keepOwed: true };
   const resolved =
     yesNo === null
       ? resolveAnswer(ask, { type: "text" }, p.text)

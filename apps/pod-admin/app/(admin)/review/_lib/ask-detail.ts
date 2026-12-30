@@ -30,6 +30,7 @@ import {
   askOptionForChip,
   chooseRecommendation,
   chooseTakesOwnAnswer,
+  confirmTakesOwnAnswer,
   isRefusedAskField,
   relayRecordedAnswer,
   validateAnswerAgainstAsk,
@@ -215,7 +216,7 @@ export interface FormFieldView {
 
 export type AskControlView =
   /** Yes / No as the card draws them: icon, tone, recommended, consequence. */
-  | { mode: "confirm"; answers: AskCardAnswer[] }
+  | { mode: "confirm"; answers: AskCardAnswer[]; allowOther: boolean }
   | {
       mode: "choose";
       options: ChooseOptionView[];
@@ -330,7 +331,12 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
   if (!ask) return { mode: "legacy" };
   switch (ask.mode) {
     case "confirm":
-      return { mode: "confirm", answers: card.answers };
+      // The pod's rule, not the flag alone: open unless closed.
+      return {
+        mode: "confirm",
+        answers: card.answers,
+        allowOther: confirmTakesOwnAnswer(ask),
+      };
     case "choose": {
       const options = card.answers.map(
         ({ key, label, description, recommended, caution }) => ({
