@@ -62,7 +62,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   getDb,
   getRequestGrant,
@@ -119,6 +119,7 @@ import {
   openMemberWorkspaces,
 } from "./site-members.js";
 import { projectPublishedProperties } from "./public-read.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   RECORD_CHANGED,
   recordsAsAsked,
@@ -492,8 +493,22 @@ export type ConfigureSiteResult =
       rowsWritten: number;
     };
 
-/** The gate payload an agent's proposal stores: ids and the config, never a token. */
-function configureProposalData(plan: SitePlan) {
+/** What the site shows of its project, as one value: a request is held to it. */
+const metadataFingerprint = (
+  metadata: Record<string, string | number | boolean>
+) => createHash("sha256").update(stableStringify(metadata)).digest("hex");
+
+/**
+ * The gate payload an agent's proposal stores: ids, the config, and which
+ * fields of the project go public with one value for them (never the values:
+ * the request is read in the home space). Never a token.
+ */
+async function configureProposalData(database: Db, plan: SitePlan) {
+  const metadata = await buildSiteMetadata(
+    database,
+    plan.projectId,
+    plan.homeWorkspaceId
+  );
   return {
     id: randomUUID(),
     op: "configure_site" as const,
@@ -504,6 +519,8 @@ function configureProposalData(plan: SitePlan) {
     workspaceId: plan.homeWorkspaceId,
     homeWorkspaceId: plan.homeWorkspaceId,
     config: plan.config,
+    metadataFields: Object.keys(metadata).sort(),
+    metadataFingerprint: metadataFingerprint(metadata),
   };
 }
 
@@ -524,7 +541,7 @@ export async function configureSite(
   const plan = await planSite(database, actor.userId, req);
   // The gate sees the home space; a collection sourced from another space
   // must be within the key's grant THERE too (no grant = nothing to check).
-  const data = configureProposalData(plan);
+  const data = await configureProposalData(database, plan);
   for (const ws of plan.otherSourceWorkspaceIds) {
     const denied = await grantWriteDenial({
       subjectType: "share",
@@ -570,6 +587,8 @@ export async function applyConfigureSite(
     userId: string;
     agentUserId?: string | null;
     sourceProposalId?: string;
+    /** An approved request: `metadataFingerprint` as it was asked. */
+    held?: string;
   }
 ): Promise<Extract<ConfigureSiteResult, { status: "created" | "updated" }>> {
   const metadata = await buildSiteMetadata(
@@ -577,6 +596,13 @@ export async function applyConfigureSite(
     plan.projectId,
     plan.homeWorkspaceId
   );
+  if (opts.held !== undefined && opts.held !== metadataFingerprint(metadata)) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "What the public would see of this project (its name or its description) changed since the site was asked for, so nothing was written. Reject this request and ask for the site again.",
+    });
+  }
   const now = new Date();
   const live = await liveSiteOfProject(database, plan.projectId);
   let siteId: string;

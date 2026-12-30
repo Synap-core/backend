@@ -345,6 +345,9 @@ export const en = {
   // A field the request sets to another item the pod did not name (a bare
   // reference): the row is still drawn, so nothing is approved unseen.
   "record.otherItem": "Another item (not named here)",
+  // One of the records a request puts on a site: named whenever this reader
+  // may open it, so with no name it is one they may not.
+  "record.closedItem": "An item you can’t open",
   // The space a pod-wide record is filed for, and its two empty readings.
   "record.filedIn": "Filed in",
   "record.noSpace": "No space",
@@ -801,6 +804,7 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
   "record.otherItem": "Un autre élément (non nommé ici)",
+  "record.closedItem": "Un élément que vous ne pouvez pas ouvrir",
   "record.filedIn": "Rangé dans",
   "record.noSpace": "Aucun espace",
   "record.noDocument": "Aucun document",

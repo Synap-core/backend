@@ -85,7 +85,11 @@ export type RecordValue =
    * Another object, named by a bare id the pod did not resolve: still a row,
    * so a change that only sets such a field is never drawn as nothing.
    */
-  | { kind: "unnamed" }
+  | {
+      kind: "unnamed";
+      /** This reader may not open it: the pod names every one they may. */
+      closed?: true;
+    }
   | { kind: "tags"; items: string[] }
   /** Source code, whole: never clipped (the card may fold it, never cut it). */
   | { kind: "code"; text: string; lines: number }
@@ -415,8 +419,12 @@ export function codeValue(value: unknown): RecordValue | null {
  * Approve and Reject (review 0d30741a, must-fix 1). A machine key never gets
  * here (`isMachineKey` skipped it above).
  */
-function unnamedRef(value: unknown): RecordValue | null {
-  return describeValue(value).kind === "id" ? { kind: "unnamed" } : null;
+function unnamedRef(value: unknown, path?: string): RecordValue | null {
+  if (describeValue(value).kind !== "id") return null;
+  // One record of a list that goes public (`entityIds.<n>`).
+  return path && /^entityIds\.\d+$/.test(path)
+    ? { kind: "unnamed", closed: true }
+    : { kind: "unnamed" };
 }
 
 /** The value of one side of a change, through its type. */
@@ -723,7 +731,7 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       : fieldOp === "remove"
         ? undefined
         : (sideValue(key, change.after, def, resolved, isProperty) ??
-          unnamedRef(change.after));
+          unnamedRef(change.after, change.path));
     const before =
       rewrite || fieldOp === "add"
         ? undefined

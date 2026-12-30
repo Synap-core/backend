@@ -275,6 +275,11 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site request is malformed.");
         }
+        if (typeof inner.metadataFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the public would see of the project. Reject it and ask for the site again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -287,6 +292,7 @@ export function registerShareExecutors(): void {
           config: inner.config,
         });
         const site = await applyConfigureSite(database, plan, {
+          held: inner.metadataFingerprint,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,

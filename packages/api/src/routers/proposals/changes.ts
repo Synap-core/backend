@@ -848,11 +848,21 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
     }
   }
   if (data.op === "publish_records" && Array.isArray(data.records)) {
-    rows.push({
-      path: "audience",
-      label: "Who can read them",
-      after: "Anyone who opens the site",
-    });
+    rows.push(
+      {
+        path: "total",
+        label: "In all",
+        after:
+          data.records.length === 1
+            ? "1 item goes public"
+            : `${data.records.length} items go public`,
+      },
+      {
+        path: "audience",
+        label: "Who can read them",
+        after: "Anyone who opens the site",
+      }
+    );
     (data.records as Array<Record<string, unknown>>).forEach((r, i) => {
       const fields = Array.isArray(r.publicFields) ? r.publicFields : [];
       const text =
@@ -884,16 +894,42 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       replaces.add(key);
     }
   }
+  if (data.op === "configure_site" && Array.isArray(data.metadataFields)) {
+    const said: Record<string, string> = {
+      title: "its name",
+      description: "its description",
+    };
+    const shown = (data.metadataFields as string[])
+      .map((field) => said[field] ?? field)
+      .join(", ");
+    rows.push({
+      path: "metadataFields",
+      label: "Shown of the project",
+      after: shown ? shown[0]!.toUpperCase() + shown.slice(1) : "Nothing",
+    });
+    replaces.add("metadataFields");
+    replaces.add("metadataFingerprint");
+  }
   if (
     data.op === "publish_charts" &&
     Array.isArray(data.charts) &&
     data.charts.every((c) => typeof c?.fingerprint === "string")
   ) {
-    rows.push({
-      path: "audience",
-      label: "Who can see them",
-      after: "Anyone who opens the site",
-    });
+    rows.push(
+      {
+        path: "total",
+        label: "In all",
+        after:
+          data.charts.length === 1
+            ? "1 chart goes public"
+            : `${data.charts.length} charts go public`,
+      },
+      {
+        path: "audience",
+        label: "Who can see them",
+        after: "Anyone who opens the site",
+      }
+    );
     (data.charts as Array<Record<string, unknown>>).forEach((c, i) => {
       const at = (key: string) => `charts.${i}.${key}`;
       rows.push(
