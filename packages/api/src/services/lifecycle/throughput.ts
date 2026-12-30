@@ -74,6 +74,7 @@ export async function readThroughput(
       ? await entityListFiltersWhere({
           filters: opts.filters,
           profileSlug: input.profileSlug,
+          readerUserId: ctx.userId,
           // A role's properties live on its facet: none to filter here.
           kindProfileIds: subject.kind === "kind" ? subject.profileIds : [],
           // As the board: every space's declarations when no space is named.
