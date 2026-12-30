@@ -511,7 +511,18 @@ export interface FlowState {
   service: string | null;
   /** `add=1`: add ANOTHER account of a service that is already connected. */
   add?: boolean;
+  /**
+   * The success step only (`done`): the broker connection a sign-in just
+   * added or reconnected (`connection=`), so the step names that account,
+   * and `reconnected=1` when it replaced one. Read from the address because
+   * the connect step hands over by navigating; a wrong id names nothing.
+   */
+  connection?: string;
+  reconnected?: boolean;
 }
+
+/** A broker connection id as the address may carry it: bounded, no spaces. */
+const CONNECTION_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
 
 /** Steps written as `?step=`; the grid is the bare address. */
 const WRITTEN_STEPS: readonly FlowStep[] = [
@@ -566,7 +577,15 @@ export function readFlow(
   if (raw === "follow" && !followServiceOf(service)) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
     const add = params.get("add") === "1" ? { add: true } : {};
-    return service ? { step: raw, intent, service, ...add } : grid;
+    const connection = params.get("connection")?.trim() ?? "";
+    const landed =
+      raw === "done" && CONNECTION_ID.test(connection)
+        ? {
+            connection,
+            ...(params.get("reconnected") === "1" ? { reconnected: true } : {}),
+          }
+        : {};
+    return service ? { step: raw, intent, service, ...add, ...landed } : grid;
   }
   return { step: raw, intent, service: null };
 }
@@ -576,6 +595,8 @@ export function flowHref(flow: {
   intent?: string | null;
   service?: string | null;
   add?: boolean;
+  connection?: string | null;
+  reconnected?: boolean;
 }): string {
   const q = new URLSearchParams();
   if (flow.intent) q.set("intent", flow.intent);
@@ -587,6 +608,10 @@ export function flowHref(flow: {
     q.set("service", flow.service);
   }
   if (flow.add) q.set("add", "1");
+  if (flow.step === "done" && flow.connection) {
+    q.set("connection", flow.connection);
+    if (flow.reconnected) q.set("reconnected", "1");
+  }
   const s = q.toString();
   return s ? `/sources/add?${s}` : "/sources/add";
 }
@@ -662,15 +687,35 @@ export function readConnectParams(params: {
   };
 }
 
-/** Where the connect step goes once the account is connected. */
+/**
+ * Where the connect step goes once the account is connected. `landed` is the
+ * broker connection the wait saw land, carried only for an added account or
+ * a reconnect: a first connect has one account, which needs no naming.
+ */
 export function afterConnectHref(
   flow: { intent: string | null; add?: boolean },
   service: string,
-  returnTo: string | null
+  returnTo: string | null,
+  landed: { connectionId: string | null; replaces: string | null } = {
+    connectionId: null,
+    replaces: null,
+  }
 ): string {
+  const fresh = Boolean(flow.add || landed.replaces);
   return (
     returnTo ??
-    flowHref({ step: "done", service, intent: flow.intent, add: flow.add })
+    flowHref({
+      step: "done",
+      service,
+      intent: flow.intent,
+      add: flow.add,
+      ...(fresh && landed.connectionId
+        ? {
+            connection: landed.connectionId,
+            reconnected: Boolean(landed.replaces),
+          }
+        : {}),
+    })
   );
 }
 

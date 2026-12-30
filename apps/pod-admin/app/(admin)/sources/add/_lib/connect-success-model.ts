@@ -260,8 +260,10 @@ export function githubFacts(
 
 /**
  * The account's own name (an e-mail, a login) from the Sources list, for this
- * service. One account: its name. Several: how many (an added account cannot
- * be told from the others). None named: nothing, never invented.
+ * service. The account a sign-in just added or reconnected (`landed`, the
+ * broker connection its wait saw land): its name, even among several. Else
+ * one account: its name; several: how many. None named: nothing, never
+ * invented.
  */
 export function accountLineOf(
   services: ReadonlyArray<{
@@ -270,13 +272,21 @@ export function accountLineOf(
       provider: string;
       kind: string;
       account: string | null;
+      brokerConnectionId?: string;
     }>;
   }>,
-  service: string
+  service: string,
+  landed?: { connectionId: string } | null
 ): { kind: "one"; label: string } | { kind: "many"; n: number } | null {
   const accounts = services
     .flatMap((s) => s.connections)
     .filter((c) => c.kind === "account" && sameService(c.provider, service));
+  const added = landed
+    ? accounts
+        .find((c) => c.brokerConnectionId === landed.connectionId)
+        ?.account?.trim()
+    : undefined;
+  if (added) return { kind: "one", label: added };
   if (accounts.length > 1) return { kind: "many", n: accounts.length };
   const label = accounts[0]?.account?.trim();
   return label ? { kind: "one", label } : null;

@@ -161,6 +161,13 @@ export const ServiceConnectionSchema = z.object({
    * never a broker's connection id.
    */
   account: z.string().nullable(),
+  /**
+   * An account the CALLER owns: the broker connection it signs in through,
+   * the id a sign-in's wait sees (`connectors.connections`), so the success
+   * step names the account a sign-in just added. Absent on every other row
+   * (another member's, a key, a hook, a feed, a code host). Never shown.
+   */
+  brokerConnectionId: z.string().optional(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
@@ -222,7 +229,10 @@ export interface SourcesScope {
 type ReadRow = SourceRow & {
   /** A key-only row: the member tools of its capability. */
   keyToolIds?: string[];
-  /** A connection row: its stored account hint and its package. Neither stays on a row. */
+  /**
+   * A connection row: its stored account hint and its package. Neither stays
+   * on a row; the hint leaves only as an owned account's `brokerConnectionId`.
+   */
   accountHint?: string | null;
   /** The account's own name, read from the service (`secrets.account_label`). */
   accountLabel?: string | null;
@@ -909,6 +919,22 @@ export function isEmailShaped(hint: string): boolean {
 }
 
 /**
+ * The broker connection of an account the caller owns (its stored hint), and
+ * nothing for any other row: a teammate's broker id never leaves the pod, even
+ * to a pod admin reading `everyone`.
+ */
+function brokerConnectionOf(
+  row: ReadRow,
+  kind: ConnectionKind,
+  scope: SourcesScope
+): { brokerConnectionId?: string } {
+  if (kind !== "account" || row.store !== "connection") return {};
+  if (row.ownerUserId !== scope.userId) return {};
+  const hint = row.accountHint?.trim();
+  return hint ? { brokerConnectionId: hint } : {};
+}
+
+/**
  * The account a connection signs in as, for a person to read. A code host's
  * login is one. A mirrored broker account shows the name read from the service
  * (`account_label`); its hint is the broker's connection id, shown only if it
@@ -975,6 +1001,7 @@ function groupByService(
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
       account: accountLabelOf(row, scope),
+      ...brokerConnectionOf(row, kind, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,

@@ -82,7 +82,13 @@ import { ConnectSuccess } from "./connect-success";
 
 let root: Root | null = null;
 let host: HTMLElement;
-function open(service: string, over: { add?: boolean } = {}) {
+function open(
+  service: string,
+  over: {
+    add?: boolean;
+    landed?: { connectionId: string; reconnected: boolean };
+  } = {}
+) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -94,6 +100,7 @@ function open(service: string, over: { add?: boolean } = {}) {
         href={`/sources/service/${service}`}
         head={(title) => <h1>{title}</h1>}
         add={over.add}
+        landed={over.landed}
       />
     );
   });
@@ -160,6 +167,51 @@ describe("success", () => {
       "Verb number 1Asks you first",
     ]);
     expect(host.querySelectorAll("[data-asks-first]")).toHaveLength(1);
+  });
+
+  it("names the account a sign-in just added, among several, and says a reconnect is one", () => {
+    h.reads["connectors.sources"] = {
+      data: {
+        services: [
+          {
+            provider: "google",
+            connections: [
+              {
+                provider: "google-mail",
+                kind: "account",
+                account: "ada@x.test",
+                brokerConnectionId: "conn-ada",
+              },
+              {
+                provider: "google-mail",
+                kind: "account",
+                account: "bob@x.test",
+                brokerConnectionId: "conn-bob",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    open("gmail", {
+      add: true,
+      landed: { connectionId: "conn-bob", reconnected: false },
+    });
+    expect(host.querySelector("h1")?.textContent).toBe(
+      "Another Gmail account is connected"
+    );
+    expect(host.querySelector("[data-account-line]")?.textContent).toBe(
+      "bob@x.test"
+    );
+    act(() => root?.unmount());
+    host.remove();
+    open("gmail", {
+      landed: { connectionId: "conn-ada", reconnected: true },
+    });
+    expect(host.querySelector("h1")?.textContent).toBe("Gmail is reconnected");
+    expect(host.querySelector("[data-account-line]")?.textContent).toBe(
+      "ada@x.test"
+    );
   });
 
   it("caps a long list with Show all N, and Show all reveals the rest", () => {

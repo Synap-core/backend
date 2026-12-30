@@ -1028,6 +1028,54 @@ describe("afterConnectHref", () => {
       flowHref({ step: "done", service: "slack", intent: null })
     );
   });
+  it("carries the account an added sign-in landed, so the step names it", () => {
+    const href = afterConnectHref({ intent: null, add: true }, "gmail", null, {
+      connectionId: "conn-new",
+      replaces: null,
+    });
+    const flow = readFlow(new URL(href, "https://p.test").searchParams, {
+      isPodAdmin: false,
+    });
+    expect(flow).toMatchObject({
+      step: "done",
+      service: "gmail",
+      add: true,
+      connection: "conn-new",
+    });
+    expect(flow.reconnected).toBeUndefined();
+  });
+  it("marks a reconnect as one", () => {
+    const href = afterConnectHref({ intent: null }, "gmail", null, {
+      connectionId: "conn-new",
+      replaces: "conn-old",
+    });
+    expect(
+      readFlow(new URL(href, "https://p.test").searchParams, {
+        isPodAdmin: false,
+      })
+    ).toMatchObject({ connection: "conn-new", reconnected: true });
+  });
+  it("a first connect carries no account: there is only one", () => {
+    expect(
+      afterConnectHref({ intent: null }, "gmail", null, {
+        connectionId: "conn-new",
+        replaces: null,
+      })
+    ).toBe(flowHref({ step: "done", service: "gmail", intent: null }));
+  });
+  it("reads an account id only on the done step, and only a plain one", () => {
+    const read = (q: string) =>
+      readFlow(new URLSearchParams(q), { isPodAdmin: false });
+    expect(read("step=service&service=gmail&connection=c1")).not.toHaveProperty(
+      "connection"
+    );
+    expect(read("step=done&service=gmail&connection=a%20b")).not.toHaveProperty(
+      "connection"
+    );
+    expect(read("step=done&service=gmail&connection=c1")).toMatchObject({
+      connection: "c1",
+    });
+  });
 });
 
 describe("connectStepView", () => {

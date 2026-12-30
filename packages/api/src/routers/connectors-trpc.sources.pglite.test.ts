@@ -434,6 +434,24 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("gives an account's broker connection to its owner only, so the success step can name an added account", async () => {
+    const brokerOf = (
+      res: Awaited<ReturnType<typeof listSources>>,
+      id: string
+    ) =>
+      res.services.flatMap((s) => s.connections).find((c) => c.id === id)
+        ?.brokerConnectionId;
+    const mine = await caller(MEMBER).sources({});
+    expect(brokerOf(mine, S1)).toBe("acc-1");
+    h.admins.add(ADMIN);
+    const everyone = await caller(ADMIN).sources({ whose: "everyone" });
+    // A pod admin sees both rows, and neither broker id: they are not theirs.
+    expect(brokerOf(everyone, S1)).toBeUndefined();
+    expect(brokerOf(everyone, S2)).toBeUndefined();
+    expect(JSON.stringify(everyone)).not.toContain("acc-1");
+    expect(JSON.stringify(everyone)).not.toContain("acc-2");
+  });
+
   it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {
     await q(`update secrets set account_label = $2 where id = $1`, [
       S1,

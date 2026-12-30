@@ -224,6 +224,52 @@ describe("accountLineOf", () => {
     expect(accountLineOf(svc([null]), "gmail")).toBeNull();
     expect(accountLineOf([], "gmail")).toBeNull();
   });
+
+  const owned = [
+    {
+      provider: "google",
+      connections: [
+        {
+          provider: "google-mail",
+          kind: "account",
+          account: "a@x.test",
+          brokerConnectionId: "conn-a",
+        },
+        {
+          provider: "google-mail",
+          kind: "account",
+          account: "b@x.test",
+          brokerConnectionId: "conn-b",
+        },
+        {
+          provider: "google-mail",
+          kind: "account",
+          account: null,
+          brokerConnectionId: "conn-c",
+        },
+      ],
+    },
+  ];
+  it("names the account a sign-in just added, even among several", () => {
+    expect(accountLineOf(owned, "gmail", { connectionId: "conn-b" })).toEqual({
+      kind: "one",
+      label: "b@x.test",
+    });
+  });
+  it("counts again when the added account is not listed, or has no name", () => {
+    expect(
+      accountLineOf(owned, "gmail", { connectionId: "conn-gone" })
+    ).toEqual({ kind: "many", n: 3 });
+    expect(accountLineOf(owned, "gmail", { connectionId: "conn-c" })).toEqual({
+      kind: "many",
+      n: 3,
+    });
+  });
+  it("never names another service's account by the same broker id", () => {
+    expect(
+      accountLineOf(owned, "slack", { connectionId: "conn-a" })
+    ).toBeNull();
+  });
 });
 
 describe("verbsOf by package", () => {
