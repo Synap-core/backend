@@ -529,6 +529,8 @@ describe("a task posted into a branch, to be answered later", () => {
       body: JSON.stringify({
         role: "user",
         content: "Find the visit facts",
+        // As the agent service sends it: the person the turn acts for.
+        userId: HUMAN,
         autoRespond: true,
         metadata: { type: "dispatch_task", agentType: "researcher" },
       }),
