@@ -1663,11 +1663,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column,
     addedBy: "0597_team_roles.sql",
   })),
-  // A default row's explicit edit (0601): every read of a team role names it.
+  // A default row's explicit edit (0607): every read of a team role names it.
   {
     table: "grant_roles",
     column: "edited_at",
-    addedBy: "0601_default_role_edits.sql",
+    addedBy: "0607_default_role_edits.sql",
   },
   ...(["workspace_members", "project_members", "pod_members"] as const).map(
     (table) => ({

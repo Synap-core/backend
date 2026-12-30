@@ -44,7 +44,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
 const FILE = "0597_team_roles.sql";
-const EDITS = "0601_default_role_edits.sql";
+const EDITS = "0607_default_role_edits.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 
@@ -145,7 +145,7 @@ describe("0597 — team roles", () => {
     );
     for (const r of seeded) {
       // Its stored copy is history (0597's); what it holds is the code's,
-      // which grows with no migration (0601, `heldPermissions`).
+      // which grows with no migration (0607, `heldPermissions`).
       expect(marks.get(r.system_key!)).toBeNull();
       expect(
         heldPermissions({
@@ -263,7 +263,7 @@ describe("0597 — team roles", () => {
     }
   });
 
-  it("0601 marks as edited only a default row whose permissions differ from 0597's seed, once", async () => {
+  it("0607 marks as edited only a default row whose permissions differ from 0597's seed, once", async () => {
     const marked = async () =>
       (
         await pg.query<{ system_key: string }>(
@@ -315,7 +315,7 @@ describe("0597 — team roles", () => {
     await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
     await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it
     await fresh.exec(MIGRATION); // and so does 0597
-    await fresh.exec(read(EDITS)); // and 0601
+    await fresh.exec(read(EDITS)); // and 0607
     const shape = async (db: PGlite) => ({
       columns: (
         await db.query<{ c: string }>(

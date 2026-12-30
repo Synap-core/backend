@@ -116,7 +116,7 @@ export const grantRoles = pgTable(
     /** `system`, `template` or `person` (0597). */
     cameFrom: text("came_from").$type<TeamRoleOrigin>(),
     /**
-     * A DEFAULT row's explicit edit (0601): when an owner or admin last set its
+     * A DEFAULT row's explicit edit (0607): when an owner or admin last set its
      * permissions to something other than its member role's. NULL: the row
      * holds its member role's permissions as the code says today
      * (`heldPermissions`), so a permission added in code reaches it with no

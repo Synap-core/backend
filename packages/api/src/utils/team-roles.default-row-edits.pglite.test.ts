@@ -124,7 +124,7 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
   await h.client!.exec(migration("0597_team_roles.sql"));
-  await h.client!.exec(migration("0601_default_role_edits.sql"));
+  await h.client!.exec(migration("0607_default_role_edits.sql"));
   await h.client!.exec(`
     insert into users (id, name, user_type) values
       ('${OWNER}', 'Owner', 'human'), ('${DRIFT}', 'Drift', 'human'),

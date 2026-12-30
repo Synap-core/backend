@@ -1,4 +1,4 @@
--- 0601: a default team-role row stores only an explicit edit.
+-- 0607: a default team-role row stores only an explicit edit.
 --
 -- 0597 stored each default row's permissions as a copy of its member role's,
 -- and a row counted as edited when that copy differed from the code. The

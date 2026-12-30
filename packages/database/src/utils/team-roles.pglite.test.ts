@@ -93,7 +93,7 @@ beforeAll(async () => {
   );
   await pg.exec(read("0505_grant_roles_pod_wide.sql"));
   await pg.exec(read("0597_team_roles.sql"));
-  await pg.exec(read("0601_default_role_edits.sql"));
+  await pg.exec(read("0607_default_role_edits.sql"));
   for (const u of [ADMIN, ANA, BEN, OLA, GIL])
     await q(`INSERT INTO users (id) VALUES ($1)`, [u]);
   db = drizzle(pg, { schema });
