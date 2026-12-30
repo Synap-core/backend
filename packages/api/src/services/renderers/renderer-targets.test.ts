@@ -46,7 +46,7 @@ describe("readRendererTarget", () => {
       })
     ).toMatch(/not both/);
     expect(
-      readRendererTarget({ target: { kind: "session", id: "a" } })
+      readRendererTarget({ target: { kind: "channel", id: "a" } })
     ).toMatch(
       /must be one of: profile, capability, playbook, view, automation, run, home/
     );
