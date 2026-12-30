@@ -4891,6 +4891,7 @@
                 "maxPendingApprovals": {
                   "type": "integer"
                 },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
@@ -5663,6 +5664,7 @@
                 "maxPendingApprovals": {
                   "type": "integer"
                 },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
