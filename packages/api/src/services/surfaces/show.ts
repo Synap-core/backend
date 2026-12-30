@@ -29,6 +29,7 @@ import {
   widgetDefinitions,
 } from "@synap/database/schema";
 import { holderOfGrant } from "@synap-core/types/grants";
+import { isUuid } from "@synap-core/types/property-render";
 import { isBuiltinRenderableKey } from "@synap-core/types/renderables";
 import { OLD_DESKTOP_APP_IDS } from "@synap-core/types/surfaces";
 import type { UiFocusEvent } from "@synap-core/types/events";
@@ -89,7 +90,6 @@ const ID_FIELD = {
   place: "place",
 } as const satisfies Record<ShowKind, keyof Surface>;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Names, never an address: no slash, no colon. */
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const CELL_KEY = /^(?:(?:cell|generated):)?[a-z0-9][a-z0-9._-]{0,199}$/i;
@@ -253,7 +253,7 @@ export async function showSurface(
           ? SLUG.test(id)
           : kind === "cell"
             ? CELL_KEY.test(id)
-            : UUID.test(id));
+            : isUuid(id));
     if (!shaped) {
       return {
         ok: false,

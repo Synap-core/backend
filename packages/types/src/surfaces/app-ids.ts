@@ -2,7 +2,8 @@
  * The app ids the old desktop app (`browser/`) opens for `{kind: "app"}`: its
  * manifest's ids and the retired ones it still follows (`APP_ID_ALIASES`). The
  * pod refuses an id nobody knows. A copy, not enforced against that repo: it
- * takes no new app (maintenance only).
+ * takes no new app (maintenance only). Its developer app is left out: the generic
+ * backend names no domain, so an AI cannot open that one from here.
  */
 export const OLD_DESKTOP_APP_IDS: readonly string[] = [
   "pod-home",
@@ -11,7 +12,6 @@ export const OLD_DESKTOP_APP_IDS: readonly string[] = [
   "browser",
   "settings",
   "terminal",
-  "devplane",
   "whiteboard",
   "data",
   "activity",
