@@ -90,7 +90,14 @@ const AGENTS = Array.from({ length: 52 }, (_, i) => ({
   // 16 on a computer: 8 seeded, 8 guests.
   host: i < 16 ? COMPUTERS[i % 4]!.id : null,
 }));
+// The fixture's posture rows, frozen with the answer hash: a door added since
+// would push the last one out and renumber every rule after it.
+// `connection/delete_account` (30 Dec 2026, an agent asks to disconnect an
+// account) did: the matrix with and without it differs in no verdict, rung or
+// reason, only in the ids of the rules after it.
+const ADDED_SINCE = ["entity/delete_pack", "connection/delete_account"];
 const ACTIONS = Object.keys(REVERSIBILITY_DOOR_CLASS)
+  .filter((door) => !ADDED_SINCE.includes(door))
   .sort()
   .map((door) => door.replace("/", "."))
   .slice(0, 66);

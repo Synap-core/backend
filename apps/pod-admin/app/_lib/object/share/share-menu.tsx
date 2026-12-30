@@ -205,7 +205,7 @@ export function WithShare({
    * printed as it is.
    */
   madePage?: boolean;
-  /** The view a person can be invited to read (a view with a project). */
+  /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
@@ -246,6 +246,7 @@ export function ShareSections({
   audience,
   share,
   publicNote,
+  onPdf,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
@@ -253,12 +254,15 @@ export function ShareSections({
   share: ShareState;
   /** What a public copy would show that its owner should know, beside Publish. */
   publicNote?: ReactNode;
+  /** A made page's PDF is looked at first: PDF leads there, not to the run. */
+  onPdf?: () => void;
 }) {
   const t = exportT();
   const linkHeadingId = useId();
   const { download, person } = share;
-  // Invite is the one filled action while the person form shows.
-  const inviteFilled = person?.view.kind === "form";
+  // The next move is the one filled action: Copy link, until there is a copy
+  // to send or somebody to add.
+  const inviteFilled = person?.hasNextMove ?? false;
   return (
     <div className="flex w-full flex-col gap-4">
       <section
@@ -316,7 +320,9 @@ export function ShareSections({
           <DownloadSection
             state={download.state}
             receipt={download.receipt}
-            onAction={download.onAction}
+            onAction={(key) =>
+              key === "pdf" && onPdf ? onPdf() : download.onAction(key)
+            }
           />
         </div>
       )}

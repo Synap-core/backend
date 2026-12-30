@@ -163,6 +163,10 @@ vi.mock("@synap/database", async () => {
           ),
         }),
       }),
+      // The person's live connection of an app: nobody here holds one.
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }),
       query: {
         oauthClients: {
           findFirst: ({ where }: any) =>
@@ -183,6 +187,8 @@ vi.mock("@synap/database", async () => {
     and: (...args: unknown[]) => ({ _and: args }),
     eq: (a: unknown, b: unknown) => ({ _eq: [a, b] }),
     isNull: (a: unknown) => ({ _isNull: a }),
+    inArray: (a: unknown, b: unknown) => ({ _inArray: [a, b] }),
+    or: (...args: unknown[]) => ({ _or: args }),
     gt: (a: unknown, b: unknown) => ({ _gt: [a, b] }),
     CONTROL_PLANE_ISSUER_SCOPES: schema.CONTROL_PLANE_ISSUER_SCOPES,
     TrustedIssuerService: class {
@@ -281,6 +287,10 @@ vi.mock("../../services/app-connect.js", () => ({
   }),
   nameAppAccess: async () => null,
   reconsentViewOf: async () => null,
+  // A remembered consent (28 Dec 2026): no connection is held here, so neither
+  // is reached; named so the imports resolve.
+  assertOwnerCredential: () => undefined,
+  recordRememberedConsent: async () => undefined,
 }));
 
 // The pod admin's pod-app policy (PB4). Read for real (pod_settings) in

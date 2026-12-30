@@ -1,9 +1,9 @@
 /**
  * Round 27 of the import dogfood (independent score of round 25): a
  * 4,379-character meeting note with no "#" heading and 29 numbered outline
- * points ("2. Paymaster") was ONE section, so the one-per-section rule kept
+ * points ("2. Treasurer") was ONE section, so the one-per-section rule kept
  * one record (the longest quote, a telecom bullet) and folded the point
- * about the paymaster (a need and its options) as a restatement of the note,
+ * about the treasurer (a need and its options) as a restatement of the note,
  * only counted in the review.
  *
  *  - an outline line at the note's top level starts a section like a heading;
@@ -70,8 +70,8 @@ const run = async (title: string, body: string, entities: unknown[]) => {
 
 const TELECOM =
   "The telecom costs went up again this quarter, mostly on the roaming plans of the field team in three countries.";
-const PAYMASTER =
-  "A paymaster is needed so that people can bundle their transactions.";
+const TREASURER =
+  "A treasurer is needed so that people can bundle their bookings.";
 const STORAGE =
   "The storage nodes were moved to a new rack in the data centre, next to the backup servers and the old archive machines.";
 const STORAGE_DECISION = "Decision: we keep two copies of every file.";
@@ -91,14 +91,14 @@ const fillerPoints = (from: number, count: number): string[] =>
 // A meeting note shaped like the one of round 27: numbered points, each
 // with its lines under it, no "#" heading, well past a short note.
 const MEETING = [
-  "Weekly call with the Hashguard team.",
+  "Weekly call with the Lantern team.",
   "1. Telecom",
   `   - ${TELECOM}`,
   "   - The field team keeps using its old phones.",
   "   - The contract renews in the spring.",
-  "2. Paymaster",
-  `   - ${PAYMASTER}`,
-  "   - Options: the platform pays, a gas token, or a third party.",
+  "2. Treasurer",
+  `   - ${TREASURER}`,
+  "   - Options: the platform pays, a prepaid token, or a third party.",
   "3. Storage",
   `   - ${STORAGE}`,
   `   - ${STORAGE_DECISION}`,
@@ -116,10 +116,10 @@ describe("an outline line starts a section like a heading", () => {
     // One section before the first point, then one per point.
     expect(noteSections(MEETING)).toHaveLength(1 + 3 + 14);
     const flat = [
-      "Particles of the standard model.",
-      "- Electron",
-      "- Quarks: up and down",
-      "- A proton is two up quarks and one down",
+      "Ingredients of the country loaf.",
+      "- Rye",
+      "- Grains: oat and maize",
+      "- A crumb is two oat grains and one maize",
     ].join("\n");
     expect(noteSections(flat)).toHaveLength(1);
     // A sentence at the top level is a point of the list, not a title.
@@ -131,14 +131,14 @@ describe("an outline line starts a section like a heading", () => {
     expect(noteSections(sentences)).toHaveLength(1);
   });
 
-  it("a long outline note keeps its paymaster point next to a longer quote, and stays undescribed", async () => {
-    const { made, note, stats } = await run("Hashguard", MEETING, [
+  it("a long outline note keeps its treasurer point next to a longer quote, and stays undescribed", async () => {
+    const { made, note, stats } = await run("Lantern", MEETING, [
       record("Telecom costs went up", TELECOM),
-      record("Paymaster needed for bundled transactions", PAYMASTER),
+      record("Treasurer needed for bundled bookings", TREASURER),
     ]);
     expect(made).toEqual([
       "Telecom costs went up",
-      "Paymaster needed for bundled transactions",
+      "Treasurer needed for bundled bookings",
     ]);
     expect(stats.extractedFolded).toEqual([]);
     expect(note.description).toBeUndefined();
@@ -147,20 +147,20 @@ describe("an outline line starts a section like a heading", () => {
 
 describe("within a section, a point with signal beats a longer quote", () => {
   it("cue words in English and French", () => {
-    expect(passageSignal(PAYMASTER)).toBe(1);
+    expect(passageSignal(TREASURER)).toBe(1);
     expect(
       passageSignal(
-        "Il faut un paymaster ; les pistes : la plateforme paie, ou un jeton."
+        "Il faut un treasurer ; les pistes : la plateforme paie, ou un jeton."
       )
     ).toBe(2);
     expect(passageSignal(STORAGE_DECISION)).toBe(1);
-    expect(passageSignal("Question ouverte : qui paie le gaz ?")).toBe(1);
+    expect(passageSignal("Question ouverte : qui paie le pain ?")).toBe(1);
     expect(passageSignal(TELECOM)).toBe(0);
     expect(passageSignal(STORAGE)).toBe(0);
   });
 
   it("the decision is kept, the longer quote of its section folded, named, and the note undescribed", async () => {
-    const { made, note, stats, out } = await run("Hashguard", MEETING, [
+    const { made, note, stats, out } = await run("Lantern", MEETING, [
       record("Storage nodes moved to a new rack", STORAGE),
       record("Two copies of every file", STORAGE_DECISION),
     ]);
@@ -170,7 +170,7 @@ describe("within a section, a point with signal beats a longer quote", () => {
     expect(stats.extractedFolded).toEqual([
       {
         title: "Storage nodes moved to a new rack",
-        file: "Hashguard.md",
+        file: "Lantern.md",
         reason: "section-limit",
         keptTitle: "Two copies of every file",
       },
@@ -187,7 +187,7 @@ describe("within a section, a point with signal beats a longer quote", () => {
     const finding = report.findings.find((f) => f.id === "folded-records");
     expect(finding?.metric).toBe(1);
     expect(finding?.message).toContain(
-      '"Storage nodes moved to a new rack" (Hashguard.md: its section gives one record, and "Two copies of every file" was kept)'
+      '"Storage nodes moved to a new rack" (Lantern.md: its section gives one record, and "Two copies of every file" was kept)'
     );
   });
 });
@@ -201,7 +201,7 @@ describe("a note's limit follows its sections: six sections give six records", (
     `Section ${n} says the team met again about part ${n} of the work.`;
   const sections = Array.from({ length: 6 }, (_, k) => [
     `## Part ${k}`,
-    k === 5 ? PAYMASTER : plain(k),
+    k === 5 ? TREASURER : plain(k),
     `A second line about part ${k}, said once more.`,
     `A third line about part ${k}, for the length.`,
   ]).flat();
@@ -213,7 +213,7 @@ describe("a note's limit follows its sections: six sections give six records", (
       body,
       Array.from({ length: 6 }, (_, k) =>
         k === 5
-          ? record("Paymaster needed", PAYMASTER)
+          ? record("Treasurer needed", TREASURER)
           : record(`Part ${k}`, plain(k))
       )
     );
@@ -223,7 +223,7 @@ describe("a note's limit follows its sections: six sections give six records", (
       "Part 2",
       "Part 3",
       "Part 4",
-      "Paymaster needed",
+      "Treasurer needed",
     ]);
     const folded: DeepStructureStats["extractedFolded"] = [];
     expect(stats.extractedFolded).toEqual(folded);

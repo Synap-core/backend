@@ -7,6 +7,7 @@ import {
   decisionFailure,
   decisionReceipt,
   readApproveAnswer,
+  unmailedIn,
   readRejectAnswer,
   undoFailureReceipt,
   undoReceipt,
@@ -42,6 +43,58 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
     expect(readApproveAnswer({ success: true, alreadyApproved: true })).toEqual(
       { state: "no_effect", verb: "approve", already: true }
     );
+  });
+
+  it.each([
+    ["no_mailer", /email can’t be sent from here/],
+    ["no_answer", /may still arrive/],
+    ["not_sent", /didn’t go/],
+  ] as const)(
+    "an approved share whose invitation email is %s says so",
+    (emailIssue, words) => {
+      const read = (emailSent: boolean) =>
+        readApproveAnswer({
+          success: true,
+          effect: { applied: "verified" },
+          invitation: { emailSent, emailIssue: emailSent ? null : emailIssue },
+        });
+      expect(read(false)).toEqual({
+        state: "unmailed",
+        verb: "approve",
+        issue: emailIssue,
+      });
+      const r = decisionReceipt(read(false));
+      expect(r).toMatchObject({ title: "Request approved", tone: "default" });
+      expect(r.description).toMatch(words);
+      expect(read(true).state).toBe("applied");
+    }
+  );
+
+  it("names the way to a link that exists for what was shared, and none it doesn't know", () => {
+    const said = (on?: "page" | "project") =>
+      decisionReceipt(
+        readApproveAnswer({
+          success: true,
+          invitation: { on, emailSent: false, emailIssue: "not_sent" },
+        })
+      ).description;
+    expect(said("page")).toMatch(/stop sharing the page with them/);
+    // A project share has no stop in the panel (`person-section.tsx`).
+    expect(said("project")).toMatch(/no link to copy/);
+    expect(said("project")).not.toMatch(/stop sharing/);
+    expect(said()).not.toMatch(/link/);
+  });
+
+  it("a batch says how many invitations may not have been emailed", () => {
+    const unmailed = unmailedIn([
+      { invitation: { emailSent: false, emailIssue: "not_sent" } },
+      { invitation: { emailSent: true, emailIssue: null } },
+      {},
+    ]);
+    expect(unmailed).toBe(1);
+    expect(
+      batchApproveReceipt({ approved: 3, failed: 0, unmailed }).description
+    ).toBe("1 invitation may not have been emailed.");
   });
 
   it("a partial application is not 'Request approved'", () => {

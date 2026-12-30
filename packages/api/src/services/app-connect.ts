@@ -41,6 +41,7 @@ import {
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
+  ownsSpaceWhere,
 } from "@synap/database";
 import {
   APP_PERSON_KEY_TYPE,
@@ -484,10 +485,7 @@ async function spacesOwnerMayWriteIn(
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(
-        and(
-          inArray(workspaces.id, [...ids]),
-          eq(workspaces.ownerId, ownerUserId)
-        )
+        and(inArray(workspaces.id, [...ids]), ownsSpaceWhere(ownerUserId))
       ),
     db
       .select({ id: workspaceMembers.workspaceId })
@@ -1870,6 +1868,13 @@ export async function connectOAuthApp(args: {
    * (`resolveAskPairs`): the short consent, whose approval ADDS.
    */
   ask?: readonly AppApprovedRequest[];
+  /**
+   * What the screen offered (permissions, pod-wide, pod place, templates),
+   * recorded as what the person answered (`recordConsentedDocument`). Absent:
+   * `permissions` and `podWide`. Null: the person answered nothing (an admin
+   * approved the app for the pod), so any earlier record is forgotten.
+   */
+  answered?: AccessAsked | null;
 }): Promise<{ appId: string; publicId: string; proposalId: string }> {
   assertOwnerCredential("connect an app", {
     agentUserId: args.ctx.agentUserId,
@@ -2006,11 +2011,117 @@ export async function connectOAuthApp(args: {
   // Synap app acts as them only while its document is unchanged
   // (`consentedDocumentHolds`). The consent screen was rendered from the
   // cached document this authorization just validated.
-  const { currentDocumentSha256 } =
-    await import("../routers/oauth/app-client.js");
-  const documentSha256 = await currentDocumentSha256(args.oauthClientId);
-  if (documentSha256) await repo.setConsentedDocument(app.id, documentSha256);
+  await recordConsentedDocument(repo, app.id, args.oauthClientId, {
+    asked:
+      args.answered !== undefined
+        ? args.answered
+        : {
+            permissions: args.permissions,
+            podWide: args.podWide ?? [],
+            podPlace: [],
+            templates: [],
+          },
+    ...(add ? { added: args.ask!.map((a) => a.permission) } : {}),
+  });
   return { appId: app.id, publicId: app.publicId, proposalId: proposal.id };
+}
+
+/**
+ * Record what a consent was given to, on the connection (founder, 28 Dec
+ * 2026: a signed-in app may reopen on another device with no new screen):
+ * the document's whole hash (the older check), its structural hash
+ * (`structuralDocumentSha256`), the name the person saw, and what the app
+ * asked, so a later sign-in can tell "already answered" from "asks for more"
+ * (`rememberedConnection`, consent.ts).
+ *
+ * A full consent records everything the screen offered (a permission left
+ * unticked was answered). A short ask (`added`) only ADDS what it showed to
+ * what was recorded before, and records nothing when nothing was: the person
+ * has then seen only part of the offer, so the next sign-in shows the screen.
+ */
+async function recordConsentedDocument(
+  repo: AppRepository,
+  appId: string,
+  oauthClientId: string,
+  consent: {
+    asked: {
+      permissions: readonly string[];
+      podWide: readonly string[];
+      podPlace?: readonly string[];
+      templates?: readonly string[];
+    } | null;
+    /** The permissions a short ask added. */
+    added?: readonly string[];
+  }
+): Promise<void> {
+  const { currentDocumentSha256, currentStructuralSha256, consentedAskOf } =
+    await import("../routers/oauth/app-client.js");
+  const { findClient } = await import("../routers/oauth/store.js");
+  const documentSha256 = await currentDocumentSha256(oauthClientId);
+  if (!documentSha256) return;
+  const client = await findClient(oauthClientId);
+  const uniq = (xs: readonly string[]) => [...new Set(xs)].sort();
+  let asked: {
+    permissions: string[];
+    podWide: string[];
+    podPlace: string[];
+    templates: string[];
+  } | null;
+  if (!consent.asked) {
+    asked = null;
+  } else if (consent.added) {
+    const offered = consent.asked;
+    const before = consentedAskOf((await repo.get(appId))?.metadata);
+    const added = new Set(consent.added);
+    asked = before
+      ? {
+          permissions: uniq([...before.permissions, ...added]),
+          podWide: uniq([
+            ...before.podWide,
+            ...offered.podWide.filter((p) => added.has(p)),
+          ]),
+          podPlace: uniq([
+            ...before.podPlace,
+            ...(offered.podPlace ?? []).filter((p) => added.has(p)),
+          ]),
+          templates: before.templates,
+        }
+      : null;
+  } else {
+    asked = {
+      permissions: uniq(consent.asked.permissions),
+      podWide: uniq(consent.asked.podWide),
+      podPlace: uniq(consent.asked.podPlace ?? []),
+      templates: uniq(consent.asked.templates ?? []),
+    };
+  }
+  await repo.setConsentedDocument(appId, documentSha256, {
+    structuralSha256: await currentStructuralSha256(oauthClientId),
+    clientName: client?.clientName ?? null,
+    asked,
+  });
+}
+
+/**
+ * A sign-in on a new browser went through on the consent already given: the
+ * audit line says so (`reuse_consent`).
+ */
+export async function recordRememberedConsent(args: {
+  appId: string;
+  ownerUserId: string;
+  oauthClientId: string;
+}): Promise<void> {
+  const repo = new AppRepository(db);
+  const app = await repo.get(args.appId);
+  if (!app) return;
+  const found = await repo.getByPublicId(app.publicId);
+  if (!found) return;
+  await recordAppEvent(
+    found,
+    args.ownerUserId,
+    APP_EVENT_ACTIONS.reusedConsent,
+    { via: "oauth-remembered", oauthClientId: args.oauthClientId }
+  );
 }
 
 /**
@@ -4090,10 +4201,10 @@ export async function connectOAuthAppAccess(args: {
       message: "The connection could not be approved.",
     });
   }
-  const { currentDocumentSha256 } =
-    await import("../routers/oauth/app-client.js");
-  const documentSha256 = await currentDocumentSha256(args.oauthClientId);
-  if (documentSha256) await repo.setConsentedDocument(app.id, documentSha256);
+  await recordConsentedDocument(repo, app.id, args.oauthClientId, {
+    asked: args.asked,
+    ...(args.add ? { added: args.add.permissions } : {}),
+  });
   return { appId: app.id, publicId: app.publicId, proposalId: proposal.id };
 }
 

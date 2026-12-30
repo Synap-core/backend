@@ -58,6 +58,7 @@ import { personalitiesRouter } from "./routers/personalities.js";
 import { knowhowRouter } from "./routers/knowhow.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
+import { handsOffWindowsRouter } from "./routers/hands-off-windows.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
 import { guidelinesRouter } from "./routers/guidelines.js";
 import { govConfigRouter } from "./routers/gov-config.js";
@@ -104,6 +105,7 @@ import { artifactsRouter } from "./routers/artifacts.js";
 import { projectsRouter } from "./routers/projects.js";
 import { outputsRouter } from "./routers/outputs.js";
 import { tracksRouter } from "./routers/tracks.js";
+import { sendLineRouter } from "./routers/send-line.js";
 import { lifecycleRouter } from "./routers/lifecycle.js";
 import { flowRouter } from "./routers/flow.js";
 import { workersRouter } from "./routers/workers.js";
@@ -214,6 +216,8 @@ export const coreRouter = router({
   knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
+  // The person's hands-off window over deploy approvals (0595).
+  handsOffWindows: handsOffWindowsRouter,
   governanceCeilings: governanceCeilingsRouter,
   guidelines: guidelinesRouter,
   govConfig: govConfigRouter,
@@ -265,6 +269,7 @@ export const coreRouter = router({
   projects: projectsRouter,
   outputs: outputsRouter,
   tracks: tracksRouter,
+  sendLine: sendLineRouter,
   lifecycle: lifecycleRouter,
   flow: flowRouter,
   workers: workersRouter,

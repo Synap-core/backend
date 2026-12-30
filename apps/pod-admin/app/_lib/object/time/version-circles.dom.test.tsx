@@ -5,7 +5,7 @@
  * person; each mark a button named in words. A press opens its card (who,
  * when, what changed) with Compare with now and Open this version. The
  * release flag shows only when there is something to release and the pod lets
- * this reader. One version is one quiet circle.
+ * this reader; before a first release it is a button in words.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -175,16 +175,66 @@ describe("the version line", () => {
     expect(button(/^Version by Claude \(agent\), /)).toBeDefined();
   });
 
-  it("shows none of the old words", () => {
-    draw({ model: modelOf([row("a-2", 5), row("a-1", 10)]) });
-    const text = document.body.textContent ?? "";
-    for (const key of [
-      "versions.working",
-      "versions.working.mark",
-      "versions.none.title",
-      "versions.none.body",
-    ] as const)
-      expect(text).not.toContain(en[key]);
+  it("a release compares with the one before it", () => {
+    const R2 = row("r-2", 100, {
+      kind: "release",
+      releaseNumber: 2,
+      releasedBy: "u-1",
+      releasedAt: AGO(90),
+    });
+    const onOpen = draw({ model: modelOf([R2, R1]) });
+    act(() => button(/^Release 2, /)!.click());
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-version-compare-previous="r-2"]'
+        )!
+        .click()
+    );
+    expect(onOpen).toHaveBeenLastCalledWith({ at: "r-2", compare: "r-1" });
+  });
+
+  it("reading an older release: one more mark after it opens the newer one", () => {
+    const R2 = row("r-2", 100, {
+      kind: "release",
+      releaseNumber: 2,
+      releasedBy: "u-1",
+      releasedAt: AGO(90),
+    });
+    const model = modelOf([R2, row("a-0", 200), R1]);
+    draw({ model });
+    expect(marks()).toEqual(["release", "draft", "release"]);
+    draw({ model, reading: { at: "r-2", compare: null } });
+    expect(marks()).toEqual(["release", "draft", "release"]);
+    // The address may name the release by its number.
+    const onOpen = draw({ model, reading: { at: "1", compare: null } });
+    expect(marks()).toEqual(["release", "newer", "draft", "release"]);
+    act(() => button(/^A newer release exists: v2\.$/)!.click());
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('[data-version-newer="r-2"]')!
+        .click()
+    );
+    expect(onOpen).toHaveBeenLastCalledWith({ at: "r-2", compare: null });
+  });
+
+  it("loading keeps its place; a failed read says so with Try again", () => {
+    const retry = vi.fn();
+    const empty = modelOf([]);
+    draw({ model: { ...empty, status: "loading" } });
+    expect(
+      document.querySelector('[data-version-line="loading"]')
+    ).not.toBeNull();
+    draw({ model: { ...empty, status: "failed", retry } });
+    expect(document.body.textContent).toContain(en["versions.failed"]);
+    act(() => document.querySelector<HTMLButtonElement>("button")!.click());
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("stale keeps the marks and says they may be out of date", () => {
+    draw({ model: { ...FULL, stale: true } });
+    expect(marks()).toHaveLength(3);
+    expect(document.body.textContent).toContain(en["versions.stale"]);
   });
 
   it("a press opens the card: who, what changed, compare and open", () => {
@@ -245,16 +295,26 @@ describe("the release flag", () => {
 });
 
 describe("the first version", () => {
-  it("is one quiet circle with a faint line, and nothing to do", () => {
-    draw({ model: modelOf([row("a-1", 10)]), canRelease: true });
+  const one = modelOf([row("a-1", 10)]);
+
+  it("is one quiet circle with a faint line", () => {
+    draw({ model: one });
     expect(marks()).toEqual(["draft"]);
     expect(document.body.textContent).toContain(en["line.first"]);
     expect(document.querySelector("[data-make-release]")).toBeNull();
   });
 
-  it("no version and nothing waiting draws nothing", () => {
+  it("invites who may release to make the first one, in words", () => {
+    draw({ model: one, canRelease: true });
+    expect(document.querySelector("[data-make-release]")?.textContent).toBe(
+      en["release.make"]
+    );
+    expect(document.body.textContent).not.toContain(en["line.first"]);
+  });
+
+  it("no version and nothing waiting says so", () => {
     draw({ model: modelOf([]) });
-    expect(document.querySelector("[data-version-line]")).toBeNull();
+    expect(document.body.textContent).toContain(en["chip.none"]);
   });
 });
 

@@ -163,6 +163,8 @@ import type { WorkspaceDefinitionInput } from "./create-workspace-from-definitio
 import {
   resolvePropertyTargetProfiles,
   ownPropertyDef,
+  declaredTargetConstraints,
+  declaredTargetSlugs,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
 import {
@@ -174,6 +176,7 @@ import { readTemplateState, writeTemplateState } from "./template-state.js";
 import {
   KIND_PACKAGE_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
+  decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
@@ -207,8 +210,10 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
+import { resolvePropertyLabel } from "./property-presentation.js";
 import {
   mergeTemplateStates,
+  requirementsGained,
   statePartValue,
   statePartsOf,
   type StatePart,
@@ -503,6 +508,29 @@ export interface ReconcileReport {
       profile: string;
       slug: string;
       added: Array<{ key: string; label: string }>;
+      /**
+       * States the field already had that gain a requirement
+       * (`requirementsGained`): each `option` as it is after, with only what
+       * it gains. Absent when none does.
+       */
+      requiresAdded?: Array<{
+        key: string;
+        option: StoredEnumOption;
+        blockerKeys: string[];
+      }>;
+    }>;
+    /**
+     * Fields whose name the template changed (`decideTemplateName`):
+     * `follows` = this pass writes the template's name (it still held one the
+     * template gave before), `kept` = the person's own name stays. Absent when
+     * none.
+     */
+    labelsChanged?: Array<{
+      profile: string;
+      slug: string;
+      from: string;
+      to: string;
+      outcome: "follows" | "kept";
     }>;
     /**
      * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
@@ -849,6 +877,7 @@ function templateTypeKeys(type: {
     role?: unknown;
     relation?: string;
     targetProfileSlug?: string;
+    targetProfileSlugs?: readonly string[];
     constraints?: unknown;
     enumOptions?: unknown;
     enumValues?: unknown;
@@ -869,7 +898,12 @@ function templateTypeKeys(type: {
         ? [templateItemKey.starts(kind, p.slug)]
         : []),
       ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
-      ...(p.targetProfileSlug ? [templateItemKey.points(kind, p.slug)] : []),
+      ...(declaredTargetSlugs(p).length > 0
+        ? [templateItemKey.points(kind, p.slug)]
+        : []),
+      ...(declaredTargetSlugs(p).length > 1
+        ? [templateItemKey.alsoPoints(kind, p.slug)]
+        : []),
       ...(p.relation ? [templateItemKey.links(kind, p.slug)] : []),
       ...(
         normalizeEnumOptions(p.enumOptions) ??
@@ -2402,6 +2436,51 @@ export async function reconcileWorkspaceFromDefinition(
             templateType: String(prop.valueType),
           });
         } else {
+          // Its name follows the template by the one naming rule
+          // (`decideTemplateName`): renamed only while it still holds a name
+          // the template says it gave before (`formerNames`); a person's own
+          // name (`displayName`, or a label no former name explains) stays.
+          if (!takesAll && (isOurs || live.workspaceId === workspaceId)) {
+            const hints = (live.uiHints ?? {}) as Record<string, unknown>;
+            const shown = resolvePropertyLabel(live);
+            const declared = prop.label?.trim();
+            const decision = declared
+              ? decideTemplateName({
+                  live: shown,
+                  declared,
+                  formerNames: readFormerNames(prop.formerNames),
+                })
+              : "same";
+            const theirs =
+              typeof hints.displayName === "string" &&
+              !!hints.displayName.trim();
+            const change = {
+              profile: profile.slug,
+              slug: prop.slug,
+              from: shown,
+              to: declared ?? shown,
+            };
+            if (decision === "yours" || (decision === "rename" && theirs))
+              (report.properties.labelsChanged ??= []).push({
+                ...change,
+                outcome: "kept",
+              });
+            else if (decision === "rename") {
+              const line = `Field "${shown}" (${profile.displayName}) becomes "${declared}"`;
+              if (sharedKind && live.workspaceId !== workspaceId)
+                forAdmin.push({ what: "value", profile: sharedKind, line });
+              else if (mayChange(line, true)) {
+                if (!dryRun)
+                  await propDefRepo.update(live.id, {
+                    uiHints: { ...(live.uiHints ?? {}), label: declared },
+                  });
+                (report.properties.labelsChanged ??= []).push({
+                  ...change,
+                  outcome: "follows",
+                });
+              }
+            }
+          }
           // Same slug + same type → the property EXISTS. Its options take what
           // the template changed and keep what the person did
           // (`mergeTemplateStates`). An install takes a plain UNION: template
@@ -2571,10 +2650,17 @@ export async function reconcileWorkspaceFromDefinition(
                 });
               }
               if (weighed) holdStates(prop, weighed.states);
+              // What a state the records already stand in now requires: the
+              // preview counts who it makes wait (`requirementsAdded`).
+              const gained = requirementsGained(
+                liveOptions ?? [],
+                mergedOptions ?? []
+              );
               report.properties.enumsUpdated.push({
                 profile: profile.slug,
                 slug: prop.slug,
                 added,
+                ...(gained.length > 0 ? { requiresAdded: gained } : {}),
               });
             } else {
               report.properties.skipped.push({
@@ -2702,9 +2788,7 @@ export async function reconcileWorkspaceFromDefinition(
         // never ran.
         const propConstraints: Record<string, unknown> = buildStoredConstraints(
           prop,
-          prop.targetProfileSlug
-            ? { targetProfileSlug: prop.targetProfileSlug }
-            : undefined
+          declaredTargetConstraints(prop)
         );
         const propDef = await writeItem(
           `Field ${fieldName(profile.slug, prop.slug)}`,
@@ -3038,6 +3122,30 @@ export async function reconcileWorkspaceFromDefinition(
     hold(key, t.targetProfileSlug);
     return mayChange(line);
   };
+  /**
+   * The other kinds a field points to, beside its first: a value like any
+   * other (`follow`), so kinds a person took off stay off, and an update adds
+   * only what the template gives anew. Never a removal: the pass only adds.
+   */
+  const mayWiden: NonNullable<
+    Parameters<typeof resolvePropertyTargetProfiles>[0]["widen"]
+  > = (t, here, says, onType) => {
+    const key = templateItemKey.alsoPoints(t.profile, t.slug);
+    const line = `${fieldName(t.profile, t.slug)} also points to ${says
+      .map((k) => `"${kindName(k)}"`)
+      .join(", ")}`;
+    if (ofAdded(t.profile)(t)) return comesWith(key, says.join(","));
+    if (!takesAll)
+      return follow(
+        key,
+        line,
+        here.join(","),
+        says.join(","),
+        onType ? sharedKindOf(t.profile) : undefined
+      );
+    hold(key, says.join(","));
+    return here.join(",") === says.join(",") ? false : mayChange(line);
+  };
   /** A start says nothing of the fields it does not complete. */
   const completes = (p: { profile: string; slug: string }) =>
     !!accepted || ofAdded(p.profile)(p);
@@ -3048,6 +3156,7 @@ export async function reconcileWorkspaceFromDefinition(
     profileRepo,
     propDefRepo,
     decide: mayPoint,
+    widen: mayWiden,
     dryRun,
   });
   report.properties.targets = {
@@ -3058,8 +3167,11 @@ export async function reconcileWorkspaceFromDefinition(
     const key = templateItemKey.points(u.profile, u.slug);
     // Not written: it is not on the record, and the next update tries again.
     if (u.reason === "write-failed") {
-      delete report.items.held[key];
-      delete report.items.added[key];
+      const also = templateItemKey.alsoPoints(u.profile, u.slug);
+      for (const k of [key, also]) {
+        delete report.items.held[k];
+        delete report.items.added[k];
+      }
     }
     // A type this dry run would create has no row to point to yet.
     if (

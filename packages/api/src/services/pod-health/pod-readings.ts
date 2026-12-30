@@ -20,6 +20,7 @@ import {
   readBackupStatus,
 } from "@synap/database";
 import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
+import { lateClosedFiles } from "@synap/jobs/workers/closed-files-in-search.js";
 import { countLegacyInboundSecrets } from "../webhooks/move-legacy-inbound-secrets.js";
 import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
@@ -324,6 +325,18 @@ function eventLoopP99Ms(): number | null {
   }
 }
 
+async function closedFiles(
+  engine: PodOwnReadings["search"]
+): Promise<PodOwnReadings["closedFiles"]> {
+  if (engine === null || engine.status === "not_ready") return null;
+  try {
+    return await lateClosedFiles();
+  } catch (err) {
+    logger.warn({ err }, "Could not count the files search still shows");
+    return null;
+  }
+}
+
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
   const [pg, size, bk, sr, cons, jobs, ext, queues, vault, events] =
     await Promise.all([
@@ -349,6 +362,7 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     timescaleExtension: ext,
     scheduledQueues: queues,
     webhookSecrets: vault,
+    closedFiles: await closedFiles(sr),
     eventLog: events,
   };
 }

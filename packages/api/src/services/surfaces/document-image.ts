@@ -1,6 +1,6 @@
 /**
  * One image of a markdown document, as its bytes (`documents.image`, frame
- * contract 65; the answer and its words: `@synap-core/types/cell-bridge`
+ * contract 71; the answer and its words: `@synap-core/types/cell-bridge`
  * `document-image.ts`).
  *
  * WHO MAY READ WHAT

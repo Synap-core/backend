@@ -37,7 +37,24 @@ import {
   ConnectionNotFoundError,
   ConnectionUnreadError,
 } from "../services/sources/read-connection.js";
-import { isSignedInPerson } from "../utils/signed-in-person.js";
+import {
+  assertSignedInPerson,
+  isSignedInPerson,
+} from "../utils/signed-in-person.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
+import { requireUserId } from "../utils/user-scoped.js";
+import {
+  APP_RETURN_MAX_CHARS,
+  appReturnFor,
+} from "../connectors/app-return.js";
+import {
+  readTeamTools,
+  updateTeamTools,
+  TEAM_TOOLS_MAX,
+  TEAM_TOOL_KEY_MAX,
+  teamToolRefusal,
+  visibleProviders,
+} from "../connectors/team-tools.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -154,6 +171,10 @@ import {
   applySetupOffers,
   ApplySetupOffersInputSchema,
 } from "../services/capabilities/apply-setup-offers.js";
+import {
+  DeclineSetupOffersInputSchema,
+  declineSetupOffers,
+} from "../services/capabilities/declined-setup-offers.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
 import {
   resolveServiceName,
@@ -535,22 +556,30 @@ async function listProviders(ctx: Context & { userId: string }) {
     resolved.broker,
     listed.connections
   );
+  // The team's choice of tools (`connectors/team-tools.ts`): a member sees the
+  // offered tools and the accounts they already hold; an owner or admin, all.
+  const teamTools = await readTeamTools();
+  const admin = teamTools.restricted && (await isPodAdmin(ctx.userId));
   return {
     providers: annotateProviderPendingInstall(
-      declared.integrations.map((i) => ({
-        id: i.uniqueKey,
-        provider: i.provider,
-        displayName: i.displayName,
-        // The ONE name a surface shows: the service, never the broker
-        // (Sources wave 9783abbc, defect 6).
-        sourceName: sourceDisplayName({
-          provider: i.uniqueKey,
-          capabilityName: i.displayName,
-          fallback: i.provider,
-        }),
-        ...deriveProviderConnection(providerConn, i.uniqueKey),
-        syncKinds: syncKindsByProvider.get(i.uniqueKey),
-      })),
+      visibleProviders(
+        declared.integrations.map((i) => ({
+          id: i.uniqueKey,
+          provider: i.provider,
+          displayName: i.displayName,
+          // The ONE name a surface shows: the service, never the broker
+          // (Sources wave 9783abbc, defect 6).
+          sourceName: sourceDisplayName({
+            provider: i.uniqueKey,
+            capabilityName: i.displayName,
+            fallback: i.provider,
+          }),
+          ...deriveProviderConnection(providerConn, i.uniqueKey),
+          syncKinds: syncKindsByProvider.get(i.uniqueKey),
+        })),
+        teamTools,
+        admin
+      ),
       pendingInstall
     ),
     connectorLimit: -1,
@@ -580,6 +609,61 @@ export const connectorsRouter = router({
   providers: protectedProcedure
     .input(cpUrlInput)
     .query(({ ctx }) => listProviders(ctx)),
+
+  /**
+   * "Outils proposés à l'équipe": the tools the pod's owner or admin lets the
+   * team connect their own accounts to (`connectors/team-tools.ts`).
+   * `restricted: false` = never chosen, every tool is offered. Any signed-in
+   * member reads it (they see only what is offered to them anyway);
+   * `canManage` says whether this caller may change it.
+   */
+  teamTools: protectedProcedure.query(async ({ ctx }) => ({
+    ...(await readTeamTools()),
+    canManage: await isPodAdmin(requireUserId(ctx.userId)),
+  })),
+
+  /**
+   * Where an APP asked to send the person back after they connect a tool
+   * (`connect?return=<https>&app=<id>`, built by the pod's providers door for
+   * an app). The address is followed only when it is one the app registered
+   * (`connectors/app-return.ts`: https, its origin equal to the origin of a
+   * registered redirect URI); `href: null` = stay in pod admin.
+   */
+  appReturn: protectedProcedure
+    .input(
+      z.object({
+        app: z.string().min(1).max(200),
+        return: z.string().min(1).max(APP_RETURN_MAX_CHARS),
+      })
+    )
+    .query(async ({ input }) => ({
+      href: await appReturnFor(input.app, input.return),
+    })),
+
+  /**
+   * Choose the offered tools: `offered` = the provider keys (`providers[].id`),
+   * `null` = offer every tool again. A pod admin signed in in person (never an
+   * agent, a key or a Hub call, as the dictation engines).
+   */
+  setTeamTools: podAdminProcedure
+    .input(
+      z.object({
+        offered: z
+          .array(z.string().min(1).max(TEAM_TOOL_KEY_MAX))
+          .max(TEAM_TOOLS_MAX)
+          .nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can choose the tools offered to the team."
+      );
+      return {
+        ...(await updateTeamTools(requireUserId(ctx.userId), input.offered)),
+        canManage: true,
+      };
+    }),
 
   /**
    * List the user's live connections. A failed read THROWS — an empty array
@@ -755,6 +839,20 @@ export const connectorsRouter = router({
         }
         effectiveProvider = own.provider;
         replacing = listed.connections;
+      }
+
+      // The team's choice of tools (`connectors/team-tools.ts`): a member
+      // starts a NEW connection only to an offered tool. A reconnect of an
+      // account they hold, and an owner or admin, are never refused.
+      if (!replacing) {
+        const notOffered = await teamToolRefusal(ctx.userId, effectiveProvider);
+        if (notOffered) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: notOffered.error,
+            cause: { reasonCode: notOffered.code },
+          });
+        }
       }
 
       let session: Awaited<ReturnType<ConnectionBroker["createSession"]>>;
@@ -1624,8 +1722,8 @@ export const connectorsRouter = router({
    */
   intakeOffers: protectedProcedure
     .input(IntakeOffersInputSchema)
-    .query(({ ctx, input }) =>
-      listIntakeOffers({
+    .query(async ({ ctx, input }) => {
+      const result = await listIntakeOffers({
         userId: ctx.userId,
         caller: ctx,
         intake: input.intake,
@@ -1633,8 +1731,25 @@ export const connectorsRouter = router({
         ...(isPersonSession(ctx)
           ? { readCodeHost: () => readCodeHostState(ctx.userId) }
           : {}),
-      })
-    ),
+      });
+      // The team's choice of tools: an offer a member may not start is not
+      // drawn (what they already hold stays). `listProviders` already
+      // narrowed the broker's own; this narrows the installed and catalog
+      // offers that name the same provider.
+      const teamTools = await readTeamTools();
+      if (!teamTools.restricted || (await isPodAdmin(ctx.userId))) {
+        return result;
+      }
+      return {
+        ...result,
+        offers: result.offers.filter(
+          (o) =>
+            o.state === "connected" ||
+            !o.providerId ||
+            teamTools.offered.includes(o.providerId)
+        ),
+      };
+    }),
 
   /**
    * "Set up for you" after a tool is connected: the automations and playbooks
@@ -1738,6 +1853,19 @@ export const connectorsRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
       return result;
     }),
+
+  /**
+   * "Not now" on the setup offers (decision 6fa8eb11): remembers these offers
+   * as declined for the caller, so `setupOffers` leaves them out from now on,
+   * including after a second account of the same tool. Nothing is switched off
+   * or removed: the automation or playbook keeps its own page, a package stays
+   * in the market. The caller's own preferences row only.
+   */
+  declineSetupOffers: protectedProcedure
+    .input(DeclineSetupOffersInputSchema)
+    .mutation(({ ctx, input }) =>
+      declineSetupOffers({ userId: ctx.userId }, input.offers)
+    ),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

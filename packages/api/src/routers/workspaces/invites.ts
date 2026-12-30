@@ -50,6 +50,10 @@ import {
   getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import {
+  keysOfAgentsOf,
+  removeAgentsOfPerson,
+} from "../../services/agents-of-person.js";
 import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -92,6 +96,7 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
   logger,
@@ -792,9 +797,7 @@ export const inviteProcedures = {
         id: invite.id,
         token: invite.token,
         expiresAt: invite.expiresAt,
-        emailSent: email.sent,
-        // Why no email went — null when it did. The invite link still works.
-        emailError: email.sent ? null : email.reason,
+        ...emailAnswer(email),
       };
     }),
 
@@ -1099,8 +1102,7 @@ export const inviteProcedures = {
         // Shown once (decision B2): the owner copies it when no email went.
         token,
         expiresAt: invite.expiresAt,
-        emailSent: sent.sent,
-        emailError: sent.sent ? null : sent.reason,
+        ...emailAnswer(sent),
       };
     }),
 
@@ -1649,7 +1651,7 @@ export const inviteProcedures = {
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
-          // own.
+          // own, and so is a key their agents hold in their own name.
           if (isOut) {
             // Before the keys: an app they are signed in to would otherwise
             // refresh its way to a new one, now or once they are back.
@@ -1658,7 +1660,8 @@ export const inviteProcedures = {
               where: and(
                 or(
                   eq(apiKeys.userId, input.userId),
-                  eq(apiKeys.linkedUserId, input.userId)
+                  eq(apiKeys.linkedUserId, input.userId),
+                  keysOfAgentsOf(input.userId)
                 ),
                 eq(apiKeys.isActive, true)
               ),
@@ -1703,10 +1706,17 @@ export const inviteProcedures = {
               "Failed to delete Kratos identity on pod removal — re-invite may not work"
             );
           }
-          await db.delete(users).where(eq(users.id, input.userId));
-          await db
-            .delete(podMembers)
-            .where(eq(podMembers.userId, input.userId));
+          // Their agents go with them, as when an account is deleted.
+          await db.transaction(async (tx) => {
+            await removeAgentsOfPerson(tx, input.userId, {
+              revokedBy: ctx.userId,
+              reason: "Removed from the pod",
+            });
+            await tx.delete(users).where(eq(users.id, input.userId));
+            await tx
+              .delete(podMembers)
+              .where(eq(podMembers.userId, input.userId));
+          });
           identity = "deleted";
         }
       }

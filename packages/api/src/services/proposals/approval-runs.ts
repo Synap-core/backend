@@ -38,6 +38,11 @@
  *
  * Small approvals never come here: they keep today's synchronous apply.
  *
+ * A REMOVAL of at least as many records (`entity/delete_pack`) comes here too
+ * (`kind: "removal"`). It creates nothing, so anybody who may approve it may
+ * finish one that stopped: what is already removed is on the request
+ * (`services/entities/delete-pack.ts`).
+ *
  * AN APPROVED RUN OF AN ASYNC VERB comes here too (agent report 48dbf93b,
  * 18 Nov 2026): approving `fal_generate_image` ran the billed generation inside
  * the approve request, the request outlived the client's wait, and the person
@@ -67,6 +72,10 @@ import { config, createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
 import type { StoredProposalData } from "@synap-core/types";
 import { isCompositeProposalData } from "@synap-core/types/proposals";
+import {
+  DELETE_PACK_PROPOSAL_TYPE,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   PROPOSAL_APPROVE_EXPIRE_SECONDS,
@@ -114,6 +123,9 @@ const ACTIVE_STATUSES = ["queued", "running"] as const;
 /** What a stalled attempt records when it is retired. */
 export const STALLED_RUN_SENTENCE =
   "The approval stopped before it finished (the pod restarted or the worker stopped). What was created is kept; approve again to finish the rest.";
+/** The same, of a removal: nothing was created. */
+export const STALLED_REMOVAL_SENTENCE =
+  "The approval stopped before it finished (the pod restarted or the worker stopped). What was removed stays removed; approve again to finish the rest.";
 
 /** The approve input the job replays — the approve door's input, verbatim. */
 export type BackgroundApprovalInput = Parameters<
@@ -127,10 +139,12 @@ export interface ApprovalViaApp {
 }
 
 /**
- * What the background applies: a large graph's `records`, or one approved
- * verb's `run` (its copy says "running", never "creating records").
+ * What the background applies: a large graph's `records`, one approved verb's
+ * `run` (its copy says "running", never "creating records"), or a `removal`
+ * of many records (`entity/delete_pack`: `done` records checked, `failed`
+ * those kept, nothing created or linked).
  */
-export type ApprovalRunKind = "records" | "run";
+export type ApprovalRunKind = "records" | "run" | "removal";
 
 /** One attempt, as every reader sees it. */
 export interface ApprovalRunView {
@@ -177,8 +191,13 @@ export interface ApprovalRunTwin {
   kind: string;
 }
 
-/** Operations a proposal would materialize; 0 for anything not composite. */
+/**
+ * Operations a proposal would materialize, or records a removal checks; 0 for
+ * anything else.
+ */
 export function countApprovalOperations(data: unknown): number {
+  const removal = readDeletePack(data);
+  if (removal) return removal.items.length;
   return isCompositeProposalData(data as StoredProposalData)
     ? (data as { operations: unknown[] }).operations.length
     : 0;
@@ -191,7 +210,8 @@ export function shouldApplyInBackground(data: unknown): boolean {
 
 /** The kind a proposal's background attempt reads as, from its type alone. */
 function runKindOf(proposalType: string | null | undefined): ApprovalRunKind {
-  return proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ? "run" : "records";
+  if (proposalType === CAPABILITY_RUN_PROPOSAL_TYPE) return "run";
+  return proposalType === DELETE_PACK_PROPOSAL_TYPE ? "removal" : "records";
 }
 
 /**
@@ -204,7 +224,9 @@ export async function backgroundApprovalKind(proposal: {
   proposalType?: string | null;
   data: unknown;
 }): Promise<ApprovalRunKind | null> {
-  if (shouldApplyInBackground(proposal.data)) return "records";
+  if (shouldApplyInBackground(proposal.data)) {
+    return runKindOf(proposal.proposalType);
+  }
   if (proposal.proposalType !== CAPABILITY_RUN_PROPOSAL_TYPE) return null;
   const skillId = (proposal.data as { skillId?: unknown } | null)?.skillId;
   if (typeof skillId !== "string" || !skillId) return null;
@@ -222,6 +244,9 @@ function isStale(row: ProposalApplyRunRow, now: number): boolean {
     now - row.heartbeatAt.getTime() > APPROVAL_RUN_STALE_AFTER_MS
   );
 }
+
+const stalledSentence = (kind: ApprovalRunKind): string =>
+  kind === "removal" ? STALLED_REMOVAL_SENTENCE : STALLED_RUN_SENTENCE;
 
 /** The projection every reader gets. */
 export function toApprovalRunView(
@@ -248,7 +273,7 @@ export function toApprovalRunView(
     created: row.created,
     linked: row.linked,
     failed: row.failed,
-    error: stalled ? STALLED_RUN_SENTENCE : (row.error ?? null),
+    error: stalled ? stalledSentence(kind) : (row.error ?? null),
     errorClass: stalled ? "interrupted" : (row.errorClass ?? null),
     twins:
       !stalled && row.status === "failed" && Array.isArray(result.twins)
@@ -288,7 +313,8 @@ export async function readLatestApprovalRun(
  * is not returned.
  */
 async function activeApprovalRun(
-  proposalId: string
+  proposalId: string,
+  kind: ApprovalRunKind
 ): Promise<ProposalApplyRunRow | null> {
   const [row] = await db
     .select()
@@ -307,7 +333,7 @@ async function activeApprovalRun(
     .update(proposalApplyRuns)
     .set({
       status: "failed",
-      error: STALLED_RUN_SENTENCE,
+      error: stalledSentence(kind),
       errorClass: "interrupted",
       finishedAt: now,
       updatedAt: now,
@@ -400,7 +426,7 @@ export async function handOffBackgroundApproval(args: {
   // verbs get one), so a small approval keeps its synchronous apply unchanged.
   const kind = await backgroundApprovalKind(args.proposal);
   if (!kind) return null;
-  const active = await activeApprovalRun(args.proposal.id);
+  const active = await activeApprovalRun(args.proposal.id, kind);
   if (active) {
     if (args.background) return queuedResult(active, true, kind);
     throw new TRPCError({
@@ -431,7 +457,7 @@ export async function handOffBackgroundApproval(args: {
     .onConflictDoNothing()
     .returning();
   if (!row) {
-    const winner = await activeApprovalRun(args.proposal.id);
+    const winner = await activeApprovalRun(args.proposal.id, kind);
     if (winner) return queuedResult(winner, true, kind);
     throw new TRPCError({
       code: "CONFLICT",

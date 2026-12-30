@@ -177,6 +177,15 @@
  *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
  *      hash, never an answer.
  *
+ *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 68): a read
+ *      about the document a frame is drawn for takes that document from the
+ *      SURFACE, never from the frame's params
+ *      (`frameSurfaceDocumentId`): an html page is its own id; a cell or a
+ *      draft takes the host's `documentId` (pod admin's document page: its
+ *      route's document, the one whose room it relays to the frame), as the
+ *      host stamps a project filter. Any other surface has none, and the op
+ *      is refused. The read itself is the viewer's (the document's floor).
+ *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
  * and reads live with that person's access, logged `surface_kind = "draft"`
@@ -264,12 +273,15 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectOpenAsks,
+  frameSurfaceDocumentId,
   readProjectEntitiesCount,
+  readProjectEntitiesAggregate,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
   readProjectFindThings,
   readProjectMentionables,
   readProjectPaletteSearch,
+  readProjectPaletteRoute,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
@@ -282,6 +294,7 @@ import {
   assertUserRateLimit,
   type UserRateLimit,
 } from "../../middleware/ai-rate-limit.js";
+import { isLabPreviewSource } from "../renderers/lab-preview-source.js";
 
 /** The surface a frame draws, as its host names it. */
 export type FrameSurface =
@@ -599,8 +612,9 @@ export async function isCommandBarCell(
  * Whether a cell is an installed cell of a renderer bundle from Synap (14):
  * its resolved row is pod-wide and `installed` (a later define demotes it to
  * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
- * `synap` (`FRAME_ROOM_SOURCE`). One small read of the bundles table, made
- * only for a Synap-only op.
+ * `synap` (`FRAME_ROOM_SOURCE`), or, on a lab pod only, a preview of it
+ * (`isLabPreviewSource`). One small read of the bundles table, made only for a
+ * Synap-only op.
  */
 export async function isSynapBundleCell(
   typeKey: string,
@@ -616,7 +630,9 @@ export async function isSynapBundleCell(
     .from(rendererBundles)
     .where(eq(rendererBundles.slug, match[1]!))
     .limit(1);
-  return bundle?.source === FRAME_ROOM_SOURCE;
+  return (
+    bundle?.source === FRAME_ROOM_SOURCE || isLabPreviewSource(bundle?.source)
+  );
 }
 
 /**
@@ -1140,6 +1156,14 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
+     * The host's DOCUMENT (frame contract 68, 19): the document it draws a
+     * cell or a draft for (pod admin's document page: its route's id, whose
+     * room it relays), never the frame's word. Only a read about the
+     * surface's document uses it (`comments.threads`); a page is its own
+     * document, and every other surface ignores it.
+     */
+    documentId?: string | null;
+    /**
      * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
      * instead of the page's space, stamped by the command bar's host on
      * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
@@ -1191,6 +1215,12 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // The document the frame is drawn for (19): the surface's, never a param,
+  // and only for the read about it (no other read's log line carries it).
+  const surfaceDocumentId =
+    op === "comments.threads"
+      ? frameSurfaceDocumentId(input.surface, input.documentId)
+      : null;
   // Admitted through the command bar arm (16): a cell only (the REST door
   // decided it is the bar); every lens below is judged against the grant.
   const barArm = ctx.frameBarArm === true;
@@ -1543,6 +1573,7 @@ export async function frameRead(
       ...params,
       ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
       ...(podWide ? { "~podWide": true } : {}),
+      ...(surfaceDocumentId ? { "~documentId": surfaceDocumentId } : {}),
     }),
     allowed,
     declared,
@@ -1650,6 +1681,16 @@ export async function frameRead(
         params
       );
     }
+    if (op === "palette.route") {
+      return readProjectPaletteRoute(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId ?? projectSpaces.ids[0] ?? null,
+        params
+      );
+    }
     if (op === "search.records") {
       return readProjectSearchRecords(
         ctx,
@@ -1710,6 +1751,14 @@ export async function frameRead(
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);
     }
+    if (op === "entities.aggregate") {
+      return readProjectEntitiesAggregate(
+        ctx,
+        input.projectId,
+        params,
+        inSpaces
+      );
+    }
     if (op === "entities.window") {
       return readProjectEntitiesWindow(ctx, input.projectId, params, inSpaces);
     }
@@ -1733,6 +1782,7 @@ export async function frameRead(
     projectFilter,
     {
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId
         ? await callerSpacesOf(principal)
         : {}),

@@ -1249,6 +1249,28 @@ describe("sessionStoppedOnItsAsksWhere — the reaper's arm (decision E1)", () =
     expect(await stopped(quiet, [ASK, { owner: "human" }])).toBe(false);
   });
 
+  it("never one with an ask the person set aside (Later in the future); an expired, unreadable or absent Later is reaped as before", async () => {
+    const future = new Date(NOW.getTime() + DAY).toISOString();
+    // A future Later keeps the session, even beside a plain confirm.
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: future }])).toBe(false);
+    expect(
+      await stopped(quiet, [ASK, { ...ASK, label: "b", laterUntil: future }])
+    ).toBe(false);
+    // Past, exactly now, unreadable (not a toISOString stamp, as in the rule)
+    // and absent: reaped. An unreadable stamp never protects an ask forever.
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: ago(DAY) }])).toBe(true);
+    expect(
+      await stopped(quiet, [{ ...ASK, laterUntil: NOW.toISOString() }])
+    ).toBe(true);
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: "next week" }])).toBe(
+      true
+    );
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: "2099-01-01" }])).toBe(
+      true
+    );
+    expect(await stopped(quiet, [ASK])).toBe(true);
+  });
+
   it("never one whose confirm the closing agent kept owed past it", async () => {
     expect(await stopped(quiet, [{ ...ASK, keptOwedAt: ago(DAY) }])).toBe(
       false

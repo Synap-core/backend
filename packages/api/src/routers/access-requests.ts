@@ -94,7 +94,15 @@ export const accessRequestsRouter = router({
           const { automationsRouter } = await import("./automations.js");
           await rerunBlockedAutomations({
             requestId: input.id,
-            trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
+            // The run again is the blocked run as it stood (its own subject,
+            // no payload): not input of whoever allowed it.
+            trigger: (t) =>
+              automationsRouter
+                .createCaller({
+                  ...ctx,
+                  runInputFromDoor: { subjectEntityId: t.subjectEntityId },
+                })
+                .trigger(t),
           });
           // The questions of this key that waited on it close, each with a
           // receipt and a line in its room (`closeAsk`, the one slot door).

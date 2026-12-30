@@ -406,6 +406,13 @@ describe("tracks.history (U5 item 1)", () => {
         JSON.stringify({ summary: "Create the brief" }),
       ]
     );
+    // A colleague's message waiting to go out, filed in the same session: its
+    // line is theirs, so `decision_asked` below holds one ask, not two.
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, session_id, created_by, subject_user_id, data, created_at, updated_at)
+       values ($1, 'pending', 'messaging.external.send', 'messaging', $2, $3, 'a-colleague', 'a-colleague', '{"summary":"Send a LinkedIn message to Dana"}'::jsonb, now(), now())`,
+      [randomUUID(), randomUUID(), sessionId]
+    );
     // 7. It changed project, then back: the fact each owes (`goal-move-apply`).
     for (const moved of ["here", "back"]) {
       await tick();

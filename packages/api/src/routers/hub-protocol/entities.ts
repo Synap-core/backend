@@ -24,6 +24,8 @@ import {
   createHubProtocolCallerContext,
   hubWriteSource,
 } from "./utils.js";
+import { DELETE_PACK_MAX_ITEMS } from "@synap-core/types/proposals/item-pack";
+import { proposeEntityDeletions } from "../../services/entities/delete-pack.js";
 import { assertMayActAs } from "./guard.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -949,6 +951,46 @@ export const entitiesRouter = router({
       }
 
       return { status: result.status, message: result.message };
+    }),
+
+  /**
+   * Ask to delete MANY entities with one approval.
+   * Requires: hub-protocol.write scope
+   *
+   * A thin door over `proposeEntityDeletions` (services/entities/delete-pack.ts):
+   * always ONE pending proposal, never a delete; records it cannot ask for are
+   * left out and counted.
+   */
+  deleteEntities: scopedProcedure(["hub-protocol.write"])
+    .input(
+      z.object({
+        entityIds: z.array(z.string().uuid()).min(1).max(DELETE_PACK_MAX_ITEMS),
+        userId: z.string(),
+        // agentUserId: the per-human agent user acting on behalf of userId.
+        agentUserId: z.string().uuid().optional(),
+        /** Why, in the person's words: shown to who reviews it. */
+        reasoning: z.string().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
+      assertMayActAs(ctx, input.userId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        ctx.workspaceId ?? undefined,
+        ctx.sourceMessageId ?? undefined,
+        ctx.sessionId ?? undefined,
+        agentUserId
+      );
+      return proposeEntityDeletions({
+        ctx: callerContext,
+        ids: input.entityIds,
+        agentUserId,
+        // "agent" is not a valid EventSource — agent identity is on agentUserId.
+        source: hubWriteSource(),
+        reasoning: input.reasoning,
+      });
     }),
 
   /**

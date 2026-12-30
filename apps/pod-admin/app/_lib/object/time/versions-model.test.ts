@@ -1,15 +1,16 @@
 /**
  * A document's versions as its panel shows them: releases first by number
  * (none dropped by a page of drafts), the current one marked, every version
- * on one line oldest first, an agent's consecutive drafts folded into one run
- * (a release or another author ends it), the next release number said ahead,
+ * on one line oldest first, the next release number said ahead, where they
+ * stand for the page's chip,
  * and a failed read kept apart from loading and from stale data.
  */
 import { describe, expect, it } from "vitest";
 import {
   LINE_DRAFTS,
+  chipState,
   foldLine,
-  foldRevisions,
+  readingOn,
   versionsModel,
   type LineMark,
   type VersionListPage,
@@ -65,6 +66,43 @@ const page = (
 const ok = (...pages: VersionListPage[]): VersionsRead => ({
   status: "ok",
   pages,
+});
+
+describe("the version a page reads, among the others", () => {
+  const r1 = release("r-1", 300, 1, "Pricing agreed");
+  const r2 = release("r-2", 100, 2);
+  const rows = [agent("a-3", 10), r2, row("d-1", 200), r1, row("d-0", 400)];
+  const m = versionsModel(
+    { releases: ok(page([r2, r1], "r-2")), all: ok(page(rows, "r-2")) },
+    null
+  );
+  const newerThan = (at: string | null) =>
+    readingOn(m, at)?.newer?.number ?? null;
+
+  it("an older release, by id, number or label, has a newer one", () => {
+    for (const at of ["r-1", "1", "Pricing agreed"]) {
+      expect(readingOn(m, at)).toMatchObject({ id: "r-1" });
+      expect(newerThan(at)).toBe(2);
+    }
+  });
+
+  it("the document's release has none, however it is named", () => {
+    for (const at of ["r-2", "2", "released"]) {
+      expect(readingOn(m, at)).toMatchObject({ id: "r-2", newer: null });
+    }
+  });
+
+  it("a draft: only when the release came after it", () => {
+    expect(newerThan("d-0")).toBe(2);
+    expect(newerThan("d-1")).toBe(2);
+    expect(newerThan("a-3")).toBeNull();
+  });
+
+  it("claims nothing of the working copy or of a version it does not hold", () => {
+    expect(readingOn(m, null)).toBeNull();
+    expect(readingOn(m, "unknown")).toBeNull();
+    expect(readingOn({ ...m, status: "loading" }, "r-1")).toBeNull();
+  });
 });
 
 describe("the versions model", () => {
@@ -133,7 +171,6 @@ describe("the versions model", () => {
       null
     );
     expect(m.releases).toHaveLength(2);
-    expect(m.moreRevisions).toBe(true);
     // On the line: the older releases, the gap of unread rows, then the rows.
     expect(m.line.map((l) => l.id)).toEqual(["r-1", "r-2", "gap", "a-9"]);
   });
@@ -215,42 +252,47 @@ describe("folding a long stretch of the line", () => {
   });
 });
 
-describe("folding an agent's drafts", () => {
-  it("folds one agent's consecutive drafts into one run, newest first", () => {
-    const out = foldRevisions(
-      [agent("a-3", 1), agent("a-2", 2), agent("a-1", 3), row("d-1", 4)],
+describe("where the versions stand, for the page's chip", () => {
+  const model = (rows: VersionListRow[], current: string | null = null) =>
+    versionsModel(
+      {
+        releases: ok(
+          page(
+            rows.filter((r) => r.kind === "release"),
+            current
+          )
+        ),
+        all: ok(page(rows, current)),
+      },
       null
     );
-    expect(out.map((e) => e.kind)).toEqual(["run", "draft"]);
-    const run = out[0]!;
-    expect(run.kind === "run" && run.drafts.map((d) => d.id)).toEqual([
-      "a-3",
-      "a-2",
-      "a-1",
-    ]);
-    expect(run.kind === "run" && run.actor).toMatchObject({
-      kind: "agent",
-      name: "Claude",
-    });
+
+  it("unread until the reads answer", () => {
+    const loading: VersionsRead = { status: "loading" };
+    const m = versionsModel({ releases: loading, all: loading }, null);
+    expect(chipState(m, true)).toEqual({ kind: "unread" });
   });
 
-  it("a release, a person or another agent ends a run; a lone draft stays a draft", () => {
-    const out = foldRevisions(
-      [
-        agent("a-4", 1),
-        agent("a-3", 2),
-        release("r-1", 3, 1),
-        agent("a-2", 4),
-        agent("b-1", 5, "ag-2"),
-        agent("b-0", 6, "ag-2"),
-        row("d-1", 7, { authorKind: "system", authorId: "pod" }),
-      ],
-      null
-    );
-    expect(
-      out.map((e) => (e.kind === "run" ? `run:${e.drafts.length}` : e.id))
-    ).toEqual(["run:2", "a-2", "run:2", "d-1"]);
-    const pod = out[3]!;
-    expect(pod.kind === "draft" && pod.actor.kind).toBe("pod");
+  it("nothing saved, or no release: only who may release is invited", () => {
+    expect(chipState(model([]), true)).toEqual({ kind: "none" });
+    const drafts = model([agent("a-1", 5)]);
+    expect(chipState(drafts, true)).toEqual({ kind: "unreleased" });
+    expect(chipState(drafts, false)).toEqual({ kind: "draft" });
+  });
+
+  it("a release, with only the agents' drafts saved after the last one", () => {
+    const rows = [
+      agent("a-3", 1),
+      row("d-1", 2),
+      release("r-2", 3, 2),
+      agent("a-1", 4),
+      release("r-1", 5, 1),
+    ];
+    const s = chipState(model(rows, "r-2"), false);
+    expect(s.kind === "release" && s.release.number).toBe(2);
+    expect(s.kind === "release" && s.drafts.map((d) => d.id)).toEqual(["a-3"]);
+    // The release the document points at, not simply the highest number.
+    const older = chipState(model(rows, "r-1"), false);
+    expect(older.kind === "release" && older.release.number).toBe(1);
   });
 });

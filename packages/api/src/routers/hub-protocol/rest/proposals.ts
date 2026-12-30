@@ -2,6 +2,7 @@
  * Hub Protocol REST — proposals
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import {
   presenceProofSchema,
   type PresenceProof,
@@ -38,6 +39,7 @@ import {
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { refusesWithATap } from "../../../services/proposals/ordinary-approval.js";
 import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
@@ -124,6 +126,16 @@ const DevApprovalResponseSchema = z
     id: z.string(),
     status: z.string(),
     sessionId: z.string(),
+    handsOff: z
+      .object({
+        answered: z.boolean(),
+        windowId: z.string().optional(),
+        reason: z.string().optional(),
+      })
+      .optional()
+      .describe(
+        "Present only while the person's hands-off window runs: whether it answered (never the person's own approval), or why the approval waits."
+      ),
   })
   .openapi("DevApprovalResponse");
 
@@ -392,11 +404,50 @@ export function registerProposalsRoutes(app: HubHono): void {
 
   registerOpenApi(app, {
     method: "post",
+    path: "/proposals/{id}/approve-in-app",
+    tags: ["Proposals"],
+    summary: "Approve an ordinary request with a tap inside a trusted app",
+    description:
+      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. Also a request to start a playbook, when Synap AI runs it alone and it cannot send, delete, share or act outside the pod; it starts that one run and never renews a rule's right to start the playbook on its own. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+    request: {
+      params: z.object({ id: z.string() }),
+      body: z.object({
+        expectedRevision: z
+          .number()
+          .int()
+          .min(0)
+          .describe(
+            "The revision the person saw (`revisionHistory.length`). Required: a request revised since is refused with 409 and nothing changes."
+          ),
+        comment: z.string().max(2000).optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "Proposal approved",
+        schema: z.object({
+          success: z.boolean(),
+          proposalId: z.string(),
+          proposal: WireProposalSchema.optional(),
+        }),
+      },
+      400: { description: "Invalid body", schema: ErrorSchema },
+      403: {
+        description: "`code: OPEN_THE_SHEET` — approve on the pod's sheet",
+        schema: ErrorSchema,
+      },
+      409: { description: "Stale revision", schema: ErrorSchema },
+      429: { description: "Too many approvals", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
     path: "/proposals/{id}/reject",
     tags: ["Proposals"],
     summary: "Reject a pending proposal",
     description:
-      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation.",
+      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation. A trusted pod app's person connection that holds `proposal.approve_ordinary` (and not `proposal.reject`) may refuse a pending request in that space with the revision it showed: `expectedRevision` is then REQUIRED (400 without it), and a request it may not refuse answers 403 with `code: OPEN_THE_SHEET`.",
     request: {
       params: z.object({ id: z.string() }),
       body: z.object({
@@ -1000,6 +1051,72 @@ export function registerProposalsRoutes(app: HubHono): void {
   });
 
   /**
+   * POST /proposals/:id/approve-in-app
+   * The person's tap inside a trusted app (`proposals.approveInApp`). Never an
+   * agent: the same guard as /approve runs first.
+   */
+  app.post("/proposals/:id/approve-in-app", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    const blocked = rejectAgentReviewer(c, "approve");
+    if (blocked) return blocked;
+    const proposalId = c.req.param("id");
+    const jsonRead = await readJsonBody(c);
+    if (!jsonRead.ok) return jsonRead.res;
+    const raw = (jsonRead.body ?? {}) as {
+      expectedRevision?: unknown;
+      comment?: unknown;
+    };
+    if (
+      typeof raw.expectedRevision !== "number" ||
+      !isExpectedRevision(raw.expectedRevision)
+    ) {
+      return c.json(
+        { error: "expectedRevision (the revision you showed) is required" },
+        400
+      );
+    }
+    if (raw.comment !== undefined && typeof raw.comment !== "string") {
+      return c.json({ error: "Invalid comment (string)" }, 400);
+    }
+    try {
+      const userId = c.get("userId") as string;
+      const scopes = c.get("scopes") as string[];
+      const resolvedId = await resolveProposalId(userId, proposalId);
+      const ctx = await createHubProtocolCallerContext(userId, scopes);
+      const caller = mainProposalsRouter.createCaller(
+        ctx as Parameters<typeof mainProposalsRouter.createCaller>[0]
+      );
+      await caller.approveInApp({
+        proposalId: resolvedId,
+        expectedRevision: raw.expectedRevision,
+        ...(raw.comment !== undefined ? { comment: raw.comment } : {}),
+      });
+      const proposal = await caller
+        .get({ proposalId: resolvedId })
+        .catch(() => null);
+      return c.json({ success: true, proposalId: resolvedId, proposal }, 200);
+    } catch (err) {
+      logger.error({ err, proposalId }, "approveInApp failed");
+      const reasonCode =
+        err instanceof Error
+          ? (err.cause as { reasonCode?: unknown } | undefined)?.reasonCode
+          : undefined;
+      return c.json(
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          ...(typeof reasonCode === "string" ? { code: reasonCode } : {}),
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  /**
    * POST /proposals/:id/reject
    * Reject a pending proposal. Delegates to the canonical `proposals.reject`
    * tRPC mutation so behavior is identical to the in-app reject flow.
@@ -1046,13 +1163,29 @@ export function registerProposalsRoutes(app: HubHono): void {
       );
       // reasonCode validated against PROPOSAL_REJECTION_REASONS by the
       // reject procedure's zod enum; an unknown value is rejected there.
-      await caller.reject({
+      const refusal = {
         proposalId: resolvedId,
         reason,
         reasonCode: reasonCode as
           (typeof PROPOSAL_REJECTION_REASONS)[number] | undefined,
-        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-      });
+      };
+      // An app's person token that holds only the in-app right refuses in its
+      // lane (`rejectInApp`), bound to what the person saw. Every other caller
+      // needs `proposal.reject`, as before.
+      if (refusesWithATap()) {
+        if (expectedRevision === undefined) {
+          return c.json(
+            { error: "expectedRevision (the revision you showed) is required" },
+            400
+          );
+        }
+        await caller.rejectInApp({ ...refusal, expectedRevision });
+      } else {
+        await caller.reject({
+          ...refusal,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        });
+      }
       return c.json({ success: true, proposalId: resolvedId }, 200);
     } catch (err) {
       logger.error({ err, proposalId }, "rejectProposal failed");
@@ -1439,8 +1572,8 @@ export function registerProposalsRoutes(app: HubHono): void {
       // agent doors) rather than moving with the corrected `userId`.
       const actingPrincipalId = resolvedAgentUserId ?? userId;
       const action = inferProposalAction(body.proposalType);
-      // sessionId resolution: explicit body field > X-Session-Id header > null
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      // The session the body names, when it is this person's, else the header's.
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const isRequestShaped =
         typeof body.data.requestId === "string" &&
         typeof body.data.targetType === "string" &&

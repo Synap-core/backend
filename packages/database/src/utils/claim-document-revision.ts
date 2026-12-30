@@ -88,6 +88,10 @@ export class DocumentRevisionConflictError extends Error {
   }
 }
 
+/** Why a body written from a structure takes no words on its own. */
+export const STRUCTURE_WRITES_BODY =
+  "These slides are edited by hand: their page is written from them, so it cannot be changed on its own. Edit the slides, or restore a version from before.";
+
 export class DocumentWriteTargetError extends Error {
   readonly statusCode: number;
   constructor(
@@ -113,6 +117,14 @@ export interface ClaimDocumentRevisionOptions {
   baseVersion?: number;
   /** Cut a checkpoint row for THIS write, with this message (approval, restore, section, snapshot). */
   checkpoint?: { message: string };
+  /**
+   * What a person edits, when the body is its printed result
+   * (`documents.structure`). Left out on a document that has one, a content
+   * write is REFUSED: a body written alone would leave a structure that no
+   * longer draws it, and the next edit would bring the old body back. `null`
+   * says it on purpose: this body stands on its own.
+   */
+  structure?: Record<string, unknown> | null;
   /** Content type for the upload; defaults to the document's own. */
   mimeType?: string;
   /**
@@ -236,6 +248,8 @@ export async function claimDocumentRevision(
       storageKey: documents.storageKey,
       contentRevision: documents.contentRevision,
       currentVersion: documents.currentVersion,
+      // As it stood: the new one is written below.
+      structure: documents.structure,
     });
 
   if (!claimed) {
@@ -278,6 +292,16 @@ export async function claimDocumentRevision(
     const tooLarge = htmlPageSizeRefusal(options.content!);
     if (tooLarge) throw new DocumentWriteTargetError("BAD_REQUEST", tooLarge);
   }
+  if (
+    writesContent &&
+    claimed.structure !== null &&
+    options.structure === undefined
+  ) {
+    throw new DocumentWriteTargetError("BAD_REQUEST", STRUCTURE_WRITES_BODY);
+  }
+  const structure = writesContent
+    ? (options.structure ?? null)
+    : claimed.structure;
   const storageKey = claimed.storageKey;
   const mimeType = options.mimeType || claimed.mimeType || "text/plain";
 
@@ -315,6 +339,7 @@ export async function claimDocumentRevision(
     content: Buffer,
     rowAuthor: DocumentWriteAuthor,
     message: string | null,
+    rowStructure: Record<string, unknown> | null,
     /** Fill this exact version number (a checkpoint the row table never got). */
     atVersion?: number
   ): Promise<string> => {
@@ -336,6 +361,7 @@ export async function claimDocumentRevision(
       author: rowAuthor.authorKind,
       authorId: rowAuthor.authorId,
       message,
+      structure: rowStructure,
     });
     return versionId;
   };
@@ -364,7 +390,8 @@ export async function claimDocumentRevision(
       checkpointVersionId = await insertRow(
         current,
         author,
-        options.checkpoint?.message ?? null
+        options.checkpoint?.message ?? null,
+        structure
       );
     }
   } else {
@@ -395,6 +422,7 @@ export async function claimDocumentRevision(
           authorSwitched
             ? "Checkpoint before a change by another author"
             : "Checkpoint before this change",
+          claimed.structure,
           holeAtCurrent ? claimed.currentVersion : undefined
         );
       }
@@ -410,15 +438,24 @@ export async function claimDocumentRevision(
       checkpointVersionId = await insertRow(
         next,
         author,
-        options.checkpoint?.message ?? null
+        options.checkpoint?.message ?? null,
+        structure
       );
     }
   }
 
-  if (version !== startVersion) {
+  // Almost every document has none, before and after: nothing to write.
+  const structureMoves =
+    writesContent && (structure !== null || claimed.structure !== null);
+  if (version !== startVersion || structureMoves) {
     await tx
       .update(documents)
-      .set({ currentVersion: version, lastSavedVersion: version })
+      .set({
+        ...(version !== startVersion
+          ? { currentVersion: version, lastSavedVersion: version }
+          : {}),
+        ...(structureMoves ? { structure } : {}),
+      })
       .where(eq(documents.id, documentId));
   }
 

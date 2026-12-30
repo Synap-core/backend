@@ -489,7 +489,7 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     expect(checked[0]).toContain('value="agent-read-propose"');
     expect(checked[1]).toContain('value="pod-default"');
     expect(page).toContain("Normal");
-    expect(page).toContain("Asks first");
+    expect(page).toContain("Checks with you");
     expect(page).toContain("Read & suggest");
     // Its product name, never the preset's old system name.
     expect(page).not.toContain("AI — read & propose");

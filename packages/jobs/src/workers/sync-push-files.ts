@@ -157,6 +157,7 @@ async function pushFilesToPeer(peer: {
       currentVersion: documents.currentVersion,
       workspaceId: documents.workspaceId,
       releasedVersionId: documents.releasedVersionId,
+      structure: documents.structure,
       updatedAt: documents.updatedAt,
     })
     .from(documents)
@@ -244,6 +245,7 @@ async function pushFilesToPeer(peer: {
         currentVersion: doc.currentVersion,
         workspaceId: doc.workspaceId,
         releasedVersionId: doc.releasedVersionId,
+        structure: doc.structure,
         contentBase64,
       };
 
@@ -322,6 +324,7 @@ async function pushFilesToPeer(peer: {
       label: documentVersions.label,
       releasedBy: documentVersions.releasedBy,
       releasedAt: documentVersions.releasedAt,
+      structure: documentVersions.structure,
       // A version lives in its document's space (the scope rule below).
       workspaceId: documents.workspaceId,
     })
@@ -359,6 +362,7 @@ async function pushFilesToPeer(peer: {
         author: ver.author,
         authorId: ver.authorId,
         message: ver.message,
+        structure: ver.structure,
         createdAt:
           ver.createdAt instanceof Date
             ? ver.createdAt.toISOString()

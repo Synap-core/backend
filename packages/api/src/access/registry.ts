@@ -52,6 +52,7 @@ import {
   userResourceState,
   libraryGroups,
   codeHostLandings,
+  handsOffWindows,
   agentConfigs,
   personalities,
   focusSessions,
@@ -456,8 +457,8 @@ registerVisibility({
   // `workspaceOwned` (owner-only on ALL rows) — that would hide a member's
   // facets from teammates on shared entities.
   //
-  // Decision B (2026-09-27): the pod-wide branch ALSO admits a pod member in a
-  // SPACE THE FACET'S ROLE IS GRANTED TO (`podSharedFacetGrantWhere`, the ONE
+  // Decision B (2026-09-27): the pod-wide branch ALSO admits someone SEATED in
+  // a SPACE THE FACET'S ROLE IS GRANTED TO (`podSharedFacetGrantWhere`, the ONE
   // predicate shared with facetVisibilityConditions + podSharedFacetWhere) —
   // never every pod member. Widening-only, pod-wide rows only; fail closed.
   rule: {
@@ -542,6 +543,13 @@ registerVisibility({
   // Composite key (userId, resourceId, resourceType); state is
   // strictly per-user. No workspace column.
   rule: { kind: "user", userColumn: userResourceState.userId },
+});
+
+// Hands-off windows (0595): the person's own, no space.
+registerVisibility({
+  table: handsOffWindows,
+  query: () => db.query.handsOffWindows,
+  rule: { kind: "user", userColumn: handsOffWindows.userId },
 });
 
 registerVisibility({

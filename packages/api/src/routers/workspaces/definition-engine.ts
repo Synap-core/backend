@@ -266,6 +266,7 @@ export const definitionEngineProcedures = {
                           .optional(),
                         // entity_id properties: which profile this field links to
                         targetProfileSlug: z.string().optional(),
+                        targetProfileSlugs: z.array(z.string()).optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).
@@ -939,6 +940,7 @@ export const definitionEngineProcedures = {
                       enumValues: z.array(z.string()).optional(),
                       constraints: z.record(z.string(), z.unknown()).optional(),
                       targetProfileSlug: z.string().optional(),
+                      targetProfileSlugs: z.array(z.string()).optional(),
                       // entity_id properties: the relation_def slug a value creates
                       relation: z.string().optional(),
                       // What the field means for the kind (founder decision D1).
@@ -1222,6 +1224,7 @@ export const definitionEngineProcedures = {
                           .record(z.string(), z.unknown())
                           .optional(),
                         targetProfileSlug: z.string().optional(),
+                        targetProfileSlugs: z.array(z.string()).optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).

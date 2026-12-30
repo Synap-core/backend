@@ -23,15 +23,19 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db } from "@synap/database";
+import { db, eq } from "@synap/database";
+import { projectTracks } from "@synap/database/schema";
 import {
   TIME_READ_CAPS,
+  cellBridgeListKeys,
   pickBridgeParams,
+  type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
 import {
   nounInSentence,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
+import type { ViewFilter } from "@synap-core/types";
 import type { Context } from "../../context.js";
 import type { BoardColumn } from "../tracks/goal-not-filed.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
@@ -42,6 +46,7 @@ import {
   measureValue,
   moreCouldChange,
   type MeasureDetail,
+  type MeasureLabels,
   type MeasureOp,
 } from "./measure-check.js";
 
@@ -74,6 +79,35 @@ export class NotAllFiled extends NotAllSeen {}
 export const nothingToCountYet = (profileSlug: string): string =>
   `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
 
+/** The same of a check narrowed by its own period, statuses or filters. */
+export const nothingMatchesYet = (profileSlug: string): string =>
+  `Nothing to count yet: no ${nounInSentence(resolveObjectNoun(profileSlug))} in this goal's project matches this check.`;
+
+/** When the goal began; `undefined` for one that is not there (the read says so). */
+async function goalBeganAt(trackId: string): Promise<Date | undefined> {
+  const [row] = await db
+    .select({ createdAt: projectTracks.createdAt })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, trackId))
+    .limit(1);
+  return row?.createdAt ?? undefined;
+}
+
+/** The labels the kind declares for the fields an aggregate reads. */
+async function aggregateLabels(p: Params): Promise<MeasureLabels> {
+  const field = str(p.field);
+  const dateField = str(p.dateField);
+  const { declaredLabels } = await import("../../utils/entity-list-filters.js");
+  const labels = await declaredLabels(
+    str(p.profileSlug)!,
+    [field, dateField].filter((s): s is string => !!s)
+  );
+  return {
+    ...(field && labels[field] ? { field: labels[field] } : {}),
+    ...(dateField && labels[dateField] ? { dateField: labels[dateField] } : {}),
+  };
+}
+
 /** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
 const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
   "BAD_REQUEST",
@@ -99,7 +133,9 @@ async function readOp(
   op: MeasureOp,
   p: Params,
   lens: { userId: string; workspaceId: string | null },
-  { boardDays, notBefore }: MeasureOptions = {}
+  { boardDays, notBefore }: MeasureOptions = {},
+  /** The measure's own filters (`MEASURE_FILTER_OPS`), already parsed. */
+  filters?: ViewFilter[]
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -123,11 +159,38 @@ async function readOp(
           profileSlug: str(p.profileSlug),
           facetSlug: str(p.facetSlug),
           includeDescendants: bool(p.includeDescendants),
+          filters,
           limit: 1,
           offset: 0,
           workspaceId: ws,
         })
       );
+    }
+    case "entities.aggregate": {
+      const input = defined({
+        profileSlug: str(p.profileSlug)!,
+        field: str(p.field)!,
+        // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
+        fn: str(p.fn) as EntityAggregateFn,
+        statuses: cellBridgeListKeys(p.statuses ?? "") ?? undefined,
+        dateField: str(p.dateField),
+        windowDays: int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays),
+        trackId: str(p.trackId),
+        filters,
+        workspaceId: ws,
+      });
+      if (notBefore) {
+        // What the procedure does not take: the same read, called itself.
+        const { aggregateEntities } =
+          await import("../../routers/entities/read.js");
+        return aggregateEntities(
+          input,
+          { userId: lens.userId, workspaceId: null },
+          { notBefore }
+        );
+      }
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesRouter.createCaller(callerCtx).aggregate(input);
     }
     case "lifecycle.board": {
       const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
@@ -142,7 +205,7 @@ async function readOp(
         workedBy: bool(p.workedBy),
         workspaceId: ws,
       });
-      if (boardDays || notBefore) {
+      if (boardDays || notBefore || filters) {
         // What the procedure does not take: the same read, called itself.
         const { boardInput, readBoard } = await import("../lifecycle/board.js");
         const parsed = boardInput.parse(input);
@@ -150,7 +213,8 @@ async function readOp(
           boardDays ? { ...parsed, window: { days: boardDays } } : parsed,
           { userId: lens.userId, workspaceId: null },
           undefined,
-          notBefore
+          notBefore,
+          filters
         );
       }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -201,8 +265,9 @@ export interface MeasureOptions {
   boardDays?: number;
   /**
    * `lifecycle.board`: a done/lost column counts nothing that entered it
-   * before this moment, whatever the window. The pod's own first count sets
-   * it (`tracks/goal-first-count.ts`), never a wire input.
+   * before this moment, whatever the window. `entities.aggregate`: nothing
+   * dated before it is read. The pod's own first count sets it
+   * (`tracks/goal-first-count.ts`), never a wire input.
    */
   notBefore?: Date;
   /**
@@ -234,6 +299,17 @@ export async function runMeasureCheck(
   const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
+  const filters =
+    spec.filters && spec.filters.length > 0 ? spec.filters : undefined;
+  const trackId = str(params.trackId);
+  // A goal's number reads only what is dated since the goal began, on every
+  // count (a run's, the pod's first, the hourly one): an average met on the
+  // goal's own records never falls on records from before it.
+  const notBefore =
+    opts.notBefore ??
+    (trackId && spec.op === "entities.aggregate"
+      ? await goalBeganAt(trackId)
+      : undefined);
   const answer = await readOp(
     spec.op,
     params,
@@ -241,16 +317,24 @@ export async function runMeasureCheck(
       userId: ctx.userId,
       workspaceId: ctx.workspaceId,
     },
-    opts
+    { ...opts, notBefore },
+    filters
   );
-  const measured = measureValue(spec.op, answer, params);
+  // A grade's words name a field by the kind's label, never its slug.
+  const labels =
+    spec.op === "entities.aggregate"
+      ? await aggregateLabels(params)
+      : undefined;
+  const measured = measureValue(spec.op, answer, params, labels);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);
-  const trackId = str(params.trackId);
   if (
     trackId &&
     // What waits on the person is theirs alone: nothing of it is hidden.
     spec.op !== "attention.count" &&
-    moreCouldChange(measured.value, comparator, spec.threshold)
+    // A hidden record only ADDS to a count; to a sum, a mean or a latest it
+    // may add, take away or be the answer: one is enough to refuse it.
+    (spec.op === "entities.aggregate" ||
+      moreCouldChange(measured.value, comparator, spec.threshold))
   ) {
     const { goalCountOf, goalsHoldingUnread } =
       await import("../tracks/goal-count-reader.js");
@@ -280,19 +364,52 @@ export async function runMeasureCheck(
         comparator,
         spec.threshold
       ),
+      filters,
+    });
+    if (why) throw new NotAllFiled(why);
+  }
+  if (trackId && spec.op === "entities.aggregate") {
+    const { whyNumberNotCountedYet } =
+      await import("../tracks/goal-not-filed.js");
+    const why = await whyNumberNotCountedYet({
+      goalId: trackId,
+      profileSlug: str(params.profileSlug)!,
+      readerUserId: ctx.userId,
+      statuses: cellBridgeListKeys(params.statuses ?? "") ?? null,
+      filters,
+      // A missing record may move an average, a least, a most or a latest
+      // either way; it can only add to a total, which an "at least" that holds
+      // keeps.
+      turns:
+        params.fn !== "sum" ||
+        !["gte", "gt"].includes(comparator) ||
+        moreCouldChange(measured.value, comparator, spec.threshold),
     });
     if (why) throw new NotAllFiled(why);
   }
   // "None is open" of a project that holds none at all says nothing of work
   // done: the records may stand in the project above (finding fe896431).
+  // Nor does a sum of nothing: "at most 500 spent" of no expense at all.
   if (
     trackId &&
     !opts.emptyPasses &&
-    spec.op === "lifecycle.board" &&
-    (answer as { total?: unknown }).total === 0 &&
+    ((spec.op === "lifecycle.board" &&
+      (answer as { total?: unknown }).total === 0) ||
+      (spec.op === "entities.aggregate" &&
+        (answer as { counted?: unknown }).counted === 0)) &&
     compareMeasure(measured.value, comparator, spec.threshold)
   ) {
-    throw new NotMeasurable(nothingToCountYet(str(params.profileSlug)!));
+    // Narrowed (its own period, statuses or filters), it read none of what
+    // the project may well hold: never say the project holds none.
+    const narrowed =
+      filters !== undefined ||
+      (spec.op === "entities.aggregate" &&
+        (params.windowDays !== undefined || params.statuses !== undefined));
+    throw new NotMeasurable(
+      (narrowed ? nothingMatchesYet : nothingToCountYet)(
+        str(params.profileSlug)!
+      )
+    );
   }
   return {
     passed: compareMeasure(measured.value, comparator, spec.threshold),
@@ -301,6 +418,13 @@ export async function runMeasureCheck(
       threshold: spec.threshold,
       comparator,
       op: spec.op,
+      ...(spec.op === "entities.aggregate"
+        ? {
+            fn: str(params.fn) as EntityAggregateFn,
+            field: str(params.field),
+            ...(labels?.field ? { fieldLabel: labels.field } : {}),
+          }
+        : {}),
       ...(trackId ? { scope: "project" as const } : {}),
     },
   };

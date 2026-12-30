@@ -174,10 +174,11 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 65. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 71. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
+- `entities.aggregate`: `profileSlug`, `field`, `fn`, `statuses`, `dateField`, `windowDays`, `trackId`
 - `entities.get`: `id`, `ids`
 - `views.list`: `type`, `profileSlug`, `limit`, `offset`
 - `profiles.list`: `creatableOnly`
@@ -190,6 +191,7 @@ Frame contract 65. Every op a frame may declare in `reads` and ask with `window.
 - `lifecycle.home`: no params
 - `lifecycle.moving`: `limit`
 - `documents.get`: `documentId`, `format`
+- `comments.threads`: `state`
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
@@ -230,6 +232,8 @@ Frame contract 65. Every op a frame may declare in `reads` and ask with `window.
 - `commands.list`: `limit`
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
+- `palette.route`: `query`, `anchorKind`, `anchorId`
+- `sendLine.preview`: `targetKind`, `targetId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
@@ -258,6 +262,8 @@ Frame contract 65. Every op a frame may declare in `reads` and ask with `window.
 - `page.read`: `documentId`, `op`, `params`
 - `source.live`: `provider`, `kind`, `parentId`, `cursor`
 - `source.image`: `provider`, `kind`, `parentId`, `id`
+- `slides.get`: `documentId`
+- `documents.picture`: `documentId`, `theme`
 - `documents.image`: `src`, `documentId`, `load`
 
 <!-- generated:frame-read-ops:end -->

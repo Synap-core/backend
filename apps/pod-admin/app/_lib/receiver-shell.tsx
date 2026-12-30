@@ -110,6 +110,13 @@ interface ReceiverShellProps {
    * pins to, and a card that does not scroll pins it nowhere.
    */
   pinsBar?: boolean;
+  /**
+   * The card alone, without the line above it that says which pod this is and
+   * who is signed in. Only for a page that asks NOTHING of the reader (an
+   * object read in a desktop window): that line is what tells a real request
+   * from a copied one, so a page that asks for a decision never passes it.
+   */
+  cardOnly?: boolean;
 }
 
 export type ReceiverWidth = "sm" | "md" | "lg" | "auto";
@@ -162,6 +169,7 @@ export function ReceiverShell({
   footer,
   width = "md",
   pinsBar = false,
+  cardOnly = false,
 }: ReceiverShellProps) {
   // Explicit props win; otherwise fall back to the route-level provider.
   const inherited = useContext(ReceiverIdentityContext);
@@ -169,11 +177,15 @@ export function ReceiverShell({
   const who = identity ?? inherited.identity;
   const home = canGoHome ?? inherited.canGoHome ?? false;
   return (
-    <main className="flex min-h-screen flex-col items-center px-4 py-12 sm:px-6 sm:py-16">
+    <main
+      className={`flex min-h-screen flex-col items-center ${cardOnly ? "p-3" : "px-4 py-12 sm:px-6 sm:py-16"}`}
+    >
       <div
         className={`flex w-full flex-col gap-4 ${receiverWidthClass(width)}`}
       >
-        <ReceiverHeader podHost={host} identity={who} canGoHome={home} />
+        {!cardOnly && (
+          <ReceiverHeader podHost={host} identity={who} canGoHome={home} />
+        )}
 
         {/* Sits between the pod line and the card: it qualifies the REQUEST,
             not the reader, so it belongs above the decision it describes. */}

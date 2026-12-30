@@ -8,12 +8,16 @@ import {
   CELL_BRIDGE_MAX_WRITE_TEXT,
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
+  CELL_BRIDGE_MAX_STRUCTURE_CHARS,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_OP_NAMES,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
   cellBridgeWriteRefusal,
   cellMayAct,
+  cellMaySendPersonOp,
   commandArgumentValues,
   createRuleFrameScope,
   CREATE_RULE_NEEDS_SPACE,
@@ -27,7 +31,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes and a room's attachment, nothing more", () => {
+  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes, a room's attachment and a deck's save, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
         "act",
@@ -44,13 +48,23 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
+        // Frame contract 66: a deck edited by hand.
+        "save_slides",
+        // Frame contract 69: what the command bar keeps.
+        "capture_text",
+        "keep_link",
+        // Frame contract 70: what the command bar sends.
+        "send_line",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment.
+    // a room's attachment, from 66 a deck's save, and from 70 a line sent in
+    // the person's name.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
+      "save_slides",
+      "send_line",
     ]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
@@ -497,5 +511,203 @@ describe("the palette brain's writes (frame contract 39)", () => {
   it("none of them is a person-gesture op: each is governed by the view's trust", () => {
     for (const op of ["start_session", "create_rule", "run_command"])
       expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+});
+
+describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () => {
+  it("capture_text carries the words alone: never a space, a project or a trust", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
+    expect(
+      pickBridgeWritePayload("capture_text", {
+        text: "call Sam about the lease",
+        workspaceId: ID,
+        projectId: ID,
+        viewContext: { typeKey: "x" },
+        trusted: true,
+      })
+    ).toEqual({ ok: true, payload: { text: "call Sam about the lease" } });
+    expect(pickBridgeWritePayload("capture_text", {}).ok).toBe(false);
+    expect(pickBridgeWritePayload("capture_text", { text: "" }).ok).toBe(false);
+    expect(pickBridgeWritePayload("capture_text", { text: 3 }).ok).toBe(false);
+    expect(
+      pickBridgeWritePayload("capture_text", {
+        text: "x".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("keep_link carries one url, up to the text limit (a long link is not cut at 500)", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
+    const long = `https://example.com/${"a".repeat(1500)}`;
+    expect(
+      pickBridgeWritePayload("keep_link", {
+        url: long,
+        workspaceId: ID,
+        readNow: true,
+        note: "x",
+      })
+    ).toEqual({ ok: true, payload: { url: long } });
+    expect(pickBridgeWritePayload("keep_link", {}).ok).toBe(false);
+    expect(
+      pickBridgeWritePayload("keep_link", {
+        url: "h".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("neither is a person-gesture op: both are governed by the view's trust", () => {
+    for (const op of ["capture_text", "keep_link"])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+
+  it("only capture_text, keep_link and send_line wait longer than the usual; a wait that ran out never says 'not saved'", () => {
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
+      capture_text: 90_000,
+      keep_link: 30_000,
+      send_line: 30_000,
+    });
+    expect(CELL_BRIDGE_WRITE_WAIT_OVER).toMatch(/not known whether/i);
+    expect(CELL_BRIDGE_WRITE_WAIT_OVER).not.toMatch(/not saved\./i);
+  });
+});
+
+describe("a line sent in the person's name (send_line, frame contract 70)", () => {
+  const REQUEST = "33333333-3333-4333-8333-333333333333";
+  const line = (extra: Record<string, unknown> = {}) => ({
+    targetKind: "track",
+    targetId: ID,
+    text: "ship it on Friday",
+    clientRequestId: REQUEST,
+    ...extra,
+  });
+
+  it("carries the target, the words, the request id and the answered question, in that table", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.send_line).toEqual({
+      targetKind: "string!",
+      targetId: "uuid!",
+      text: "text!",
+      clientRequestId: "uuid!",
+      answering: "uuid",
+    });
+  });
+
+  it("keeps its own fields (answering absent stays absent) and drops the lens, the trust and the rest", () => {
+    expect(
+      pickBridgeWritePayload(
+        "send_line",
+        line({
+          workspaceId: ID,
+          projectId: ID,
+          viewContext: { typeKey: "forged" },
+          trusted: true,
+          source: "agent",
+        })
+      )
+    ).toEqual({ ok: true, payload: line() });
+    const withAnswer = pickBridgeWritePayload(
+      "send_line",
+      line({ answering: ID2 })
+    );
+    expect(withAnswer).toEqual({
+      ok: true,
+      payload: line({ answering: ID2 }),
+    });
+  });
+
+  it("refuses the whole write for a missing field, a bad id or words past the limit", () => {
+    for (const missing of [
+      "targetKind",
+      "targetId",
+      "text",
+      "clientRequestId",
+    ]) {
+      const rest: Record<string, unknown> = line();
+      delete rest[missing];
+      expect(pickBridgeWritePayload("send_line", rest).ok).toBe(false);
+    }
+    expect(
+      pickBridgeWritePayload("send_line", line({ targetId: "x" })).ok
+    ).toBe(false);
+    expect(
+      pickBridgeWritePayload("send_line", line({ clientRequestId: "x" })).ok
+    ).toBe(false);
+    // An optional id that is given must still be an id.
+    expect(
+      pickBridgeWritePayload("send_line", line({ answering: "x" })).ok
+    ).toBe(false);
+    expect(pickBridgeWritePayload("send_line", line({ answering: 3 })).ok).toBe(
+      false
+    );
+    expect(pickBridgeWritePayload("send_line", line({ text: "" })).ok).toBe(
+      false
+    );
+    expect(
+      pickBridgeWritePayload(
+        "send_line",
+        line({ text: "x".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1) })
+      ).ok
+    ).toBe(false);
+    expect(pickBridgeWritePayload("send_line", null).ok).toBe(false);
+  });
+
+  it("speaks in the person's name: a person-gesture op, so only a Synap bundle may declare it and only an acting frame sends it", () => {
+    expect(isCellBridgePersonWriteOp("send_line")).toBe(true);
+    // Its installed row declares it: it may send a line; a demoted row never.
+    const writes = [{ op: "send_line" }];
+    const row = (trustLevel: string) => ({ writes, trustLevel });
+    expect(cellMaySendPersonOp(row("installed"), "send_line")).toBe(true);
+    expect(cellMaySendPersonOp(row("generated"), "send_line")).toBe(false);
+    expect(cellMaySendPersonOp(row("trusted"), "send_line")).toBe(false);
+    // And nothing else: a cell that sends a line never approves a request.
+    expect(cellMayAct(row("installed"))).toBe(false);
+    expect(cellMaySendPersonOp(row("installed"), "attach_file")).toBe(false);
+    // Declaring `act` does not let it speak either.
+    expect(
+      cellMaySendPersonOp(
+        { writes: [{ op: "act" }], trustLevel: "installed" },
+        "send_line"
+      )
+    ).toBe(false);
+    // An op any view may send is not a person's op.
+    expect(
+      cellMaySendPersonOp(
+        { writes: [{ op: "create_entity" }], trustLevel: "installed" },
+        "create_entity"
+      )
+    ).toBe(false);
+  });
+});
+
+describe("a deck's save (save_slides, frame contract 66)", () => {
+  const save = (deck: unknown, baseRevision: unknown = 3) =>
+    pickBridgeWritePayload("save_slides", {
+      documentId: ID,
+      baseRevision,
+      deck,
+    });
+
+  it("carries a deck past what an action may hold, up to its own limit", () => {
+    const deck = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
+    expect(save(deck)).toMatchObject({ ok: true, payload: { deck } });
+    expect(
+      save({ words: "x".repeat(CELL_BRIDGE_MAX_STRUCTURE_CHARS) })
+    ).toMatchObject({ ok: false, error: expect.stringContaining("too large") });
+  });
+
+  it("needs a revision and an object, and drops what it does not name", () => {
+    expect(save({}, 0).ok).toBe(false);
+    expect(save("<h1>Mine</h1>").ok).toBe(false);
+    expect(save([]).ok).toBe(false);
+    const picked = pickBridgeWritePayload("save_slides", {
+      documentId: ID,
+      baseRevision: 1,
+      deck: {},
+      html: "<script>",
+    });
+    expect(picked.ok && Object.keys(picked.payload).sort()).toEqual([
+      "baseRevision",
+      "deck",
+      "documentId",
+    ]);
   });
 });

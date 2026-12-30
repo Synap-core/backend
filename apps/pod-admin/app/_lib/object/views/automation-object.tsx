@@ -260,6 +260,7 @@ export function AutomationObject({
                       > | null,
                       flowDefinition: rule.flowDefinition,
                       description: rule.description,
+                      workspaceId: rule.workspaceId,
                     }}
                     editable={editInPlace}
                     processNames={processNames}

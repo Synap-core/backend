@@ -525,11 +525,105 @@
  *      its page, as before; any other kind opens as it did. A host on 63
  *      sends no list and drops the placement (a document opens as its
  *      page), so a bundle works on both and need not require 64.
- *  65  one image of a markdown document: the read `documents.image` (`src`:
+ *  65  one number over a kind's records: `entities.aggregate` (`profileSlug`,
+ *      `field`, `fn`, `statuses`, `dateField`, `windowDays`, `trackId`; the
+ *      count door's WHERE, one SQL aggregate of a number field, answered
+ *      `{ value, counted, skipped }`, `EntityAggregateAnswer`), narrowed under
+ *      a project filter and read once over a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`). What a goal's check reads to say
+ *      "the paid invoices sum to at least 10 000". A bundle that reads it
+ *      needs 65; a pod on 64 refuses it, so it holds the bundle.
+ *  66  a deck edited by hand: the read `slides.get` (`documentId`: the deck
+ *      and the revision to save against, for who may edit it; Synap-only)
+ *      and the person-gesture write `save_slides` (`documentId`,
+ *      `baseRevision`, `deck`, its own size limit), which the host sends only
+ *      for the document the frame was opened on, answered `{ revision }`, or
+ *      denied with `data.result: "conflict"` when the deck changed since. The
+ *      frame says what the pod does not have yet (`synap:unsaved`,
+ *      `frame-unsaved.ts`), so the host holds a person who leaves. A
+ *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
+ *      that declares `save_slides` needs 66: an older pod refuses the op and
+ *      the default, so it holds the bundle.
+ *  67  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
+ *      the bundle.
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
+ *  69  the command bar routes and keeps. Where a typed line could be sent: the read `palette.route` (`query`,
+ *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
+ *      a search word; `anchorKind` and `anchorId`, what the page shows),
+ *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
+ *      most three of the viewer's live work sessions and live goals the line
+ *      fits, each saying what it is (`kind`: `session` with a `sessionId`, or
+ *      `track`, a goal, with a `trackId` and its `projectId`), how it was
+ *      found (`because`: name, page or words) and a reason in plain words;
+ *      at equal evidence a goal comes before the sessions serving it, and a
+ *      goal and a session of it are not both offered for the same evidence
+ *      unless the line names the session; a goal the viewer cannot read or
+ *      that is closed is never named; nothing fits is an empty list. It only
+ *      suggests, it sends nothing. A command bar may stamp it pod-wide
+ *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
+ *      filter.
+ *
+ *      What the command bar keeps: the writes `capture_text` (`text`, up to
+ *      the `text!` limit: the words are saved first as typed, and AI organises
+ *      them for the person's yes) and `keep_link` (`url`, one http(s) link,
+ *      up to the same limit: kept in the Library). Both are governed by the
+ *      view's trust (an untrusted view writes nothing) and are not
+ *      person-gesture ops. `capture_text` answers `approved` with `data`
+ *      `{ result: "structured", sessionId, proposalId, applied }` or
+ *      `{ result: "kept_as_typed", why, sourceDocumentId, sessionId, ai }`
+ *      (kept as typed is a success), or `proposed` when the organised version
+ *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
+ *      host gives each its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`, the other
+ *      ops keep the usual), and a write whose wait ran out reads
+ *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved.
+ *
+ *      A bundle that reads `palette.route` or declares either write needs 69:
+ *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
+ *      `track`, `entity`, `document` or `session`; `targetId`): who runs that
+ *      conversation and the question waiting in it, answered as the pod gives
+ *      it (`SendLinePreview`: `name`, `conversationId` (null while nobody has
+ *      spoken there), `holder`, `audience`, `question`). It reads on the
+ *      viewer's own floor, a target the viewer may not read is not found, it
+ *      writes nothing and makes no room, and it is read only by Synap's own
+ *      cells (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). The write `send_line`
+ *      (`targetKind`, `targetId`, `text` up to the `text!` limit,
+ *      `clientRequestId` one id per send, `answering` the id of the open
+ *      question the line answers, absent = beside it) speaks in the person's
+ *      name: a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`), declared
+ *      only by a renderer bundle from Synap and sent only from a frame its
+ *      host lets act, and the pod still refuses an untrusted view before it
+ *      stores anything. It answers `approved` `{ conversationId, messageId,
+ *      delivery }` (`SendLineAnswerData`; the line is stored in each
+ *      delivery) or `denied` with the pod's sentence, a `code` (`FORBIDDEN`,
+ *      `BAD_REQUEST` or `NOT_FOUND`: nothing was stored; a CONFLICT is read as
+ *      `BAD_REQUEST`) and `data.reason`, the pod's reason (for example
+ *      `SEND_LINE_QUESTION_NOT_OPEN`, `SEND_LINE_ANSWER_ON_CARD`); any other
+ *      failure reaches the frame with no code, and it is not known whether the
+ *      line was stored. The host's wait for it is 30 s
+ *      (`CELL_BRIDGE_WRITE_WAIT_MS`). The command bar's host allows its
+ *      frame this one person-gesture op, and only when its installed row
+ *      declares it (`cellMaySendPersonOp`): never `act` with it.
+ *
+ *      A bundle that reads `sendLine.preview` or declares `send_line` needs
+ *      70: a pod on 69 refuses the op, so it holds the bundle.
+ *  71  one image of a markdown document: the read `documents.image` (`src`:
  *      the address in the text, `documentId`, `load`: the person asked for
  *      another site's image), answered with the bytes, `external` or `failed`
  *      with why (`document-image.ts`), read only by Synap's own cells. A
- *      bundle that reads it needs 65; a pod before it refuses it, so it holds
+ *      bundle that reads it needs 71; a pod before it refuses it, so it holds
  *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 65;
+export const CELL_BRIDGE_CONTRACT_VERSION = 71;

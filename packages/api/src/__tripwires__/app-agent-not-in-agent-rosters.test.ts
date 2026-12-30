@@ -44,10 +44,10 @@ const INCLUDES_APP_AGENTS: Record<string, { sites: number; reason: string }> = {
     reason:
       "ownAgentUserIds — an app's proposals are its owner's review queue like any of their agents'",
   },
-  "routers/system.ts": {
+  "services/agents-of-person.ts": {
     sites: 1,
     reason:
-      "deleting a user removes EVERY agent they created — an app agent left behind would be an orphan principal",
+      "ending a person on the pod (account deletion, removal from the pod) removes EVERY agent they created — an app agent left behind would be an orphan principal",
   },
   "routers/agent-users.ts": {
     sites: 1,

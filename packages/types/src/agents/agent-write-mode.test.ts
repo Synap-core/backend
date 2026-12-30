@@ -7,6 +7,8 @@ import {
   isAgentWriteMode,
   resolveAgentWriteMode,
 } from "./index.js";
+import { GRANT_PRESETS } from "../grants/presets.js";
+import { ACTION_RUN_MODE_LABELS } from "../vocabulary/index.js";
 
 describe("resolveAgentWriteMode", () => {
   it("an agent's own override wins over the pod default", () => {
@@ -132,5 +134,26 @@ describe("effectiveAgentWriteMode — the host step, said as a mode", () => {
       mode: "create-with-undo",
       decidedBy: "agent",
     });
+  });
+});
+
+describe("write-mode names", () => {
+  it("never read like an access preset or an approval verdict (founder, 28 Dec 2026)", () => {
+    // The access presets are Normal, Asks first and Read & suggest (pod-admin
+    // `agent-access-copy.ts`; "Asks first" is the posture preset there, not a
+    // GRANT_PRESETS row), plus every built-in grant role name.
+    const presetNames = new Set(
+      [
+        ...GRANT_PRESETS.map((p) => p.name),
+        "Normal",
+        "Asks first",
+        // The approval verdicts (Asks first · Goes ahead · Never).
+        ...Object.values(ACTION_RUN_MODE_LABELS),
+      ].map((n) => n.toLowerCase())
+    );
+    const clashes = AGENT_WRITE_MODE_CHOICES.map((c) => c.label).filter((l) =>
+      presetNames.has(l.toLowerCase())
+    );
+    expect(clashes).toEqual([]);
   });
 });

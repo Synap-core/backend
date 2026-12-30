@@ -232,8 +232,68 @@ describe("what a session creates is one line in its room", () => {
       record: {
         action: "created",
         object: { kind: "entity", id, title: "Ship it" },
+        // The profile, so a surface can draw it as one.
+        objectKind: "task",
       },
     });
+  });
+
+  // One record per thing (founder, 28 Dec 2026): the decision's own card in
+  // the room says it; no "Created decision" line beside it.
+  async function decision(
+    props: Record<string, unknown>,
+    byAgent = true
+  ): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind, agent_user_id, created_at)
+       values ($1, $2, 'decision', 'Pricing model', $3::jsonb, $4, $5, now())`,
+      [
+        id,
+        USER,
+        JSON.stringify(props),
+        byAgent ? "ai_agent" : "human",
+        byAgent ? AGENT : null,
+      ]
+    );
+    return id;
+  }
+
+  it("an agent's proposed decision asked here: no record line (its card says it)", async () => {
+    const s = await session();
+    await record(s, "entity", await decision({ decisionStatus: "proposed" }));
+    await record(
+      s,
+      "entity",
+      await decision({ decisionStatus: "proposed", sourceSessionId: s })
+    );
+    expect(await lines(s)).toEqual([]);
+  });
+
+  it("CONTROL: a person's decision, a decided one, or one asked in another session keeps its line, with its kind", async () => {
+    const s = await session();
+    await record(
+      s,
+      "entity",
+      await decision({ decisionStatus: "proposed" }, false)
+    );
+    await record(s, "entity", await decision({ decisionStatus: "accepted" }));
+    await record(
+      s,
+      "entity",
+      await decision({
+        decisionStatus: "proposed",
+        sourceSessionId: randomUUID(),
+      })
+    );
+    const all = await lines(s);
+    expect(all).toHaveLength(3);
+    for (const line of all) {
+      expect(line.content).toBe("Created decision Pricing model");
+      expect(line.metadata.roomPost!.record).toMatchObject({
+        objectKind: "decision",
+      });
+    }
   });
 
   it("the same object recorded again writes none", async () => {

@@ -120,8 +120,11 @@ export interface ReviewMark {
  * Tone: a floor the ladder never lets a rule widen (or an ambiguous code,
  * failing closed) is a warning; anything else is quiet.
  */
-export function reasonMark(code: string | null | undefined): ReviewMark | null {
-  const named = governanceReasonMark(code);
+export function reasonMark(
+  code: string | null | undefined,
+  targetType?: string | null
+): ReviewMark | null {
+  const named = governanceReasonMark(code, { targetType });
   if (!named) return null;
   const reach = Object.hasOwn(GOVERNANCE_REASON_RULE_REACH, named.code)
     ? GOVERNANCE_REASON_RULE_REACH[

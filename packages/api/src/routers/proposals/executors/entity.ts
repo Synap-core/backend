@@ -72,6 +72,7 @@ import {
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { mayDecideOnRecord } from "../../../utils/record-write-rule.js";
+import { applyDeletePack } from "../../../services/entities/delete-pack.js";
 import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
@@ -1053,6 +1054,54 @@ export function registerEntityExecutors(): void {
         userId
       );
       return { success: true };
+    },
+  });
+
+  // ── entity / delete_pack ─────────────────────────────────────────────────
+  // Many records removed with ONE approval. Each record the reviewer kept in
+  // is checked again and soft-deleted by `applyDeletePack` (its rules, its
+  // transactions, its undo: `services/entities/delete-pack.ts`); approving
+  // twice removes nothing twice.
+  registerProposalExecutor({
+    key: "entity/delete_pack",
+    holdsItemDecisions: true,
+    async execute({ proposal, userId, input, deps, onProgress }) {
+      if (await itemPackAlreadyApproved(input.proposalId)) {
+        return { success: true, alreadyApproved: true };
+      }
+      const { removed, kept } = await applyDeletePack({
+        proposalId: input.proposalId,
+        data: proposal.data,
+        workspaceId: proposal.workspaceId ?? null,
+        userId,
+        ...(onProgress ? { onProgress } : {}),
+      });
+      await markItemPackApproved(input.proposalId, userId);
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      const refusals = [
+        kept.changed > 0
+          ? `Kept, changed by a person after this was asked: ${kept.changed}.`
+          : null,
+        kept.gone > 0 ? `Already gone: ${kept.gone}.` : null,
+        kept.not_allowed > 0
+          ? `Kept, not yours to remove: ${kept.not_allowed}.`
+          : null,
+      ].filter((line): line is string => line !== null);
+      return {
+        success: true,
+        created: 0,
+        effect:
+          removed > 0
+            ? { applied: "verified", rows: removed, subject: "entities" }
+            : { applied: "none", reason: "Every record was kept." },
+        ...(refusals.length > 0 ? { refusals } : {}),
+      };
     },
   });
 

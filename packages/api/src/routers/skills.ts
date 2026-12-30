@@ -6,6 +6,7 @@
  * Skills are stored in the backend, executed in the Intelligence Service.
  */
 
+import { withoutWebhookToken } from "../services/tools/webhook-token.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import {
   bornOnUnlessUnproved,
@@ -2965,7 +2966,7 @@ export const skillsRouter = router({
       const requiredTools = toolIds.length
         ? await db.select().from(tools).where(inArray(tools.id, toolIds))
         : [];
-      return { skill, tools: requiredTools };
+      return { skill, tools: requiredTools.map(withoutWebhookToken) };
     }),
 
   /**

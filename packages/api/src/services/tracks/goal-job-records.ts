@@ -47,6 +47,7 @@ import {
   relations,
 } from "@synap/database";
 import type { Playbook, ProjectTrack } from "@synap/database/schema";
+import type { SQL } from "drizzle-orm";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   goalJobSchema,
@@ -252,6 +253,12 @@ export async function jobRecords(p: {
   /** The kind asked about. */
   profileSlug: string;
   readerUserId: string;
+  /**
+   * A check's own filters, compiled (`kindFiltersWhere`): a readable record
+   * outside that does not match them is not one the check would count, so it
+   * is not missing for it. What the reader may not read is kept whole.
+   */
+  narrow?: SQL | null;
 }): Promise<JobRecords> {
   const db = await getDb();
   const [goal] = await db
@@ -351,6 +358,25 @@ export async function jobRecords(p: {
         });
       else out.unseen.push({ status: row.status });
     }
+  }
+  if (p.narrow && out.outside.length > 0) {
+    const matching = new Set(
+      (
+        await db
+          .select({ id: entities.id })
+          .from(entities)
+          .where(
+            and(
+              inArray(
+                entities.id,
+                out.outside.map((r) => r.id)
+              ),
+              p.narrow
+            )
+          )
+      ).map((r) => r.id)
+    );
+    out.outside = out.outside.filter((r) => matching.has(r.id));
   }
   return out;
 }

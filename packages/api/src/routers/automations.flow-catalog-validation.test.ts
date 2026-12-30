@@ -79,6 +79,9 @@ vi.mock("@synap/database", async (importOriginal) => {
         agentUserId: agentUserId ?? null,
       })
     ),
+    // Pinning the playbooks a person's flow starts is not this suite's
+    // subject (`automations.playbook-pin.pglite.test.ts` runs the real one).
+    pinAutomationPlaybooks: vi.fn(async () => undefined),
     // The visibility registry resolves `playbooks` through the MODULE-LEVEL
     // `db` (`query: () => db.query.playbooks`), not through `getDb()`, so the
     // getDb stub below cannot intercept the scoped playbook read. Overriding

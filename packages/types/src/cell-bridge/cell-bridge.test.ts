@@ -482,6 +482,7 @@ describe("the read allowlist", () => {
       [
         "entities.list",
         "entities.count",
+        "entities.aggregate",
         "entities.get",
         "views.list",
         "profiles.list",
@@ -497,6 +498,8 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
@@ -563,13 +566,21 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 69: where a typed line could be sent.
+        "palette.route",
+        // Frame contract 70: who runs the conversation it would go to.
+        "sendLine.preview",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
-        // Frame contract 65: one image of a markdown document.
+        // Frame contract 66: a deck edited by hand.
+        "slides.get",
+        // Frame contract 67: the picture of an HTML page.
+        "documents.picture",
+        // Frame contract 71: one image of a markdown document.
         "documents.image",
       ].sort()
     );

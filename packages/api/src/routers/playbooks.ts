@@ -110,8 +110,9 @@ import {
 } from "../schemas/playbook-process.js";
 import {
   goalCriterionKeysSchema,
-  sessionCriteriaSchema,
+  playbookCriteriaSchema,
 } from "../schemas/session-criteria.js";
+import { criteriaParamProblems } from "../schemas/goal-template.js";
 import {
   goalChecksDifferLine,
   goalCriteriaNotCarriedLine,
@@ -832,7 +833,7 @@ export const updateInputSchema = z.object({
   /** See `createInputSchema.stages` — validated, `category` required. */
   stages: playbookStagesSchema.optional(),
   /** See `createInputSchema.criteria`. */
-  criteria: sessionCriteriaSchema.optional(),
+  criteria: playbookCriteriaSchema.optional(),
   /**
    * See `playbookDefinitionSchema.tools` — REPLACES the list (the same
    * all-optional PATCH contract `params` has), the ONE door's schema.
@@ -912,6 +913,8 @@ export async function assertRevisedPlaybookPayload(
     goalTemplate?: unknown;
     params?: unknown;
     subjectProfile?: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
   };
   await assertPlaybookDefinitionWritable(
     database,
@@ -919,6 +922,8 @@ export async function assertRevisedPlaybookPayload(
       goalTemplate: data.goalTemplate,
       params: data.params,
       subjectProfile: data.subjectProfile,
+      criteria: data.criteria,
+      metadata: data.metadata,
     },
     previous
   );
@@ -1749,19 +1754,70 @@ async function assertSubjectProfileResolves(
  *   - a `subjectProfile` the write carries must name a kind that resolves;
  *   - the goal's placeholders must be declared in `params` — over the MERGED
  *     row (`previous` = the stored row on update), and only for what this
- *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared}).
+ *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared});
+ *   - a check's `{ param }` (`windowDays`, a filter's value, `period`,
+ *     `reduce`) belongs to a goal template (`metadata.goal`): in any other
+ *     playbook nothing would fill it, and the check could never be counted
+ *     (`criteriaParamProblems`, as a package's). Over the merged row, when
+ *     the write carries `criteria` or `metadata`, and only what it introduces.
  * The field SHAPES are the procedures' own input schemas
  * (`createInputSchema` / `updateInputSchema`); this is what they cannot say.
  */
 export async function assertPlaybookDefinitionWritable(
   database: Parameters<typeof assertKnownProfileSlug>[0],
-  write: { goalTemplate?: unknown; params?: unknown; subjectProfile?: unknown },
-  previous?: { goalTemplate: unknown; params: unknown },
+  write: {
+    goalTemplate?: unknown;
+    params?: unknown;
+    subjectProfile?: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
+  },
+  previous?: {
+    goalTemplate: unknown;
+    params: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
+  },
   /** The writer, whose floor a dedicated record is read under. */
   reader?: { userId: string }
 ): Promise<void> {
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
+  }
+  if (write.criteria !== undefined || write.metadata !== undefined) {
+    // An update's `metadata` is a PATCH merged onto the stored bag.
+    const stored =
+      previous?.metadata && typeof previous.metadata === "object"
+        ? (previous.metadata as Record<string, unknown>)
+        : undefined;
+    const metadata =
+      write.metadata === undefined
+        ? stored
+        : stored && write.metadata && typeof write.metadata === "object"
+          ? { ...stored, ...(write.metadata as Record<string, unknown>) }
+          : write.metadata;
+    // Only what this write INTRODUCES: a stored playbook stays editable,
+    // to fix it too (as the goal's placeholders, above).
+    const before = new Set(
+      previous
+        ? criteriaParamProblems({
+            criteria: previous.criteria,
+            metadata: stored,
+          }).map((p) => p.path.join("."))
+        : []
+    );
+    const problems = criteriaParamProblems({
+      criteria: write.criteria ?? previous?.criteria,
+      metadata,
+    }).filter((p) => !before.has(p.path.join(".")));
+    if (problems.length > 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `This playbook is no goal template (it has no metadata.goal), so nothing fills a param in its checks: ${problems
+          .map((p) => `${p.path.join(".")} ${p.message}`)
+          .join("; ")}.`,
+      });
+    }
   }
   if (!previous) {
     assertGoalPlaceholdersDeclared({
@@ -2479,6 +2535,8 @@ export const playbooksRouter = router({
           goalTemplate: input.goalTemplate,
           params: input.params,
           subjectProfile: input.subjectProfile,
+          criteria: input.criteria,
+          metadata: input.metadata,
         },
         undefined,
         { userId: ctx.userId }
@@ -2969,6 +3027,8 @@ export const playbooksRouter = router({
           goalTemplate: input.goalTemplate,
           params: input.params,
           subjectProfile: input.subjectProfile,
+          criteria: input.criteria,
+          metadata: input.metadata,
         },
         existing,
         { userId: ctx.userId }

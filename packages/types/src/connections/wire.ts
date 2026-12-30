@@ -21,6 +21,7 @@ import {
   type GroupedConnections,
   type KindReferenceProperty,
 } from "./index.js";
+import { linkedSlugsOf } from "../property-render/link-targets.js";
 
 /** One `graph.getObjectGraph` neighbour, as the wire sends it. */
 export interface WireGraphNeighbor {
@@ -164,7 +165,8 @@ export interface WirePropertyDef {
 
 /**
  * The kind's entity-reference properties, for `suggestConnections`. The pod
- * resolves `targetProfileId` to `uiHints.linkedProfileSlug` at read time
+ * resolves the def's targets (`targetsOf`) to `uiHints.linkedProfileSlug`
+ * (and `linkedProfileSlugs` for several kinds) at read time
  * (ProfileResolutionService.resolveLinkTargets); a def without it names no
  * target kind and suggests nothing.
  */
@@ -174,10 +176,13 @@ export function referencePropertiesFrom(
   return (defs ?? []).flatMap((raw) => {
     const d = raw as WirePropertyDef;
     if (!d?.slug || d.valueType !== "entity_id") return [];
-    const target = d.uiHints?.linkedProfileSlug;
-    return typeof target === "string" && target
-      ? [{ slug: d.slug, targetKind: target, relationType: null }]
-      : [];
+    const slug = d.slug;
+    // A link to several kinds suggests each of them.
+    return linkedSlugsOf(d.uiHints).map((target) => ({
+      slug,
+      targetKind: target,
+      relationType: null,
+    }));
   });
 }
 

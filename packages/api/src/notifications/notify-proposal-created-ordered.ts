@@ -52,6 +52,8 @@ export interface PodWideProposalNotification {
   agentUserId?: string;
   /** The session the proposal was filed in. */
   sessionId?: string | null;
+  /** The one person a personal request is told to, instead of the admins. */
+  onlyFor?: string | null;
 }
 
 export async function notifyProposalCreatedOrdered(opts: {

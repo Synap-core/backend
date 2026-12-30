@@ -130,6 +130,7 @@ import {
   updateCredential,
   disconnectConnection,
 } from "../services/capabilities/capability-connections.js";
+import { checkCredentialKey } from "../services/capabilities/credential-key-check.js";
 
 const logger = createLogger({ module: "capabilities" });
 
@@ -731,6 +732,23 @@ export const capabilitiesRouter = router({
             return toolsRouter.createCaller(ctx).update(patch);
           }
         );
+      }),
+
+    /**
+     * Test a saved key (decision 746c54ba): runs the package's declared cheap
+     * read (`metadata.keyCheck`) with THIS credential. A read: no write, no
+     * proposal. `none` when the package declares no check.
+     */
+    check: protectedProcedure
+      .input(
+        z.object({
+          capabilityId: z.string().uuid(),
+          credentialId: z.string().uuid(),
+        })
+      )
+      .query(async ({ ctx, input }) => {
+        const userId = requireUserId(ctx.userId);
+        return checkCredentialKey({ ...input, actorUserId: userId });
       }),
 
     update: protectedProcedure

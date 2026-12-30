@@ -714,6 +714,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         log.info("Registered library keep-alive handler (IoC)");
       }
 
+      // IoC: the purge of documents deleted over 30 days ago (daily). jobs
+      // owns the queue and its cron; the pass removes stored files through
+      // the api's one delete door.
+      {
+        const { registerDocumentPurgeHandler } =
+          await import("@synap/jobs/workers/document-purge-worker.js");
+        const { purgeDeletedDocuments } = await import("@synap/api");
+        registerDocumentPurgeHandler(() => purgeDeletedDocuments());
+        log.info("Registered document purge handler (IoC)");
+      }
+
       // IoC: the morning brief pass (every 15 min). jobs owns the queue
       // and its cron; the pass reads the needs-you rule and writes through
       // NotificationService, both in api, so the handler is filled here.
@@ -949,6 +960,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitEffect("advance_stage", api.eventEndWaitEffect);
         registerWaitCoveragePass("event_end", (now) =>
           api.coverEventEndWaits(now)
+        );
+        // A record's declared date owes `entity.date_reached`; the
+        // `date_reached` pass gives each date within a day its Wait.
+        registerWaitEffect("record_date", api.dateReachedWaitEffect);
+        registerWaitCoveragePass("date_reached", (now) =>
+          api.coverDateReachedWaits(now)
         );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired

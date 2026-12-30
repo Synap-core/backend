@@ -188,7 +188,7 @@ const analyze = async (
     trpcCtx: {},
   })[door]({
     source: "obsidian",
-    items: [{ path: "Physic/The rings.md", content: NOTE_TEXT }],
+    items: [{ path: "Baking/The rings.md", content: NOTE_TEXT }],
     aiStructure: true,
     previewOnly: true,
   });
@@ -206,7 +206,7 @@ describe("a record folded as an older copy of its note is listed with its file",
     expect(out.quality?.foldedRecords).toEqual([
       {
         title: OLDER_COPY,
-        file: "Physic/The rings.md",
+        file: "Baking/The rings.md",
         reason: "it only repeats an older copy of the note",
       },
     ]);

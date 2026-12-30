@@ -891,18 +891,30 @@ function HomePickerBody({
   );
   // The pages and documents of the scope's space: a page runs in its frame, a
   // document is read. Two reads (one per kind), merged; a failure of either is
-  // said, never an empty list.
+  // said, never an empty list. Each read is narrowed to the space ON THE POD
+  // (`workspaceId`): pod-wide, a busy pod's 20 most recent pages need not
+  // hold this space's, nor the page its template ships.
   const isKind = scope.of === "profile";
   // A kind's Home is a view or a cell in a binding: no page, no whiteboard,
   // no space map to choose from.
   const pagesEnabled = canPickView && Boolean(scope.workspaceId) && !isKind;
   const pageReads = [
     trpc.documents.list.useQuery(
-      { type: "html", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "html",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
     trpc.documents.list.useQuery(
-      { type: "markdown", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "markdown",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
   ];
@@ -944,6 +956,7 @@ function HomePickerBody({
     unbound,
     declared,
     viewIds: choices.map((c) => c.id),
+    pageIds: pages.map((p) => p.id),
     mapCellKey,
     current: currentKey,
   });
@@ -1310,7 +1323,15 @@ function HomePickerBody({
                 pageKey(p.id),
                 <FileText className="h-4 w-4" aria-hidden />,
                 p.title || t("home.untitled"),
-                pageTypeName(p.type)
+                pageTypeName(p.type),
+                // The page the template ships: suggested when the space has
+                // no Home, else tagged as coming with it (as a view is).
+                suggested === pageKey(p.id)
+                  ? t("home.pick.suggested")
+                  : declared?.kind === "document" &&
+                      declared.documentId === p.id
+                    ? t("home.pick.fromTemplate")
+                    : undefined
               )
             )}
             {shownPages.length < pages.length && (

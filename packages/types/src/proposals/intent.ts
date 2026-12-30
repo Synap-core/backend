@@ -194,6 +194,8 @@ export const KIND_INTENT: Readonly<Record<string, ProposalIntent>> = {
   link: "create",
 
   delete: "remove",
+  // Many records removed in one governed proposal (entity/delete_pack).
+  delete_pack: "remove",
   merge: "remove",
   cleanup_pack: "remove",
 

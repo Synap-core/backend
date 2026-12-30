@@ -44,6 +44,10 @@ import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_code
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 import {
+  isSharingRequest,
+  SHARING_REQUEST_PINNED,
+} from "./sharing-requests.js";
+import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
@@ -431,7 +435,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
  *
- * `delete`, `purge`: the record it names is all there is to approve, so
+ * `delete`, `delete_pack`, `purge`: the records it names are all there is to
+ * approve (with, for many, when it was asked and how many of which kind), so
  * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
@@ -443,6 +448,7 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   add_credential: ["newKeySecretId", "newKeyIsNew"],
   update_credential: ["newKeySecretId", "newKeyIsNew"],
   delete: [],
+  delete_pack: [],
   purge: [],
   // A step's request: the step, and the finished record an answer reopens
   // (`reopens`, `refusalReopens`), are what the person answers and what their
@@ -509,6 +515,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete_pack:
+    "it is what the person approves: which records are deleted, how many, and since when their own changes are kept. Withdraw it and ask again with the other records.",
   delete:
     "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
   purge:
@@ -775,6 +783,23 @@ const PROTECTED_FIELD_REASON: Record<
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
+
+/** Does this revision change the stored request in any way? */
+function revisesAnything(
+  params: MergeProposalRevisionParams,
+  stored: unknown
+): boolean {
+  const { patch, summary, reasoning, workspaceId, projectId } = params;
+  return (
+    summary !== undefined ||
+    reasoning !== undefined ||
+    workspaceId !== undefined ||
+    projectId !== undefined ||
+    !!patch?.textEdits?.length ||
+    (!!patch &&
+      patchChangesOther(patch, patchedLevel(stored, patch), []) !== null)
+  );
+}
 
 export interface ComputeRevisedEnvelopeParams {
   /**
@@ -1380,6 +1405,16 @@ export async function mergeProposalRevision(
       });
     }
     if (reopening) assertReopenable(existing.data);
+
+    // What shares something is approved as it was filed, whoever asks. Here,
+    // after authority and the status check, so a refusal is no oracle; the
+    // whole payload sent back unchanged ("Save & Approve") changes nothing.
+    if (isSharingRequest(existing) && revisesAnything(params, existing.data)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: SHARING_REQUEST_PINNED,
+      });
+    }
 
     // Stale-content guard, inside the lock (after authority, so an unauthorized
     // caller still reads NOT_FOUND and learns nothing from the version).

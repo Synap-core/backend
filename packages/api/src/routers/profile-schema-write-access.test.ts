@@ -94,9 +94,16 @@ async function makeFakeDb(members: typeof h.members) {
         }),
       },
       workspaces: {
+        // The owner rule's seat probe (`ownsSpace`): a row only when the person
+        // holds an owner's seat there, as Postgres answers it. Any other read
+        // of a space finds it, not archived.
         findFirst: vi.fn(async ({ where }: { where: unknown }) => {
-          const params = dialect.sqlToQuery(where as never).params;
-          return params.includes("pod-admin")
+          const q = dialect.sqlToQuery(where as never);
+          if (q.sql.includes("os.role = 'owner'")) {
+            const [ws, user] = q.params;
+            return findMember(ws, user, ["owner"]) ? { id: ws } : undefined;
+          }
+          return q.params.includes("pod-admin")
             ? { id: WS_POD_ADMIN }
             : { archivedAt: null };
         }),

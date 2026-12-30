@@ -6,8 +6,9 @@
  * drew its "open this from a record" fallback). The first argument is still
  * the config: its own keys are unchanged.
  */
-import { describe, expect, it } from "vitest";
-import { SYNAP_WIDGET_SDK } from "./frame-sdks.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
+import { CELL_BRIDGE_WRITE_WAIT_OVER } from "./write-ops.js";
 
 const ENTITY_ID = "b25e9b3e-0000-4000-8000-000000000001";
 
@@ -181,4 +182,142 @@ describe("onInit hands the context to every form a cell is written in", () => {
       ENTITY_ID
     );
   });
+});
+
+describe("a call's own time limit (window.__synap)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("a save may wait longer than a read, up to the host's limit", async () => {
+    vi.useFakeTimers();
+    const win: Record<string, unknown> = {
+      parent: { postMessage: () => {} },
+      addEventListener: () => {},
+    };
+    new Function("window", "document", SYNAP_VIEW_SDK)(win, {});
+    const { mutate } = win.__synap as {
+      mutate: (op: string, p: object, o?: object) => Promise<unknown>;
+    };
+    const ended: string[] = [];
+    const ask = (name: string, options?: object) =>
+      void mutate("save_slides", {}, options).catch(() => ended.push(name));
+    ask("usual");
+    ask("own", { timeoutMs: 30_000 });
+    ask("endless", { timeoutMs: 1e9 });
+    ask("nonsense", { timeoutMs: -1 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ended).toEqual(["usual", "nonsense"]);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ended).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toEqual(["usual", "nonsense", "own"]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ended).toHaveLength(4);
+  });
+});
+
+describe("capture_text's own wait (window.__synap)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("waits the host's 90 s (30 s for a link and for a sent line) whatever the cell asks, the others keep the usual, and a timeout never says 'not saved'", async () => {
+    vi.useFakeTimers();
+    const win: Record<string, unknown> = {
+      parent: { postMessage: () => {} },
+      addEventListener: () => {},
+    };
+    new Function("window", "document", SYNAP_VIEW_SDK)(win, {});
+    const { mutate } = win.__synap as {
+      mutate: (op: string, p: object, o?: object) => Promise<unknown>;
+    };
+    const ended: Record<string, string> = {};
+    const ask = (name: string, op: string, options?: object) =>
+      void mutate(op, {}, options).catch((e: Error) => {
+        ended[name] = e.message;
+      });
+    ask("usual", "run_command");
+    ask("keep", "keep_link");
+    ask("send", "send_line");
+    ask("capture", "capture_text");
+    ask("capture-short", "capture_text", { timeoutMs: 1000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(Object.keys(ended)).toEqual(["usual"]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(Object.keys(ended)).toEqual(["usual", "keep", "send"]);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(Object.keys(ended)).toEqual(["usual", "keep", "send"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Object.keys(ended).sort()).toEqual([
+      "capture",
+      "capture-short",
+      "keep",
+      "send",
+      "usual",
+    ]);
+    for (const message of Object.values(ended)) {
+      expect(message).toBe(CELL_BRIDGE_WRITE_WAIT_OVER);
+      expect(message).toMatch(/not known whether/i);
+    }
+  });
+});
+
+describe("a refused write, in both SDKs", () => {
+  /** The write door of a frame running `sdk`, and the host's answer to it. */
+  function door(sdk: string, global: "synap" | "__synap") {
+    const listeners: Array<(e: { data: unknown }) => void> = [];
+    const posted: Array<{ type: string; id: string }> = [];
+    const win: Record<string, unknown> = {
+      parent: { postMessage: (m: never) => posted.push(m) },
+      addEventListener: (type: string, fn: (e: { data: unknown }) => void) => {
+        if (type === "message") listeners.push(fn);
+      },
+    };
+    const doc = { documentElement: { setAttribute: () => {} } };
+    new Function("window", "document", SYNAP_WIDGET_SDK)(win, doc);
+    if (sdk !== SYNAP_WIDGET_SDK)
+      new Function("window", "document", sdk)(win, doc);
+    const synap = win[global] as {
+      mutate: (op: string, payload: object) => Promise<unknown>;
+    };
+    return async (answer: Record<string, unknown>) => {
+      const sent = synap.mutate("save_slides", {});
+      const { id } = posted.filter((m) => m.type === "synap:mutate").at(-1)!;
+      const data = { type: "synap:mutate:result", id, ...answer };
+      for (const fn of listeners) fn({ data });
+      return sent.then(
+        () => null,
+        (e: Error & { status?: string; data?: unknown; code?: string }) => e
+      );
+    };
+  }
+
+  it.each([
+    ["window.synap", SYNAP_WIDGET_SDK, "synap"],
+    ["window.__synap", SYNAP_VIEW_SDK, "__synap"],
+  ] as const)(
+    "%s: the host's typed result arrives, beside its code",
+    async (_name, sdk, global) => {
+      const answer = door(sdk, global);
+      expect(
+        await answer({
+          status: "denied",
+          error: "Changed since.",
+          data: { result: "conflict" },
+        })
+      ).toMatchObject({
+        message: "Changed since.",
+        status: "denied",
+        data: { result: "conflict" },
+      });
+      expect(
+        await answer({
+          status: "denied",
+          error: "No.",
+          code: "FORBIDDEN",
+          data: { result: "stale" },
+        })
+      ).toMatchObject({
+        code: "FORBIDDEN",
+        data: { result: "stale", code: "FORBIDDEN" },
+      });
+    }
+  );
 });

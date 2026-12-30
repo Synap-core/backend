@@ -102,6 +102,7 @@ export function Item({
   mark,
   rail,
   node,
+  dense = false,
   children,
 }: {
   when: string;
@@ -110,6 +111,8 @@ export function Item({
   rail: "done" | "next" | null;
   /** `data-story-node`: which part of the story it is. */
   node: "past" | "now" | "after";
+  /** Rows close together: a feed in a narrow panel. */
+  dense?: boolean;
   children: ReactNode;
 }) {
   const now = mark === "now";
@@ -136,7 +139,7 @@ export function Item({
         )}
       </span>
       <div
-        className={`flex min-w-0 flex-1 flex-col gap-2 pb-5 ${
+        className={`flex min-w-0 flex-1 flex-col gap-2 ${dense ? "pb-3" : "pb-5"} ${
           mark === "next" ? "text-foreground/80" : ""
         }`}
       >

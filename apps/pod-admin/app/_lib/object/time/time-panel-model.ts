@@ -10,9 +10,8 @@
  *     folded into acts by `historyActs`, the ONE derivation the object's
  *     history line uses (one act, one row; who filed, who decided);
  *   - its open comment threads (`comments.list`).
- * Its versions are not rows of this feed: they are the panel's Versions
- * section, releases first (`versions-model.ts`, versions plan b24e4f1a), and
- * the "Versions" filter shows that section alone.
+ * Its versions are not rows of this feed: they are the line that leads the
+ * panel (`versions-model.ts`, `version-circles.tsx`).
  *
  * The feed is newest first, grouped by the viewer's calendar day; a waiting
  * change is always on top (the present before the past). Filters only narrow.
@@ -24,10 +23,8 @@ import { historyActs, type HistoryAct } from "../history/history-line-model";
 /** Rows drawn before "Show all" (the preview: a short feed, then the rest). */
 export const TIME_SHOWN = 8;
 
-export const TIME_FILTERS = ["all", "comments", "changes", "versions"] as const;
+export const TIME_FILTERS = ["all", "comments", "changes"] as const;
 export type TimeFilter = (typeof TIME_FILTERS)[number];
-/** The filters whose rows are this feed's (`versions` is the Versions section). */
-export type FeedFilter = Exclude<TimeFilter, "versions">;
 
 /** Who a row names: a person or an agent, "you" when the viewer. */
 export interface TimeActor {
@@ -63,7 +60,7 @@ export type TimeRow =
     };
 
 /** The filter a row belongs to (`all` holds every row). */
-export function filterOf(row: TimeRow): Exclude<FeedFilter, "all"> {
+export function filterOf(row: TimeRow): Exclude<TimeFilter, "all"> {
   switch (row.kind) {
     case "comment":
       return "comments";
@@ -98,12 +95,23 @@ const iso = (d: Date | string | null | undefined): string => {
   return Number.isNaN(t.getTime()) ? "" : t.toISOString();
 };
 
+/**
+ * The author types an AI's comment is stored with: `ai_agent` is what the pod
+ * writes (`MessageAuthorType.AI_AGENT`, messages schema); `ai` and `agent`
+ * are older spellings, kept.
+ */
+const AI_AUTHOR_TYPES: ReadonlySet<string> = new Set([
+  "ai_agent",
+  "ai",
+  "agent",
+]);
+
 /** A thread's author, from the pod's author type and the viewer's id. */
 export function threadActor(
   t: ThreadFacts,
   viewerId: string | null
 ): TimeActor {
-  if (t.authorType === "ai" || t.authorType === "agent")
+  if (AI_AUTHOR_TYPES.has(t.authorType))
     return { kind: "agent", name: null, you: false };
   return {
     kind: "person",
@@ -137,7 +145,7 @@ export interface TimeModel {
   loading: SourceKey[];
   /** Every source answered: the feed is whole. */
   settled: boolean;
-  counts: Record<FeedFilter, number>;
+  counts: Record<TimeFilter, number>;
   /** Rows waiting on the viewer (for the head's count). */
   waitingCount: number;
 }
@@ -193,7 +201,7 @@ export function timeModel(
   past.sort((a, b) => time(b) - time(a));
 
   const rows = [...waitingRows, ...past];
-  const counts: Record<FeedFilter, number> = {
+  const counts: Record<TimeFilter, number> = {
     all: rows.length,
     comments: 0,
     changes: 0,
@@ -212,7 +220,7 @@ export function timeModel(
 /** The rows a filter shows. */
 export function filteredRows(
   rows: readonly TimeRow[],
-  filter: FeedFilter
+  filter: TimeFilter
 ): TimeRow[] {
   return filter === "all"
     ? [...rows]

@@ -72,6 +72,7 @@ import {
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
 import { listProjectSpaceIds } from "../../utils/project-workspace.js";
+import { viewPinFor } from "../../utils/view-share-pin.js";
 import {
   exportResolvedBrandKit,
   resolveBrand,
@@ -365,19 +366,29 @@ async function placeAnchor(
       const view = await sdb.findFirst<{
         id: string;
         workspaceId: string | null;
+        userId: string;
         projectId: string | null;
+        exposedAt: Date | null;
+        metadata: unknown;
       }>(views, {
         where: eq(views.id, anchor.id),
-        columns: { id: true, workspaceId: true, projectId: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          userId: true,
+          projectId: true,
+          exposedAt: true,
+          metadata: true,
+        },
       });
       if (!view) return null;
-      const project = view.projectId
-        ? await visibleProject(access, view.projectId)
-        : undefined;
+      // A pin made by sharing is the project only for who the share admits.
+      const pin = await viewPinFor(view, userId);
+      const project = pin ? await visibleProject(access, pin) : undefined;
       return {
         workspaceId: view.workspaceId,
         projectIds: project ? [project.id] : [],
-        ownsProject: !!view.projectId,
+        ownsProject: !!pin,
         goalId: null,
       };
     }

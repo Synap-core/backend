@@ -18,6 +18,7 @@ import { safeTokenEqual } from "@synap/auth";
 import {
   validateEmitPayload,
   YJS_APPLY_FAILURES,
+  type YjsBoardUndoEntry,
   type YjsApplyFailure,
   type YjsRoomApplyError,
   type YjsRoomApplyReply,
@@ -89,6 +90,27 @@ export function routeHttpRequest(
   }
   if (path.startsWith(SOCKET_IO_PATH)) return "socket.io";
   return "not-found";
+}
+
+/**
+ * The users a push to `user:<id>` on this namespace can reach: a socket in the
+ * room now, or a disconnected session connection state recovery may still
+ * restore (the adapter replays what it missed, so it counts as listening).
+ * Read from this process's in-memory adapter: a shared adapter would need the
+ * other instances' rooms too.
+ */
+export function listeningUserIds(adapter: {
+  rooms: Map<string, unknown>;
+  sessions?: Map<string, { rooms: string[] }>;
+}): string[] {
+  const rooms = [...adapter.rooms.keys()];
+  for (const session of adapter.sessions?.values() ?? [])
+    rooms.push(...session.rooms);
+  return [
+    ...new Set(
+      rooms.filter((r) => r.startsWith("user:")).map((r) => r.slice(5))
+    ),
+  ];
 }
 
 /**
@@ -173,6 +195,15 @@ async function handleBridgeRequest(
         uptimeSeconds,
       })
     );
+    return;
+  }
+
+  // Who a `user:<id>` push would reach: the API asks only those the read rule.
+  if (url === "/bridge/listeners" && req.method === "GET") {
+    if (!bridgeSecretOk(req, res)) return;
+    const userIds = listeningUserIds(io.of("/presence").adapter as never);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ userIds }));
     return;
   }
 
@@ -591,6 +622,40 @@ export const YJS_APPLY_MAX_RECORDS = 1000;
 /** Largest serialized record in `put` (chars). */
 export const YJS_APPLY_MAX_RECORD_CHARS = 200_000;
 
+/** `own` of an apply body: undefined when absent, null when malformed. */
+function readOwnChange(
+  raw: unknown
+): Required<NonNullable<YjsRoomApplyRequest["own"]>> | null | undefined {
+  if (raw === undefined) return undefined;
+  const o = raw as Record<string, unknown> | null;
+  const by = o?.by as Record<string, unknown> | null | undefined;
+  const patch = o?.patch ?? [];
+  const remove = o?.remove ?? [];
+  if (
+    typeof by?.userId !== "string" ||
+    typeof by.agentUserId !== "string" ||
+    !Array.isArray(patch) ||
+    !Array.isArray(remove)
+  )
+    return null;
+  return {
+    by: { userId: by.userId, agentUserId: by.agentUserId },
+    patch,
+    remove,
+  };
+}
+
+/** A recorded change to one shape or arrow end. */
+function isUndoEntry(raw: unknown): raw is YjsBoardUndoEntry {
+  const e = raw as Record<string, unknown> | null;
+  if (typeof e?.id !== "string" || !/^(shape|binding):/.test(e.id))
+    return false;
+  const before = e.before as Record<string, unknown> | null | undefined;
+  return (
+    before?.id === e.id && (e.after === null || typeof e.after === "object")
+  );
+}
+
 /**
  * Read an apply body, or say what is wrong with it. Only whiteboard rooms,
  * the room of the named document, tldraw shape/page/binding records whose id
@@ -615,7 +680,22 @@ export function parseYjsApplyRequest(
   const remove = b.remove ?? [];
   if (!Array.isArray(put) || !Array.isArray(patch) || !Array.isArray(remove))
     return { ok: false, error: "put, patch and remove must be arrays." };
-  const total = put.length + patch.length + remove.length;
+  const own = readOwnChange(b.own);
+  if (own === null)
+    return {
+      ok: false,
+      error:
+        "own names who placed the pieces (by) and patch and remove arrays.",
+    };
+  const restore = b.restore ?? [];
+  if (!Array.isArray(restore) || !restore.every(isUndoEntry))
+    return { ok: false, error: "restore is a list of recorded changes." };
+  const total =
+    put.length +
+    patch.length +
+    remove.length +
+    (own ? own.patch.length + own.remove.length : 0) +
+    restore.length;
   if (total === 0) return { ok: false, error: "Nothing to apply." };
   if (total > YJS_APPLY_MAX_RECORDS)
     return {
@@ -642,7 +722,7 @@ export function parseYjsApplyRequest(
       };
     }
   }
-  for (const u of patch) {
+  for (const u of [...patch, ...(own?.patch ?? [])]) {
     const p = u as Record<string, unknown> | null;
     if (
       !p ||
@@ -653,7 +733,7 @@ export function parseYjsApplyRequest(
       return { ok: false, error: "Every patch names a shape (shapeId)." };
     }
   }
-  for (const id of remove) {
+  for (const id of [...remove, ...(own?.remove ?? [])]) {
     if (typeof id !== "string" || !id.startsWith("shape:")) {
       return { ok: false, error: "Every id in remove is a shape id." };
     }
@@ -668,6 +748,8 @@ export function parseYjsApplyRequest(
         ? { patch: patch as YjsRoomApplyRequest["patch"] }
         : {}),
       ...(remove.length > 0 ? { remove: remove as string[] } : {}),
+      ...(own ? { own } : {}),
+      ...(restore.length > 0 ? { restore } : {}),
     },
   };
 }

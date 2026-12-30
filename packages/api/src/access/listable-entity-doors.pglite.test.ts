@@ -47,6 +47,9 @@
  *    doors; both carry the rule today).
  *  - Typesense itself is not run: raw hits are hand-built here and only the
  *    database intersect (`withoutUnlistableEntityHits`) is real.
+ *  - the count of a view's rows a teammate sees (services/sharing/view-copy.ts)
+ *    carries the rule, but it counts among ids `views.execute` already listed
+ *    for the sharer, so no row here tells it with the rule from without.
  *  - Production Postgres plans (the rule is uncorrelated subqueries; sizes on
  *    a real pod are not measured here).
  */
@@ -324,6 +327,27 @@ async function datedDeals(): Promise<void> {
   }
 }
 
+let numbered = false;
+/** The deal kind declares a number, `amount`; every deal row holds 1. */
+async function numberedDeals(): Promise<void> {
+  if (numbered) return;
+  numbered = true;
+  const def = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'amount','number',$2,null)`,
+    [def, DEAL]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle)
+     values ($1,$2,false,0,false)`,
+    [DEAL, def]
+  );
+  await q(
+    `update entities set properties = properties || '{"amount": 1}'::jsonb where profile_id = $1`,
+    [DEAL]
+  );
+}
+
 /** LISTING doors, each with the call that exercises it. */
 const LISTING: Record<string, Fixture> = {
   list: {
@@ -397,6 +421,21 @@ const LISTING: Record<string, Fixture> = {
   count: {
     count: async (c) =>
       ((await c.count!({ profileSlug: "deal" })) as { total: number }).total,
+    expected: 4,
+  },
+  // One number under the count's WHERE (`entityListConditions`): every
+  // seeded deal holds 1, so the sum is the four real deals, never 8.
+  aggregate: {
+    count: async (c) => {
+      await numberedDeals();
+      const r = (await c.aggregate!({
+        profileSlug: "deal",
+        field: "amount",
+        fn: "sum",
+      })) as { value: number | null; counted: number };
+      expect(r.counted).toBe(4);
+      return r.value ?? -1;
+    },
     expected: 4,
   },
   // The time window (decision 34706bfd): every seeded deal is dated in it,
@@ -831,6 +870,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/delete-pack.ts":
+    "write targets: the records one removal request names, by id, through the write floor",
   "services/entities/request-purge.ts":
     "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
@@ -957,8 +998,12 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/run-space.ts":
     "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-trigger-matcher.ts":
+    "one created record, by id: whether a rule's field filter matches it, for an owner who may read it; its row goes to nobody, not even the run",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
+  "workers/closed-files-in-search.ts":
+    "finds which files to take out of search, by the mark a migration left on them: it shows no record to anybody, and what it counts is a number",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

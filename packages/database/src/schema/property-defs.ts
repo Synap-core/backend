@@ -101,6 +101,8 @@ export interface PropertyUIHints {
   format?: "locale" | "currency" | "percent" | "compact";
   includeTime?: boolean;
   linkedProfileSlug?: string;
+  /** A link to several kinds: all of them, first = `linkedProfileSlug`. */
+  linkedProfileSlugs?: string[];
   linkedTable?: "workspace_members" | "free_text";
   itemValueType?:
     "string" | "number" | "boolean" | "date" | "entity_id" | "url";
@@ -227,6 +229,12 @@ export const propertyDefs = pgTable(
       onDelete: "set null",
     }),
 
+    // A link to SEVERAL kinds (an invoice billed to a company or a person):
+    // the whole list, first = `targetProfileId`. NULL = the single target
+    // above. No FK on an array: a reader keeps only ids that still resolve.
+    // Read both through `targetsOf` (`@synap-core/types/property-render`).
+    targetProfileIds: uuid("target_profile_ids").array(),
+
     // Timestamps
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .defaultNow()
@@ -244,7 +252,16 @@ export const propertyDefs = pgTable(
   })
 );
 
-export type PropertyDef = typeof propertyDefs.$inferSelect;
+/**
+ * A property def row. `targetProfileIds` (0598) is OPTIONAL here although the
+ * column is always selected: the type is shared with the apps (sample world,
+ * fixtures), which build rows by hand, and an additive column must not make
+ * every hand-built row a type error. Read it through `targetsOf`.
+ */
+export type PropertyDef = Omit<
+  typeof propertyDefs.$inferSelect,
+  "targetProfileIds"
+> & { targetProfileIds?: string[] | null };
 export type NewPropertyDef = typeof propertyDefs.$inferInsert;
 
 /**

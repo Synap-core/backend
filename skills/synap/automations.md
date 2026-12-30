@@ -32,6 +32,8 @@ Common patterns:
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
 
+`entity.date_reached.completed` runs once when a record's declared date (an event's start or end) arrives; filter on `profileSlug`, `role` (`at|start|end`) or `field`. A whole day arrives at the start of the owner's day; a date more than a day past never fires. A DUE date is `entity.signal.completed` instead: `signal` is `approaching`, `late`, or `stuck` (too long in one status).
+
 Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
 
 Filters narrow the event to specific conditions:
@@ -39,9 +41,12 @@ Filters narrow the event to specific conditions:
 ```json
 {
   "eventPattern": "entity.create.completed",
-  "filters": { "profileSlug": "task", "metadata.priority": "high" }
+  "filters": { "profileSlug": "task", "priority": "high" }
 }
 ```
+
+On `entity.create.completed` the payload carries only `profileSlug` and `title`; a filter on any
+other key (`priority`) is checked against the new record's properties, which the run is not handed.
 
 ### Status changes: the transitioned event
 
@@ -61,6 +66,13 @@ Other subjects move through the same door and emit their own transition event, f
 **The pod applies some automations itself.** An outcome met wherever it was filed, a run that stops early going to Needs you, a roll-up a relation declares: each shows in the same list as the person's automations (Built in, Declared on a link), applied by the pod after the move (`work-model`). Do not write an automation that repeats one.
 
 **A worker usually beats a hand-written rule.** "When a post enters Review, run the review" is an activator on the playbook (`on: enters_status`), and "once 5 leads wait in qualified" is `on: count` + `min`; both compile to an automation like the one above, fire once per thing per transition, and are throttled by `maxPendingApprovals`. Write the rule by hand only for work no method owns. Workers: `processes`.
+
+### Which space
+
+- An automation kept in a space starts on what happens in that space, and saves there.
+- An automation that covers all spaces (no space of its own) starts on what its person does in any space, and on what belongs to no space, such as a synced email. `triggerConfig.audience: "everyone"` also lets it answer other members, but only in a space its person can see, never on their things that have no space.
+- When what started it belongs to no space, it saves records only to `triggerConfig.saveWorkspaceId` (on its page: **Save to**). Its owner must be able to write there, and that space's approval rules apply. With none set, a step that saves is refused; reading, notifying, posting and tools still work. The key is refused on an automation kept in a space.
+- An update replaces `triggerConfig` whole: read it first and send every key back, or the save space, the audience and the daily limits are lost.
 
 ### Cron Expressions
 

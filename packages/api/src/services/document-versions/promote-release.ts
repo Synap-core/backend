@@ -57,6 +57,7 @@ import {
   endedByNoPersonSet,
   actionProposalNotifications,
   inArray,
+  isNull,
   ne,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -300,7 +301,9 @@ export async function promoteDocumentVersion(
         releasedVersionId: documents.releasedVersionId,
       })
       .from(documents)
-      .where(eq(documents.id, input.documentId))
+      .where(
+        and(eq(documents.id, input.documentId), isNull(documents.deletedAt))
+      )
       .for("update");
     if (!locked) {
       throw new DocumentReleaseError("NOT_FOUND", "Document not found");

@@ -1,5 +1,5 @@
 /**
- * One image of a markdown document (`documents.image`, frame contract 65).
+ * One image of a markdown document (`documents.image`, frame contract 71).
  * Each test names the line whose revert fails it.
  */
 import { describe, expect, it } from "vitest";

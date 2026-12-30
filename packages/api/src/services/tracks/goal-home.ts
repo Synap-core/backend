@@ -57,6 +57,7 @@ import {
 import {
   assertNameFreeUnderParent,
   checkProjectParent,
+  PROJECT_NAME_TAKEN,
   readProjectFamilies,
 } from "../projects/project-parent.js";
 import {
@@ -386,9 +387,11 @@ export async function planGoalHome(p: {
       normalizeProjectName(h.name) === normalizeProjectName(name)
   );
   if (taken) {
-    throw conflict(
-      `"${taken.name}" has that name already. Give the new home its own (home.name).`
-    );
+    throw new TRPCError({
+      code: "CONFLICT",
+      cause: { reasonCode: PROJECT_NAME_TAKEN },
+      message: `"${taken.name}" has that name already. Give the new home its own (home.name).`,
+    });
   }
   const parent = await checkProjectParent({
     parentProjectId: project.id,

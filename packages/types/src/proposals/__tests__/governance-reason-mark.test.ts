@@ -73,4 +73,27 @@ describe("governanceReasonMark", () => {
     expect(governanceReasonMark("NOT_A_CODE")).toBeNull();
     expect(governanceReasonMark("toString")).toBeNull();
   });
+
+  it("a share that waits is not called a pod setting, in both languages", () => {
+    expect(
+      governanceReasonMark("ADMIN", { targetType: "share", locale: "en" })
+    ).toEqual({
+      code: "ADMIN",
+      label: "Sends it outside",
+      sentence: "This sends something outside, so it waits for you.",
+    });
+    expect(
+      governanceReasonMark("ADMIN", { targetType: "share", locale: "fr" })
+        ?.sentence
+    ).toBe(
+      "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire."
+    );
+    // Anything else an admin decides, and a share asked for another reason.
+    expect(governanceReasonMark("ADMIN", { targetType: "rule" })).toEqual(
+      governanceReasonMark("ADMIN")
+    );
+    expect(
+      governanceReasonMark("UNTRUSTED_ORIGIN", { targetType: "share" })
+    ).toEqual(governanceReasonMark("UNTRUSTED_ORIGIN"));
+  });
 });

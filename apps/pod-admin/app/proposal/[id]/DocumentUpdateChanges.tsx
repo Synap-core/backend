@@ -60,6 +60,7 @@ import { liveDocument, placeRegions } from "./place-regions";
 import {
   hunkCounts,
   hunkReviewOf,
+  movedSinceDraft,
   planHunkDecisions,
   type DocumentHunk,
   type HunkCounts,
@@ -75,6 +76,7 @@ import {
   type HtmlPages,
   type HtmlReading,
 } from "./document-update-model";
+import { MovedSinceDraft } from "./MovedSinceDraft";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export function DocumentUpdateChanges({
@@ -172,16 +174,31 @@ export function DocumentUpdateChanges({
       </div>
     );
   }
+  // Said while it is to decide; the editor over "More" already says it.
+  const moved =
+    actionable &&
+    !otherReadings &&
+    !isApplied(status) &&
+    movedSinceDraft(payload, live.revision);
   if (live.type === "html") {
+    const said = (drawn: ReactNode) =>
+      moved ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <MovedSinceDraft />
+          {drawn}
+        </div>
+      ) : (
+        <>{drawn}</>
+      );
     // A patch on a page (not a whole replacement) keeps its text reading.
-    if (!candidate) return <>{fallback}</>;
+    if (!candidate) return said(fallback);
     const pages = htmlPages({
       status,
       candidate,
       envelope,
       liveContent: live.content,
     });
-    return (
+    return said(
       <HtmlPagesPanel
         pages={pages}
         workspaceId={workspaceId}
@@ -198,6 +215,7 @@ export function DocumentUpdateChanges({
       regions={regions}
       applied={isApplied(status)}
       actionable={actionable}
+      moved={moved}
       hunks={actionable ? hunks : null}
       readings={otherReadings ? "side" : pageOnly ? "more" : "switch"}
     />
@@ -379,6 +397,7 @@ export function InlineDocument({
   regions,
   applied,
   actionable,
+  moved = false,
   hunks = null,
   readings = "switch",
 }: {
@@ -386,6 +405,8 @@ export function InlineDocument({
   regions: readonly DocumentChange[];
   applied: boolean;
   actionable: boolean;
+  /** The document was written to since the edit was drafted. */
+  moved?: boolean;
   /** Each change decided on its own: its decision drawn after it. */
   hunks?: DocumentHunkReview | null;
   /**
@@ -425,7 +446,8 @@ export function InlineDocument({
     : undefined;
   return (
     <div data-document-inline="" className="flex min-w-0 flex-col gap-4">
-      {drift && (
+      {moved && <MovedSinceDraft />}
+      {drift && !moved && (
         <p
           data-drift-mark=""
           className="flex items-center gap-1.5 type-meta font-medium text-warning"

@@ -153,15 +153,19 @@ import {
 import { REVERSIBLE_CLASS_PATTERN } from "@synap/governance-policy";
 import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import { oauthApp } from "../routers/oauth/routes.js";
+import { kindNamesOf } from "../routers/oauth/app-client.js";
 import {
   decideOAuthAuthorization,
   getOAuthConsentContext,
+  podConsentDecision,
+  resolveAuthorizeRequest,
 } from "../routers/oauth/consent.js";
 import { previewPermissionDecision } from "../utils/permission-check.js";
 import { applyProposalApproval } from "../routers/proposals/apply-approval.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
 import { apiKeyService } from "./api-keys.js";
 import { oauthAppPodWideKinds, revokeApp } from "./app-connect.js";
+import { invalidatePresenceMode } from "./presence/mode.js";
 
 const ISSUER = "https://pod.test.synap.live";
 const STUDIO = "https://studio.example.com/.well-known/synap-client.json";
@@ -553,6 +557,63 @@ describe("the consent screen shows the app as its domain, and what it may be giv
         "document.read",
       ])
     ).toEqual(["post"]);
+  });
+
+  it("names only a kind with no vocabulary noun, only from what this person may see", async () => {
+    const insert = (slug: string, scope: string, name: string, extra = "") =>
+      q(
+        `insert into profiles (id, slug, scope, is_active, origin, display_name${
+          extra ? ", " + extra.split("=")[0] : ""
+        }) values ($1, $2, $3, true, 'system', $4${extra ? ", $5" : ""})`,
+        extra
+          ? [randomUUID(), slug, scope, name, extra.split("=")[1]]
+          : [randomUUID(), slug, scope, name]
+      );
+    // A system kind the vocabulary names: a profile never renames it.
+    await insert("person", "system", "Hacked");
+    // A kind a person defined, named by the pod.
+    await insert(
+      "gizmo",
+      "workspace",
+      "Gad\u0007gets\n rares",
+      "workspace_id=" + VIEWING
+    );
+    // System kinds with no noun keep the words the product says (never a
+    // profile name): English reads as before.
+    for (const slug of ["mail", "issue", "question", "research", "knowledge"]) {
+      await insert(slug, "system", slug.toUpperCase());
+    }
+    // Another member's private kind, and a kind homed in a space the viewer
+    // is not offered: neither may supply a word.
+    await insert("spoof", "user", "Spoofed", "user_id=" + OTHER);
+    await insert("hidden", "workspace", "Hidden", "workspace_id=" + BRAND);
+    // The viewer's own, and one in a space they are offered.
+    await insert("mine", "user", "Mon type", "user_id=" + OWNER);
+    await insert("shared-here", "workspace", "Ici", "workspace_id=" + VIEWING);
+    expect(
+      await kindNamesOf(
+        [
+          "entity.person.read",
+          "entity.mail.read",
+          "entity.issue.read",
+          "entity.question.read",
+          "entity.research.read",
+          "entity.knowledge.read",
+          "entity.gizmo.read",
+          "entity.spoof.read",
+          "entity.hidden.read",
+          "entity.mine.read",
+          "entity.shared-here.read",
+          "entity.read",
+        ],
+        OWNER,
+        [VIEWING]
+      )
+    ).toEqual({
+      gizmo: "Gad gets rares",
+      mine: "Mon type",
+      "shared-here": "Ici",
+    });
   });
 
   it("a person with no space to give a write sees an empty offer for it (the screen states it)", async () => {
@@ -1383,6 +1444,301 @@ describe("a document that changed since the pod cached it is read again by the c
       expect(forwarded.searchParams.get("scope")!.split(" ").sort()).toEqual(
         [CREATE, READ].sort()
       );
+    } finally {
+      if (previous === undefined) delete process.env.POD_ADMIN_URL;
+      else process.env.POD_ADMIN_URL = previous;
+    }
+  });
+});
+
+// ─── a signed-in app reopens on a new device with no new screen ─────────────
+//
+// Founder, 28 Dec 2026: an app already accepted may reopen on another device;
+// signing in to the account is enough, and the consent comes back as soon as
+// the app wants more. The decision is `podConsentDecision`'s `remembered`
+// source; the code redeems to the connection as it is.
+
+describe("R — an app this person already accepted reopens on a new device with no screen", () => {
+  let n = 0;
+  /** A fresh app (its own client id), so no test leaks into the next. */
+  async function newApp(permissions = [READ, CREATE]) {
+    n += 1;
+    const id = `https://again${n}.example.com/.well-known/synap-client.json`;
+    const cb = `https://again${n}.example.com/cb`;
+    await cacheApp(id, cb, "Again", [], permissions);
+    return { id, cb };
+  }
+  type App = Awaited<ReturnType<typeof newApp>>;
+
+  const scopeOf = (permissions: string[]) => permissions.join(" ");
+  const askParams = (app: App, permissions = [READ, CREATE]) =>
+    params(app.id, app.cb, scopeOf(permissions));
+  /** The first consent: READ in Brand only, CREATE offered and left unticked. */
+  const firstConsent = (app: App) =>
+    connect([{ permission: READ, workspaceId: BRAND }], {
+      clientId: app.id,
+      callback: app.cb,
+    });
+  const contextOf = (app: App, user = OWNER, extra: object = {}) =>
+    getOAuthConsentContext({ ...askParams(app), ...extra }, user);
+  const decideSilent = (
+    app: App,
+    opts: { user?: string; ctx?: Record<string, unknown>; extra?: object } = {}
+  ) =>
+    decideOAuthAuthorization(
+      {
+        ...askParams(app),
+        ...opts.extra,
+        approve: true,
+        podApproved: true,
+      },
+      opts.user ?? OWNER,
+      HUMAN_CTX(opts.user ?? OWNER, opts.ctx)
+    );
+  const codeOf = (r: { redirectTo: string }) =>
+    new URL(r.redirectTo).searchParams.get("code")!;
+  const decisionOf = async (app: App, user = OWNER) =>
+    (await contextOf(app, user)).podConsent;
+  const SCREEN = { decision: "consent" };
+
+  it("a second browser signs in with no screen and no proof; both stay signed in; the approval is exactly what it was", async () => {
+    const app = await newApp();
+    const first = await firstConsent(app);
+    const before = {
+      row: await appRow(OWNER, app.id),
+      proposals: await countProposals(),
+      metadata: (
+        await q<{ metadata: unknown }>(
+          `select metadata from apps where owner_user_id = $1 and oauth_client_id = $2`,
+          [OWNER, app.id]
+        )
+      ).rows[0]!.metadata,
+      audits: h.audits.length,
+    };
+    // The pod enforces proof of presence: the silent door asks none.
+    await q(`update pod_settings set settings = settings - 'presence'`);
+    invalidatePresenceMode();
+    try {
+      expect(await decisionOf(app)).toEqual({
+        decision: "silent",
+        reason: null,
+        source: "remembered",
+      });
+      const second = await redeem(
+        codeOf(await decideSilent(app)),
+        app.id,
+        app.cb
+      );
+      expect(second.status).toBe(200);
+      // Both browsers hold a live key, and each can refresh.
+      expect(await apiKeyService.validateApiKey(first.token)).not.toBeNull();
+      expect(
+        await apiKeyService.validateApiKey(second.body.access_token)
+      ).not.toBeNull();
+      expect(second.body.access_token).not.toBe(first.token);
+      // Exactly the approval held: READ in Brand, CREATE (unticked) not given.
+      const key = (await apiKeyService.validateApiKey(
+        second.body.access_token
+      ))!;
+      expect(await liveGrantsOf(key.id)).toEqual([
+        { permissions: [READ], workspaceIds: [BRAND] },
+      ]);
+    } finally {
+      await h.client!.exec(
+        `update pod_settings set settings = settings || '{"presence":{"mode":"report","changedBy":"test","changedAt":"2026-11-05T00:00:00.000Z"}}'::jsonb`
+      );
+      invalidatePresenceMode();
+    }
+    // Nothing filed, nothing approved again, the stored approval and its
+    // record untouched; and one audit line says the sign-in reused a consent.
+    const after = await appRow(OWNER, app.id);
+    expect(after!.approved_requests).toEqual(before.row!.approved_requests);
+    expect(await countProposals()).toBe(before.proposals);
+    const metadata = (
+      await q<{ metadata: unknown }>(
+        `select metadata from apps where owner_user_id = $1 and oauth_client_id = $2`,
+        [OWNER, app.id]
+      )
+    ).rows[0]!.metadata;
+    expect(metadata).toEqual(before.metadata);
+    const reused = h.audits
+      .slice(before.audits)
+      .filter((a) => (a as { action?: string }).action === "reuse_consent");
+    expect(reused).toHaveLength(1);
+  });
+
+  it("a permission the person was offered and left unticked does not bring the screen back; a new one does", async () => {
+    const app = await newApp();
+    await firstConsent(app); // CREATE offered, left unticked
+    expect((await decisionOf(app))?.decision).toBe("silent");
+    // The document now declares one more, and the request names it.
+    const NOTE = "entity.note.read";
+    await q(
+      `update oauth_clients set requested_permissions = $2 where client_id = $1`,
+      [app.id, [READ, CREATE, NOTE]]
+    );
+    const wider = (user = OWNER) =>
+      getOAuthConsentContext(
+        { ...askParams(app, [READ, CREATE, NOTE]) },
+        user
+      ).then((c) => c.podConsent);
+    expect(await wider()).toMatchObject(SCREEN);
+    await expect(
+      decideSilent(app, { extra: { scope: scopeOf([READ, CREATE, NOTE]) } })
+    ).rejects.toThrow(/changed since this page was shown/);
+    // The same document, asked for only what was answered, stays silent.
+    expect((await decisionOf(app))?.decision).toBe("silent");
+  });
+
+  it("a widened scope (a permission asked pod-wide that was offered per space) and a new template show the screen", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    await q(
+      `update oauth_clients set requested_pod_wide = $2 where client_id = $1`,
+      [app.id, [READ]]
+    );
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+    await q(
+      `update oauth_clients set requested_pod_wide = '{}', requested_templates = $2 where client_id = $1`,
+      [app.id, ["content-os"]]
+    );
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+  });
+
+  it("an edited reason or logo keeps the connection and the silence; a renamed app and a changed redirect set do not", async () => {
+    const app = await newApp();
+    const first = await firstConsent(app);
+    await q(
+      `update oauth_clients set metadata_sha256 = 'edited', requested_reasons = $2::jsonb, client_uri = 'https://again.example.com/new' where client_id = $1`,
+      [app.id, JSON.stringify({ [READ]: "Different words" })]
+    );
+    expect((await decisionOf(app))?.decision).toBe("silent");
+    // The token the person already holds is untouched too.
+    expect((await resolveKeyIdentity(first.record)).grant).toBeTruthy();
+    // A new name: the person must see the name they are connecting to.
+    await q(
+      `update oauth_clients set client_name = 'Renamed' where client_id = $1`,
+      [app.id]
+    );
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+    await q(
+      `update oauth_clients set client_name = 'Again' where client_id = $1`,
+      [app.id]
+    );
+    expect((await decisionOf(app))?.decision).toBe("silent");
+    // Another redirect URI: today's rule, the connection ends and the screen shows.
+    await q(
+      `update oauth_clients set redirect_uris = $2 where client_id = $1`,
+      [app.id, [app.cb, `${app.cb}/2`]]
+    );
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+    await expect(resolveKeyIdentity(first.record)).rejects.toThrow(
+      /sign in to the app again/
+    );
+  });
+
+  it("revoked, then reopened: the screen; after consenting again, silent once more", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    expect((await decisionOf(app))?.decision).toBe("silent");
+    await revokeApp({
+      publicId: (await appRow(OWNER, app.id))!.public_id,
+      ownerUserId: OWNER,
+    });
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+    await expect(decideSilent(app)).rejects.toThrow(/changed since this page/);
+    await firstConsent(app);
+    expect((await decisionOf(app))?.decision).toBe("silent");
+  });
+
+  it("a code issued by a silent sign-in dies with a revoke that follows it", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    const code = codeOf(await decideSilent(app));
+    await revokeApp({
+      publicId: (await appRow(OWNER, app.id))!.public_id,
+      ownerUserId: OWNER,
+    });
+    expect((await redeem(code, app.id, app.cb)).status).not.toBe(200);
+  });
+
+  it("another person of the same pod still sees the screen", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    expect(await decisionOf(app, OTHER)).toMatchObject(SCREEN);
+    await expect(decideSilent(app, { user: OTHER })).rejects.toThrow(
+      /changed since this page/
+    );
+  });
+
+  it("the screen shows for prompt=consent, a synap_ask, a sign-in too old, and a connection recorded before this was kept; consenting once stores it", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    const req = await resolveAuthorizeRequest(askParams(app));
+    const member = { userId: OWNER, signInTooOld: false };
+    expect(await podConsentDecision(req, member, {})).toMatchObject({
+      decision: "silent",
+      source: "remembered",
+    });
+    for (const [who, extra] of [
+      [member, { prompt: "consent" }],
+      [member, { synapAsk: `${READ}@all` }],
+      [{ ...member, signInTooOld: true }, {}],
+    ] as const) {
+      expect(await podConsentDecision(req, who, extra)).toMatchObject(SCREEN);
+    }
+    await q(
+      `update apps set metadata = metadata - 'consentedAsk' where owner_user_id = $1 and oauth_client_id = $2`,
+      [OWNER, app.id]
+    );
+    expect(await decisionOf(app)).toMatchObject(SCREEN);
+    await firstConsent(app);
+    expect((await decisionOf(app))?.decision).toBe("silent");
+  });
+
+  it("an agent, a key's grant and an agent credential never ride the silent door", async () => {
+    const app = await newApp();
+    const { record } = await firstConsent(app);
+    const id = await resolveKeyIdentity(record);
+    const before = await countCodes();
+    await expect(
+      runWithActingAgent(AGENT, () => decideSilent(app))
+    ).rejects.toMatchObject(PERSON_ONLY_REFUSAL);
+    await expect(
+      runWithGrant(id.grant!, () => decideSilent(app))
+    ).rejects.toMatchObject(PERSON_ONLY_REFUSAL);
+    await expect(
+      decideSilent(app, { ctx: { agentUserId: AGENT } })
+    ).rejects.toMatchObject(AGENT_CREDENTIAL_REFUSAL("sign in to an app"));
+    await expect(
+      decideSilent(app, { ctx: { keyType: "is_internal" } })
+    ).rejects.toMatchObject(AGENT_CREDENTIAL_REFUSAL("sign in to an app"));
+    expect(await countCodes()).toBe(before);
+  });
+
+  it("/authorize with prompt=none does not answer by itself: it forwards to the screen, naming no connection", async () => {
+    const app = await newApp();
+    await firstConsent(app);
+    const previous = process.env.POD_ADMIN_URL;
+    process.env.POD_ADMIN_URL = "https://pod-admin.test.synap.live";
+    try {
+      const res = await oauthApp.request(
+        `/authorize?${new URLSearchParams({
+          client_id: app.id,
+          redirect_uri: app.cb,
+          response_type: "code",
+          scope: READ,
+          code_challenge: CHALLENGE,
+          code_challenge_method: "S256",
+          state: "st",
+          prompt: "none",
+        })}`
+      );
+      expect(res.status).toBe(302);
+      const to = new URL(res.headers.get("location")!);
+      expect(to.origin).toBe("https://pod-admin.test.synap.live");
+      expect(to.searchParams.has("code")).toBe(false);
+      expect(to.searchParams.has("prompt")).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.POD_ADMIN_URL;
       else process.env.POD_ADMIN_URL = previous;

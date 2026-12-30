@@ -172,6 +172,10 @@ export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
     "perf.report": PERF_READ_PERMISSION,
   });
 
+/** The permission an intent's run needs (`capability.<intent>.run`). */
+export const intentRunPermission = (intent: string) =>
+  `capability.${intent}.run`;
+
 /** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
 export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
   FENCED_RAW_VERB_PERMISSIONS
@@ -1544,6 +1548,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `personalities`). The person's roster, which no space holds: a PERSON door
   // on `agent`, the subject `personalities` reads under (grant-read.ts).
   [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
+  // The person's ONE "last seen" marker (`rest/users.ts`, `user_preferences`
+  // owner row): the person's own account-level row, which no space holds, so
+  // an app (always pinned to spaces) reads it with `preference.read`. Its write
+  // half, `PUT /users/me/seen`, names the gate itself (`preference.update`).
+  [/^\/users\/me\/seen\/?$/, PERSON("preference")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -1868,7 +1877,7 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   ],
   // A person's channels (`listPersonChannels`, services/channels/
   // person-channels.ts): the record through `entityReadVisibleWhere`, its
-  // channels through `channelVisibilityWhere` (a channel follows its person,
+  // channels through `channelVisibilityWhere` (the person's own, narrowed by
   // grant-read.ts), their last messages through the one history door, the
   // pending proposed-message counts through `proposalUserFloor`: each read
   // carries the key's grant, so the answer is what the grant reaches. An app
@@ -1964,6 +1973,17 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // It writes (its thread and run): guarded by the write wrapper
   // (`GUARDED_FENCE_READ_ROUTES`).
   [route("/commands/:id/run"), NARROWED("chat", [], "stream")],
+  // POST /capabilities/:capabilityId/credentials/:id/check (decision
+  // 746c54ba): tests a saved key by running its package's ONE declared read
+  // (a GET or a GraphQL query, no parameters) with that key, and answers
+  // whether the service took it. It writes nothing and files nothing. Reads
+  // the capability's tool and skill through their `member_of` links and the
+  // caller's own (or pod-wide) credential row; none through a grant clause,
+  // so a pinned key is refused.
+  [
+    route("/capabilities/:id/credentials/:id/check"),
+    READS("tool", "skill", "link", "vault"),
+  ],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(
@@ -2302,14 +2322,17 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
  *    row is the owner's for EVERY workspace (`workspaceId: null`); a pod-wide
  *    one needs pod admin but no grant check.
  *  - `DELETE /vault/secrets/:id`: any secret the person can write, in any
- *    workspace (`assertWorkspaceWrite`, no grant). `POST /vault/secrets` is
+ *    workspace. It passes the gate since 29 Dec 2026 (an agent's call is a
+ *    `secret/delete` proposal, the grant judged in the secret's space); kept
+ *    here so a limited key does not even ask. `POST /vault/secrets` is
  *    NOT here — agents store credentials they hold, bounded by the key's
  *    grant (`secret.create` in the row's workspace, S4; the AI preset holds
  *    it). `/vault/secrets/:id/grant` is gated (`checkPermissionOrPropose` →
  *    `grantWriteDenial`).
  *  - `DELETE /connectors/connections/:id`, `POST /connectors/disconnect`:
  *    revokes the account at the provider and detaches it from every
- *    capability (`detachNangoConnectionRegistry`).
+ *    capability (`detachNangoConnectionRegistry`). They pass the gate since
+ *    30 Dec 2026 (`connection/delete_account`: an agent's call is a proposal).
  *  - `POST /connectors/connect`, `POST /connectors/session` (2026-10-26, task
  *    d890410b): start an OAuth session that connects an account to the
  *    PERSON, usable in every space; `onBehalfOfUserId` binds it to another
@@ -2858,6 +2881,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
     "signals.classify": GATED, // writes nothing
     "playbooks.promote": GATED,
     "playbooks.update": GATED,
+    "entities.deleteEntities": GATED,
     "entities.deleteEntity": GATED,
     "documents.createDocument": GATED,
     "documents.patchDocument": GATED,

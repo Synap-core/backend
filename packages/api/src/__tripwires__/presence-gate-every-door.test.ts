@@ -198,6 +198,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const EVERYDAY_DECISIONS: Record<string, string> = {
     "routers/intelligence.ts approveProposal":
       "forwards to the AI service's own proposal list (hubProxyFetch); any pod write it leads to comes back through the pod's own approve doors",
+    "routers/proposals.ts approveInApp":
+      "an ORDINARY approval by the person's tap in a trusted pod app: `ordinaryApprovalVerdict` refuses anything on the sensitive lists (read without the pod's switched-off rows), filed as the person, or page-only, and the approval still runs `applyProposalApproval`, whose presence gate stays in force (tripwire ordinary-approval-one-door)",
     "routers/cell-versions.ts approve":
       "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
   };
@@ -325,6 +327,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // A sign-in on a connection the person already consented to (founder,
+    // 28 Dec 2026) asks no proof either: it makes nothing new (the code
+    // redeems to the approval already held), and only the consent door can
+    // say so.
+    expect(holders('decision: "silent", source: "remembered"')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -419,6 +428,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "one frozen page to one named person, as shares.share: they get no seat; revocable",
     "shares.updatePage":
       "another version to somebody the page is already shared with; revocable",
+    "shares.shareViewCopy":
+      "one frozen copy of a view to one named person, as shares.sharePage; revocable",
     "shares.rotateLink": "replaces a share link (the old one stops)",
     "shares.publish": "FOUNDER: publishes the person's own content; revocable",
     "shares.configureSite": "FOUNDER: a public site of the person's content",
