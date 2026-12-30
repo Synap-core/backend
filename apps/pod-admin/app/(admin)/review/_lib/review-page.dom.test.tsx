@@ -315,6 +315,31 @@ describe("the page on the real queue", () => {
     expect($$("[data-job]")).toHaveLength(13);
   });
 
+  it("on a phone, a deletion of several kinds keeps its warning outside the cut sentence", () => {
+    h.wide = false;
+    serve(
+      ["note", "task", "company", "event"].map((kind, n) =>
+        request(n, {
+          sessionId: sessionId(1),
+          sessionGoal: "Clean up",
+          proposalType: "delete",
+          targetProfileSlug: kind,
+          // The sentence says it too: said twice, never cut away.
+          review: { removal: { kind, recoverable: false } },
+        })
+      )
+    );
+    draw();
+    const job = $("[data-job]")!;
+    const says = job.querySelector("[data-job-says]")!;
+    expect(says.className).toContain("line-clamp");
+    expect(says.textContent).toContain("can’t be undone");
+    const warning = job.querySelector("[data-job-forever]")!;
+    expect(says.contains(warning)).toBe(false);
+    expect(warning.className).not.toContain("line-clamp");
+    expect(warning.textContent).toContain("4 can’t be undone");
+  });
+
   it("cancel sends nothing and gives the job its line back", async () => {
     draw();
     await press(button("Approve all 99"));

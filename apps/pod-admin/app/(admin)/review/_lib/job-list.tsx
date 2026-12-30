@@ -25,7 +25,6 @@ import {
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import {
-  sentenceSaysFinal,
   whatChanges,
   type SweepConfirm,
 } from "../../../_lib/object/views/sweep-confirm-model";
@@ -165,8 +164,7 @@ function JobLine({
   const tv = objectViewsT();
   const n = group.rows.length;
   const forever = requests
-    // Named here unless its sentence says so already.
-    .filter((r) => sweepMarkOf(r) === "irreversible" && !sentenceSaysFinal(r))
+    .filter((r) => sweepMarkOf(r) === "irreversible")
     .map((r) => requestReading(r).heading);
   const href = group.door
     ? openIn({
@@ -201,7 +199,8 @@ function JobLine({
           >
             {`${whatChanges(requests)}.`}
           </p>
-          {/* On its own line: never cut with the sentence. */}
+          {/* Always, on its own line, even when the sentence says it too: a
+              warning never depends on where a sentence is cut. */}
           {forever.length > 0 && (
             <p
               data-job-forever=""

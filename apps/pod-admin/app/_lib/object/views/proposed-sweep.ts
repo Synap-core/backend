@@ -182,7 +182,13 @@ export function sweepEligibility(
 export type SweepMark = "irreversible" | "high_risk";
 
 export function sweepMarkOf(row: SweepRow): SweepMark | null {
-  if (row.revertable === false) return "irreversible";
+  // The pod's two answers: approving cannot be taken back, or what a deletion
+  // removes cannot be brought back (what the request's sentence says).
+  const removal = (
+    row.review as { removal?: { recoverable?: unknown } } | null | undefined
+  )?.removal;
+  if (row.revertable === false || removal?.recoverable === false)
+    return "irreversible";
   if (isRemoval(row) || row.class === "governance") return "high_risk";
   return null;
 }

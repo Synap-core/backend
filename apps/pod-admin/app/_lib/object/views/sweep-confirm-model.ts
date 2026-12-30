@@ -96,14 +96,6 @@ export function requestLine(row: SweepRow, title: string): string {
   return name && said.includes(name) ? said : title;
 }
 
-/** Its sentence already says it can't be undone (the pod measured it). */
-export function sentenceSaysFinal(row: SweepRow): boolean {
-  const removal = (
-    row.review as { removal?: { recoverable?: unknown } } | null | undefined
-  )?.removal;
-  return isRemoval(row) && removal?.recoverable === false;
-}
-
 export interface SweepStay {
   id: string;
   title: string;

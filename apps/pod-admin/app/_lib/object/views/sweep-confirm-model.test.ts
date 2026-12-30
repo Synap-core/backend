@@ -14,7 +14,6 @@ import {
 import {
   requestActOf,
   requestLine,
-  sentenceSaysFinal,
   staysCount,
   sweepConfirmOf,
   whatChanges,
@@ -167,14 +166,6 @@ describe("the words of a set of changes", () => {
     expect(c.total).toBe(2);
     expect(c.changes.flatMap((g) => g.rows.map((r) => r.id))).toEqual(["a"]);
     expect(c.long.map((l) => l.id)).toEqual(["long"]);
-  });
-
-  it("says for the job's line only what its sentence has not said", () => {
-    const measured = { removal: { recoverable: false } };
-    const gone = row("x", { proposalType: "delete", review: measured });
-    expect(whatChanges([gone])).toContain("can’t be undone");
-    expect(sentenceSaysFinal(gone)).toBe(true);
-    expect(sentenceSaysFinal(row("y", { revertable: false }))).toBe(false);
   });
 });
 
