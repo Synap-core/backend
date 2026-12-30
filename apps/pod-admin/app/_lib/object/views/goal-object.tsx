@@ -101,11 +101,7 @@ import {
   goalWriteNotice,
 } from "../goal-page-model";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import {
-  ASK_VERB_KEY,
-  goalPageLayout,
-  type GoalSectionKey,
-} from "../goal-sections-model";
+import { goalPageLayout, type GoalSectionKey } from "../goal-sections-model";
 import {
   criterionMove,
   nextCriterion,
