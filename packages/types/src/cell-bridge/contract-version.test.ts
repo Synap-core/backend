@@ -265,8 +265,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
-  // 71: the shape without what 70 adds (backend#3158): taken again once that is merged.
-  71: "ae5903ee8d93bfbba50b3b44d666ed4d42361bbc7a08ab0df6ab8c94e43d2826",
+  // 71: this test's own shape code run in Node with 70 (backend#3047) in it (the
+  // same script reproduces the recorded 69 hash); CI checks it.
+  71: "27aaa5273a826335dadb55db604d597524944ec08e4deff930f60426c2c9ffba",
 };
 
 describe("the frame contract's version", () => {
