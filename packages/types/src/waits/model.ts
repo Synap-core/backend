@@ -73,6 +73,8 @@ export const WAIT_EFFECT_KINDS = [
   // A cron automation's slot came (S5b): its run starts through the run door
   // with the slot's claim, the poll's own (`schedule:<automationId>:<slotMs>`).
   "run_flow",
+  // A record's declared date came: one `entity.date_reached` fact is owed.
+  "record_date",
 ] as const;
 export type WaitEffectKind = (typeof WAIT_EFFECT_KINDS)[number];
 

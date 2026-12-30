@@ -206,6 +206,7 @@ import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import { stageLedgerEventId } from "./stage-ledger-event.js";
+import { heldRooms } from "./conversation-holder.js";
 import {
   readCommentAnchor,
   sessionCommentWake,
@@ -325,6 +326,8 @@ type SessionChangeEventBody =
       untrusted: true;
       fenced: string;
       message: { id: string; text: string; authorId: string };
+      /** The session's own room, or the room of the object it holds. */
+      channelId: string;
       /** The message opens, or replies in, a screen-comment thread. */
       comment?: SessionCommentWake;
     })
@@ -1002,11 +1005,21 @@ export async function listSessionChanges(p: {
     }
   }
 
-  if (p.kinds.has("owner_message") && session.channelId) {
+  // The session's own room, and the room of the object it is in charge of.
+  const ownerRooms = !p.kinds.has("owner_message")
+    ? []
+    : [
+        ...(session.channelId ? [session.channelId] : []),
+        ...(session.status === "active"
+          ? (await heldRooms(session.id, ownerId)).map((r) => r.channelId)
+          : []),
+      ];
+  if (ownerRooms.length > 0) {
     const sentAt = msIso(messages.timestamp);
     const rows = await db
       .select({
         id: messages.id,
+        channelId: messages.channelId,
         content: messages.content,
         userId: messages.userId,
         metadata: messages.metadata,
@@ -1016,7 +1029,7 @@ export async function listSessionChanges(p: {
       .from(messages)
       .where(
         and(
-          eq(messages.channelId, session.channelId),
+          inArray(messages.channelId, ownerRooms),
           // The owner TYPING — the same predicate migration 0341 notifies on.
           eq(messages.role, MessageRole.USER),
           eq(messages.authorType, MessageAuthorType.HUMAN),
@@ -1064,7 +1077,7 @@ export async function listSessionChanges(p: {
         .from(messages)
         .where(
           and(
-            eq(messages.channelId, session.channelId),
+            inArray(messages.channelId, ownerRooms),
             inArray(messages.id, rootIds),
             isNull(messages.parentId),
             isNull(messages.deletedAt)
@@ -1099,6 +1112,7 @@ export async function listSessionChanges(p: {
         untrusted: true,
         fenced: fenceUntrustedData(r.content, "synap session owner message"),
         message: { id: r.id, text: r.content, authorId: r.userId },
+        channelId: r.channelId!,
         ...(comment ? { comment } : {}),
       });
     }

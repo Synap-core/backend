@@ -40,6 +40,14 @@ const h = vi.hoisted(() => {
       boss: 0,
       proposals: 0,
     },
+    /** What was filed: the space a proposal waits in. */
+    filed: [] as Array<{
+      workspaceId: string | null;
+      subjectUserId?: string | null;
+      data?: Record<string, unknown>;
+    }>,
+    /** What reached the verb router through the role and link steps. */
+    dispatched: [] as Array<{ verbId?: string; workspaceId: string | null }>,
   };
 });
 
@@ -60,8 +68,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     // The proposal row (its own suite): this DDL has no constraints or
     // defaults the real insert relies on. Counted, so a dry run that filed
     // one would show.
-    insertPendingProposal: async () => {
+    insertPendingProposal: async (input: { workspaceId: string | null }) => {
       h.calls.proposals += 1;
+      h.filed.push(input);
       return { proposal: { id: randomUUID() }, deduped: false };
     },
   };
@@ -134,6 +143,11 @@ import {
   handleAutomationExecute,
   previewAutomationRun,
 } from "../automation-executor.js";
+import { AUTOMATION_WRITE_NEEDS_SPACE } from "../../utils/automation-governance.js";
+import { moveStatusFromAutomation } from "../../utils/lifecycle-move.js";
+import { decideAutomationWrite } from "../../utils/automation-governance.js";
+import { registerCapabilityExecutor } from "../capability-dispatch.js";
+import { executeEntityReadStep } from "../steps/entity-lookup.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -463,12 +477,20 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
   );
+  // The kinds a create step saves.
+  for (const slug of ["note", "bookmark"]) {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, is_active, scope, entity_scope) values ($1, $2, $2, 'kind', true, 'system', 'workspace')`,
+      [randomUUID(), slug]
+    );
+  }
 }, 180_000);
 
 beforeEach(async () => {
   for (const k of Object.keys(h.calls) as Array<keyof typeof h.calls>) {
     h.calls[k] = 0;
   }
+  h.filed = [];
   await h.client!.exec(
     "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from entities;"
   );
@@ -800,5 +822,507 @@ describe("what the preview reads and decides, as the run would", () => {
         .filter((st) => st.nodeId === "tell")
         .map((st) => st.write?.after?.body)
     ).toEqual(["x", "y"]);
+  });
+});
+
+describe("a loop's body may compute and choose (L-loop)", () => {
+  it("each invoice's balance is computed per item, and only the one still owed gets the reminder", async () => {
+    const a = await automation({
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "each",
+          type: "loop",
+          data: {
+            iteratorExpression: "trigger.payload.data.invoices",
+            itemVariable: "item",
+          },
+        },
+        {
+          id: "balance",
+          type: "compute",
+          data: {
+            operation: "subtract",
+            left: "{{loop.item.amount}}",
+            right: "{{loop.item.received}}",
+          },
+        },
+        {
+          id: "owed",
+          type: "condition",
+          data: { expression: "steps.balance.output.result > 0" },
+        },
+        {
+          id: "who",
+          type: "select",
+          data: {
+            when: "{{loop.item.vip}}",
+            ifTrue: "{{loop.item.contact}}",
+            ifFalse: "{{loop.item.accounts}}",
+          },
+        },
+        {
+          id: "remind",
+          type: "output",
+          data: {
+            outputType: "notification",
+            config: {
+              title: "Still owed",
+              body: "{{steps.balance.output.result}} to {{steps.who.output.value}}",
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: "e1", source: "t", target: "each" },
+        { id: "e2", source: "each", target: "balance" },
+        { id: "e3", source: "balance", target: "owed" },
+        { id: "e4", source: "owed", target: "who" },
+        { id: "e5", source: "who", target: "remind" },
+      ],
+    });
+
+    const report = await previewAutomationRun({
+      automation: await row(a),
+      workspaceId: WS,
+      triggerPayload: {
+        ...PAYLOAD,
+        data: {
+          invoices: [
+            {
+              amount: 1000,
+              received: 1000,
+              vip: false,
+              contact: "c1",
+              accounts: "a1",
+            },
+            {
+              amount: 2500,
+              received: 1000,
+              vip: true,
+              contact: "c2",
+              accounts: "a2",
+            },
+            {
+              amount: 500,
+              received: 600,
+              vip: false,
+              contact: "c3",
+              accounts: "a3",
+            },
+          ],
+        },
+      },
+      subjectEntityId: DEAL,
+      triggeredBy: OWNER,
+    });
+
+    expect(report.steps.some((st) => st.status === "failed")).toBe(false);
+    // The balance is computed for EACH item, inside the loop.
+    expect(
+      report.steps
+        .filter((st) => st.nodeId === "balance")
+        .map((st) => st.iteration)
+    ).toEqual([0, 1, 2]);
+    // Only the second invoice is still owed; its VIP contact is chosen.
+    const reminders = report.steps.filter((st) => st.nodeId === "remind");
+    expect(reminders.map((st) => st.iteration)).toEqual([1]);
+    expect(reminders[0]!.write?.after?.body).toBe("1500 to c2");
+  });
+});
+
+// ── A run in no space, and the one space its automation saves to ─────────────
+
+/** WS is the chosen space; ELSEWHERE is a third one. */
+const MINE = "99999999-9999-4999-8999-999999999999";
+const THEIRS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const STRANGER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+describe("a run in no space saves to the space its automation names", () => {
+  beforeEach(async () => {
+    await h.client!.exec(
+      "delete from event_outbox; delete from governance_rules; delete from proposals;"
+    );
+    for (const [id, owner] of [
+      [MINE, OWNER],
+      [THEIRS, STRANGER],
+    ]) {
+      await q(
+        `insert into entities (id, workspace_id, user_id, type, title, properties) values ($1, NULL, $2, 'deal', 'Loose', '{}'::jsonb)`,
+        [id, owner]
+      );
+    }
+  });
+
+  const CREATE: Node = {
+    id: "w",
+    type: "output",
+    data: {
+      outputType: "entity_create",
+      config: { profileSlug: "note", title: "Saved" },
+    },
+  };
+  const retitle = (entityId: string): Node => ({
+    id: "w",
+    type: "output",
+    data: { outputType: "entity_update", config: { entityId, title: "New" } },
+  });
+
+  /** An all-spaces automation; `runSpace` null is a run in no space. */
+  async function runIt(
+    node: Node,
+    opts: { save?: string; agent?: string; runSpace?: string | null } = {}
+  ) {
+    const id = randomUUID();
+    const runSpace = opts.runSpace ?? null;
+    await q(
+      `insert into automations (id, workspace_id, created_by, agent_user_id, name, trigger_type, trigger_config, flow_definition, metadata, state, status, success_count, failure_count, run_count, version)
+       values ($1, NULL, $2, $3, $4, 'event', $5::jsonb, $6::jsonb, '{}'::jsonb, '{}'::jsonb, 'active', 0, 0, 0, 1)`,
+      [
+        id,
+        OWNER,
+        opts.agent ?? null,
+        `rule-${id}`,
+        JSON.stringify({
+          eventPattern: "entity.update.completed",
+          ...(opts.save ? { saveWorkspaceId: opts.save } : {}),
+        }),
+        JSON.stringify(chain([node])),
+      ]
+    );
+    const report = await previewAutomationRun({
+      automation: await row(id),
+      workspaceId: runSpace as never,
+      triggerPayload: PAYLOAD,
+      subjectEntityId: null as never,
+      triggeredBy: OWNER,
+    });
+    const runId = randomUUID();
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
+       values ($1, $2, $3, $4, $5::jsonb, 'running', 0, now())`,
+      [runId, id, runSpace, OWNER, JSON.stringify(PAYLOAD)]
+    );
+    await handleAutomationExecute({
+      data: {
+        runId,
+        automationId: id,
+        workspaceId: runSpace,
+        automationContext: {
+          automationRunId: runId,
+          automationId: id,
+          chainDepth: 0,
+          rootRunId: runId,
+          chainAutomationIds: [],
+        },
+      } as never,
+    });
+    const live = (
+      await q<{
+        status: string;
+        output: Record<string, unknown> | null;
+        error_message: string | null;
+      }>(
+        "select status, output, error_message from automation_step_runs where run_id = $1 and node_id = 'w'",
+        [runId]
+      )
+    ).rows[0]!;
+    return { preview: report.steps.find((s) => s.nodeId === "w")!, live };
+  }
+
+  const saved = async () =>
+    (
+      await q<{ workspace_id: string | null }>(
+        "select workspace_id from entities where title = 'Saved'"
+      )
+    ).rows;
+  const record = async (id: string) =>
+    (
+      await q<{ title: string; workspace_id: string | null }>(
+        "select title, workspace_id from entities where id = $1",
+        [id]
+      )
+    ).rows[0]!;
+  const facts = async () =>
+    (
+      await q<{ type: string; workspace_id: string | null }>(
+        "select type, workspace_id from event_outbox"
+      )
+    ).rows;
+
+  it("creates one row there, with one fact carrying that space", async () => {
+    const { preview, live } = await runIt(CREATE, { save: WS });
+    expect(preview).toMatchObject({ status: "would_do", approval: "auto" });
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    expect(await saved()).toEqual([{ workspace_id: WS }]);
+    expect(await facts()).toEqual([
+      { type: "entity.create.completed", workspace_id: WS },
+    ]);
+  });
+
+  it("that space's approval rule makes it a proposal in that space", async () => {
+    await proposeInSaveSpace("entity.create");
+    const { preview, live } = await runIt(CREATE, { save: WS, agent: AGENT });
+    expect(preview.approval).toBe("needs_approval");
+    expect(live.output?.status, live.error_message ?? "").toBe("proposed");
+    expect(h.filed.map((p) => p.workspaceId)).toEqual([WS]);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("an owner no longer in that space is refused at run time", async () => {
+    await h.client!.exec("delete from workspace_members");
+    const { preview, live } = await runIt(CREATE, { save: WS });
+    expect(preview.approval).toBe("blocked");
+    expect(live.status).toBe("blocked_by_policy");
+    expect(live.error_message).toMatch(/not a member/);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("with no space chosen it is refused, naming the fix", async () => {
+    const { preview, live } = await runIt(CREATE);
+    expect(preview).toMatchObject({
+      approval: "blocked",
+      approvalReason: AUTOMATION_WRITE_NEEDS_SPACE,
+    });
+    expect(live.error_message).toContain(AUTOMATION_WRITE_NEEDS_SPACE);
+    expect(await saved()).toEqual([]);
+  });
+
+  it.each([
+    ["a record of that space", DEAL, WS],
+    ["its owner's record in no space, which stays there", MINE, null],
+  ])("changes %s", async (_name, id, space) => {
+    const { preview, live } = await runIt(retitle(id), { save: WS });
+    expect(preview.approval).toBe("auto");
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    expect(await record(id)).toEqual({ title: "New", workspace_id: space });
+    expect(await facts()).toEqual([
+      { type: "entity.update.completed", workspace_id: space },
+    ]);
+  });
+
+  it.each([
+    ["a record of a third space", FOREIGN, /another space/],
+    ["somebody else's record in no space", THEIRS, /somebody else's/],
+  ])("refuses %s", async (_name, id, reason) => {
+    const before = await record(id);
+    const { preview, live } = await runIt(retitle(id), { save: WS });
+    expect(preview.approval).toBe("blocked");
+    expect(preview.approvalReason).toMatch(reason);
+    expect(live.status).toBe("blocked_by_policy");
+    expect(live.error_message).toMatch(reason);
+    expect(await record(id)).toEqual(before);
+    expect(h.filed).toEqual([]);
+  });
+
+  it("refuses a status move and a link on a third space's record", async () => {
+    await expect(
+      moveStatusFromAutomation({
+        ownerId: OWNER,
+        workspaceId: null,
+        entityId: FOREIGN,
+        to: "done",
+        automationContext: { saveWorkspaceId: WS } as never,
+      })
+    ).resolves.toMatchObject({
+      status: "denied",
+      reason: expect.stringMatching(/another space/),
+    });
+    const { preview, live } = await runIt(
+      {
+        id: "w",
+        type: "output",
+        data: {
+          outputType: "relation_create",
+          config: {
+            fromEntityId: MINE,
+            toEntityId: FOREIGN,
+            relationType: "related_to",
+          },
+        },
+      },
+      { save: WS }
+    );
+    expect(preview.approval).toBe("blocked");
+    expect(live.status).toBe("blocked_by_policy");
+    expect(h.calls.capability).toBe(0);
+  });
+
+  it("a run in a space ignores the setting", async () => {
+    const { live } = await runIt(CREATE, { save: ELSEWHERE, runSpace: WS });
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    expect(await saved()).toEqual([{ workspace_id: WS }]);
+  });
+
+  it.each([
+    ["a space", WS],
+    ["no space", null],
+  ])(
+    "a run in %s reads its owner's record in no space, never somebody else's",
+    async (_name, runSpace) => {
+      const read = (entityId: string) =>
+        executeEntityReadStep(
+          { entityId },
+          { trigger: { payload: {} }, steps: {} } as never,
+          runSpace,
+          OWNER
+        );
+      await expect(read(MINE)).resolves.toBeDefined();
+      await expect(read(THEIRS)).rejects.toThrow(/not visible/);
+    }
+  );
+
+  // The space's rule for everyone: an automation's write reads no rule set for
+  // one agent (`preferAgentMetadataAutoApproveFor: false`).
+  const proposeInSaveSpace = (action: string) =>
+    q(
+      `insert into governance_rules (id, principal_kind, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+       values ($1, 'any', 'workspace', $2, 'action', $3, 'propose', $4)`,
+      [randomUUID(), WS, action, OWNER]
+    );
+
+  it("two runs with the same key save one record", async () => {
+    const SAVE: Node = {
+      id: "w",
+      type: "output",
+      data: {
+        outputType: "entity_create",
+        config: {
+          profileSlug: "bookmark",
+          title: "Saved",
+          properties: { url: "u-1" },
+          dedupeBy: "url",
+        },
+      },
+    };
+    await runIt(SAVE, { save: WS });
+    const { preview, live } = await runIt(SAVE, { save: WS });
+    expect(live.output, live.error_message ?? "").toMatchObject({
+      status: "skipped",
+      reason: "duplicate",
+    });
+    expect(preview.status).toBe("skipped");
+    expect(await saved()).toEqual([{ workspace_id: WS }]);
+  });
+
+  it("a request about a private record is filed in no space, for its owner", async () => {
+    await proposeInSaveSpace("entity.update");
+    const { preview, live } = await runIt(retitle(MINE), {
+      save: WS,
+      agent: AGENT,
+    });
+    expect(preview.approval).toBe("needs_approval");
+    expect(live.output?.status, live.error_message ?? "").toBe("proposed");
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]).toMatchObject({
+      workspaceId: null,
+      subjectUserId: OWNER,
+      data: { sourceId: OWNER },
+    });
+    // CONTROL: a record of the space is still filed there.
+    h.filed = [];
+    await runIt(retitle(DEAL), { save: WS, agent: AGENT });
+    expect(h.filed.map((p) => p.workspaceId)).toEqual([WS]);
+  });
+
+  it("is refused when another person's AI would file it", async () => {
+    const THEIR_AI = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 't@x.test', 'agent', $2)`,
+      [THEIR_AI, STRANGER]
+    );
+    await proposeInSaveSpace("entity.update");
+    const write = {
+      ownerId: OWNER,
+      actorAgentUserId: THEIR_AI,
+      workspaceId: WS,
+      subjectType: "entity",
+      action: "update",
+      data: {},
+    };
+    await expect(
+      decideAutomationWrite({ ...write, privateRecord: true })
+    ).resolves.toMatchObject({
+      verdict: "denied",
+      reason: expect.stringMatching(/shown to another person/),
+    });
+    // CONTROL: the same write to a record of the space is a request.
+    await expect(decideAutomationWrite(write)).resolves.toMatchObject({
+      verdict: "propose",
+    });
+  });
+
+  it.each([
+    [
+      "attaches a role",
+      "entity_facet.attach",
+      {
+        outputType: "facet_attach",
+        config: { entityId: MINE, facetSlug: "lead" },
+      },
+    ],
+    [
+      "links two records",
+      "graph.link",
+      {
+        outputType: "relation_create",
+        config: {
+          fromEntityId: MINE,
+          toEntityId: DEAL,
+          relationType: "related_to",
+        },
+      },
+    ],
+  ])("%s in the save space", async (_name, verbId, data) => {
+    h.dispatched = [];
+    registerCapabilityExecutor(async (input) => {
+      h.dispatched.push(input);
+      return { kind: "run", skillId: "s", result: { status: "done" } };
+    });
+    const { live } = await runIt(
+      { id: "w", type: "output", data },
+      {
+        save: WS,
+      }
+    );
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    expect(
+      h.dispatched.map((d) => ({
+        verbId: d.verbId,
+        workspaceId: d.workspaceId,
+      }))
+    ).toEqual([{ verbId, workspaceId: WS }]);
+  });
+
+  it("updates its owner's session in no space", async () => {
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, status, expected_outputs) values ($1, $2, NULL, 'active', '[]'::jsonb)`,
+      [sessionId, OWNER]
+    );
+    const { live } = await runIt(
+      {
+        id: "w",
+        type: "output",
+        data: {
+          outputType: "session_update",
+          config: {
+            sessionId,
+            addOutput: { kind: "document", label: "Recap" },
+          },
+        },
+      },
+      { save: WS }
+    );
+    expect(live.status, live.error_message ?? "").toBe("completed");
+    const { rows } = await q<{
+      workspace_id: string | null;
+      expected_outputs: Array<{ label: string }>;
+    }>(
+      "select workspace_id, expected_outputs from focus_sessions where id = $1",
+      [sessionId]
+    );
+    expect(rows[0]!.workspace_id).toBeNull();
+    expect(rows[0]!.expected_outputs.map((o) => o.label)).toEqual(["Recap"]);
   });
 });

@@ -61,6 +61,7 @@ import {
 import { readRunsDigest } from "../../../services/playbooks/runs-digest.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { assertKeyMayWrite } from "../../../utils/assert-key-may-write.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { skillAuthoringProblem } from "../../../services/skills/skill-authoring.js";
 import {
@@ -93,6 +94,13 @@ import {
   PLAYBOOK_STAGES_PAGE_DEFAULT,
   PLAYBOOK_STAGES_PAGE_MAX,
 } from "./shared.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  readWhyNew,
+  reasonWithWhyNew,
+  siblingGate,
+  surfaceDocument,
+} from "./document-siblings.js";
 import type { ToolArgs } from "../define-tool.js";
 import type { PlaybookStageInput } from "../../../schemas/playbook-stage.js";
 import {
@@ -775,24 +783,46 @@ export const buildHandlers = {
       bodyWorkspaceId: ((args.spec ?? {}) as SurfaceSpec).workspaceId,
     });
     if (offKey) return surfaceAnswer(toolName, offKey);
+    const spec = (args.spec ?? {}) as SurfaceSpec;
+    // A document that is a new version of an existing one is an edit of it
+    // (the rule of `synap_create_document`); a link has no body to edit.
+    const whyNew = readWhyNew(args.whyNew);
+    const siblings = await siblingGate(
+      ctx,
+      args.body === "document" && spec.url === undefined
+        ? [
+            surfaceDocument(ctx, {
+              anchor: args.anchor,
+              title: args.title,
+              workspaceId: spec.workspaceId,
+            }),
+          ]
+        : [],
+      whyNew
+    );
+    if (siblings.refusal) return siblings.refusal;
+    const reasoning = reasonWithWhyNew(readReasoning(args), whyNew);
     const outcome = await createSurface(
       {
         userId,
         agentUserId: agentUserId ?? null,
         sessionId: sessionId ?? null,
-        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+        ...(reasoning ? { reasoning } : {}),
         door: toolName,
       },
       {
         anchor: args.anchor,
         body: args.body,
         title: args.title,
-        spec: (args.spec ?? {}) as SurfaceSpec,
+        spec,
         ...(args.slot !== undefined ? { slot: args.slot } : {}),
         ...(args.label !== undefined ? { label: args.label } : {}),
       }
     );
-    return surfaceAnswer(toolName, outcome);
+    return surfaceAnswer(
+      toolName,
+      withSimilarWarning(outcome, siblings.similar)
+    );
   },
   /**
    * Put an existing surface on one object, or take it off (`detach: true`):
@@ -1809,6 +1839,7 @@ export const buildHandlers = {
           status: "asked",
           sessionId,
           slotKey,
+          ...sessionReviewUrlField(sessionId),
           next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}).`,
         });
       }
@@ -1824,7 +1855,13 @@ export const buildHandlers = {
         content: args.content,
         idempotencyKey: args.idempotencyKey,
       });
-      return ok({ success: true, ...posted });
+      return ok({
+        success: true,
+        ...posted,
+        ...(args.answers
+          ? { warnings: ["answers goes with channelId: not recorded."] }
+          : {}),
+      });
     }
     // A COORDINATION POST — a typed message to ANOTHER session's agent
     // (`intent` / `toSessionId`). The pod derives the sender, the target room
@@ -1865,6 +1902,7 @@ export const buildHandlers = {
         ...(agentUserId ? { agentUserId } : {}),
         sessionPost: resolved.meta,
         settleSessionPost: resolved.settle,
+        ...(args.answers ? { answers: args.answers } : {}),
       });
       // The wake was decided in the insert's transaction (`settle`).
       const { meta } = resolved;
@@ -1965,6 +2003,7 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(args.answers ? { answers: args.answers } : {}),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       // With no slotLabel the post service vets it on the ask it files.
       ...(!args.slotLabel && args.resolvesWhen !== undefined
@@ -1976,12 +2015,25 @@ export const buildHandlers = {
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
+    // A question for the person: the one link to the session that holds it.
+    const askedOnSession =
+      args.kind === "question"
+        ? (result.slot?.sessionId ??
+          (
+            await (
+              await import("../../../services/messaging/room-session.js")
+            ).resolveRoomSession(args.channelId)
+          )?.id)
+        : undefined;
     return ok({
       ...result,
+      ...sessionReviewUrlField(askedOnSession),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
       // A derived proposal already decided: posted anyway, the asker warned.
-      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
+      ...(lifeWarning
+        ? { warnings: [...(result.warnings ?? []), lifeWarning] }
+        : {}),
     });
   },
   synap_revise_proposal: async (ctx) => {

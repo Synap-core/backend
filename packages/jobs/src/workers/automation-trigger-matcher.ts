@@ -38,9 +38,16 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
+  entities,
+  isNull,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
+import {
+  canUserSeeChannel,
+  channelsEverybodyReads,
+} from "@synap/database/channel-visibility";
+import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
@@ -68,6 +75,7 @@ import { getBoss } from "@synap/events";
 // test that stubs `@synap/events` still gets the real rule.
 import {
   WEBHOOK_OPT_IN_ONLY_TYPES,
+  isObservationFactType,
   patternReachesOptInTypes,
 } from "@synap/events/event-types";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
@@ -77,6 +85,7 @@ import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
+import { runEntityVisibilityWhere } from "./entity-query-scope.js";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
@@ -1181,6 +1190,97 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
 }
 
 /**
+ * WHAT A CREATION IS JUDGED ON. The `entity.create` fact carries no field
+ * values (its payload also leaves the pod on outbound webhooks), so a filter
+ * on one (`priority`) reads the record: `{ ...properties, ...data }`, the
+ * fact's own keys winning. The answer holds that per automation which needs it
+ * AND whose person may read the record from the run's space
+ * (`runEntityVisibilityWhere`: a record kept for its owner can be announced in
+ * a space's lens, and another person's rule must not match on its fields).
+ * An automation absent from the answer is judged on `data` alone.
+ *
+ * One record read per event, plus the owners' persons; none when no candidate
+ * needs it. A failed read THROWS. Shared by the live loop and the dry run.
+ */
+export async function loadCreationJudgingData(input: {
+  eventType: string;
+  subjectId: string;
+  data: Record<string, unknown> | undefined;
+  /** The event's space; a run in none takes the automation's. */
+  workspaceId: string | null;
+  origin?: TriggerMatchPayload["origin"];
+  automations: ReadonlyArray<{
+    id: string;
+    createdBy: string;
+    workspaceId: string | null;
+    triggerConfig: unknown;
+  }>;
+}): Promise<Map<string, Record<string, unknown>>> {
+  const judged = new Map<string, Record<string, unknown>>();
+  const { eventType, subjectId } = input;
+  if (eventType !== "entity.create.completed" || !isUuid(subjectId)) {
+    return judged;
+  }
+  const data = input.data ?? {};
+  const needing = input.automations.filter((a) => {
+    const config = (a.triggerConfig ?? {}) as AutomationTriggerConfig;
+    const filters = Object.entries(config.filters ?? {});
+    const carried = filters.filter(
+      ([key]) => getNestedValue(data, key) !== undefined
+    );
+    return (
+      carried.length < filters.length &&
+      !shouldSkipOrigin(input.origin, config) &&
+      matchPattern(eventType, config.eventPattern) &&
+      matchFilters(data, Object.fromEntries(carried))
+    );
+  });
+  if (needing.length === 0) return judged;
+
+  const persons = await personsOfOwners(
+    db,
+    needing.map((a) => a.createdBy)
+  );
+  // One visibility column per distinct (person, run space).
+  const floors = new Map<string, ReturnType<typeof runEntityVisibilityWhere>>();
+  const floorKeys = needing.map((a) => {
+    const owner = persons.get(a.createdBy) ?? a.createdBy;
+    const space = input.workspaceId ?? a.workspaceId;
+    const key = `${owner}|${space ?? ""}`;
+    if (!floors.has(key)) {
+      floors.set(key, runEntityVisibilityWhere(space, owner));
+    }
+    return key;
+  });
+  const keys = [...floors.keys()];
+  const [row] = await db
+    .select({
+      properties: entities.properties,
+      ...Object.fromEntries(
+        keys.map((key, i) => [
+          `v${i}`,
+          drizzleSql<boolean>`coalesce((${floors.get(key)}), false)`,
+        ])
+      ),
+    })
+    .from(entities)
+    .where(and(eq(entities.id, subjectId), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!row) return judged;
+  const seen = row as Record<string, unknown>;
+  const merged = {
+    ...(seen.properties as Record<string, unknown> | null),
+    ...data,
+  };
+  needing.forEach((a, i) => {
+    if (seen[`v${keys.indexOf(floorKeys[i])}`] === true) {
+      judged.set(a.id, merged);
+    }
+  });
+  return judged;
+}
+
+/**
  * The sample projects an event's ENTITY is demo data of (FB1020 B5) — read
  * through the ONE definition the listing rule uses (`sampleProjectIdsOfEntity`,
  * @synap/database utils/listable-entity.ts). Only for the entity families
@@ -1295,18 +1395,132 @@ async function getAccessibleWorkspaceFloor(userId: string): Promise<string[]> {
 }
 
 /**
- * Drop each POD-WIDE candidate that answers to this event ONLY because its
- * `triggerConfig.audience` is `everyone` (its owner is not one of
- * `eventActorIds`) when the automation's person cannot see the event's space.
- * Such a run executes in the event's workspace (`fireAutomation`), and the
- * executor's offboarding check passes trivially for a pod-wide automation, so
- * this is the place the decision's "do not widen data access" holds.
+ * The automations an outside message may start: those whose person reads the
+ * conversation it came in (`canUserSeeChannel`, the one channel floor). The
+ * event carries the message, so it goes to who reads it (founder decision
+ * eff3f76e, 2026-12-26).
+ * The person whose message it is needs no read. An event that names no channel,
+ * or an automation nobody owns, starts nothing of anybody else's. A failed read
+ * throws: the job is retried, never fired on a guess.
+ */
+export async function dropNotReadingTheConversation<
+  T extends { id: string; createdBy: string },
+>(
+  candidates: T[],
+  eventActorIds: readonly string[],
+  channelId: unknown
+): Promise<T[]> {
+  const actors = new Set(eventActorIds);
+  const foreign = candidates.filter((a) => !actors.has(a.createdBy));
+  if (foreign.length === 0) return candidates;
+
+  const persons = await personsOfOwners(
+    db,
+    foreign.map((a) => a.createdBy)
+  );
+  const reads = new Map<string, boolean>();
+  for (const person of new Set(persons.values())) {
+    if (!person || typeof channelId !== "string") continue;
+    reads.set(person, await canUserSeeChannel(db, channelId, person));
+  }
+  return candidates.filter((a) => {
+    if (actors.has(a.createdBy)) return true;
+    const person = persons.get(a.createdBy);
+    if (person && reads.get(person)) return true;
+    logger.info(
+      { automationId: a.id },
+      "Skipping automation — the person it runs for does not read this conversation"
+    );
+    return false;
+  });
+}
+
+/**
+ * Of the automations whose person reads the conversation, those a message may
+ * start in the space they would run in: everybody there reads it too
+ * (`channelsEverybodyReads`), or its person is alone there. The person of one
+ * that does not start is told, and only they are.
+ */
+export async function dropUnsharedConversation<
+  T extends { id: string; createdBy: string; workspaceId: string | null },
+>(
+  candidates: T[],
+  channelId: unknown,
+  runsIn: (automation: T) => string | null
+): Promise<T[]> {
+  const kept: T[] = [];
+  const persons = await personsOfOwners(
+    db,
+    candidates.map((a) => a.createdBy)
+  );
+  for (const automation of candidates) {
+    const where = runsIn(automation);
+    const everybody =
+      typeof channelId === "string"
+        ? await channelsEverybodyReads(db, [channelId], {
+            workspaceId: where,
+            knownReader:
+              persons.get(automation.createdBy) ?? automation.createdBy,
+          })
+        : new Set<unknown>();
+    if (everybody.has(channelId)) {
+      kept.push(automation);
+      continue;
+    }
+    logger.info(
+      { automationId: automation.id, workspaceId: where },
+      "Skipping automation — the conversation is not shared with everybody who would read its run"
+    );
+    await tellLeftOut({
+      automationId: automation.id,
+      ownerId: automation.createdBy,
+      workspaceId: where,
+      what: typeof channelId === "string" ? "start" : "unnamed",
+    });
+  }
+  return kept;
+}
+
+/**
+ * WHICH no-space events fan out to the automations of EVERY space in the
+ * actor's floor. Any other event that belongs to no space starts only
+ * automations that cover all spaces (`workspace_id IS NULL`): one that
+ * belongs to a space must not start on it (founder, 2026-12-28).
+ *
+ * The fan-out set: an inbound message (a pod-wide Discord turn), a role
+ * attach (a role is pod-wide when its record was captured outside a space,
+ * and its `created` activator fires on it), a pod-wide subject, and an
+ * observation (`dev.*`, `ci.*`), which has always reached every space.
+ */
+export function noSpaceEventReachesEverySpace(event: {
+  eventType: string;
+  podWideSubject?: boolean;
+}): boolean {
+  return (
+    event.podWideSubject === true ||
+    event.eventType.startsWith("external_message.") ||
+    event.eventType === "entity_facet.attach.completed" ||
+    isObservationFactType(event.eventType)
+  );
+}
+
+/**
+ * Drop each POD-WIDE candidate that must not run for this event.
+ *
+ * In a space: one that answers ONLY because its `triggerConfig.audience` is
+ * `everyone` (its owner is not one of `eventActorIds`), when the automation's
+ * person cannot see the space. Such a run executes in the event's space
+ * (`fireAutomation`) and the executor's offboarding check passes trivially for
+ * a pod-wide automation, so this is where "do not widen data access" holds.
+ *
+ * In NO space: every one whose owner is not one of `eventActorIds`, `everyone`
+ * included. There is no space to check them against, and one member's no-space
+ * things must never start another member's automation.
  *
  * Fails CLOSED: an owner that stands for no person (a system owner, an agent
- * nobody owns) has no floor to check and is dropped. A pod-wide EVENT (no
- * space) is left alone: `fireAutomation` already skips a pod-wide automation
- * there. Reads: one users read for all such candidates, then one floor per
- * distinct person (bounded by the pod's members, never per automation).
+ * nobody owns) has no floor to check and is dropped. Reads: one users read for
+ * all such candidates, then one floor per distinct person (bounded by the
+ * pod's members, never per automation).
  * Exported for the surfaces that replay the matcher (`channel-stack.ts`).
  */
 export async function dropAudienceOutsideOwnerFloor<
@@ -1321,8 +1535,12 @@ export async function dropAudienceOutsideOwnerFloor<
   eventActorIds: readonly string[],
   eventWorkspaceId: string | null
 ): Promise<T[]> {
-  if (eventWorkspaceId == null) return candidates;
   const actors = new Set(eventActorIds);
+  if (eventWorkspaceId == null) {
+    return candidates.filter(
+      (a) => a.workspaceId != null || actors.has(a.createdBy)
+    );
+  }
   const foreign = candidates.filter((a) => {
     if (a.workspaceId != null || actors.has(a.createdBy)) return false;
     const audience = readAutomationAudience(a.triggerConfig);
@@ -1424,6 +1642,15 @@ export async function handleAutomationTriggerMatch(job: {
     return;
   }
 
+  // A no-space event outside the fan-out set starts all-spaces automations
+  // only, and does nothing else it did not already do.
+  const allSpacesOnly =
+    workspaceId == null &&
+    !noSpaceEventReachesEverySpace({
+      eventType,
+      podWideSubject: job.data.podWideSubject,
+    });
+
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
   // rejected stage gate returns its run to `onFail`. Both advance through the
@@ -1431,20 +1658,24 @@ export async function handleAutomationTriggerMatch(job: {
   // events (process-sync.ts LOOP GUARD) — that, not the depth floor, is what
   // bounds a status↔stage chain: a user-started run has no chain context.
   // Non-fatal: never blocks the matching below.
-  try {
-    await syncProcessOnEvent({
-      eventType,
-      subjectId,
-      userId,
-      workspaceId,
-      data: data as Record<string, unknown> | undefined,
-      producerAgentUserId: producerAgentUserId ?? null,
-    });
-  } catch (err) {
-    logger.warn(
-      { err, eventType, subjectId },
-      "process sync failed (non-fatal)"
-    );
+  // Not for `allSpacesOnly`: a follow advances a session that may belong to a
+  // space, whose own automations would then start on a no-space thing.
+  if (!allSpacesOnly) {
+    try {
+      await syncProcessOnEvent({
+        eventType,
+        subjectId,
+        userId,
+        workspaceId,
+        data: data as Record<string, unknown> | undefined,
+        producerAgentUserId: producerAgentUserId ?? null,
+      });
+    } catch (err) {
+      logger.warn(
+        { err, eventType, subjectId },
+        "process sync failed (non-fatal)"
+      );
+    }
   }
 
   // ── Find matching automations ──────────────────────────────────────────
@@ -1469,13 +1700,9 @@ export async function handleAutomationTriggerMatch(job: {
   // workspace (`workspaceId ?? automationWorkspaceId`), and the executor scopes
   // every read to `workspaceId` ∪ pod-wide globals. A pod-wide automation firing
   // on workspace W's event therefore sees exactly what an automation defined in
-  // W sees — it gains no access to any other workspace.
+  // W sees — it gains no access to any other workspace. On an event in no
+  // space it runs in no space, and reads only things with no space.
   //
-  // The remaining case — a pod-wide EVENT matching a pod-wide AUTOMATION, where
-  // BOTH sides are NULL and `workspaceId ?? automationWorkspaceId` is itself
-  // NULL — has no workspace to run in at all. `fireAutomation` skips it with a
-  // warning rather than dispatching a NULL workspace into an executor that
-  // cannot scope one; see the guard there.
   // PERSON BOUND on the pod-wide branch (decision 782c862e, founder
   // 2026-11-16; finding 54095e11). A bare `isNull(workspace_id)` is bounded by
   // nothing: on a multi-member pod user A's pod-wide automation would fire on
@@ -1502,8 +1729,9 @@ export async function handleAutomationTriggerMatch(job: {
   // client »). Each match runs in its own space (`fireAutomation`), so no
   // space's rule reads another space.
   const podWideSubject = job.data.podWideSubject === true;
-  const workspaceMatch =
-    workspaceId != null && !podWideSubject
+  const workspaceMatch = allSpacesOnly
+    ? podWideMatch
+    : workspaceId != null && !podWideSubject
       ? or(eq(automations.workspaceId, workspaceId), podWideMatch)
       : or(
           inArray(
@@ -1581,6 +1809,8 @@ export async function handleAutomationTriggerMatch(job: {
             .where(
               and(
                 inArray(automations.id, playbookAutoIds),
+                // Composition names no space: hold the no-space rule here too.
+                allSpacesOnly ? podWideMatch : undefined,
                 eq(automations.status, "active"),
                 eq(automations.triggerType, "event")
               )
@@ -1777,29 +2007,11 @@ export async function handleAutomationTriggerMatch(job: {
     // OWN workspace; for the non-null path this equals `workspaceId`, unchanged.
     // A pod-wide SUBJECT announced from a space runs each match in its own
     // space too, and a pod-wide automation in that lens (as before).
+    // NULL = a no-space event and an all-spaces automation: the run is in no
+    // space, like a scheduled all-spaces run.
     const runWorkspaceId = podWideSubject
       ? (automationWorkspaceId ?? workspaceId)
       : (workspaceId ?? automationWorkspaceId);
-
-    // BOTH nulls = a pod-wide EVENT matching a pod-wide AUTOMATION. Neither side
-    // names a workspace, so there is no honest one to derive: the executor's
-    // payload is typed `workspaceId: string` and every downstream read scopes on
-    // `eq(<table>.workspaceId, workspaceId)`, so dispatching NULL would open a
-    // run that sits in `running` while executing against an empty scope —
-    // silently inert, which is worse than not firing. Skip loudly instead.
-    // (This case was unreachable while the workspace predicate used only
-    // `eq`/`inArray`; the `isNull` branch above makes it reachable. The same
-    // shape already exists on HEAD in automation-schedule-waits.ts, which fires
-    // a nullable `automation.workspaceId`. The real fix is executor-side —
-    // `ExecutionPayload.workspaceId: string | null` with explicit pod-wide
-    // handling — and is owned by automation-executor.ts.)
-    if (runWorkspaceId == null) {
-      logger.warn(
-        { automationId, eventType, userId },
-        "Skipping pod-wide automation for pod-wide event — no workspace to run in; the executor cannot scope a NULL workspace"
-      );
-      return;
-    }
 
     // D5 event fingerprint: the exactly-once key of this event for this
     // automation (claimed by the one run-creation door, `fireAutomationRun`).
@@ -1841,6 +2053,16 @@ export async function handleAutomationTriggerMatch(job: {
     });
   }
 
+  // A creation filtered on a field the fact does not carry reads the record.
+  const creationData = await loadCreationJudgingData({
+    eventType,
+    subjectId,
+    data,
+    workspaceId: workspaceId ?? null,
+    origin: job.data.origin,
+    automations: allAutomations,
+  });
+
   // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
   // Per automation, in order: chain depth, self-cycle, then THE trigger
   // decision (sync-origin, pattern, filters, trigger-specific filters, rule
@@ -1851,15 +2073,19 @@ export async function handleAutomationTriggerMatch(job: {
     automations: allAutomations.map((automation) => ({
       id: automation.id,
       automation,
-      match: () =>
-        matchingTriggerView({
+      match: () => {
+        const judged = creationData.get(automation.id);
+        const view = matchingTriggerView({
           eventType,
-          data,
+          data: judged ?? data,
           config: automation.triggerConfig as AutomationTriggerConfig,
           messageEnvelope,
           scopeFacts,
           origin: job.data.origin,
-        }),
+        });
+        // The run is handed the fact as emitted, never the record's fields.
+        return view && judged ? { ...view, data } : view;
+      },
     })),
   });
   for (const skip of eventDecisions.skippedRuns) {
@@ -1871,7 +2097,29 @@ export async function handleAutomationTriggerMatch(job: {
     }
   }
 
-  for (const { candidate, view } of eventDecisions.runs) {
+  // A message starts only the automations of who reads the conversation, and
+  // in a space only when everybody there reads it: the run carries its text.
+  // Asked of the matched ones only, so nobody is told of one that would not
+  // have started.
+  let eventRuns = eventDecisions.runs;
+  if (eventType.startsWith("external_message.") && eventRuns.length > 0) {
+    const kept = new Set(
+      (
+        await dropUnsharedConversation(
+          await dropNotReadingTheConversation(
+            eventRuns.map((r) => r.candidate.automation),
+            eventActorIds,
+            data?.channelId
+          ),
+          data?.channelId,
+          (a) => workspaceId ?? a.workspaceId
+        )
+      ).map((a) => a.id)
+    );
+    eventRuns = eventRuns.filter((r) => kept.has(r.candidate.id));
+  }
+
+  for (const { candidate, view } of eventRuns) {
     const { automation } = candidate;
     // ── Create automation run ──────────────────────────────────────────
     logger.info(

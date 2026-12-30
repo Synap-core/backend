@@ -158,7 +158,7 @@ describe("partial approval is not an endorsement — daily-cap trust (source)", 
       join(API_SRC, "services", "diagnose", "agent-scorecard.ts")
     );
     const PREDICATE =
-      "jsonb_path_exists(${proposals.data}, '$.dispositions.*.status ? (@ == \"reject\")')";
+      'jsonb_path_exists(${proposals.data}, \'$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "not_confirmed"))\')';
     expect(permissionCheck).toContain(PREDICATE);
     expect(scorecard).toContain(PREDICATE);
   });

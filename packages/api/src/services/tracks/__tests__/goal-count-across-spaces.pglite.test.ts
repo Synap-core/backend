@@ -758,6 +758,65 @@ describe("records of the goal's job that are not filed in its project", () => {
     expect((await only(w)).verdict).toBe(verdict);
   });
 
+  it("a NUMBER of the job's records: one left outside refuses 'the total is at most'; 'at least' that holds stands", async () => {
+    // The invoice kind declares a number field for this case.
+    await q(
+      `insert into property_defs (id, slug, value_type, constraints)
+       select $1, 'amount', 'number', '{}'::jsonb
+       where not exists (select 1 from property_defs where slug = 'amount')`,
+      [randomUUID()]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id)
+       select $1, id from property_defs where slug = 'amount'
+       on conflict do nothing`,
+      [INVOICE]
+    );
+    const spent = (trackId: string, n: number, comparator: string) => ({
+      key: "spent",
+      statement: `The job's invoices add up to ${comparator} ${n}`,
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "entities.aggregate",
+          params: {
+            profileSlug: "invoice",
+            field: "amount",
+            fn: "sum",
+            trackId,
+          },
+          threshold: n,
+          comparator,
+        },
+      },
+    });
+    const amounts = (projectId: string, amount: number) =>
+      q(
+        `update entities set properties = properties || jsonb_build_object('amount', $2::numeric)
+         where id in (select source_entity_id from relations where target_entity_id = $1)`,
+        [projectId, amount]
+      );
+    const atMost = await jobGoal((t) => [spent(t, 500, "lte")]);
+    await amounts(atMost.projectId, 100);
+    // CONTROL: nothing of the job outside, 100 is at most 500.
+    expect((await only(atMost)).verdict).toBe("pass");
+    await q(`delete from session_evaluations`);
+    const left = await atMost.invoice("sent", atMost.above);
+    await q(
+      `update entities set properties = properties || '{"amount": 450}'::jsonb where id = $1`,
+      [left]
+    );
+    const grade = await only(atMost);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(notFiled);
+
+    const atLeast = await jobGoal((t) => [spent(t, 50, "gte")]);
+    await amounts(atLeast.projectId, 100);
+    await atLeast.invoice("sent", atLeast.above);
+    expect((await only(atLeast)).verdict).toBe("pass");
+  });
+
   it("one the owner may not read: said without what it is, and only when it could change the answer", async () => {
     const w = await jobGoal((t) => [noneOpen(t)]);
     const theirs = await w.invoice("sent", w.above, { space: C });
@@ -1956,6 +2015,55 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
       await hour();
       expect(await verdictsOf(w)).toEqual([]);
     });
+  });
+
+  /** A later run of the goal, closed, carrying `checks` as its criteria. */
+  async function laterRun(
+    w: { trackId: string; projectId: string },
+    checks: unknown[]
+  ) {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'closed', 'work', $6::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [id, OWNER, A, w.projectId, w.trackId, JSON.stringify(checks)]
+    );
+    return { sessionId: id };
+  }
+
+  it("a goal's bar raised after a grade: a new run that closes ungraded is counted against the new bar; against the same bar it is not", async () => {
+    const raised = await work((t) => [atLeastPaid(t, 1)], {
+      runStatus: "closed",
+    });
+    const same = await work((t) => [atLeastPaid(t, 1)], {
+      runStatus: "closed",
+    });
+    await oldGrade(raised, atLeastPaid(raised.trackId, 1), "pass", 60);
+    await oldGrade(same, atLeastPaid(same.trackId, 1), "pass", 60);
+    await record(raised.projectId, B, "paid");
+    await record(raised.projectId, B, "paid");
+    await record(same.projectId, B, "paid");
+    await record(same.projectId, B, "paid");
+    const bar = atLeastPaid(raised.trackId, 2);
+    await q(`update project_tracks set criteria = $2::jsonb where id = $1`, [
+      raised.trackId,
+      JSON.stringify([bar]),
+    ]);
+    const next = await laterRun(raised, [bar]);
+    const again = await laterRun(same, [atLeastPaid(same.trackId, 1)]);
+    await hour();
+    expect(await verdictsOf(next)).toEqual(["pass"]);
+    expect(await verdictsOf(again)).toEqual([]);
+  });
+
+  it("an approval's count makes the first count of a run that closed ungraded", async () => {
+    const w = await work((t) => [paid(t)], { runStatus: "closed" });
+    await record(w.projectId, B, "paid");
+    const out = await recheckGoal(w.trackId);
+    expect(out.failed).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    await recheckGoal(w.trackId);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
   });
 
   it("it spends no try, and from then on the re-check has it", async () => {

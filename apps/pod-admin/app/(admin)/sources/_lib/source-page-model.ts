@@ -14,13 +14,41 @@
  * door, the sentences from `source-copy.ts`.
  */
 
-import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  humanizeToken,
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { remedyWaits, type SourceRemedy } from "@synap-core/types/failures";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { en as sourceCopy } from "./source-copy";
 
 // ─── The connection's state ─────────────────────────────────────────
+
+/** How far the records inside a kind's records are (`syncStatus` → `members`). */
+export interface SourceMembers {
+  /** The members' own intake key. */
+  kind: string;
+  parents: { done: number; known: number };
+  read: number;
+  announced: number | null;
+  filling: boolean;
+  failed: number;
+  /** The raw reason they stopped: the detail, never the headline. */
+  error?: string;
+}
+
+/** A kind whose members are still missing, with the kind that lists them. */
+export interface MissingMembers {
+  parentKind: string;
+  /** How far they are, without the raw reason: a sentence never prints it. */
+  members: Omit<SourceMembers, "error">;
+  /** They stopped, for the reason in `detail`. */
+  stopped: boolean;
+  /** The raw reason: shown only behind "Details". */
+  detail: string | null;
+}
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
 export interface SyncRowInput {
@@ -49,6 +77,8 @@ export interface SyncRowInput {
   /** The person paused this kind's sync: nothing is read or written until they resume. */
   paused?: boolean;
   counts?: { unchanged?: number };
+  /** The records inside this kind's records: how far bringing them in is. */
+  members?: SourceMembers;
   failure?: {
     remedy?: SourceRemedy;
     retryAt?: string;
@@ -129,6 +159,11 @@ export interface SourceStateView {
   lastRunAt: string | null;
   /** What failed and what to do about it; null unless the source is failing. */
   failure: SourceFailureView | null;
+  /**
+   * What is still missing inside the records it brought, when nothing more
+   * pressing is to be said (a failure, a review, a pause).
+   */
+  missing: MissingMembers | null;
   primary: SourcePrimary;
 }
 
@@ -284,6 +319,14 @@ export function sourceState(
     phase = "not_started";
   }
 
+  // "Up to date" is said only when what is inside the records is here too. One
+  // that stopped is waiting (its reason is the detail), else it is coming in.
+  const missing =
+    phase === "synced" || phase === "fetching" ? missingMembers(rows) : null;
+  if (missing && phase === "synced") {
+    phase = missing.stopped ? "waiting" : "fetching";
+  }
+
   // A dead sign-in is the connection's, whichever kind said it: reconnecting
   // fixes every kind.
   const failure: SourceFailureView | null =
@@ -319,8 +362,50 @@ export function sourceState(
     tone: TONE[phase],
     lastRunAt,
     failure,
+    missing,
     primary,
   };
+}
+
+/** The first kind still missing members, one that stopped before one coming in. */
+function missingMembers(rows: readonly SyncRowInput[]): MissingMembers | null {
+  const open = rows.flatMap((r) => (r.enabled ? (missingIn(r) ?? []) : []));
+  return open.find((m) => m.stopped) ?? open[0] ?? null;
+}
+
+/** What one kind's records still miss inside them; null when nothing is missing. */
+export function missingIn(
+  row: Pick<SyncRowInput, "kind" | "members">
+): MissingMembers | null {
+  if (!row.members || !(row.members.error || row.members.filling)) return null;
+  const { error, ...members } = row.members;
+  return {
+    parentKind: row.kind,
+    members,
+    stopped: !!error,
+    detail: error?.trim() || null,
+  };
+}
+
+/** Where the members are, in one or two plain sentences. */
+export function membersSentence(
+  { parentKind, members, stopped }: MissingMembers,
+  t: TFunction<typeof sourceCopy>
+): string {
+  const words = {
+    members: resolveObjectNounPlural(members.kind).toLowerCase(),
+    parents: resolveObjectNounPlural(parentKind).toLowerCase(),
+    ...members.parents,
+  };
+  const { read, announced, failed } = members;
+  const where = stopped
+    ? t("members.stopped", words)
+    : members.parents.known === 0
+      ? t("members.notStarted", words)
+      : announced !== null && announced > read
+        ? t("members.progressOf", { ...words, read, announced })
+        : t("members.progress", { ...words, read });
+  return failed > 0 ? `${where} ${t("members.failed", { n: failed })}` : where;
 }
 
 // ─── What comes in, per kind ────────────────────────────────────────
@@ -628,10 +713,15 @@ export function isUnreadableSkip(reason: string): boolean {
   return UNREADABLE.test(reason);
 }
 
+/** The pod's own cause (`SKIP_REASONS.removedFromPod`). */
+const REMOVED_FROM_POD = "removed_from_pod";
+
 /** Why one item was skipped, as the page words it. */
 export type SkipWhy =
   /** Its own read failed. */
   | { kind: "unreadable" }
+  /** A person removed its record from the pod: a sync never brings it back. */
+  | { kind: "removed" }
   /** A rule (the person's, by name; the tool's own) or a cause, in words. */
   | { kind: "rule"; label: string };
 
@@ -641,6 +731,7 @@ export function skipWhy(
   ruleLabels: ReadonlyMap<string, string>,
   authorRule: string
 ): SkipWhy {
+  if (reason === REMOVED_FROM_POD) return { kind: "removed" };
   return isUnreadableSkip(reason)
     ? { kind: "unreadable" }
     : { kind: "rule", label: skipReasonLabel(reason, ruleLabels, authorRule) };
@@ -697,6 +788,7 @@ export function skipWhyWords(
   why: SkipWhy,
   t: TFunction<typeof sourceCopy>
 ): string {
+  if (why.kind === "removed") return t("feed.removed");
   return why.kind === "unreadable"
     ? t("feed.unreadable")
     : t("feed.byRule", { rule: why.label });
@@ -718,6 +810,7 @@ export function lastRunSkippedLine(
   if (n === 0) return null;
   const words = parts.map((p) => {
     const w = why(p.label);
+    if (w.kind === "removed") return t("feed.skipPart.removed", { n: p.n });
     return w.kind === "unreadable"
       ? t("feed.skipPart.unreadable", { n: p.n })
       : t("feed.skipPart.rule", { n: p.n, rule: w.label });

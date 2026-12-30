@@ -418,6 +418,33 @@ export async function sweepGoalLoops(
   let proposed = 0;
   let failed = 0;
   const pageSize = opts.pageSize ?? GOAL_LOOP_SWEEP_PAGE;
+  // THE COUNTS COME FIRST, or a loop proposes work a count is about to find
+  // done. Open goals' counted checks are measured again, only a change written;
+  // a failure never stops the loops. The recount below tells owners of both.
+  try {
+    const { recheckGoalCounts } = await import("./goal-recheck.js");
+    failed += (await recheckGoalCounts(undefined, false)).failed;
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal re-check failed; the next tick tries again");
+  }
+  // A run carries a counted check nobody graded: its first count is the pod's.
+  try {
+    const { countUngradedChecks } = await import("./goal-first-count.js");
+    failed += (await countUngradedChecks()).failed;
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal first count failed; the next tick tries again");
+  }
+  // Goals graded while a goal's check counted one space only: counted again,
+  // once each.
+  try {
+    const { recountGoalChecks } = await import("./goal-recount.js");
+    await recountGoalChecks();
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal recount failed; the next tick tries again");
+  }
   let after: string | null = null;
   for (;;) {
     const page: Array<{ id: string }> = await db
@@ -451,34 +478,6 @@ export async function sweepGoalLoops(
   // Lazy: it imports this module (the shared count), never the reverse.
   const { sweepPathwayReplans } = await import("./pathway-replan.js");
   const pathways = await sweepPathwayReplans({ pageSize });
-  // What was counted right may be wrong an hour later: open goals' counted
-  // checks are measured again, and only a change is written. Its failure never
-  // costs the loops above their report. The recount after it tells the owners
-  // of both, in one notice.
-  try {
-    const { recheckGoalCounts } = await import("./goal-recheck.js");
-    failed += (await recheckGoalCounts(undefined, false)).failed;
-  } catch (err) {
-    failed++;
-    logger.error({ err }, "goal re-check failed; the next tick tries again");
-  }
-  // A run carries a counted check nobody graded: its first count is the pod's.
-  try {
-    const { countUngradedChecks } = await import("./goal-first-count.js");
-    failed += (await countUngradedChecks()).failed;
-  } catch (err) {
-    failed++;
-    logger.error({ err }, "goal first count failed; the next tick tries again");
-  }
-  // Goals graded while a goal's check counted one space only: counted again,
-  // once each.
-  try {
-    const { recountGoalChecks } = await import("./goal-recount.js");
-    await recountGoalChecks();
-  } catch (err) {
-    failed++;
-    logger.error({ err }, "goal recount failed; the next tick tries again");
-  }
   return {
     checked: checked + pathways.checked,
     proposed: proposed + pathways.proposed,

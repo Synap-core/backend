@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 /**
  * Saving a key ends on the success step (pod document 3cf15254 §6, "Key /
- * vault package"): "{service} is connected", the package's name, the verbs it
- * brings, nothing to wait for. A refused save never shows it. Every name and
- * id is invented.
+ * vault package"), after the package's declared check runs with the saved
+ * key (decision 746c54ba, `capabilities.credentials.check`): "connected" only
+ * when the service answered; "{name}'s key is saved" when the package declares
+ * no check; while checking, no mark and the primary waits; a failed check has
+ * no success mark, says why, and offers "Try another key" (given in place of
+ * the saved one) and a quiet re-check; a check REQUEST that failed is not a
+ * key that failed. A refused save never shows the step. Every name and id is
+ * invented.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +21,14 @@ const h = vi.hoisted(() => ({
   offered: [] as Record<string, unknown>[],
   pushed: [] as string[],
   offersInputs: [] as unknown[],
+  // What `capabilities.credentials.check` answers, as the query reads it.
+  check: { data: { status: "none" } } as {
+    data?: unknown;
+    isError?: boolean;
+    isFetching?: boolean;
+  },
+  checkInputs: [] as unknown[],
+  checkRefetches: 0,
 }));
 
 vi.mock("../../../../../lib/trpc", () => {
@@ -45,7 +58,10 @@ vi.mock("../../../../../lib/trpc", () => {
       answer({
         integrations: [
           {
-            name: "Acme Cal",
+            // The tool's raw name differs from the package's display name:
+            // the verbs are matched by the package's id.
+            name: "acme_cal",
+            containerId: "cap-1",
             verbs: [
               { id: "cal.book", label: "Book a slot", governance: "propose" },
               { id: "cal.list", label: "List bookings", governance: "auto" },
@@ -69,6 +85,20 @@ vi.mock("../../../../../lib/trpc", () => {
           return (input?: unknown, opts?: { enabled?: boolean }) => {
             if (path === "connectors.setupOffers" && opts?.enabled !== false)
               h.offersInputs.push(input);
+            if (path === "capabilities.credentials.check") {
+              h.checkInputs.push(input);
+              return {
+                data: h.check.data,
+                error: h.check.isError ? { message: "boom" } : null,
+                isError: !!h.check.isError,
+                isLoading: false,
+                isFetching: !!h.check.isFetching,
+                refetch: async () => {
+                  h.checkRefetches += 1;
+                  return {};
+                },
+              };
+            }
             return (reads[path] ?? (() => answer([])))();
           };
         if (key === "useMutation")
@@ -181,15 +211,32 @@ afterEach(() => {
   h.offered = [];
   h.pushed = [];
   h.offersInputs = [];
+  h.check = { data: { status: "none" } };
+  h.checkInputs = [];
+  h.checkRefetches = 0;
 });
 
+const primary = () =>
+  host.querySelector<HTMLButtonElement>("button[data-primary]");
+const button = (name: RegExp) =>
+  [...host.querySelectorAll("button")].find((b) =>
+    name.test(b.textContent ?? "")
+  );
+
 describe("a key saved", () => {
-  it("ends on the success step: connected, the package's name, its verbs, nothing to wait for", async () => {
+  it("with no check declared, ends on the success step: saved (never connected), the package's name, its verbs, nothing to wait for", async () => {
     open();
     await saveKey();
     expect(h.added).toHaveLength(1);
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
-    expect(host.textContent).toContain("Acme Cal is connected");
+    // Saving is proven; connecting is not (no test call runs on save).
+    expect(host.textContent).toContain("Acme Cal’s key is saved");
+    expect(host.textContent).not.toContain("is connected");
+    expect(
+      host.querySelector(
+        "[role=status].sr-only:not([data-offers-announcement])"
+      )?.textContent
+    ).toBe("Acme Cal’s key is saved");
     expect(host.querySelector("[data-account-line]")?.textContent).toBe(
       "Acme Cal"
     );
@@ -229,5 +276,93 @@ describe("a key saved", () => {
     expect(host.querySelector("[data-success]")).toBeNull();
     expect(host.textContent).not.toContain("is connected");
     expect(host.querySelector("[data-key-input]")).not.toBeNull();
+  });
+});
+
+describe("a saved key's check", () => {
+  it("runs with the saved key's credential, and while it runs: no mark, the primary waits", async () => {
+    h.check = { isFetching: true };
+    open();
+    await saveKey();
+    expect(h.checkInputs.at(-1)).toEqual({
+      capabilityId: "cap-1",
+      credentialId: "cred-9",
+    });
+    expect(host.querySelector("[data-key-check=checking]")).not.toBeNull();
+    expect(host.textContent).toContain("Checking the key…");
+    expect(host.querySelector("[data-success-mark=arriving]")).not.toBeNull();
+    expect(host.querySelector("[data-success-mark=success]")).toBeNull();
+    expect(primary()?.disabled).toBe(true);
+    expect(host.textContent).not.toContain("is connected");
+    expect(host.textContent).not.toContain("key is saved");
+  });
+
+  it("answered ok: connected, with the success mark", async () => {
+    h.check = { data: { status: "ok" } };
+    open();
+    await saveKey();
+    expect(host.querySelector("[data-success=success]")).not.toBeNull();
+    expect(host.querySelector("[data-success-mark=success]")).not.toBeNull();
+    expect(host.textContent).toContain("Acme Cal is connected");
+    expect(host.textContent).not.toContain("key is saved");
+  });
+
+  it("failed: no success mark, why, Try another key gives the key in place of the saved one, Check again re-runs it", async () => {
+    h.check = {
+      data: {
+        status: "failed",
+        code: "refused",
+        httpStatus: 401,
+        reason: "The service refused the key (401).",
+      },
+    };
+    open();
+    await saveKey();
+    expect(host.querySelector("[data-success]")).toBeNull();
+    expect(host.querySelector("[data-success-mark=success]")).toBeNull();
+    expect(host.querySelector("[data-success-mark=failed]")).not.toBeNull();
+    expect(host.querySelector("[data-key-failed=refused]")?.textContent).toBe(
+      "Acme Cal refused this key (401)."
+    );
+    expect(host.textContent).not.toContain("is connected");
+    expect(primary()?.textContent).toBe("Try another key");
+
+    await act(async () => {
+      button(/^Check again$/)!.click();
+    });
+    expect(h.checkRefetches).toBe(1);
+
+    await act(async () => {
+      primary()!.click();
+    });
+    expect(host.querySelector("[data-key-input]")).not.toBeNull();
+    await saveKey();
+    // The second key goes to the SAME credential (an update), not a new one.
+    expect(h.added).toHaveLength(2);
+    expect(h.added[1]).toEqual({
+      capabilityId: "cap-1",
+      credentialId: "cred-9",
+      value: "sk-invented",
+    });
+  });
+
+  it("a check request that failed is not a failed key: it says the check could not run, with a retry", async () => {
+    h.check = { isError: true };
+    open();
+    await saveKey();
+    expect(host.querySelector("[data-key-check=unchecked]")).not.toBeNull();
+    expect(host.querySelector("[data-success]")).toBeNull();
+    expect(host.querySelector("[data-success-mark=success]")).toBeNull();
+    expect(host.querySelector("[data-key-failed]")).toBeNull();
+    expect(host.textContent).toContain("The key couldn’t be checked.");
+    expect(host.textContent).not.toContain("is connected");
+    expect(button(/^Try another key$/)).toBeUndefined();
+    const alert = [...host.querySelectorAll("[role=alert]")].find(
+      (n) => n.textContent === "The key couldn’t be checked."
+    )!;
+    await act(async () => {
+      alert.parentElement!.querySelector("button")!.click();
+    });
+    expect(h.checkRefetches).toBe(1);
   });
 });

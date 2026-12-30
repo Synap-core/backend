@@ -522,7 +522,8 @@ export interface ImportLabelRequest {
     slug: string;
     label: string;
     description?: string;
-    fields: Array<{ key: string; type: string }>;
+    /** `options`: the field's closed list; at most 50, each at most 200 chars. */
+    fields: Array<{ key: string; type: string; options?: string[] }>;
   }>;
   spaces?: Array<{ id: string; name: string }>;
   projects?: Array<{ id: string; name: string }>;
@@ -542,6 +543,15 @@ export interface ImportUnitLabel {
   claim?: string;
   properties?: Record<string, unknown>;
   names?: Array<{ name: string; kind: string }>;
+  /**
+   * The `n` of an earlier kept unit of the note, under the same headings,
+   * whose idea this unit only continues: it joins that unit's record instead
+   * of being one of its own (one record per idea). The pod checks it again.
+   * An older IS sends none.
+   */
+  joins?: number | null;
+  /** What the IS changed in the label (e.g. "claim_dropped", "join_dropped"). */
+  flags?: string[];
 }
 
 export interface ImportLabelAnswer {
@@ -571,7 +581,8 @@ export type ImportLabelOutcome =
       ok: false;
       /** The IS's HTTP status; 0 when nothing answered. */
       status: number;
-      /** e.g. is_route_missing, is_unreachable, MODEL_UNAVAILABLE,
+      /** e.g. is_route_missing, is_unreachable, MODEL_UNAVAILABLE (no provider
+       *  serves the model), MODEL_BUSY (every provider failed for now),
        *  is_invalid_response, or the IS's own code. */
       code: string;
       error: string;

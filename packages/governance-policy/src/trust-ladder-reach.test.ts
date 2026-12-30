@@ -109,6 +109,13 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     forcePropose: true,
     forcedForMemberReason: "WHOLE_REWRITE",
   },
+  // An agent changing a page's scripts or handlers: the patch door's own reason.
+  PAGE_CODE_CHANGE: {
+    subjectType: "document",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "PAGE_CODE_CHANGE",
+  },
   // An agent changing an approved skill or rule: the skill doors' own reason,
   // carried with their force.
   APPROVED_SKILL_EDIT: {

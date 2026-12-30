@@ -49,6 +49,7 @@ vi.mock("../channels/channel-origin.js", () => ({
   recordChannelOrigin: vi.fn(async () => {}),
 }));
 
+import { SynapEventSchema } from "@synap-core/core";
 import { notifyConnectorUnhealthy } from "./notify-connector-unhealthy.js";
 
 const baseOpts = {
@@ -90,6 +91,34 @@ describe("notifyConnectorUnhealthy — event-spine promotion", () => {
     expect(event.type).toBe("intelligence.degrade.completed");
     expect(event.subjectType).toBe("intelligence_service");
     expect(event.subjectId).toBe("tool-1");
+  });
+
+  it("owes a service's fact under a subject the event log accepts", async () => {
+    // A service is keyed by a name, not a uuid: the real log schema judges it.
+    const accepts = (subjectType: string, subjectId: string) =>
+      SynapEventSchema.safeParse({
+        id: "11111111-1111-4111-8111-111111111111",
+        version: "v1",
+        type: "intelligence.degrade.completed",
+        subjectType,
+        subjectId,
+        data: {},
+        userId: "user-1",
+        source: "system",
+      }).success;
+    await notifyConnectorUnhealthy({
+      ...baseOpts,
+      watermarkTable: "intelligence_services",
+      watermarkToolId: "synap-hub",
+      notificationType: "system.intelligence_degraded",
+    });
+    const event = h.oweFact.mock.calls[0]![0];
+    expect(
+      accepts(event.subjectType as string, event.subjectId as string)
+    ).toBe(true);
+    // CONTROL: any other subject still needs a uuid.
+    expect(accepts("entity", "synap-hub")).toBe(false);
+    expect(accepts("intelligence_service", "")).toBe(false);
   });
 
   it("dedupes the fact via the SAME 6h cooldown as the notification", async () => {

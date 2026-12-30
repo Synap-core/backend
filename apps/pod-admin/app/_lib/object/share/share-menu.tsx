@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * Share: ONE button in an object page's header (founder, 11 Dec 2026, pod
+ * Share: ONE button in an object page's header (a text document's header has
+ * the Page button instead, whose panel draws the same `ShareSections`:
+ * `_lib/personalize`) (founder, 11 Dec 2026, pod
  * document 1e8a8cf7). It replaces the reader bar's Copy link and the
  * document header's Export button; its popover holds two sections, each in
  * plain words.
@@ -60,6 +62,11 @@ import {
   type PersonSubject,
 } from "./person-section";
 import {
+  PagePeopleSection,
+  usePagePeople,
+  type PagePeople,
+} from "./page-people-section";
+import {
   PublicSection,
   usePublicCopy,
   type PublicCopy,
@@ -94,6 +101,8 @@ export interface ShareState {
   publicCopy: PublicCopy | null;
   /** Share with a person (a view only). */
   person: PersonShare | null;
+  /** A made page shared with people by name (a made page only). */
+  people: PagePeople | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -104,7 +113,7 @@ export interface ShareState {
 /** What Copy link did: said once, and a refusal kept as a line. */
 function useLinkShare(): Omit<
   ShareState,
-  "download" | "publicCopy" | "person"
+  "download" | "publicCopy" | "person" | "people"
 > & {
   /** Say something in Share's live region (the Public copy section's acts). */
   say: (words: string) => void;
@@ -140,15 +149,24 @@ function WithPerson({
 
 function DocumentShare({
   documentId,
+  madePage,
   children,
 }: {
   documentId: string;
+  madePage: boolean;
   children: ShareChildren;
 }) {
-  const download = useDocumentDownload(documentId);
+  const download = useDocumentDownload(documentId, { madePage });
   const link = useLinkShare();
-  const publicCopy = usePublicCopy(documentId, link.say);
-  return children({ ...link, download, publicCopy, person: null });
+  const publicCopy = usePublicCopy(documentId, link.say, { madePage });
+  const people = usePagePeople(documentId, link.say, { enabled: madePage });
+  return children({
+    ...link,
+    download,
+    publicCopy,
+    person: null,
+    people: madePage ? people : null,
+  });
 }
 
 function LinkShare({
@@ -159,7 +177,7 @@ function LinkShare({
   children: ShareChildren;
 }) {
   const link = useLinkShare();
-  const base = { ...link, download: null, publicCopy: null };
+  const base = { ...link, download: null, publicCopy: null, people: null };
   return subject ? (
     <WithPerson subject={subject} say={link.say}>
       {(person) => children({ ...base, person })}
@@ -177,15 +195,24 @@ function LinkShare({
 export function WithShare({
   documentId,
   subject = null,
+  madePage = false,
   children,
 }: {
   documentId: string | null;
-  /** The view a person can be invited to read (a view with a project). */
+  /**
+   * The document is a page made from another one (`_lib/personalize`): drawn
+   * by the pod's own template, with no live read, so it can be published and
+   * printed as it is.
+   */
+  madePage?: boolean;
+  /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
   return documentId ? (
-    <DocumentShare documentId={documentId}>{children}</DocumentShare>
+    <DocumentShare documentId={documentId} madePage={madePage}>
+      {children}
+    </DocumentShare>
   ) : (
     <LinkShare subject={subject}>{children}</LinkShare>
   );
@@ -202,6 +229,104 @@ export function ShareLiveRegion({ share }: { share: ShareState }) {
     >
       {share.said}
     </span>
+  );
+}
+
+/** Share is on screen now: its sections may ask the pod where things stand. */
+export function openShare(share: ShareState) {
+  share.download?.onOpen();
+  share.publicCopy?.onOpen();
+  share.person?.onOpen();
+  share.people?.onOpen();
+}
+
+/** Share's sections, one under the other: the popover's body, and the Page panel's. */
+export function ShareSections({
+  link,
+  audience,
+  share,
+  publicNote,
+  onPdf,
+}: {
+  link: string;
+  /** What the link opens, for the audience line. */
+  audience: "document" | "page";
+  share: ShareState;
+  /** What a public copy would show that its owner should know, beside Publish. */
+  publicNote?: ReactNode;
+  /** A made page's PDF is looked at first: PDF leads there, not to the run. */
+  onPdf?: () => void;
+}) {
+  const t = exportT();
+  const linkHeadingId = useId();
+  const { download, person } = share;
+  // The next move is the one filled action: Copy link, until there is a copy
+  // to send or somebody to add.
+  const inviteFilled = person?.hasNextMove ?? false;
+  return (
+    <div className="flex w-full flex-col gap-4">
+      <section
+        aria-labelledby={linkHeadingId}
+        className="flex flex-col items-start gap-2"
+      >
+        <h2
+          id={linkHeadingId}
+          className="type-caption font-medium text-foreground"
+        >
+          {t("share.link.title")}
+        </h2>
+        <p className="type-meta leading-relaxed text-foreground/65">
+          {t(
+            audience === "document"
+              ? "share.link.audience.document"
+              : "share.link.audience.page"
+          )}
+        </p>
+        <CopyButton
+          text={link}
+          label={t("share.link.copy")}
+          copiedLabel={t("share.link.copied")}
+          color={inviteFilled ? "default" : "primary"}
+          variant={inviteFilled ? "flat" : "solid"}
+          onResult={share.onCopyResult}
+        />
+        {share.copyFailed && (
+          <p
+            className="type-meta leading-relaxed text-danger"
+            data-share-copy-failed=""
+          >
+            {t("share.link.copyFailed")}
+          </p>
+        )}
+      </section>
+      {person && (
+        <div className="border-t border-foreground/[0.06] pt-4">
+          <PersonSection person={person} />
+        </div>
+      )}
+      {share.people && (
+        <div className="border-t border-foreground/[0.06] pt-4">
+          <PagePeopleSection people={share.people} />
+        </div>
+      )}
+      {share.publicCopy && (
+        <div className="border-t border-foreground/[0.06] pt-4">
+          <PublicSection copy={share.publicCopy} />
+          {publicNote}
+        </div>
+      )}
+      {download && (
+        <div className="border-t border-foreground/[0.06] pt-4">
+          <DownloadSection
+            state={download.state}
+            receipt={download.receipt}
+            onAction={(key) =>
+              key === "pdf" && onPdf ? onPdf() : download.onAction(key)
+            }
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -228,20 +353,13 @@ export function ShareMenuView({
     "imperative",
     ambientCatalogLocale()
   );
-  const linkHeadingId = useId();
-  const { download, person } = share;
-  // Invite is the popover's one filled action while the person form shows.
-  const inviteFilled = person?.view.kind === "form";
-  const running = download?.state.running ?? false;
+  const running = share.download?.state.running ?? false;
   return (
     <span className="inline-flex shrink-0" data-share-menu="">
       <Popover
         placement="bottom-end"
         onOpenChange={(open) => {
-          if (!open) return;
-          download?.onOpen();
-          share.publicCopy?.onOpen();
-          share.person?.onOpen();
+          if (open) openShare(share);
         }}
       >
         <PopoverTrigger>
@@ -283,60 +401,8 @@ export function ShareMenuView({
           aria-label={label}
           className="min-w-[260px] max-w-[min(92vw,360px)] p-0"
         >
-          <div className="flex w-full flex-col gap-4 p-4">
-            <section
-              aria-labelledby={linkHeadingId}
-              className="flex flex-col items-start gap-2"
-            >
-              <h2
-                id={linkHeadingId}
-                className="type-caption font-medium text-foreground"
-              >
-                {t("share.link.title")}
-              </h2>
-              <p className="type-meta leading-relaxed text-foreground/65">
-                {t(
-                  audience === "document"
-                    ? "share.link.audience.document"
-                    : "share.link.audience.page"
-                )}
-              </p>
-              <CopyButton
-                text={link}
-                label={t("share.link.copy")}
-                copiedLabel={t("share.link.copied")}
-                color={inviteFilled ? "default" : "primary"}
-                variant={inviteFilled ? "flat" : "solid"}
-                onResult={share.onCopyResult}
-              />
-              {share.copyFailed && (
-                <p
-                  className="type-meta leading-relaxed text-danger"
-                  data-share-copy-failed=""
-                >
-                  {t("share.link.copyFailed")}
-                </p>
-              )}
-            </section>
-            {person && (
-              <div className="border-t border-foreground/[0.06] pt-4">
-                <PersonSection person={person} />
-              </div>
-            )}
-            {share.publicCopy && (
-              <div className="border-t border-foreground/[0.06] pt-4">
-                <PublicSection copy={share.publicCopy} />
-              </div>
-            )}
-            {download && (
-              <div className="border-t border-foreground/[0.06] pt-4">
-                <DownloadSection
-                  state={download.state}
-                  receipt={download.receipt}
-                  onAction={download.onAction}
-                />
-              </div>
-            )}
+          <div className="p-4">
+            <ShareSections link={link} audience={audience} share={share} />
           </div>
         </PopoverContent>
       </Popover>
@@ -352,15 +418,18 @@ export function ShareMenuView({
  */
 export function ShareMenu({
   documentId,
+  madePage = false,
   path,
   audience = documentId && !path ? "document" : "page",
 }: {
   documentId?: string | null;
+  /** The document is a page made from another one (`WithShare`). */
+  madePage?: boolean;
   path?: string | null;
   audience?: "document" | "page";
 }) {
   return (
-    <WithShare documentId={documentId ?? null}>
+    <WithShare documentId={documentId ?? null} madePage={madePage}>
       {(share) => (
         <>
           <ShareLiveRegion share={share} />

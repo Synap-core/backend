@@ -22,7 +22,11 @@
 import { headers } from "next/headers";
 import { checkSession } from "../../lib/kratos";
 import { safeReturnTo } from "../../lib/safe-return-to";
-import { loginHintFor } from "../../lib/login-hint";
+import {
+  autoStartsCloud,
+  loginHintFor,
+  signInHintFor,
+} from "../../lib/login-hint";
 import { LoginForm } from "./LoginForm";
 import { CloudPasskeyStep } from "./CloudPasskeyStep";
 
@@ -34,6 +38,8 @@ interface LoginPageProps {
     flow?: string;
     refresh?: string;
     login_hint?: string;
+    /** `cloud`: the person just signed in to Synap Cloud and picked this pod. */
+    synap_sign_in?: string;
     /** `pod`: only a credential at this pod may confirm (no Synap Cloud). */
     credential?: string;
   }>;
@@ -74,6 +80,14 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       podCredentialOnly={refresh && sp.credential === "pod"}
       serverSession={session.state}
       loginHint={loginHintFor(sp.login_hint, returnTo)}
+      // Only a sign-in that came from Synap Cloud's chooser, on a fresh page:
+      // an error or cancel coming back carries `?flow=`, a re-auth `refresh=1`.
+      autoStartCloud={autoStartsCloud({
+        hint: signInHintFor(sp.synap_sign_in, returnTo),
+        flowId,
+        refresh,
+        podCredentialOnly: refresh && sp.credential === "pod",
+      })}
     />
   );
 }

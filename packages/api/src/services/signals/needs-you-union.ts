@@ -56,6 +56,7 @@ import {
   askCauseKeyOf,
   isAskReviewLater,
   type AskCause,
+  type SlotAnchor,
 } from "@synap-core/types/ask";
 import { blockOfCannotRun } from "@synap-core/types/blocked";
 import { needsYouTotal } from "@synap-core/types/units";
@@ -375,6 +376,14 @@ export interface Signal {
    * declared no pointer, and on every other kind.
    */
   slotRef?: OutputRef;
+  /**
+   * WHERE on that object the question was asked (`ExpectedOutput.anchor`: the
+   * document and its nearest heading or quote), and the object's title. Both
+   * present only when the READER can read the object (`withReadableAnchors`),
+   * so a row never names a document its reader cannot open.
+   */
+  slotAnchor?: SlotAnchor;
+  slotAnchorTitle?: string;
   /**
    * HOW the person can answer an `owed-slot` (its `ExpectedOutput.ask`) —
    * carried so the tray can quick-answer a confirm / choose in place instead of
@@ -696,6 +705,8 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "slotKind",
   "criterionKey",
   "slotRef",
+  "slotAnchor",
+  "slotAnchorTitle",
   "ask",
   "pendingRelay",
   "keptOwedAt",
@@ -947,6 +958,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "connector.auth.expired": "account",
   "agent.task_failed": "source",
   "automation.notification": "source",
+  "automation.conversation_left_out": "source",
   "automation.broken": "source",
   "pod.update_available": UPDATES,
   "pod.update_rollback_failed": UPDATES,
@@ -1545,6 +1557,9 @@ export interface OwedSlotSignalInput {
   criterionKey?: string;
   /** The slot's pointer, straight from `listOwedSlots`. */
   ref?: OutputRef;
+  /** Where it was asked and that object's title: reader-floored by `listOwedSlots`. */
+  anchor?: SlotAnchor;
+  anchorTitle?: string;
   /** The slot's ask, straight from `listOwedSlots`. */
   ask?: SlotAsk;
   /** A relay awaiting the tap, straight from `listOwedSlots`. */
@@ -1618,6 +1633,10 @@ export interface OwedSlotSignalInput {
  *                                      signal's own door, the session) — so a
  *                                      tray row opens the thing the blocker
  *                                      is about without re-reading the session.
+ *   anchor, anchorTitle             → `slotAnchor`, `slotAnchorTitle` — the
+ *                                      document (or entity) and passage the
+ *                                      question was asked on, already floored
+ *                                      on the reader by the owed read.
  *   ask                             → `ask` — HOW to answer, so a tray can
  *                                      quick-answer a confirm / choose in place.
  *   pendingRelay                    → `pendingRelay` — a relayed answer
@@ -1683,6 +1702,8 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "kind",
   "criterionKey",
   "ref",
+  "anchor",
+  "anchorTitle",
   "ask",
   "pendingRelay",
   "askedBy",
@@ -1783,6 +1804,8 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "claimedDone",
   "criterionKey",
   "ref",
+  "anchor",
+  "anchorTitle",
   "ask",
   "pendingRelay",
   "askedBy",
@@ -1966,6 +1989,8 @@ export function signalFromOwedSlot(
     ...(row.kind ? { slotKind: row.kind } : {}),
     ...(row.criterionKey ? { criterionKey: row.criterionKey } : {}),
     ...(row.ref ? { slotRef: row.ref } : {}),
+    ...(row.anchor ? { slotAnchor: row.anchor } : {}),
+    ...(row.anchorTitle ? { slotAnchorTitle: row.anchorTitle } : {}),
     ...(row.ask ? { ask: row.ask } : {}),
     ...(row.pendingRelay ? { pendingRelay: row.pendingRelay } : {}),
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
@@ -2611,7 +2636,15 @@ export function signalFromAccessWiden(
   // The ONE card for a missing permission (plan aad5dabc S1) says what was
   // blocked: 'For "<work>", API key "K" needs to run tools'.
   const needs = accessWidenTitle(row);
-  return needs ? { ...signal, title: needs } : signal;
+  if (!needs) return signal;
+  const asks = [...new Set(row.permissions)];
+  return {
+    ...signal,
+    title: needs,
+    ...(asks.length <= ACCESS_WIDEN_TITLE_PERMISSIONS
+      ? { access: { ...signal.access!, asks } }
+      : {}),
+  };
 }
 
 /** How many permissions the card names before "and N more". */

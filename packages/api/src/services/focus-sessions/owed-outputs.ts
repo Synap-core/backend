@@ -101,6 +101,7 @@ import {
   effectiveSlotUnblocks,
   type AskCause,
   type AskCardSlot,
+  type SlotAnchor,
 } from "@synap-core/types/ask";
 import type {
   ExpectedOutput,
@@ -265,6 +266,15 @@ export interface OwedSlot {
    * behind the same owner floor.
    */
   ref?: OutputRef;
+  /**
+   * WHERE on an object the question was asked (`ExpectedOutput.anchor`,
+   * server-stamped). Set ONLY when THIS reader can read the anchored document
+   * or entity (`withReadableAnchors`): an unreadable one is dropped, never
+   * shown unnamed. {@link anchorTitle} is its live title.
+   */
+  anchor?: SlotAnchor;
+  /** The anchored object's live title, read under the reader's floor. */
+  anchorTitle?: string;
   /**
    * HOW the person can answer (`ExpectedOutput.ask`) — carried so a tray can
    * quick-answer a confirm / choose in place. Its `lookedAt` ("what I looked
@@ -578,6 +588,8 @@ export function projectOwedSlots(
       // (the merge deletes it), and a legacy row that somehow does must read
       // as "no pointer", not leak the wire's CLEAR into a read model.
       ...(slot.ref ? { ref: slot.ref } : {}),
+      // Raw here (the projection is pure); `stampOwedSlots` floors it on the reader.
+      ...(slot.anchor ? { anchor: slot.anchor } : {}),
       ...(ask ? { ask } : {}),
       ...(slot.pendingRelay ? { pendingRelay: slot.pendingRelay } : {}),
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
@@ -1090,7 +1102,9 @@ async function stampOwedSlots(
         await import("./blocked-things.js")
       ).withBlockedThings(userId, slots)
     : slots;
-  const named = await withAskerNames(placed);
+  const named = await (
+    await import("./looked-at.js")
+  ).withReadableAnchors(userId, await withAskerNames(placed));
   // The hand-back's `show` is named by the same read (`looked-at.ts`).
   if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
     return named;

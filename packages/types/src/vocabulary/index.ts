@@ -759,6 +759,12 @@ const ACTION_VERB_ROWS = {
   // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
   update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
   delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
+  // Many records removed with one approval (`entity/delete_pack`).
+  delete_pack: { imperative: "Delete records", past: "Deleted records" },
+  // An account cut at its provider (`connection/delete_account`,
+  // `messaging/delete_account`): the door's token carries `delete` for the
+  // floor, the person reads what happens (the `disconnect` rule above).
+  delete_account: { imperative: "Disconnect", past: "Disconnected" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -1011,6 +1017,7 @@ const OBJECT_NOUN_ROWS = {
   // An AI service registered on the pod (`intelligenceRegistry`), and a
   // vault secret: named by the presence words (`SENSITIVE_ACTION_TOKENS`).
   intelligence_service: "AI service",
+  hands_off_window: "Hands-off window",
   secret: "Secret",
   env_variable: "Environment variable",
   url: "Page",
@@ -1033,6 +1040,9 @@ const OBJECT_NOUN_ROWS = {
   // its tool, a submission as the proposal / record it became.
   form: "Form",
   submission: "Submission",
+  // A project sitting inside another (founder model, 22 Dec 2026): not a
+  // registry kind, so a person never reads "Project" for it.
+  sub_project: "Sub-project",
   // A property DEFINITION (`property_def` → `property` in OBJECT_KIND_ALIASES)
   // is a "Field" to the person — `retire_field`, "the new field in
   // `properties[]`" (skills/synap). Without this row it humanized to
@@ -1134,6 +1144,13 @@ const OBJECT_NOUN_ROWS = {
   // The `perf` grant subject (`perf.read`): what the pod measured of its own
   // load. The request page shows a permission by its noun alone.
   perf: "Performance report",
+  // The kinds a service business keeps (quotes, bills, jobs, saved text), which
+  // a pod app asks for by name: a pod names them its own way, but a plain word
+  // must exist in every language so a consent never humanizes a slug.
+  estimate: "Estimate",
+  invoice: "Invoice",
+  engagement: "Engagement",
+  snippet: "Snippet",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1160,6 +1177,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   api_key: "API keys",
   ssh_key: "SSH keys",
   intelligence_service: "AI services",
+  hands_off_window: "Hands-off windows",
   secret: "Secrets",
   env_variable: "Environment variables",
   url: "Pages",
@@ -1168,6 +1186,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   guest: "Guests",
   form: "Forms",
   submission: "Submissions",
+  sub_project: "Sub-projects",
   property: "Fields",
   "ui-design": "UI designs",
   okr: "OKRs",
@@ -1200,6 +1219,10 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   preference: "Preferences",
   agent_skill: "Skills",
   perf: "Performance reports",
+  estimate: "Estimates",
+  invoice: "Invoices",
+  engagement: "Engagements",
+  snippet: "Snippets",
   object: "Objects",
 };
 
@@ -1281,6 +1304,14 @@ function nounSlot(kind: string): string | null {
   if (Object.hasOwn(OBJECT_KINDS, canonical)) return canonical;
   if (Object.hasOwn(OBJECT_NOUNS, canonical)) return canonical;
   return null;
+}
+
+/**
+ * Does the vocabulary hold a noun for this kind? A kind it does not name is
+ * one a person defined: its words are the pod's own (`kindNames`).
+ */
+export function hasVocabularyNoun(kind: string | null | undefined): boolean {
+  return !!kind && nounSlot(kind) !== null;
 }
 
 /** A catalog slug's English forms, from its table row. */
@@ -2160,6 +2191,44 @@ const STATUS_LABEL_ROWS = {
   run_delivered: "Ended: delivered",
   run_blocked: "Ended: blocked",
   run_no_result: "Ended: no result",
+  // The steps of the catalog's lifecycle presets (synap-app
+  // `lifecycle-presets.ts`), keyed as stored; the list is derived from the
+  // presets by `lifecycle-preset-words`.
+  backlog: "Backlog",
+  todo: "To do",
+  doing: "Doing",
+  review: "Review",
+  "on-hold": "On hold",
+  proposed: "Proposed",
+  discussing: "Discussing",
+  accepted: "Accepted",
+  superseded: "Superseded",
+  "in-review": "In review",
+  deprecated: "Deprecated",
+  idea: "Idea",
+  drafting: "Drafting",
+  sent: "Sent",
+  "in-progress": "In progress",
+  fulfilled: "Fulfilled",
+  declined: "Declined",
+  void: "Void",
+  new: "New",
+  contacted: "Contacted",
+  qualified: "Qualified",
+  proposal: "Proposal",
+  nurturing: "Nurturing",
+  won: "Won",
+  lost: "Lost",
+  prospect: "Prospect",
+  former: "Former",
+  churned: "Churned",
+  planned: "Planned",
+  building: "Building",
+  live: "Live",
+  retired: "Retired",
+  abandoned: "Abandoned",
+  agreed: "Agreed",
+  dropped: "Dropped",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =
@@ -3130,6 +3199,11 @@ export function resolveNeedLabel(
     translatedWord(`need.${key}`, catalogLocaleOf(opts?.locale)) ??
     NEED_LABELS[key as keyof NeedLabelRows]
   );
+}
+
+/** Does the vocabulary name this intent (so every language has its words)? */
+export function hasIntentLabel(intent: string | null | undefined): boolean {
+  return !!intent && Object.hasOwn(INTENT_LABELS, intent.trim());
 }
 
 /**
@@ -4750,6 +4824,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
     "whole-rewrite": "Rewriting most of a document",
+    "page-code": "Changing a page's code",
     "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",

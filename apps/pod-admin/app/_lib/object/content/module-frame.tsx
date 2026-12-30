@@ -103,11 +103,17 @@ import {
   type FrameSurface,
 } from "./frame-read-door";
 import type { PageStarts } from "./page-starts";
-import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
+import { FrameUnsavedGuard } from "./frame-unsaved";
 import { NotRun, useFullSize } from "./html-frame";
-import { FillRegionContext, useFillHeight } from "./fill-height";
+import {
+  FillGrowsContext,
+  FillRegionContext,
+  filledHeightOf,
+  useFillHeight,
+} from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -229,6 +235,18 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /**
+   * The document the page draws this cell for: the one whose room it relays
+   * (`room.documentId`). A read about it (`comments.threads`, frame contract
+   * 68) names it to the door; the frame never does.
+   */
+  documentId?: string;
+  /**
+   * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
+   * page says it: the only one it may save (`save_slides`). Not the room's
+   * above, and never the frame's word. Absent: every such save is refused.
+   */
+  drawnDocumentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
   onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
@@ -290,6 +308,11 @@ export function createModuleFrameHost(options: {
    * Absent: the frame is told of none and its notes go nowhere.
    */
   pageStarts?: PageStarts;
+  /**
+   * The kinds the host opens beside the page (frame contract 64,
+   * `useFrameBesideKinds`). Absent: the frame is told of none.
+   */
+  besideKinds?: readonly string[];
   /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
@@ -355,6 +378,7 @@ export function createModuleFrameHost(options: {
           : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
+        ...(options.besideKinds ? { besideKinds: options.besideKinds } : {}),
       };
     },
     ...(options.context?.answer ? { context: options.context.answer } : {}),
@@ -370,6 +394,7 @@ export function createModuleFrameHost(options: {
           ...(options.projectFilter
             ? { projectFilter: options.projectFilter }
             : {}),
+          ...(options.documentId ? { documentId: options.documentId } : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
         },
@@ -387,11 +412,10 @@ export function createModuleFrameHost(options: {
           write: async (request: CellFrameWriteRequest) => {
             let result: CellBridgeMutateResult;
             try {
-              result = await writeForFrame(
-                client,
-                request,
-                options.prove ? { prove: options.prove } : {}
-              );
+              result = await writeForFrame(client, request, {
+                ...(options.prove ? { prove: options.prove } : {}),
+                documentId: options.drawnDocumentId ?? null,
+              });
             } catch (err) {
               options.onWriteError?.(err, request);
               throw err;
@@ -1247,6 +1271,7 @@ export function ModuleFrame({
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
+  const grows = useContext(FillGrowsContext);
   // In a bounded region the frame stretches: no height of its own.
   const stretch = useContext(FillRegionContext) && fill;
   const fullSize = useFullSize();
@@ -1343,6 +1368,10 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
+  // The document the page draws this cell for: the one whose room it relays.
+  const documentKey = room?.documentId ?? "";
+  // The document it draws: the only one it may save.
+  const drawnDocumentKey = identity.documentId ?? "";
   // What the host is told the frame draws, its filters included, by value.
   const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
@@ -1354,6 +1383,9 @@ export function ModuleFrame({
     run,
     client,
   });
+  // What it is told opens beside; none in review, where no link leaves it.
+  const opensBeside = useFrameBesideKinds();
+  const besideKinds = reviewKey ? undefined : opensBeside;
   const filterRefusedRef = useRef(identity.onProjectFilterRefused);
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
@@ -1388,6 +1420,8 @@ export function ModuleFrame({
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      ...(documentKey ? { documentId: documentKey } : {}),
+      ...(drawnDocumentKey ? { drawnDocumentId: drawnDocumentKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
@@ -1406,6 +1440,7 @@ export function ModuleFrame({
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
       ...(pageStarts ? { pageStarts } : {}),
+      ...(besideKinds ? { besideKinds } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1418,7 +1453,11 @@ export function ModuleFrame({
       onWriteAnswer: (result, request) => {
         // A block's action draws its own result in the frame (an error with
         // a retry, a stale card redrawn): no second word from the host.
-        const receipt = request.op === "act" ? null : writeReceipt(result);
+        // So do slides: their editor says what was saved, and what was not.
+        const receipt =
+          request.op === "act" || request.op === "save_slides"
+            ? null
+            : writeReceipt(result);
         if (receipt) showReceipt(receipt);
         const stale = readsToRefresh(request, result, frameIdentity);
         for (const id of stale.entityIds) {
@@ -1437,13 +1476,23 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
+        // Slides saved: the page written from them is read again.
+        if (request.op === "save_slides" && result.status === "approved") {
+          void utils.documents.get.invalidate({
+            documentId: request.payload.documentId,
+          });
+        }
         // A request a card decided: the Review list and needs-you read again.
         if (proposalDecidedBy(request, result)) {
           void utils.proposals.invalidate();
           void utils.signals.invalidate();
         }
       },
-      onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
+      onWriteError: (err, request) => {
+        // The editor keeps trying, and says so itself.
+        if (request.op === "save_slides") return;
+        showReceipt(writeErrorReceipt(err));
+      },
     });
     const onMessage = (event: MessageEvent) => {
       // A room message from THIS frame's window (opaque origin) goes to its
@@ -1468,6 +1517,8 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
+    documentKey,
+    drawnDocumentKey,
     hostIdentityKey,
     live,
     run,
@@ -1479,6 +1530,7 @@ export function ModuleFrame({
     readOnly,
     pageInitKey,
     pageStarts,
+    besideKinds,
   ]);
 
   // Leaving the board while a page starts is no freeze (`page-starts.ts`).
@@ -1649,6 +1701,13 @@ export function ModuleFrame({
         frame={() => frameRef.current?.contentWindow ?? null}
         active={live && status === "ready"}
       />
+      {/* Only a cell that writes can hold what is not saved. */}
+      {acts && live && !readOnly && !review && (
+        <FrameUnsavedGuard
+          key={run}
+          frame={() => frameRef.current?.contentWindow ?? null}
+        />
+      )}
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button
@@ -1680,7 +1739,15 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : (height ?? initialHeight)}
+              height={
+                fill
+                  ? filledHeightOf({
+                      fill: fillHeight,
+                      reported: height,
+                      grows,
+                    })
+                  : (height ?? initialHeight)
+              }
               full={fullSize.isFull || stretch}
               bare={look.sandboxBare}
               hidden={starting}

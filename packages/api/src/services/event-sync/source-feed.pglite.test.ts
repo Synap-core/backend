@@ -512,6 +512,7 @@ describe("the feed: one row per incoming item, newest first", () => {
         lastRunAt: ago(15 * MIN).toISOString(),
         error: null,
         failure: null,
+        members: null,
         proposalId: null,
         skippedBy: { "intake_rule:promotions": 3 },
       },
@@ -523,6 +524,32 @@ describe("the feed: one row per incoming item, newest first", () => {
       "created",
       "waiting",
     ]);
+  });
+
+  it("a kind whose records hold others says how far those are, and why they stopped", async () => {
+    const state: KindSyncState = {
+      ...CONNECTION.states.get("email.thread"),
+      members: {
+        parents: { a: { gen: 1, done: "t", count: 4 }, b: { gen: 0 } },
+        error: "The rule holds them",
+        failure: { errorClass: "validation" },
+      },
+    };
+    const page = await feed({
+      kind: "email.thread",
+      conn: { ...CONNECTION, states: new Map([["email.thread", state]]) },
+    });
+    expect(page.kinds[0]).toMatchObject({
+      phase: "synced",
+      error: null,
+      members: {
+        parents: { done: 1, known: 2 },
+        read: 4,
+        filling: true,
+        error: "The rule holds them",
+        failure: { remedy: "our_bug" },
+      },
+    });
   });
 
   it("filters by what the item became", async () => {

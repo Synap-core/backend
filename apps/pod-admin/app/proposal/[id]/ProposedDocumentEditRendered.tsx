@@ -46,7 +46,8 @@ import type { InlineDocumentEdit } from "../../_lib/object/proposed/inline-docum
 import type { DocumentChange } from "../../_lib/object/content/document-changes-model";
 import { liveDocument } from "./place-regions";
 import type { DocumentHunkReview } from "./DocumentUpdateChanges";
-import type { HunkDecision } from "./document-hunks-model";
+import { movedSinceDraft, type HunkDecision } from "./document-hunks-model";
+import { MovedSinceDraft } from "./MovedSinceDraft";
 import {
   proposedEditOf,
   stagedReport,
@@ -134,11 +135,13 @@ export function ProposedDocumentEditRendered({
     return <div className="mx-auto w-full min-w-0 max-w-6xl">{children}</div>;
   return (
     <div data-proposed-document-edit="" className="flex min-w-0 flex-col gap-2">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center gap-2">
+        {movedSinceDraft(payload, revision) && <MovedSinceDraft />}
         <Button
           size="sm"
           variant="light"
           radius="full"
+          className="ml-auto"
           aria-expanded={more}
           data-more-readings=""
           onPress={() => setMore((m) => !m)}

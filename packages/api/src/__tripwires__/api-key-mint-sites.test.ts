@@ -74,7 +74,7 @@ const MINT_SITES: Record<string, string> = {
     "mintPersonKey — the ONE mint of a person's own key (user_pat, the person's own grant): apiKeys.create after its gate (a session; an agent's create proposes), and a CLI key request at collection, ONLY after the person approved it signed in (services/key-requests.ts; the requesting computer never decides, keys plan Decision 4).",
   "packages/api/src/routers/hub-protocol/rest/keys.ts":
     "/keys/rotate-cli — hub_inbound read+write keys only, keeps expiry (2026-10-06).",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "is_internal key behind a CP-signed JWT.",
   "packages/database/src/scripts/init-hub-keys.ts":
     "Operator bootstrap script, raw SQL (no HTTP door).",
@@ -198,7 +198,7 @@ const PRIVILEGED_SCOPE_RULE: Record<keyof typeof MINT_SITES, PrivilegedRule> = {
     "PRIMITIVE — mints the scopes its caller hands it: apiKeys.create (rule above, run on the derived scopes) and a CLI key request (services/key-requests.ts), whose scopes are derived from `uses`, and no use derives a privileged scope (types grants/key-uses.test.ts).",
   "packages/api/src/routers/hub-protocol/rest/keys.ts":
     "INTEGRATION_HUB_SCOPES.cli, fixed, none privileged.",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "fixed hub-protocol read+write (the IS key, behind a CP-signed JWT).",
   "packages/database/src/scripts/init-hub-keys.ts":
     "operator bootstrap script on the host (no HTTP door).",
@@ -382,12 +382,14 @@ const DELETE_SITES: Record<string, string> = {
     "apiKeys.delete removes an already-REVOKED key only (refuses an active one).",
   "packages/api/src/routers/system.ts":
     "User delete — revokeApiKeys(tx) runs first, then the rows are removed.",
-  "apps/api/src/routers/provision.ts":
+  "apps/api/src/routers/provision-hub-key-mint.ts":
     "IS re-provision — revokeApiKeys runs first, then the replaced rows are removed.",
   "packages/database/src/repositories/api-key-repository.ts":
     "ApiKeyRepository.delete — no caller today; route a new caller through revokeApiKeys first.",
-  "packages/api/src/services/app-connect.ts":
-    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's keys that are already REVOKED (is_active = false) only, beyond the newest two; their grants cascade.",
+  "packages/api/src/services/agents-of-person.ts":
+    "removeAgentsOfPerson (account deletion, removal from the pod) — revokeApiKeys(tx) runs first, then the agents' rows are removed.",
+  "packages/api/src/services/app-key-slot.ts":
+    "sweepDeadOAuthKeys (PB3 GC) — deletes a pod app connection's DEAD keys only: already REVOKED, or EXPIRED, which the verification cache never serves (api-keys.ts re-checks expiry on a hit); the newest two of each sign-in are kept a day; their grants cascade.",
 };
 const DELETE_CALL = /\.delete\(apiKeys\)|DELETE FROM api_keys/;
 const deleting = new Set<string>();
@@ -410,7 +412,7 @@ describe("API-key hard deletes are known", () => {
   it("the active-key deleters revoke through the door first", () => {
     for (const f of [
       "packages/api/src/routers/system.ts",
-      "apps/api/src/routers/provision.ts",
+      "apps/api/src/routers/provision-hub-key-mint.ts",
     ]) {
       expect(readFileSync(join(REPO, f), "utf8")).toMatch(/revokeApiKeys\(/);
     }

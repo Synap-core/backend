@@ -285,7 +285,8 @@ export const widgetDefinitions = pgTable(
     /**
      * Origins this cell's SANDBOXED FRAME is allowed to reach, e.g.
      * `["https://api.vendor.com"]`. Declared by the PACKAGE that ships the cell
-     * (`PackageCellDef.externalHosts`) and carried verbatim to
+     * (`PackageCellDef.externalHosts`) or allowed by the person who saves it
+     * (below), and carried verbatim to
      * `buildFrameCsp` in `@synap-core/cell-runtime`, which adds them to the
      * per-frame `connect-src` / `img-src` and to NOTHING else.
      *
@@ -294,11 +295,17 @@ export const widgetDefinitions = pgTable(
      * all refused and its only data path is the governed host bridge. That is
      * the default and the safe state; this column only ever WIDENS it.
      *
-     * Written by the package-install path only (`installCellFromDefinition` →
-     * `defineCell`). Deliberately NOT accepted by the AI cell-define door
-     * (`POST /cells/define`, `synap_create_cell`): egress is a grant a human
-     * approves at install time, after `EgressDisclosure` has shown them the
-     * list — an agent authoring a cell must not be able to widen its own frame.
+     * Egress is a grant only a PERSON gives, after they have seen the list, and
+     * they give it in one of two places:
+     *   - installing a package (`installCellFromDefinition`, after
+     *     `EgressDisclosure` has shown them the list);
+     *   - saving a cell from their own browser session (tRPC
+     *     `widgetDefinitions.upsert`; founder, 30 Dec 2026, decision 5085b77b).
+     *     The yes names the fingerprint of the exact source and list shown
+     *     (`services/cells/cell-sites.ts`).
+     * Deliberately NOT accepted by the AI cell-define doors
+     * (`POST /cells/define`, `synap_create_cell`), nor from any key on `upsert`:
+     * an agent authoring a cell must not be able to widen its own frame.
      *
      * Changing the list on an existing row DEMOTES `trust_level` back to
      * `generated`, mirroring `allowedHostsChanged` for skills. See migration 0249.

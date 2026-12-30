@@ -42,6 +42,7 @@ import {
   oweMessageEvent,
   and,
   eq,
+  inArray,
   isNull,
   focusSessions,
   drizzleSql,
@@ -60,6 +61,7 @@ import {
   type RoomPostSlotRef,
   type RoomPostKind,
   type RoomPostRecord,
+  type RoomPostDecision,
 } from "./room-post-kind.js";
 import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
@@ -94,6 +96,11 @@ export interface PostChannelMessageParams {
    * ask already on its slot. Files nothing, claims no run, pushes nobody.
    */
   slotCopy?: boolean;
+  /**
+   * Pod-internal (the room projector), with `slotCopy`: the decision the slot
+   * asks, as data beside the card's words (`roomPost.decision`).
+   */
+  decision?: RoomPostDecision;
   /**
    * Pod-internal: the slot's key and ask version, from a caller that already
    * holds the slot (the room projector). An agent's own question resolves it
@@ -206,6 +213,12 @@ export interface PostChannelMessageParams {
   clientMetadata?: Record<string, unknown>;
   /** A repeated slot question posts its own message, never edits the open one. */
   separateCards?: boolean;
+  /**
+   * The messages of THIS channel the post answers, stored at
+   * `messages.metadata.answers`. An id of no live message here is dropped and
+   * named in `warnings`, never a refusal. Not `parent_id` (that is branching).
+   */
+  answers?: string[];
 }
 
 /**
@@ -240,6 +253,8 @@ export interface PostChannelMessageResult {
   updated?: true;
   /** With `triggerAI`: whether an agent turn started, or why not. */
   aiTurn?: PostAiTurn;
+  /** What of `answers` was not recorded, in words. */
+  warnings?: string[];
   /**
    * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
    * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -367,6 +382,32 @@ async function assertCallerMayPostToChannel(
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found" });
   }
   return { workspaceId: row.workspaceId ?? null };
+}
+
+/** The `answers` ids that name a live message of this channel, and the rest. */
+async function readAnsweredIds(
+  channelId: string,
+  asked: readonly string[]
+): Promise<{ kept: string[]; dropped: string[] }> {
+  const ids = [...new Set(asked)];
+  const wellFormed = ids.filter((id) => isLikelyUUID(id));
+  const rows = wellFormed.length
+    ? await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.channelId, channelId),
+            inArray(messages.id, wellFormed),
+            isNull(messages.deletedAt)
+          )
+        )
+    : [];
+  const here = new Set(rows.map((r) => r.id));
+  return {
+    kept: ids.filter((id) => here.has(id)),
+    dropped: ids.filter((id) => !here.has(id)),
+  };
 }
 
 /**
@@ -501,9 +542,14 @@ export async function editRoomAskCard(
     /** The slot's key and ask version; `undefined` leaves the card's ref. */
     slotRef?: RoomPostSlotRef;
     routedTeammateId?: string;
+    /** The decision the slot asks, rewritten with the words (`roomPost.decision`). */
+    decision?: RoomPostDecision;
   }
 ) {
-  const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  let unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  if (p.decision) {
+    unrelayed = drizzleSql`jsonb_set(${unrelayed}, ${`{${ROOM_POST_META_KEY},decision}`}::text[], ${JSON.stringify(p.decision)}::jsonb, true)`;
+  }
   const rows = await tx
     .update(messages)
     .set({
@@ -600,6 +646,46 @@ export async function replacePodNotice(p: {
   return "replaced";
 }
 
+/**
+ * A DECIDED decision's card says so (the room projector, founder 28 Dec
+ * 2026): its words and its `roomPost.decision` are rewritten once the card is
+ * settled, so the room's text keeps the whole decision and what was decided.
+ * Only a settled question card that does not say it yet (`decision.chosen`
+ * absent), so a redelivery writes nothing. True: rewritten (and told).
+ */
+export async function rewriteDecidedRoomCard(p: {
+  messageId: string;
+  channelId: string;
+  userId: string;
+  content: string;
+  decision: RoomPostDecision;
+}): Promise<boolean> {
+  const owed = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(messages)
+      .set({
+        content: p.content,
+        hash: computeMessageHash(p.messageId, p.content),
+        editedAt: new Date(),
+        metadata: drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},decision}`}::text[], ${JSON.stringify(p.decision)}::jsonb, true)`,
+      })
+      .where(
+        and(
+          eq(messages.id, p.messageId),
+          isNull(messages.deletedAt),
+          drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`,
+          // A card stamped before it carried a decision has none: not decided yet.
+          drizzleSql`NOT (COALESCE(${messages.metadata}->${ROOM_POST_META_KEY}->'decision', '{}'::jsonb) ? 'chosen')`
+        )
+      )
+      .returning({ id: messages.id });
+    return rows.length > 0 ? oweRoomPostEdit(tx, p) : null;
+  });
+  if (!owed) return false;
+  await announceRoomAskCardEdit(owed, p);
+  return true;
+}
+
 /** Deliver an in-place edit of a room post and tell the room's readers. */
 export async function announceRoomAskCardEdit(
   owed: NonNullable<Awaited<ReturnType<typeof editRoomAskCard>>>,
@@ -677,6 +763,15 @@ export async function postChannelMessage(
     channelId,
     params.floorUserId ?? userId
   );
+
+  // After the floor: which ids exist is only said to a caller who may post.
+  const answered = await readAnsweredIds(channelId, params.answers ?? []);
+  const answerWarnings = answered.dropped.length
+    ? [
+        `answers: not a message of this channel, not recorded: ${answered.dropped.join(", ")}`,
+      ]
+    : [];
+  const warned = answerWarnings.length ? { warnings: answerWarnings } : {};
 
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
@@ -758,6 +853,7 @@ export async function postChannelMessage(
   if (plan?.status === "replayed") {
     return {
       ...duplicateReceipt(msgId, channelId),
+      ...warned,
       ...(triggerAI
         ? {
             aiTurn: {
@@ -818,6 +914,14 @@ export async function postChannelMessage(
       ackState: "applied",
       updated: true,
       ...(slot ? { slot } : {}),
+      ...(params.answers?.length
+        ? {
+            warnings: [
+              ...answerWarnings,
+              "answers: not recorded, the open question card was edited instead of posting a new message",
+            ],
+          }
+        : {}),
       ...(triggerAI
         ? {
             aiTurn: {
@@ -896,6 +1000,7 @@ export async function postChannelMessage(
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
         ...(agentUserId ||
+        answered.kept.length ||
         params.clientMetadata ||
         params.slotCopy ||
         params.comment?.anchor ||
@@ -905,6 +1010,7 @@ export async function postChannelMessage(
           ? {
               metadata: {
                 ...params.clientMetadata,
+                ...(answered.kept.length ? { answers: answered.kept } : {}),
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
@@ -925,6 +1031,9 @@ export async function postChannelMessage(
                           ? { askSessionId: asked.sessionId }
                           : {}),
                         ...(params.slotCopy ? { slotCopy: true } : {}),
+                        ...(params.slotCopy && params.decision
+                          ? { decision: params.decision }
+                          : {}),
                       },
                     }
                   : {}),
@@ -988,6 +1097,7 @@ export async function postChannelMessage(
     const slot = await fileQuestion(msgId);
     return {
       ...duplicateReceipt(msgId, channelId),
+      ...warned,
       ...(slot ? { slot } : {}),
       ...(triggerAI
         ? {
@@ -1097,6 +1207,7 @@ export async function postChannelMessage(
     messageId: msgId,
     channelId,
     ackState: "applied",
+    ...warned,
     ...(slot ? { slot } : {}),
     ...(aiTurn ? { aiTurn } : {}),
   };

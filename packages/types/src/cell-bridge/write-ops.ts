@@ -93,6 +93,23 @@ export const CELL_BRIDGE_WRITE_OPS = {
   start_session: { goal: "text!" },
   create_rule: { text: "text!", scope: "string" },
   run_command: { commandId: "uuid!", argumentValues: "object" },
+  // THE BAR'S TWO KEEPS (frame contract 69: ⌘K keeps a typed thought, or a
+  // pasted link). Each goes to the ONE door a person's own session calls,
+  // stamped with the frame's identity (trust resolved by the pod, never the
+  // frame's claim; an untrusted view writes nothing):
+  //   capture_text → capture.submit (`text`: the words, kept FIRST as typed;
+  //     AI then organises them and the organised version waits for the
+  //     person's yes). Answered `approved` (organised and applied, or kept as
+  //     typed: `CaptureTextAnswerData`) or `proposed` (the organised version
+  //     waits). Structuring takes a while: its wait is
+  //     `CELL_BRIDGE_WRITE_WAIT_MS`;
+  //   keep_link → library.add (`url`: ONE http(s) link, up to the 4000
+  //     characters the Library door takes: `text!`, not the 500 of `string!`).
+  //     Answered `approved` `{ itemId, deduplicated }` (`KeepLinkAnswerData`);
+  //     a link that is not http(s) is refused.
+  // Neither is a person-gesture op: both are governed by the view's trust.
+  capture_text: { text: "text!" },
+  keep_link: { url: "text!" },
   // A FILE ATTACHED in a room (frame contract 50, `room-doors.ts`): the
   // person's own upload, sent by the frame as its name, type and bytes
   // (base64, at most `CELL_BRIDGE_MAX_ATTACH_BYTES`); the host stores it
@@ -101,9 +118,40 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // send carries (`attachmentEntityIds`). A person-gesture op
   // (`CELL_BRIDGE_PERSON_WRITE_OPS`): only a frame its host lets act sends it.
   attach_file: { fileName: "string!", mimeType: "string!", data: "base64!" },
+  // A DECK edited by hand, saved whole (frame contract 66; `slides.get` reads
+  // it). `deck` is the structure, never HTML: the pod checks it, writes the
+  // page from it and stores both. `baseRevision` is the revision it was read
+  // at: a deck changed since is refused (`data.result: "conflict"`). Not an
+  // `act`: a deck is larger than an action's input. A person-gesture op, and
+  // the host sends it only for the document the frame was opened on.
+  save_slides: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    deck: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
+
+/**
+ * How long a frame waits for the pod's answer to a write that needs more than
+ * the usual (the SDK's wait is 10 s for any call). The HOST writes the limit,
+ * never the cell. `capture_text` waits for the pod to organise the words:
+ * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
+ * quick retry and the filing, so 90 s. `keep_link` reads the page for its
+ * title and picture before it answers, so a slow site gets 30 s. Every other
+ * op keeps the usual wait.
+ */
+export const CELL_BRIDGE_WRITE_WAIT_MS: Readonly<
+  Partial<Record<CellBridgeWriteOp, number>>
+> = { capture_text: 90_000, keep_link: 30_000 };
+
+/**
+ * What a frame reads when a write's wait ran out. The pod may have stored the
+ * words: that is NOT known, so it never says "not saved".
+ */
+export const CELL_BRIDGE_WRITE_WAIT_OVER =
+  "The pod did not answer in time. It is not known whether this was saved: check before you send it again.";
 
 /** The op a block's action is sent as (`act`). */
 export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
@@ -115,7 +163,11 @@ export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
  * from a frame its host lets act (`CellFrameHostOptions.acts`).
  */
 export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
-  new Set<CellBridgeWriteOp>([CELL_BRIDGE_ACT_OP, "attach_file"]);
+  new Set<CellBridgeWriteOp>([
+    CELL_BRIDGE_ACT_OP,
+    "attach_file",
+    "save_slides",
+  ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
 export function isCellBridgePersonWriteOp(op: unknown): boolean {
@@ -163,7 +215,8 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
  * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
- * integer (a version).
+ * integer (a version). `structure!` one object of JSON values, at most
+ * `CELL_BRIDGE_MAX_STRUCTURE_CHARS` characters (frame contract 66).
  */
 export type CellBridgeFieldRule =
   | "string!"
@@ -176,6 +229,8 @@ export type CellBridgeFieldRule =
   | "object!"
   | "string|null"
   | "posint"
+  | "posint!"
+  | "structure!"
   | "base64!";
 type FieldRule = CellBridgeFieldRule;
 
@@ -195,11 +250,11 @@ export type CellBridgeJsonValue =
 
 /** The value a field of this rule holds once checked. */
 export type CellBridgeFieldValue<R extends FieldRule> = R extends
-  "object" | "object!"
+  "object" | "object!" | "structure!"
   ? Record<string, CellBridgeJsonValue>
   : R extends "string|null"
     ? string | null
-    : R extends "posint"
+    : R extends "posint" | "posint!"
       ? number
       : string;
 /** A field spec's payload type: required fields as such, the rest optional. */
@@ -224,7 +279,10 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * capability) and `proposed` that it waits for the person. Frame contract
  * 39: `start_session` answers `{ sessionId }` (`deduped: true` when an open
  * session of the same goal was there), `create_rule` `{ ruleId }`,
- * `run_command` `{ threadId, runId }`.
+ * `run_command` `{ threadId, runId }`. Frame contract 69: `capture_text`
+ * answers `approved` with `data` a `CaptureTextAnswerData` (applied, or kept
+ * as typed) or `proposed` with the proposal (the organised version waits);
+ * `keep_link` answers `approved` with a `KeepLinkAnswerData`.
  */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
@@ -238,10 +296,41 @@ export type CellBridgeMutateResult = {
   code?: CellBridgeErrorCode;
 };
 
+/**
+ * `capture_text`'s `data` on an `approved` answer: `structured` = AI organised
+ * the words and a rule of the person's already said yes (`applied`);
+ * `kept_as_typed` = the words are saved as typed (`why`: `ai_unavailable`,
+ * `question`, `nothing_found` or `filing_failed`; `ai` says in words why AI
+ * could not, when it could not; `sourceDocumentId` is where they are kept).
+ * A `proposed` answer carries `{ result: "structured", sessionId, proposalId }`.
+ */
+export type CaptureTextAnswerData =
+  | {
+      result: "structured";
+      sessionId: string | null;
+      proposalId: string | null;
+      applied: boolean;
+    }
+  | {
+      result: "kept_as_typed";
+      why: "ai_unavailable" | "question" | "nothing_found" | "filing_failed";
+      sourceDocumentId: string;
+      sessionId: string | null;
+      ai: unknown;
+    };
+
+/** `keep_link`'s `data` on an `approved` answer. */
+export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
+
 /** `properties`: at most this many keys. */
 export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 /** `properties`: at most this many characters of JSON. */
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
+/**
+ * A `structure!` field: at most this many characters of JSON. The pod's own
+ * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ */
+export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */
 export const CELL_BRIDGE_MAX_WRITE_STRING = 500;
 /** A `text` field (an answer's words): at most this many characters. */
@@ -415,6 +504,7 @@ export function pickBridgeFields(
         out[field] = value;
         break;
       case "posint":
+      case "posint!":
         if (!Number.isSafeInteger(value) || (value as number) < 1)
           return { ok: false, error: `${field} must be a positive integer.` };
         out[field] = value;
@@ -433,6 +523,20 @@ export function pickBridgeFields(
           };
         out[field] = value;
         break;
+      case "structure!": {
+        const problem = isPlainObject(value)
+          ? jsonProblem(value, field, 0)
+          : `${field} must be an object.`;
+        if (problem) return { ok: false, error: problem };
+        const json = JSON.stringify(value);
+        if (json.length > CELL_BRIDGE_MAX_STRUCTURE_CHARS)
+          return {
+            ok: false,
+            error: `${field} is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_STRUCTURE_CHARS}).`,
+          };
+        out[field] = JSON.parse(json);
+        break;
+      }
       case "object":
       case "object!": {
         const checked = checkProperties(value, field);

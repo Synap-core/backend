@@ -87,6 +87,8 @@ export const en = {
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // A copy of a view for one person (`share/create`, `op: "share_view"`).
+  "proposals.reading.viewCopy.heading": 'Send a copy of "{name}" to {email}',
   // An agent's ask to add or change a capability's credential.
   "proposals.reading.credential.add": 'Add the connection "{name}"',
   "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
@@ -117,6 +119,10 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // Many records removed at once (`./readings/delete-pack.ts`), of three
+  // kinds or more.
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# record} other {# records}}",
   // An import (`./readings/import.ts`): the files it brings in.
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# file} other {# files}}",
@@ -180,6 +186,10 @@ export const en = {
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
+  // Why an agent's share waits (the ADMIN floor, `governanceReasonMark`).
+  "proposals.reason.share.label": "Sends it outside",
+  "proposals.reason.share.sentence":
+    "This sends something outside, so it waits for you.",
   "proposals.rule.auto.agent": "{agent} may {verb} {things}",
   "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
   "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
@@ -260,6 +270,8 @@ export const fr: Catalog<typeof en> = {
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.viewCopy.heading":
+    "Envoyer une copie de «\u00a0{name}\u00a0» à {email}",
   "proposals.reading.credential.add":
     "Ajouter la connexion «\u00a0{name}\u00a0»",
   "proposals.reading.credential.replaceKey":
@@ -285,6 +297,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",
@@ -348,6 +362,9 @@ export const fr: Catalog<typeof en> = {
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",
   "proposals.always.thisAI": "cette IA",
+  "proposals.reason.share.label": "Envoi à l’extérieur",
+  "proposals.reason.share.sentence":
+    "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire.",
   "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
   "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
   "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",

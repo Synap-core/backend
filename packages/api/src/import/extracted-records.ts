@@ -6,11 +6,11 @@
  * those records must meet, applied after the AI step, whatever the prompt:
  *
  *   1. KIND. A `person` is named like a person ("Paul Ricœur", "Montesquieu"),
- *      a `company` like an organisation ("WineSafe", "Smart Chain"). A concept
- *      typed as one ("Responsible of the chemical properties of elements",
- *      "Incubateur de startup") is retyped `note`. A name written loosely (one
+ *      a `company` like an organisation ("TrailMate", "Bright Loop"). A concept
+ *      typed as one ("Responsible of the baking properties of flours",
+ *      "Incubateur de quartier") is retyped `note`. A name written loosely (one
  *      to three words, the first capitalised, none naming a class of thing:
- *      "Spark cleantee") stays an organisation when its own text is evidence
+ *      "Spoke cyclery") stays an organisation when its own text is evidence
  *      of one (rule 4; finding 4007fd28, round 20: a company listed among
  *      companies landed as a note on its lowercase second word). A record that is only a
  *      link (a URL and no text of its own) is ONE kind, `bookmark`, whatever
@@ -65,20 +65,20 @@
  *      notes for 13 files). A `note` drawn out of a note, with no body of its
  *      own, that other records of the same note link TO (at least
  *      RESTATEMENT_MIN_INBOUND) and whose title shares a word with the note's
- *      title is the model's stand-in for the note itself ("Hashguard white
- *      paper: why and technical approach" for "Hashguard white", its four
+ *      title is the model's stand-in for the note itself ("Lantern white
+ *      paper: why and practical approach" for "Lantern white", its four
  *      facts hanging off it). It is not made: its links go to the note, and
  *      its description, when it is its own, is added to the note's
  *      (`describeSourceNote`) if it speaks for the whole note: the note is
  *      short, or the folded passage covers most of it (`summarisesNote`).
  *      What a fragment of a long note says is not the note's description.
- *      An idea of the note that nothing else hangs off ("Quantum
- *      computing risk to Hashguard encryption") is not a restatement.
+ *      An idea of the note that nothing else hangs off ("Winter
+ *      damp risk to Lantern storage") is not a restatement.
  *      A record of ANY kind (but a named one: a person, an organisation, a
  *      place, a link is a node others link to) whose passage covers most of
  *      a SHORT file note is folded the same way (`restatesShortFileNote`;
- *      round 21: research "Strong force" for a 357-character note,
- *      knowledge "electromagnetism" for a 2-line one).
+ *      round 21: research "Stiff dough" for a 357-character note,
+ *      knowledge "fermentation" for a 2-line one).
  *      A note of ATOMIC_NOTE_MAX_CHARS or less IS the atomic idea: every
  *      record of it that would be made is folded the same way, but a named
  *      one and an act (a task, an event, a decision: each has its own lifecycle),
@@ -94,7 +94,7 @@
  *      are folded into the note (`recordsPastSectionLimit`).
  *      A section starts at a heading, or at an outline line: a list line at
  *      the note's top level that reads as a title and has text under it
- *      ("2. Paymaster" over its points; round 27: a 4,379-character meeting
+ *      ("2. Treasurer" over its points; round 27: a 4,379-character meeting
  *      note of 29 numbered points with no heading was one section, and its
  *      one kept record was a longer quote, not the need and its options).
  *      Within a section and the note's cap, a passage that states a need,
@@ -430,13 +430,13 @@ export function isOrganisationName(title: string): boolean {
   return named > 0;
 }
 
-/** Most words a loosely written name has (rule 1): "Spark cleantee". */
+/** Most words a loosely written name has (rule 1): "Spoke cyclery". */
 export const LOOSE_NAME_MAX_WORDS = 3;
 
 /**
  * Written loosely like a name (rule 1): one to LOOSE_NAME_MAX_WORDS words,
  * particles aside, the first capitalised, and no word naming a class of thing
- * (an organisation or product noun: "Incubateur de startup" is a concept).
+ * (an organisation or product noun: "Incubateur de quartier" is a concept).
  * Only read with evidence of an organisation. Pure.
  */
 export function isLooseName(title: string): boolean {
@@ -555,7 +555,7 @@ const isWholeBareSection = (passage: string, source: SourceText): boolean => {
  * A passage of headings alone read with the text they open: through the end
  * of the section it ends in (`noteSections`), as written. A heading names the
  * text under it, and that text is what carries a record drawn from it (round
- * 31: "## Ambitions" and "## Fermions: matiere/matter => 12" were refused as
+ * 31: "## Ambitions" and "## Flours: farine/flour => 12" were refused as
  * headings alone, so their sections folded as "no passage carries it"). Any
  * other passage, or one already at its section's end, as it is. Pure.
  */
@@ -823,7 +823,7 @@ const sentencesOfLine = (line: string): number =>
     .split(/(?<=[.!?…])\s+/)
     .filter((part) => /[\p{L}\p{N}]/u.test(part)).length;
 
-/** A list line at the note's top level (column 0): "2. Paymaster", "- Paymaster". */
+/** A list line at the note's top level (column 0): "2. Treasurer", "- Treasurer". */
 const OUTLINE_ITEM = /^(?:\d{1,3}[.)]|[-*+])[ \t]/;
 /** A numbered title line, up to 3 spaces in (a deeper indent is a nested item). */
 const NUMBERED_TITLE = /^ {0,3}\d{1,3}[.)][ \t]/;
@@ -836,9 +836,9 @@ export const OUTLINE_TITLE_MAX_WORDS = 8;
  * Does line `i` open a section of an outline? A list line at the note's top
  * level that reads as a title (at most OUTLINE_TITLE_MAX_WORDS words, no
  * sentence end, not a task) and has text under it: its next line with words
- * is not another top-level list line or a heading. A flat list ("- Electron",
- * "- Quarks") is items of one section, not sections: no line has text of
- * its own under it. A numbered title ("2. Paymaster", up to 3 spaces in)
+ * is not another top-level list line or a heading. A flat list ("- Rye",
+ * "- Barley") is items of one section, not sections: no line has text of
+ * its own under it. A numbered title ("2. Treasurer", up to 3 spaces in)
  * followed by bullet lines of the other marker kind opens a section too: the
  * bullets are its text; so does a "-", "*" or "+" title ending in ":" followed
  * by bullets of another marker kind at the same level. Pure.
@@ -918,6 +918,27 @@ export interface WalkedSection {
 }
 
 /**
+ * Per line: is it part of a fenced code block, the fence lines included? A
+ * line starting with ``` or ~~~ (up to 3 spaces in) opens one; a line of the
+ * same mark, at least as long and alone, closes it. An unclosed fence runs to
+ * the end of the note. A "# comment" or "- flag" in there is code. Pure.
+ */
+export function fencedLines(lines: ReadonlyArray<string>): boolean[] {
+  let open: string | undefined;
+  return lines.map((line) => {
+    // Backticks after a ``` mark make it inline code, not a fence.
+    const [, mark, rest] =
+      /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/s.exec(line) ?? [];
+    if (open === undefined) {
+      open = mark;
+      return mark !== undefined;
+    }
+    if (mark?.startsWith(open) && !rest!.trim()) open = undefined;
+    return true;
+  });
+}
+
+/**
  * The one walk over a note's lines behind its sections: `noteSections`
  * (rule 6) and the import's units (`note-units.ts`) both cut here, so a
  * section is the same thing for both. Every line of the note is in exactly
@@ -933,14 +954,17 @@ export function walkNoteSections(body: string): WalkedSection[] {
     { first: 0, lines: [], roles: [], sentences: 0, titled: false, depth: 0 },
   ];
   const lines = body.split("\n");
+  const fenced = fencedLines(lines);
   for (const [i, line] of lines.entries()) {
-    const role = HEADING.test(line)
-      ? "heading"
-      : opensOutlineSection(lines, i)
-        ? "outline"
-        : "text";
+    const role = fenced[i]
+      ? "text"
+      : HEADING.test(line)
+        ? "heading"
+        : opensOutlineSection(lines, i)
+          ? "outline"
+          : "text";
     const heading = role !== "text";
-    const level = HEADING_LEVEL.exec(line)?.[1]!.length ?? 0;
+    const level = fenced[i] ? 0 : (HEADING_LEVEL.exec(line)?.[1]!.length ?? 0);
     let section = sections[sections.length - 1]!;
     if (
       heading &&
@@ -1133,7 +1157,7 @@ export function sectionRunnersUp(
  * decision, an open question, a strategy point. Each matches whole words,
  * any case; a cue ending in "*" matches any ending. A question the note
  * itself asks is an open question too (round 28: "What about gravity, and how
- * to link it to the quantum theory ?" had no cue word).
+ * to link it to the fermentation theory ?" had no cue word).
  */
 const SIGNAL_CUES: ReadonlyArray<RegExp> = [
   // A need.
@@ -1296,7 +1320,7 @@ const ORGANISATION_KIND_WORDS = new Set(
  * `noteWords` are folded and singular. With `kind` (a `description` of a
  * record of that kind), a framing word the note does not have counts neither
  * for nor against: a note of three words is not outvoted by the sentence put
- * around them ("A company working on hydrogen"). Pure.
+ * around them ("A company working on tandem"). Pure.
  */
 function mostlyStated(
   value: unknown,
@@ -2215,8 +2239,8 @@ const IMPERATIVE_START =
 const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
 
 /**
- * Does a decision's passage only open a comparison (round 30: "Creating
- * SFTs:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * Does a decision's passage only open a comparison (round 30: "Making
+ * vouchers:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
  * the note's next line is one. Pure.
  */
 export function weighsOptions(passage: string, source: SourceText): boolean {
@@ -2523,7 +2547,7 @@ const CONTACT_LIST =
 
 /**
  * Is an organisation named in a list of contacts or partners (rule 4, round
- * 31: "Contacts from vivaTech" lists the organisations met)? The note's
+ * 31: "Contacts from veloExpo" lists the organisations met)? The note's
  * title, a line naming it or the heading that line is read under says so,
  * and the note says something of it besides its name (on the line naming it,
  * or under its own heading): a plain list of words is not one of
@@ -3294,7 +3318,10 @@ export const NAMED_RECORD_RELATION = "mentions";
  * note whose passage names another record of the same run `mentions` it: the
  * link follows the note's own text, made by rule. The links the AI proposes
  * stay dropped (decision 7bb56f4d). The passage is the record's body, and
- * only when it is the words of a note it is drawn from (`derived_from`).
+ * only when it is the words of a note it is drawn from (`derived_from`):
+ * each of its blank-line-separated parts in that note, so a units-engine
+ * record whose body joined passages apart in the note (round 37) is read
+ * too.
  * "Names": the other record's title as whole words, folded (`namesAsWords`),
  * and that title is specific: a person or an organisation, a file's own note
  * (`fileNotes`: the person named the file, like a wikilink target; founder,
@@ -3362,9 +3389,15 @@ export function namedRecordLinks(
     const notes = notesOf.get(record.ref) ?? [];
     if (!passage || notes.length === 0) continue;
     const flat = collapse(passage);
+    const parts = passage
+      .split(/\n[ \t]*\n/)
+      .map(collapse)
+      .filter((p) => p.length > 0);
     const ownWords = notes.some((ref) => {
       const text = byRef.get(ref)?.content;
-      return !!text && collapse(text).includes(flat);
+      if (!text) return false;
+      const said = collapse(text);
+      return said.includes(flat) || parts.every((p) => said.includes(p));
     });
     if (!ownWords) continue;
     const folded = fold(flat);

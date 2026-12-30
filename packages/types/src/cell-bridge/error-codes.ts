@@ -8,7 +8,7 @@
  * `synap:mutate:result` when the door TYPED its refusal with one of
  * {@link CELL_BRIDGE_ERROR_CODES}. Anything else carries no code (a 500, a
  * host's other refusals): the frame reads it as it always did, a failure with
- * a retry. From contract 65 the failures a person can do something about are
+ * a retry. From contract 70 the failures a person can do something about are
  * typed too (signed out, too many at once, the pod did not answer): a frame
  * said only "couldn't be loaded" for each, and nobody could tell which. Backward compatible both ways: an older frame
  * ignores the field, and an older host sends none (the same as "other").
@@ -33,7 +33,7 @@ export const CELL_BRIDGE_ERROR_CODES = [
   // The host's own refusal, not the pod's (frame contract 60): the answer is
   // past the read's cap (`cellBridgeAnswerCap`). Asking again gets the same.
   "ANSWER_TOO_LARGE",
-  // Failures, not "not yours" (frame contract 65), so a card can say why:
+  // Failures, not "not yours" (frame contract 70), so a card can say why:
   // the sign-in ended,
   "UNAUTHORIZED",
   // too many at once: the host's own cap, or the door's rate limit,

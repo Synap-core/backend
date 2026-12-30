@@ -98,6 +98,12 @@ const loaded = (data: unknown) => ({
   refetch() {},
 });
 
+// The ⋯ menu has its own test (`document-more-menu.dom.test.tsx`).
+vi.mock("../../_lib/object/document-delete/document-more-menu", () => ({
+  DocumentMoreMenu: ({ documentId }: { documentId: string }) => (
+    <i data-more-menu={documentId} />
+  ),
+}));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
     shares: (
@@ -182,6 +188,9 @@ vi.mock("../../../lib/trpc", async () => ({
     documents: {
       // "Make a page": the door's mutation and a made page's source note
       // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
       makePage: {
         useMutation: () => ({
           mutate() {},

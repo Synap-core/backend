@@ -75,6 +75,7 @@ import {
   messagingAccounts,
   profiles,
   users,
+  personOfOwner,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
@@ -324,7 +325,10 @@ const feedPostHandler: BuiltinVerbHandler = async (params, ctx) => {
     .from(channels)
     .where(eq(channels.id, input.channelId))
     .limit(1);
-  if (!channel) {
+  // A line is posted where its author takes part.
+  const { canUserSeeChannel } =
+    await import("../../utils/channel-visibility.js");
+  if (!channel || !(await canUserSeeChannel(db, channel.id, ctx.userId))) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found." });
   }
   if (
@@ -1971,7 +1975,7 @@ const lensPageHandler: BuiltinVerbHandler = async (params, ctx) => {
 /**
  * measure.check — a criterion's KPI, MEASURED: one existing cell-bridge read
  * op (`entities.list`, `lifecycle.board`, `lifecycle.throughput`,
- * `attention.count`) read as the caller in the run's space, its one number
+ * `attention.count`, `entities.aggregate`) read as the caller in the run's space, its one number
  * compared with a bar. Returns `{ passed, detail: { value, threshold,
  * comparator, op } }`, which the evaluator records as the grade and its
  * evidence. The read and the procedures it reuses: `measure-check-read.ts`;
@@ -3953,6 +3957,29 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
     channelIds = row ? [row] : [];
   }
 
+  // In an automation's run, what it reads goes where others read it: only the
+  // conversations everybody in the run's space reads (the `messages_query`
+  // step's rule).
+  let left: { leftOut?: unknown } = {};
+  if (ctx.automationRun) {
+    const { channelsEverybodyReads } =
+      await import("@synap/database/channel-visibility");
+    const { leftOut } =
+      await import("@synap/jobs/utils/left-out-conversations.js");
+    const where = ctx.workspaceId ?? null;
+    const everybody = await channelsEverybodyReads(
+      db,
+      channelIds.map((c) => c.id),
+      {
+        workspaceId: where,
+        knownReader: (await personOfOwner(db, ctx.userId)) ?? ctx.userId,
+      }
+    );
+    const kept = channelIds.filter((c) => everybody.has(c.id));
+    left = leftOut(channelIds.length - kept.length, where);
+    channelIds = kept;
+  }
+
   const out = [];
   for (const ch of channelIds) {
     // Admitted by the floor above (the person's channels / the channel read).
@@ -3995,7 +4022,7 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
       proposed: proposed.status === "ok" ? proposed.proposed : [],
     });
   }
-  return { channels: out };
+  return { channels: out, ...left };
 };
 
 /**

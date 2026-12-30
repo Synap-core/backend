@@ -89,6 +89,8 @@ export interface RequestWriteContext {
   readonly writeSessions?: WriteSessionLedger;
   /** B7 — the `api_keys.id` the request authenticated with. */
   readonly apiKeyId?: string;
+  /** The key whose grant bounds a delegated AI turn (see below). */
+  readonly boundingKey?: BoundingKey;
   /** W-B1 — the held-writes pack a person approved, whose writes now replay. */
   readonly heldWritesApprovedBy?: string;
   /** 0466 — an automation run is executing: no person is present. */
@@ -495,6 +497,50 @@ export function getRequestApiKeyId(): string | undefined {
 export function callingKeyAttribution(): { apiKeyId?: string } {
   const apiKeyId = getRequestApiKeyId();
   return apiKeyId ? { apiKeyId } : {};
+}
+
+// ═══ Concern: BOUNDING KEY (delegated turns) ═════════════════════════════════
+//
+// A pod-signed AI-service turn authenticates with no key, yet ONE key's grant
+// bounds it: the one the person set on their Synap AI. A refusal inside the turn
+// files its access request on THAT key. Deliberately NOT the calling key above,
+// which drives attribution and own-work checks: nothing but the refusal and the
+// permission question reads this.
+
+export interface BoundingKey {
+  /** `api_keys.id` of the key that holds the grant. */
+  readonly keyId: string;
+  /**
+   * What that grant holds. An outside AI's turn is bounded by TWO grants: a
+   * permission this one holds was refused by the other, and is never asked here.
+   */
+  readonly permissions: readonly string[];
+}
+
+/** Run `fn` with the turn's bounding key recorded; none enters no scope. */
+export function runWithBoundingKey<T>(
+  boundingKey: BoundingKey | null | undefined,
+  fn: () => T
+): T {
+  return boundingKey ? runWithPatch({ boundingKey }, fn) : fn();
+}
+
+/** Run `fn` with no bounding key: a dry run records no refusal. */
+export function runWithoutBoundingKey<T>(fn: () => T): T {
+  return getBoundingKey() ? runWithPatch({ boundingKey: undefined }, fn) : fn();
+}
+
+/** The key whose grant bounds this delegated turn, if any. */
+export function getBoundingKey(): BoundingKey | undefined {
+  return storage.getStore()?.boundingKey;
+}
+
+/**
+ * Whose access a question or a refusal of this request is about: the calling
+ * key, else the key bounding a delegated turn.
+ */
+export function getAskingApiKeyId(): string | undefined {
+  return getRequestApiKeyId() ?? getBoundingKey()?.keyId;
 }
 
 // ═══ Concern: DERIVED SESSION (A1) ════════════════════════════════════════════

@@ -4,10 +4,9 @@
  * This manager handles Server-Sent Events (SSE) connections for real-time
  * event streaming.
  *
- * Two consumer surfaces:
- *   1. Admin dashboard — `registerClient(controller)` (raw, unfiltered, in-memory).
- *   2. Hub Protocol `/api/hub/events/stream` — `subscribe({filter, onEvent})`,
- *      filtered by userId / entityType (subjectType) / workspaceId.
+ * One consumer surface: Hub Protocol `/api/hub/events/stream` —
+ * `subscribe({filter, onEvent})`, filtered by userId / entityType
+ * (subjectType) / workspaceId.
  *
  * In-memory pubsub only — single-instance fanout. Multi-instance fanout would
  * require Postgres LISTEN/NOTIFY or Redis (deferred follow-up).
@@ -15,18 +14,8 @@
 
 import { createLogger } from "@synap-core/core";
 import type { EventRecord } from "@synap/database";
-import { extractEventInfo, type UnifiedEventData } from "@synap/jobs";
 
 const logger = createLogger({ module: "event-stream-manager" });
-
-/**
- * SSE Client Connection (admin dashboard, raw stream).
- */
-interface SSEClient {
-  id: string;
-  controller: ReadableStreamDefaultController;
-  connectedAt: Date;
-}
 
 /**
  * Filter for `subscribe()` consumers. All fields are AND-combined; undefined
@@ -61,38 +50,7 @@ export interface EventSubscriber {
  * Singleton that manages all SSE connections and broadcasts events.
  */
 class EventStreamManager {
-  private clients: Map<string, SSEClient> = new Map();
   private subscribers: Map<string, EventSubscriber> = new Map();
-
-  /**
-   * Register a new SSE client
-   */
-  registerClient(
-    clientId: string,
-    controller: ReadableStreamDefaultController
-  ): void {
-    this.clients.set(clientId, {
-      id: clientId,
-      controller,
-      connectedAt: new Date(),
-    });
-
-    logger.info(
-      { clientId, totalClients: this.clients.size },
-      "SSE client connected"
-    );
-  }
-
-  /**
-   * Unregister an SSE client
-   */
-  unregisterClient(clientId: string): void {
-    this.clients.delete(clientId);
-    logger.info(
-      { clientId, totalClients: this.clients.size },
-      "SSE client disconnected"
-    );
-  }
 
   /**
    * Subscribe to filtered events.
@@ -102,7 +60,7 @@ class EventStreamManager {
    *
    * Subscriber `onEvent` callbacks are invoked fire-and-forget (sync return is
    * fine; promise return has `.catch()` attached). A slow or throwing
-   * subscriber CANNOT block other subscribers or admin SSE fanout.
+   * subscriber CANNOT block other subscribers.
    */
   subscribe(subscriber: Omit<EventSubscriber, "id">): () => void {
     const id = crypto.randomUUID();
@@ -142,12 +100,11 @@ class EventStreamManager {
   }
 
   /**
-   * Whether anyone is listening in this process (a hub subscriber or an admin
-   * client). The cross-process relay (utils/event-stream-relay.ts) reads an
-   * event row only when this is true.
+   * Whether anyone is listening in this process. The cross-process relay
+   * (utils/event-stream-relay.ts) reads an event row only when this is true.
    */
   hasListeners(): boolean {
-    return this.subscribers.size > 0 || this.clients.size > 0;
+    return this.subscribers.size > 0;
   }
 
   /**
@@ -186,156 +143,30 @@ class EventStreamManager {
   }
 
   /**
-   * Broadcast an event to all connected clients
+   * Broadcast an event to every subscriber it matches.
    *
    * @param event - The event record to broadcast
    */
   broadcast(event: EventRecord): void {
-    // Fanout to filtered subscribers first (independent of admin clients).
-    if (this.subscribers.size > 0) {
-      for (const sub of this.subscribers.values()) {
-        if (!this.matches(event, sub.filter)) continue;
-        // Fire-and-forget — subscriber owns its own backpressure / queueing.
-        try {
-          const r = sub.onEvent(event);
-          if (r && typeof (r as Promise<void>).catch === "function") {
-            (r as Promise<void>).catch((err) => {
-              logger.warn(
-                { subscriberId: sub.id, err },
-                "Subscriber onEvent failed (async)"
-              );
-            });
-          }
-        } catch (err) {
-          logger.warn(
-            { subscriberId: sub.id, err },
-            "Subscriber onEvent failed (sync)"
-          );
+    for (const sub of this.subscribers.values()) {
+      if (!this.matches(event, sub.filter)) continue;
+      // Fire-and-forget — subscriber owns its own backpressure / queueing.
+      try {
+        const r = sub.onEvent(event);
+        if (r && typeof (r as Promise<void>).catch === "function") {
+          (r as Promise<void>).catch((err) => {
+            logger.warn(
+              { subscriberId: sub.id, err },
+              "Subscriber onEvent failed (async)"
+            );
+          });
         }
-      }
-    }
-
-    if (this.clients.size === 0) {
-      return; // No raw admin clients connected, skip the rest.
-    }
-
-    // Parse event type to extract structured info
-    let eventInfo: {
-      subjectType: string;
-      action: string;
-      phase: string;
-    } | null = null;
-    try {
-      eventInfo = extractEventInfo(event.eventType);
-    } catch {
-      // Legacy event format - use raw eventType
-      eventInfo = null;
-    }
-
-    const data = JSON.stringify({
-      id: event.id,
-      type: event.eventType,
-      timestamp: event.timestamp.toISOString(),
-      userId: event.userId,
-      subjectId: event.subjectId,
-      subjectType: event.subjectType,
-      action: eventInfo?.action,
-      phase: eventInfo?.phase,
-      data: event.data as UnifiedEventData,
-      metadata: event.metadata,
-      correlationId: event.correlationId,
-      causationId: event.causationId,
-      source: event.source,
-      version: event.version,
-      // Phase 0 — actor on the wire + agent-run telemetry, sourced from the
-      // event row's real columns. Undefined for non-agent / non-run events so
-      // existing SSE consumers are unaffected.
-      isAgent: event.isAgent,
-      agentUserId: event.agentUserId,
-      agentType: event.agentType,
-      model: event.model,
-      provider: event.provider,
-      costUsd: event.costUsd,
-      tokensIn: event.tokensIn,
-      tokensOut: event.tokensOut,
-      tokensTotal: event.tokensTotal,
-      latencyMs: event.latencyMs,
-      toolCount: event.toolCount,
-      runStatus: event.runStatus,
-      finishReason: event.finishReason,
-    });
-
-    const sseMessage = `data: ${data}\n\n`;
-    const encoder = new TextEncoder();
-    const encoded = encoder.encode(sseMessage);
-
-    // Broadcast to all connected clients
-    const deadClients: string[] = [];
-
-    for (const [clientId, client] of this.clients.entries()) {
-      try {
-        client.controller.enqueue(encoded);
-      } catch (error) {
+      } catch (err) {
         logger.warn(
-          { clientId, err: error },
-          "Failed to send event to client, marking for cleanup"
+          { subscriberId: sub.id, err },
+          "Subscriber onEvent failed (sync)"
         );
-        deadClients.push(clientId);
       }
-    }
-
-    // Cleanup dead clients
-    for (const clientId of deadClients) {
-      this.unregisterClient(clientId);
-    }
-
-    logger.debug(
-      {
-        eventType: event.eventType,
-        clientsSent: this.clients.size - deadClients.length,
-        clientsFailed: deadClients.length,
-      },
-      "Event broadcasted"
-    );
-  }
-
-  /**
-   * Get statistics about connected clients
-   */
-  getStats(): {
-    totalClients: number;
-    clients: Array<{ id: string; connectedAt: string }>;
-  } {
-    return {
-      totalClients: this.clients.size,
-      clients: Array.from(this.clients.values()).map((client) => ({
-        id: client.id,
-        connectedAt: client.connectedAt.toISOString(),
-      })),
-    };
-  }
-
-  /**
-   * Send a heartbeat to all connected clients to keep connections alive
-   */
-  sendHeartbeat(): void {
-    const heartbeat = ": heartbeat\n\n";
-    const encoder = new TextEncoder();
-    const encoded = encoder.encode(heartbeat);
-
-    const deadClients: string[] = [];
-
-    for (const [clientId, client] of this.clients.entries()) {
-      try {
-        client.controller.enqueue(encoded);
-      } catch {
-        deadClients.push(clientId);
-      }
-    }
-
-    // Cleanup dead clients
-    for (const clientId of deadClients) {
-      this.unregisterClient(clientId);
     }
   }
 }
@@ -344,8 +175,3 @@ class EventStreamManager {
  * Singleton instance
  */
 export const eventStreamManager = new EventStreamManager();
-
-// Send heartbeat every 30 seconds to keep connections alive
-setInterval(() => {
-  eventStreamManager.sendHeartbeat();
-}, 30000);

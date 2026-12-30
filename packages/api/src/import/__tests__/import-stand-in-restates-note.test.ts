@@ -3,7 +3,7 @@
  * takes in only an idea that restates the note, titled as the note or as the
  * copy (`import-stable-identity.ts` `settleAgainstPod`). The copy holds every
  * passage of the note, so a passage or title words found in it say nothing:
- * both round-30 runs lost three section ideas of The standard model.md this
+ * both round-30 runs lost three section ideas of The country loaf.md this
  * way. The real shape in neutral words: a note of several titled sections
  * ("#", "##", "###", a list, an indented pair of lines, a ">" line), and an
  * older record whose body rewords the whole note, headings dropped and lines
@@ -38,7 +38,7 @@ const NOTE_TEXT = [
   "### Drifter",
   "",
   "### Other grains:",
-  "Nature made 2 other sets of grains, acting like the first 4:",
+  "The mill sells 2 other sets of grains, packed like the first 4:",
   "- Ember < Flare < Blaze",
   "- Low kernel < Odd < Base",
   "",

@@ -33,7 +33,23 @@ export type QualityFoldedRecord = {
   keptTitle?: string;
   /** Units engine: the unit left out, by its place in its note. */
   unit?: number;
+  /** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+  text?: string;
+  /** The item filed for the passage, dropped until someone takes it back. */
+  ref?: string;
 };
+
+export const LEFT_OUT_TEXT_MAX = 600;
+
+/** A passage cut at the last word that fits, marked "…". Pure. */
+function capPassage(text: string): string {
+  if (text.length <= LEFT_OUT_TEXT_MAX) return text;
+  const head = text
+    .slice(0, LEFT_OUT_TEXT_MAX + 1)
+    .replace(/\s+\S*$/, "")
+    .slice(0, LEFT_OUT_TEXT_MAX);
+  return `${head}…`;
+}
 
 export type ImportQualityReport = {
   /** 0–100 composite score (heuristic, not academic) */
@@ -108,14 +124,18 @@ export type ImportQualityReport = {
     drawnFolded?: number;
     /**
      * Units engine (plan 4ad38d8f): the notes' units, each made into a
-     * record, merged into one (of the run or of the pod), or skipped with its
-     * reason (`foldedRecords`). The same numbers as `drawn*`, under the
-     * engine's own words: units = made + merged + skipped.
+     * record, merged into one (of the run or of the pod), skipped with its
+     * reason (`foldedRecords`), or joined to the record of the earlier unit
+     * whose idea it continues. The same numbers as `drawn*`, under the
+     * engine's own words: units = made + merged + skipped + joined.
      */
     units?: number;
     unitsMade?: number;
     unitsMerged?: number;
     unitsSkipped?: number;
+    unitsJoined?: number;
+    /** Joins the pod refused or the IS dropped: each unit made as its own record. */
+    unitsJoinRefused?: number;
     /** Units engine: the model that labelled them; null when no batch was answered. */
     unitsModel?: string | null;
     /** Units engine: records whose kind the evidence table changed from the label's. */
@@ -362,10 +382,13 @@ export type DrawnRecordAccount = {
   merged: number;
   /** Folded into its note and listed (`foldedRecords`). */
   folded: number;
+  /** Units engine: units whose text joined the record of the unit they continue. */
+  joined?: number;
 };
 
 /**
- * Every record the AI drew ends made, merged or listed: `made` is counted on
+ * Every record the AI drew ends made, merged, listed or (units engine)
+ * joined to another record's body: `made` is counted on
  * the final rows (the drawn refs still there), so a stage that drops a row
  * without saying so leaves `drawn` above the sum. Pure.
  */
@@ -377,6 +400,7 @@ export function accountDrawnRecords(args: {
   duplicates: number;
   mergedRows: Iterable<string>;
   folded: number;
+  joined?: number;
 }): DrawnRecordAccount {
   const made = new Set(
     args.operations.flatMap((op) =>
@@ -393,6 +417,7 @@ export function accountDrawnRecords(args: {
     made,
     merged: args.duplicates + mergedRows,
     folded: args.folded,
+    ...(args.joined ? { joined: args.joined } : {}),
   };
 }
 
@@ -808,6 +833,7 @@ export function buildImportQualityReport(
           keptPastCap?: boolean;
           skipReason?: string;
           unit?: number;
+          text?: string;
         } =>
           typeof f === "object" &&
           f !== null &&
@@ -823,9 +849,12 @@ export function buildImportQualityReport(
     // Named as kept only when it is made.
     ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
     ...(typeof f.unit === "number" ? { unit: f.unit } : {}),
+    ...(typeof f.text === "string" ? { text: capPassage(f.text) } : {}),
   }));
   // The units engine (plan 4ad38d8f) folds nothing: it leaves units out, each
-  // with the model's reason (founder decision 4), said in its own words.
+  // with the model's reason (founder decision 4). The review lists them from
+  // `foldedRecords`; the finding only counts them, for readers with no review
+  // screen (the CLI), so the passages are said once.
   const unitsEngine =
     typeof stats.units === "object" && stats.units !== null
       ? (stats.units as Record<string, unknown>)
@@ -834,9 +863,7 @@ export function buildImportQualityReport(
     findings.push({
       id: "units-left-out",
       severity: "info",
-      message: `${foldedRecords.length} unit(s) of the notes were left out, each with its reason: ${listed(
-        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
-      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      message: `${foldedRecords.length} passage(s) of the notes were left out, each with its reason; the review lists them.`,
       metric: foldedRecords.length,
     });
   } else if (foldedRecords.length > 0) {
@@ -862,16 +889,17 @@ export function buildImportQualityReport(
           duplicates: num(stats.duplicatesMerged) ?? 0,
           mergedRows: input.drawn.mergedRows,
           folded: foldedRecords.length,
+          joined: num(unitsEngine?.joined) ?? 0,
         })
       : undefined;
   const accounted = account
-    ? account.made + account.merged + account.folded
+    ? account.made + account.merged + account.folded + (account.joined ?? 0)
     : 0;
   if (account && accounted !== account.drawn) {
     findings.push({
       id: "drawn-unaccounted",
       severity: "warn",
-      message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
+      message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note${account.joined ? `, ${account.joined} joined to the record of the passage they continue` : ""}. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
       metric: Math.abs(account.drawn - accounted),
     });
   }
@@ -1087,6 +1115,8 @@ export function buildImportQualityReport(
             unitsMade: account.made,
             unitsMerged: account.merged,
             unitsSkipped: account.folded,
+            unitsJoined: account.joined ?? 0,
+            unitsJoinRefused: num(unitsEngine?.joinRefused) ?? 0,
           }
         : {}),
       ...(unitsEngine

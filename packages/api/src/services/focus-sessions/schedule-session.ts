@@ -129,7 +129,7 @@ export interface ScheduleSessionInput {
   /** Resolve the playbook by id; when absent, `playbookName` is used. */
   playbookId?: string;
   playbookName?: string;
-  workspaceId: string;
+  workspaceId: string | null;
   /** The principal the appointment belongs to — whose app it shows up in. */
   userId: string;
   params?: Record<string, unknown>;
@@ -245,9 +245,14 @@ export async function materializeScheduledSession(
   // forward to B's slot and bump A's `missedCount` for a slot A never missed —
   // and B would then never get a row of its own. Every appointment belongs to
   // ONE person's calendar in ONE workspace; the uniqueness is per calendar.
+  // A run in no space keeps its appointments in no space: `= NULL` would match
+  // none and add one every slot.
+  const inCalendar = input.workspaceId
+    ? eq(focusSessions.workspaceId, input.workspaceId)
+    : isNull(focusSessions.workspaceId);
   const existing = await db.query.focusSessions.findFirst({
     where: and(
-      eq(focusSessions.workspaceId, input.workspaceId),
+      inCalendar,
       eq(focusSessions.userId, input.userId),
       eq(focusSessions.playbookId, playbook.id),
       eq(focusSessions.status, "scheduled"),
@@ -298,7 +303,7 @@ export async function materializeScheduledSession(
           eq(focusSessions.status, "scheduled"),
           // Re-assert the lens keys too, so the compare-and-set can never write
           // outside the calendar the read was scoped to.
-          eq(focusSessions.workspaceId, input.workspaceId),
+          inCalendar,
           eq(focusSessions.userId, input.userId)
         )
       )

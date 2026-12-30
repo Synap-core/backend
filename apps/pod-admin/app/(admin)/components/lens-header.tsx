@@ -131,6 +131,8 @@ function PlaceLens({ lens }: { lens: Lens }) {
     { ...STALE, enabled: lens.spaceId !== null }
   );
   const p = projectRead.data?.project;
+  // Where a sub-project sits: its parent, when the reader can see it.
+  const parent = projectRead.data?.parent ?? null;
   const project: Place | null =
     lens.projectId && p
       ? {
@@ -198,6 +200,27 @@ function PlaceLens({ lens }: { lens: Lens }) {
           >
             {t("lens.failed")}
           </button>
+        )}
+        {lens.projectId && project && parent && (
+          <>
+            <Link
+              href={scopeHref(
+                { kind: "project", id: parent.id },
+                { kind: "home" }
+              )}
+              data-lens-parent={parent.id}
+              aria-label={t("lens.parent", { name: parent.name })}
+              className="inline-flex h-7 min-w-0 items-center rounded-md px-1 hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <span className="max-w-[8ch] truncate type-caption text-foreground/65 sm:max-w-[18ch]">
+                {parent.name}
+              </span>
+            </Link>
+            <ChevronRight
+              aria-hidden
+              className="h-3.5 w-3.5 shrink-0 text-foreground/40"
+            />
+          </>
         )}
         {lens.projectId && project && (
           <PlaceDoor

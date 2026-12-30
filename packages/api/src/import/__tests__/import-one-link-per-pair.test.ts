@@ -76,7 +76,7 @@ import { buildCorpusMap, planFolderHandling } from "../corpus-map.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const MODEL = "22222222-2222-4222-8222-222222222222";
-const BOSON = "33333333-3333-4333-8333-333333333333";
+const RYE = "33333333-3333-4333-8333-333333333333";
 
 type CreateOp = Extract<CompositeProposalOperation, { op: "create_entity" }>;
 type RelationOp = Extract<
@@ -150,8 +150,8 @@ async function preview(
   })[door]({
     source: "obsidian",
     items: [
-      { path: "Physic/The standard model.md", content: "Model body" },
-      { path: "Physic/The higgs boson.md", content: "Boson body" },
+      { path: "Baking/The country loaf.md", content: "Model body" },
+      { path: "Baking/The rye starter.md", content: "Starter body" },
     ],
     aiStructure: true,
     previewOnly: true,
@@ -177,15 +177,15 @@ describe.each(["analyze", "analyzeLarge"] as const)(
       const out = await preview(
         door,
         [
-          create("src0", "The standard model", { existingEntityId: MODEL }),
-          create("src1", "The higgs boson", { existingEntityId: BOSON }),
+          create("src0", "The country loaf", { existingEntityId: MODEL }),
+          create("src1", "The rye starter", { existingEntityId: RYE }),
           // The record drawn from the heading's section, linked by name to
           // the other file's note.
-          create("e0", "The higgs boson", { existingEntityId: BOSON }),
+          create("e0", "The rye starter", { existingEntityId: RYE }),
           relation("derived_from", "e0", "src0"),
           relation("references", "src0", "src1"),
         ],
-        [{ type: "references", sourceEntityId: MODEL, targetEntityId: BOSON }]
+        [{ type: "references", sourceEntityId: MODEL, targetEntityId: RYE }]
       );
       expect(out.links).toEqual([]);
       expect(out.skipped).toBe(2);
@@ -195,15 +195,15 @@ describe.each(["analyze", "analyzeLarge"] as const)(
       const out = await preview(
         door,
         [
-          create("src0", "The standard model"),
-          create("src1", "The higgs boson"),
+          create("src0", "The country loaf"),
+          create("src1", "The rye starter"),
           relation("references", "src0", "src1"),
           relation("references", "src1", "src0"),
         ],
         []
       );
       expect(out.links).toEqual([
-        ["references", "The standard model", "The higgs boson"],
+        ["references", "The country loaf", "The rye starter"],
       ]);
     });
   }
@@ -212,7 +212,7 @@ describe.each(["analyze", "analyzeLarge"] as const)(
 describe("oneLinkPerPair", () => {
   const rows = [
     create("a", "A", { existingEntityId: MODEL }),
-    create("b", "B", { existingEntityId: BOSON }),
+    create("b", "B", { existingEntityId: RYE }),
     create("c", "C"),
     create("d", "D"),
   ];
@@ -232,7 +232,7 @@ describe("oneLinkPerPair", () => {
   it("files a references where the pod only mentions", () => {
     const out = oneLinkPerPair(
       [...rows, relation("references", "a", "b")],
-      [{ type: "mentions", sourceEntityId: BOSON, targetEntityId: MODEL }]
+      [{ type: "mentions", sourceEntityId: RYE, targetEntityId: MODEL }]
     );
     expect(links(out.operations)).toEqual([relation("references", "a", "b")]);
     expect(out.existingEdgesSkipped).toBe(0);
@@ -248,7 +248,7 @@ describe("oneLinkPerPair", () => {
       relation("mentions", "a", "b"),
     ];
     const out = oneLinkPerPair(ops, [
-      { type: "derived_from", sourceEntityId: MODEL, targetEntityId: BOSON },
+      { type: "derived_from", sourceEntityId: MODEL, targetEntityId: RYE },
     ]);
     expect(out.operations).toEqual(ops);
   });
@@ -257,20 +257,20 @@ describe("oneLinkPerPair", () => {
 describe("a wikilink inside a heading", () => {
   it("is a wikilink of the note", () => {
     const item = obsidianNoteToImportItem(
-      "Physic/The standard model.md",
-      "Matter and forces.\n\n## [[The higgs boson]]\n"
+      "Baking/The country loaf.md",
+      "Bread and doughs.\n\n## [[The rye starter]]\n"
     );
-    expect(item.links).toEqual([{ targetName: "The higgs boson" }]);
+    expect(item.links).toEqual([{ targetName: "The rye starter" }]);
   });
 });
 
 describe("a note titled like a project the hub already links", () => {
   it("gets no mentions back to the hub", () => {
     const notes = [
-      { path: ["Projects", "WineSafe"], title: "WineSafe" },
-      { path: ["Projects", "WineSafe"], title: "Pitch" },
-      { path: ["Projects", "WineSafe"], title: "Pricing" },
-      { path: ["Other"], title: "WineSafe" },
+      { path: ["Projects", "TrailMate"], title: "TrailMate" },
+      { path: ["Projects", "TrailMate"], title: "Pitch" },
+      { path: ["Projects", "TrailMate"], title: "Pricing" },
+      { path: ["Other"], title: "TrailMate" },
     ];
     const items = notes.map((n) => ({
       ...n,
@@ -302,7 +302,7 @@ describe("a note titled like a project the hub already links", () => {
     const plan = planVaultStructure(input);
     // The outside note did join the project: the hub link was up for filing.
     expect(
-      plan.structure.projects.find((p) => p.name === "WineSafe")?.notes
+      plan.structure.projects.find((p) => p.name === "TrailMate")?.notes
     ).toBe(4);
     expect(
       plan.operations.filter((o) => o.op === "create_relation")

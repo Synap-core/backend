@@ -16,7 +16,6 @@
  * An EMPTY answer and a FAILED read are different facts all the way down.
  */
 
-import { normalizeServiceId } from "@synap-core/types/service-marks";
 import {
   resolveActionLabel,
   sentenceCaseLabel,
@@ -26,7 +25,11 @@ export {
   codeHostPressed,
   markCodeHostPressed,
 } from "../../../../_lib/connect/code-host-return";
-import type { ProviderConnectView } from "../../../../_lib/connect/provider-connect-model";
+import {
+  sameService,
+  type ProviderConnectView,
+} from "../../../../_lib/connect/provider-connect-model";
+import type { FirstSyncView } from "./add-source-model";
 
 // ─── What the CP's return carries ───────────────────────────────────
 
@@ -140,6 +143,8 @@ export function successViewOf(
 /** `capabilities.registry.sections` → `integrations[]`, only what this reads. */
 export interface IntegrationLike {
   name: string;
+  /** The package (capability) this integration belongs to; null when un-packaged. */
+  containerId?: string | null;
   connection?: { provider: string } | null;
   verbs: ReadonlyArray<{
     id: string;
@@ -158,28 +163,25 @@ export interface SwitchedOnVerb {
   asksFirst: boolean;
 }
 
-function sameServiceKey(a: string, b: string): boolean {
-  if (a === b) return true;
-  const id = normalizeServiceId(a);
-  return Boolean(id) && id === normalizeServiceId(b);
-}
-
 /**
- * The verbs the service's tool brings: the integration whose connection is
- * this provider (else whose name is this service), its verbs once each,
- * the ones that run now before the ones that ask first.
+ * The verbs the service's tool brings, once each, the ones that run now
+ * before the ones that ask first. A key package is matched by its capability
+ * id (`containerId`), never by a display name; an account by the integration
+ * whose connection is this provider (else whose name is this service).
  */
 export function verbsOf(
   integrations: readonly IntegrationLike[],
-  service: string
+  service: string,
+  containerId?: string
 ): SwitchedOnVerb[] {
   const seen = new Set<string>();
   const out: SwitchedOnVerb[] = [];
   for (const i of integrations) {
-    const matches =
-      (i.connection?.provider &&
-        sameServiceKey(i.connection.provider, service)) ||
-      sameServiceKey(i.name, service);
+    const matches = containerId
+      ? i.containerId === containerId
+      : (i.connection?.provider &&
+          sameService(i.connection.provider, service)) ||
+        sameService(i.name, service);
     if (!matches) continue;
     for (const v of i.verbs) {
       if (seen.has(v.id)) continue;
@@ -274,7 +276,7 @@ export function accountLineOf(
 ): { kind: "one"; label: string } | { kind: "many"; n: number } | null {
   const accounts = services
     .flatMap((s) => s.connections)
-    .filter((c) => c.kind === "account" && sameServiceKey(c.provider, service));
+    .filter((c) => c.kind === "account" && sameService(c.provider, service));
   if (accounts.length > 1) return { kind: "many", n: accounts.length };
   const label = accounts[0]?.account?.trim();
   return label ? { kind: "one", label } : null;
@@ -351,5 +353,87 @@ export function firstDeliveryOf(
     : { state: "waiting" };
 }
 
+/** How long a webhook may wait before the step says it is worth checking the service. */
+export const FIRST_DELIVERY_STUCK_MS = 60_000;
+
 /** How often the waiting webhook step asks again (gentle: it can wait for minutes). */
 export const FIRST_DELIVERY_POLL_MS = 5000;
+
+// ─── A feed's mark ──────────────────────────────────────────────────
+
+/**
+ * The mark a followed feed earns from its first read: only a read that ran is
+ * a success; one still going is waiting; one that failed, is paused, is not
+ * followed, or could not be checked asks for a look (`attention`).
+ */
+export function feedMarkOf(
+  sync: FirstSyncView
+): "success" | "waiting" | "attention" {
+  switch (sync.state) {
+    case "synced":
+      return "success";
+    case "loading":
+    case "running":
+    case "late":
+      return "waiting";
+    default:
+      return "attention";
+  }
+}
+
+// ─── A saved key's check ────────────────────────────────────────────
+
+/** What `capabilities.credentials.check` answers (decision 746c54ba). */
+export type KeyCheckAnswer =
+  | { status: "none" }
+  | { status: "ok" }
+  | {
+      status: "failed";
+      code:
+        | "refused"
+        | "rejected"
+        | "service_error"
+        | "unreachable"
+        | "timeout"
+        | "not_runnable";
+      httpStatus: number | null;
+      reason: string;
+    };
+
+/** Why a key failed its check, as the step says it. */
+export type KeyFailedCode = Exclude<
+  Extract<KeyCheckAnswer, { status: "failed" }>["code"],
+  "not_runnable"
+>;
+
+/**
+ * The state a saved key's success step is in, one at a time:
+ *   checking   the check is running (or running again): no mark yet;
+ *   connected  the service answered with this key;
+ *   saved      the package declares no check: saved, nothing more claimed;
+ *   failed     the service did not take the key, or could not be reached;
+ *   unchecked  the check itself could not run (the request failed, or the
+ *              pod could not make the call): the key is saved, not judged.
+ * A failed request is never folded into `saved` or `connected`.
+ */
+export type KeyCheckView =
+  | { state: "checking" }
+  | { state: "connected" }
+  | { state: "saved" }
+  | { state: "failed"; code: KeyFailedCode; httpStatus: number | null }
+  | { state: "unchecked" };
+
+export function keyCheckViewOf(read: {
+  isError: boolean;
+  isFetching: boolean;
+  data?: KeyCheckAnswer;
+}): KeyCheckView {
+  if (read.isFetching) return { state: "checking" };
+  if (read.isError) return { state: "unchecked" };
+  const answer = read.data;
+  if (!answer) return { state: "checking" };
+  if (answer.status === "ok") return { state: "connected" };
+  if (answer.status === "none") return { state: "saved" };
+  if (answer.code === "not_runnable") return { state: "unchecked" };
+  return { state: "failed", code: answer.code, httpStatus: answer.httpStatus };
+}

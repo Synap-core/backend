@@ -59,6 +59,14 @@ const state = {
 const WRITE_LATENCY_MS = 5;
 
 const fakeDb: any = {
+  // The session the approval is about is the person's own.
+  select: () => ({
+    from: () => ({
+      where: () => ({
+        limit: async () => [{ workspaceId: null, projectId: null }],
+      }),
+    }),
+  }),
   // A notification and its owed fact share one transaction (and the insert a
   // savepoint of it, E-β2): run both on this same stand-in.
   transaction(fn: (tx: unknown) => unknown) {

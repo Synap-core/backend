@@ -417,6 +417,6 @@ describe("the door opens only what the key holds", () => {
     // It names what would open the door: a permission to ask for, never a
     // dead end (22 Dec 2026).
     expect(r.body.code).toBe("GRANT_PERMISSION_MISSING");
-    expect(r.body.missing).toEqual(["capability.run"]);
+    expect(r.body.missing).toEqual(["market.search"]);
   });
 });

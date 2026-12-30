@@ -258,6 +258,12 @@ export const PackageApplySchema = z.object({
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
   formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
+  // What an overlay sets differently from its base, each with why
+  // (`template-overrides.ts`); an unknown key overrides nothing.
+  overrides: z
+    .array(z.object({ key: z.string().min(1).max(200), reason: z.string() }))
+    .max(200)
+    .optional(),
   // What this template no longer ships (`template-apply/template-items.ts`).
   removedItems: z
     .object({
@@ -324,6 +330,8 @@ export const PackageApplySchema = z.object({
   // Sibling field of bentoViewBlocks, one drop away — parity guarded in
   // workspace-templates/scripts/check-converters.mjs (converter half).
   bentoViewName: z.string().optional(),
+  // Names the template gave the Home bento before (a rename, README "Renaming").
+  formerBentoNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
   bentoLayout: z.array(z.record(z.string(), z.unknown())).optional(),
   // The bento union splits into TWO wire fields (widgets → bentoLayout,
   // views → bentoViewBlocks). This is a plain z.object, so an undeclared field

@@ -49,6 +49,7 @@ import {
   automations,
   bindWebhookSourceDeclaration,
   db,
+  followOwnersPlaybookMove,
   readWebhookSourceDeclaration,
   drizzleSql,
   eq,
@@ -57,6 +58,7 @@ import {
   isNotNull,
   ne,
   notInArray,
+  ownedByPerson,
   playbookAutomations,
   playbooks,
   revokeSpaceAccess,
@@ -511,6 +513,13 @@ async function planAutomationLandings(
       }
     }
 
+    // A space's automation saves in its space: the choice does not travel.
+    if (config.saveWorkspaceId !== undefined) {
+      const { saveWorkspaceId: _gone, ...kept } =
+        landing.triggerConfig ?? config;
+      landing.triggerConfig = kept;
+    }
+
     for (const scoped of await scopeLivingElsewhere(
       {
         triggerType: row.triggerType,
@@ -625,6 +634,18 @@ async function planMove(
 ): Promise<MovePlan> {
   const { objectType, workspaceId } = input;
   await assertMayPlace(input.userId, objectType, object, workspaceId);
+  // Where an automation runs decides where it writes and which webhook
+  // source feeds it, and it runs as its owner: only the owner moves it
+  // (`owner-rule.ts`).
+  if (
+    objectType === "automation" &&
+    !(await ownedByPerson(db, object.ownerId, input.userId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only the owner of the automation "${object.name}" moves it: it runs as them. Nothing was moved.`,
+    });
+  }
   if (objectType === "automation" && object.workspaceId === null) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -666,6 +687,12 @@ async function planMove(
       a,
       `The playbook "${object.name}" would take the automation "${a.name}" with it, and you cannot change that automation.`
     );
+    if (!(await ownedByPerson(db, a.ownerId, input.userId))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `The playbook "${object.name}" would take the automation "${a.name}" with it, and only that automation's owner moves it. Leave it where it is, or ask its owner. Nothing was moved.`,
+      });
+    }
   }
   const carriedIds = carried.map((a) => a.id);
 
@@ -772,6 +799,12 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         .where(eq(views.id, object.id));
     }
   });
+  // The owner moving a playbook takes their automations' pins on it along;
+  // anyone else's move leaves them, and those automations lapse to asking
+  // (`automation-playbook-pin.ts`).
+  if (input.objectType === "playbook") {
+    await followOwnersPlaybookMove(db, object.id, input.userId);
+  }
   return moveResult(plan.input, "moved", carried, plan.warnings);
 }
 

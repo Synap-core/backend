@@ -70,6 +70,7 @@ import {
 import { requestReadFailure } from "../../../proposal/[id]/request-read-failure";
 import { RequestUnreadable } from "../../../proposal/[id]/RequestUnreadable";
 import { PROPOSED_CHANGES_CATALOGS } from "./copy";
+import { leaveBy } from "../content/leave-holds";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import {
   OpenChangeProvider,
@@ -133,6 +134,7 @@ export function useProposedChanges(
     historyLine = false,
     enabled = true,
     opensItself,
+    ownAddress = true,
   }: {
     onLanded?: () => void;
     /** The page draws the object's history line: a decided request is its entry. */
@@ -145,6 +147,11 @@ export function useProposedChanges(
     enabled?: boolean;
     /** Whether the page opens on this waiting change without being asked. */
     opensItself?: (change: PendingChange) => boolean;
+    /**
+     * The page's address is this object's. Off in the beside panel: the
+     * `?change=` there names a request of the page it sits beside.
+     */
+    ownAddress?: boolean;
   } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
@@ -153,7 +160,8 @@ export function useProposedChanges(
   });
   const utils = trpc.useUtils();
   // `/proposal/<id>` sends a request about this object here with `?change=`.
-  const named = useSearchParams()?.get("change") ?? null;
+  const inAddress = useSearchParams()?.get("change") ?? null;
+  const named = ownAddress ? inAddress : null;
   // Null until the person (or the address) said: then the page's own rule.
   const [asked, setOpen] = useState<boolean | null>(
     named !== null ? true : null
@@ -192,12 +200,14 @@ export function useProposedChanges(
     read,
     open: open && shown !== null,
     shown,
-    toggle: () => setOpen(!open),
-    pick: (id) => {
-      setPicked(id);
-      setLooking(id);
-      setOpen(true);
-    },
+    // The change is drawn in place of the body: an editor there may hold it.
+    toggle: () => leaveBy(() => setOpen(!open)),
+    pick: (id) =>
+      leaveBy(() => {
+        setPicked(id);
+        setLooking(id);
+        setOpen(true);
+      }),
     close: () => {
       setOpen(false);
       setLooking(null);

@@ -32,6 +32,27 @@ export function cleanLoginHint(raw: unknown): string | null {
   return hint;
 }
 
+/**
+ * The one value of the `synap_sign_in` authorize parameter: the app's person
+ * just signed in to Synap Cloud and picked this pod, so the pod may start
+ * Synap Cloud sign-in itself instead of asking for a second tap.
+ *
+ * A HINT, like `login_hint`: it grants nothing and skips no check. Another
+ * site can send a browser to `/authorize?synap_sign_in=cloud`; the most that
+ * causes is that a visitor with no pod session is sent to Synap Cloud and, if
+ * Cloud already knows them, signs in to this pod as THEMSELVES (never as the
+ * sender: the sender holds no credential for it, and Kratos' own CSRF and
+ * return-URL checks still apply). Consent, redirect_uri, state, PKCE and a
+ * fresh-sign-in step-up (`prompt=login`, `max_age`) are all decided later, as
+ * before. Exactly this value is accepted; anything else is dropped.
+ */
+export const SIGN_IN_HINT_CLOUD = "cloud";
+export type SignInHint = typeof SIGN_IN_HINT_CLOUD;
+
+export function cleanSignInHint(raw: unknown): SignInHint | null {
+  return raw === SIGN_IN_HINT_CLOUD ? SIGN_IN_HINT_CLOUD : null;
+}
+
 /** Where a Synap app runs, for its mark and its words. */
 export type SignedInAppKind = "computer" | "phone";
 

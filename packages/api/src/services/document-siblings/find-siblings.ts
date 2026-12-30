@@ -48,8 +48,11 @@ export async function findDocumentSiblings(input: {
   agentUserId?: string | null;
   title: string;
   sessionId?: string | null;
-  /** The space the new document would land in; asked only when it matters. */
-  space: () => Promise<string | null | undefined>;
+  /**
+   * Where the new document would land; asked only when it matters. Several
+   * when it has several places (a pod-wide record's body, filed for a space).
+   */
+  space: () => Promise<string | null | undefined | Array<string | null>>;
   forAnObject: boolean;
 }): Promise<DocumentSiblings> {
   const found: DocumentSiblings = { same: [], similar: [] };
@@ -118,7 +121,11 @@ export async function findDocumentSiblings(input: {
       const match = siblingMatch(created, key, {
         sameSession: ofSession.has(row.id),
         // `undefined` = not known. `null` = the person's own, a place too.
-        sameSpace: space !== undefined && row.workspaceId === space,
+        sameSpace:
+          space !== undefined &&
+          (Array.isArray(space)
+            ? space.includes(row.workspaceId)
+            : row.workspaceId === space),
         forAnObject: input.forAnObject,
       });
       if (!match || found[match].length >= NAMED) continue;
@@ -135,33 +142,45 @@ export async function findDocumentSiblings(input: {
   return found;
 }
 
-/** The answer to a create that is a new version of an existing document. */
-export function siblingRefusal(existing: SiblingDocument[]) {
+/**
+ * The answer to a create that is a new version of an existing document.
+ * `titles`: which of the things sent were refused, when a call sends several.
+ */
+export function siblingRefusal(existing: SiblingDocument[], titles?: string[]) {
   return {
     status: "refused" as const,
     code: "DOCUMENT_EXISTS" as const,
     error:
       "Nothing was written: this title is a version of a document that exists. A new version is an edit of it, never a new document.",
     existing,
+    ...(titles ? { titles } : {}),
     next: `Read it with synap_get_document({documentId: "${existing[0]!.id}"}), then synap_update_document({documentId: "${existing[0]!.id}", baseRevision, ops}): the edit is a draft revision, the person's validation makes the numbered release, and synap_list_document_versions lists both. Really another document? Call again with \`whyNew\`: one line saying why.`,
   };
 }
 
-/** Name a close document in the receipt's `warnings`; it was created anyway. */
+type UndoTool = "synap_delete_document" | "synap_delete_entity";
+
+/**
+ * Name a close document in the receipt's `warnings`; it was created anyway.
+ * `undo`: the tool that takes back what this door made.
+ */
 export function withSimilarWarning<T>(
   receipt: T,
-  similar: SiblingDocument[]
+  similar: SiblingDocument[],
+  undo: UndoTool = "synap_delete_document"
 ): T {
   if (similar.length === 0 || !receipt || typeof receipt !== "object")
     return receipt;
   const r = receipt as Record<string, unknown>;
+  // Nothing was created, so there is nothing to take back.
+  if (r.status === "refused" || r.status === "denied") return receipt;
   const prior = Array.isArray(r.warnings) ? (r.warnings as unknown[]) : [];
   const named = similar.map((d) => `"${d.title}" (${d.id})`).join(", ");
   return {
     ...r,
     warnings: [
       ...prior,
-      `A document with a close title exists: ${named}. If this is a new version of it, put the text there with synap_update_document and delete this one (synap_delete_document).`,
+      `A document with a close title exists: ${named}. If this is a new version of it, put the text there with synap_update_document and delete this one (${undo}).`,
     ],
   } as T;
 }

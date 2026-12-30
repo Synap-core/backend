@@ -45,6 +45,16 @@ export const en = {
   "run.done": "Approved: the run finished",
   "run.stopped": "Approved, but the run failed",
   "run.door": "See the result",
+  "removal.queued":
+    "Waiting to start: {count, plural, one {{n} record to delete} other {{n} records to delete}}",
+  "removal.running": "Deleting records: {done} of {total}",
+  "removal.done":
+    "{count, plural, one {{n} record deleted} other {{n} records deleted}}",
+  "removal.kept":
+    "{count, plural, one {{n} left as it was} other {{n} left as they were}}",
+  "removal.stoppedDetail":
+    "The approval stopped before it finished. What was deleted stays deleted.",
+  "removal.door": "See the request, or undo it",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -82,6 +92,16 @@ export const fr: Catalog<typeof en> = {
   "run.done": "Approuvée : l’exécution est terminée",
   "run.stopped": "Approuvée, mais l’exécution a échoué",
   "run.door": "Voir le résultat",
+  "removal.queued":
+    "En attente de démarrage : {count, plural, one {{n} fiche à supprimer} other {{n} fiches à supprimer}}",
+  "removal.running": "Suppression des fiches : {done} sur {total}",
+  "removal.done":
+    "{count, plural, one {{n} fiche supprimée} other {{n} fiches supprimées}}",
+  "removal.kept":
+    "{count, plural, one {{n} laissée telle quelle} other {{n} laissées telles quelles}}",
+  "removal.stoppedDetail":
+    "L’approbation s’est arrêtée avant la fin. Ce qui a été supprimé le reste.",
+  "removal.door": "Voir la demande, ou l’annuler",
 };
 
 /** The progress words' translator, in the ambient catalog locale. */

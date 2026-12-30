@@ -159,6 +159,14 @@ export const apiKeys = pgTable(
     // by `isSynapAccountKey`). NULL = any other door. A rotation carries it.
     origin: text("origin"),
 
+    // The sign-in (one browser) a POD APP's key belongs to (0592): the
+    // `family_id` of its refresh tokens (`oauth_refresh_tokens`). A person
+    // signed in to one app from two browsers holds one live key per family,
+    // all in one connection slot (`instance_id`). NULL = any other key, or a
+    // pod app key minted before 0592 (it lives at most one hour). Read and
+    // written through api `services/app-key-slot.ts`.
+    oauthFamilyId: uuid("oauth_family_id"),
+
     // MCP tool profile — the tool surface this key's MCP client LISTS (V1 D4).
     // NULL = legacy: every tool (keys minted before 0280 keep what they had).
     // 'entry' = the small entry surface new agent keys get; 'builder' = every

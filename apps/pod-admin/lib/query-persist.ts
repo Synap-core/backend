@@ -95,7 +95,8 @@ const NEVER_PERSIST_PATH_WORDS = [
  *
  * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
  * must not stay readable from this browser's disk, nor the addresses it was
- * shared with.
+ * shared with. `shares.viewPerson` and `shares.listViewCopies`: the same for
+ * a view, and who is on this pod.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
@@ -103,6 +104,8 @@ const NEVER_PERSIST_PATHS = [
   "connectors.liveRecords",
   "shares.openPage",
   "shares.listPageShares",
+  "shares.viewPerson",
+  "shares.listViewCopies",
 ] as const;
 
 /**
@@ -115,6 +118,8 @@ const NEVER_PERSIST_PATHS = [
  */
 const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
+  // A deck holds its speaker's notes, and is read anew each time it opens.
+  "slides.get",
   ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 

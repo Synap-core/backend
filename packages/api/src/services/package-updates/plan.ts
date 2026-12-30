@@ -522,10 +522,15 @@ async function spaceChanges(
       );
       return undefined;
     });
+    const waits = preview.changes?.requirementsAdded;
+    const labels = preview.changes?.labelsChanged;
     out.push({
       workspaceId: ws.id,
       name: ws.name,
       ...(choices ? { choices } : {}),
+      // The same lines as data, for a page that says them in its own words.
+      ...(waits?.length ? { waits } : {}),
+      ...(labels?.length ? { labels } : {}),
       changes: (rows ?? []).filter(
         (r) =>
           // Drawn as tick boxes (`choices`).

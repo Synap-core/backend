@@ -592,10 +592,27 @@ export function flowHref(flow: {
 }
 
 /** The same step, keeping where the flow goes back to once connected. */
-export function withReturn(href: string, returnTo: string | null): string {
-  if (!returnTo) return href;
-  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: returnTo })}`;
+export function withReturn(
+  href: string,
+  returnTo: string | null,
+  appReturn: AppReturn | null = null
+): string {
+  const back: Record<string, string> | null = returnTo
+    ? { return: returnTo }
+    : appReturn
+      ? { return: appReturn.url, app: appReturn.app }
+      : null;
+  if (!back) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams(back)}`;
 }
+
+/** An app's id and the https address it asked to be sent back to. */
+export interface AppReturn {
+  app: string;
+  url: string;
+}
+
+const APP_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 // ─── The connect step's link: an ask to answer, an approval, a way back ──
 
@@ -611,6 +628,13 @@ export interface ConnectParams {
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
+  /**
+   * An APP's https address to go back to (`return` + `app`, from the pod's
+   * providers door for an app). Only read here, never followed: the pod
+   * checks it against the app's registered redirect URIs first
+   * (`connectors.appReturn`).
+   */
+  appReturn: AppReturn | null;
   /** `replaces`: a reconnect, of this broker connection alone. */
   replaces?: string;
 }
@@ -624,10 +648,16 @@ export function readConnectParams(params: {
   }
   const p = readLandingParams(source);
   const replaces = params.get("replaces")?.trim();
+  const app = params.get("app")?.trim() ?? "";
+  const url = params.get("return") ?? "";
   return {
     ask: p.ask,
     proposalId: p.proposalId,
     returnTo: p.returnTo,
+    appReturn:
+      !p.returnTo && APP_ID.test(app) && url.startsWith("https://")
+        ? { app, url }
+        : null,
     ...(replaces ? { replaces } : {}),
   };
 }
@@ -1016,7 +1046,9 @@ export const FIRST_SYNC_LATE_MS = 2 * 60 * 1000;
  *   late        still no check after {@link FIRST_SYNC_LATE_MS}: the first
  *               fetch did not start; the scheduled one will run it
  *   synced      a check ran; `at` is when
- *   failed      the check failed (`detail` is the pod's reason, or null)
+ *   failed      the check failed (`detail` is the pod's reason, or null);
+ *               `retrying` while the source is still followed: the pod
+ *               tries again at its next turn
  *   paused      followed but paused: no check will run
  *   notFollowed the source has no subscription (removed since, or never made)
  */
@@ -1026,7 +1058,7 @@ export type FirstSyncView =
   | { state: "running" }
   | { state: "late" }
   | { state: "synced"; at: Date }
-  | { state: "failed"; detail: string | null }
+  | { state: "failed"; detail: string | null; retrying: boolean }
   | { state: "paused" }
   | { state: "notFollowed" };
 
@@ -1043,7 +1075,11 @@ export function firstSyncView(
   const sub = read.data[0];
   if (!sub) return { state: "notFollowed" };
   if (sub.status === "error") {
-    return { state: "failed", detail: sub.errorMessage?.trim() || null };
+    return {
+      state: "failed",
+      detail: sub.errorMessage?.trim() || null,
+      retrying: false,
+    };
   }
   if (sub.status === "paused") return { state: "paused" };
   if (sub.lastFetchedAt) {
@@ -1051,10 +1087,43 @@ export function firstSyncView(
   }
   // Still followed: a temporary failure, tried again at its next turn.
   if (sub.errorMessage?.trim()) {
-    return { state: "failed", detail: sub.errorMessage.trim() };
+    return {
+      state: "failed",
+      detail: sub.errorMessage.trim(),
+      retrying: true,
+    };
   }
   const age = now.getTime() - new Date(sub.createdAt).getTime();
   return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
+}
+
+/**
+ * Why a feed's read failed, in a person's terms, from the pod's own line
+ * ("Fetch: The feed answered: 429 Too Many Requests"). The generic error
+ * filter hides any line with an HTTP status (nothing a person can act on), so
+ * a feed's status is named here instead. Null when the line names none of
+ * these: the caller shows the line itself if it is readable.
+ */
+export type FeedFailure =
+  "rateLimited" | "notFound" | "refused" | "serverError" | "unreachable";
+
+export function feedFailureOf(detail: string | null): FeedFailure | null {
+  if (!detail) return null;
+  const status =
+    /\b(?:answered|status(?: code)?|HTTP|responded(?: with)?)\D{0,12}([1-5]\d\d)\b/i.exec(
+      detail
+    )?.[1];
+  if (status === "429") return "rateLimited";
+  if (status === "404" || status === "410") return "notFound";
+  if (status === "401" || status === "403") return "refused";
+  if (status?.startsWith("5")) return "serverError";
+  if (
+    /\bE(?:NOTFOUND|CONNREFUSED|CONNRESET|TIMEDOUT)\b|timed out|could not be reached|fetch failed/i.test(
+      detail
+    )
+  )
+    return "unreachable";
+  return null;
 }
 
 /** How often the step asks again while the first sync has not answered. */

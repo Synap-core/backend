@@ -28,4 +28,29 @@ export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
     area: "access",
     enabled: true,
   },
+  {
+    // The automation's person only: the fact is theirs, in no space. The words
+    // are read again (api `notifications/left-out-conversation-notice.ts`).
+    id: "builtin:left-out-conversation-told",
+    title: "An automation that leaves out your conversation tells you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_CONVERSATION_LEFT_OUT.type],
+    },
+    via: { link: "subject" },
+    do: {
+      effect: "notify",
+      notification: "automation.conversation_left_out",
+    },
+    order: 57,
+    // The run that left it out may itself follow a rule.
+    ...HEARS_EVERY_FACT,
+    // A pause holds for everybody on the pod. Each person mutes it for themselves.
+    alwaysOn: {
+      why: "Without it nobody learns that their own automation left a conversation out or did not start.",
+    },
+    source: "built_in",
+    area: "access",
+    enabled: true,
+  },
 ];

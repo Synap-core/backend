@@ -12,6 +12,7 @@ import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
+import { closeFilesInSearch } from "./closed-files-in-search.js";
 import {
   handleSearchIndex,
   handleBulkIndex,
@@ -177,6 +178,10 @@ import {
   LIBRARY_KEEP_ALIVE_QUEUE,
 } from "./library-keep-alive-worker.js";
 import {
+  handleDocumentPurge,
+  DOCUMENT_PURGE_QUEUE,
+} from "./document-purge-worker.js";
+import {
   handleMorningBrief,
   MORNING_BRIEF_QUEUE,
 } from "./morning-brief-worker.js";
@@ -264,6 +269,7 @@ import {
   INTERACTION_SWEEP_QUEUE,
 } from "./interaction-note.js";
 import {
+  CONNECTION_SYNC_RUN_EXPIRE_SECONDS,
   CONNECTION_SYNC_RUN_QUEUE,
   handleConnectionSyncRun,
 } from "./connection-sync-run.js";
@@ -475,6 +481,8 @@ const ALL_QUEUES = [
   LIBRARY_LIGHT_READ_SWEEP_QUEUE,
   // Library keep-alive (daily: quiet archive, weekly build suggestion, resurfacing).
   LIBRARY_KEEP_ALIVE_QUEUE,
+  // Deleted documents, removed for good after 30 days (daily; handler slot, IoC).
+  DOCUMENT_PURGE_QUEUE,
   // The morning brief (every 15 min; handler slot, IoC).
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
@@ -680,6 +688,10 @@ const LONG_WALK_QUEUES = new Map<string, number>([
   // a long analyze was expired while it ran and redelivered, so the corpus
   // was structured twice at once.
   [IMPORT_CORPUS_QUEUE, IMPORT_CORPUS_EXPIRE_SECONDS],
+  // A connection sync (connection-sync-run.ts): the tick walks every
+  // connection. A run that dies loses nothing (offsets are saved per page) and
+  // the next tick goes on, so no redelivery is needed.
+  [CONNECTION_SYNC_RUN_QUEUE, CONNECTION_SYNC_RUN_EXPIRE_SECONDS],
 ]);
 
 /**
@@ -799,6 +811,9 @@ export async function registerAllWorkers(): Promise<void> {
   try {
     await collectionService.initializeCollections();
     logger.info("Typesense collections initialized");
+    // The files 0605 moved are indexed first; the full reindex takes longer.
+    // Not awaited: the workers below do not wait for it. It never throws.
+    void closeFilesInSearch();
     // An indexer change reaches existing rows only through a full reindex:
     // queue it once when this pod's index predates the indexer.
     try {
@@ -1191,6 +1206,10 @@ export async function registerAllWorkers(): Promise<void> {
     handleLibraryKeepAlive()
   );
   logger.info("Registered worker: library-keep-alive");
+
+  // Document purge (daily; handler slot filled by the api layer at boot).
+  await boss.work(DOCUMENT_PURGE_QUEUE, async () => handleDocumentPurge());
+  logger.info("Registered worker: document-purge");
 
   // The morning brief (every 15 min; handler slot filled by the api layer).
   await boss.work(MORNING_BRIEF_QUEUE, async () => handleMorningBrief());

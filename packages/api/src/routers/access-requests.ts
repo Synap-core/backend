@@ -7,7 +7,7 @@
  *    every key for a pod admin (decision 2), newest first;
  *  - `get({id})`: one request, with the change, why (its refusals) and what
  *    Allow does (the preview, the computer's limit rising included);
- *  - `allow({id, levels?, raiseComputer?, shown?})`: the key widens in place through
+ *  - `allow({id, shown, levels?, raiseComputer?})`: the key widens in place through
  *    `access.change`'s facade (no new key); a credential door with a proof of
  *    presence (`SENSITIVE_ACTIONS`). Once allowed, the latest run its
  *    refusals failed runs again, once per automation (`rerun-blocked.ts`);
@@ -59,8 +59,9 @@ export const accessRequestsRouter = router({
   /**
    * Allow: the request's key widens in place (no new key). `levels` = "Allow
    * less…" (area levels chosen in the editor); `raiseComputer` = the person
-   * saw that its computer's limit rises too; `shown` = what they were shown,
-   * so a request that changed since is refused (CONFLICT), never allowed.
+   * saw that its computer's limit rises too; `shown` = what they were shown
+   * (required), so a request that changed since is refused (CONFLICT), never
+   * allowed.
    */
   allow: credentialProcedure
     .input(presenceInput)
@@ -69,13 +70,11 @@ export const accessRequestsRouter = router({
         id: z.string().uuid(),
         levels: AreaLevelsSchema.optional(),
         raiseComputer: z.boolean().optional(),
-        shown: z
-          .object({
-            permissions: ShownPermissions,
-            computer: ShownPermissions,
-            areas: AreaLevelsSchema.optional(),
-          })
-          .optional(),
+        shown: z.object({
+          permissions: ShownPermissions,
+          computer: ShownPermissions,
+          areas: AreaLevelsSchema.optional(),
+        }),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -95,7 +94,15 @@ export const accessRequestsRouter = router({
           const { automationsRouter } = await import("./automations.js");
           await rerunBlockedAutomations({
             requestId: input.id,
-            trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
+            // The run again is the blocked run as it stood (its own subject,
+            // no payload): not input of whoever allowed it.
+            trigger: (t) =>
+              automationsRouter
+                .createCaller({
+                  ...ctx,
+                  runInputFromDoor: { subjectEntityId: t.subjectEntityId },
+                })
+                .trigger(t),
           });
           // The questions of this key that waited on it close, each with a
           // receipt and a line in its room (`closeAsk`, the one slot door).

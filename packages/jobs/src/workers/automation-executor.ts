@@ -137,6 +137,7 @@ import {
 } from "./steps/control-flow.js";
 import { isPolicyBlocked } from "../utils/automation-governance.js";
 import { withDeclinesOfRule } from "../utils/own-write-on-declined.js";
+import { forLaterSteps, tellLeftOut } from "../utils/left-out-conversations.js";
 import { executeMessagesQueryStep } from "./steps/messages-query.js";
 import {
   executeRunsQueryStep,
@@ -154,6 +155,7 @@ import {
   isAiDispatchNode,
   type AutomationSkipReason,
   type PlaybookRunMode,
+  readAutomationSaveSpace,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -319,7 +321,7 @@ function normalizeCommandId(raw: unknown): string | undefined {
 async function executeAutomationFlow(params: {
   automationId: string;
   runId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   ownerId: string;
   payload: Record<string, unknown>;
   automationContext: RunChainContext;
@@ -423,8 +425,14 @@ async function executeAutomationFlow(params: {
     chainProducerAgentUserId,
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
+  const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
+    // Always set, so a child never inherits its parent's choice.
+    saveWorkspaceId:
+      workspaceId === null && automation.workspaceId === null && saveSpace.ok
+        ? saveSpace.value
+        : null,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
     asksFirstWrites:
@@ -595,9 +603,12 @@ async function executeAutomationFlow(params: {
           sessionId,
           agentUserId: principal.governedAgentUserId,
           authorAgentUserId: principal.authorAgentUserId,
-          ...(automationContext.asksFirstWrites ? { asksFirst: true } : {}),
         }
       : null;
+  // The automation asks first (`automationAsksFirst`): handed to every
+  // capability dispatch on its own, so it holds whether or not the run has a
+  // session (`automationRun` is null for a session-less run).
+  const asksFirstWrites = automationContext.asksFirstWrites === true;
   let automationRun = automationRunOf(runSessionId);
   // A `delay` resume re-enters its own session: another run may have reused
   // the room meanwhile, so the session names THIS run's link again before a
@@ -785,7 +796,10 @@ async function executeAutomationFlow(params: {
     const seeded = seedResumeState(completedNodeIds, ledgerRows);
     for (const nodeId of seeded.completed) alreadyCompleted.add(nodeId);
     for (const [nodeId, entry] of Object.entries(seeded.priorSteps)) {
-      context.steps[nodeId] = entry;
+      context.steps[nodeId] = {
+        ...entry,
+        output: forLaterSteps(entry.output),
+      };
     }
 
     // Track which nodes to skip (condition branches not taken), and the edges on
@@ -979,6 +993,17 @@ async function executeAutomationFlow(params: {
         tokensUsed: t.tokensTotal,
         finishReason: t.finishReason,
       };
+    };
+
+    /** Its person is told what a read left out (a dry run only shows it). */
+    const sayLeftOut = async (read: unknown) => {
+      if (dry || !(read as { leftOut?: unknown } | null)?.leftOut) return;
+      await tellLeftOut({
+        automationId,
+        ownerId,
+        workspaceId: workspaceId ?? null,
+        what: "read",
+      });
     };
 
     /** What a dry run's previews read about this run. Null in a live run. */
@@ -1326,7 +1351,7 @@ async function executeAutomationFlow(params: {
               runSuspended = true;
 
               // Mark step as completed and return early — execution will resume after delay
-              context.steps[node.id] = { output };
+              context.steps[node.id] = { output: forLaterSteps(output) };
               stepsCompleted++;
 
               await db
@@ -1609,6 +1634,7 @@ async function executeAutomationFlow(params: {
                             ownerId,
                             producerAgentUserId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1632,6 +1658,7 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             triggerConnectionId,
                             automationRun,
+                            asksFirstWrites,
                           }
                         );
                         break;
@@ -1674,8 +1701,10 @@ async function executeAutomationFlow(params: {
                             includeDocuments?: boolean;
                           },
                           context,
-                          workspaceId
+                          workspaceId,
+                          ownerId
                         );
+                        await sayLeftOut(childOutput);
                         break;
                       case "runs_query":
                         childOutput = await executeRunsQueryStep(
@@ -1739,12 +1768,33 @@ async function executeAutomationFlow(params: {
                             workspaceId,
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
+                            asksFirstWrites,
                           }
                         );
                         break;
                       case "transform":
                         childOutput = executeTransformStep(
                           childNode.data as { expression: string },
+                          context
+                        );
+                        break;
+                      // Pure functions of THIS item's context (L-loop): a
+                      // per-record sum or "A, else B", read by the body nodes
+                      // after it as {{steps.<id>.output.result}} (compute)
+                      // or {{steps.<id>.output.value}} (select).
+                      case "compute":
+                        childOutput = executeComputeStep(
+                          childNode.data as Parameters<
+                            typeof executeComputeStep
+                          >[0],
+                          context
+                        );
+                        break;
+                      case "select":
+                        childOutput = executeSelectStep(
+                          childNode.data as Parameters<
+                            typeof executeSelectStep
+                          >[0],
                           context
                         );
                         break;
@@ -1775,10 +1825,9 @@ async function executeAutomationFlow(params: {
                     // Store under BOTH the per-iteration key AND the plain id, so
                     // a later node in the SAME iteration can reference it as
                     // {{steps.<id>.output...}} (the natural authoring form).
-                    context.steps[`${childNode.id}_iter${i}`] = {
-                      output: childOutput,
-                    };
-                    context.steps[childNode.id] = { output: childOutput };
+                    const next = { output: forLaterSteps(childOutput) };
+                    context.steps[`${childNode.id}_iter${i}`] = next;
+                    context.steps[childNode.id] = next;
 
                     // Per-item filter tripped false → skip the rest of THIS item's
                     // body (the condition's output is already recorded above).
@@ -1872,6 +1921,7 @@ async function executeAutomationFlow(params: {
                 workspaceId,
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
+                asksFirstWrites,
               });
               break;
             }
@@ -1920,7 +1970,8 @@ async function executeAutomationFlow(params: {
                   limit?: number;
                 },
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
               break;
             }
@@ -1987,8 +2038,10 @@ async function executeAutomationFlow(params: {
               output = await executeMessagesQueryStep(
                 data,
                 context,
-                workspaceId
+                workspaceId,
+                ownerId
               );
+              await sayLeftOut(output);
               break;
             }
 
@@ -2091,6 +2144,7 @@ async function executeAutomationFlow(params: {
                   stepRun,
                   producerAgentUserId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               break;
@@ -2127,6 +2181,7 @@ async function executeAutomationFlow(params: {
                   producerAgentUserId,
                   triggerConnectionId,
                   automationRun,
+                  asksFirstWrites,
                 }
               );
               // The tool that lists records leaves out what the `query` step
@@ -2379,7 +2434,7 @@ async function executeAutomationFlow(params: {
       await persistStepDiagnostics(stepRun.id, stepDiagnostics, node.id);
 
       if (succeeded && dry) {
-        context.steps[node.id] = { output };
+        context.steps[node.id] = { output: forLaterSteps(output) };
         stepsCompleted++;
         recordDry(
           dryPreview ?? {
@@ -2397,7 +2452,7 @@ async function executeAutomationFlow(params: {
         );
       } else if (succeeded) {
         // Record step output
-        context.steps[node.id] = { output };
+        context.steps[node.id] = { output: forLaterSteps(output) };
         stepsCompleted++;
 
         await db
@@ -2666,7 +2721,7 @@ async function executeAutomationFlow(params: {
  */
 export async function previewAutomationRun(input: {
   automation: typeof automations.$inferSelect;
-  workspaceId: string;
+  workspaceId: string | null;
   triggerPayload: Record<string, unknown>;
   subjectEntityId: string | null;
   triggeredBy: string | null;

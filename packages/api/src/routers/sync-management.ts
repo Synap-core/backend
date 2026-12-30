@@ -32,6 +32,18 @@ import {
 
 const logger = createLogger({ module: "sync-management" });
 
+/** What a page reads of a peer: with whom, which way, since when. Never the token. */
+const PEER_COLUMNS = {
+  id: true,
+  peerPodUrl: true,
+  direction: true,
+  enabled: true,
+  label: true,
+  workspaceIds: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 // ============================================================================
 // Shared peer-upsert helper — used by both this tRPC router (operator auth)
 // and the CP-signed REST endpoint (`POST /api/sync/setup-peer`).
@@ -141,17 +153,7 @@ export const syncManagementRouter = router({
   listPeers: podAdminProcedure.query(async () => {
     const peers = await db.query.syncPeers.findMany({
       orderBy: (t, { desc }) => [desc(t.createdAt)],
-      // Exclude authToken from response — never expose secrets
-      columns: {
-        id: true,
-        peerPodUrl: true,
-        direction: true,
-        enabled: true,
-        label: true,
-        workspaceIds: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      columns: PEER_COLUMNS,
     });
     return peers;
   }),
@@ -297,6 +299,7 @@ export const syncManagementRouter = router({
   getStatus: podAdminProcedure.query(async () => {
     const peers = await db.query.syncPeers.findMany({
       orderBy: (t, { desc }) => [desc(t.createdAt)],
+      columns: PEER_COLUMNS,
     });
 
     const states = await db.query.syncState.findMany();

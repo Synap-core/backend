@@ -15,15 +15,18 @@
  *
  * ONLY WHAT WAS FINISHED SINCE THE GOAL BEGAN (`countSinceGoalBegan`): the pod
  * counts by itself here, and work done before the goal is not the goal's. A
- * thing in an open status is counted as it stands. A count of another kind
- * (throughput, what waits on a person) is left to the run.
+ * thing in an open status is counted as it stands. A number field
+ * (`entities.aggregate`) reads only the records dated since the goal began. A
+ * count of another kind (throughput, what waits on a person) is left to the run.
  *
  * WHICH: `measure.check` naming the goal, on an open goal, whose latest started
  * run that carries it is not ACTIVE (paused, stale or ended), asked today as
  * the run has it. An active run grades itself, and the count is the project's:
  * an older record could move its step on before it did anything.
- * Never one with any grade on any run of the goal, by a count, a judge or a
- * person, nor one a person decided on the goal. A goal no run has worked on is
+ * Never one with any grade on any run of the goal AGAINST THIS SAME CHECK
+ * (statement and check as the run carries them), by a count, a judge or a
+ * person: a grade of a check the goal has since changed (a higher bar, other
+ * words) is of another check, and does not hide a new run's. Nor one a person decided on the goal. A goal no run has worked on is
  * not here: a grade belongs to a run.
  *
  * COST: one count per check, at most {@link GOAL_FIRST_COUNT_PER_TICK} an hour;
@@ -40,7 +43,10 @@ import {
 } from "@synap/database";
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { todayInTimeZone } from "@synap-core/types/time";
-import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
+import {
+  LIVE_TRACK_STATUSES,
+  sameCriterionCheck,
+} from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
   compareMeasure,
@@ -70,9 +76,14 @@ export function resetGoalFirstCountForTests(): void {
 
 /** By goal, after `after`; a goal's checks are never split over two ticks. */
 async function ungradedChecks(
-  limit: number
+  limit: number,
+  /** This goal alone: the round's place is not used. */
+  onlyGoal?: string
 ): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
+  // Graded already: a grade with no record of its check, or of this very one.
+  // The SQL drops the exact twins; whether a record that differs (a hint
+  // edited) is the same check is `sameCriterionCheck`'s, below.
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
     SELECT DISTINCT ON (s.track_id, x.c->>'key')
@@ -89,7 +100,12 @@ async function ungradedChecks(
            NULL AS "before",
            t.user_id AS "goalUserId",
            t.criteria AS "asked",
-           extract(epoch FROM t.created_at) * 1000 AS "goalBegan"
+           extract(epoch FROM t.created_at) * 1000 AS "goalBegan",
+           (SELECT coalesce(jsonb_agg(e.criterion), '[]'::jsonb)
+              FROM ${sessionEvaluations} e
+              JOIN ${focusSessions} es ON es.id = e.session_id
+             WHERE es.track_id = s.track_id
+               AND e.criterion_key = x.c->>'key') AS "gradedAs"
     FROM ${focusSessions} s
     JOIN ${projectTracks} t ON t.id = s.track_id
     CROSS JOIN LATERAL jsonb_array_elements(
@@ -100,7 +116,8 @@ async function ungradedChecks(
       LIVE_TRACK_STATUSES.map((v) => drizzleSql`${v}`),
       drizzleSql`, `
     )})
-      ${after ? drizzleSql`AND s.track_id > ${after}::uuid` : drizzleSql``}
+      ${onlyGoal ? drizzleSql`AND s.track_id = ${onlyGoal}::uuid` : drizzleSql``}
+      ${!onlyGoal && after ? drizzleSql`AND s.track_id > ${after}::uuid` : drizzleSql``}
       AND s.status NOT IN (${PLANNED_SESSION_STATUS}, 'scheduled')
       AND x.c#>>'{check,capability}' = ${MEASURE_CHECK_VERB}
       AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
@@ -108,6 +125,13 @@ async function ungradedChecks(
         SELECT 1 FROM ${sessionEvaluations} e
         JOIN ${focusSessions} es ON es.id = e.session_id
         WHERE es.track_id = s.track_id AND e.criterion_key = x.c->>'key'
+          AND (
+            e.criterion IS NULL
+            OR (
+              trim(e.criterion->>'statement') = trim(coalesce(x.c->>'statement', x.c->>'key'))
+              AND e.criterion->'check' = x.c->'check'
+            )
+          )
       )
     ORDER BY s.track_id, x.c->>'key', s.created_at DESC
     ) latest
@@ -118,11 +142,39 @@ async function ungradedChecks(
   // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
   const rows = (
     Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
-  ) as MeasuredGrade[];
+  ) as Array<MeasuredGrade & { gradedAs: unknown }>;
   const last = rows.at(-1)?.trackId;
   const whole = rows.filter((r) => r.trackId !== last);
   const more = rows.length === limit;
-  return { checks: more && whole.length > 0 ? whole : rows, more };
+  const page = more && whole.length > 0 ? whole : rows;
+  return {
+    // The ONE rule of "the same check" (a hint edited is still the same one).
+    checks: page
+      .filter((r) => !gradedAsThis(r))
+      .map(({ gradedAs: _graded, ...r }) => r),
+    more,
+  };
+}
+
+/** Was this very check graded already, by any run of the goal? */
+function gradedAsThis(r: MeasuredGrade & { gradedAs: unknown }): boolean {
+  const graded = Array.isArray(r.gradedAs) ? r.gradedAs : [];
+  return graded.some((c: unknown) => {
+    const g = c as { statement?: unknown; check?: unknown } | null;
+    return (
+      !!g &&
+      typeof g.check === "object" &&
+      g.check !== null &&
+      sameCriterionCheck(
+        r.criterionKey,
+        {
+          statement: typeof g.statement === "string" ? g.statement : "",
+          check: g.check as MeasuredGrade["check"],
+        },
+        { statement: r.statement, check: r.check }
+      )
+    );
+  });
 }
 
 /** Would a project where nothing was done pass it? */
@@ -136,10 +188,12 @@ function metByNothing(g: MeasuredGrade): boolean {
 
 /** One check's failure never stops the others. A failed listing THROWS. */
 export async function countUngradedChecks(
-  limit: number = GOAL_FIRST_COUNT_PER_TICK
+  limit: number = GOAL_FIRST_COUNT_PER_TICK,
+  /** This goal alone, now: the hourly round keeps its place. */
+  onlyGoal?: string
 ): Promise<{ checked: number; met: number; failed: number }> {
-  const { checks, more } = await ungradedChecks(limit);
-  after = more ? (checks.at(-1)?.trackId ?? null) : null;
+  const { checks, more } = await ungradedChecks(limit, onlyGoal);
+  if (!onlyGoal) after = more ? (checks.at(-1)?.trackId ?? null) : null;
   let checked = 0;
   let met = 0;
   let failed = 0;

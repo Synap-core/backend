@@ -9,6 +9,9 @@
  * (`automations.update`): a person's change applies at once and says what
  * changed; an agent's key gets "proposed", said as sent for review.
  *
+ * An automation that covers all spaces has one more line, "Save to": the one
+ * space it saves in when what starts it belongs to none.
+ *
  * The Then is the whole graph as a read-only outline; only the steps of one
  * straight line are changed in place. What the outline cannot show is never
  * hidden: ONE line says so, with a door to the Map tab (`?tab=map`).
@@ -22,13 +25,16 @@ import {
   SelectItem,
   Textarea,
 } from "@heroui/react";
+import { readAutomationSaveSpace } from "@synap-core/types/automations";
 import type { TFunction } from "@synap-core/types/i18n";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { GitBranch, Pencil } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { ErrorNote } from "../../copy-button";
 import { objectPage } from "../content/markdown-model";
 import { OBJECT_TAB_PARAM } from "../object-page";
@@ -36,6 +42,7 @@ import { CATALOGS } from "./copy";
 import {
   SCHEDULE_FREQUENCIES,
   readAutomationSentence,
+  saveSpaceSave,
   scheduleIsValid,
   scheduleSave,
   scheduleWords,
@@ -56,7 +63,8 @@ import { readableError } from "../../../../lib/format";
 /** The tab key of the full map, the door the partial line opens. */
 export const MAP_TAB = "map";
 
-type Open = { kind: "when" } | { kind: "step"; nodeId: string } | null;
+type Open =
+  { kind: "when" } | { kind: "step"; nodeId: string } | { kind: "save" } | null;
 
 export function SentenceSection({
   id,
@@ -199,6 +207,19 @@ export function SentenceSection({
             {sentence.partial && <PartialLine partial={sentence.partial} />}
           </div>
         </Clause>
+        {automation.workspaceId === null && (
+          <SaveSpaceClause
+            id={id}
+            automation={automation}
+            editing={open?.kind === "save"}
+            onEdit={
+              canEdit && open === null
+                ? () => setOpen({ kind: "save" })
+                : undefined
+            }
+            onDone={() => setOpen(null)}
+          />
+        )}
       </div>
     </section>
   );
@@ -214,10 +235,23 @@ function stepIsEditable(
   );
 }
 
-function Clause({ word, children }: { word: string; children: ReactNode }) {
+function Clause({
+  word,
+  stacked = false,
+  children,
+}: {
+  word: string;
+  /** A word too long for the column sits above its clause. */
+  stacked?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:gap-4">
-      <span className="w-12 shrink-0 pt-0.5 type-meta font-semibold uppercase tracking-wide text-foreground/65">
+    <div
+      className={`flex flex-col gap-1.5 px-4 py-3${stacked ? "" : " sm:flex-row sm:gap-4"}`}
+    >
+      <span
+        className={`${stacked ? "" : "w-12 "}shrink-0 pt-0.5 type-meta font-semibold uppercase tracking-wide text-foreground/65`}
+      >
         {word}
       </span>
       <div className="min-w-0 flex-1">{children}</div>
@@ -503,6 +537,146 @@ function EditActions({
       >
         {t("edit.save")}
       </Button>
+    </div>
+  );
+}
+
+/** The select's key for "no space": a space id is a uuid. */
+const NO_SPACE = "none";
+
+/**
+ * "Save to". Its spaces are read here, so only an all-spaces automation asks,
+ * and only those the person may write in are offered (the pod refuses others).
+ */
+function SaveSpaceClause({
+  id,
+  automation,
+  editing,
+  onEdit,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  editing: boolean;
+  onEdit?: () => void;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const spaces = trpc.workspaces.list.useQuery(undefined, { retry: false });
+  const read = readAutomationSaveSpace(automation.triggerConfig);
+  const chosen = read.ok ? read.value : null;
+  const nameOf = (spaceId: string) =>
+    spaces.data?.find((s) => s.id === spaceId)?.name ??
+    t(
+      spaces.data
+        ? "saveTo.gone"
+        : spaces.error
+          ? "saveTo.unread"
+          : "saveTo.loading"
+    );
+  return (
+    <Clause word={t("saveTo.label")} stacked>
+      <div className="flex flex-col gap-1.5">
+        <p className="type-meta text-foreground/65">{t("saveTo.help")}</p>
+        {editing ? (
+          <SaveSpaceEdit
+            id={id}
+            automation={automation}
+            initial={chosen}
+            options={spaces.data?.filter((s) => isSpaceWriteRole(s.role))}
+            failed={Boolean(spaces.error)}
+            onRetry={() => void spaces.refetch()}
+            nameOf={nameOf}
+            onDone={onDone}
+          />
+        ) : (
+          <Line
+            words={chosen ? nameOf(chosen) : t("saveTo.none")}
+            onChange={onEdit}
+          />
+        )}
+      </div>
+    </Clause>
+  );
+}
+
+function SaveSpaceEdit({
+  id,
+  automation,
+  initial,
+  options,
+  failed,
+  onRetry,
+  nameOf,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  initial: string | null;
+  /** The writable spaces; undefined while unread. */
+  options: ReadonlyArray<{ id: string; name: string }> | undefined;
+  failed: boolean;
+  onRetry: () => void;
+  nameOf: (spaceId: string) => string;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const [choice, setChoice] = useState(initial);
+  const { save, failure, pending } = useSentenceSave(onDone);
+  // A stored space the person cannot write in is not offered, so not selected.
+  const selected =
+    choice === null
+      ? [NO_SPACE]
+      : options?.some((s) => s.id === choice)
+        ? [choice]
+        : [];
+  return (
+    <div className="flex flex-col gap-3">
+      {failed && !options ? (
+        <ResourceRowError
+          compact
+          message={t("saveTo.spacesFailed")}
+          onRetry={onRetry}
+        />
+      ) : (
+        <Select
+          size="sm"
+          label={t("saveTo.field")}
+          isLoading={!options}
+          selectedKeys={selected}
+          disallowEmptySelection
+          onSelectionChange={(keys) => {
+            const key = Array.from(keys as Set<string>)[0];
+            if (key) setChoice(key === NO_SPACE ? null : key);
+          }}
+        >
+          {[
+            { id: NO_SPACE, name: t("saveTo.noSpace") },
+            ...(options ?? []),
+          ].map((s) => (
+            <SelectItem key={s.id}>{s.name}</SelectItem>
+          ))}
+        </Select>
+      )}
+      {options?.length === 0 && (
+        <p className="type-meta text-foreground/65">
+          {t("saveTo.noneWritable")}
+        </p>
+      )}
+      {failure && <ErrorNote message={failure} />}
+      <EditActions
+        pending={pending}
+        canSave={Boolean(options)}
+        onCancel={onDone}
+        onSave={() =>
+          void save(
+            saveSpaceSave(id, automation, choice),
+            choice
+              ? t("saved.saveTo", { space: nameOf(choice) })
+              : t("saved.saveToNone")
+          )
+        }
+      />
     </div>
   );
 }

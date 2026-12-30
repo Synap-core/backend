@@ -37,6 +37,8 @@ export interface Document {
   contentRevision: number;
   workingStateRevision: number | null;
   metadata: unknown;
+  /** What a person edits when the body is its printed result (0600): a deck. Never in a read's answer. */
+  structure: Record<string, unknown> | null;
   /** The living document's scope (0387, Generative UI contract 3); null = its space, else the pod. */
   scope: LensScope | null;
   /** The automation bound to refresh it (0387, decision D4), or null. */
@@ -62,6 +64,8 @@ export interface NewDocumentVersion {
   storageKey?: string | null;
   size?: number;
   mimeType?: string | null;
+  /** `Document.structure` as it stood with this body (0600). */
+  structure?: Record<string, unknown> | null;
   author: "system" | "user" | "ai";
   authorId: string;
   message?: string | null;

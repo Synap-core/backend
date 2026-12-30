@@ -43,12 +43,18 @@ import {
   livePodMemberWhere,
   readPodUserAccess,
   hasActivePodAccess,
+  handOverNamedSpaces,
   apiKeys,
   projects,
   readPodManagedMark,
   getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import {
+  keysOfAgentsOf,
+  removeAgentsOfPerson,
+} from "../../services/agents-of-person.js";
+import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
@@ -57,6 +63,7 @@ import {
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
+  isLastOwner,
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
@@ -80,6 +87,7 @@ import {
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
+import { revokePersonAppRefreshTokens } from "../oauth/refresh.js";
 import { kratosAdmin } from "@synap/auth";
 import {
   ensureAgentThread,
@@ -88,6 +96,7 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
   logger,
@@ -788,9 +797,7 @@ export const inviteProcedures = {
         id: invite.id,
         token: invite.token,
         expiresAt: invite.expiresAt,
-        emailSent: email.sent,
-        // Why no email went — null when it did. The invite link still works.
-        emailError: email.sent ? null : email.reason,
+        ...emailAnswer(email),
       };
     }),
 
@@ -1095,8 +1102,7 @@ export const inviteProcedures = {
         // Shown once (decision B2): the owner copies it when no email went.
         token,
         expiresAt: invite.expiresAt,
-        emailSent: sent.sent,
-        emailError: sent.sent ? null : sent.reason,
+        ...emailAnswer(sent),
       };
     }),
 
@@ -1530,18 +1536,14 @@ export const inviteProcedures = {
 
       // Last-owner guard: if removing the target would leave any
       // workspace with zero owners, refuse the whole operation.
-      // Cheaper to do it once with a single GROUP BY than one query
-      // per workspace.
       for (const wid of toRemove) {
-        if (targetWs.get(wid) !== "owner") continue;
-        const owners = await db.query.workspaceMembers.findMany({
-          where: and(
-            eq(workspaceMembers.workspaceId, wid),
-            eq(workspaceMembers.role, "owner")
-          ),
-          columns: { userId: true },
-        });
-        if (owners.length <= 1) {
+        if (
+          await isLastOwner({
+            workspaceId: wid,
+            userId: input.userId,
+            role: targetWs.get(wid),
+          })
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
@@ -1609,10 +1611,39 @@ export const inviteProcedures = {
           // Out of every space = out of the pod: the pod_members row stops
           // counting as access (0357, founder Q-B1). Stamped BEFORE the
           // keepers are read, whose `active_access` counts a live row.
-          await db
-            .update(podMembers)
-            .set({ removedAt: new Date() })
-            .where(livePodMemberWhere(input.userId));
+          // In the same transaction, every space that still names them its
+          // owner without seating them goes to an owner seated there, and
+          // their devices end: a device is judged by access on each use, so
+          // it must not outlive this removal on a name left behind.
+          const { isOut, stampedNew } = await db.transaction(async (tx) => {
+            await tx
+              .update(podMembers)
+              .set({ removedAt: new Date() })
+              .where(livePodMemberWhere(input.userId));
+            // Somebody who never joined through a pod invite holds no row:
+            // the removal is recorded all the same, for what reads it later.
+            const inserted = await tx
+              .insert(podMembers)
+              .values({
+                userId: input.userId,
+                podRole: "member",
+                removedAt: new Date(),
+              })
+              .onConflictDoNothing()
+              .returning({ id: podMembers.id });
+            const stampedNew = inserted.length > 0;
+            await handOverNamedSpaces(tx, { userId: input.userId });
+            // Their last SEAT is gone. A space nobody else owns still names
+            // them (the caller cannot take it): with the removal recorded it
+            // is no access (`readPodUserAccess`), now or at a next sign-in.
+            if (hasActivePodAccess(await readPodUserAccess(input.userId, tx)))
+              return { isOut: false, stampedNew };
+            await revokeAllPersonDevices(tx, {
+              userId: input.userId,
+              reason: "Removed from the pod",
+            });
+            return { isOut: true, stampedNew };
+          });
           // The pages sent to them by name end with it.
           await revokePageSharesOf(input.userId, ctx.userId);
           // Nothing else lets them in (a project membership would): their
@@ -1620,13 +1651,17 @@ export const inviteProcedures = {
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
-          // own.
-          if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+          // own, and so is a key their agents hold in their own name.
+          if (isOut) {
+            // Before the keys: an app they are signed in to would otherwise
+            // refresh its way to a new one, now or once they are back.
+            await revokePersonAppRefreshTokens(input.userId);
             const revokedKeys = await revokeApiKeys(db, {
               where: and(
                 or(
                   eq(apiKeys.userId, input.userId),
-                  eq(apiKeys.linkedUserId, input.userId)
+                  eq(apiKeys.linkedUserId, input.userId),
+                  keysOfAgentsOf(input.userId)
                 ),
                 eq(apiKeys.isActive, true)
               ),
@@ -1643,7 +1678,11 @@ export const inviteProcedures = {
             }
           }
           identityKeptBy = (await isPodAdmin(ctx.userId))
-            ? await readIdentityKeepers(input.userId, db)
+            ? (await readIdentityKeepers(input.userId, db)).filter(
+                // The row just written records the removal, not how they
+                // joined: it keeps nobody's identity.
+                (keeper) => !(stampedNew && keeper === "pod_member")
+              )
             : ["caller_is_not_a_pod_admin"];
         }
         if (!remainingMembership && identityKeptBy.length === 0) {
@@ -1667,7 +1706,17 @@ export const inviteProcedures = {
               "Failed to delete Kratos identity on pod removal — re-invite may not work"
             );
           }
-          await db.delete(users).where(eq(users.id, input.userId));
+          // Their agents go with them, as when an account is deleted.
+          await db.transaction(async (tx) => {
+            await removeAgentsOfPerson(tx, input.userId, {
+              revokedBy: ctx.userId,
+              reason: "Removed from the pod",
+            });
+            await tx.delete(users).where(eq(users.id, input.userId));
+            await tx
+              .delete(podMembers)
+              .where(eq(podMembers.userId, input.userId));
+          });
           identity = "deleted";
         }
       }

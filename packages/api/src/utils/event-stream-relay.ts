@@ -1,6 +1,6 @@
 /**
- * Event stream relay — the hub SSE stream (`/api/hub/events/stream`) and the
- * admin event stream across two processes (pod resilience plan P6).
+ * Event stream relay — the hub SSE stream (`/api/hub/events/stream`) across two
+ * processes (pod resilience plan P6).
  *
  * `eventStreamManager` fans an event out to the SSE connections held IN ITS
  * OWN PROCESS. On a split pod (SYNAP_PROCESS_ROLE=api + worker) the
