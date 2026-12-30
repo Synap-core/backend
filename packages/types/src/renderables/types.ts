@@ -1311,14 +1311,9 @@ export interface WidgetCapabilityDef {
    * `frameExternalOrigins`, which drops malformed entries. (The relay and
    * telegram frame hosts still load the module graph from esm.sh.)
    *
-   * ⚠️ There is NO install-time approval step for this field, and nothing
-   * persists it: `install-cell-from-definition.ts` does not thread it, so a
-   * package-borne cell cannot declare egress at all today — only a cell config
-   * written directly can. (This docstring previously claimed both an
-   * install-time approval and a `connect-src 'none'` default; neither was ever
-   * true. The SKILL half of the same problem is fixed —
-   * `CapabilitySkillDef.metadata.allowedHosts` is threaded end-to-end and
-   * enforced by the skill sandbox.)
+   * A STORED cell's list is `widget_definitions.external_hosts`: a person allows
+   * it when they install the cell's package or save the cell themselves, never
+   * an agent or a key. This field is the catalog's declaration, not that grant.
    *
    * ⚠️ And the config path that DOES reach it is unvalidated: the live producer
    * is `BrowserViewFrameCell.tsx`, which spreads `{...config, ...cellProps}`, so

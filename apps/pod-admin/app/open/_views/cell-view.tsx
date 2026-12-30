@@ -21,6 +21,10 @@
  * binding), and where it is placed (`surfaces.usageHealth` for its key, each
  * place a door; a store that could not be read is said, never "nowhere").
  *
+ * In a window of the desktop app the cell is drawn alone, edge to edge
+ * (`CellWindow`): same frames, same link door, none of the page around them.
+ * A cell with nothing to draw there keeps the page that says so.
+ *
  * Not visible to the reader, or gone: the pod answers `null` for both, and
  * the page says it could not be found. A failed read is a failure, never
  * "not found".
@@ -28,8 +32,12 @@
 
 import { cellKeyName } from "@synap-core/types/renderables";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { useContext, type ReactNode } from "react";
 import { routeAccess } from "../../../lib/route-policy";
 import { trpc } from "../../../lib/trpc";
+import { useDesktopWindow } from "../../_lib/desktop-window";
+import { FillRegionContext } from "../../_lib/object/content/fill-height";
+import { RendererSkeleton } from "../../_lib/object/content/module-frame";
 import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { loadFailure, notFound } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
@@ -89,8 +97,18 @@ export function CellView({
   );
   useReauthOnUnauthorized(query.error);
 
+  const alone = useDesktopWindow();
+
   const noun = resolveObjectNoun("cell");
-  if (query.isLoading) return <OpenLoading />;
+  if (query.isLoading) {
+    return alone ? (
+      <CellWindow title={noun}>
+        <RendererSkeleton fill />
+      </CellWindow>
+    ) : (
+      <OpenLoading />
+    );
+  }
   const fail = loadFailure(query.error, noun);
   if (fail) {
     return (
@@ -202,6 +220,14 @@ export function CellView({
     );
   }
 
+  if (alone) {
+    return (
+      <CellWindow title={title}>
+        <CellRun typeKey={typeKey} data={query.data} title={title} fill />
+      </CellWindow>
+    );
+  }
+
   return (
     <OpenObject
       width="lg"
@@ -218,6 +244,25 @@ export function CellView({
       <CellRun typeKey={typeKey} data={query.data} title={title} fill />
       <CellPlacements cellKey={typeKey} />
     </OpenObject>
+  );
+}
+
+/** The whole window is the cell's: it stretches to every edge and owns its scroll. */
+function CellWindow({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <main
+      aria-label={title}
+      data-cell-window=""
+      className="flex h-dvh flex-col overflow-hidden"
+    >
+      <FillRegionContext.Provider value>{children}</FillRegionContext.Provider>
+    </main>
   );
 }
 
@@ -265,6 +310,8 @@ export function CellRun({
   title: string;
   fill?: boolean;
 }) {
+  // A page keeps its own height in a page, and takes a bounded window whole.
+  const bounded = useContext(FillRegionContext);
   const source = moduleCellSource(data);
   if (source) {
     return (
@@ -284,6 +331,7 @@ export function CellRun({
         workspaceId={read.workspaceId}
         title={title}
         surface={{ kind: "cell", typeKey }}
+        fill={fill && bounded}
       />
     );
   }
