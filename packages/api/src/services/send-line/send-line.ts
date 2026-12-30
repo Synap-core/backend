@@ -42,7 +42,7 @@ import { resolveRoomSession } from "../messaging/room-session.js";
 import {
   conversationHolder,
   holderSessionOf,
-} from "../focus-sessions/object-hold.js";
+} from "../focus-sessions/conversation-holder.js";
 import {
   answerGrantWrite,
   findOpenQuestion,
