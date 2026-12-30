@@ -105,7 +105,8 @@ export function playbookParamAsk(param: PlaybookParamLike): Ask | null {
       allowOther: false,
     };
   }
-  if (param.type === "boolean") return { mode: "confirm" };
+  // Closed: the answer IS the boolean written into the param.
+  if (param.type === "boolean") return { mode: "confirm", allowOther: false };
   return { mode: "form", form: { fields: [playbookParamField(param)] } };
 }
 

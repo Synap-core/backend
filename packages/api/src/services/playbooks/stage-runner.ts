@@ -302,6 +302,8 @@ async function askWhoWorksIt(p: {
     .join("; ")}).`;
   const ask: SlotAsk = {
     mode: "confirm",
+    // Closed: the answer routes the step (yes / no), words would route nothing.
+    allowOther: false,
     prompt: `Should the run's own agent do step ${p.stageName}?`,
     yes: { description: "The run's agent does this step" },
     no: { description: "Name another agent for it in the session" },
