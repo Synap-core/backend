@@ -74,6 +74,7 @@ import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
+import { relationFilterFloor } from "../access/entity-read-floor.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import { viewPinFor, withStoredSharePin } from "../utils/view-share-pin.js";
@@ -1503,7 +1504,8 @@ export const viewsRouter = router({
             view.scopeProfileIds,
             propertyMetaMap,
             ctx.workspaceId,
-            statusSubject
+            statusSubject,
+            relationFilterFloor(ctx.userId)
           );
 
           if (compiledFilters) {
