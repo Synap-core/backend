@@ -250,7 +250,7 @@ describe("the page on the real queue", () => {
     const first = $("[data-job]")!;
     expect(first.querySelector("h3")!.textContent).toBe(NOTES_JOB);
     expect(first.querySelector("[data-job-says]")!.textContent).toBe(
-      "14 new notes."
+      "Adds 14 notes."
     );
     button("Read the 14", first);
     button("Approve 14", first);

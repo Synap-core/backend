@@ -85,7 +85,7 @@ describe("SweepConfirmPanel", () => {
     );
     expect(document.activeElement).toBe(heading);
     expect(host.querySelector("[data-sweep-changes]")!.textContent).toContain(
-      "2 new documents"
+      "Adds 2 documents"
     );
     expect(
       host.querySelector("[data-sweep-irreversible]")!.textContent

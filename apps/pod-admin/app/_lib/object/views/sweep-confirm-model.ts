@@ -8,14 +8,11 @@
  */
 
 import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
-import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
-import { DEV_DEPLOY_APPROVAL_TYPE } from "@synap-core/types/proposals/dev-deploy";
-import { ambientCatalogLocale, type Locale } from "@synap-core/types/i18n";
 import {
-  nounInSentence,
-  resolveObjectNoun,
-  resolveObjectNounPlural,
-} from "@synap-core/types/vocabulary";
+  changeSentence,
+  proposalSubjectKind,
+} from "@synap-core/types/proposals/readings";
+import { DEV_DEPLOY_APPROVAL_TYPE } from "@synap-core/types/proposals/dev-deploy";
 import {
   isRemoval,
   requestReading,
@@ -25,7 +22,6 @@ import {
   type SweepPlan,
   type SweepRow,
 } from "./proposed-sweep";
-import { objectViewsT } from "./copy";
 
 /** What approving a request does to the thing it is about. */
 export type RequestAct = "create" | "change" | "remove" | "release";
@@ -47,16 +43,16 @@ export function requestActOf(
 }
 
 /** Requests that do the same thing to the same kind of thing. */
-export interface ChangeCount {
+export interface ChangeGroup {
   /** `<act>:<kind>`; every release is one kind of change. */
   key: string;
   act: RequestAct;
-  /** The kind token its noun is resolved from (`note`, `document`). */
+  /** The kind token its noun and its icon are resolved from. */
   kind: string;
-  n: number;
+  rows: SweepRow[];
 }
 
-export function changeKeyOf(row: SweepRow): Omit<ChangeCount, "n"> {
+export function changeKeyOf(row: SweepRow): Omit<ChangeGroup, "rows"> {
   const act = requestActOf(row);
   const kind =
     act === "release"
@@ -65,51 +61,47 @@ export function changeKeyOf(row: SweepRow): Omit<ChangeCount, "n"> {
   return { key: `${act}:${kind}`, act, kind };
 }
 
-/** The changes of a set of requests, by act and kind, most of them first. */
-export function changeCounts(rows: readonly SweepRow[]): ChangeCount[] {
-  const by = new Map<string, ChangeCount>();
+/** A set of requests by act and kind, the largest first. */
+export function changeGroups(rows: readonly SweepRow[]): ChangeGroup[] {
+  const by = new Map<string, ChangeGroup>();
   for (const row of rows) {
     const k = changeKeyOf(row);
     const seen = by.get(k.key);
-    if (seen) seen.n += 1;
-    else by.set(k.key, { ...k, n: 1 });
+    if (seen) seen.rows.push(row);
+    else by.set(k.key, { ...k, rows: [row] });
   }
-  return [...by.values()].sort((a, b) => b.n - a.n);
-}
-
-/** "14 new notes", "5 documents to change", "3 releases". */
-export function changeWords(
-  c: Pick<ChangeCount, "act" | "kind" | "n">,
-  t: ReturnType<typeof objectViewsT>,
-  locale: Locale
-): string {
-  if (c.act === "release") return t("sweep.act.release", { n: c.n });
-  const noun = nounInSentence(
-    c.n === 1
-      ? resolveObjectNoun(c.kind, locale)
-      : resolveObjectNounPlural(c.kind, locale)
-  );
-  return t(`sweep.act.${c.act}`, { n: c.n, noun });
+  return [...by.values()].sort((a, b) => b.rows.length - a.rows.length);
 }
 
 /**
  * What approving ALL of these requests does, in one sentence with no full
- * stop, in the app's language: THE one place a page asks for it, so its words
- * can change in one place (the shared reader, `changeSentence` of
- * `@synap-core/types/proposals`, takes these same rows). Here it says kinds
- * and counts: "14 new notes and 1 task to remove". Read off what a request
- * would write, never off the asking agent's own summary of it.
+ * stop: the shared reading every page says it with (`changeSentence`), never
+ * the asking agent's own summary. THE one place these pages ask for it.
  */
 export function whatChanges(rows: readonly SweepRow[]): string {
-  const t = objectViewsT();
-  const words = changeCounts(rows).map((c) =>
-    changeWords(c, t, ambientCatalogLocale())
-  );
-  const last = words.pop();
-  if (last === undefined) return "";
-  return words.length === 0
-    ? last
-    : t("sweep.list.and", { first: words.join(", "), last });
+  return rows.length === 0 ? "" : changeSentence(rows);
+}
+
+/**
+ * One request in a list of its job: what it changes, when that says more than
+ * its title ("Changes the phone of the supplier “Acme”" over "Update “Acme”"),
+ * else the title. In place of it, never beside it: the name is said once. A
+ * request the list cut keeps its title: its own mark says to open it.
+ */
+export function requestLine(row: SweepRow, title: string): string {
+  if (row.listOmitted !== undefined || requestActOf(row) !== "change")
+    return title;
+  const name = row.targetName?.trim();
+  const said = whatChanges([row]);
+  return name && said.includes(name) ? said : title;
+}
+
+/** Its sentence already says it can't be undone (the pod measured it). */
+export function sentenceSaysFinal(row: SweepRow): boolean {
+  const removal = (
+    row.review as { removal?: { recoverable?: unknown } } | null | undefined
+  )?.removal;
+  return isRemoval(row) && removal?.recoverable === false;
 }
 
 export interface SweepStay {
@@ -124,8 +116,8 @@ export interface SweepStay {
 export interface SweepConfirm<R extends SweepRow = SweepRow> {
   /** What the press approves: the requests the plan sends. */
   total: number;
-  /** The same, by act and kind, most of them first. */
-  changes: ChangeCount[];
+  /** The same but the long ones (`long`), by act and kind, largest first. */
+  changes: ChangeGroup[];
   /** Taken, and cannot be undone once approved: each by its title. */
   irreversible: string[];
   /**
@@ -177,7 +169,9 @@ export function sweepConfirmOf<R extends SweepRow>(
   }
   return {
     total: plan.sweep.length,
-    changes: changeCounts(plan.sweep),
+    changes: changeGroups(
+      plan.sweep.filter((r) => r.listOmitted === undefined)
+    ),
     irreversible,
     long: plan.sweep
       .filter((r) => r.listOmitted !== undefined)

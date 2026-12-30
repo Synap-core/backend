@@ -25,6 +25,7 @@ import {
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import {
+  sentenceSaysFinal,
   whatChanges,
   type SweepConfirm,
 } from "../../../_lib/object/views/sweep-confirm-model";
@@ -164,7 +165,8 @@ function JobLine({
   const tv = objectViewsT();
   const n = group.rows.length;
   const forever = requests
-    .filter((r) => sweepMarkOf(r) === "irreversible")
+    // Named here unless its sentence says so already.
+    .filter((r) => sweepMarkOf(r) === "irreversible" && !sentenceSaysFinal(r))
     .map((r) => requestReading(r).heading);
   const href = group.door
     ? openIn({
@@ -191,7 +193,7 @@ function JobLine({
             )}
           </h3>
           <p data-job-says="" className="type-caption text-foreground/75">
-            {`${capital(whatChanges(requests))}.`}
+            {`${whatChanges(requests)}.`}
             {forever.length > 0 && (
               <span data-job-forever="" className="text-status-down">
                 {" "}

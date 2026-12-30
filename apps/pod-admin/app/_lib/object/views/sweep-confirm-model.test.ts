@@ -13,6 +13,8 @@ import {
 } from "./proposed-sweep";
 import {
   requestActOf,
+  requestLine,
+  sentenceSaysFinal,
   staysCount,
   sweepConfirmOf,
   whatChanges,
@@ -92,12 +94,12 @@ describe("sweepConfirmOf", () => {
   it("counts what the press sends, by what it does to which kind", () => {
     expect(confirm.total).toBe(5);
     expect(confirm.plan.sweep).toHaveLength(5);
-    expect(confirm.changes.reduce((n, c) => n + c.n, 0)).toBe(5);
+    expect(confirm.changes.reduce((n, c) => n + c.rows.length, 0)).toBe(5);
     expect(confirm.changes[0]).toMatchObject({
       act: "create",
       kind: "document",
-      n: 2,
     });
+    expect(confirm.changes[0]!.rows).toHaveLength(2);
     expect(confirm.releases).toBe(1);
   });
 
@@ -141,20 +143,11 @@ describe("the words of a set of changes", () => {
     expect(requestActOf(release("a"))).toBe("release");
   });
 
-  it("is one sentence, most first, in English and in French", () => {
-    const rows = [
-      row("d", { proposalType: "update" }),
-      row("a"),
-      row("b"),
-      release("ship"),
-    ];
-    expect(whatChanges(rows)).toBe(
-      "2 new documents, 1 document to change and 1 release"
-    );
+  it("is the shared sentence, in English and in French", () => {
+    const rows = [row("a"), row("b")];
+    expect(whatChanges(rows)).toBe("Adds 2 documents");
     setAmbientCatalogLocale("fr");
-    expect(whatChanges(rows)).toBe(
-      "2 documents à créer, 1 document à modifier et 1 mise en production"
-    );
+    expect(whatChanges(rows)).toBe("Ajoute 2 documents");
     expect(whatChanges([])).toBe("");
   });
 
@@ -165,7 +158,65 @@ describe("the words of a set of changes", () => {
         row("a", { proposalType: "delete", request: { summary: said } }),
         row("b", { proposalType: "delete", request: { summary: said } }),
       ])
-    ).toBe("2 documents to remove");
+    ).toBe("Deletes 2 documents");
+  });
+
+  it("a long request is named apart, never counted twice in the confirm", () => {
+    const long = row("long", { listOmitted: { operations: 2471 } });
+    const c = sweepConfirmOf({ requests: [row("a"), long] }, null);
+    expect(c.total).toBe(2);
+    expect(c.changes.flatMap((g) => g.rows.map((r) => r.id))).toEqual(["a"]);
+    expect(c.long.map((l) => l.id)).toEqual(["long"]);
+  });
+
+  it("says for the job's line only what its sentence has not said", () => {
+    const measured = { removal: { recoverable: false } };
+    const gone = row("x", { proposalType: "delete", review: measured });
+    expect(whatChanges([gone])).toContain("can’t be undone");
+    expect(sentenceSaysFinal(gone)).toBe(true);
+    expect(sentenceSaysFinal(row("y", { revertable: false }))).toBe(false);
+  });
+});
+
+describe("one request in its job's list", () => {
+  const phone = (over: Partial<SweepRow> = {}) =>
+    row("s", {
+      proposalType: "update",
+      targetType: "entity",
+      targetProfileSlug: "company",
+      targetName: "Acme",
+      data: { data: { properties: { phone: "0612345678" } } },
+      request: { data: { properties: { phone: "0612345678" } } },
+      review: {
+        changes: [
+          {
+            path: "properties.phone",
+            label: "Phone",
+            operation: "update",
+            before: "0600000000",
+            after: "0612345678",
+          },
+        ],
+      },
+      ...over,
+    });
+
+  it("says what changes in place of the title, with its name once", () => {
+    const said = requestLine(phone(), "Update “Acme”");
+    expect(said).toBe(whatChanges([phone()]));
+    expect(said.split("Acme")).toHaveLength(2);
+    expect(said.toLowerCase()).toContain("phone");
+  });
+
+  it("keeps the title when the sentence says no more, or cannot name it", () => {
+    expect(requestLine(row("a"), "Create “Doc a”")).toBe("Create “Doc a”");
+    expect(requestLine(phone({ targetName: null }), "Update")).toBe("Update");
+  });
+
+  it("keeps the title of a request the list cut: its mark says to open it", () => {
+    expect(
+      requestLine(phone({ listOmitted: { operations: 2471 } }), "Import")
+    ).toBe("Import");
   });
 });
 

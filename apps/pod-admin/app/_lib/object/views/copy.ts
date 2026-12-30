@@ -304,13 +304,6 @@ export const en = {
   "sweep.hold.irreversible": "Can’t be undone",
   "sweep.all": "Approve all {n}",
   "sweep.failed": "Not approved",
-  // What a set of requests changes, counted by act and kind. `noun` is the
-  // vocabulary's own word, in the number the count asks for.
-  "sweep.act.create": "{n} new {noun}",
-  "sweep.act.change": "{n} {noun} to change",
-  "sweep.act.remove": "{n} {noun} to remove",
-  "sweep.act.release": "{n, plural, one {# release} other {# releases}}",
-  "sweep.list.and": "{first} and {last}",
   // The one confirm before "Approve all" (`sweep-confirm.tsx`).
   "sweep.confirm.title":
     "{n, plural, one {Approve # request?} other {Approve # requests at once?}}",
@@ -318,7 +311,7 @@ export const en = {
   "sweep.confirm.go": "Approve {n}",
   "sweep.confirm.cancel": "Cancel",
   "sweep.confirm.nothing": "Nothing here can be approved in one press.",
-  "sweep.confirm.yesTo": "You say yes to",
+  "sweep.confirm.yesTo": "What your yes does",
   "sweep.confirm.forever": "Can’t be undone:",
   "sweep.confirm.long": "Long, and not all shown here. Read them first:",
   "sweep.confirm.highRisk":
@@ -709,19 +702,13 @@ export const fr: Catalog<typeof en> = {
   "sweep.hold.irreversible": "Irréversible",
   "sweep.all": "Tout approuver ({n})",
   "sweep.failed": "Non approuvées",
-  "sweep.act.create": "{n} {noun} à créer",
-  "sweep.act.change": "{n} {noun} à modifier",
-  "sweep.act.remove": "{n} {noun} à supprimer",
-  "sweep.act.release":
-    "{n, plural, one {# mise en production} other {# mises en production}}",
-  "sweep.list.and": "{first} et {last}",
   "sweep.confirm.title":
     "{n, plural, one {Approuver # demande ?} other {Approuver # demandes d’un coup ?}}",
   "sweep.confirm.titleFrom": "En approuver {n} dans « {name} » ?",
   "sweep.confirm.go": "Approuver {n}",
   "sweep.confirm.cancel": "Annuler",
   "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
-  "sweep.confirm.yesTo": "Vous dites oui à",
+  "sweep.confirm.yesTo": "Ce que fait votre accord",
   "sweep.confirm.forever": "Irréversible :",
   "sweep.confirm.long":
     "Longues, et pas entièrement affichées ici. À lire d’abord :",

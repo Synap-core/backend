@@ -13,14 +13,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { Check, Info, TriangleAlert } from "lucide-react";
-import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import { objectPage } from "../content/markdown-model";
 import { kindIcon } from "../kind-icon";
 import { objectViewsT } from "./copy";
 import {
-  changeWords,
   staysCount,
+  whatChanges,
   type SweepConfirm,
   type SweepStay,
 } from "./sweep-confirm-model";
@@ -112,32 +111,32 @@ function Taken({
   onRead?: (id: string, title: string) => void;
 }) {
   const t = objectViewsT();
-  const locale = useConsoleLocale();
   return (
     <div className="flex flex-col gap-2">
-      <p className={HEAD}>{t("sweep.confirm.yesTo")}</p>
-      <ul
-        data-sweep-changes=""
-        className={`grid gap-x-6 gap-y-1.5 ${
-          confirm.changes.length > 4 ? "sm:grid-cols-2" : ""
-        }`}
-      >
-        {confirm.changes.map((c) => {
-          const Icon = kindIcon(c.kind);
-          return (
-            <li
-              key={c.key}
-              className="flex items-center gap-2 type-caption text-foreground"
-            >
-              <Icon
-                aria-hidden
-                className="h-3.5 w-3.5 shrink-0 text-foreground/55"
-              />
-              {changeWords(c, t, locale)}
-            </li>
-          );
-        })}
-      </ul>
+      {confirm.changes.length > 0 && (
+        <>
+          <p className={HEAD}>{t("sweep.confirm.yesTo")}</p>
+          <ul data-sweep-changes="" className="flex flex-col gap-1.5">
+            {confirm.changes.map((c) => {
+              const Icon = kindIcon(c.kind);
+              return (
+                <li
+                  key={c.key}
+                  className="flex items-start gap-2 type-caption text-foreground"
+                >
+                  <Icon
+                    aria-hidden
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/55"
+                  />
+                  <span className="min-w-0 break-words">
+                    {whatChanges(c.rows)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       {confirm.irreversible.length > 0 && (
         <div
           data-sweep-irreversible=""

@@ -103,6 +103,7 @@ import {
 } from "../../../_lib/object/views/proposed-sweep";
 import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
 import {
+  requestLine,
   sweepConfirmOf,
   type SweepConfirm,
 } from "../../../_lib/object/views/sweep-confirm-model";
@@ -510,10 +511,11 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   }
 
   const activeKey = open ? detailKey(open.detail) : null;
-  const drawRow = (row: ReviewRow, selectable: boolean) => (
+  /** `title`: what the row says; it still opens under the request's own. */
+  const drawRow = (row: ReviewRow, selectable: boolean, title = row.title) => (
     <ReviewListRow
       key={row.key}
-      row={row}
+      row={{ ...row, title }}
       active={
         activeKey !== null &&
         row.detail !== null &&
@@ -830,7 +832,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                     }
                     onCancel={() => setAsking(null)}
                     onRead={readRequest}
-                    renderRow={(row) => drawRow(row, true)}
+                    renderRow={(row) => {
+                      const request = requestById.get(row.batchIds?.[0] ?? "");
+                      return drawRow(
+                        row,
+                        true,
+                        request && requestLine(request, row.title)
+                      );
+                    }}
                   />
                   {pending.data?.pagination.hasMore && (
                     <p className="type-meta text-foreground/65">
