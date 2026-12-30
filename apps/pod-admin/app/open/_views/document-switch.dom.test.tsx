@@ -461,37 +461,26 @@ describe("the switch, on a page made from it", () => {
       held.push(go);
       return true;
     });
-    // The browser's own following of a link is not the page's to do here.
-    const left: boolean[] = [];
-    const follow = (e: Event) => {
-      left.push(!e.defaultPrevented);
-      e.preventDefault();
+    /** Whether the click was left to the browser, which opens the new tab. */
+    const leftToBrowser = async (el: Element) => {
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        metaKey: true,
+      });
+      await act(async () => void el.dispatchEvent(click));
+      return !click.defaultPrevented;
     };
-    window.addEventListener("click", follow);
-    const inNewTab = (el: Element) =>
-      act(
-        async () =>
-          void el.dispatchEvent(
-            new MouseEvent("click", {
-              bubbles: true,
-              cancelable: true,
-              metaKey: true,
-            })
-          )
-      );
     try {
       await show(DECK);
-      await inNewTab(part("document")!);
+      expect(await leftToBrowser(part("document")!)).toBe(true);
       await press(part("list"));
-      left.length = 1;
       const row = item("Page · Report")!;
       expect(row.getAttribute("href")).toBe("/open/document/p0");
-      await inNewTab(row);
-      expect(left).toEqual([true, true]);
+      expect(await leftToBrowser(row)).toBe(true);
       expect(held).toEqual([]);
       expect(h.went).toEqual([]);
     } finally {
-      window.removeEventListener("click", follow);
       letGo();
     }
   });
