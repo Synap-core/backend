@@ -125,7 +125,7 @@ const choose = (ws: string, cellKey: string) =>
     workspaceId: ws,
     profileSlug: KIND,
     slot: "detail",
-    ref: { kind: "cell", cellKey },
+    ref: { kind: "cell", cellKey, props: {} },
     scope: "workspace",
   });
 const apply = (ws: string, definition: never) =>
@@ -202,7 +202,7 @@ describe("the template's pages for its kinds on an update", () => {
       workspaceId: ws,
       profileSlug: KIND,
       slot: "detail",
-      ref: { kind: "cell", cellKey: THEIRS },
+      ref: { kind: "cell", cellKey: THEIRS, props: {} },
       scope: "user",
     });
     expect(actOf(await apply(ws, pageA))).toEqual(["set"]);

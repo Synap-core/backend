@@ -45,6 +45,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import type { RendererRef } from "@synap-core/types/renderer-ref";
 import type { WorkspaceKindPage } from "@synap-core/types/workspaces";
 
 import { setProfileRenderer } from "../profiles/set-profile-renderer.js";
@@ -196,7 +197,7 @@ export async function applyTemplateKindPages(input: {
   if (!packageSlug) return plans;
   for (const plan of plans) {
     const key = kindPageKey(plan.kind);
-    const bind = (ref: { kind: "cell"; cellKey: string } | null) =>
+    const bind = (ref: RendererRef | null) =>
       setProfileRenderer({
         userId,
         workspaceId,
@@ -206,7 +207,7 @@ export async function applyTemplateKindPages(input: {
         scope: "workspace",
       });
     if (plan.act === "set" || plan.act === "replace") {
-      await bind({ kind: "cell", cellKey: plan.cellKey });
+      await bind({ kind: "cell", cellKey: plan.cellKey, props: {} });
       await setTemplateGivenValue(db, {
         workspaceId,
         packageSlug,
