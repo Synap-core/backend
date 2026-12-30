@@ -33383,6 +33383,13 @@ export interface SessionRunner {
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
 /** The agent on a session, named in the one attribution order (S10). */
 export interface HolderAgent {
 	agentUserId: string;
@@ -63169,6 +63176,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
 			} & Partial<SessionWorkedBy>)[];
+		}>;
+		liveRunners: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				runners: LiveRunner[];
+			};
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
