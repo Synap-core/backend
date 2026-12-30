@@ -306,12 +306,14 @@ export async function retireAcceptFactProposals(input: {
   userId: string;
   factKey: string;
   exceptProposalId?: string;
+  /** Default `record_landed`; `request_changed`: it is not asked any more. */
+  why?: "record_landed" | "request_changed";
 }): Promise<string[]> {
   try {
     const ended = await transitionProposal(db, {
       to: ProposalStatus.WITHDRAWN,
       from: [ProposalStatus.PENDING],
-      ended: { reason: "record_landed" },
+      ended: { reason: input.why ?? "record_landed" },
       set: { ...endedByNoPersonSet(), updatedAt: new Date() },
       where: and(
         eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),

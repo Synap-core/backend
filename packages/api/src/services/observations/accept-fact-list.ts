@@ -11,6 +11,9 @@
  * names an older one, or none, is refused (`assertRevisedProposalBound`).
  * Joining takes the lock an approval holds, so it never lands inside one.
  *
+ * A request that asked about one of them alone (filed before the lists) is
+ * replaced by the list it joins, unless a person already touched it.
+ *
  * It ends by itself: a fact that is settled leaves the list
  * ({@link dropListedFact}), and the last one ends the request.
  */
@@ -22,6 +25,7 @@ import {
   endedByNoPersonSet,
   eq,
   gte,
+  NOT_TOUCHED_BY_A_PERSON,
   or,
   ProposalStatus,
   proposals,
@@ -185,7 +189,7 @@ export interface ListAcceptFactInput extends Omit<
 
 /**
  * Put a fact on its place's one pending request, filing it when none is open.
- * A fact a request already asks about is left where it is.
+ * A request about this one fact is replaced by the list.
  */
 export async function listAcceptFact(
   input: ListAcceptFactInput
@@ -207,16 +211,27 @@ export async function listAcceptFact(
 
   const outcome = await db.transaction(async (tx) => {
     await lockAcceptFact(tx, userId, placeKey);
-    const [asked] = await tx
+    const alone = and(
+      asksAbout(userId, key, about),
+      eq(proposals.status, ProposalStatus.PENDING),
+      drizzleSql`jsonb_typeof(${proposals.data}->'items') IS DISTINCT FROM 'array'`
+    );
+    const [touched] = await tx
       .select({ id: proposals.id })
       .from(proposals)
-      .where(
-        and(
-          asksAbout(userId, key, about),
-          eq(proposals.status, ProposalStatus.PENDING)
-        )
-      )
+      .where(and(alone, drizzleSql`NOT (${NOT_TOUCHED_BY_A_PERSON})`))
       .limit(1);
+    if (touched) return { proposalId: touched.id };
+    /** The list holds it now: the request about it alone ends, naming the list. */
+    const replaceAlone = async (listId: string) => {
+      await transitionProposal(tx, {
+        to: ProposalStatus.WITHDRAWN,
+        from: [ProposalStatus.PENDING],
+        ended: { reason: "superseded", supersededBy: listId },
+        set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+        where: alone,
+      });
+    };
     const [open] = await tx
       .select({ id: proposals.id })
       .from(proposals)
@@ -229,7 +244,6 @@ export async function listAcceptFact(
         )
       )
       .limit(1);
-    if (asked && asked.id !== open?.id) return { proposalId: asked.id };
     if (open) {
       // The approval's own lock, then the row as it is now.
       await takeProposalApplyLock(tx, open.id);
@@ -272,6 +286,7 @@ export async function listAcceptFact(
             })
             .where(eq(proposals.id, open.id));
         }
+        if (items.some((i) => i.ref === about)) await replaceAlone(open.id);
         return { proposalId: open.id };
       }
     }
@@ -299,6 +314,7 @@ export async function listAcceptFact(
       notificationDescription: title,
     };
     const proposal = await createPendingProposal(filing, tx);
+    await replaceAlone(proposal.id);
     return { proposalId: proposal.id, filed: { proposal, filing } };
   });
   if ("filed" in outcome && outcome.filed) {

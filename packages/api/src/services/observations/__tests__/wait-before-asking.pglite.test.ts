@@ -175,6 +175,8 @@ import {
   CHECK_AGAIN_SECONDS,
   CONNECTION_CHECK_SECONDS,
 } from "../../dev-loop/ask-after-wait.js";
+import { coverPendingAsks } from "../../dev-loop/cover-pending-asks.js";
+import { proposeAcceptFact } from "../accept-unverified-fact.js";
 import { VERIFIED_COPY_WAIT_MS } from "../wait-before-asking.js";
 import { assertRevisedProposalBound } from "../../../utils/reviewed-revision.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -648,5 +650,115 @@ describe("merges GitHub can't be asked about", () => {
     await tickAfter(LATER);
     expect(await requests()).toMatchObject([{ status: "rejected" }]);
     expect(await askWaits()).toMatchObject([{ outcome_code: "answered" }]);
+  });
+});
+
+describe("requests filed before the pod could ask GitHub", () => {
+  /** One request about one merge, as they were filed, and what waits on it. */
+  const old = async (number: number, over: Record<string, unknown> = {}) => {
+    const blocked = await blockedOn(`pr:${REPO}#${number}`);
+    const { id } = await unverified(merged(number));
+    h.sent.length = 0;
+    const { proposalId } = await proposeAcceptFact({
+      userId: USER,
+      eventId: id,
+      factKey: `dev.pr_merged:${REPO.toLowerCase()}#${number}@${AT.toISOString()}`,
+      fact: {
+        type: "dev.pr_merged",
+        subjectRef: `${REPO}#${number}`,
+        subjectType: "observation",
+        data: merged(number),
+        occurredAt: AT.toISOString(),
+        workspaceId: null,
+        ...over,
+      },
+      title: "An unverified source says it merged: accept it?",
+      reasoning: "r",
+    });
+    return { blocked, proposalId };
+  };
+  const answer = (over: Record<string, unknown> = {}) => ({
+    status: 200,
+    body: {
+      state: "closed",
+      merged: true,
+      merged_at: "2026-12-01T09:30:00Z",
+      closed_at: "2026-12-01T09:30:00Z",
+      head: { ref: "x", sha: "d".repeat(40), repo: { full_name: REPO } },
+      base: { ref: "main", repo: { full_name: REPO, default_branch: "main" } },
+      ...over,
+    },
+  });
+  const pass = async () => {
+    const did = await coverPendingAsks();
+    await run(WAITS_QUEUE);
+    return did;
+  };
+  const row = async (id: string) =>
+    (
+      await q<{ status: string; ended: Record<string, unknown> | null }>(
+        `select status, data->'ended' as ended from proposals where id = $1`,
+        [id]
+      )
+    )[0]!;
+
+  it("GitHub says it merged: the request ends and what waited moves", async () => {
+    h.covers = [REPO];
+    h.change = answer();
+    const { blocked, proposalId } = await old(60);
+    expect(await pass()).toEqual({ checked: 1, armed: 1 });
+    expect(await row(proposalId)).toMatchObject({
+      status: "withdrawn",
+      ended: { reason: "record_landed" },
+    });
+    expect(await stateOf(blocked)).toBe("fired");
+  });
+
+  it("GitHub says it did not: the request ends and nothing moves", async () => {
+    h.covers = [REPO];
+    h.change = answer({ merged: false, merged_at: null });
+    const { blocked, proposalId } = await old(61);
+    await pass();
+    expect(await row(proposalId)).toMatchObject({
+      status: "withdrawn",
+      ended: { reason: "request_changed" },
+    });
+    expect(await stateOf(blocked)).toBe("waiting");
+  });
+
+  it("GitHub can't be asked: they become their repository's one request, told once", async () => {
+    const first = await old(62);
+    const second = await old(63);
+    h.told.length = 0;
+    await pass();
+    const open = await q<{ id: string; data: { items: unknown[] } }>(
+      `select id, data from proposals where target_type = 'observation' and status = 'pending'`
+    );
+    expect(open).toHaveLength(1);
+    expect(open[0]!.data.items).toHaveLength(2);
+    expect(h.told).toEqual([open[0]!.id]);
+    for (const { proposalId } of [first, second]) {
+      expect(await row(proposalId)).toMatchObject({
+        status: "withdrawn",
+        ended: { reason: "superseded", supersededBy: open[0]!.id },
+      });
+    }
+  });
+
+  it("one a person commented on stays as it is, and each is covered once", async () => {
+    const { proposalId } = await old(64);
+    await q(
+      `update proposals set comments = '[{"text":"looking"}]'::jsonb where id = $1`,
+      [proposalId]
+    );
+    await pass();
+    expect((await row(proposalId)).status).toBe("pending");
+    expect(await pass()).toEqual({ checked: 0, armed: 0 });
+  });
+
+  it("a request about anything else is not touched", async () => {
+    const { proposalId } = await old(65, { type: "ci.finished" });
+    expect(await pass()).toEqual({ checked: 0, armed: 0 });
+    expect((await row(proposalId)).status).toBe("pending");
   });
 });

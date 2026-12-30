@@ -109,6 +109,9 @@ const SWEEPS = {
   },
 } as const;
 
+/** The facts whose truth GitHub can be asked: a change merged, or closed. */
+export const CHECKED_FACT_TYPES: string[] = Object.keys(SWEEPS);
+
 const sweepOf = (type: string) =>
   Object.hasOwn(SWEEPS, type) ? SWEEPS[type as keyof typeof SWEEPS] : null;
 

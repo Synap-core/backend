@@ -59,19 +59,15 @@ const hasRun = (wait: { untilRef: string; untilAt: Date | null }): boolean =>
   wait.untilAt !== null &&
   wait.untilRef !== `date:${wait.untilAt.toISOString()}`;
 
-/** It is not asked about any more: off its repository's request, if on one. */
-async function endUnasked(
+/** No request asks about it any more, alone or in its repository's list. */
+async function endRequests(
   fact: FollowedFact,
-  outcomeCode: string
-): Promise<WaitRunResult> {
-  if (fact.factKey) {
-    await dropListedFact({
-      userId: fact.userId,
-      factKey: fact.factKey,
-      why: "request_changed",
-    });
-  }
-  return { status: "lost", outcomeCode };
+  why: "record_landed" | "request_changed"
+): Promise<void> {
+  if (!fact.factKey) return;
+  const ended = { userId: fact.userId, factKey: fact.factKey, why };
+  await retireAcceptFactProposals(ended);
+  await dropListedFact(ended);
 }
 
 /** Ask the person; a copy recorded while this filed did not see the request yet. */
@@ -80,10 +76,8 @@ async function ask(
   unchecked?: Parameters<typeof askAboutUnverifiedFact>[1]
 ): Promise<boolean> {
   const { proposal } = await askAboutUnverifiedFact(fact, unchecked);
-  if (proposal && fact.factKey && (await hasVerifiedCopy(fact))) {
-    const settled = { userId: fact.userId, factKey: fact.factKey };
-    await retireAcceptFactProposals(settled);
-    await dropListedFact({ ...settled, why: "record_landed" });
+  if (proposal && (await hasVerifiedCopy(fact))) {
+    await endRequests(fact, "record_landed");
   }
   return proposal !== null;
 }
@@ -106,7 +100,8 @@ async function checkThenAsk(
   if (!(await judgeAssertedFact(claim)).wouldAct) {
     // Its rooms still hear what it says, as they do when nothing is asked.
     if (!standing) await ask(fact);
-    return endUnasked(fact, "nothing_waits");
+    await endRequests(fact, "request_changed");
+    return { status: "lost", outcomeCode: "nothing_waits" };
   }
   const check = await askGithubAboutChange({
     userId: fact.userId,
@@ -122,13 +117,7 @@ async function checkThenAsk(
       trust: "system",
       grant: null,
     });
-    if (fact.factKey) {
-      await dropListedFact({
-        userId: fact.userId,
-        factKey: fact.factKey,
-        why: "record_landed",
-      });
-    }
+    await endRequests(fact, "record_landed");
     return { status: "applied", outcomeCode: "confirmed" };
   }
   if (check.status === "denied") {
@@ -136,7 +125,8 @@ async function checkThenAsk(
       { eventId: fact.eventId, factKey: fact.factKey, says: claim.kind },
       "an unverified source said something GitHub says is not so: dropped"
     );
-    return endUnasked(fact, "denied");
+    await endRequests(fact, "request_changed");
+    return { status: "lost", outcomeCode: "denied" };
   }
   if (check.transient && !retried) {
     return { status: "again", afterSeconds: CHECK_AGAIN_SECONDS };
@@ -163,7 +153,10 @@ export const askAboutFactWaitEffect: WaitEffectOutside = {
   async run({ wait, effect }) {
     const fact = effect.params?.fact as FollowedFact | undefined;
     if (!fact) return { status: "lost", outcomeCode: "no_fact" };
-    if (await hasVerifiedCopy(fact)) return endUnasked(fact, "verified_copy");
+    if (await hasVerifiedCopy(fact)) {
+      await endRequests(fact, "record_landed");
+      return { status: "lost", outcomeCode: "verified_copy" };
+    }
     const claim = assertedInputOf(fact);
     if (claim?.kind) {
       return checkThenAsk(fact, { ...claim, kind: claim.kind }, hasRun(wait));
