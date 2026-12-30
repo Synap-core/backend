@@ -104,12 +104,12 @@ export async function heldRooms(sessionId: string, userId: string) {
   // Most sessions hold no room, and planning the reader check costs far more
   // than this read. It only answers "is there one": rows come from the checked
   // read below, never from here.
-  const [any] = await db
+  const [held] = await db
     .select({ channelId: channels.id })
     .from(channels)
     .where(and(...named))
     .limit(1);
-  if (!any) return [];
+  if (!held) return [];
   const rows = await db
     .select({
       channelId: channels.id,
