@@ -282,7 +282,11 @@ const refusedShares = () => pod.refused.filter((p) => p.startsWith("shares."));
 
 it("a view's page shares it: check, preview, send, what they open, stop", async () => {
   const page = await open(<ViewView id={VIEW} />);
-  await shows(page, "Share with a person");
+  // The form is drawn once the pod said who has a copy OF THIS VIEW.
+  await vi.waitFor(() =>
+    expect(inputsOf("shares.listViewCopies")).toContainEqual({ viewId: VIEW })
+  );
+  await shows(page, "Someone on your team here sees the live view.");
 
   // Check: the person, by the address typed; what they would get is said.
   await act(async () => {

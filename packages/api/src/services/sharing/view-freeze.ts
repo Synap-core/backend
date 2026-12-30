@@ -248,7 +248,7 @@ export function mayCopy(key: string, fields: FieldsByKind): boolean {
   return (
     all.length > 0 &&
     all.every(
-      (f) => !POINTS_ELSEWHERE.has(kindOf(f))
+      (f) => COPYABLE_TYPES.has(f.valueType) && !POINTS_ELSEWHERE.has(kindOf(f))
     )
   );
 }

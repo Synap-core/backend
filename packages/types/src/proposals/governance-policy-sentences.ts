@@ -187,7 +187,7 @@ export interface ReasonedRequest {
  * what a share does.
  */
 const asksToShare = (code: string, { targetType }: ReasonedRequest) =>
-  code === "ADMIN" && targetType === "never";
+  code === "ADMIN" && targetType === "share";
 
 /**
  * The engine's sentences as they read until 2026-10-21. Proposals written
