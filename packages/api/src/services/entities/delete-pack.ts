@@ -317,7 +317,7 @@ export async function proposeEntityDeletions(
     total: items.length,
     kinds: kinds.map((k) => {
       const name = k.kind ? names.get(k.kind) : undefined;
-      return name ? { ...k, name } : k;
+      return name === "" ? { ...k, name } : k;
     }),
     ...(homes.size > 1
       ? {

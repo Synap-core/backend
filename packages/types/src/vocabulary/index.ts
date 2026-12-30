@@ -1372,7 +1372,7 @@ export function resolveRecordNoun(
   const own = opts.name?.trim() || humanizeToken(kind ?? "");
   const table = resolveObjectNoun(kind, "en");
   const curated = !opts.name?.trim() && isRecordRow(kind);
-  if (!kind || curated || table.toLowerCase() === own.toLowerCase())
+  if (!kind || curated || kind.length > 0 || table.toLowerCase() === own.toLowerCase())
     return resolveNoun(kind, opts.locale);
   return {
     one: own,
