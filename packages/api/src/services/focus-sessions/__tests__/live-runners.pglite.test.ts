@@ -26,13 +26,17 @@ import {
   allSchemaTables,
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
+import { db } from "@synap/database";
 import { loadLiveRunners } from "../session-runners.js";
+import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 
 const OWNER = randomUUID();
 const OTHER = randomUUID();
 const ONE = randomUUID();
 const TWO = randomUUID();
 const THEIRS = randomUUID();
+/** The owner's, holding only a row stamped as the other person's. */
+const STRAY = randomUUID();
 const KEY = randomUUID();
 
 let client: PGlite;
@@ -73,12 +77,17 @@ beforeAll(async () => {
   await session(ONE, OWNER, "First");
   await session(TWO, OWNER, "Second");
   await session(THEIRS, OTHER, "Not mine");
+  await session(STRAY, OWNER, "Stray");
   // One conversation on two sessions; the newer row says `idle`.
   await runner(ONE, OWNER, "a", 60);
   await runner(TWO, OWNER, "a", 10, "idle");
   await runner(ONE, OWNER, "ended", 5, "ended");
   await runner(ONE, OWNER, "silent", 3600);
   await runner(THEIRS, OTHER, "theirs", 5);
+  // Never written by the stamp, which checks the owner: each of the read's two
+  // owner filters holds on its own.
+  await runner(THEIRS, OWNER, "on-their-session", 5);
+  await runner(STRAY, OTHER, "their-row", 5);
 });
 
 describe("loadLiveRunners", () => {
@@ -93,8 +102,34 @@ describe("loadLiveRunners", () => {
     ).toEqual([["a", "idle", ["First", "Second"]]]);
   });
 
-  it("another person's runners are theirs", async () => {
-    const runners = await loadLiveRunners(OTHER);
-    expect(runners.map((r) => r.conversationId)).toEqual(["theirs"]);
+  it("never shows another person's runners, nor a runner on their session", async () => {
+    const shown = (await loadLiveRunners(OWNER)).map((r) => r.conversationId);
+    expect(shown).not.toContain("theirs");
+    expect(shown).not.toContain("on-their-session");
+    expect(shown).not.toContain("their-row");
+  });
+});
+
+describe("focusSessions.liveRunners", () => {
+  const caller = (agent: boolean) =>
+    focusSessionsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId: OWNER,
+      ...(agent
+        ? { keyType: "hub_inbound", agentUserId: randomUUID() }
+        : { session: { id: "s" } }),
+    } as never);
+
+  it("answers the person signed in", async () => {
+    const { runners } = await caller(false).liveRunners();
+    expect(runners.map((r) => r.conversationId)).toEqual(["a"]);
+  });
+
+  it("refuses an agent's key, which reads as its person", async () => {
+    await expect(caller(true).liveRunners()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Only the person can list what is running.",
+    });
   });
 });
