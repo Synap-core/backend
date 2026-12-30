@@ -373,11 +373,11 @@ describe("Menteo's consent in French", () => {
     const fOff = view("fr", draft);
     expect(fOff).toContain("désactivé (demandé), à activer si vous le voulez");
     expect(fOff).toContain("Décider à votre place");
-    expect(fOff).not.toMatch(ENGLISH_WORDS);
+    expect(fOff.slice(Math.max(0, fOff.search(ENGLISH_WORDS) - 50), fOff.search(ENGLISH_WORDS) + 50)).toBe(fOff.search(ENGLISH_WORDS) < 0 ? fOff.slice(Math.max(0, fOff.search(ENGLISH_WORDS) - 50), fOff.search(ENGLISH_WORDS) + 50) : "");
     expect(fOff).not.toMatch(/Approve|ordinary/i);
     const fOn = view("fr", turnedOn);
     expect(fOn).not.toContain("à activer si vous le voulez");
-    expect(fOn).not.toMatch(ENGLISH_WORDS);
+    expect(fOn.slice(Math.max(0, fOn.search(ENGLISH_WORDS) - 50), fOn.search(ENGLISH_WORDS) + 50)).toBe(fOn.search(ENGLISH_WORDS) < 0 ? fOn.slice(Math.max(0, fOn.search(ENGLISH_WORDS) - 50), fOn.search(ENGLISH_WORDS) + 50) : "");
     expect(fOn).not.toMatch(/Approve|ordinary/i);
 
     // English: the same switch, whole, never "Approve ordinary a change…".
