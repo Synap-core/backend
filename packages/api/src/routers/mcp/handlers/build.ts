@@ -35,7 +35,11 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { revisionReplyFields } from "../../hub-protocol/rest/_codecs/proposal.js";
 import { proposals } from "@synap/database/schema";
-import { checkCellPlacement } from "../../../services/cells/place-cell-on-view.js";
+import {
+  agentMayPlace,
+  checkCellPlacement,
+  requestCellPlacement,
+} from "../../../services/cells/place-cell-on-view.js";
 import type { RendererRef } from "@synap/database";
 import {
   RENDERER_TARGETS,
@@ -619,6 +623,10 @@ export const buildHandlers = {
     // apply inline via the ONE door.
     const { defineCell } =
       await import("../../../services/cells/define-cell.js");
+    // The tile changes a view: for an agent, the settings on that decide.
+    const placeNow = placeOn
+      ? await agentMayPlace(placeOn, { userId, agentUserId })
+      : false;
     const result = await defineCell({
       name: args.name,
       rendererSource: args.rendererSource,
@@ -626,11 +634,32 @@ export const buildHandlers = {
       description: args.description,
       viewTypes: args.viewTypes,
       contentKind: args.contentKind,
-      placeOn: args.placeOn,
+      placeOn: placeNow ? args.placeOn : undefined,
       ...declaredFields,
       userId,
     });
-    return ok({ status: result.changeType, ...result });
+    const placement =
+      placeOn && !placeNow
+        ? await requestCellPlacement({
+            viewId: placeOn.viewId,
+            cellId: result.id,
+            typeKey: result.typeKey,
+            userId,
+            updateView: (change) =>
+              ctx.caller.views.updateView({
+                ...change,
+                ...(agentUserId ? { agentUserId } : {}),
+                ...(readReasoning(args)
+                  ? { reasoning: readReasoning(args) }
+                  : {}),
+              }),
+          })
+        : undefined;
+    return ok({
+      status: result.changeType,
+      ...result,
+      ...(placement ? { placement } : {}),
+    });
   },
   synap_promote_cell_to_renderer: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;

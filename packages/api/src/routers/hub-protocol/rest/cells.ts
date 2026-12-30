@@ -32,6 +32,7 @@ import {
   NamespacedTypeKeyError,
 } from "../../../services/cells/namespaced-type-key.js";
 import {
+  getCaller,
   hasScope,
   logger,
   verifyWorkspaceReadAccess,
@@ -46,8 +47,10 @@ import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { grantReadPredicate } from "../../../access/grant-read.js";
 import {
+  agentMayPlace,
   CellPlacementSchema,
   checkCellPlacement,
+  requestCellPlacement,
 } from "../../../services/cells/place-cell-on-view.js";
 
 // deps validation now lives INSIDE the defineCell door (security review
@@ -608,7 +611,11 @@ export function registerCellsRoutes(app: HubHono): void {
         }
       }
 
-      const { typeKey, placed } = await defineCell({
+      // The tile changes a view: for an agent, the settings on that decide.
+      const placeNow = placeOn
+        ? await agentMayPlace(placeOn, { userId: userId ?? "", agentUserId })
+        : false;
+      const { id, typeKey, placed } = await defineCell({
         name,
         rendererSource,
         workspaceId: workspaceId ?? null,
@@ -618,16 +625,32 @@ export function registerCellsRoutes(app: HubHono): void {
         deps,
         viewTypes,
         contentKind,
-        placeOn,
+        placeOn: placeNow ? placeOn : undefined,
         ...declaredFields,
         userId: userId ?? "",
       });
+      const placement =
+        placeOn && !placeNow
+          ? await requestCellPlacement({
+              viewId: placeOn.viewId,
+              cellId: id,
+              typeKey,
+              userId: userId ?? "",
+              updateView: async (change) =>
+                (await getCaller(c)).views.updateView({
+                  ...change,
+                  agentUserId,
+                  reasoning,
+                }),
+            })
+          : undefined;
 
       return c.json(
         {
           success: true,
           typeKey,
           ...(placed ? { placed } : {}),
+          ...(placement ? { placement } : {}),
           ...(advice.length > 0 ? { advice } : {}),
         },
         201

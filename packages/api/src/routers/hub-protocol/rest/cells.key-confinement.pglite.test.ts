@@ -134,6 +134,7 @@ import {
 import { registerCellExecutors } from "../../proposals/executors/cell.js";
 import { registerCellsRoutes } from "./cells.js";
 import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
+import { hubViewsRouter } from "../views.js";
 import type { Context } from "../../../context.js";
 import { buildHandlers } from "../../mcp/handlers/build.js";
 import type { McpToolContext } from "../../mcp/handlers/shared.js";
@@ -557,27 +558,49 @@ describe("the pod's settings decide an agent's cell", () => {
   });
 
   type Who = { asUser: string; agentUserId: string };
-  type Reply = { status?: string; proposalId?: string };
-  const viaRest = async (name: string, who: Who): Promise<Reply> => {
+  type Reply = {
+    status?: string;
+    proposalId?: string;
+    placed?: { viewId: string };
+    placement?: {
+      status: string;
+      message: string;
+      proposalId?: string;
+      reviewUrl?: string;
+    };
+  };
+  type PlaceOn = { viewId: string };
+  const viaRest = async (
+    name: string,
+    who: Who,
+    placeOn?: PlaceOn
+  ): Promise<Reply> => {
     const res = await call("POST", "/cells/define", {
       ...who,
       grant: AI_PRESET,
-      body: { name, rendererSource: SOURCE, workspaceId: WS },
+      body: { name, rendererSource: SOURCE, workspaceId: WS, placeOn },
     });
     const body = (await res.json()) as Reply & { error?: string };
     expect([201, 202], body.error).toContain(res.status);
-    return res.status === 201 ? { status: "written" } : body;
+    return res.status === 201 ? { ...body, status: "written" } : body;
   };
-  const viaMcp = (name: string, who: Who): Promise<Reply> =>
+  const viaMcp = (name: string, who: Who, placeOn?: PlaceOn): Promise<Reply> =>
     runWithActingAgent(who.agentUserId, () =>
       runWithGrant(AI_PRESET, async () => {
         const res = await buildHandlers.synap_create_cell!({
           toolName: "synap_create_cell",
-          args: { name, rendererSource: SOURCE, workspaceId: WS },
+          args: { name, rendererSource: SOURCE, workspaceId: WS, placeOn },
           userId: who.asUser,
           agentUserId: who.agentUserId,
           apiKeyScopes: ["mcp.write"],
-          caller: {} as McpToolContext["caller"],
+          caller: {
+            views: hubViewsRouter.createCaller({
+              authenticated: true as const,
+              userId: who.asUser,
+              agentUserId: who.agentUserId,
+              scopes: ["hub-protocol.read", "hub-protocol.write"],
+            } as unknown as Context),
+          } as unknown as McpToolContext["caller"],
           lensCaller: {} as McpToolContext["lensCaller"],
           workspaceAccessible: true,
         } as McpToolContext);
@@ -585,7 +608,7 @@ describe("the pod's settings decide an agent's cell", () => {
           (res.content?.[0] as { text: string }).text
         ) as Reply;
         return body.status === "created" || body.status === "updated"
-          ? { status: "written" }
+          ? { ...body, status: "written" }
           : body;
       })
     );
@@ -691,6 +714,104 @@ describe("the pod's settings decide an agent's cell", () => {
       expect(await cellAt(`editor-agent-${key}`)).toBeUndefined();
     }
   );
+
+  // `placeOn` also changes a view: the settings on `view.update` decide that
+  // half, whatever they say of the cell.
+  describe.each(DOORS.slice(0, 2))("%s with placeOn", (_label, key, door) => {
+    const VIEW = randomUUID();
+    const tiles = async () =>
+      (
+        await q<{ config: { blocks: Array<{ widgetType: string }> } }>(
+          `select config from views where id = $1`,
+          [VIEW]
+        )
+      ).rows[0]!.config.blocks.map((b) => b.widgetType);
+    const viewProposals = async () =>
+      (
+        await q<{ id: string; status: string; data: unknown }>(
+          `select id, status, data from proposals where target_type = 'view' and target_id = $1 and status = 'pending'`,
+          [VIEW]
+        )
+      ).rows;
+
+    beforeAll(async () => {
+      await q(
+        `insert into views (id, user_id, workspace_id, name, type, category, config, metadata)
+         values ($1, $2, $3, 'Health', 'bento', 'composite', '{"blocks":[]}'::jsonb, '{}'::jsonb)`,
+        [VIEW, ADMIN, WS]
+      );
+    });
+    beforeEach(async () => {
+      await q(
+        `update views set config = '{"blocks":[]}'::jsonb where id = $1`,
+        [VIEW]
+      );
+      await q(`delete from proposals where target_type = 'view'`);
+    });
+
+    it("views may change by themselves: the cell and its tile, one act", async () => {
+      const reply = await door(`Tile yes ${key}`, OWNERS_AGENT, {
+        viewId: VIEW,
+      });
+      expect(reply.status).toBe("written");
+      expect(reply.placed?.viewId).toBe(VIEW);
+      expect(reply).not.toHaveProperty("placement");
+      expect(await tiles()).toEqual([`generated:tile-yes-${key}`]);
+      expect(await viewProposals()).toHaveLength(0);
+    });
+
+    it("view changes ask first: the cell is made, its tile is a proposal; made again once placed, nothing is filed", async () => {
+      await rule("view.update", "propose", ADMIN);
+      const name = `Tile asks ${key}`;
+      const typeKey = `generated:tile-asks-${key}`;
+      const reply = await door(name, OWNERS_AGENT, { viewId: VIEW });
+      expect(reply.status).toBe("written");
+      expect(await cellAt(typeKey)).toEqual(WRITTEN);
+      expect(await tiles()).toEqual([]);
+      const [filed, ...more] = await viewProposals();
+      expect(more).toEqual([]);
+      expect(reply.placement).toMatchObject({
+        status: "proposed",
+        proposalId: filed!.id,
+        reviewUrl: expect.stringContaining(filed!.id),
+        message: expect.stringContaining("The cell is made."),
+      });
+      expect(JSON.stringify(filed!.data)).toContain(typeKey);
+
+      await q(`delete from proposals where target_type = 'view'`);
+      await q(`update views set config = $1::jsonb where id = $2`, [
+        JSON.stringify({
+          blocks: [
+            {
+              id: "t1",
+              kind: "widget",
+              widgetType: typeKey,
+              pos: { x: 0, y: 0, w: 6, h: 4 },
+            },
+          ],
+        }),
+        VIEW,
+      ]);
+      const again = await door(name, OWNERS_AGENT, { viewId: VIEW });
+      expect(again.placement?.status).toBe("placed");
+      expect(await viewProposals()).toHaveLength(0);
+    });
+
+    it("view changes are never allowed: the cell is made, not placed, nothing filed, and it says so", async () => {
+      await rule("view.update", "deny", ADMIN);
+      const reply = await door(`Tile never ${key}`, OWNERS_AGENT, {
+        viewId: VIEW,
+      });
+      expect(reply.status).toBe("written");
+      expect(await cellAt(`tile-never-${key}`)).toEqual(WRITTEN);
+      expect(reply.placement).toMatchObject({
+        status: "not_placed",
+        message: expect.stringContaining("was not added"),
+      });
+      expect(await tiles()).toEqual([]);
+      expect(await viewProposals()).toHaveLength(0);
+    });
+  });
 
   it("a door that asked nothing, an agent acting: still refused, no cell", async () => {
     await expect(
