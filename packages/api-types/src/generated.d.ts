@@ -22505,6 +22505,32 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.create.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
+		readonly waitable: true;
+	};
 	readonly ENTITY_DELETED: {
 		readonly class: "fact";
 		readonly description: "Fires after an entity is permanently deleted.";
