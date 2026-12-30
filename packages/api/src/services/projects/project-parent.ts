@@ -374,6 +374,13 @@ export async function editableParentOf(
 }
 
 /**
+ * The reason code of a refused name (`data.reasonCode`): a project of that
+ * name is there already, outside the parent asked for, or (a goal's new home)
+ * under it. The caller gives the new one another name.
+ */
+export const PROJECT_NAME_TAKEN = "PROJECT_NAME_TAKEN";
+
+/**
  * A project's name is its identity: creating a second one of the same name
  * reuses the first. With a parent asked for, that is right only when the
  * first one already sits under that parent. Anything else is refused: reusing
@@ -394,6 +401,8 @@ export async function assertNameFreeUnderParent(p: {
   if (parents.some((e) => e.parentId === p.parent.id)) return;
   throw new TRPCError({
     code: "CONFLICT",
+    // A page says "that name is taken" by this code, never by the words.
+    cause: { reasonCode: PROJECT_NAME_TAKEN },
     message: `You already have a project named "${exact.name}" (${exact.id}) that is not inside "${p.parent.name}". Give the new one its full name, like "${p.parent.name}: ${p.name}", or move the existing one by updating it with this parentProjectId.`,
   });
 }

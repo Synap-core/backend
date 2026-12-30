@@ -161,13 +161,26 @@ vi.mock("../../../lib/trpc", () => {
       documents: {
         get: query(() => ok(null)),
         list: {
-          useQuery: (input: { type: "html" | "markdown" }) => {
+          // As the pod answers: narrowed to `workspaceId` when sent, the
+          // most recent `limit` rows pod-wide when not.
+          useQuery: (input: {
+            type: "html" | "markdown";
+            limit: number;
+            workspaceId?: string;
+          }) => {
             h.docsAsked.push(input);
+            const rows = (
+              h.docs[input.type] as Array<{ workspaceId?: string }>
+            ).filter(
+              (d) => !input.workspaceId || d.workspaceId === input.workspaceId
+            );
             return {
               isLoading: false,
               isError: !!h.docsError,
               error: h.docsError,
-              data: h.docsError ? undefined : { documents: h.docs[input.type] },
+              data: h.docsError
+                ? undefined
+                : { documents: rows.slice(0, input.limit) },
               refetch: () => {},
             };
           },
@@ -993,6 +1006,7 @@ describe("pre-selection is only a DECLARED default (pure)", () => {
     unbound: true,
     declared: null,
     viewIds: ["a", "b"],
+    pageIds: [] as string[],
     mapCellKey: MAP,
   };
   it("a project with no Home starts on the whiteboard; with a Home, nothing", () => {
@@ -1543,13 +1557,69 @@ describe("a page or a document is a Home too", () => {
     expect(out).toContain(en["home.pick.page.document"]);
     expect(h.docsAsked).toEqual(
       expect.arrayContaining([
-        { type: "html", limit: 20, offset: 0 },
-        { type: "markdown", limit: 20, offset: 0 },
+        { type: "html", limit: 20, offset: 0, workspaceId: SPACE },
+        { type: "markdown", limit: 20, offset: 0, workspaceId: SPACE },
       ])
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(filled(dialog)).toBe(0);
     expect(controls(out)).toBeLessThanOrEqual(15);
+  });
+
+  it("on a busy pod, the template's page is read in THIS space: listed, pre-selected and tagged Suggested", () => {
+    // 20 pages of other spaces changed since: pod-wide, the 20 most recent
+    // would not hold the space's own page.
+    h.docs = {
+      html: [
+        ...Array.from({ length: 20 }, (_, i) =>
+          doc(`busy-${i}`, `Busy ${i}`, "html", "other-space")
+        ),
+        doc(DOC_HTML, "Welcome", "html"),
+      ],
+      markdown: [],
+    };
+    const out = html(
+      <Page
+        scope={space}
+        open
+        declared={{ kind: "document", documentId: DOC_HTML }}
+      />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain("Welcome");
+    expect(dialog).not.toContain("Busy 0");
+    // The page's own row: checked, and tagged Suggested.
+    const at = dialog.indexOf("Welcome");
+    const welcome = dialog.slice(
+      dialog.lastIndexOf("<button", at),
+      dialog.indexOf("</button>", at)
+    );
+    expect(welcome).toContain('aria-checked="true"');
+    expect(welcome).toContain(en["home.pick.suggested"]);
+    expect(filled(dialog)).toBe(1);
+  });
+
+  it("a space with a Home tags the template's page as coming with it", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    h.docs = { html: [doc(DOC_HTML, "Welcome", "html")], markdown: [] };
+    const out = html(
+      <Page
+        scope={space}
+        open
+        declared={{ kind: "document", documentId: DOC_HTML }}
+      />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    const at = dialog.indexOf("Welcome");
+    const welcome = dialog.slice(
+      dialog.lastIndexOf("<button", at),
+      dialog.indexOf("</button>", at)
+    );
+    expect(welcome).toContain(en["home.pick.fromTemplate"]);
   });
 
   it("a document in another space is never offered", () => {
