@@ -262,7 +262,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
   // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
-  // 69: TODO(not recorded): CI prints it in this pull request's draft run.
+  // 69: printed by this test in backend#3136's draft run.
+  69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
 };
 
 describe("the frame contract's version", () => {
