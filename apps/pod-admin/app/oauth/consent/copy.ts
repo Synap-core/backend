@@ -221,7 +221,7 @@ export const en = {
   "firstParty.noteConfirm":
     "It asks before it changes a key, a connection or a secret. Only continue if you just asked {name} to do that.",
   "firstParty.noteSignIn":
-    "It can do what you can do in Synap. Only continue if you just opened {name} and asked it to sign in.",
+    "It can do whatever you are allowed to do. Only continue if you just opened {name} and asked it to sign in.",
   "firstParty.publishedBy": "Published by",
   "firstParty.thisComputer": "This computer",
   "firstParty.signIn": "Sign in",
@@ -554,7 +554,7 @@ export const fr: Catalog<typeof en> = {
   "firstParty.noteConfirm":
     "Elle demande avant de modifier une clé, une connexion ou un secret. Continuez seulement si vous venez de le demander à {name}.",
   "firstParty.noteSignIn":
-    "Elle peut faire tout ce que vous faites dans Synap. Continuez seulement si vous venez d’ouvrir {name} pour vous connecter.",
+    "Elle peut faire tout ce que vous avez le droit de faire. Continuez seulement si vous venez d’ouvrir {name} pour vous connecter.",
   "firstParty.publishedBy": "Publiée par",
   "firstParty.thisComputer": "Cet ordinateur",
   "firstParty.signIn": "Se connecter",
@@ -575,7 +575,7 @@ export const fr: Catalog<typeof en> = {
   "invalid.hint.podApp":
     "Fermez cet onglet, retournez sur le site de l’application et reconnectez-la. Une nouvelle demande sera valide.",
   "invalid.hint.signIn":
-    "Fermez cet onglet, retournez dans l’application et reconnectez-vous. Une nouvelle demande sera valide.",
+    "Fermez cet onglet, retournez à l’application et reconnectez-vous. Une nouvelle demande sera valide.",
   "invalid.hint.firstParty":
     "Fermez cet onglet et reconnectez-vous depuis {name}. Une nouvelle demande sera valide.",
   "invalid.hint.mcp":
@@ -646,7 +646,7 @@ export const fr: Catalog<typeof en> = {
     "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation{approving}. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
   "actsAs.approving": ", approbations comprises",
   "actsAs.noteTrusted":
-    "{name} agit comme vous. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste dans Synap ; l’application elle-même ne peut jamais approuver. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
+    "{name} agit comme vous. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap ; l’application elle-même ne peut jamais approuver. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
   "refusal.pod_unconfigured":
     "Cet espace n’a pas d’adresse publique configurée. Prévenez son administrateur.",
   "refusal.client_id_missing":

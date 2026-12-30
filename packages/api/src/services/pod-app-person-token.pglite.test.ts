@@ -529,6 +529,7 @@ describe("the consent screen says 'saved as you' for every pod app", () => {
     expect(ctx.app?.verified).toBe(true);
     expect(ctx.app?.actsAs).toEqual({
       kind: "person",
+      facts: { trusted: false, canApprove: true, canDelete: false },
       note: "What you do in Content Studio is saved as you, right away — not sent for review, approving changes included. It cannot delete, or create keys. You can sign it out any time from Connected.",
     });
     // The review verb is offered where OWNER may give a write.
@@ -545,6 +546,7 @@ describe("the consent screen says 'saved as you' for every pod app", () => {
       expect(ctx.app?.verified, clientId).toBe(false);
       expect(ctx.app?.actsAs, clientId).toEqual({
         kind: "person",
+        facts: { trusted: false, canApprove: false, canDelete: false },
         note: "What you do in Content Studio is saved as you, right away — not sent for review. It cannot approve changes, delete, or create keys. You can sign it out any time from Connected.",
       });
       // It asked for proposal.approve; it is not offered.

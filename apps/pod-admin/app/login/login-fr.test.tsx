@@ -21,12 +21,18 @@ vi.mock("../../lib/trpc", () => ({
   trpc: { users: { me: { useQuery: () => ({ data: undefined }) } } },
 }));
 
-import { en as libEn, fr as libFr } from "../../lib/copy";
+import { en as libEn, fr as libFr } from "../../lib/sign-in-copy";
 import { cookieScopeCopy, unconfirmedSessionCopy } from "../../lib/kratos-flow";
 import { signInAgainReason } from "../../lib/login-hint";
 import { ReaderLocaleScope } from "../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { LoginForm } from "./LoginForm";
+
+/** Does `text` hold `word` as whole words (not inside a longer French word)? */
+function holdsWords(text: string, word: string): boolean {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}])${escaped}([^\\p{L}]|$)`, "u").test(text);
+}
 
 afterEach(() => setAmbientCatalogLocale("en"));
 
@@ -76,7 +82,8 @@ describe("/login in French", () => {
       );
       expect(out).toContain(fr[refresh ? "header.confirm" : "header.signIn"]);
       expect(out).toContain(fr["loading"]);
-      for (const word of englishOnly(en, fr)) expect(out).not.toContain(word);
+      for (const word of englishOnly(en, fr))
+        expect(holdsWords(out, word)).toBe(false);
       expect(out).not.toContain("asks you to confirm");
     }
   });
@@ -106,7 +113,7 @@ describe("/login in French", () => {
       }),
     ].join(" ");
     for (const word of englishOnly(libEn, libFr)) {
-      expect(said).not.toContain(word);
+      expect(holdsWords(said, word)).toBe(false);
     }
     expect(said).toContain("3 secondes");
   });

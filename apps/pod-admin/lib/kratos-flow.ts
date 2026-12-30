@@ -14,6 +14,7 @@
 
 import { podUrl } from "./pod-address";
 import { libT } from "./copy";
+import { signInT } from "./sign-in-copy";
 import { clearPersistedQueryCache } from "./query-persist";
 
 /** The pod's public Kratos door; throws by name while the console has no pod address. */
@@ -391,7 +392,7 @@ export function existingSessionAction(
  * the reader caused, so it reads as a calm note with one act: reload.
  */
 export function cookieScopeCopy(): { title: string; body: string } {
-  const t = libT();
+  const t = signInT();
   return { title: t("cookieScope.title"), body: t("cookieScope.body") };
 }
 
@@ -419,7 +420,7 @@ export function unconfirmedSessionCopy(
   actionLabel: string;
   action: "sign_in" | "continue" | "retry";
 } {
-  const t = libT();
+  const t = signInT();
   if (failure.kind === "signed_out") {
     return {
       title: t("unconfirmed.signedOut.title"),
@@ -432,7 +433,10 @@ export function unconfirmedSessionCopy(
     const n = Math.max(0, Math.ceil(secondsLeft));
     return {
       title: t("unconfirmed.limited.title"),
-      body: n > 0 ? t("rateLimited.wait", { n }) : t("unconfirmed.limited.now"),
+      body:
+        n > 0
+          ? libT()("rateLimited.wait", { n })
+          : t("unconfirmed.limited.now"),
       actionLabel: t("unconfirmed.limited.action"),
       action: "continue",
     };

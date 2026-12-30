@@ -51,6 +51,12 @@ import {
 } from "./consent-access";
 import { actsAsNote, refusalWords, signInWords } from "./server-words";
 
+/** Does `text` hold `word` as whole words (not inside a longer French word)? */
+function holdsWords(text: string, word: string): boolean {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}])${escaped}([^\\p{L}]|$)`, "u").test(text);
+}
+
 afterEach(() => {
   setAmbientCatalogLocale("en");
   setPodKindNames(undefined);
@@ -118,7 +124,7 @@ describe("the consent in French", () => {
     expect(out).toContain("Synap Desktop agira comme vous.");
     expect(out).toContain("Cet ordinateur");
     expect(out).toContain(fr["act.confirm"]);
-    for (const word of englishOnly()) expect(out).not.toContain(word);
+    for (const word of englishOnly()) expect(holdsWords(out, word)).toBe(false);
     expect(out).not.toMatch(/\b(Allow|Decline|Cancel|Sign in|act as you)\b/);
   });
 
@@ -148,7 +154,8 @@ describe("the consent in French", () => {
       scopeWords("mcp.read"),
       scopeWords("mcp.write"),
     ].join("\n");
-    for (const word of englishOnly()) expect(said).not.toContain(word);
+    for (const word of englishOnly())
+      expect(holdsWords(said, word)).toBe(false);
     expect(said).not.toMatch(/\b(as you|Everything|Full access|sent to you)\b/);
     expect(scopeWords("vault.redeem")).toBe("vault.redeem");
   });

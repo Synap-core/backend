@@ -1302,10 +1302,11 @@ async function kindNamesOf(
   const rows = await db
     .select({ slug: profiles.slug, displayName: profiles.displayName })
     .from(profiles)
-    .where(inArray(profiles.slug, kinds));
+    .where(inArray(profiles.slug, kinds))
+    .limit(200);
   const out: Record<string, string> = {};
   for (const r of rows) {
-    if (!(r.slug in out) && r.displayName.trim()) out[r.slug] = r.displayName;
+    if (!(r.slug in out) && r.displayName?.trim()) out[r.slug] = r.displayName;
   }
   return out;
 }

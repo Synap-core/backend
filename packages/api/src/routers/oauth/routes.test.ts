@@ -187,6 +187,7 @@ vi.mock("@synap/database", async () => {
     and: (...args: unknown[]) => ({ _and: args }),
     eq: (a: unknown, b: unknown) => ({ _eq: [a, b] }),
     isNull: (a: unknown) => ({ _isNull: a }),
+    inArray: (a: unknown, b: unknown) => ({ _inArray: [a, b] }),
     gt: (a: unknown, b: unknown) => ({ _gt: [a, b] }),
     CONTROL_PLANE_ISSUER_SCOPES: schema.CONTROL_PLANE_ISSUER_SCOPES,
     TrustedIssuerService: class {
