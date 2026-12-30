@@ -3796,8 +3796,8 @@ export interface AgentConversationRef {
 	 * shell line (that is `resumeCommand`).
 	 */
 	reopen: {
-		program: string;
 		args: string[];
+		program: string;
 	};
 }
 export interface AgentLaunchRef {
@@ -33694,8 +33694,8 @@ export interface PacketRunnerItem {
 	resume?: string;
 	/** The same as `resume`, as a program and its arguments; present when it is. */
 	reopen?: {
-		program: string;
 		args: string[];
+		program: string;
 	};
 }
 export interface PacketProposalItem {
