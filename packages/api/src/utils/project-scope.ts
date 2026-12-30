@@ -345,8 +345,10 @@ export function facetLensMemberWhere(
  *
  * SHARED is defined as (founder decision B, 2026-09-27): the ENTITY is itself
  * pod-wide (`workspace_id IS NULL`) AND it carries a LIVE pod-wide facet whose
- * ROLE is granted to a space the caller belongs to, AND the caller is a
- * `pod_members` row — the ONE predicate `podSharedEntityIdsFor`
+ * ROLE is granted to a space the caller belongs to (a seat, or their own
+ * space), AND the caller was not removed from the pod. The seat is enough: a
+ * person invited to one space has no `pod_members` row — the ONE predicate
+ * `podSharedEntityIdsFor`
  * (@synap/database utils/facet-visibility.ts). Never "every pod member": a
  * role's facet shares its entity only with the spaces the role is granted to.
  *
@@ -357,7 +359,8 @@ export function facetLensMemberWhere(
  *   - it requires an explicit, live facet attachment, so an UN-FACETED pod-wide
  *     entity stays owner-private under `podPersonal`;
  *   - it binds the CALLER's id only (symmetric across users, never a row owner);
- *   - a non-pod-member matches nothing (the EXISTS is false) — fail closed.
+ *   - a guest, someone with no seat, or someone removed from the pod matches
+ *     nothing — fail closed.
  */
 export function podSharedFacetWhere(
   workspaceIdColumn: AnyPgColumn,
@@ -366,7 +369,7 @@ export function podSharedFacetWhere(
 ): SQL {
   return and(
     isNull(workspaceIdColumn),
-    // Live pod-wide facet + role granted to a caller's space + pod member
+    // Live pod-wide facet + role granted to a caller's space + not removed
     // (decision B) — the shared builder, never a local copy.
     inArray(entityIdColumn, podSharedEntityIdsFor(userId))
   )!;
@@ -375,7 +378,7 @@ export function podSharedFacetWhere(
 /**
  * SPACE-KEYED twin of `podSharedFacetWhere`: a POD-WIDE entity wearing a LIVE
  * pod-wide facet whose role is granted to one of `spaces` (decision B over a
- * given set of spaces — `podSharedEntityIdsForSpaces`). No pod-member gate: a
+ * given set of spaces — `podSharedEntityIdsForSpaces`). No presence gate: a
  * key grant reads under the person's floor, which carries it.
  */
 export function podSharedFacetInSpacesWhere(
@@ -420,7 +423,7 @@ export function roleInSpacesWhere(
  * workspace floor's business); a standalone document (no entity points at it)
  * or one whose entity is not pod-shared matches nothing and stays owner-only
  * under `podPersonal`. No new share flag: the entity's pod-wide facet is the
- * signal. Non-pod-members match nothing (the EXISTS inside is false).
+ * signal. Someone with no seat matches nothing.
  */
 export function podSharedDocumentWhere(
   documentWorkspaceIdColumn: AnyPgColumn,
@@ -988,7 +991,7 @@ export function accessScopeWhere(args: {
   //   - workspace union: a guest has no member/owned workspace, and
   //     `userVisibleWhere` admits pod-visible workspaces only to a pod READER;
   //   - role-as-lens: needs a `workspace_members` row (a guest has none);
-  //   - pod-shared: needs a `pod_members` row (a guest has none);
+  //   - pod-shared: needs a space seat (a guest has none);
   //   - home-space: needs a member/owned workspace (a guest has none).
   const podPersonal = and(
     and(isNull(workspaceIdColumn), eq(ownerColumn, userId)),

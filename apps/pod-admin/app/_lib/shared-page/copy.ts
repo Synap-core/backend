@@ -10,6 +10,9 @@ export const en = {
   untitled: "Untitled page",
   sharedBy: "Shared with you by {name} on {date}",
   sharedOn: "Shared with you on {date}",
+  "copy.all": "A copy of a view as it was that day. Rows: {rows}.",
+  "copy.first":
+    "A copy of a view as it was that day. It holds the first {rows} rows; the view has more.",
   "missing.title": "This page isn’t shared with you",
   "missing.body":
     "It may have been shared with another email, or its owner stopped sharing it.",
@@ -23,6 +26,10 @@ export const fr: Catalog<typeof en> = {
   untitled: "Page sans titre",
   sharedBy: "Partagée avec vous par {name} le {date}",
   sharedOn: "Partagée avec vous le {date}",
+  "copy.all":
+    "Une copie d’une vue telle qu’elle était ce jour-là. Lignes : {rows}.",
+  "copy.first":
+    "Une copie d’une vue telle qu’elle était ce jour-là. Elle contient les {rows} premières lignes ; la vue en contient d’autres.",
   "missing.title": "Cette page n’est pas partagée avec vous",
   "missing.body":
     "Elle a peut-être été partagée avec une autre adresse, ou son propriétaire a cessé de la partager.",

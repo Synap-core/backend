@@ -1209,7 +1209,8 @@ async function wasRefusedAsRevised(
  *     "the EU one" and having it handed to the agent as if it were the pick.
  *     A choose with `allowOther` accepts it, as the typed text answer. ONE
  *     exception (founder, 28 Dec 2026): a confirm takes a reply that is only
- *     a yes or a no ({@link typedYesNo}) as that tap.
+ *     a yes or a no ({@link typedYesNo}) as that tap. A confirm's own words
+ *     ("Something else") come from its card, never from a room reply.
  *   - "ASK ABOUT IT" THREAD: the person opened a thread about this step
  *     (`askAboutSlot`) during the slot's current owed episode, before this
  *     question — the question is the agent's reply in that conversation, and
@@ -1278,6 +1279,9 @@ async function readRoomReplyAsAnswer(p: {
     return { keepOwed: false, text: p.text };
   }
   const yesNo = ask?.mode === "confirm" ? typedYesNo(p.text) : null;
+  // A confirm may take the person's own words from its card, but a plain room
+  // reply that is not a yes or a no stays conversation: the slot stays owed.
+  if (ask?.mode === "confirm" && yesNo === null) return { keepOwed: true };
   const resolved =
     yesNo === null
       ? resolveAnswer(ask, { type: "text" }, p.text)
@@ -1754,6 +1758,13 @@ export async function answerSessionSlot(p: {
    */
   requireOpenAsk?: boolean;
   /**
+   * A REPLY in a document's comment thread (`answerFromThread`): read as a
+   * room reply is. Under a yes / no, a typed yes or no stands for that tap,
+   * and other words stay conversation (`other_not_allowed`): the person's own
+   * words ("Other…") come from the card.
+   */
+  fromReply?: boolean;
+  /**
    * The `askVersion` of the card the person answered (the card's or slot's;
    * absent there = 1). A revised question refuses (`ask_revised`), here
    * before anything is granted or posted, and again under the lock.
@@ -1834,9 +1845,24 @@ export async function answerSessionSlot(p: {
         }
       : undefined;
 
+  const replyYesNo =
+    p.fromReply && !pending && ask?.mode === "confirm" && p.value === undefined
+      ? typedYesNo(p.text ?? "")
+      : undefined;
+  if (replyYesNo === null) {
+    return {
+      status: "ask_invalid",
+      code: "other_not_allowed",
+      message:
+        "A reply in words under a yes / no stays conversation: answer yes or no, or use the card's Other….",
+    };
+  }
   const resolved = pending
     ? resolveAnswer(ask, pending.value, pending.text)
-    : resolveAnswer(ask, p.value, p.text);
+    : replyYesNo !== undefined
+      ? // The tap it stands for: its summary, never "Yes — yes".
+        resolveAnswer(ask, { type: "confirm", confirmed: replyYesNo }, "")
+      : resolveAnswer(ask, p.value, p.text);
   if ("refused" in resolved) return resolved.refused;
   let summary = pending ? pending.text : resolved.text;
   const value = resolved.value;
@@ -3291,7 +3317,8 @@ async function pendingRelayQuestionId(
 
 /**
  * The ask a relayed answer was given to, rebuilt from its snapshot, to pose
- * it again. A confirm and a choose come back whole (minus `allowOther`); a
+ * it again. A confirm comes back closed (`allowOther: false`), a choose whole (minus
+ * `allowOther`); a
  * form / provide / act snapshot does not keep its fields, so the slot is
  * re-asked in words. Pure.
  */
@@ -3303,8 +3330,12 @@ function askFromSnapshot(
     ? { lookedAt: snapshot.lookedAt.map((r) => ({ ...r })) }
     : {};
   if (snapshot.mode === "confirm") {
+    // The snapshot does not keep `allowOther`: a rebuilt yes/no stays CLOSED,
+    // so a closed one (a decision's Accept/Reject, a plan approval) never
+    // comes back taking words that its reader would take for a yes.
     return {
       mode: "confirm",
+      allowOther: false,
       ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       ...lookedAt,
     };

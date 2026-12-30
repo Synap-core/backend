@@ -39,7 +39,7 @@ import {
   isNull,
   drizzleSql,
   getActingAgentUserId,
-  personOfOwner,
+  personOwnsSpace,
 } from "@synap/database";
 import {
   tools,
@@ -124,17 +124,14 @@ async function assertWorkspaceOwner(
   workspaceId: string
 ): Promise<void> {
   const [ws] = await database
-    .select({ ownerId: workspaces.ownerId })
+    .select({ id: workspaces.id })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!ws)
     throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found." });
   // An agent principal stands for its person, who owns the space.
-  if (
-    ws.ownerId !== userId &&
-    (await personOfOwner(database, userId)) !== ws.ownerId
-  ) {
+  if (!(await personOwnsSpace(database, workspaceId, userId))) {
     throw forbidden("Only the workspace owner can manage its public forms.");
   }
 }

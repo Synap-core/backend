@@ -434,8 +434,20 @@ describe("a thing that belongs to no space", () => {
     expect(fired(optedIn)).toBe(1);
   });
 
+  it("an inbound message that names no conversation starts nothing", async () => {
+    // A conversation from outside is its owner's: one the message does not
+    // name cannot be shown to be shared with the space
+    // (`dropUnsharedConversation`; a named one: automation-reads-its-persons-
+    // conversations).
+    const spaced = await eventAutomation({
+      eventPattern: "external_message.received.completed",
+      workspaceId: WS,
+    });
+    await noSpace("external_message.received.completed", {});
+    expect(fired(spaced)).toBe(0);
+  });
+
   it.each([
-    ["an inbound message", "external_message.received.completed", {}],
     ["a role attach", "entity_facet.attach.completed", {}],
     ["a pod-wide subject", CREATE, { podWideSubject: true }],
     ["an observation", "dev.pr_merged", {}],

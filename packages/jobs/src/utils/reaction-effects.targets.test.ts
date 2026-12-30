@@ -55,6 +55,12 @@ describe("targetsOfVia", () => {
     ).toEqual([{ subjectType: "focus_session", subjectId: "s-1" }]);
     expect(
       targetsOfVia(
+        { subjectType: "automation", subjectId: "a-1" },
+        { link: "subject" }
+      )
+    ).toEqual([{ subjectType: "automation", subjectId: "a-1" }]);
+    expect(
+      targetsOfVia(
         { subjectType: "external_message", subjectId: "m-1" },
         { link: "subject" }
       )

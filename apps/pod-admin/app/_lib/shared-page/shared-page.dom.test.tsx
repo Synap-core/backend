@@ -63,6 +63,15 @@ describe("a page shared with one person", () => {
     expect(frame()?.getAttribute("data-frame")).toBe("<p>first</p>");
   });
 
+  it("says a copy of a view is one, and when it does not hold every row", () => {
+    draw({ data: { ...DATA, copy: null } });
+    expect(host.textContent).not.toContain("A copy of a view");
+    draw({ data: { ...DATA, copy: { rows: 12, more: false } } });
+    expect(host.textContent).toContain("Rows: 12.");
+    draw({ data: { ...DATA, copy: { rows: 500, more: true } } });
+    expect(host.textContent).toContain("It holds the first 500 rows");
+  });
+
   it("stopped while it is open: the page goes, though its answer is in memory", () => {
     draw({ data: DATA });
     draw({ data: DATA, ...refused("NOT_FOUND") });

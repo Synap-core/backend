@@ -90,6 +90,10 @@ const SHARING: Array<[string, Filed]> = [
     "a page for a person",
     filed("share", "create", { op: "share_page", versionId: "v1" }),
   ],
+  [
+    "a copy of a view for a person",
+    filed("share", "create", { op: "share_view", columns: ["title"] }),
+  ],
   ["a publication", filed("share", "create", { op: "publish" })],
   ["a site", filed("share", "create", { op: "configure_site" })],
   ["records in a site", filed("share", "create", { op: "publish_records" })],

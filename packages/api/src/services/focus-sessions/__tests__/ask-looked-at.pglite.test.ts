@@ -348,3 +348,69 @@ describe('an ask carries "what I looked at"', () => {
     expect((await storedAsk(sessionId))?.lookedAt).toHaveLength(8);
   });
 });
+
+describe("an ask carries WHERE it was asked (anchor), only for a reader of that document", () => {
+  /** The server stamps `anchor` after filing; a test stamps it the same way. */
+  const stampAnchor = (sessionId: string, anchor: unknown) =>
+    q(
+      `update focus_sessions
+         set expected_outputs = jsonb_set(expected_outputs, '{0,anchor}', $2::jsonb)
+       where id = $1`,
+      [sessionId, JSON.stringify(anchor)]
+    );
+
+  const askRead = async (userId: string, sessionId: string) =>
+    focusSessionsRouter
+      .createCaller({ authenticated: true, userId } as unknown as Context)
+      .askSlot({ id: sessionId, slot: "Pick vendor" });
+
+  it("the owed read keeps the anchor, with the document's title, for a readable document", async () => {
+    const sessionId = await seedSession();
+    const doc = await seedDocument(USER, "Pricing notes");
+    await ask(sessionId, []);
+    const anchor = {
+      kind: "document",
+      documentId: doc,
+      blockRef: { kind: "heading", text: "Vendors", occurrence: 1 },
+    };
+    await stampAnchor(sessionId, anchor);
+
+    const owed = (await owedRead(USER)).find((s) => s.sessionId === sessionId);
+    expect(owed!.anchor).toEqual(anchor);
+    expect(owed!.anchorTitle).toBe("Pricing notes");
+  });
+
+  it("the owed read drops the anchor (and names nothing) when the document is not readable", async () => {
+    const sessionId = await seedSession();
+    const doc = await seedDocument(OTHER, "Someone else's plan");
+    await ask(sessionId, []);
+    await stampAnchor(sessionId, { kind: "document", documentId: doc });
+
+    const owed = (await owedRead(USER)).find((s) => s.sessionId === sessionId);
+    expect(owed).toBeDefined();
+    expect(owed!.anchor).toBeUndefined();
+    expect(owed!.anchorTitle).toBeUndefined();
+  });
+
+  it("sessions.ask withholds the anchor from a viewer who cannot read the document, and keeps it for one who can", async () => {
+    const sessionId = await seedSession();
+    const doc = await seedDocument(USER, "Pricing notes");
+    await ask(sessionId, []);
+    const anchor = {
+      kind: "document",
+      documentId: doc,
+      quote: "Acme is cheap",
+    };
+    await stampAnchor(sessionId, anchor);
+
+    const readable = await askRead(USER, sessionId);
+    expect(readable.expectedOutputs[0].anchor).toEqual(anchor);
+
+    // The document leaves the viewer's reach: the ask stays theirs, the anchor goes.
+    await q(`update documents set user_id = $1 where id = $2`, [OTHER, doc]);
+    const withheld = await askRead(USER, sessionId);
+    expect(withheld.expectedOutputs[0].label).toBe("Pick vendor");
+    expect(withheld.expectedOutputs[0].anchor).toBeUndefined();
+    expect(JSON.stringify(withheld)).not.toContain("Pricing notes");
+  });
+});

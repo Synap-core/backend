@@ -570,13 +570,6 @@ describe("read-scoping tripwire — no unguarded workspace-filtered reads", () =
   // db.select().from(<t>).where(eq(<t>.id,…)) is NOT covered (the tRPC check
   // doesn't cover it either) — acknowledged non-coverage, not a silent gap.
   const HONO_BYID_ALLOWLIST = new Set<string>([
-    // KNOWN LEAK (discovery §2c/2d). GET /messaging/conversations entity-mode
-    // reads channels by contextObjectId with no visibility floor; linked-unread
-    // reads ALL entity-linked channels pod-wide. Bounded metadata leak
-    // (participantName/provider/preview). Fix: channelVisibilityWhere(userId) on
-    // the channels.findMany, same as sibling GET /messaging/channels already does.
-    "messaging.ts::get /messaging/conversations",
-    "messaging.ts::get /messaging/linked-unread",
     // KNOWN, BOUNDED. GET /setup/agent/pending/:keyId reads an apiKeys row by
     // the path :keyId with no owner floor and returns ONLY its status
     // (active/pending/rejected). Reachable during the `synap connect` handshake

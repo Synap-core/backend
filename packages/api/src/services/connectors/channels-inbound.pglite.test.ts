@@ -788,8 +788,8 @@ describe("review fixes (#698)", () => {
     expect(pending.created).toBe(true);
     const proposalId = randomUUID();
     await q(
-      `insert into proposals (id, created_by, workspace_id, target_type, target_id, proposal_type, data, status)
-       values ($1,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,'pending')`,
+      `insert into proposals (id, created_by, subject_user_id, workspace_id, target_type, target_id, proposal_type, data, status)
+       values ($1,$2,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,'pending')`,
       [
         proposalId,
         OWNER,
@@ -928,9 +928,9 @@ describe("a message sent outside the pod closes the drafts it replaces (contract
   ): Promise<string> {
     const id = randomUUID();
     await q(
-      `insert into proposals (id, created_by, workspace_id, target_type, target_id, proposal_type, data, status,
+      `insert into proposals (id, created_by, subject_user_id, workspace_id, target_type, target_id, proposal_type, data, status,
                               external_dispatched_at, created_at, updated_at)
-       values ($1,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,$6,$7,$8,$8)`,
+       values ($1,$2,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,$6,$7,$8,$8)`,
       [
         id,
         OWNER,
