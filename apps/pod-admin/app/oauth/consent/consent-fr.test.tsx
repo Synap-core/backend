@@ -329,11 +329,21 @@ describe("Menteo's consent in French", () => {
         },
       },
     } as unknown as typeof MENTEO;
-    const offer = offerOf(trusted);
-    const rows = canRows(offer, "person");
-    const draft = firstDraft(offer);
-    const view = (locale: "fr" | "en", d: typeof draft) => {
+    const view = (locale: "fr" | "en", turnOn = false) => {
       setAmbientCatalogLocale(locale);
+      setPodKindNames(MENTEO_NAMES);
+      const offer = offerOf(trusted);
+      const rows = canRows(offer, "person");
+      const first = firstDraft(offer);
+      const d = turnOn
+        ? {
+            ...first,
+            permissions: new Set([
+              ...first.permissions,
+              "proposal.approve_ordinary",
+            ]),
+          }
+        : first;
       return text(
         renderToStaticMarkup(
           <ReaderLocaleScope readerLocale={locale}>
@@ -364,30 +374,27 @@ describe("Menteo's consent in French", () => {
         )
       );
     };
-    const on = new Set(draft.permissions);
-    on.add("proposal.approve_ordinary");
-    const turnedOn = { ...draft, permissions: on };
 
     // French: off = "désactivé (demandé), à activer si vous le voulez", the
     // row keeps its name, and the switch's own sentence is whole.
-    const fOff = view("fr", draft);
+    const fOff = view("fr");
     expect(fOff).toContain("désactivé (demandé), à activer si vous le voulez");
     expect(fOff).toContain("Décider à votre place");
     expect(fOff.match(ENGLISH_WORDS)?.[0] ?? "").toBe("");
     expect(fOff).not.toMatch(/Approve|ordinary/i);
-    const fOn = view("fr", turnedOn);
+    const fOn = view("fr", true);
     expect(fOn).not.toContain("à activer si vous le voulez");
     expect(fOn.match(ENGLISH_WORDS)?.[0] ?? "").toBe("");
     expect(fOn).not.toMatch(/Approve|ordinary/i);
 
     // English: the same switch, whole, never "Approve ordinary a change…".
-    const eOff = view("en", draft);
+    const eOff = view("en");
     expect(eOff).toContain("off (it asked)");
     expect(eOff).not.toMatch(/Approve ordinary|approve_ordinary/i);
     expect(eOff).toContain(
       "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)"
     );
-    const eOn = view("en", turnedOn);
+    const eOn = view("en", true);
     expect(eOn).not.toContain("off (it asked)");
     expect(eOn).not.toMatch(/Approve ordinary/i);
   });
