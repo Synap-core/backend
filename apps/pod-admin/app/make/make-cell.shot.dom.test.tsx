@@ -79,6 +79,7 @@ const SITE = "https://api.tvmaze.com";
 const SOURCE = "export default function Cell() { return null; }";
 const AT = new Date("2026-12-30T10:00:00.000Z");
 const READER = "reader-1";
+const CONTINUE = "Continue your draft: Random episode";
 
 const base = () =>
   reads()
@@ -140,11 +141,16 @@ const page = (
 let root: Root | null = null;
 const box = () => document.getElementById("page")!;
 const text = () => box().textContent ?? "";
-const field = () => box().querySelector("textarea")!;
+const field = () =>
+  box().querySelector<HTMLTextAreaElement | HTMLInputElement>(
+    "textarea, input"
+  )!;
 const frame = () =>
   box().querySelector("[data-frame]")?.getAttribute("data-frame");
 const buttonIn = (el: ParentNode, name: string) =>
-  [...el.querySelectorAll("button")].find((b) => b.textContent === name);
+  [...el.querySelectorAll("button")].find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent) === name
+  );
 
 async function open(element: ReactNode, read: Reads = base()) {
   await act(async () => root?.unmount());
@@ -210,7 +216,7 @@ describe("nothing happens without a press", () => {
     expect(h.upsert.mock.calls[0]![1]).toEqual({
       context: { workspaceId: SPACE },
     });
-    expect(text()).toContain("Kept in Personal");
+    expect(text()).toContain("Kept on your pod, in Personal.");
   });
 });
 
@@ -224,6 +230,8 @@ describe("the space a new cell goes in", () => {
     expect(sent()).toEqual({ context: { workspaceId: SPACE } });
 
     await makeOne();
+    // Said before it is kept, and theirs to change.
+    expect(text()).toContain("Goes in Sales");
     h.upsert.mockResolvedValueOnce(keptRow({ workspaceId: "s3" }));
     await press("Keep it");
     expect(sent()).toEqual({ context: { workspaceId: "s2" } });
@@ -273,7 +281,7 @@ describe("a cell that reads a website", () => {
     // Before the yes it runs in review: no website, and the page says so.
     expect(frame()).toBe("review");
     expect(text()).toContain("api.tvmaze.com");
-    expect(text()).toContain("loads once you allow it");
+    expect(text()).toContain("once you allow it");
     h.upsert.mockRejectedValueOnce(NEEDS_YES);
     await press("Keep it");
   }
@@ -304,7 +312,7 @@ describe("a cell that reads a website", () => {
     expect(readDraft(window.localStorage, "someone-else")).toBeNull();
 
     await open(page());
-    await press("Continue");
+    await press(CONTINUE);
     expect(frame()).toBe("review");
   });
 
@@ -333,7 +341,7 @@ describe("a cell already kept", () => {
     h.generate.mockResolvedValueOnce(made({ source: `${SOURCE}\n// blue` }));
     await act(async () => {
       Object.getOwnPropertyDescriptor(
-        HTMLTextAreaElement.prototype,
+        Object.getPrototypeOf(field()),
         "value"
       )!.set!.call(field(), "make it blue");
       field().dispatchEvent(new Event("input", { bubbles: true }));
@@ -384,7 +392,7 @@ describe("a cell already kept", () => {
     h.upsert.mockRejectedValueOnce(MEANWHILE);
     h.get.mockResolvedValueOnce(keptRow());
     await press("Keep it");
-    expect(text()).toContain("Kept in Personal");
+    expect(text()).toContain("Kept on your pod, in Personal.");
   });
 
   it("one every space uses is not changed here", async () => {
@@ -499,7 +507,7 @@ describe("every state, as a person sees it", () => {
     const resumed = (...names: string[]) => {
       holdDraft(window.localStorage, READER, DRAFT);
       return (
-        <Pressed names={["Continue", ...names]}>{page({}, desktop)}</Pressed>
+        <Pressed names={[CONTINUE, ...names]}>{page({}, desktop)}</Pressed>
       );
     };
 
@@ -555,6 +563,10 @@ describe("every state, as a person sees it", () => {
 
     h.upsert.mockReset();
     h.upsert.mockResolvedValue(keptRow({ externalHosts: [SITE] }));
-    await shot("5-kept", ["Kept in Personal", "Open it"], resumed("Keep it"));
+    await shot(
+      "5-kept",
+      ["Kept on your pod, in Personal.", "Open it"],
+      resumed("Keep it")
+    );
   });
 });

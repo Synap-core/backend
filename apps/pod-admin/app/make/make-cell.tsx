@@ -15,16 +15,18 @@
  */
 import {
   Button,
-  CardBody,
-  Select,
-  SelectItem,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  Input,
   Spinner,
   Textarea,
 } from "@heroui/react";
 import type { CellFrameReview } from "@synap-core/types/cell-bridge";
 import { aiAvailabilityCopy } from "@synap-core/types/ai-availability";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { Globe } from "lucide-react";
+import { ArrowUp, ChevronDown, Globe } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -49,7 +51,7 @@ import { ModuleCell } from "../_lib/object/content/rendered-object";
 import { loadFailure, notFound } from "../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../_lib/object/use-reauth";
 import { personError, reasonCodeOf } from "../_lib/person-error";
-import { ReceiverShell, useReceiverIdentity } from "../_lib/receiver-shell";
+import { ReceiverHeader, useReceiverIdentity } from "../_lib/receiver-shell";
 import {
   OpenFailure,
   OpenLoading,
@@ -396,84 +398,75 @@ function Maker({
 
   if (step.at === "making") {
     return (
-      <Island>
-        <div role="status" className="flex flex-col items-start gap-4">
-          <Spinner size="sm" />
-          <h1 className="type-title text-foreground">
-            {t(work ? "making.change" : "making.new")}
-          </h1>
+      <Centre>
+        <div role="status" className="flex flex-col items-center gap-5">
+          <Spinner size="lg" />
+          <Title>{t(work ? "making.change" : "making.new")}</Title>
           <p className="line-clamp-3 type-body text-foreground/80">{words}</p>
-          <p className="type-caption text-foreground/65">{t("making.line")}</p>
         </div>
-        <Button
-          className="mt-5 self-start"
-          variant="flat"
-          radius="md"
-          onPress={stopMaking}
-        >
+        <p className="type-caption text-foreground/65">{t("making.line")}</p>
+        <Button variant="flat" radius="full" onPress={stopMaking}>
           {t("making.stop")}
         </Button>
-      </Island>
+      </Centre>
     );
   }
 
   if (step.at === "sites" && work) {
     const { ask } = step;
-    // A decision: the line saying which pod asks stays, in any window.
     return (
-      <ReceiverShell width="sm">
-        <CardBody className="gap-4 px-5 py-6 sm:px-7 sm:py-7">
-          <h1 className="type-title text-foreground">
-            {t(ask.sites.length === 1 ? "sites.title.one" : "sites.title.many")}
-          </h1>
-          <ul className="flex flex-col divide-y divide-foreground/[0.07]">
-            {ask.sites.map((site) => (
-              <li key={site} className="flex items-center gap-2.5 py-2.5">
-                <Globe
-                  aria-hidden
-                  className="h-4 w-4 shrink-0 text-foreground/55"
-                />
-                <span className="min-w-0 flex-1 break-all type-body font-medium text-foreground">
-                  {siteName(site)}
+      <Centre decides>
+        <Title>
+          {t(ask.sites.length === 1 ? "sites.title.one" : "sites.title.many")}
+        </Title>
+        <ul className="w-full divide-y divide-foreground/[0.07] rounded-large bg-content1 px-4 text-left ring-1 ring-inset ring-foreground/10">
+          {ask.sites.map((site) => (
+            <li key={site} className="flex items-center gap-3 py-3">
+              <Globe
+                aria-hidden
+                className="h-4 w-4 shrink-0 text-foreground/55"
+              />
+              <span className="min-w-0 flex-1 break-all type-body font-medium text-foreground">
+                {siteName(site)}
+              </span>
+              {work.base && ask.added.includes(site) && (
+                <span className="type-meta text-foreground/65">
+                  {t("sites.new")}
                 </span>
-                {work.base && ask.added.includes(site) && (
-                  <span className="type-meta text-foreground/65">
-                    {t("sites.new")}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-          <p className="type-caption text-foreground/70">
-            {t("sites.line", { name: work.name })}
-          </p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Button
-              color="primary"
-              radius="md"
-              isLoading={saving}
-              onPress={() => void keep(work, ask)}
-            >
-              {t("sites.yes")}
-            </Button>
-            <Button
-              variant="light"
-              radius="md"
-              isDisabled={saving}
-              onPress={() => {
-                const held = hold({ wish: work.wish, work });
-                setNote({
-                  kind: "said",
-                  words: t(held ? "draft.held" : "draft.lost"),
-                });
-                setStep({ at: "cell" });
-              }}
-            >
-              {t("sites.no")}
-            </Button>
-          </div>
-        </CardBody>
-      </ReceiverShell>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="type-caption text-foreground/70">
+          {t("sites.line", { name: work.name })}
+        </p>
+        <div className="flex flex-col items-center gap-2">
+          <Button
+            color="primary"
+            size="lg"
+            radius="full"
+            isLoading={saving}
+            onPress={() => void keep(work, ask)}
+          >
+            {t("sites.yes")}
+          </Button>
+          <Button
+            variant="light"
+            radius="full"
+            isDisabled={saving}
+            onPress={() => {
+              const held = hold({ wish: work.wish, work });
+              setNote({
+                kind: "said",
+                words: t(held ? "draft.held" : "draft.lost"),
+              });
+              setStep({ at: "cell" });
+            }}
+          >
+            {t("sites.no")}
+          </Button>
+        </div>
+      </Centre>
     );
   }
 
@@ -485,16 +478,13 @@ function Maker({
         cell={<CellRun typeKey={typeKey} data={step.cell} title={name} fill />}
       >
         {said}
-        <div className="flex flex-wrap items-center gap-2">
-          <p
-            role="status"
-            className="min-w-0 flex-1 type-caption text-foreground/80"
-          >
-            {t("kept.line", { space: spaceName })}
-          </p>
+        <p role="status" className="text-center type-body text-foreground">
+          {t("kept.line", { space: spaceName })}
+        </p>
+        <div className="flex justify-center gap-2">
           <Button
             variant="light"
-            radius="md"
+            radius="full"
             onPress={() => {
               setNote(null);
               setStep({ at: "cell" });
@@ -506,7 +496,7 @@ function Maker({
             as={Link}
             href={openPath("cell", typeKey)}
             color="primary"
-            radius="md"
+            radius="full"
           >
             {t("kept.open")}
           </Button>
@@ -550,48 +540,44 @@ function Maker({
         {note?.kind !== "conflict" && (
           <>
             {about && (
-              <p className="type-caption text-foreground/70">{about}</p>
+              <p className="text-center type-caption text-foreground/70">
+                {about}
+              </p>
             )}
-            <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-              <WishField
-                label={t("cell.change")}
+            <form onSubmit={submit} className="flex items-center gap-2">
+              <Input
+                aria-label={t("cell.change")}
+                placeholder={t("cell.change")}
                 value={words}
-                onValue={setWords}
-                onEnter={() => void make()}
-                className="min-w-full flex-1 sm:min-w-0"
+                onValueChange={setWords}
+                maxLength={WISH_MAX}
+                size="lg"
+                radius="full"
+                classNames={FIELD}
+                className="min-w-0 flex-1"
+                endContent={
+                  words.trim() ? (
+                    <Button
+                      type="submit"
+                      isIconOnly
+                      size="sm"
+                      radius="full"
+                      variant={kept ? "solid" : "flat"}
+                      color={kept ? "primary" : "default"}
+                      aria-label={t("cell.changeIt")}
+                      isDisabled={saving || !spaceId}
+                    >
+                      <ArrowUp aria-hidden className="h-4 w-4" />
+                    </Button>
+                  ) : null
+                }
               />
-              {words.trim() && (
-                <Button
-                  type="submit"
-                  radius="md"
-                  variant={kept ? "solid" : "flat"}
-                  color={kept ? "primary" : "default"}
-                  isDisabled={saving || !spaceId}
-                >
-                  {t("cell.changeIt")}
-                </Button>
-              )}
-              {!kept && !work.workspaceId && (
-                <Select
-                  aria-label={t("cell.space")}
-                  selectedKeys={spaceId ? [spaceId] : []}
-                  onSelectionChange={(keys) => {
-                    const [id] = [...keys];
-                    if (id) setPicked(String(id));
-                  }}
-                  variant="bordered"
-                  radius="md"
-                  className="w-44"
-                >
-                  {mine.map((s) => (
-                    <SelectItem key={s.id}>{s.name}</SelectItem>
-                  ))}
-                </Select>
-              )}
               {!kept && (
                 <Button
                   color="primary"
-                  radius="md"
+                  size="lg"
+                  radius="full"
+                  className="shrink-0"
                   isLoading={saving}
                   isDisabled={!spaceId}
                   onPress={() => void keep(work)}
@@ -600,6 +586,35 @@ function Maker({
                 </Button>
               )}
             </form>
+            {!kept && !work.workspaceId && (
+              <Dropdown>
+                <DropdownTrigger>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    radius="full"
+                    className="self-center text-foreground/70"
+                    endContent={
+                      <ChevronDown aria-hidden className="h-3.5 w-3.5" />
+                    }
+                  >
+                    {t("cell.space", { space: spaceName })}
+                  </Button>
+                </DropdownTrigger>
+                <DropdownMenu
+                  aria-label={t("cell.space.pick")}
+                  className="max-h-80 overflow-y-auto"
+                  selectionMode="single"
+                  disallowEmptySelection
+                  selectedKeys={spaceId ? [spaceId] : []}
+                  onAction={(id) => setPicked(String(id))}
+                >
+                  {mine.map((s) => (
+                    <DropdownItem key={s.id}>{s.name}</DropdownItem>
+                  ))}
+                </DropdownMenu>
+              </Dropdown>
+            )}
           </>
         )}
       </CellStage>
@@ -611,121 +626,104 @@ function Maker({
     ? aiAvailabilityCopy(availability)
     : null;
   return (
-    <Island>
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <h1 className="type-title text-foreground">
-          {moving ? t("move.title", { name: moving.name }) : t("ask.question")}
-        </h1>
-        {said}
-        {blocked ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="type-body text-foreground">{blocked.detail}</p>
-            {blocked.cta && ai.data?.actionUrl && (
-              <a
-                href={ai.data.actionUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="type-meta font-medium text-primary underline underline-offset-2"
-              >
-                {blocked.cta}
-              </a>
-            )}
-          </div>
-        ) : spaces.isError ? (
-          <ResourceRowError
-            message={t("ask.spacesFailed")}
-            onRetry={() => void spaces.refetch()}
-            retrying={spaces.isFetching}
-          />
-        ) : spaces.isSuccess && mine.length === 0 ? (
-          <p className="type-body text-foreground/80">{t("ask.noSpace")}</p>
-        ) : fromComputer && !moving ? null : (
-          <>
-            {moving && (
-              <p className="type-caption text-foreground/70">
-                {t("move.line")}
-              </p>
-            )}
-            <WishField
-              label={t("ask.question")}
+    <Centre>
+      <Title>
+        {moving ? t("move.title", { name: moving.name }) : t("ask.question")}
+      </Title>
+      {blocked ? (
+        <>
+          <p className="type-body text-foreground/80">{blocked.detail}</p>
+          {blocked.cta && ai.data?.actionUrl && (
+            <Button
+              as="a"
+              href={ai.data.actionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              color="primary"
+              size="lg"
+              radius="full"
+            >
+              {blocked.cta}
+            </Button>
+          )}
+        </>
+      ) : spaces.isError ? (
+        <ResourceRowError
+          message={t("ask.spacesFailed")}
+          onRetry={() => void spaces.refetch()}
+          retrying={spaces.isFetching}
+        />
+      ) : spaces.isSuccess && mine.length === 0 ? (
+        <p className="type-body text-foreground/80">{t("ask.noSpace")}</p>
+      ) : fromComputer && !moving ? (
+        said
+      ) : (
+        <>
+          <p className="type-body text-foreground/70">
+            {t(moving ? "move.line" : "ask.line")}
+          </p>
+          <form
+            onSubmit={submit}
+            className="flex w-full flex-col items-center gap-5"
+          >
+            <Textarea
+              aria-label={t("ask.question")}
               placeholder={t("ask.placeholder")}
               value={words}
-              onValue={setWords}
-              onEnter={() => void make()}
+              onValueChange={setWords}
+              onKeyDown={(e) => {
+                // Enter sends; Shift and Enter is a new line.
+                if (
+                  e.key !== "Enter" ||
+                  e.shiftKey ||
+                  e.nativeEvent.isComposing
+                )
+                  return;
+                e.preventDefault();
+                void make();
+              }}
+              maxLength={WISH_MAX}
               minRows={3}
+              maxRows={8}
               autoFocus
+              size="lg"
+              radius="lg"
+              classNames={FIELD}
             />
+            {said}
             <Button
               type="submit"
               color="primary"
-              radius="md"
-              className="self-start"
+              size="lg"
+              radius="full"
               isDisabled={!words.trim() || !spaceId}
             >
               {t("ask.make")}
             </Button>
-          </>
-        )}
-        {draft?.work && (
-          <p className="flex flex-wrap items-center gap-2 type-caption text-foreground/70">
+          </form>
+        </>
+      )}
+      {draft?.work && (
+        <Button
+          variant="light"
+          radius="full"
+          className="max-w-full text-foreground/70"
+          onPress={() => void resume(draft.work!)}
+        >
+          <span className="truncate">
             {t("ask.draft", { name: draft.work.name })}
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void resume(draft.work!)}
-            >
-              {t("ask.continue")}
-            </Button>
-          </p>
-        )}
-      </form>
-    </Island>
+          </span>
+        </Button>
+      )}
+    </Centre>
   );
 }
 
-/** The field a person says it in: Enter sends, Shift and Enter is a new line. */
-function WishField({
-  label,
-  placeholder,
-  value,
-  onValue,
-  onEnter,
-  minRows = 1,
-  autoFocus,
-  className,
-}: {
-  label: string;
-  placeholder?: string;
-  value: string;
-  onValue: (value: string) => void;
-  onEnter: () => void;
-  minRows?: number;
-  autoFocus?: boolean;
-  className?: string;
-}) {
-  return (
-    <Textarea
-      aria-label={label}
-      placeholder={placeholder ?? label}
-      value={value}
-      onValueChange={onValue}
-      onKeyDown={(e) => {
-        if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
-          return;
-        e.preventDefault();
-        onEnter();
-      }}
-      maxLength={WISH_MAX}
-      minRows={minRows}
-      autoFocus={autoFocus}
-      maxRows={6}
-      variant="bordered"
-      radius="md"
-      className={className}
-    />
-  );
-}
+/** A field stands on the page as a card does: the theme's paper and hairline. */
+const FIELD = {
+  inputWrapper:
+    "bg-content1 px-5 shadow-none ring-1 ring-inset ring-foreground/10 data-[hover=true]:bg-content1 group-data-[focus=true]:bg-content1 group-data-[focus=true]:ring-foreground/30",
+};
 
 /** A cell nobody kept yet, in review mode: no website, no write, no link. */
 function Preview({
@@ -758,23 +756,47 @@ function Preview({
   );
 }
 
-/** One question or one sentence, in the middle: the card, or a window of its own. */
-function Island({ children }: { children: ReactNode }) {
-  if (useDesktopWindow()) {
-    return (
-      <main className="flex min-h-dvh flex-col justify-center px-6 py-10">
-        <div className="mx-auto w-full max-w-md">{children}</div>
-      </main>
-    );
-  }
+/**
+ * One question or one sentence, in the middle of the page. `decides`: the
+ * person allows something here, so the line saying which pod asks stays, in
+ * a desktop window too.
+ */
+function Centre({
+  decides = false,
+  children,
+}: {
+  decides?: boolean;
+  children: ReactNode;
+}) {
+  const alone = useDesktopWindow();
+  const { podHost, identity, canGoHome } = useReceiverIdentity();
   return (
-    <ReceiverShell width="sm">
-      <CardBody className="px-5 py-6 sm:px-7 sm:py-7">{children}</CardBody>
-    </ReceiverShell>
+    <main className="flex min-h-dvh flex-col px-5">
+      {(!alone || decides) && (
+        <div className={alone ? "pt-10" : "pt-4"}>
+          <ReceiverHeader
+            podHost={podHost}
+            identity={identity}
+            canGoHome={canGoHome}
+          />
+        </div>
+      )}
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
+        {children}
+      </div>
+    </main>
   );
 }
 
-/** The cell takes the window; what can be done with it is one bar under it. */
+function Title({ children }: { children: ReactNode }) {
+  return (
+    <h1 className="text-balance font-heading type-display font-semibold leading-tight tracking-tight text-foreground">
+      {children}
+    </h1>
+  );
+}
+
+/** The cell takes the page; what can be done with it is under it. */
 function CellStage({
   name,
   cell,
@@ -790,7 +812,7 @@ function CellStage({
     <main className="flex h-dvh flex-col overflow-hidden">
       <header
         className={
-          alone ? "sr-only" : "flex h-12 shrink-0 items-center gap-3 px-4"
+          alone ? "sr-only" : "flex h-12 shrink-0 items-center gap-3 px-5"
         }
       >
         {!alone && (
@@ -806,10 +828,8 @@ function CellStage({
       <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
         <FillRegionContext.Provider value>{cell}</FillRegionContext.Provider>
       </section>
-      <footer className="shrink-0 border-t border-foreground/10 px-4 py-3">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
-          {children}
-        </div>
+      <footer className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-5 pb-4 pt-3">
+        {children}
       </footer>
     </main>
   );
@@ -827,24 +847,27 @@ function NoteLine({
   const t = useT(CATALOGS);
   if (note.kind === "said") {
     return (
-      <p role="status" className="type-caption text-foreground/80">
+      <p role="status" className="text-center type-caption text-foreground/80">
         {note.words}
       </p>
     );
   }
-  if (note.kind === "failed") return <ResourceRowError message={note.words} />;
+  if (note.kind === "failed") {
+    return (
+      <div className="w-full text-left">
+        <ResourceRowError message={note.words} />
+      </div>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p
-        role="alert"
-        className="min-w-0 flex-1 basis-64 type-caption text-foreground"
-      >
+    <div className="flex flex-col items-center gap-3">
+      <p role="alert" className="text-center type-body text-foreground">
         {t("conflict.line")}
       </p>
       <div className="flex gap-2">
         <Button
           variant="light"
-          radius="md"
+          radius="full"
           isDisabled={busy}
           onPress={() => void onSettle("theirs")}
         >
@@ -852,7 +875,7 @@ function NoteLine({
         </Button>
         <Button
           color="primary"
-          radius="md"
+          radius="full"
           isLoading={busy}
           onPress={() => void onSettle("mine")}
         >

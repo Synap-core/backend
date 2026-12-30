@@ -550,6 +550,23 @@ describe("a site no cell may reach, whoever asks", () => {
 });
 
 describe("a save that says which cell it started from", () => {
+  it("the page's two saves, the question then the yes, keep the sites", async () => {
+    const work = { rendererSource: reads(API), expectedUpdatedAt: null };
+    const ask = (await save(work)).error!.cellSites!;
+    const yes = {
+      externalHosts: ask.sites,
+      approvedContentSha256: ask.contentSha256,
+    };
+    const kept = await save({ ...work, ...yes });
+    expect(kept.data).toMatchObject({ externalHosts: [API] });
+    // A change of its code from the page keeps them too.
+    const changed = await save({
+      rendererSource: `${reads(API)}\n// blue`,
+      expectedUpdatedAt: kept.data!.updatedAt,
+    });
+    expect(changed.data).toMatchObject({ externalHosts: [API] });
+  });
+
   const T0 = new Date("2026-12-30T10:00:00.000Z");
   const conflict = { code: "CONFLICT", reasonCode: "CELL_CHANGED_MEANWHILE" };
 

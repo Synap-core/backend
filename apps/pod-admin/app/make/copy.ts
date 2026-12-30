@@ -6,10 +6,10 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "ask.question": "What should it do?",
+  "ask.line": "One sentence is enough.",
   "ask.placeholder": "A random episode of my favourite show, with its link",
   "ask.make": "Make it",
-  "ask.draft": "You have a draft: {name}",
-  "ask.continue": "Continue",
+  "ask.draft": "Continue your draft: {name}",
   "ask.noSpace":
     "Only an owner or admin of a space can keep a cell in it. Ask one of them to make this one.",
   "ask.spacesFailed": "Couldn’t read your spaces.",
@@ -27,15 +27,14 @@ export const en = {
   "making.failed": "It couldn’t be made. Try again.",
   "making.notACell":
     "What came back can’t run as a cell. Try again, or say it another way.",
-  "cell.sites":
-    "It gets its data from {sites}. This preview can’t: the data loads once you allow it.",
-  "cell.sitesAllowed":
-    "It gets its data from {sites}. This preview can’t: the data loads once you keep it.",
+  "cell.sites": "No data yet: it comes from {sites}, once you allow it.",
+  "cell.sitesAllowed": "No data yet: it comes from {sites}, once you keep it.",
   "cell.sample": "This preview runs on sample data.",
   "cell.change": "Change something",
   "cell.changeIt": "Change it",
   "cell.keep": "Keep it",
-  "cell.space": "Keep it in",
+  "cell.space": "Goes in {space}",
+  "cell.space.pick": "Space it goes in",
   "cell.saveFailed": "It couldn’t be kept. Nothing was saved.",
   "sites.title.one": "Let this cell read this website?",
   "sites.title.many": "Let this cell read these websites?",
@@ -51,7 +50,7 @@ export const en = {
     "Someone else saved this cell while you were changing it. If you keep yours, theirs stays in its versions.",
   "conflict.mine": "Keep mine",
   "conflict.theirs": "Open theirs",
-  "kept.line": "Kept in {space}. Find it by its name in the command bar.",
+  "kept.line": "Kept on your pod, in {space}.",
   "kept.open": "Open it",
   "kept.stillHere":
     "It is on your pod. The copy on this computer could not be removed.",
@@ -63,10 +62,10 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "ask.question": "Que doit-elle faire ?",
+  "ask.line": "Une phrase suffit.",
   "ask.placeholder": "Un épisode au hasard de ma série préférée, avec son lien",
   "ask.make": "Créer",
-  "ask.draft": "Vous avez un brouillon : {name}",
-  "ask.continue": "Continuer",
+  "ask.draft": "Continuer votre brouillon : {name}",
   "ask.noSpace":
     "Seul un propriétaire ou un administrateur d’un espace peut y garder une cellule. Demandez à l’un d’eux de créer celle-ci.",
   "ask.spacesFailed": "Vos espaces n’ont pas pu être lus.",
@@ -86,14 +85,15 @@ export const fr: Catalog<typeof en> = {
   "making.notACell":
     "Le résultat ne peut pas fonctionner comme cellule. Réessayez, ou dites-le autrement.",
   "cell.sites":
-    "Ses données viennent de {sites}. Cet aperçu n’y a pas accès : elles se chargent quand vous l’autorisez.",
+    "Pas encore de données : elles viennent de {sites}, une fois autorisé.",
   "cell.sitesAllowed":
-    "Ses données viennent de {sites}. Cet aperçu n’y a pas accès : elles se chargent quand vous la gardez.",
+    "Pas encore de données : elles viennent de {sites}, une fois gardée.",
   "cell.sample": "Cet aperçu utilise des données d’exemple.",
   "cell.change": "Changer quelque chose",
   "cell.changeIt": "Modifier",
   "cell.keep": "Garder",
-  "cell.space": "Garder dans",
+  "cell.space": "Ira dans {space}",
+  "cell.space.pick": "Espace où elle ira",
   "cell.saveFailed": "Elle n’a pas pu être gardée. Rien n’a été enregistré.",
   "sites.title.one": "Autoriser cette cellule à lire ce site ?",
   "sites.title.many": "Autoriser cette cellule à lire ces sites ?",
@@ -109,8 +109,7 @@ export const fr: Catalog<typeof en> = {
     "Quelqu’un d’autre a enregistré cette cellule pendant votre modification. Si vous gardez la vôtre, l’autre reste dans ses versions.",
   "conflict.mine": "Garder la mienne",
   "conflict.theirs": "Ouvrir l’autre",
-  "kept.line":
-    "Gardée dans {space}. Retrouvez-la par son nom dans la barre de commande.",
+  "kept.line": "Gardée sur votre pod, dans {space}.",
   "kept.open": "Ouvrir",
   "kept.stillHere":
     "Elle est sur votre pod. La copie sur cet ordinateur n’a pas pu être retirée.",
