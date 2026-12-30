@@ -5,6 +5,7 @@
  * Properties are the building blocks of entity metadata schemas.
  */
 
+import type { DerivedSpec } from "@synap-core/types/derived";
 import {
   pgTable,
   uuid,
@@ -235,6 +236,13 @@ export const propertyDefs = pgTable(
     // Read both through `targetsOf` (`@synap-core/types/property-render`).
     targetProfileIds: uuid("target_profile_ids").array(),
 
+    // COMPUTED FIELD (0620): the declaration the pod computes this field
+    // from (`DerivedSpec`, `@synap-core/types/derived`), or NULL for a field
+    // people and agents write. A computed value is stored in
+    // `entities.properties` and kept by the 0620 triggers; every other writer
+    // is refused (`assertNoDerivedWrite`).
+    derived: jsonb("derived").$type<DerivedSpec>(),
+
     // Timestamps
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .defaultNow()
@@ -260,8 +268,8 @@ export const propertyDefs = pgTable(
  */
 export type PropertyDef = Omit<
   typeof propertyDefs.$inferSelect,
-  "targetProfileIds"
-> & { targetProfileIds?: string[] | null };
+  "targetProfileIds" | "derived"
+> & { targetProfileIds?: string[] | null; derived?: DerivedSpec | null };
 export type NewPropertyDef = typeof propertyDefs.$inferInsert;
 
 /**

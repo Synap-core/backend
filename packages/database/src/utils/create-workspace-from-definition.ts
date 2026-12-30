@@ -1520,6 +1520,8 @@ export async function createWorkspaceFromDefinition(
               : {}),
             profileId: created!.id,
             workspaceId: overlayWorkspaceId,
+            // A computed field (0620): checked by the define door.
+            ...(prop.derived != null ? { derived: prop.derived } : {}),
           });
           await profilePropRepo.link({
             profileId: created!.id,

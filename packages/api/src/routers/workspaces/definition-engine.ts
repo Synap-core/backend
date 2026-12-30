@@ -271,6 +271,8 @@ export const definitionEngineProcedures = {
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).
                         role: templatePropertyRoleSchema,
+                        // A computed field (0620): checked by the define door.
+                        derived: z.unknown().optional(),
                       })
                     )
                     .optional(),
@@ -304,6 +306,8 @@ export const definitionEngineProcedures = {
                           })
                           .optional(),
                         role: templatePropertyRoleSchema,
+                        // A computed field (0620): checked by the define door.
+                        derived: z.unknown().optional(),
                       })
                     )
                     .optional(),
@@ -945,6 +949,8 @@ export const definitionEngineProcedures = {
                       relation: z.string().optional(),
                       // What the field means for the kind (founder decision D1).
                       role: templatePropertyRoleSchema,
+                      // A computed field (0620): checked by the define door.
+                      derived: z.unknown().optional(),
                     })
                   )
                   .optional(),
@@ -973,6 +979,8 @@ export const definitionEngineProcedures = {
                         })
                         .optional(),
                       role: templatePropertyRoleSchema,
+                      // A computed field (0620): checked by the define door.
+                      derived: z.unknown().optional(),
                     })
                   )
                   .optional(),
@@ -1229,6 +1237,8 @@ export const definitionEngineProcedures = {
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).
                         role: templatePropertyRoleSchema,
+                        // A computed field (0620): checked by the define door.
+                        derived: z.unknown().optional(),
                       })
                     )
                     .optional(),
@@ -1258,6 +1268,8 @@ export const definitionEngineProcedures = {
                           })
                           .optional(),
                         role: templatePropertyRoleSchema,
+                        // A computed field (0620): checked by the define door.
+                        derived: z.unknown().optional(),
                       })
                     )
                     .optional(),

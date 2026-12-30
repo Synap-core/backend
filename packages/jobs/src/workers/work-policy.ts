@@ -67,6 +67,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "cp-entitlement-sync",
   "crm-daily-digest",
   "degraded-capture-sweep",
+  "derived-fields-heal",
   "doc-autosave",
   "document-passages-sweep",
   "document-purge",

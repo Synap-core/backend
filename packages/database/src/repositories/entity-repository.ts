@@ -5,6 +5,10 @@
  * Properties are validated against profile schemas and stored in entities.properties JSONB.
  */
 
+import {
+  assertNoDerivedWrite,
+  derivedFieldsOf,
+} from "../utils/derived-fields.js";
 import { eq, and, or, isNull, inArray, desc, type SQL } from "drizzle-orm";
 import { documents, entities } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
@@ -390,6 +394,18 @@ export async function validateEntityCreateProperties(
         throw error;
       }
     }
+
+    // COMPUTED FIELDS (0620): the pod keeps them, nobody sends one.
+    assertNoDerivedWrite(
+      derivedFieldsOf(
+        await services.profileResolution.getEffectiveProperties(
+          profileId,
+          data.workspaceId ?? null
+        )
+      ),
+      { properties: data.properties },
+      null
+    );
 
     // Validate through the requesting workspace's lens — overlay props
     // owned by other workspaces are treated as unknown (ignored), so cross-
@@ -884,6 +900,22 @@ export class EntityRepository extends BaseRepository<
         lifecycle?.propertySlug ?? ""
       ],
     });
+
+    // COMPUTED FIELDS (0620): a write that sets or deletes one is refused,
+    // the floor every property writer converges on (re-sending the stored
+    // value passes). A re-typed record is computed by its new kind.
+    if (existing.profileId && !newProfileId) {
+      assertNoDerivedWrite(
+        derivedFieldsOf(
+          await this.profileResolution.getEffectiveProperties(
+            existing.profileId,
+            lensForLifecycle
+          )
+        ),
+        data,
+        (existing.properties as Record<string, unknown> | null) ?? {}
+      );
+    }
 
     // Apply key deletions first so the merge step never re-introduces them.
     const baseProperties: Record<string, unknown> = {

@@ -431,6 +431,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "target_profile_ids",
     addedBy: "0598_property_defs_target_profile_ids.sql",
   },
+  // Computed fields (0620). Absent, every read of a def (select *) fails.
+  {
+    table: "property_defs",
+    column: "derived",
+    addedBy: "0620_computed_fields.sql",
+  },
+  {
+    table: "derived_recompute",
+    column: "at_commit",
+    addedBy: "0620_computed_fields.sql",
+  },
 
   // channels — V2 columns (0066 drizzle + 0099 custom catch-up)
   {

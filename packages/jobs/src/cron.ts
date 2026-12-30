@@ -129,6 +129,10 @@ import {
 } from "./workers/compute-lease-sweeper.js";
 import { FEDERATION_RECEIPT_CLEANUP_QUEUE } from "./workers/federation-receipt-cleanup.js";
 import {
+  DERIVED_FIELDS_HEAL_QUEUE,
+  DERIVED_FIELDS_HEAL_CRON,
+} from "./workers/derived-fields-heal.js";
+import {
   API_USAGE_RETENTION_CRON,
   API_USAGE_RETENTION_QUEUE,
 } from "./workers/api-usage-retention.js";
@@ -599,6 +603,15 @@ export async function registerCronSchedules(): Promise<void> {
     {}
   );
   logger.info("Registered cron: api-usage-retention (daily at 2:25 AM UTC)");
+
+  // Computed fields (0620): due recomputes (backfill, dates reached, retries).
+  await scheduleSafe(
+    boss,
+    DERIVED_FIELDS_HEAL_QUEUE,
+    DERIVED_FIELDS_HEAL_CRON,
+    {}
+  );
+  logger.info("Registered cron: derived-fields-heal (every minute)");
 
   // Frame read log keeps 30 days (frame_read_log, 0456; read by surfaces.inspect).
   await scheduleSafe(

@@ -113,6 +113,10 @@ import {
   handleFederationReceiptCleanup,
 } from "./federation-receipt-cleanup.js";
 import {
+  DERIVED_FIELDS_HEAL_QUEUE,
+  handleDerivedFieldsHeal,
+} from "./derived-fields-heal.js";
+import {
   API_USAGE_RETENTION_QUEUE,
   handleApiUsageRetention,
 } from "./api-usage-retention.js";
@@ -1090,6 +1094,12 @@ export async function registerAllWorkers(): Promise<void> {
     await handleApiUsageRetention();
   });
   logger.info("Registered worker: api-usage-retention");
+
+  // Computed fields heal (cron: every minute)
+  await boss.work(DERIVED_FIELDS_HEAL_QUEUE, async () => {
+    await handleDerivedFieldsHeal();
+  });
+  logger.info("Registered worker: derived-fields-heal");
 
   // Frame read log retention (cron: daily at 2:35 AM UTC)
   await boss.work(FRAME_READ_LOG_RETENTION_QUEUE, async () => {

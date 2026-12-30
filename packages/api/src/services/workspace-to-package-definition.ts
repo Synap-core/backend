@@ -211,6 +211,8 @@ export async function workspaceToPackageDefinition(opts: {
                   epConstraints.targetProfileSlugs as string[],
               }
             : {}),
+          // A computed field round-trips with its declaration (0620).
+          ...(ep.derived ? { derived: ep.derived } : {}),
         };
       }),
     });

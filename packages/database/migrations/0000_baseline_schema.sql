@@ -741,6 +741,7 @@ CREATE TABLE IF NOT EXISTS "property_defs" (
   "relation_def_id"   uuid  REFERENCES "relation_defs"("id") ON DELETE SET NULL,
   "target_profile_id" uuid  REFERENCES "profiles"("id") ON DELETE SET NULL,
   "target_profile_ids" uuid[],
+  "derived"           jsonb,
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"        timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -754,6 +755,7 @@ ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "ui_hints" jsonb DEFAULT '{
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "relation_def_id" uuid REFERENCES "relation_defs"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_id" uuid REFERENCES "profiles"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_ids" uuid[];
+ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "derived" jsonb;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
@@ -7817,3 +7819,17 @@ CREATE TABLE IF NOT EXISTS "hands_off_windows" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_hands_off_windows_open"
   ON "hands_off_windows" ("user_id") WHERE "ended_at" IS NULL;
+
+-- 0620: derived_recompute — records whose computed fields are recomputed (at
+-- commit, or by the heal job). Mirrors 0620_computed_fields.sql (the
+-- functions and triggers live in the migration only).
+CREATE TABLE IF NOT EXISTS "derived_recompute" (
+  "entity_id"  uuid        PRIMARY KEY,
+  "at_commit"  boolean     NOT NULL DEFAULT false,
+  "due_at"     timestamptz NOT NULL DEFAULT now(),
+  "attempts"   integer     NOT NULL DEFAULT 0,
+  "last_error" text
+);
+CREATE INDEX IF NOT EXISTS "derived_recompute_due_idx"
+  ON "derived_recompute" ("due_at")
+  WHERE NOT at_commit;

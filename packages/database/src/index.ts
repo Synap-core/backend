@@ -352,6 +352,16 @@ export {
   WORKED_IN_ALL_PROPERTY,
   SERVER_DERIVED_PROPERTY_KEYS,
 } from "./utils/worked-in.js";
+// Computed fields (0620): the write door's refusal, the define door's check,
+// the heal job's batch.
+export {
+  DerivedFieldWriteError,
+  DerivedDeclarationError,
+  assertNoDerivedWrite,
+  assertDerivedDeclarable,
+  derivedFieldsOf,
+  healDerivedFields,
+} from "./utils/derived-fields.js";
 // provenance / provider — the `source` split (decision 2026-09-14)
 export { PROVENANCE_VALUES, type Provenance } from "./utils/provenance.js";
 // A person's LinkedIn reach (CRM wave 2, S4a): the system person kind's values.

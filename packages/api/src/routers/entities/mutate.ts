@@ -32,6 +32,9 @@ import {
   entityFactWorkspaceId,
   personTimeZone,
   retireProposalsSatisfiedBy,
+  assertNoDerivedWrite,
+  derivedFieldsOf,
+  DerivedFieldWriteError,
 } from "@synap/database";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
@@ -472,6 +475,31 @@ export const mutateProcs = {
           code: "BAD_REQUEST",
           message: `"${lifecycleSlug}" is this record's status; move it to another status instead of deleting it.`,
         });
+      }
+      // COMPUTED FIELDS (0620): refused here, before the gate, so an agent's
+      // write to one is answered at once and never filed as a proposal. The
+      // repository refuses it again (the floor every writer reaches).
+      if (existing.profileId && input.profileSlug === undefined) {
+        try {
+          assertNoDerivedWrite(
+            derivedFieldsOf(
+              await new ProfileResolutionService(db).getEffectiveProperties(
+                existing.profileId,
+                overlayWorkspaceId
+              )
+            ),
+            input,
+            (existing.properties as Record<string, unknown> | null) ?? {}
+          );
+        } catch (error) {
+          if (error instanceof DerivedFieldWriteError)
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: error.message,
+              cause: error,
+            });
+          throw error;
+        }
       }
       // WHOSE FIELDS. A record kept in a space is its writers' to change: the
       // gate below asks the caller's role there. A pod-wide record has no space

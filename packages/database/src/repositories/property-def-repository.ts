@@ -10,6 +10,7 @@ import {
   SYSTEM_STATES_LOGGED_KEY,
 } from "../utils/system-needs.js";
 import { eq, and, isNull, inArray, or } from "drizzle-orm";
+import { assertDerivedDeclarable } from "../utils/derived-fields.js";
 import {
   propertyDefs,
   type PropertyDef,
@@ -68,6 +69,13 @@ export interface CreatePropertyDefInput {
    * property links nothing.
    */
   relationDefId?: string | null;
+  /**
+   * COMPUTED FIELD (0620): the declaration the pod computes this field from
+   * (`@synap-core/types/derived`). Checked here, the define door: a shape the
+   * grammar does not know, a role, or a chain that reads itself is refused
+   * (`assertDerivedDeclarable`). NULL on an update = no longer computed.
+   */
+  derived?: unknown;
 }
 
 export class PropertyDefRepository {
@@ -90,6 +98,14 @@ export class PropertyDefRepository {
     // Overlays without a profile make no sense — the scope would be ambiguous.
     const workspaceId =
       input.profileId && input.workspaceId ? input.workspaceId : null;
+    const derived =
+      input.derived === undefined || input.derived === null
+        ? null
+        : await assertDerivedDeclarable(this.db, {
+            slug: input.slug,
+            profileId: input.profileId,
+            derived: input.derived,
+          });
 
     const [propertyDef] = await this.db
       .insert(propertyDefs)
@@ -103,6 +119,7 @@ export class PropertyDefRepository {
         targetProfileId: input.targetProfileId ?? null,
         targetProfileIds: input.targetProfileIds ?? null,
         relationDefId: input.relationDefId ?? null,
+        derived,
       } as NewPropertyDef)
       .returning();
 
@@ -293,6 +310,25 @@ export class PropertyDefRepository {
       updateData.targetProfileIds = input.targetProfileIds;
     if (input.relationDefId !== undefined)
       updateData.relationDefId = input.relationDefId;
+    if (input.derived !== undefined) {
+      if (input.derived === null) updateData.derived = null;
+      else {
+        const [stored] = await this.db
+          .select({
+            slug: propertyDefs.slug,
+            profileId: propertyDefs.profileId,
+          })
+          .from(propertyDefs)
+          .where(eq(propertyDefs.id, id))
+          .limit(1);
+        updateData.derived = await assertDerivedDeclarable(this.db, {
+          slug: input.slug ?? stored?.slug ?? "",
+          profileId: stored?.profileId,
+          derived: input.derived,
+          defId: id,
+        });
+      }
+    }
 
     updateData.updatedAt = new Date();
 

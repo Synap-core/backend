@@ -316,6 +316,12 @@ export interface WorkspaceDefinitionInput {
        * by the install doors' zod (`PROPERTY_ROLES`).
        */
       role?: string;
+      /**
+       * A COMPUTED field (0620): the declaration the pod computes it from
+       * (`DerivedSpec`, `@synap-core/types/derived`). Checked by the define
+       * door; an update converges it onto an existing field.
+       */
+      derived?: unknown;
     }>;
     // CP registry format (alternative to the above direct fields)
     uiHints?: {

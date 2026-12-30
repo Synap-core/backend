@@ -223,6 +223,7 @@ export * from "./installation-bindings.js";
 export * from "./host-jobs.js";
 // API usage telemetry — calls per key / client / conversation, 5-min buckets (0364)
 export * from "./api-usage-buckets.js";
+export * from "./derived-recompute.js";
 // Server faults — the exact cause of each 5xx by errorId, pod admins only (0392)
 export * from "./server-faults.js";
 // Perf report — statement intervals and MCP tool timings, pod admins only (0570)

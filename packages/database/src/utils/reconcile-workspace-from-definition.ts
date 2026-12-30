@@ -2436,6 +2436,21 @@ export async function reconcileWorkspaceFromDefinition(
             templateType: String(prop.valueType),
           });
         } else {
+          // COMPUTED FIELD (0620): the template's declaration converges onto
+          // its own field (a field that BECOMES computed on an update: the
+          // pod queues every record of the kind for recompute, and keeps the
+          // values they held in `keepPrevious`). A template never takes the
+          // computation off a field: dropping `derived` leaves it computed.
+          if (
+            prop.derived !== undefined &&
+            prop.derived !== null &&
+            (isOurs || live.workspaceId === workspaceId) &&
+            JSON.stringify(live.derived ?? null) !==
+              JSON.stringify(prop.derived)
+          ) {
+            if (!dryRun)
+              await propDefRepo.update(live.id, { derived: prop.derived });
+          }
           // Its name follows the template by the one naming rule
           // (`decideTemplateName`): renamed only while it still holds a name
           // the template says it gave before (`formerNames`); a person's own
@@ -2816,6 +2831,7 @@ export async function reconcileWorkspaceFromDefinition(
                 : {}),
               profileId: resolved.id,
               workspaceId: overlayWorkspaceId,
+              ...(prop.derived != null ? { derived: prop.derived } : {}),
             })
         );
         if (!propDef) {

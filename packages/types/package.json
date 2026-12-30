@@ -126,6 +126,10 @@
       "types": "./dist/renderer-resolution/index.d.ts",
       "import": "./dist/renderer-resolution/index.js"
     },
+    "./derived": {
+      "types": "./dist/derived/index.d.ts",
+      "import": "./dist/derived/index.js"
+    },
     "./presentation": {
       "types": "./dist/presentation/index.d.ts",
       "import": "./dist/presentation/index.js"

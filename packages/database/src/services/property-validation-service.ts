@@ -66,6 +66,8 @@ export interface ModeledField {
   format?: string;
   /** This field is the kind's lifecycle: it moves through the status door. */
   lifecycle?: true;
+  /** The pod computes this field (0620): never write it. */
+  computed?: true;
 }
 
 /**
@@ -139,6 +141,7 @@ export function describeModeledField(prop: EffectiveProperty): ModeledField {
       ? { format: constraints.format }
       : {}),
     ...(prop.isLifecycle ? { lifecycle: true as const } : {}),
+    ...(prop.derived ? { computed: true as const } : {}),
   };
 }
 
