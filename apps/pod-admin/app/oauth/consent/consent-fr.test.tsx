@@ -331,7 +331,6 @@ describe("Menteo's consent in French", () => {
       },
     };
     const offer = offerOf(trusted);
-    const rows = canRows(offer, "person");
     const draft = firstDraft(offer);
     const view = (d: typeof draft) =>
       inFrench(
