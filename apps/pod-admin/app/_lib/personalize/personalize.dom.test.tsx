@@ -1645,9 +1645,9 @@ describe("Share, on the page", () => {
   });
 
   it.each([
-    ["not published", null, 0, 4],
-    ["not published, shared with two people", null, 2, 6],
-    ["public, shared with two people", "live", 2, 7],
+    ["not published", null, 0, 5],
+    ["not published, shared with two people", null, 2, 7],
+    ["public, shared with two people", "live", 2, 8],
   ])("%s: %i controls, ONE filled", async (_, live, n, expected) => {
     h.people = people(n);
     if (live) h.publicCopy = { ...h.publicCopy, publication: LIVE };
@@ -1679,11 +1679,11 @@ describe("Share, on the page", () => {
     );
     counts.stopping = count();
     expect(counts).toEqual({
-      atRest: 13,
-      inviting: 14,
-      linkGiven: 14,
-      linkByHand: 14,
-      stopping: 14,
+      atRest: 14,
+      inviting: 15,
+      linkGiven: 15,
+      linkByHand: 15,
+      stopping: 15,
     });
     expect(filled()).toEqual(["Copy link"]);
   });

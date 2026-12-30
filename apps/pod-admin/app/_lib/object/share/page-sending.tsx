@@ -132,13 +132,16 @@ export function usePageSending(documentId: string): PageSending {
 const LINE = "type-meta leading-relaxed text-foreground/65";
 const DOOR = "text-foreground underline underline-offset-2";
 
-/** "Version 2, saved 5 min ago", and the door that opens it. */
+/** "Sends version 2 (5m ago).", and the door that opens it. */
 export function SentVersion({
   sending,
   door,
+  opensAbove = false,
 }: {
   sending: PageSending;
   door: "person" | "public";
+  /** The section above already has the door to this same version. */
+  opensAbove?: boolean;
 }) {
   const t = exportT();
   const { read, documentId } = sending;
@@ -161,17 +164,22 @@ export function SentVersion({
       {line.kind === "release"
         ? t("share.sends.release", { n: line.release, when })
         : t("share.sends.version", { n: line.version.number, when })}{" "}
-      <a
-        href={versionHref(`/open/document/${encodeURIComponent(documentId)}`, {
-          at: line.version.id,
-          compare: null,
-        })}
-        target="_blank"
-        rel="noopener"
-        className={DOOR}
-      >
-        {t("share.sends.open")}
-      </a>
+      {!(opensAbove && line.kind === "version") && (
+        <a
+          href={versionHref(
+            `/open/document/${encodeURIComponent(documentId)}`,
+            {
+              at: line.version.id,
+              compare: null,
+            }
+          )}
+          target="_blank"
+          rel="noopener"
+          className={DOOR}
+        >
+          {t("share.sends.open")}
+        </a>
+      )}
       {line.kind === "release" && line.older && (
         <span className="block">{t("share.sends.release.older")}</span>
       )}

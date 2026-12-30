@@ -87,11 +87,14 @@ const REFUSED_WORDS = {
 export function PublicSection({
   copy,
   sending = null,
+  opensAbove = false,
   spaceName = null,
 }: {
   copy: PublicCopy;
   /** A web page: the version Publish sends is said beside it. */
   sending?: PageSending | null;
+  /** The same version can be opened from the section above (`SentVersion`). */
+  opensAbove?: boolean;
   spaceName?: string | null;
 }) {
   const t = exportT();
@@ -110,7 +113,15 @@ export function PublicSection({
       <PublicBody
         copy={copy}
         t={t}
-        version={sending && <SentVersion sending={sending} door="public" />}
+        version={
+          sending && (
+            <SentVersion
+              sending={sending}
+              door="public"
+              opensAbove={opensAbove}
+            />
+          )
+        }
         spaceName={spaceName}
       />
       {failed && (

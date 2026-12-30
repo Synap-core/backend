@@ -40,6 +40,7 @@ vi.mock("@heroui/react", async (importOriginal) => ({
   ),
 }));
 
+import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { writtenPage } from "../../open/_views/__tests__/written-page";
 import { reads, type FixtureData, type Reads } from "../__shots__/mock-trpc";
 import { renderShot } from "../__shots__/shot-harness";
@@ -251,8 +252,12 @@ describe("Share on a web page, drawn", () => {
         width,
         height: width === 390 ? 1000 : 900,
         locale,
-        reads: answers,
-        element: <div className="sm:p-4">{element ?? <Panel />}</div>,
+        reads: answers.ok("users.me", { locale: locale ?? "en" }),
+        element: (
+          <ConsoleLocaleProvider>
+            <div className="sm:p-4">{element ?? <Panel />}</div>
+          </ConsoleLocaleProvider>
+        ),
         shows,
       });
     }

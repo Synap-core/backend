@@ -230,8 +230,8 @@ export const en = {
     "This page is how something else looks here, so it isn’t sent on its own.",
   "share.sends.partOf.cell":
     "This page is shown on a board or in another page, so it isn’t sent on its own.",
-  "share.sends.version": "Sends version {n}, saved {when}.",
-  "share.sends.release": "Sends release {n}, saved {when}.",
+  "share.sends.version": "Sends version {n} ({when}).",
+  "share.sends.release": "Sends release {n} ({when}).",
   "share.sends.release.older": "The changes made since aren’t in it.",
   "share.sends.now":
     "Sends the page as it is now: it is saved as a version first.",
@@ -561,8 +561,8 @@ export const fr: Catalog<typeof en> = {
     "Cette page est l’apparence d’un autre élément ici : elle ne s’envoie pas seule.",
   "share.sends.partOf.cell":
     "Cette page est affichée sur un tableau ou dans une autre page : elle ne s’envoie pas seule.",
-  "share.sends.version": "Envoie la version {n}, enregistrée {when}.",
-  "share.sends.release": "Envoie la version publiée {n}, enregistrée {when}.",
+  "share.sends.version": "Envoie la version {n} ({when}).",
+  "share.sends.release": "Envoie la version publiée {n} ({when}).",
   "share.sends.release.older": "Les changements faits depuis n’y sont pas.",
   "share.sends.now":
     "Envoie la page dans son état actuel : elle est d’abord enregistrée comme version.",

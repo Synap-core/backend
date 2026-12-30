@@ -366,6 +366,9 @@ export function ShareSections({
           <PublicSection
             copy={publicCopy}
             sending={sending}
+            opensAbove={
+              people?.read.state === "read" && people.read.data.allowed
+            }
             spaceName={spaceName}
           />
           {publicNote}

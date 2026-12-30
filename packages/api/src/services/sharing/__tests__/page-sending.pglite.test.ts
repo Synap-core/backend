@@ -345,4 +345,19 @@ describe("public copies off in the space", () => {
       askWho: null,
     });
   });
+
+  it("nobody is sent to a person the space is named after who no longer owns it", async () => {
+    const p = await page(["<p>x</p>"]);
+    await q(
+      `update workspace_members set role='editor' where workspace_id=$1 and user_id=$2`,
+      [W, A]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), W, R]
+    );
+    expect(
+      await as(E).publicCopy({ resourceType: "document", resourceId: p.id })
+    ).toMatchObject({ availability: "policy_denies", askWho: null });
+  });
 });

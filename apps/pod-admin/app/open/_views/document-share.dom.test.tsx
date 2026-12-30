@@ -448,7 +448,7 @@ const filled = () =>
 describe("a page somebody wrote, that needs nothing but itself", () => {
   it("is sent to a person: the version named, then sent", async () => {
     await openShare();
-    expect(said()).toContain("Sends version 1, saved 5 min ago.");
+    expect(said()).toContain("Sends version 1 (5m ago).");
     const open = [...panel().querySelectorAll("a")].find(
       (a) => a.textContent === "Open it"
     );
@@ -492,6 +492,15 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
       { resourceType: "document", resourceId: PAGE },
     ]);
     expect(button("Copy public link", panel())).toBeTruthy();
+    // It names the version as well; the one door to it is above.
+    expect(
+      panel().querySelector("[data-public-section]")!.textContent
+    ).toContain("Sends version 1");
+    expect(
+      [...panel().querySelectorAll("a")].filter(
+        (a) => a.textContent === "Open it"
+      )
+    ).toHaveLength(1);
   });
 
   it("who may not allow them is told who can", async () => {

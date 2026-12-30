@@ -109,18 +109,28 @@ const refused = (refusal: PublicCopyRefusal): PublicCopyStatus => ({
   publication: null,
 });
 
-/** The name of the space's owner, for somebody who works in that space. */
+/**
+ * The name of the space's owner, for somebody who works in that space. Null
+ * when the person it is named after no longer owns it (the one owner rule).
+ */
 async function spaceOwnerName(
   database: Awaited<ReturnType<typeof getDb>>,
   workspaceId: string
 ): Promise<string | null> {
   const [space] = await database
-    .select({ name: users.name })
+    .select({ ownerId: workspaces.ownerId })
     .from(workspaces)
-    .innerJoin(users, eq(users.id, workspaces.ownerId))
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
-  return space?.name?.trim() || null;
+  if (!space || !(await ownsWorkspace(database, space.ownerId, workspaceId))) {
+    return null;
+  }
+  const [owner] = await database
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, space.ownerId))
+    .limit(1);
+  return owner?.name?.trim() || null;
 }
 
 export async function publicCopyStatus(

@@ -108,6 +108,7 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
     },
+    users: { me: { useQuery: () => ({ data: { locale: "fr" } }) } },
     workspaces: { list: { useQuery: () => ({ data: [] }) } },
     useUtils: () => ({ client: {} }),
     // The frame's context (contract v3): none to wear here.
@@ -151,6 +152,7 @@ import type { ReactElement, ReactNode } from "react";
 import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
 import { addLeaveHold } from "../../_lib/object/content/leave-holds";
 import { ProposedChangesDoor } from "../../_lib/object/proposed/proposed-changes";
+import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { DocumentView } from "./document-view";
 import { OpenObject } from "../open-shell";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
@@ -495,7 +497,12 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     setAmbientCatalogLocale("fr");
     try {
       answer = page(PAGE);
-      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      // As the console mounts it: its language is the person's own.
+      const out = renderToStaticMarkup(
+        <ConsoleLocaleProvider>
+          <DocumentView id="d1" />
+        </ConsoleLocaleProvider>
+      );
       expect(radios(out)).toEqual([
         ["Lire", true],
         ["Source", false],
