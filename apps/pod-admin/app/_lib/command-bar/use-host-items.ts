@@ -71,7 +71,11 @@ export function useHostItems(): HostItemsDoor {
         openExternal: (url) => {
           if (!handOver(url)) window.open(url, "_blank", "noopener,noreferrer");
         },
-        desktop: (item) => app?.run(item),
+        // An act on the computer needs the person's own key or click (it
+        // activates this window too): a message from the frame is not one.
+        desktop: (item) => {
+          if (navigator.userActivation?.isActive) app?.run(item);
+        },
       }),
     [setTheme, router, app]
   );
