@@ -57,9 +57,12 @@ export function OpenToPod({
           size="sm"
           isSelected={isOpen}
           isDisabled={mutation.isPending}
-          aria-label={t("open.switch", { name: ws.name })}
+          // HeroUI names the switch by its text child and drops `aria-label`.
+          classNames={{ label: "sr-only" }}
           onValueChange={(on) => (on ? setAsking(true) : void send(false))}
-        />
+        >
+          {t("open.switch", { name: ws.name })}
+        </Switch>
       </div>
       <ConfirmModal
         isOpen={asking}
