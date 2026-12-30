@@ -8335,6 +8335,61 @@ declare const KIND_RELEVANCES: readonly [
 	"other"
 ];
 export type KindRelevance = (typeof KIND_RELEVANCES)[number];
+/**
+ * Filter definition for entity queries
+ */
+export interface EntityFilter {
+	field: string;
+	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
+	value?: unknown;
+}
+/**
+ * Sort rule for entity queries
+ */
+export interface SortRule {
+	field: string;
+	direction: "asc" | "desc";
+}
+/**
+ * Query definition for structured views
+ * Defines which entities to show and how to filter them
+ *
+ * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
+ * This query structure only contains filters, sorts, search, pagination, and groupBy
+ */
+export interface EntityQuery {
+	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
+	profileIds?: string[];
+	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
+	profileSlugs?: string[];
+	/** @deprecated - Use profileSlugs instead, which is also deprecated */
+	entityTypes?: string[];
+	/** Specific entity IDs (for fixed sets) */
+	entityIds?: string[];
+	/** Filter conditions */
+	filters?: EntityFilter[];
+	/** Sort rules (multiple sorts supported) */
+	sorts?: SortRule[];
+	/** Full-text search query */
+	search?: string;
+	/** Maximum number of entities to return */
+	limit?: number;
+	/** Offset for pagination */
+	offset?: number;
+	/** Group by field (for kanban, timeline) */
+	groupBy?: string;
+}
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -8369,6 +8424,15 @@ declare const ViewFilterSchema: z.ZodPreprocess<z.ZodObject<{
 		not_in: "not_in";
 		starts_with: "starts_with";
 	}>;
+	relation: z.ZodOptional<z.ZodObject<{
+		direction: z.ZodEnum<{
+			in: "in";
+			out: "out";
+		}>;
+		kind: z.ZodOptional<z.ZodString>;
+		statuses: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		type: z.ZodString;
+	}, z.core.$strict>>;
 	value: z.ZodOptional<z.ZodUnknown>;
 }, z.core.$strip>, unknown>;
 export type ViewFilter = z.infer<typeof ViewFilterSchema>;
@@ -14955,61 +15019,6 @@ export type InboundArrival = {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
-/**
- * Filter definition for entity queries
- */
-export interface EntityFilter {
-	field: string;
-	operator: FilterOperator;
-	/**
-	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
-	 * its type, `out` (the thing is the source) or `in`, and what the other end
-	 * must be (a kind's slug, one of some statuses).
-	 */
-	relation?: {
-		direction: "in" | "out";
-		kind?: string;
-		statuses?: string[];
-		type: string;
-	};
-	value?: unknown;
-}
-/**
- * Sort rule for entity queries
- */
-export interface SortRule {
-	field: string;
-	direction: "asc" | "desc";
-}
-/**
- * Query definition for structured views
- * Defines which entities to show and how to filter them
- *
- * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
- * This query structure only contains filters, sorts, search, pagination, and groupBy
- */
-export interface EntityQuery {
-	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
-	profileIds?: string[];
-	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
-	profileSlugs?: string[];
-	/** @deprecated - Use profileSlugs instead, which is also deprecated */
-	entityTypes?: string[];
-	/** Specific entity IDs (for fixed sets) */
-	entityIds?: string[];
-	/** Filter conditions */
-	filters?: EntityFilter[];
-	/** Sort rules (multiple sorts supported) */
-	sorts?: SortRule[];
-	/** Full-text search query */
-	search?: string;
-	/** Maximum number of entities to return */
-	limit?: number;
-	/** Offset for pagination */
-	offset?: number;
-	/** Group by field (for kanban, timeline) */
-	groupBy?: string;
-}
 declare const EVENT_ACTIONS: readonly [
 	"create",
 	"update",
