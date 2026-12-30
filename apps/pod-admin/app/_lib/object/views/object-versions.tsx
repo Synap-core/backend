@@ -40,6 +40,7 @@ import {
 } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { editedHref } from "../../../../lib/use-replace-params";
 import { readerBodyClass } from "../../../open/reader-model";
 import { HomePage, HomeView } from "../../scope-home/scope-home";
 import {
@@ -55,7 +56,12 @@ import { documentTitleOf } from "../object-header";
 import type { ObjectFrame } from "./object-frame";
 import type { PageCellPlace } from "./page-window";
 import { en, fr } from "./versions-copy";
-import { opensNormal, versionHref } from "./versions-address";
+import {
+  VERSION_PARAM,
+  opensNormal,
+  versionHref,
+  type Landing,
+} from "./versions-address";
 import { chosenPageOf } from "./versions-model";
 
 const CATALOGS = { en, fr };
@@ -79,6 +85,8 @@ interface ObjectVersionsProps {
   loading: string;
   /** What stops the object from working (a missing connection, a pause). */
   mark?: string | null;
+  /** Which version a bare address opens (default: the page). */
+  landing?: Landing;
   /** `RenderedObject`'s: the object a cell is anchored to (a run). */
   anchor?: FrameAnchor | null;
   /** `RenderedObject`'s: the live room a cell may join (a board's document). */
@@ -106,6 +114,7 @@ function Versions({
   workspaceId,
   loading,
   mark = null,
+  landing = "page",
   anchor,
   roomDocumentId,
   children,
@@ -130,47 +139,67 @@ function Versions({
 
   const { full } = frame;
   // Beside a page, the address is that page's.
-  const normal = !!full && opensNormal(params?.keys() ?? [], hash);
+  const normal = !!full && opensNormal(params?.entries() ?? [], hash, landing);
+  const drawable = chosen.state === "cell" || chosen.state === "surface";
+  // An address that pointed into the normal version becomes the normal
+  // version's own: closing the tab it named must not change the version.
+  const query = params?.toString() ?? "";
+  const names =
+    normal && drawable && landing === "page" && !params?.has(VERSION_PARAM);
+  useEffect(() => {
+    if (!names) return;
+    const href = editedHref(pathname, query, (next) =>
+      next.set(VERSION_PARAM, "normal")
+    );
+    window.history.replaceState(null, "", href + window.location.hash);
+  }, [names, pathname, query]);
   if (!full && !failed && chosen.state !== "cell") return <>{children}</>;
   if (chosen.state === "loading" && !normal && !known)
     return frame.loading(loading);
 
-  const drawable = chosen.state === "cell" || chosen.state === "surface";
   if (normal || failed || !drawable) {
-    const line = normal
-      ? null
-      : chosen.state === "hidden"
-        ? t("page.hidden")
-        : failed
-          ? t("page.failed")
-          : null;
+    // What it says about a page it could not show, and how to try again.
+    const said =
+      normal || chosen.state === "none" || chosen.state === "loading"
+        ? null
+        : chosen.state === "hidden"
+          ? { line: t("page.hidden"), retry: null }
+          : chosen.state === "unread"
+            ? {
+                line: t("page.unread"),
+                retry: (read.state !== "loading" && read.retry) || null,
+              }
+            : { line: t("page.failed"), retry: () => setFailed(false) };
     return (
       <NormalVersionContext.Provider
+        // Nothing chosen: the body reads as it always did.
         value={
-          drawable || chosen.state === "hidden" ? pickKeyOf(subject) : null
+          chosen.state === "none" || chosen.state === "loading"
+            ? null
+            : pickKeyOf(subject)
         }
       >
         <div className="flex min-h-full flex-col">
           {normal && drawable && (
             <VersionLink
-              href={versionHref(pathname, params, "page")}
+              href={versionHref(pathname, params, "page", landing)}
               label={t("switch.toPage")}
               Icon={AppWindow}
               sticky
             />
           )}
-          {line && (
+          {said && (
             <p
               role="status"
               className="px-4 pt-3 text-center type-meta text-foreground/65"
             >
-              {line}
-              {failed && (
+              {said.line}
+              {said.retry && (
                 <>
                   {" "}
                   <button
                     type="button"
-                    onClick={() => setFailed(false)}
+                    onClick={said.retry}
                     className="font-medium text-primary underline-offset-4 hover:underline"
                   >
                     {t("page.retry")}

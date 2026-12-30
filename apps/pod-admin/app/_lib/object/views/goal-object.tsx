@@ -19,10 +19,10 @@
  * `/projects/<p>/goals/<id>` (the project's sidebar kept).
  *
  * A goal that has a HOME (founder, 22 Dec 2026, concept 3adcbe61) opens on
- * it, and this standard page is the tab beside it, "Progress"
- * (`goal-tabs-model.ts`). The header (name, status, the ONE filled button)
- * stays above both tabs, so a Home never hides what waits on the person. With
- * no Home there are no tabs and no invitation: "Give it a Home" is in ⋯.
+ * it, in the whole view, and this standard page is its normal version
+ * (`ObjectVersions`); what waits on the person is a mark on the button between
+ * them. A closed goal opens on this page first: what the promise came to. With
+ * no Home there is no invitation: "Give it a Home" is in ⋯.
  *
  * Reads: `tracks.get` (floored on the goal's project), `users.me` (who is
  * looking — no identity, no judge verb), `projects.get` (the project's name),
@@ -58,12 +58,12 @@ import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  useCallback,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type MouseEvent,
+  type ReactNode,
   type SetStateAction,
 } from "react";
 import {
@@ -88,13 +88,8 @@ import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
-import { usePushParams } from "../../../../lib/use-replace-params";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
-import {
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../../../(admin)/components/resource-row";
-import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -115,20 +110,12 @@ import {
   nextCriterion,
   type NextCriterion,
 } from "../goal-next-model";
-import {
-  GOAL_TABS,
-  goalHomeAct,
-  goalTabs,
-  type GoalTab,
-} from "../goal-tabs-model";
-import { OBJECT_TAB_PARAM } from "../object-page";
+import { goalHomeAct } from "../goal-home-model";
 import {
   homeAccessOf,
   HomePicker,
-  ScopeHome,
   useHomeControl,
   useHomeState,
-  type HomeControl,
   type HomeScope,
 } from "../../scope-home/scope-home";
 import { afterMenu } from "../../after-menu";
@@ -143,7 +130,10 @@ import {
   useUndoGoalMove,
 } from "../goal-move/goal-moved";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
-import type { HomeState } from "../../scope-home/model";
+import { homeSubject } from "../../scope-home/model";
+import { ObjectVersions } from "./object-versions";
+import { versionHref } from "./versions-address";
+import { versionsT } from "./versions-copy";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
 import { CriterionNext } from "./goal-criterion-next";
@@ -210,15 +200,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   // The picker lists views through a pod-admin read: a member is not shown
   // one that can only fail (as `/open/project/<id>`).
   const canPickView = useConsoleRole() === "admin";
-  const tabParam = frame.tabParam ?? OBJECT_TAB_PARAM;
   const searchParams = useSearchParams();
-  const asked = searchParams?.get(tabParam);
-  const pushParams = usePushParams();
-  const selectTab = useCallback(
-    (tab: GoalTab) => pushParams((p) => p.set(tabParam, tab)),
-    [pushParams, tabParam]
-  );
-  const toProgress = useCallback(() => selectTab("progress"), [selectTab]);
   const viewerId = me.data?.id ?? null;
   const sits = useGoalStanding({
     goalId: id,
@@ -250,6 +232,10 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       failure: fail ?? couldNotLoad("Goal"),
     });
   }
+
+  // Its Home reads in its project's space: known before it is drawn.
+  if (frame.full && project.isLoading && home.state !== "unbound")
+    return frame.loading(t("goal.loading"));
 
   const refresh = () =>
     Promise.all([
@@ -362,7 +348,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       : paused
         ? "paused"
         : "none";
-  const { tabs, shown } = goalTabs({ home: home.state, closed, asked });
   const criterionLeads = layout.primary?.kind === "criterion";
 
   const startGoalWork = async () => {
@@ -481,64 +466,18 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     </Button>
   );
 
-  /**
-   * The header's filled button. With tabs it is the page's one move whatever
-   * it is, above both; without, only Declare done sits here and the others
-   * stay in their section.
-   */
-  const headerAction = () => {
-    const primary = layout.primary;
-    if (view.declare && primary?.kind === "declare") {
-      return (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          onPress={() => setDeclaring(true)}
-        >
-          {view.declare.label}
-        </Button>
-      );
-    }
-    if (!tabs || !primary) return undefined;
-    if (primary.kind === "start") return startButton;
-    // Its button is in its row, on Progress: from the Home, the way there.
-    if (primary.kind === "criterion") {
-      return shown === "progress" ? undefined : (
-        <Button size="sm" radius="md" color="primary" onPress={toProgress}>
-          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
-            {t("goal.next.see", {
-              what:
-                view.criteria.find((c) => c.key === primary.next.key)
-                  ?.statement ?? "",
-            })}
-          </span>
-        </Button>
-      );
-    }
-    if (primary.kind === "ask") {
-      const verb = resolveActionLabel(
-        ASK_VERB_KEY[primary.reason],
-        "imperative"
-      );
-      const about = ready?.work.needsYou.find(
-        (s) => s.id === primary.sessionId
-      )?.title;
-      return (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          onPress={() => openSession(primary.sessionId)}
-        >
-          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
-            {about ? `${verb}: ${about}` : verb}
-          </span>
-        </Button>
-      );
-    }
-    return undefined;
-  };
+  /** The header's filled button: only Declare done, the others stay in their section. */
+  const headerAction =
+    view.declare && layout.primary?.kind === "declare" ? (
+      <Button
+        size="sm"
+        radius="md"
+        color="primary"
+        onPress={() => setDeclaring(true)}
+      >
+        {view.declare.label}
+      </Button>
+    ) : undefined;
 
   const section = (key: GoalSectionKey) => {
     switch (key) {
@@ -579,12 +518,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         );
       case "needs-you":
         return (
-          <GoalNeedsYou
-            key={key}
-            sessions={sessions}
-            onOpen={openSession}
-            quiet={tabs}
-          />
+          <GoalNeedsYou key={key} sessions={sessions} onOpen={openSession} />
         );
       case "moving":
         return (
@@ -623,208 +557,199 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             <p className="type-meta text-foreground/70">
               {t("goal.invite.body")}
             </p>
-            {!tabs && startButton}
+            {startButton}
           </section>
         );
     }
   };
 
-  const tabStrip = tabs ? (
-    <SegmentedChoice<GoalTab>
-      ariaLabel={t("goal.tabs.aria")}
-      radio
-      active={shown === "home" ? "home" : "progress"}
-      onSelect={selectTab}
-      options={GOAL_TABS.map((key) => ({
-        key,
-        label: key === "home" ? tHome("home.tab") : t("goal.tab.progress"),
-      }))}
-    />
-  ) : null;
-  const onProgress = shown === "progress";
+  const status = goalStatusPill(header.status);
+  // What waits on the person, or that the goal stopped: said on the button of
+  // its Home, which shows none of this page.
+  const waitsOnMe =
+    layout.primary?.kind === "ask" || layout.primary?.kind === "declare";
 
   return (
-    <>
-      {frame.object({
-        wide: true,
-        header: {
-          kind: "track",
-          title: goal.name,
-          // On both tabs, so they stay in place when the reader switches.
-          summary: header.purpose ? (
-            <span
-              className="line-clamp-3 block break-words"
-              title={header.purpose}
-              data-testid="goal-purpose"
-            >
-              {header.purpose}
-            </span>
-          ) : undefined,
-          status: goalStatusPill(header.status),
-          breadcrumb: frame.breadcrumb?.(goal.name),
-          primaryAction: headerAction(),
-          overflow: (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  radius="md"
-                  variant="light"
-                  ref={moreRef}
-                  isLoading={moving || reopen.isPending}
+    <OwnGoalLinks goalId={id}>
+      <ObjectVersions
+        frame={frame}
+        kind="track"
+        id={id}
+        title={goal.name}
+        subject={homeSubject("track", id)}
+        workspaceId={homeScope.workspaceId}
+        loading={t("goal.loading")}
+        landing={closed ? "normal" : "page"}
+        mark={
+          waitsOnMe
+            ? versionsT()("mark.needsYou")
+            : paused
+              ? (status?.label ?? null)
+              : null
+        }
+      >
+        {frame.object({
+          wide: true,
+          header: {
+            kind: "track",
+            title: goal.name,
+            summary: header.purpose ? (
+              <span
+                className="line-clamp-3 block break-words"
+                title={header.purpose}
+                data-testid="goal-purpose"
+              >
+                {header.purpose}
+              </span>
+            ) : undefined,
+            status,
+            breadcrumb: frame.breadcrumb?.(goal.name),
+            primaryAction: headerAction,
+            overflow: (
+              <Dropdown placement="bottom-end">
+                <DropdownTrigger>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    radius="md"
+                    variant="light"
+                    ref={moreRef}
+                    isLoading={moving || reopen.isPending}
+                    aria-label={t("goal.menu.aria")}
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  </Button>
+                </DropdownTrigger>
+                <DropdownMenu
                   aria-label={t("goal.menu.aria")}
+                  disabledKeys={menu
+                    .filter((m) => m.disabled)
+                    .map((m) => m.key)}
+                  onAction={(key) =>
+                    afterMenu(moreRef.current, () =>
+                      menu.find((m) => m.key === key)?.run()
+                    )
+                  }
                 >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu
-                aria-label={t("goal.menu.aria")}
-                disabledKeys={menu.filter((m) => m.disabled).map((m) => m.key)}
-                onAction={(key) =>
-                  afterMenu(moreRef.current, () =>
-                    menu.find((m) => m.key === key)?.run()
-                  )
+                  {menu.map((m) => (
+                    <DropdownItem key={m.key}>{m.label}</DropdownItem>
+                  ))}
+                </DropdownMenu>
+              </Dropdown>
+            ),
+          },
+          facts: [
+            ...(projectName && projectId
+              ? [
+                  {
+                    label: t("goal.fact.project"),
+                    value: (
+                      <Link
+                        href={
+                          openIn({
+                            kind: "object",
+                            objectKind: "project",
+                            id: projectId,
+                          }).href
+                        }
+                        className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+                      >
+                        {projectName}
+                      </Link>
+                    ),
+                  },
+                ]
+              : []),
+            ...sits.facts,
+            ...(header.owner?.label
+              ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
+              : []),
+            ...(header.judge?.label
+              ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
+              : []),
+            ...(header.kind
+              ? [
+                  {
+                    label: t("goal.fact.kind"),
+                    value: header.kind.mark.label,
+                  },
+                ]
+              : []),
+          ],
+          railLabel: t("goal.rail.aria"),
+          rail: (
+            <>
+              {paused && (
+                <p
+                  className="type-meta text-foreground/70"
+                  data-testid="goal-paused-note"
+                >
+                  {t("goal.rail.paused")}
+                </p>
+              )}
+              {header.marks.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {header.marks.map((m) => (
+                    <StatusPill key={m.state} {...goalPill(m)} />
+                  ))}
+                </div>
+              )}
+              <GoalProgress
+                pillars={sits.pillars}
+                sessions={
+                  ready
+                    ? ready.rows.map((r) => ({
+                        status: r.status,
+                        workspaceId: r.workspaceId ?? null,
+                        needsYou: ready.work.asks.some(
+                          (a) => a.sessionId === r.id
+                        ),
+                      }))
+                    : null
                 }
-              >
-                {menu.map((m) => (
-                  <DropdownItem key={m.key}>{m.label}</DropdownItem>
-                ))}
-              </DropdownMenu>
-            </Dropdown>
+                onRetry={sits.retryPillars}
+              />
+              <WhoIsOnIt
+                view={view}
+                onRetry={() => void query.refetch()}
+                retrying={query.isFetching}
+              />
+              <GoalRollup standing={sits.standing} onRetry={sits.retry} />
+            </>
           ),
-        },
-        // The Home fills the page: the facts, the rail and Advanced are
-        // Progress's.
-        facts: !onProgress
-          ? undefined
-          : [
-              ...(projectName && projectId
-                ? [
-                    {
-                      label: t("goal.fact.project"),
-                      value: (
-                        <Link
-                          href={
-                            openIn({
-                              kind: "object",
-                              objectKind: "project",
-                              id: projectId,
-                            }).href
-                          }
-                          className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
-                        >
-                          {projectName}
-                        </Link>
-                      ),
-                    },
-                  ]
-                : []),
-              ...sits.facts,
-              ...(header.owner?.label
-                ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
-                : []),
-              ...(header.judge?.label
-                ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
-                : []),
-              ...(header.kind
-                ? [
-                    {
-                      label: t("goal.fact.kind"),
-                      value: header.kind.mark.label,
-                    },
-                  ]
-                : []),
+          children: (
+            <div className="flex flex-col gap-6">
+              {goal.movedAt && moveState.isError && (
+                <ResourceRowError
+                  compact
+                  message={tMove("state.failed")}
+                  onRetry={() => void moveState.refetch()}
+                  retrying={moveState.isFetching}
+                />
+              )}
+              {moveState.data && (
+                <GoalMovedLines
+                  goalId={id}
+                  projectName={projectName}
+                  justMoved={searchParams?.get(MOVED_PARAM) === "1"}
+                  state={moveState.data}
+                  pausedWorkers={moveState.data.pausedWorkers}
+                  undo={undoMove}
+                  onRetried={() => moveState.refetch()}
+                />
+              )}
+              {layout.sections.map(section)}
+            </div>
+          ),
+          advanced: {
+            ids: [
+              { label: t("goal.id.goal"), value: goal.id },
+              { label: t("goal.id.project"), value: goal.projectId },
             ],
-        railLabel: t("goal.rail.aria"),
-        rail: !onProgress ? undefined : (
-          <>
-            {paused && (
-              <p
-                className="type-meta text-foreground/70"
-                data-testid="goal-paused-note"
-              >
-                {t("goal.rail.paused")}
-              </p>
-            )}
-            {header.marks.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {header.marks.map((m) => (
-                  <StatusPill key={m.state} {...goalPill(m)} />
-                ))}
-              </div>
-            )}
-            <GoalProgress
-              pillars={sits.pillars}
-              sessions={
-                ready
-                  ? ready.rows.map((r) => ({
-                      status: r.status,
-                      workspaceId: r.workspaceId ?? null,
-                      needsYou: ready.work.asks.some(
-                        (a) => a.sessionId === r.id
-                      ),
-                    }))
-                  : null
-              }
-              onRetry={sits.retryPillars}
-            />
-            <WhoIsOnIt
-              view={view}
-              onRetry={() => void query.refetch()}
-              retrying={query.isFetching}
-            />
-            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
-          </>
-        ),
-        children: (
-          <div className="flex flex-col gap-6">
-            {goal.movedAt && moveState.isError && (
-              <ResourceRowError
-                compact
-                message={tMove("state.failed")}
-                onRetry={() => void moveState.refetch()}
-                retrying={moveState.isFetching}
-              />
-            )}
-            {moveState.data && (
-              <GoalMovedLines
-                goalId={id}
-                projectName={projectName}
-                justMoved={searchParams?.get(MOVED_PARAM) === "1"}
-                state={moveState.data}
-                pausedWorkers={moveState.data.pausedWorkers}
-                undo={undoMove}
-                onRetried={() => moveState.refetch()}
-              />
-            )}
-            {tabStrip}
-            {shown === "home" && !project.isLoading ? (
-              <GoalHome
-                scope={homeScope}
-                read={home}
-                control={homeControl}
-                onProgress={toProgress}
-              />
-            ) : shown !== "progress" ? (
-              // Whether it has a Home, or the space its Home reads in, is
-              // still being read.
-              <ResourceRowSkeleton count={3} />
-            ) : (
-              layout.sections.map(section)
-            )}
-          </div>
-        ),
-        advanced: !onProgress
-          ? undefined
-          : {
-              ids: [
-                { label: t("goal.id.goal"), value: goal.id },
-                { label: t("goal.id.project"), value: goal.projectId },
-              ],
-              raw: goal,
-            },
-      })}
+            raw: goal,
+          },
+        })}
+      </ObjectVersions>
       <HomePicker
         scope={homeScope}
         control={homeControl}
@@ -871,50 +796,49 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           }}
         />
       )}
-    </>
+    </OwnGoalLinks>
   );
 }
 
 // ── Home ────────────────────────────────────────────────────────────────────
 
 /**
- * The goal's Home: the shared `ScopeHome`, read and chosen as a project's is.
- * The header above it holds the page's one filled button, so nothing here is
- * filled (`quiet`).
- *
- * A link of the Home to its OWN goal goes to Progress, never to the same Home
- * again: a frame's link or open (`FrameOwnGoalProvider`), and a console link
- * the Home itself draws (the click below).
+ * A link of the goal's Home to its OWN goal goes to the goal's normal version,
+ * never to the same Home again: a frame's link or open
+ * (`FrameOwnGoalProvider`), and a console link the Home itself draws (the
+ * click below).
  */
-function GoalHome({
-  scope,
-  read,
-  control,
-  onProgress,
+function OwnGoalLinks({
+  goalId,
+  children,
 }: {
-  scope: HomeScope;
-  read: HomeState;
-  control: HomeControl;
-  onProgress: () => void;
+  goalId: string;
+  children: ReactNode;
 }) {
+  const router = useRouter();
+  const pathname = usePathname() ?? "";
+  const params = useSearchParams();
   const own = useMemo(
-    () => ({ goalId: scope.id, toProgress: onProgress }),
-    [scope.id, onProgress]
+    () => ({
+      goalId,
+      toProgress: () => router.push(versionHref(pathname, params, "normal")),
+    }),
+    [goalId, router, pathname, params]
   );
   const onClickCapture = (event: MouseEvent) => {
     if (!opensBesideOnClick(event)) return;
     const link = (event.target as Element | null)?.closest?.("a[href]");
     const href = link?.getAttribute("href");
-    if (!href || !isGoalPage(href, scope.id)) return;
+    // The button between the two versions says which one it opens.
+    if (!href || link?.hasAttribute("data-version-switch")) return;
+    if (!isGoalPage(href, goalId)) return;
     event.preventDefault();
     event.stopPropagation();
-    onProgress();
+    own.toProgress();
   };
   return (
-    <div data-testid="goal-home" onClickCapture={onClickCapture}>
-      <FrameOwnGoalProvider value={own}>
-        <ScopeHome scope={scope} read={read} control={control} quiet />
-      </FrameOwnGoalProvider>
+    <div className="contents" onClickCapture={onClickCapture}>
+      <FrameOwnGoalProvider value={own}>{children}</FrameOwnGoalProvider>
     </div>
   );
 }

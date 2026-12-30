@@ -102,7 +102,11 @@ export default async function OpenPage({
   const to = openRedirect(parsed, viewerIsPodAdmin, focus, {
     surface: parseOpenSurfaceParam(surface),
     tab: typeof tab === "string" ? tab : null,
-    normal: opensNormal(Object.keys(query)),
+    normal: opensNormal(
+      Object.entries(query).flatMap(([name, value]) =>
+        typeof value === "string" ? [[name, value] as const] : []
+      )
+    ),
   });
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an

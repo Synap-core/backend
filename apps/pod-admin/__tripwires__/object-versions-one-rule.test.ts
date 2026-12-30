@@ -31,10 +31,7 @@ const NO_CHOICE = "no page can be chosen for it";
 
 const LEFT: Record<string, string> = {
   "document-view": TO_MOVE,
-  "map-view": TO_MOVE,
-  "project-view": TO_MOVE,
   "session-view": TO_MOVE,
-  "track-view": TO_MOVE,
   "agent-view": NO_CHOICE,
   "cell-view": NO_CHOICE,
   "skill-view": NO_CHOICE,
@@ -51,9 +48,10 @@ const MAY_DECIDE: Record<string, string> = {
   "versions-model.ts": "the rule",
   "entity-body.tsx": "one version only: beside a page, an approved request",
   "channel-view.tsx": "places the room, never chosen",
-  "goal-object.tsx": TO_MOVE,
-  "map-view.tsx": TO_MOVE,
-  "project-view.tsx": TO_MOVE,
+  "goal-object.tsx": "⋯ offers to give or change its Home",
+  "map-view.tsx": "its normal version's Home tab: the invitation, Change Home",
+  "project-view.tsx":
+    "its normal version's Home tab: the invitation, Change Home",
 };
 
 const DECIDES =

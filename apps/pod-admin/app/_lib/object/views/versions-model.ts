@@ -16,8 +16,9 @@ import {
 
 export type ChosenPage =
   | { state: "loading" }
-  /** Nothing chosen, or it could not be read (the normal version says so). */
   | { state: "none" }
+  /** Whether one is chosen could not be read: never "none". */
+  | { state: "unread" }
   /** One is chosen that this reader or this pod cannot open. */
   | { state: "hidden" }
   | { state: "cell"; cellKey: string }
@@ -57,7 +58,7 @@ function surfacePage(
 
 export function chosenPageOf(read: ObjectRendererState): ChosenPage {
   if (read.state === "loading") return { state: "loading" };
-  if (read.state === "failed") return { state: "none" };
+  if (read.state === "failed") return { state: "unread" };
   const { attached, resolution, status } = read;
   // Read before the resolution: a cell that lives in one space is not in the
   // pod-wide list the resolution checks.
@@ -67,6 +68,7 @@ export function chosenPageOf(read: ObjectRendererState): ChosenPage {
       ? { state: "cell", cellKey: attached.cellKey }
       : surfacePage(attached);
   }
+  if (resolution.readFailed) return { state: "unread" };
   if (resolution.kind === "surface") return surfacePage(resolution);
   if (
     resolution.kind === "cell" &&

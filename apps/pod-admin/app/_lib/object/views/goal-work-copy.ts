@@ -70,11 +70,8 @@ export const en = {
   "goal.menu.copy": "Copy goal summary",
   "goal.menu.copied": "Summary copied.",
   "goal.rail.aria": "About this goal",
-  "goal.tabs.aria": "What this goal shows",
-  "goal.tab.progress": "Progress",
   "goal.menu.giveHome": "Give it a Home",
   // The next move of a criterion (concept 3adcbe61, slice 4).
-  "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
   /** The same, named for one check (a screen reader's label). */
   "goal.next.howFor": "{how}: {statement}",
@@ -184,10 +181,7 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.copy": "Copier le résumé de l’objectif",
   "goal.menu.copied": "Résumé copié.",
   "goal.rail.aria": "À propos de cet objectif",
-  "goal.tabs.aria": "Ce que montre cet objectif",
-  "goal.tab.progress": "Avancement",
   "goal.menu.giveHome": "Lui donner un accueil",
-  "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
   "goal.next.howFor": "{how} : {statement}",
   "goal.next.judge":

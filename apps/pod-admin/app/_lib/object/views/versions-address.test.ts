@@ -1,18 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { openRedirect, parseOpenParams } from "../../../open/open-params";
-import { opensNormal, versionHref } from "./versions-address";
+import { opensNormal, versionHref, type Landing } from "./versions-address";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
 describe("which version an address opens", () => {
+  const at = (query: string, ...rest: [string?, Landing?]) =>
+    opensNormal(new URLSearchParams(query), ...rest);
+
   it("the page: a bare address, one with something beside it, a run's kind", () => {
-    expect(opensNormal([])).toBe(false);
-    expect(opensNormal(["beside", "besideTab", "flowType"], "#")).toBe(false);
+    expect(at("")).toBe(false);
+    expect(at("beside=track%3A1&flowType=automation", "#")).toBe(false);
   });
   it("the normal version: asked for, or pointed into", () => {
-    for (const name of ["version", "tab", "change", "layer", "anything-new"])
-      expect(opensNormal(["beside", name]), name).toBe(true);
-    expect(opensNormal([], "#runs")).toBe(true);
+    for (const name of ["tab", "change", "layer", "anything-new"])
+      expect(at(`beside=x&${name}=1`), name).toBe(true);
+    expect(at("version=normal")).toBe(true);
+    expect(at("", "#runs")).toBe(true);
+  });
+  it("a Home's old tab names the page, and so does the page's own address", () => {
+    expect(at("tab=home")).toBe(false);
+    expect(at("tab=home&layer=data")).toBe(true);
+    expect(at("version=page&tab=runs")).toBe(false);
+  });
+  it("an object that lands on its normal version reaches its page by an address that says so", () => {
+    expect(at("", "", "normal")).toBe(true);
+    expect(at("tab=home", "", "normal")).toBe(false);
+    const page = versionHref("/open/track/1", null, "page", "normal");
+    expect(page).toBe("/open/track/1?version=page");
+    expect(at(new URL(page, "http://x").search, "", "normal")).toBe(false);
   });
   it("each version's address opens that version, and drops what pointed inside", () => {
     const from = new URLSearchParams("tab=runs&flowType=automation");
@@ -20,9 +36,7 @@ describe("which version an address opens", () => {
       "/open/run/1?flowType=automation"
     );
     const normal = versionHref("/open/run/1", from, "normal");
-    expect(opensNormal(new URL(normal, "http://x").searchParams.keys())).toBe(
-      true
-    );
+    expect(at(new URL(normal, "http://x").search)).toBe(true);
   });
   it("survives the way of a pod admin's link to the console page", () => {
     const link = parseOpenParams("playbook", ID);
@@ -32,5 +46,12 @@ describe("which version an address opens", () => {
     expect(openRedirect(link, true, null, { normal: false })).toBe(
       `/processes/${ID}`
     );
+    const project = parseOpenParams("project", ID);
+    expect(openRedirect(project, true, null, { normal: true })).toBe(
+      `/projects/${ID}?version=normal`
+    );
+    expect(
+      openRedirect(project, true, null, { normal: true, tab: "map" })
+    ).toBe(`/projects/${ID}?tab=map`);
   });
 });

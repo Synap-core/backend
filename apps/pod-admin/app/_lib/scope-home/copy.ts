@@ -9,6 +9,8 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  "home.isPage":
+    "Its Home is its own page: the button at the bottom right opens it.",
   "home.tab": "Home",
   "home.tabs.label": "Project sections",
   "home.change": "Change Home",
@@ -132,6 +134,8 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "home.isPage":
+    "Son accueil est sa propre page : le bouton en bas à droite l’ouvre.",
   "home.tab": "Accueil",
   "home.tabs.label": "Sections du projet",
   "home.change": "Changer l’accueil",

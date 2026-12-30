@@ -5,6 +5,7 @@
  * REAL React Query, because the fault was between the two: the Home drawn by
  * a second reader asked the failed read again on mount, the page went back to
  * waiting and took it away, without end. A stubbed `useQuery` cannot show it.
+ * The shared rule says it now (`object-versions.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -111,11 +112,12 @@ vi.mock("next/navigation", () => ({
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
 
 import { ObjectPage } from "../object-page";
-import { en as HOME_EN } from "../../scope-home/copy";
 import { GoalObject } from "./goal-object";
 import type { ObjectFrame } from "./object-frame";
+import { en as VERSIONS_EN } from "./versions-copy";
 
 const FRAME: ObjectFrame = {
+  full: "console",
   loading: (label) => <p>{label}</p>,
   failure: ({ failure }) => <p>{failure.title}</p>,
   object: (props) => <ObjectPage {...props} />,
@@ -152,18 +154,26 @@ const open = async () => {
 };
 
 describe("a goal's Home that could not be read", () => {
-  it("is said, with both tabs, and is asked for once", async () => {
+  it("is said over the goal's normal version, which stays, and Try again reads it", async () => {
     await open();
-    expect(host.textContent).toContain(HOME_EN["home.failedRead"]);
-    expect(host.querySelectorAll('[role="radio"]')).toHaveLength(2);
-    expect(h.asked).toBe(1);
+    expect(host.textContent).toContain(VERSIONS_EN["page.unread"]);
+    expect(host.textContent).toContain("Done when");
+    // The page and the Home's menu read it: asked again once, not for ever.
+    expect(h.asked).toBeLessThanOrEqual(2);
+    h.fails = false;
+    const again = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === VERSIONS_EN["page.retry"]
+    );
+    act(() => again!.click());
+    await settle(300);
+    expect(host.textContent).not.toContain(VERSIONS_EN["page.unread"]);
+    expect(host.textContent).toContain("Done when");
   });
 
-  it("the control: the same page with a read that answers draws Progress", async () => {
+  it("the control: the same page with a read that answers says nothing of it", async () => {
     h.fails = false;
     await open();
-    expect(host.textContent).not.toContain(HOME_EN["home.failedRead"]);
+    expect(host.textContent).not.toContain(VERSIONS_EN["page.unread"]);
     expect(host.textContent).toContain("Done when");
-    expect(h.asked).toBe(1);
   });
 });

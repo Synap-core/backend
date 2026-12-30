@@ -241,6 +241,7 @@ import type { ObjectFrame } from "./object-frame";
 import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
 import { en as WORK_MAP_EN } from "../../work-map/copy";
 import { en as GOAL_WORK_EN } from "./goal-work-copy";
+import { en as VERSIONS_EN } from "./versions-copy";
 import { en as HOME_EN } from "../../scope-home/copy";
 
 const FRAME: ObjectFrame = {
@@ -974,144 +975,92 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     body: "html",
     title: "The landing page",
   };
-  const ASK = (id: string, title: string) => ({
-    id,
+  const ASK = {
+    id: "s-ask",
     status: "active",
-    title,
+    title: "Pick the pricing",
     unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
     holder: { status: "ok", holder: { waitKind: "answer" } },
-  });
-  const filled = (out: string) =>
-    out.match(/bg-primary text-primary-foreground/g)?.length ?? 0;
-  const tabs = (out: string) => out.match(/role="radio"/g)?.length ?? 0;
-  const controls = (out: string) =>
-    out.match(/<button|<a |<input|<summary/g)?.length ?? 0;
-  const chosen = (out: string) =>
-    out.match(/aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</)?.[1];
+  };
+  const full = () =>
+    renderToStaticMarkup(
+      <GoalObject id={GOAL} frame={{ ...FRAME, full: "window" }} />
+    );
+  const HOME = "data-home-document";
+  const switchOf = (out: string) =>
+    out.match(/<a [^>]*data-version-switch[^>]*>/)?.[0] ?? null;
 
-  it("no Home: the standard page, no tabs, no invitation to make one", () => {
+  beforeEach(() => {
     h.goal = goalWith(OPEN_CRITERIA);
-    const out = render();
+    h.home = PAGE;
+    h.sessions = [];
+  });
+
+  it("no Home: the standard page, no switch, no invitation to make one", () => {
+    h.home = null;
+    const out = full();
     expect(h.homeAsked).toContainEqual(
       expect.objectContaining({ target: { kind: "track", id: GOAL } })
     );
-    expect(tabs(out)).toBe(0);
-    expect(out).not.toContain('data-testid="goal-home"');
+    expect(switchOf(out)).toBeNull();
     expect(out).not.toContain(HOME_EN["home.invite.choose"]);
     expect(out).toContain("Done when");
   });
 
-  it("opens on the Home even when something waits, with the one filled button above it", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.home = PAGE;
-    h.sessions = [
-      ASK("s-ask", "Pick the pricing"),
-      ASK("s-2", "Name the plan"),
-    ];
-    const out = render();
-    expect(tabs(out)).toBe(2);
-    expect(chosen(out)).toBe(HOME_EN["home.tab"]);
-    expect(out).toContain("data-home-document");
-    expect(out).not.toContain("Done when");
-    expect(filled(out)).toBe(1);
-    // The button is above the tabs, and names what it opens.
-    expect(out).toContain(">Decide: Pick the pricing<");
-    // The goal's sentence is above both tabs: switching never moves them.
-    expect(out).toContain("Find the universal shape of intended work.");
-    expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
-    // ⋯, the filled button and the two tabs: all the host draws.
-    expect(controls(out)).toBe(4);
+  it("opens on the Home alone; what waits on the person is a mark on the button", () => {
+    const calm = full();
+    expect(calm).toContain(HOME);
+    expect(calm).not.toContain("Done when");
+    expect(calm).not.toContain("data-version-mark");
+    h.sessions = [ASK];
+    const waiting = full();
+    expect(waiting).not.toContain("Pick the pricing");
+    expect(waiting).toContain("data-version-mark");
+    expect(switchOf(waiting)).toContain(VERSIONS_EN["mark.needsYou"]);
   });
 
-  it("Progress is named in the address: the standard page, its filled button still one, above", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.home = PAGE;
-    h.search = "tab=progress";
-    h.sessions = [
-      ASK("s-ask", "Pick the pricing"),
-      ASK("s-2", "Name the plan"),
-    ];
-    const out = render();
-    expect(chosen(out)).toBe(GOAL_WORK_EN["goal.tab.progress"]);
-    expect(out).not.toContain("data-home-document");
-    expect(out).toContain("Done when");
-    expect(out).toContain('data-testid="goal-needs-you"');
-    expect(filled(out)).toBe(1);
-    expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
-    expect(controls(out)).toBeLessThanOrEqual(15);
-  });
-
-  it("a criterion leads: from the Home the filled button goes to Progress, where Start is", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.home = PAGE;
-    h.sessions = [];
-    const home = render();
-    expect(filled(home)).toBe(1);
-    expect(home).toContain(
-      ">Next: The goal pages are in the apps the founder runs.<"
-    );
-    h.search = "tab=progress";
-    const progress = render();
-    expect(filled(progress)).toBe(1);
-    expect(progress).not.toContain(">Next: ");
-    expect(progress).toContain(GOAL_WORK_EN["goal.next.startPlain"]);
-  });
-
-  it("just created, no criterion: Start work sits above both tabs, once", () => {
-    h.goal = goalWith([]);
-    h.home = PAGE;
-    h.sessions = [];
-    for (const search of ["", "tab=progress"]) {
+  it("its normal version is the standard page, also by the old address of its Progress", () => {
+    h.sessions = [ASK];
+    for (const search of ["version=normal", "tab=progress"]) {
       h.search = search;
-      const out = render();
-      expect(filled(out)).toBe(1);
-      expect(out.indexOf(GOAL_WORK_EN["goal.start"])).toBeLessThan(
-        out.indexOf('role="radio"')
-      );
+      const out = full();
+      expect(out).not.toContain(HOME);
+      expect(out).toContain("Done when");
+      expect(out).toContain('data-testid="goal-needs-you"');
+      expect(switchOf(out)).toContain(VERSIONS_EN["switch.toPage"]);
+      // One filled button, in its own section.
+      expect(out.match(/bg-primary text-primary-foreground/g)).toHaveLength(1);
     }
   });
 
-  it("a Home that cannot be read is a failure with Retry, never 'no Home'; Progress still works", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.homeError = new Error("500");
-    const out = render();
-    expect(tabs(out)).toBe(2);
-    expect(out).toContain(HOME_EN["home.failedRead"]);
-    expect(out).toMatch(/>(Retry|Try again)</);
-    h.search = "tab=progress";
-    const progress = render();
-    expect(progress).toContain("Done when");
-    expect(progress).not.toContain(HOME_EN["home.failedRead"]);
-  });
-
-  it("a Home this pod cannot draw says so with a quiet act: the header keeps the one filled button", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.home = { body: "cell", cellKey: "cell:gone:page", props: {} };
-    h.sessions = [ASK("s-ask", "Pick the pricing")];
-    const out = render();
-    expect(out).toContain(
-      HOME_EN["home.undrawable.title"].match(/goal \{([^}]+)\}/)![1]
-    );
-    expect(filled(out)).toBe(1);
-  });
-
-  it("a closed goal opens on Progress; its Home is the other tab", () => {
-    h.goal = { ...goalWith(MET_CRITERIA), status: "completed", verdict: "met" };
-    h.home = PAGE;
-    const out = render();
-    expect(chosen(out)).toBe(GOAL_WORK_EN["goal.tab.progress"]);
-    expect(out).toContain("Done when");
+  it("the old address of its Home tab still opens the Home", () => {
     h.search = "tab=home";
-    expect(render()).toContain("data-home-document");
+    expect(full()).toContain(HOME);
   });
 
-  it("beside a page, its tab is the panel's own, never the page's", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
-    h.home = PAGE;
-    h.search = "tab=progress";
-    const beside = renderToStaticMarkup(
-      <GoalObject id={GOAL} frame={{ ...FRAME, tabParam: "besideTab" }} />
-    );
-    expect(chosen(beside)).toBe(HOME_EN["home.tab"]);
+  it("a closed goal opens on its normal version; the button names the Home's own address", () => {
+    h.goal = { ...goalWith(MET_CRITERIA), status: "completed", verdict: "met" };
+    const out = full();
+    expect(out).toContain("Done when");
+    expect(out).not.toContain(HOME);
+    expect(switchOf(out)).toContain("?version=page");
+    h.search = "version=page";
+    expect(full()).toContain(HOME);
+  });
+
+  it("beside a page it is the standard page, whatever that page's address says", () => {
+    h.search = "version=page";
+    const out = render();
+    expect(out).toContain("Done when");
+    expect(out).not.toContain(HOME);
+    expect(switchOf(out)).toBeNull();
+  });
+
+  it("a Home that cannot be read leaves the standard page, never an invitation", () => {
+    h.homeError = new Error("500");
+    const out = full();
+    expect(out).toContain("Done when");
+    expect(out).toContain(VERSIONS_EN["page.unread"]);
+    expect(out).not.toContain(HOME_EN["home.invite.choose"]);
   });
 });

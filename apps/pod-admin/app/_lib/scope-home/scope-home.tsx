@@ -21,7 +21,7 @@
  * scope's space, so `proposed` is a success the receipt says.
  */
 
-import { useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
@@ -44,6 +44,10 @@ import { HIDDEN_CODES } from "../object/content/markdown-model";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
+import {
+  NormalVersionContext,
+  pickKeyOf,
+} from "../object/content/renderer-pick";
 import { spaceMapPlacement } from "../space-map/model";
 import {
   PickerBody,
@@ -246,22 +250,15 @@ function DrawnHome({
   onShowAll,
   unbound,
   mapHref = null,
-  quiet = false,
   read,
 }: {
   scope: HomeScope;
   /**
-   * The Home's state, when the page read it already (a goal's page shows its
-   * tabs by it). Such a page MUST hand it over: a second reader mounting on a
+   * The Home's state, when the page read it already. Such a page MUST hand it over: a second reader mounting on a
    * failed read asks again, the page goes back to waiting and takes this
    * away, and the failure is never said (seen in a browser, backend#2477).
    */
   read: HomeState;
-  /**
-   * The page already draws its one filled button (a goal's header): the act
-   * of an undrawable Home is then a quiet one.
-   */
-  quiet?: boolean;
   /** Where "Or open the map" leads, offered by the invitation only (a project's). */
   mapHref?: string | null;
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
@@ -288,8 +285,19 @@ function DrawnHome({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = read;
+  // Its Home is its page and this is its normal version
+  // (`object/views/object-versions.tsx`): never the same Home a second time.
+  const isPage =
+    useContext(NormalVersionContext) ===
+    pickKeyOf(homeSubject(scope.of, scope.id));
   // Which filter the pod refused (one per filter: another project is a new try).
   const [refusedFor, setRefusedFor] = useState<string | null>(null);
+  if (isPage && (home.state === "cell" || home.state === "surface"))
+    return unbound ? (
+      <>{unbound}</>
+    ) : (
+      <p className="text-small text-foreground/70">{t("home.isPage")}</p>
+    );
   switch (home.state) {
     case "loading":
       return <RendererSkeleton fill subject="cell" />;
@@ -340,23 +348,18 @@ function DrawnHome({
           workspaceId={homeReadSpace(scope)}
           title={scope.name}
           fill
-          fallback={
-            <Undrawable scope={scope} control={control} quiet={quiet} />
-          }
+          fallback={<Undrawable scope={scope} control={control} />}
           subject="cell"
         />
       );
     case "hidden":
-      return (
-        <Undrawable scope={scope} control={control} quiet={quiet} hidden />
-      );
+      return <Undrawable scope={scope} control={control} hidden />;
     case "undrawable":
       return (
         <Undrawable
           scope={scope}
           control={control}
           title={home.title ?? null}
-          quiet={quiet}
         />
       );
     case "surface":
@@ -370,7 +373,7 @@ function DrawnHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable scope={scope} control={control} quiet={quiet} />;
+      return <Undrawable scope={scope} control={control} />;
     case "unbound":
       return unbound ? (
         <>{unbound}</>
@@ -452,13 +455,11 @@ function Undrawable({
   scope,
   control,
   title = null,
-  quiet = false,
   hidden = false,
 }: {
   scope: HomeScope;
   control: HomeControl;
   title?: string | null;
-  quiet?: boolean;
   /** A Home is set that this reader cannot open: the same EXPLAIN, its words. */
   hidden?: boolean;
 }) {
@@ -491,13 +492,7 @@ function Undrawable({
         )}
       </div>
       {!waiting && access !== "read-only" && (
-        <Button
-          size="sm"
-          {...(quiet
-            ? { variant: "flat" as const }
-            : { color: "primary" as const })}
-          onPress={control.open}
-        >
+        <Button size="sm" color="primary" onPress={control.open}>
           {t("home.undrawable.choose")}
         </Button>
       )}

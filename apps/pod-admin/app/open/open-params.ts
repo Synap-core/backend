@@ -213,6 +213,12 @@ export function openRedirect(
       const query = new URLSearchParams();
       if (layer) query.set("layer", layer);
       if (link.tab === "home" || link.tab === "map") query.set("tab", link.tab);
+      if (link.normal && query.size === 0)
+        return versionHref(
+          `/projects/${encodeURIComponent(parsed.id)}`,
+          null,
+          "normal"
+        );
       const qs = query.toString();
       return `/projects/${encodeURIComponent(parsed.id)}${qs ? `?${qs}` : ""}`;
     }
