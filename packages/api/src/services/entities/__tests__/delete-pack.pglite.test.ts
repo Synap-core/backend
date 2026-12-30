@@ -133,6 +133,8 @@ import {
   completeProposalApproval,
 } from "../../../routers/proposals/apply-approval.js";
 import { registerEntitiesRoutes } from "../../../routers/hub-protocol/rest/entities.js";
+import { grantOfScope, runWithGrant } from "@synap/database";
+import { updateEntities } from "../update-entities.js";
 import { runAutoApplyJob } from "../../proposals/auto-apply-failed.js";
 import { runApprovalJob } from "../../proposals/approval-runs.js";
 import { revertableForRow } from "../../../routers/proposals/revert.js";
@@ -150,14 +152,14 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 /** `count` records of one owner, titled in order. */
 async function seed(
   count: number,
-  opts: { owner?: string; space?: string | null } = {}
+  opts: { owner?: string; space?: string | null; kind?: string } = {}
 ): Promise<string[]> {
   const ids = Array.from({ length: count }, () => randomUUID());
   await q(
     `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
      select r.id, $2, $3::uuid, $4::uuid, 'note', 'Record ' || r.n, '{}'::jsonb
      from unnest($1::uuid[]) with ordinality as r(id, n)`,
-    [ids, opts.owner ?? OWNER, opts.space ?? null, KIND]
+    [ids, opts.owner ?? OWNER, opts.space ?? null, opts.kind ?? KIND]
   );
   return ids;
 }
@@ -349,7 +351,8 @@ describe("asking: one request, nothing removed", () => {
       readDeletePack((await proposalRow(filed.proposalId)).data)
     ).toMatchObject({
       total: 3,
-      kinds: [{ kind: "note", count: 3 }],
+      // Each kind with its own display name: what the review calls it.
+      kinds: [{ kind: "note", count: 3, name: "Note" }],
       items: mine.map((ref, i) => ({
         ref,
         kind: "note",
@@ -488,6 +491,133 @@ describe("the Hub route, POST /entities/batch-delete", () => {
       expect(await removedOf([...mine, theirs!])).toEqual([]);
     }
   );
+});
+
+describe("an agent, or a key, limited to some kinds", () => {
+  let TASK = "";
+  beforeAll(async () => {
+    const { rows } = await q<{ id: string }>(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
+       values (gen_random_uuid(),'task','Task','kind','system','pod',null,true,'{}'::jsonb) returning id`
+    );
+    TASK = rows[0]!.id;
+  });
+  const limitAgent = (metadata: Record<string, unknown> | null) =>
+    q(`update users set agent_metadata = $2::jsonb where id = $1`, [
+      AGENT,
+      metadata && JSON.stringify(metadata),
+    ]);
+  afterEach(() => limitAgent(null));
+  // `seed` types every record 'note': the kind is its profile's, as each limit
+  // reads it, never that column.
+  const tasks = () => seed(2, { kind: TASK });
+  /** Through the Hub route, as the agent; `grant`: what its key is limited to. */
+  async function file(entityIds: string[], grant?: string[]) {
+    const app = new OpenAPIHono();
+    app.use("*", async (c, next) => {
+      const set = c.set as unknown as (key: string, value: unknown) => void;
+      set("userId", OWNER);
+      set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      set("agentUserId", AGENT);
+      await runWithGrant(
+        grant ? grantOfScope({ permissions: grant }, null) : null,
+        next
+      );
+    });
+    registerEntitiesRoutes(app as never);
+    const res = await app.request("/entities/batch-delete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entityIds }),
+    });
+    const body = (await res.json()) as Filed;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    return body;
+  }
+
+  it("the kind it may delete is filed", async () => {
+    await limitAgent({ capabilities: ["entity.task.delete"] });
+    expect(await file(await tasks())).toMatchObject({
+      status: "proposed",
+      count: 2,
+      kinds: [{ kind: "task", count: 2 }],
+      leftOut: [],
+    });
+  });
+
+  it("another kind is refused, nothing filed", async () => {
+    await limitAgent({ capabilities: ["entity.task.delete"] });
+    const notes = await seed(2);
+    const filed = await file(notes);
+    expect(filed).toMatchObject({
+      status: "nothing_to_remove",
+      count: 0,
+      leftOut: [{ count: 2, ids: notes }],
+    });
+    expect(filed.leftOut[0]!.reason).toMatch(/capability/);
+  });
+
+  it.each(["first", "last"])(
+    "of a mix, the other kind is left out with its count (it comes %s)",
+    async (where) => {
+      await limitAgent({ capabilities: ["entity.task.delete"] });
+      const [mine, notes] = [await tasks(), await seed(3)];
+      expect(
+        await file(
+          where === "first" ? [...notes, ...mine] : [...mine, ...notes]
+        )
+      ).toMatchObject({
+        status: "proposed",
+        count: 2,
+        kinds: [{ kind: "task", count: 2 }],
+        leftOut: [{ count: 3, ids: notes }],
+      });
+    }
+  );
+
+  const BOTH = ["entity.task.delete", "entity.note.delete"];
+  it("a mix of kinds it may each delete is ONE request", async () => {
+    await limitAgent({ capabilities: BOTH });
+    expect(await file([...(await tasks()), ...(await seed(3))])).toMatchObject({
+      status: "proposed",
+      count: 5,
+      leftOut: [],
+    });
+  });
+
+  it("the same for a key limited to both kinds", async () => {
+    const mixed = [...(await tasks()), ...(await seed(3))];
+    // What a key may not read it cannot name: it holds the reads too.
+    expect(await file(mixed, ["entity.read", ...BOTH])).toMatchObject({
+      status: "proposed",
+      count: 5,
+      leftOut: [],
+    });
+  });
+
+  it("many updates in one request: the same rule", async () => {
+    await limitAgent({
+      capabilities: ["entity.task.update"],
+      writesRequireProposal: true,
+    });
+    const ids = await tasks();
+    await q(`update entities set type = 'task' where id = any($1::uuid[])`, [
+      ids,
+    ]);
+    const [note] = await seed(1);
+    const result = await updateEntities({
+      ctx: {
+        db: h.db,
+        authenticated: true,
+        userId: OWNER,
+        workspaceId: null,
+      } as unknown as Context,
+      agentUserId: AGENT,
+      items: [...ids, note!].map((id) => ({ id, patch: { title: "New" } })),
+    });
+    expect(result.denied.map((d) => d.id)).toEqual([note]);
+    expect(result.proposed).toMatchObject({ count: 2, ids });
+  });
 });
 
 describe("the pages that count or list it", () => {

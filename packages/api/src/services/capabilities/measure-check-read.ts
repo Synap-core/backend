@@ -33,7 +33,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import {
   nounInSentence,
-  resolveObjectNoun,
+  resolveRecordKind,
 } from "@synap-core/types/vocabulary";
 import { periodStartIn, todayInTimeZone } from "@synap-core/types/time";
 import type { ViewFilter } from "@synap-core/types";
@@ -79,11 +79,11 @@ export class NotAllFiled extends NotAllSeen {}
 
 /** What a goal's check says while its project holds nothing of that kind. */
 export const nothingToCountYet = (profileSlug: string): string =>
-  `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
+  `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveRecordKind(profileSlug))}. File each one into this project, and the check counts them.`;
 
 /** The same of a check narrowed by its own period, statuses or filters. */
 export const nothingMatchesYet = (profileSlug: string): string =>
-  `Nothing to count yet: no ${nounInSentence(resolveObjectNoun(profileSlug))} in this goal's project matches this check.`;
+  `Nothing to count yet: no ${nounInSentence(resolveRecordKind(profileSlug))} in this goal's project matches this check.`;
 
 /**
  * When the goal began, and whose it is; `undefined` for one that is not there

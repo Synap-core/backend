@@ -83,7 +83,7 @@ The install metadata (required env, capabilities) is namespaced under `metadata.
 - **General-purpose assistant** (reads + writes + captures) → `synap`
 - **Data model architect** (user asked to design a new schema) → `synap` + `synap-schema`
 - **Interface builder** (user wants dashboards, views, pages, decks) → `synap` + `surfaces` (+ `synap-ui` for configs)
-- **Full co-founder agent** → all three
+- **Full assistant** → all three
 
 Installing a skill the user doesn't need costs ~100 tokens of always-on metadata. Installing all three by default is fine; being selective is an optimization.
 

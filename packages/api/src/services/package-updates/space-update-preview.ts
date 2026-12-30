@@ -291,6 +291,7 @@ export async function previewSpaceTemplateUpdate(input: {
         .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
         .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
+      documentsUpdated: report.documents.updated ?? [],
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
