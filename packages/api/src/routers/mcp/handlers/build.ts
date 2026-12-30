@@ -1339,9 +1339,10 @@ export const buildHandlers = {
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
-   * `updatePlaybookDoor`) — always a proposal for an agent. Every field is
-   * passed through for that procedure's `updateInputSchema` and the shared
-   * definition check to validate: a malformed field is refused, never dropped.
+   * `updatePlaybookDoor`) — an agent's edit is applied or proposed, as the
+   * pod's settings say. Every field is passed through for that procedure's
+   * `updateInputSchema` and the shared definition check to validate: a
+   * malformed field is refused, never dropped.
    */
   synap_update_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
