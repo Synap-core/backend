@@ -68977,7 +68977,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "property";
 							label?: string | undefined;
 							owner?: "agent" | "you" | undefined;
-							property: string;
+							property: string | string[];
 						})[] | undefined;
 						stuckAfterDays?: number | undefined;
 						tone: string;
@@ -69051,7 +69051,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "property";
 						label?: string | undefined;
 						owner?: "agent" | "you" | undefined;
-						property: string;
+						property: string | string[];
 					})[] | undefined;
 					stuckAfterDays?: number | undefined;
 					tone: string;
