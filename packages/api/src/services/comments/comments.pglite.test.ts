@@ -282,30 +282,6 @@ describe("a comment is an anchored message in the object's ONE room", () => {
     expect(await roomOf(WS_DOC)).toEqual([posted.channelId]);
   });
 
-  it("an AGENT's plain comment that asks the person is refused (nothing posted); a human's question passes (an agent's statements: asks-the-person.test.ts)", async () => {
-    const before = await roomOf(WS_DOC);
-    const refused = await postComment({
-      userId: VIEWER,
-      agentUserId: "agent-1",
-      anchor: docAnchor(WS_DOC),
-      content: "Draft is in. Do you want the long form?",
-    }).catch((e: unknown) => e as { code?: string; message?: string });
-    expect((refused as { code?: string }).code).toBe("BAD_REQUEST");
-    expect((refused as { message?: string }).message).toContain(
-      "NOTHING WAS POSTED"
-    );
-    expect((refused as { message?: string }).message).toContain(
-      'kind "question"'
-    );
-    expect(await roomOf(WS_DOC)).toEqual(before);
-    const human = await postComment({
-      userId: VIEWER,
-      anchor: docAnchor(WS_DOC),
-      content: "Do you want the long form?",
-    });
-    expect(human.ackState).toBe("applied");
-  });
-
   it("another member OPENS the thread (the old owner-private thread answered NOT_FOUND)", async () => {
     const [room] = await roomOf(WS_DOC);
     expect(await canUserSeeChannel(db, room, EDITOR)).toBe(true);
@@ -846,6 +822,30 @@ describe("an entity comment pinned to an exact place (locator)", () => {
     );
 
     expect(await messageCount()).toBe(before);
+  });
+
+  it("an AGENT's plain comment that asks the person is refused (nothing posted); a human's question passes (an agent's statements: asks-the-person.test.ts)", async () => {
+    const before = await roomOf(WS_DOC);
+    const refused = await postComment({
+      userId: VIEWER,
+      agentUserId: "agent-1",
+      anchor: docAnchor(WS_DOC),
+      content: "Draft is in. Do you want the long form?",
+    }).catch((e: unknown) => e as { code?: string; message?: string });
+    expect((refused as { code?: string }).code).toBe("BAD_REQUEST");
+    expect((refused as { message?: string }).message).toContain(
+      "NOTHING WAS POSTED"
+    );
+    expect((refused as { message?: string }).message).toContain(
+      'kind "question"'
+    );
+    expect(await roomOf(WS_DOC)).toEqual(before);
+    const human = await postComment({
+      userId: VIEWER,
+      anchor: docAnchor(WS_DOC),
+      content: "Do you want the long form?",
+    });
+    expect(human.ackState).toBe("applied");
   });
 });
 
