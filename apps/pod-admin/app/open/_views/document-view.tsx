@@ -75,6 +75,10 @@
  * Refused here, the line says so and the document stays absent. While the
  * reads that say which are answering, the page waits: no "not found" flashes.
  *
+ * A LOOK CHOSEN for this document ("Change look…") is its page and has the
+ * whole view, joined to the same live room (`ObjectVersions`); all of the
+ * above is its normal version, drawn by the bundle's editor.
+ *
  * BESIDE a page (`frame`, the beside panel): the same body, under the
  * document's name and Share alone. The address is the page's it sits beside,
  * so no `?at=` and no `?change=` of it is read, and what moves an address or
@@ -123,8 +127,11 @@ import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-re
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
+import { versionsT } from "../../_lib/object/views/versions-copy";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import {
+  OPEN_FRAME,
   OpenFailure,
   OpenLoading,
   OpenObject,
@@ -464,100 +471,116 @@ export function DocumentView({
       children: body,
     });
   return (
-    <OpenObject
-      width={openWidth({ header: { kind: "document" } })}
-      reader={reader}
-      modes={modes}
-      // Share: the reader's bar draws it (Copy link, Download a copy), or
-      // the Page button in its place.
-      shareDocumentId={id}
-      shareMadePage={madePage}
-      shareDoor={
-        pageDoor
-          ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : from
-            ? (share) => (
-                <MadePageShare
-                  key={id}
-                  share={share}
-                  pageId={id}
-                  sourceId={from.documentId}
-                  recipe={from.recipe}
-                  paper={from.paper}
-                  workspaceId={workspaceId}
-                  spaceName={spaceName ?? null}
-                />
-              )
-            : undefined
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="document"
+      id={id}
+      title={title}
+      subject={editorSubject}
+      workspaceId={workspaceId}
+      loading="Loading document…"
+      roomDocumentId={id}
+      mark={
+        proposed.read.status === "ok" && proposed.read.items.length > 0
+          ? versionsT()("mark.needsYou")
+          : null
       }
-      header={{
-        kind: "document",
-        title,
-        breadcrumb,
-        // A living document keeps its mark; no sentence about where it is
-        // read or edited (founder, 4 Dec 2026).
-        status,
-        // The renderer drawing a text document, and the door to pick
-        // another or the reader (absent when nothing can draw it here),
-        // with "Change look…" (the Look picker: the look saved for
-        // everyone), then Page or Share (in the card; the reader's bar draws its own: one
-        // either way), then the version chip: where its versions stand, and
-        // the door to its history.
-        secondaryActions: (
-          <>
-            {editable && (
-              <DocumentLook
-                subject={editorSubject}
-                workspaceId={workspaceId}
-                title={title}
-                readBody={readBody}
-              />
-            )}
-            {!reader &&
-              (pageDoor ? (
-                <PageMenu key={id} {...pageDoor} />
-              ) : (
-                <ShareMenu documentId={id} madePage={madePage} />
-              ))}
-            <VersionChip
-              documentId={id}
-              reading={
-                past && version.address.compare === null
-                  ? version.address.at
-                  : null
-              }
-            />
-            {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
-            {query.data?.canEdit === true && (
-              <DocumentMoreMenu documentId={id} />
-            )}
-          </>
-        ),
-      }}
-      facts={[
-        ...(spaceName ? [{ label: "Space", value: spaceName }] : []),
-        ...(doc.updatedAt
-          ? [{ label: "Updated", value: formatRelative(doc.updatedAt) }]
-          : []),
-        {
-          label: "Kind",
-          value: media
-            ? fileTypeLabel(content.kind === "file" ? content.mimeType : null)
-            : (TYPE_LABEL[doc.type] ?? "Document"),
-        },
-        ...(doc.size > 0
-          ? [{ label: "Size", value: humanizeBytes(doc.size) }]
-          : []),
-      ]}
-      advanced={{
-        ids: [
-          { label: "Document id", value: doc.id },
-          ...(workspaceId ? [{ label: "Space id", value: workspaceId }] : []),
-        ],
-      }}
     >
-      {body}
-    </OpenObject>
+      <OpenObject
+        width={openWidth({ header: { kind: "document" } })}
+        reader={reader}
+        modes={modes}
+        // Share: the reader's bar draws it (Copy link, Download a copy), or
+        // the Page button in its place.
+        shareDocumentId={id}
+        shareMadePage={madePage}
+        shareDoor={
+          pageDoor
+            ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
+            : from
+              ? (share) => (
+                  <MadePageShare
+                    key={id}
+                    share={share}
+                    pageId={id}
+                    sourceId={from.documentId}
+                    recipe={from.recipe}
+                    paper={from.paper}
+                    workspaceId={workspaceId}
+                    spaceName={spaceName ?? null}
+                  />
+                )
+              : undefined
+        }
+        header={{
+          kind: "document",
+          title,
+          breadcrumb,
+          // A living document keeps its mark; no sentence about where it is
+          // read or edited (founder, 4 Dec 2026).
+          status,
+          // The renderer drawing a text document, and the door to pick
+          // another or the reader (absent when nothing can draw it here),
+          // with "Change look…" (the Look picker: the look saved for
+          // everyone), then Page or Share (in the card; the reader's bar draws its own: one
+          // either way), then the version chip: where its versions stand, and
+          // the door to its history.
+          secondaryActions: (
+            <>
+              {editable && (
+                <DocumentLook
+                  subject={editorSubject}
+                  workspaceId={workspaceId}
+                  title={title}
+                  readBody={readBody}
+                />
+              )}
+              {!reader &&
+                (pageDoor ? (
+                  <PageMenu key={id} {...pageDoor} />
+                ) : (
+                  <ShareMenu documentId={id} madePage={madePage} />
+                ))}
+              <VersionChip
+                documentId={id}
+                reading={
+                  past && version.address.compare === null
+                    ? version.address.at
+                    : null
+                }
+              />
+              {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
+              {query.data?.canEdit === true && (
+                <DocumentMoreMenu documentId={id} />
+              )}
+            </>
+          ),
+        }}
+        facts={[
+          ...(spaceName ? [{ label: "Space", value: spaceName }] : []),
+          ...(doc.updatedAt
+            ? [{ label: "Updated", value: formatRelative(doc.updatedAt) }]
+            : []),
+          {
+            label: "Kind",
+            value: media
+              ? fileTypeLabel(content.kind === "file" ? content.mimeType : null)
+              : (TYPE_LABEL[doc.type] ?? "Document"),
+          },
+          ...(doc.size > 0
+            ? [{ label: "Size", value: humanizeBytes(doc.size) }]
+            : []),
+        ]}
+        advanced={{
+          ids: [
+            { label: "Document id", value: doc.id },
+            ...(workspaceId ? [{ label: "Space id", value: workspaceId }] : []),
+          ],
+        }}
+      >
+        {body}
+      </OpenObject>
+    </ObjectVersions>
   );
 }
 

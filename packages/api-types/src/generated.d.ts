@@ -77263,7 +77263,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document" | "track";
+					kind: "document" | "session" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};

@@ -143,7 +143,11 @@ describe("isPerObjectBindingKind", () => {
   it("a document's look is the surface in its own detail slot, shared: no personal look", () => {
     expect(RENDERER_TARGETS.document.store).toBe("attaches");
     expect(perObjectTargetOfSubjectKind("document")).toBeNull();
-    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual(["document", "track"]);
+    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual([
+      "document",
+      "track",
+      "session",
+    ]);
     expect(rendererTargetProblem("document", "detail", "workspace")).toBeNull();
     expect(rendererTargetProblem("document", "card", "workspace")).toMatch(
       /Its slots: detail/

@@ -449,6 +449,11 @@ export function objectRendererState(input: {
    * normal version draws while its page is the chosen one.
    */
   withoutChoice?: boolean;
+  /**
+   * A document waits for its look too: its page is drawn by it or not at all,
+   * never the editor first (`views/object-versions.tsx`).
+   */
+  waits?: boolean;
 }): ObjectRendererState {
   const failed = (failure: DrawFailure): ObjectRendererState => ({
     state: "failed",
@@ -487,7 +492,8 @@ export function objectRendererState(input: {
     else if (input.effective.isLoading) {
       // A document never waits on its look: the editor (the fallback) draws
       // at once, and an attached look takes its place when the read lands.
-      if (input.subject.kind !== "document") return { state: "loading" };
+      if (input.waits || input.subject.kind !== "document")
+        return { state: "loading" };
     } else effective = { state: "ok", result: input.effective.data };
   }
   const attached =
@@ -568,10 +574,10 @@ export function effectiveRenderersInput(
       // A GOAL's Home is read BY TARGET, as a document's look is: `track` is
       // an entity kind's slug too (the Music template's). An attached surface
       // reads the same in every space, so no lens: the read does not wait on
-      // the goal's project, nor run twice.
-      if (subject.of === "track") {
+      // the goal's project, nor run twice. A SESSION's page is read the same.
+      if (subject.of === "track" || subject.of === "session") {
         return {
-          target: { kind: "track" as const, id: subject.id },
+          target: { kind: subject.of, id: subject.id },
           contentKind: "entity-detail" as const,
           workspaceId: null,
         };
@@ -614,7 +620,10 @@ export function effectiveRenderersInput(
 export function useObjectRenderer(
   subject: RendererSubject,
   lens: { workspaceId: string | null; projectId?: string | null },
-  { withoutChoice = false }: { withoutChoice?: boolean } = {}
+  {
+    withoutChoice = false,
+    waits = false,
+  }: { withoutChoice?: boolean; waits?: boolean } = {}
 ): ObjectRendererState {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const { overlay } = useLocalPack();
@@ -631,6 +640,7 @@ export function useObjectRenderer(
     status,
     localOverlay: overlay,
     withoutChoice,
+    waits,
     ...(reads ? { effective } : {}),
     retry: () => {
       void status.refetch();

@@ -13,25 +13,22 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
  * here by existing. A page passes when it, or the object body it imports from
  * `app/_lib/object/views`, mounts `<ObjectVersions`.
  *
- * `LEFT` is the ONE list of the pages that do not, each with its reason. The
- * ones to move must reach zero; an entry whose page has moved fails here.
+ * `LEFT` is the ONE list of the pages that do not, each with its reason; an
+ * entry whose page goes through the rule fails here.
  *
- * Not seen: a console route that draws an object without any of these files (a
- * project's and a space's own page, `app/(admin)/projects|workspaces`), which
- * goes with the entries below, and a decision made through a helper that
- * uses none of the names in `DECIDES`.
+ * Not seen: a console route that draws an object without any of these files,
+ * and a decision made through a helper that uses none of the names in
+ * `DECIDES`. One is still to move: a space's own console page,
+ * `app/(admin)/workspaces/[id]` (its Home is filtered by project there).
  */
 
 const APP = join(fileURLToPath(new URL(".", import.meta.url)), "..", "app");
 const OPEN_VIEWS = join(APP, "open", "_views");
 const OBJECT_VIEWS = join(APP, "_lib", "object", "views");
 
-const TO_MOVE = "to move, in the PR after backend#3211";
 const NO_CHOICE = "no page can be chosen for it";
 
 const LEFT: Record<string, string> = {
-  "document-view": TO_MOVE,
-  "session-view": TO_MOVE,
   "agent-view": NO_CHOICE,
   "cell-view": NO_CHOICE,
   "skill-view": NO_CHOICE,

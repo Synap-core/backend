@@ -127,7 +127,7 @@ function Versions({
     () => window.location.hash,
     () => ""
   );
-  const read = useObjectRenderer(subject, { workspaceId });
+  const read = useObjectRenderer(subject, { workspaceId }, { waits: true });
   const chosen = chosenPageOf(read);
   const [failed, setFailed] = useState(false);
   // Waited for once. The normal version makes the same read: on a failed one,

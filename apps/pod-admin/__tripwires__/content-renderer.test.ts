@@ -680,6 +680,8 @@ describe("content is drawn, never injected", () => {
         // goal with no Home (founder, 22 Dec 2026, Goal Home:
         // `goal-object.test.tsx`).
         join("app", "_lib", "object", "views", "goal-object.tsx"),
+        // A session: the page chosen for it (`ObjectVersions`), one frame.
+        join("app", "_lib", "object", "views", "session-body.tsx"),
         // A project's map (design note 39964291 §3): the Map row of its
         // sidebar, the `space-map` cell anchored to the project, one frame.
         join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
