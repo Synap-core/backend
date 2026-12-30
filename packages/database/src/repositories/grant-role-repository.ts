@@ -625,7 +625,6 @@ function noSeatFor(kind: TeamRolePlaceKind): string {
 
 /** The role a seat holds as stored, or null when the person holds none. */
 async function seatRoleOf(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   seat: TeamRoleSeat
 ): Promise<string | null> {
@@ -664,7 +663,6 @@ async function seatRoleOf(
 
 /** Write a seat's role and pointer; the number of rows written. */
 async function writeSeat(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   seat: TeamRoleSeat,
   seatRole: string,
@@ -714,7 +712,6 @@ async function writeSeat(
  * being a pod admin (the pod owner's own door).
  */
 async function rewriteHolders(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   tx: any,
   id: string,
   base: MemberRole

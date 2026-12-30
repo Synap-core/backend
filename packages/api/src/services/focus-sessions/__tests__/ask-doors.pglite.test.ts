@@ -141,20 +141,6 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => {
 });
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import {
-  focusSessions,
-  eventOutbox,
-  lifecycleTransitionOutbox,
-  notifications,
-  notificationPreferences,
-  users,
-  channels,
-  channelMembers,
-  messages,
-  apiKeys,
-  links,
-  governanceRules,
-} from "@synap/database";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { answerExpectedOutput } from "../answer-slot.js";
 import {

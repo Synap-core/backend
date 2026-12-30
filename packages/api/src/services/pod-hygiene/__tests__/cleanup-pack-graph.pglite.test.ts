@@ -264,25 +264,6 @@ vi.mock("../../../routers/relations.js", () => ({
 }));
 
 import {
-  proposals,
-  profiles,
-  entities,
-  automations,
-  focusSessions,
-  users,
-  workspaces,
-  workspaceMembers,
-  relationDefs,
-  relations,
-  profileRelations,
-  playbooks,
-  playbookAutomations,
-  playbookRuns,
-  apiKeys,
-  lifecycleTransitionOutbox,
-  eventOutbox,
-} from "@synap/database";
-import {
   cleanupItemQualifier,
   stableItemRef,
   type CleanupActionParams,

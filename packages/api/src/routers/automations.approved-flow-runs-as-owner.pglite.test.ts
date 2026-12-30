@@ -344,7 +344,6 @@ async function lifecycleProperty(
   slug: string,
   options: Array<{ key: string; category: string }> | null
 ) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the drizzle handle over PGlite
   const db = h.db as any;
   const defId = randomUUID();
   await db.insert(schema.propertyDefs).values({

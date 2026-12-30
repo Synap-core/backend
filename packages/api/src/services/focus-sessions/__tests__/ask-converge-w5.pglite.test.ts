@@ -127,20 +127,6 @@ vi.mock("../assert-output-ref-visible.js", async (importOriginal) => {
 });
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import {
-  focusSessions,
-  notifications,
-  notificationPreferences,
-  users,
-  channels,
-  channelMembers,
-  messages,
-  apiKeys,
-  sessionEvaluations,
-  eventOutbox,
-  lifecycleTransitionOutbox,
-} from "@synap/database";
-import { secrets, entities, capabilities } from "@synap/database/schema";
 import type { PlaybookParam } from "@synap/playbooks";
 import {
   PARAM_SLOT_KIND,

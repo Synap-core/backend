@@ -39,7 +39,6 @@ export function ownsSpaceWhere(userId: string | AnyColumn): SQL {
 
 /** The space's named owner, while the name counts; else null. */
 async function standingNamedOwner(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   workspaceId: string
 ): Promise<string | null> {
@@ -55,7 +54,6 @@ async function standingNamedOwner(
  * Narrower than {@link ownsSpace}: a second owner never is.
  */
 export async function isNamedOwner(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   workspaceId: string,
   userId: string
@@ -68,7 +66,6 @@ export async function isNamedOwner(
  * whoever holds an owner's seat (never an agent). A failed read throws.
  */
 export async function ownsSpace(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   workspaceId: string,
   userId: string
@@ -87,7 +84,6 @@ export async function ownsSpace(
 
 /** {@link ownsSpace}, an agent standing for the person it works for. */
 export async function personOwnsSpace(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   workspaceId: string,
   principalId: string
@@ -109,7 +105,6 @@ export async function personOwnsSpace(
  * space already. Nothing to do for a space named after no person.
  */
 export async function seatNamedOwner(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   workspaceId: string
 ): Promise<void> {

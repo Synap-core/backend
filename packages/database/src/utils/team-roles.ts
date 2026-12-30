@@ -107,7 +107,6 @@ export type SeatRow = {
   teamRoleId: string | null;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
 type Database = any;
 
 /**

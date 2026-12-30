@@ -148,7 +148,6 @@ function ctx(toolName: string, args: Record<string, unknown>): McpToolContext {
 const body = (r: { content?: unknown[] }) =>
   JSON.parse((r.content![0] as { text: string }).text) as Record<
     string,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     any
   >;
 

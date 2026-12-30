@@ -145,20 +145,6 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import {
-  focusSessions,
-  eventOutbox,
-  lifecycleTransitionOutbox,
-  notifications,
-  notificationPreferences,
-  users,
-  channels,
-  channelMembers,
-  messages,
-  apiKeys,
-  links,
-  tools,
-  playbookRuns,
-  sessionStageRuns,
   createWait,
   db,
 } from "@synap/database";

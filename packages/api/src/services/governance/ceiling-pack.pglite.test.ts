@@ -131,22 +131,6 @@ vi.mock("../focus-sessions/create-session.js", () => ({
 }));
 
 import {
-  proposals,
-  users,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  focusSessions,
-  entities,
-  governanceCeilings,
-  profiles,
-  spaceAccess,
-  podMembers,
-  projectMembers,
-  lifecycleTransitionOutbox,
-  eventOutbox,
-} from "@synap/database";
-import {
   checkPermissionOrPropose,
   AGENT_PENDING_PROPOSAL_CAP,
 } from "../../utils/permission-check.js";

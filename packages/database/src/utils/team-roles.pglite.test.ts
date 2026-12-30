@@ -38,7 +38,6 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, `../../migrations/${f}`), "utf8");
 
 let pg: PGlite;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a PGlite drizzle handle
 let db: any;
 let repo: GrantRoleRepository;
 
