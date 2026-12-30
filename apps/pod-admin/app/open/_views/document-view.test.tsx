@@ -44,7 +44,17 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       hostModuleManifest: { useQuery: () => loading() },
     },
-    profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
+    // No look was chosen for the document: the page waits for that answer.
+    profiles: {
+      getEffectiveRenderers: {
+        useQuery: () => ({
+          data: {},
+          error: null,
+          isLoading: false,
+          refetch: () => {},
+        }),
+      },
+    },
     // The editor cell's source: still loading (the frame is not run here).
     widgetDefinitions: {
       get: { useQuery: () => loading() },
@@ -547,7 +557,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     };
     const modesOf = () =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes?: { options: { key: string }[] } | null;
         }>
       ).props.modes?.options.map((o) => o.key);
@@ -585,7 +595,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
 
     const press = (key: string) =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes: { onSelect: (k: string) => void };
         }>
       ).props.modes.onSelect(key);
@@ -640,8 +650,8 @@ describe("/open/document: full size by default, Read · Source on the bar (found
 
   it("the bar's switch asks for the mode it names", () => {
     answer = page(PAGE);
-    // The page returns its shell (`OpenObject`) with the bar's modes.
-    const shell = documentTree() as ReactElement<{
+    // Its normal version is its shell (`OpenObject`) with the bar's modes.
+    const shell = findElement(documentTree(), OpenObject) as ReactElement<{
       modes?: { onSelect: (k: string) => void } | null;
     }>;
     expect(shell.props.modes).toBeTruthy();
