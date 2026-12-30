@@ -42,6 +42,14 @@ export function shellWord(value: string): string {
   return PLAIN_WORD.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** The reopen arguments with `{id}` filled: a list, unquoted. */
+export function reopenArgs(
+  args: readonly string[],
+  conversationId: string
+): string[] {
+  return args.map((a) => a.replaceAll("{id}", conversationId));
+}
+
 /**
  * The command a person runs to reopen a conversation: the launch program,
  * then the reopen arguments with `{id}` filled, each one shell word. Built
@@ -52,7 +60,7 @@ export function renderReopenCommand(
   args: readonly string[],
   conversationId: string
 ): string {
-  return [program, ...args.map((a) => a.replaceAll("{id}", conversationId))]
+  return [program, ...reopenArgs(args, conversationId)]
     .map(shellWord)
     .join(" ");
 }

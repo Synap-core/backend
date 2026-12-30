@@ -20,6 +20,7 @@
 import {
   reopenIdRegExp,
   renderReopenCommand,
+  reopenArgs,
   resolveHarnessFacts,
   shellWord,
   type HarnessTemplate,
@@ -41,6 +42,12 @@ export interface AgentConversationRef {
    * plain, so it is safe to show and copy as-is.
    */
   resumeCommand: string;
+  /**
+   * The same command as data, for a client that starts the program itself:
+   * the program, then its arguments, unquoted. Never to be joined into a
+   * shell line (that is `resumeCommand`).
+   */
+  reopen: { program: string; args: string[] };
 }
 
 /** The conversation half of a client key, or null (key scope / none). */
@@ -89,6 +96,10 @@ export function resolveAgentConversation(
       facts.reopen.args,
       conversationId
     ),
+    reopen: {
+      program: facts.launch.program,
+      args: reopenArgs(facts.reopen.args, conversationId),
+    },
   };
 }
 

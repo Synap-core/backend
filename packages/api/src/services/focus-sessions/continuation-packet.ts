@@ -396,6 +396,8 @@ export interface PacketRunnerItem {
   live: boolean;
   /** The shell command that reopens it (`resolveAgentConversation`); absent for a harness we cannot reopen. */
   resume?: string;
+  /** The same as `resume`, as a program and its arguments; present when it is. */
+  reopen?: { program: string; args: string[] };
 }
 
 export interface PacketProposalItem {
@@ -1398,7 +1400,12 @@ function runnerItem(r: SessionRunner): PacketRunnerItem {
     firstSeenAt: r.firstSeenAt,
     lastSeenAt: r.lastSeenAt,
     live: r.live,
-    ...(r.conversation ? { resume: r.conversation.resumeCommand } : {}),
+    ...(r.conversation
+      ? {
+          resume: r.conversation.resumeCommand,
+          reopen: r.conversation.reopen,
+        }
+      : {}),
   };
 }
 
@@ -3393,7 +3400,7 @@ export interface PacketWithheld {
  */
 export type PacketAppRunnerItem = Omit<
   PacketRunnerItem,
-  "cwd" | "conversationId" | "processId" | "twin" | "resume"
+  "cwd" | "conversationId" | "processId" | "twin" | "resume" | "reopen"
 >;
 
 /**
@@ -3476,6 +3483,7 @@ export async function projectSessionShape(
                   processId: _processId,
                   twin: _twin,
                   resume: _resume,
+                  reopen: _reopen,
                   ...app
                 } = runnerItem(r);
                 return app;

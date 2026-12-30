@@ -3790,6 +3790,15 @@ export interface AgentConversationRef {
 	 * plain, so it is safe to show and copy as-is.
 	 */
 	resumeCommand: string;
+	/**
+	 * The same command as data, for a client that starts the program itself:
+	 * the program, then its arguments, unquoted. Never to be joined into a
+	 * shell line (that is `resumeCommand`).
+	 */
+	reopen: {
+		program: string;
+		args: string[];
+	};
 }
 export interface AgentLaunchRef {
 	/** The harness slug whose launch template built the command. */
@@ -33683,6 +33692,11 @@ export interface PacketRunnerItem {
 	live: boolean;
 	/** The shell command that reopens it (`resolveAgentConversation`); absent for a harness we cannot reopen. */
 	resume?: string;
+	/** The same as `resume`, as a program and its arguments; present when it is. */
+	reopen?: {
+		program: string;
+		args: string[];
+	};
 }
 export interface PacketProposalItem {
 	id: string;
