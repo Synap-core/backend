@@ -10,11 +10,7 @@
  */
 
 import { z } from "zod";
-import {
-  ViewFilterSchema,
-  ViewFiltersSchema,
-  type ViewFilter,
-} from "../views/filters.js";
+import { ViewFiltersSchema, type ViewFilter } from "../views/filters.js";
 import { resolveFilterOperatorLabel } from "../vocabulary/index.js";
 import { propertyLabel } from "./rule-sentence-words.js";
 
@@ -59,28 +55,11 @@ function eventHasRecord(pattern: unknown): boolean {
 }
 
 /**
- * Does THIS version's grammar know a relative day (`@today-7`)? It then refuses
- * one on a title; a version that does not know it takes it as plain text.
+ * A key on a filter the grammar would silently strip, or `undefined`. Dropping
+ * it would WIDEN the clause (a pod can hold one a newer version wrote).
  */
-const KNOWS_RELATIVE_DAYS = !ViewFilterSchema.safeParse({
-  field: "title",
-  operator: "contains",
-  value: "@today",
-}).success;
-
-/**
- * What a filter says that this version would DROP or misread rather than
- * refuse (a pod can hold a clause a newer version wrote), or `null`: a key the
- * grammar strips, which would widen the clause; a relative day it would compare
- * as text, which would match nothing.
- */
-function notUnderstood(raw: unknown, read: ViewFilter): string | null {
-  const key = Object.keys(raw as object).find((k) => !(k in read));
-  if (key) return `"${key}" on a filter`;
-  const day = [read.value]
-    .flat()
-    .find((v) => typeof v === "string" && /^@today([+-]\d+)?$/.test(v));
-  return day && !KNOWS_RELATIVE_DAYS ? `the value "${String(day)}"` : null;
+function unknownKey(raw: unknown, read: ViewFilter): string | undefined {
+  return Object.keys(raw as object).find((k) => !(k in read));
 }
 
 /**
@@ -113,11 +92,11 @@ export function readTriggerRecordClause(
   }
   const raw = (config.record as { filters: unknown[] }).filters;
   for (const [i, filter] of parsed.data.filters.entries()) {
-    const unknown = notUnderstood(raw[i], filter);
+    const unknown = unknownKey(raw[i], filter);
     if (unknown) {
       return {
         ok: false,
-        error: `triggerConfig.record uses ${unknown}, which this version of the pod does not understand. Update the pod, or fix the clause (record: null removes it).`,
+        error: `triggerConfig.record uses "${unknown}" on a filter, which this version of the pod does not understand. Update the pod, or fix the clause (record: null removes it).`,
       };
     }
   }

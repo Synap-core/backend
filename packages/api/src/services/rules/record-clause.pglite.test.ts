@@ -436,9 +436,6 @@ describe("the live matcher", () => {
           },
         ],
       }),
-      await automation(
-        deals({ field: "properties.due", operator: "equals", value: "@today" })
-      ),
       // Dropping the key would leave "amount > 1000" alone: a wider clause.
       await automation({
         profileSlug: "deal",
@@ -450,7 +447,7 @@ describe("the live matcher", () => {
     const id = await record({ amount: 5000, due: "2026-05-02" });
     await changed(id);
     await changed(id);
-    expect(newer.map(fired)).toEqual([0, 0, 0, 0]);
+    expect(newer.map(fired)).toEqual([0, 0, 0]);
     expect(fired(good)).toBe(2);
     // Recorded, and told, once over the two events.
     const told = await q<{ subject_id: string }>(
@@ -463,11 +460,10 @@ describe("the live matcher", () => {
       "select id, status, error_message as why from automations"
     );
     const row = (rowId: string) => rows.find((r) => r.id === rowId)!;
-    expect(newer.map((a) => row(a).status)).toEqual(Array(4).fill("error"));
+    expect(newer.map((a) => row(a).status)).toEqual(Array(3).fill("error"));
     expect(row(newer[0]!).why).toMatch(/cannot be read.*filters\.0\.field/);
-    expect(row(newer[1]!).why).toMatch(/"@today".*does not understand/);
-    expect(row(newer[2]!).why).toMatch(/"unlessNewer".*does not understand/);
-    expect(row(newer[3]!).why).toMatch(/filters\.0\.operator/);
+    expect(row(newer[1]!).why).toMatch(/"unlessNewer".*does not understand/);
+    expect(row(newer[2]!).why).toMatch(/filters\.0\.operator/);
     expect(row(good)).toMatchObject({ status: "active", why: null });
   });
 
