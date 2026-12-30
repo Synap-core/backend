@@ -79,13 +79,14 @@ describe("sendLine.preview", () => {
   });
 
   it("refuses an unknown kind or a missing or malformed id (400), reading nothing", async () => {
-    for (const params of [
+    const refused: Array<Record<string, string>> = [
       { targetKind: "channel", targetId: TARGET },
       { targetId: TARGET },
       { targetKind: "track" },
       { targetKind: "track", targetId: "not-an-id" },
       { targetKind: "track", targetId: `${TARGET}' OR 1=1` },
-    ]) {
+    ];
+    for (const params of refused) {
       await expect(
         runFrameReadOp(viewer, "sendLine.preview", params, null)
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
