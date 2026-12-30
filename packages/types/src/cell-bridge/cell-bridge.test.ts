@@ -498,6 +498,8 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
