@@ -177,7 +177,7 @@ function declaredSubjectKind(p: BindingPlaybook): string | null {
  *  - an open one past every status the stages carry is past the playbook.
  * A kind with no declared path is not judged here.
  */
-function workLeft(
+export function workLeft(
   p: BindingPlaybook,
   subject: BindingSituation["subject"]
 ): boolean {

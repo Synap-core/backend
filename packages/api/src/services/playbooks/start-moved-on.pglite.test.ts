@@ -125,6 +125,26 @@ async function rule(worker: unknown) {
   return id;
 }
 
+/** Another playbook on deals, with these stages or starts. */
+async function playbook(over: { stages?: unknown[]; activators?: unknown[] }) {
+  const id = randomUUID();
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, subject_profile, stages, version, executor, status, created_at, updated_at)
+     values ($1, $2, $3, 'p', 'Do it', '[]'::jsonb, '{"kind":"none"}'::jsonb, $4::jsonb, $5::jsonb, 1, 'is-agent', 'active', now(), now())`,
+    [
+      id,
+      WS,
+      USER,
+      JSON.stringify({
+        profileSlug: "deal",
+        activators: over.activators ?? [],
+      }),
+      JSON.stringify(over.stages ?? []),
+    ]
+  );
+  return id;
+}
+
 /** The request a rule files for these records. */
 async function request(
   subjects: string[],
@@ -222,13 +242,14 @@ beforeAll(async () => {
           { key: "draft", category: "open" },
           { key: "review", category: "active" },
           { key: "won", category: "done" },
+          { key: "dropped", category: "lost" },
         ],
       }),
     ]
   );
   await q(
-    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
-    [DEAL, def]
+    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $3, true), ($2, $3, true)`,
+    [DEAL, LEAD, def]
   );
   await q(
     `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, subject_profile, version, executor, status, created_at, updated_at)
@@ -280,18 +301,38 @@ describe("approving a rule's request", () => {
     expect(h.started).toEqual([]);
   });
 
-  it.each(["done", "lost"])(
-    "a created start whose record is %s starts nothing",
-    async (category) => {
-      const d = await deal("won", category);
+  it.each(["won", "dropped"])(
+    "a created start whose record is finished (%s) starts nothing",
+    async (status) => {
+      const d = await deal(status, "done");
       const id = await request([d], { ...CREATED, key: "created#0a1b2c3d" });
       expect((await approve(id)).effect.reason).toBe(
-        '"Acme" is already finished, so nothing was started.'
+        'This playbook has nothing left to do on "Acme", so nothing was started.'
       );
       expect(h.started).toEqual([]);
       expect((await row(id)).status).toBe("expired");
     }
   );
+
+  // Rules out "moved on = finished": an open record can be past the playbook,
+  // and a finished one can be exactly where the playbook starts.
+  it("a created start is judged by the work the playbook has left, not by finished", async () => {
+    const drafts = await playbook({
+      stages: [{ key: "draft", name: "Draft", subjectStatus: "draft" }],
+    });
+    const past = await deal("review", "active");
+    const still = await deal("draft", "open");
+    const at = (playbookId: string, d: string) =>
+      request([d], CREATED, { data: { playbookId, params: {}, subjectId: d } });
+    expect((await approve(await at(drafts, past))).success).toBe(false);
+    expect((await approve(await at(drafts, still))).success).toBe(true);
+    const onWon = await playbook({
+      activators: [{ on: "enters_status", status: "won" }],
+    });
+    const won = await deal("won", "done");
+    expect((await approve(await at(onWon, won))).success).toBe(true);
+    expect(h.started).toEqual([still, won]);
+  });
 
   it("a created start whose record only moved still starts", async () => {
     const d = await deal("review", "active");
@@ -301,15 +342,15 @@ describe("approving a rule's request", () => {
 
   it("a created start on a role reads the role, not the record", async () => {
     const role = { ...CREATED, profileSlug: "lead" };
-    const attach = async (entityId: string, category: string) =>
+    const attach = async (entityId: string, status: string) =>
       q(
-        `insert into entity_facets (id, entity_id, profile_id, user_id, status_category) values ($1, $2, $3, $4, $5)`,
-        [randomUUID(), entityId, LEAD, USER, category]
+        `insert into entity_facets (id, entity_id, profile_id, user_id, status) values ($1, $2, $3, $4, $5)`,
+        [randomUUID(), entityId, LEAD, USER, status]
       );
     const open = await deal("won", "done");
-    await attach(open, "open");
+    await attach(open, "draft");
     const finished = await deal("draft", "open");
-    await attach(finished, "lost");
+    await attach(finished, "dropped");
     expect((await approve(await request([open], role))).success).toBe(true);
     expect((await approve(await request([finished], role))).success).toBe(
       false

@@ -10,8 +10,9 @@
  * "Moved on", per start:
  *   - a start on a status (`enters_status`, `count`): the record is no longer
  *     in that status ({@link leftWorkerStatus}, the run gate's own check);
- *   - `created`: the record is finished (category `done` or `lost`), read off
- *     the role row when the start is on a role;
+ *   - `created`: the playbook has no work left on the record where it stands
+ *     (`workLeft`, the session binding's rule), read off the role when the
+ *     start is on a role;
  *   - several rules asked for the same start (`alsoAskedBy`): every one of
  *     them has;
  *   - any other start (a schedule on one fixed thing, a link) and a rule that
@@ -27,28 +28,23 @@ import {
   db,
   drizzleSql,
   entities,
-  entityFacets,
   eq,
   getDb,
   inArray,
-  isNull,
   playbooks,
-  profiles,
   proposals,
+  resolveStatusMoveTarget,
   UNDECIDED_PROPOSAL_STATUSES,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { workerSpecOfFlow } from "@synap/jobs/utils/worker-backlog-release.js";
-import {
-  isTerminalLifecycleCategory,
-  type LifecycleCategory,
-} from "@synap-core/types/lifecycle";
 import { isLikelyUUID, readRunSubjectIds } from "@synap-core/types/proposals";
 import {
   isCreatedActivatorKey,
   workerStatuses,
 } from "@synap-core/types/workers";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
+import { workLeft } from "../focus-sessions/resolve-binding-rung.js";
 
 type WorkerStart = Pick<
   PlaybookRunWorkerSpec,
@@ -58,7 +54,7 @@ type WorkerStart = Pick<
 /** A record a request no longer concerns, and why. */
 export interface MovedOnSubject {
   subjectId: string;
-  why: "left_status" | "finished";
+  why: "left_status" | "no_work_left";
 }
 
 /** The request's fields the check reads. */
@@ -128,43 +124,50 @@ export async function leftWorkerStatus(
   return new Set(ids.filter((id) => !still.includes(id)));
 }
 
-/** Which of these things are finished, as the kind or role `profileSlug`. */
-async function finishedThings(
+/**
+ * Which of these things the playbook has no work left on, where each stands on
+ * its kind's (or role's) declared path: `workLeft`, the rule the session
+ * binding asks. A thing with no declared path, or a playbook that is gone, is
+ * not judged.
+ */
+async function withNoWorkLeft(
+  playbookId: unknown,
   profileSlug: string,
   workspaceId: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
+  if (typeof playbookId !== "string" || !isLikelyUUID(playbookId))
+    return new Set();
+  const [playbook] = await db
+    .select({
+      id: playbooks.id,
+      name: playbooks.name,
+      status: playbooks.status,
+      scope: playbooks.scope,
+      workspaceId: playbooks.workspaceId,
+      subjectProfile: playbooks.subjectProfile,
+      stages: playbooks.stages,
+    })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbookId))
+    .limit(1);
+  if (!playbook) return new Set();
   const { readSubjectProfile } = await import("./playbook-activators.js");
   const { profileKind } = await readSubjectProfile(profileSlug, workspaceId);
-  const rows =
-    profileKind === "role"
-      ? await db
-          .select({
-            id: entityFacets.entityId,
-            category: entityFacets.statusCategory,
-          })
-          .from(entityFacets)
-          .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
-          .where(
-            and(
-              inArray(entityFacets.entityId, [...ids]),
-              eq(profiles.slug, profileSlug),
-              isNull(entityFacets.deletedAt)
-            )
-          )
-      : await db
-          .select({ id: entities.id, category: entities.statusCategory })
-          .from(entities)
-          .where(
-            and(inArray(entities.id, [...ids]), isNull(entities.deletedAt))
-          );
-  const finished = (category: string | null) =>
-    isTerminalLifecycleCategory(category as LifecycleCategory | null);
-  // A thing that holds the role twice is finished once both are.
-  const open = new Set(
-    rows.filter((r) => !finished(r.category)).map((r) => r.id)
-  );
-  return new Set(rows.map((r) => r.id).filter((id) => !open.has(id)));
+  const none = new Set<string>();
+  for (const entityId of ids) {
+    const at = await resolveStatusMoveTarget(db, {
+      entityId,
+      workspaceId,
+      ...(profileKind === "role" ? { role: profileSlug } : {}),
+    });
+    if (!at.ok) continue;
+    const { current, lifecycle } = at.target;
+    const path = { current, options: lifecycle.options };
+    if (!workLeft(playbook, { kind: profileSlug, properties: {}, path }))
+      none.add(entityId);
+  }
+  return none;
 }
 
 /**
@@ -251,8 +254,8 @@ async function movedOnFor(
     ids.filter((id) => gone.has(id)).map((subjectId) => ({ subjectId, why }));
   if (isCreatedActivatorKey(start.key))
     return as(
-      "finished",
-      await finishedThings(start.profileSlug, workspaceId, ids)
+      "no_work_left",
+      await withNoWorkLeft(at.playbookId, start.profileSlug, workspaceId, ids)
     );
   // `count` runs over a set, but its request names the one record that fired
   // it, and approving starts on that record.
@@ -335,8 +338,8 @@ export async function movedOnSentence(
     .filter((n): n is string => !!n);
   if (asked === 1) {
     const it = names[0] ? `"${short(names[0], 60)}"` : "This record";
-    return gone[0]?.why === "finished"
-      ? `${it} is already finished, so nothing was started.`
+    return gone[0]?.why === "no_work_left"
+      ? `This playbook has nothing left to do on ${names[0] ? it : "this record"}, so nothing was started.`
       : `${it} has moved to another status since this was asked, so nothing was started.`;
   }
   if (gone.length === asked)
