@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
   held: new Set<string>(),
   failing: new Set<string>(),
   asked: {} as Record<string, number>,
+  /** Reads on their way (a held one never lands, so it is not counted). */
+  underWay: 0,
   /** The chosen page cannot be drawn: it draws the fallback it was handed. */
   pageFails: false,
   identity: undefined as unknown,
@@ -66,7 +68,9 @@ vi.mock("../../../../lib/trpc", () => {
               queryFn: async () => {
                 h.asked[path] = (h.asked[path] ?? 0) + 1;
                 if (h.held.has(path)) await new Promise(() => undefined);
+                h.underWay++;
                 await new Promise((r) => setTimeout(r, 2));
+                h.underWay--;
                 if (h.failing.has(path)) throw new Error("sample failure");
                 return h.answers[path] ?? null;
               },
@@ -230,10 +234,13 @@ const OWN_DOCUMENT = {
 
 let root: Root;
 let host: HTMLDivElement;
-const settle = () =>
-  act(async () => {
-    await new Promise((r) => setTimeout(r, 120));
-  });
+/** Until nothing is read for a while: a fixed wait is too short on a busy machine. */
+async function settle() {
+  for (let quiet = 0, turns = 0; quiet < 6 && turns < 250; turns++) {
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    quiet = h.underWay === 0 ? quiet + 1 : 0;
+  }
+}
 /** Opens the playbook afresh, as a new visit does. */
 const open = (frame: ObjectFrame = FRAME) =>
   show(<ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />);
