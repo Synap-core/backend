@@ -84902,6 +84902,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				track: TrackView;
 			};
 		}>;
+		setLead: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				lead: boolean;
+				sessionId: string;
+			};
+			meta: object;
+			output: {
+				status: "held";
+				holds: {
+					type: "document" | "entity" | "track";
+					id: string;
+				} & {
+					channelId: string;
+				};
+			} | {
+				status: "released";
+			} | {
+				status: "proposed";
+				proposalId: string;
+				reviewUrl?: string;
+			} | {
+				status: "refused";
+				error: string;
+			};
+		}>;
 		setParams: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id: string;
