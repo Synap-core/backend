@@ -69,8 +69,8 @@
  * (`previousVersion`), so a caller can tell an install from an update.
  *
  * Who may call it: the install door decides (`market.install` kind
- * `renderer-bundle`: a person installs, an agent proposes). `defineCell`
- * refuses an acting agent here too.
+ * `renderer-bundle`: a person installs, an agent proposes). The cell mapper
+ * (`installCellFromDefinition`) refuses an acting agent here too.
  *
  * Honest limits (W1): a cell a newer version drops stays installed (only
  * removing the whole pack retires its cells, `removeRendererPack`), and the delivery gate is the control plane's, not a
