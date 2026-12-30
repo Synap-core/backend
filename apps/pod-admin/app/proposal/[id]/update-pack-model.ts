@@ -10,7 +10,8 @@
  *   - the items: `readUpdatePackItems` (`@synap-core/types/proposals/item-pack`);
  *   - the reviewer's per-item decisions (`data.dispositions`) and what
  *     applying each did (`data.outcomes`): the item-pack readers;
- *   - labels: `@synap-core/types/vocabulary`;
+ *   - what each one changes, in words: the shared field reading
+ *     (`fieldsView`, `groupLines`);
  *   - where an item opens: `objectPage`, the one door of `/open`.
  *
  * An update pack offers Apply or Leave out per item: "keep as it is" is a
@@ -24,13 +25,9 @@ import {
   readItemDispositions,
   readItemOutcomes,
   readUpdatePackItems,
-  type UpdatePackItem,
 } from "@synap-core/types/proposals/item-pack";
-import {
-  humanizeToken,
-  resolveObjectNounPlural,
-  resolveStatusLabel,
-} from "@synap-core/types/vocabulary";
+import { fieldsView, groupLines } from "@synap-core/types/proposals/readings";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import type {
   CleanupPackReview,
@@ -49,45 +46,6 @@ export const UPDATE_PACK_DECISIONS: readonly PackItemDecision[] = [
   "leave_out",
 ];
 
-/** A value as one short phrase: empty is a dash, long text is cut. */
-function shown(key: string, value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (key === "status" && typeof value === "string") {
-    return resolveStatusLabel(value);
-  }
-  const s =
-    typeof value === "string"
-      ? value
-      : typeof value === "number" || typeof value === "boolean"
-        ? String(value)
-        : JSON.stringify(value);
-  return s.length > 60 ? `${s.slice(0, 59)}…` : s;
-}
-
-/** "Status: Open → Superseded · Title: A → B": what applying it changes. */
-export function updateItemChangeLine(item: UpdatePackItem): string {
-  const parts: string[] = [];
-  const { patch, before } = item;
-  for (const field of ["title", "description"] as const) {
-    if (patch[field] !== undefined) {
-      parts.push(
-        `${humanizeToken(field)}: ${shown(field, before[field])} → ${shown(field, patch[field])}`
-      );
-    }
-  }
-  for (const [key, value] of Object.entries(patch.properties ?? {})) {
-    parts.push(
-      `${humanizeToken(key)}: ${shown(key, before.properties?.[key])} → ${shown(key, value)}`
-    );
-  }
-  for (const key of patch.deleteProperties ?? []) {
-    parts.push(
-      `${humanizeToken(key)}: ${shown(key, before.properties?.[key])} → —`
-    );
-  }
-  return parts.join(" · ");
-}
-
 /** PURE: a stored update pack → its item-by-item review. Never throws. */
 export function deriveUpdatePackReview(proposal: {
   status: string;
@@ -97,6 +55,12 @@ export function deriveUpdatePackReview(proposal: {
   const read = readUpdatePackItems(data);
   const dispositions = readItemDispositions(data);
   const outcomes = readItemOutcomes(data);
+  // What each item changes, before and after: the request's one reading.
+  const lines = new Map(
+    fieldsView({ proposalType: "update_pack", data }, data)?.records.map(
+      (r) => [r.ref, groupLines(r).join(" · ")] as const
+    )
+  );
   const applied = APPLIED_STATUSES.has(status);
 
   const rows: CleanupPackRow[] = read.items.map((it) => {
@@ -109,7 +73,7 @@ export function deriveUpdatePackReview(proposal: {
       action: "update_entities",
       subject: { kind, id: it.id, name: it.subject.name ?? "" },
       href: objectPage("entity", it.id),
-      reasonLine: updateItemChangeLine(it),
+      reasonLine: lines.get(it.ref) ?? "",
       origin: null,
       facts: [],
       humanOnly: false,

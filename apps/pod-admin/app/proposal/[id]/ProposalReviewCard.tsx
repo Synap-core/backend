@@ -215,6 +215,7 @@ import {
   proposalProfileSlug,
   proposalSubjectKind,
   failureHandlingView,
+  fieldsView,
   readProposal,
 } from "@synap-core/types/proposals/readings";
 import {
@@ -240,6 +241,7 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { OtherDetails, RequestChange } from "./RequestChange";
 import { namedRemoval, RemovalView } from "./RemovalView";
 import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
@@ -849,6 +851,7 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  const fields = reading.body.kind === "fields" ? reading.body.fields : null;
   /* An agent's ask to release a document version: one line, "Release this
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
   const releaseAsk =
@@ -2091,6 +2094,9 @@ export function ProposalReviewBody({
   const doubles = actionable ? readPlaceDoubles(p) : [];
   const nowChange = (
     <>
+      {fields && status === "pending" && (
+        <RequestChange row={p} fields={fields} />
+      )}
       {doubles.map((d) => (
         <p
           key={`${d.newName ?? ""}:${d.id}`}
@@ -2192,13 +2198,7 @@ export function ProposalReviewBody({
           ) : hasChange ? (
             nowChange
           ) : (
-            <EmptyChange
-              proposalId={p.id}
-              changes={
-                (p.review as { changes?: readonly ProposalChangeInput[] })
-                  .changes
-              }
-            />
+            <EmptyChange proposalId={p.id} fields={fieldsView(p, payload)} />
           )}
         </div>
         {setupHandOver}
@@ -2308,6 +2308,7 @@ export function ProposalReviewBody({
         depth={
           place === "object" ? undefined : (
             <>
+              {fields && <OtherDetails fields={fields} />}
               {/* The ONE Advanced: ids and the raw request, collapsed, last —
                 the reader decides on the change, not on the JSON. */}
               <AdminAdvancedPanel
@@ -2392,10 +2393,7 @@ export function ProposalReviewBody({
             {blindChange ? (
               <EmptyChange
                 proposalId={p.id}
-                changes={
-                  (p.review as { changes?: readonly ProposalChangeInput[] })
-                    .changes
-                }
+                fields={fieldsView(p, payload)}
                 onItsPage
               />
             ) : (
