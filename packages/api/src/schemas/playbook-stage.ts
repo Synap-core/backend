@@ -89,7 +89,20 @@ export const stageEndAskSchema = z
     optionsFrom: z
       .strictObject({ relation: relationTypeSlugSchema })
       .optional(),
+    advanceOn: z.string().trim().min(1).max(200).optional(),
   })
+  .refine(
+    (e) =>
+      e.advanceOn === undefined ||
+      (e.ask.mode === "confirm" && e.advanceOn === "yes") ||
+      (e.ask.mode === "choose" &&
+        e.ask.options.some((o) => (o.value ?? o.label) === e.advanceOn)),
+    {
+      message:
+        'endAsk.advanceOn names a declared choose option\'s value, or "yes" for a confirm',
+      path: ["advanceOn"],
+    }
+  )
   .refine((e) => !e.optionsFrom || e.ask.mode === "choose", {
     message: "endAsk.optionsFrom fills only a choose ask",
     path: ["optionsFrom"],
