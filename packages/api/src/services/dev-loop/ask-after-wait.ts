@@ -17,7 +17,10 @@
  *   3. any other fact: the person is asked about it, once.
  */
 import { createLogger } from "@synap-core/core";
-import { UNVERIFIED_FACT_WAIT_ORIGIN } from "@synap-core/types/waits";
+import {
+  UNVERIFIED_FACT_WAIT_ORIGIN,
+  waitUntilOf,
+} from "@synap-core/types/waits";
 import type {
   WaitEffectOutside,
   WaitRunResult,
@@ -57,7 +60,8 @@ export const UNREADABLE_CHECK_SECONDS = 60 * MINUTE_S;
  */
 const hasRun = (wait: { untilRef: string; untilAt: Date | null }): boolean =>
   wait.untilAt !== null &&
-  wait.untilRef !== `date:${wait.untilAt.toISOString()}`;
+  wait.untilAt.getTime() !==
+    waitUntilOf({ moves: wait.untilRef })?.at?.getTime();
 
 /** No request asks about it any more, alone or in its repository's list. */
 async function endRequests(

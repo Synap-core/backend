@@ -49,7 +49,8 @@ export async function coverPendingAsks(
     .select({
       eventId: proposals.targetId,
       userId: proposals.subjectUserId,
-      data: proposals.data,
+      factKey: drizzleSql<string>`${proposals.data}->>${ACCEPT_FACT_KEY}`,
+      observation: drizzleSql<unknown>`${proposals.data}->'observation'`,
     })
     .from(proposals)
     .where(
@@ -72,10 +73,8 @@ export async function coverPendingAsks(
 
   let armed = 0;
   for (const row of rows) {
-    const stored = acceptableFactOf(row.data);
-    const factKey = String(
-      (row.data as Record<string, unknown>)[ACCEPT_FACT_KEY]
-    );
+    const { factKey } = row;
+    const stored = acceptableFactOf({ observation: row.observation });
     const userId = row.userId!;
     if (!stored) continue;
     const fact: FollowedFact = {

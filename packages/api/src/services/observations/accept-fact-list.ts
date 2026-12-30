@@ -22,14 +22,12 @@ import {
   db,
   desc,
   drizzleSql,
-  endedByNoPersonSet,
   eq,
   gte,
   NOT_TOUCHED_BY_A_PERSON,
   or,
   ProposalStatus,
   proposals,
-  transitionProposal,
 } from "@synap/database";
 import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
@@ -52,6 +50,7 @@ import {
   acceptFactTarget,
   DEDUPE_WINDOW_DAYS,
   lockAcceptFact,
+  withdrawAcceptRequests,
   type AcceptableFact,
   type FileAcceptFactInput,
 } from "./accept-unverified-fact.js";
@@ -124,6 +123,10 @@ export async function readFactListNow(proposalId: string): Promise<{
 const reasoningOf = (intro: string, items: readonly ListedFact[]): string =>
   `${intro}\n\n${items.map((i) => `- ${i.name}`).join("\n")}`;
 
+/** Does the request list an item with this key, or this ref? */
+const holdsItem = (item: { key: string } | { ref: string }) =>
+  drizzleSql`${proposals.data}->'items' @> ${JSON.stringify([item])}::jsonb`;
+
 /** The requests of this person that ask about a fact, or about the same thing. */
 const asksAbout = (userId: string, key: string, about: string) =>
   and(
@@ -136,8 +139,8 @@ const asksAbout = (userId: string, key: string, about: string) =>
     or(
       drizzleSql`${proposals.data}->>${ACCEPT_FACT_KEY} = ${key}`,
       drizzleSql`${proposals.data}->>${ACCEPT_TARGET_KEY} = ${about}`,
-      drizzleSql`${proposals.data}->'items' @> ${JSON.stringify([{ key }])}::jsonb`,
-      drizzleSql`${proposals.data}->'items' @> ${JSON.stringify([{ ref: about }])}::jsonb`
+      holdsItem({ key }),
+      holdsItem({ ref: about })
     )
   );
 
@@ -157,7 +160,7 @@ export async function acceptFactStanding(input: {
     .select({
       id: proposals.id,
       status: proposals.status,
-      data: proposals.data,
+      sameFact: drizzleSql<boolean>`coalesce(${proposals.data}->>${ACCEPT_FACT_KEY} = ${key} or ${holdsItem({ key })}, false)`,
     })
     .from(proposals)
     .where(asksAbout(input.userId, key, about))
@@ -167,10 +170,7 @@ export async function acceptFactStanding(input: {
   // Another claim about the same thing asks again; the same one does not.
   // A withdrawn request was never answered.
   const answered = rows.find(
-    (r) =>
-      r.status !== ProposalStatus.WITHDRAWN &&
-      ((r.data as Record<string, unknown> | null)?.[ACCEPT_FACT_KEY] === key ||
-        listedFactsOf(r.data)?.some((i) => i.key === key))
+    (r) => r.status !== ProposalStatus.WITHDRAWN && r.sameFact
   );
   return answered ? { state: "answered", proposalId: answered.id } : null;
 }
@@ -209,29 +209,27 @@ export async function listAcceptFact(
     observation: fact,
   };
 
+  const alone = and(
+    asksAbout(userId, key, about),
+    drizzleSql`jsonb_typeof(${proposals.data}->'items') IS DISTINCT FROM 'array'`
+  );
+
   const outcome = await db.transaction(async (tx) => {
     await lockAcceptFact(tx, userId, placeKey);
-    const alone = and(
-      asksAbout(userId, key, about),
-      eq(proposals.status, ProposalStatus.PENDING),
-      drizzleSql`jsonb_typeof(${proposals.data}->'items') IS DISTINCT FROM 'array'`
-    );
     const [touched] = await tx
       .select({ id: proposals.id })
       .from(proposals)
-      .where(and(alone, drizzleSql`NOT (${NOT_TOUCHED_BY_A_PERSON})`))
+      .where(
+        and(
+          alone,
+          eq(proposals.status, ProposalStatus.PENDING),
+          drizzleSql`NOT (${NOT_TOUCHED_BY_A_PERSON})`
+        )
+      )
       .limit(1);
-    if (touched) return { proposalId: touched.id };
-    /** The list holds it now: the request about it alone ends, naming the list. */
-    const replaceAlone = async (listId: string) => {
-      await transitionProposal(tx, {
-        to: ProposalStatus.WITHDRAWN,
-        from: [ProposalStatus.PENDING],
-        ended: { reason: "superseded", supersededBy: listId },
-        set: { ...endedByNoPersonSet(), updatedAt: new Date() },
-        where: alone,
-      });
-    };
+    if (touched) {
+      return { proposalId: touched.id, holds: false, filed: undefined };
+    }
     const [open] = await tx
       .select({ id: proposals.id })
       .from(proposals)
@@ -286,8 +284,11 @@ export async function listAcceptFact(
             })
             .where(eq(proposals.id, open.id));
         }
-        if (items.some((i) => i.ref === about)) await replaceAlone(open.id);
-        return { proposalId: open.id };
+        return {
+          proposalId: open.id,
+          holds: items.some((i) => i.ref === about),
+          filed: undefined,
+        };
       }
     }
     const filing: CreatePendingProposalInput = {
@@ -314,19 +315,33 @@ export async function listAcceptFact(
       notificationDescription: title,
     };
     const proposal = await createPendingProposal(filing, tx);
-    await replaceAlone(proposal.id);
-    return { proposalId: proposal.id, filed: { proposal, filing } };
+    return {
+      proposalId: proposal.id,
+      holds: true,
+      filed: { proposal, filing },
+    };
   });
-  if ("filed" in outcome && outcome.filed) {
+  if (outcome.filed) {
     await notifyProposalCreated(
       outcome.filed.proposal,
       outcome.filed.filing
     ).catch((err) =>
       logger.warn({ err }, "accept list: the notification failed (non-fatal)")
     );
-    return { proposalId: outcome.proposalId, created: true };
   }
-  return { proposalId: outcome.proposalId, created: false };
+  // The list is committed and holds it: the request about it alone ends, naming
+  // the list. Lost to a crash, the fact's next check lists it again and ends it.
+  if (outcome.holds) {
+    await withdrawAcceptRequests({
+      userId,
+      where: and(alone, NOT_TOUCHED_BY_A_PERSON),
+      ended: { reason: "superseded", supersededBy: outcome.proposalId },
+    });
+  }
+  return {
+    proposalId: outcome.proposalId,
+    created: outcome.filed !== undefined,
+  };
 }
 
 /**
@@ -357,26 +372,19 @@ export async function dropListedFact(input: {
       );
     for (const { id } of rows) {
       if (id === input.exceptProposalId) continue;
-      await db.transaction(async (tx) => {
+      const last = await db.transaction(async (tx) => {
         await takeProposalApplyLock(tx, id);
         const [row] = await tx
           .select({ status: proposals.status, data: proposals.data })
           .from(proposals)
           .where(eq(proposals.id, id))
           .for("update");
-        if (row?.status !== ProposalStatus.PENDING) return;
+        if (row?.status !== ProposalStatus.PENDING) return null;
         const left = (listedFactsOf(row.data) ?? []).filter(
           (i) => i.key !== factKey && i.ref !== about
         );
         if (left.length === 0) {
-          await transitionProposal(tx, {
-            to: ProposalStatus.WITHDRAWN,
-            from: [ProposalStatus.PENDING],
-            ended: { reason: input.why },
-            set: { ...endedByNoPersonSet(), updatedAt: new Date() },
-            where: eq(proposals.id, id),
-          });
-          return;
+          return (row.data as { items: unknown[] }).items;
         }
         const intro = String((row.data as { intro?: unknown }).intro ?? "");
         await tx
@@ -389,7 +397,19 @@ export async function dropListedFact(input: {
             updatedAt: new Date(),
           })
           .where(eq(proposals.id, id));
+        return null;
       });
+      // Only as it was read: one that joined meanwhile keeps the request open.
+      if (last) {
+        await withdrawAcceptRequests({
+          userId,
+          where: and(
+            eq(proposals.id, id),
+            drizzleSql`${proposals.data}->'items' = ${JSON.stringify(last)}::jsonb`
+          ),
+          ended: { reason: input.why },
+        });
+      }
     }
   } catch (err) {
     logger.warn(
