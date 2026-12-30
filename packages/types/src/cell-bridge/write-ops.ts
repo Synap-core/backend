@@ -110,7 +110,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
-  // THE BAR SPEAKS FOR THE PERSON (frame contract 70: ⌘K sends a typed line
+  // THE BAR SPEAKS FOR THE PERSON (frame contract 71: ⌘K sends a typed line
   // into a conversation). `send_line` → sendLine.send (`targetKind`: one of
   // `SEND_LINE_TARGET_KINDS`; `targetId`: the goal, record, document or
   // session; `text`: the line, as typed; `clientRequestId`: ONE id per
@@ -162,7 +162,7 @@ export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
  * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
  * quick retry and the filing, so 90 s. `keep_link` reads the page for its
  * title and picture before it answers, so a slow site gets 30 s. `send_line`
- * (frame contract 70) stores the line and then wakes the room's agent, queued
+ * (frame contract 71) stores the line and then wakes the room's agent, queued
  * and never awaited, so it answers fast: 30 s leaves room for a slow pod. Every
  * other op keeps the usual wait.
  */
@@ -191,7 +191,7 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     CELL_BRIDGE_ACT_OP,
     "attach_file",
     "save_slides",
-    // Frame contract 70: the bar sends a line in the person's name.
+    // Frame contract 71: the bar sends a line in the person's name.
     "send_line",
   ]);
 
@@ -244,7 +244,7 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
   update_entity: ["title", "properties"],
 };
 /**
- * A field's rule. `!` = required. `uuid` an optional id (frame contract 70:
+ * A field's rule. `!` = required. `uuid` an optional id (frame contract 71:
  * absent is fine, a value that is not an id refuses the whole write). `text` a longer text (an answer's words,
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
@@ -360,7 +360,7 @@ export type CaptureTextAnswerData =
 export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
 
 /**
- * What a line may be sent to (frame contract 70): the targets the pod's
+ * What a line may be sent to (frame contract 71): the targets the pod's
  * `sendLine` door takes (a test pins it equal to the service's own list).
  */
 export const SEND_LINE_TARGET_KINDS = [

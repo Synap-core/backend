@@ -104,7 +104,7 @@ describe("parseDeclaredWrites", () => {
     });
   });
 
-  it("send_line (a line in the person's name, frame contract 70) is declared only by a renderer bundle from Synap, like act", () => {
+  it("send_line (a line in the person's name, frame contract 71) is declared only by a renderer bundle from Synap, like act", () => {
     expect(parseDeclaredWrites([{ op: "send_line" }])).toEqual({
       ok: false,
       error:

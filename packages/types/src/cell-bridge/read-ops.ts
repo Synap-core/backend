@@ -48,7 +48,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `latest` read. `trackId` reads the goal's project across every space the
   // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
   // the records it reads that hold no number (or, where the date is read, no
-  // date).
+  // date). `fn: "count"` reads no field: how many records match, each once.
   "entities.aggregate": [
     "profileSlug",
     "field",
@@ -331,7 +331,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // is the host's, as `palette.search`'s.
   "palette.route": ["query", "anchorKind", "anchorId"],
   // WHO RUNS the conversation a line would go to, and whether a question waits
-  // in it (frame contract 70, `SendLinePreview`): the viewer's own
+  // in it (frame contract 71, `SendLinePreview`): the viewer's own
   // `sendLine.preview`, answered as the pod gives it. The target is the frame's
   // to name (`targetKind`: one of `SEND_LINE_TARGET_KINDS`; `targetId`: its id,
   // checked as an id by the door), and the pod reads it on the VIEWER'S floor:
@@ -552,7 +552,9 @@ export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 /**
  * What `entities.aggregate` makes of the numbers it reads (frame contract
  * 65): their sum, their mean, the least, the most, or the one of the record
- * dated last (`dateField`, else when it was made).
+ * dated last (`dateField`, else when it was made). `count` reads no number:
+ * how many records match (its statuses, filters, and the dates read), each
+ * once, so `field` is not needed with it.
  */
 export const ENTITY_AGGREGATE_FNS = [
   "sum",
@@ -560,6 +562,7 @@ export const ENTITY_AGGREGATE_FNS = [
   "min",
   "max",
   "latest",
+  "count",
 ] as const;
 export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
 
@@ -643,7 +646,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
-    // Frame contract 70: who runs a conversation, and the question waiting in
+    // Frame contract 71: who runs a conversation, and the question waiting in
     // it, is the person's. Only the command bar of ours asks it, before it
     // sends the person's line there (`send_line`).
     "sendLine.preview",
@@ -956,7 +959,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's live sessions a line could go to: not proven to narrow to a
   // project inside a space, so refused like the search (contract 69).
   "palette.route": "refused",
-  // Frame contract 70: ONE object by its id, read on the viewer's floor like
+  // Frame contract 71: ONE object by its id, read on the viewer's floor like
   // `sessions.get`: the id names the target, so a project filter narrows nothing.
   "sendLine.preview": "unaffected",
   // Frame contract 39: what the words name is the vocabulary's, not a set of

@@ -591,7 +591,13 @@
  *
  *      A bundle that reads `palette.route` or declares either write needs 69:
  *      a pod on 68 refuses the op, so it holds the bundle.
- *  70  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
+ *  70  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
+ *      refuses the fn, so it holds the bundle. From 70 the shape also holds
+ *      the aggregate's fns.
+ *
+ *  71  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
  *      `track`, `entity`, `document` or `session`; `targetId`): who runs that
  *      conversation and the question waiting in it, answered as the pod gives
  *      it (`SendLinePreview`: `name`, `conversationId` (null while nobody has
@@ -618,6 +624,6 @@
  *      declares it (`cellMaySendPersonOp`): never `act` with it.
  *
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
- *      70: a pod on 69 refuses the op, so it holds the bundle.
+ *      71: a pod on 70 refuses the op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 70;
+export const CELL_BRIDGE_CONTRACT_VERSION = 71;

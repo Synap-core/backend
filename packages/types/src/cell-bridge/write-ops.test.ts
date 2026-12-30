@@ -53,12 +53,12 @@ describe("the write table", () => {
         // Frame contract 69: what the command bar keeps.
         "capture_text",
         "keep_link",
-        // Frame contract 70: what the command bar sends.
+        // Frame contract 71: what the command bar sends.
         "send_line",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, from 66 a deck's save, and from 70 a line sent in
+    // a room's attachment, from 66 a deck's save, and from 71 a line sent in
     // the person's name.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
@@ -571,7 +571,7 @@ describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () =
   });
 });
 
-describe("a line sent in the person's name (send_line, frame contract 70)", () => {
+describe("a line sent in the person's name (send_line, frame contract 71)", () => {
   const REQUEST = "33333333-3333-4333-8333-333333333333";
   const line = (extra: Record<string, unknown> = {}) => ({
     targetKind: "track",

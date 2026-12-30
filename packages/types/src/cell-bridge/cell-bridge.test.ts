@@ -568,7 +568,7 @@ describe("the read allowlist", () => {
         "palette.search",
         // Frame contract 69: where a typed line could be sent.
         "palette.route",
-        // Frame contract 70: who runs the conversation it would go to.
+        // Frame contract 71: who runs the conversation it would go to.
         "sendLine.preview",
         // Frame contract 60: what a board places.
         "cellInstances.get",
