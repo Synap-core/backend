@@ -613,8 +613,9 @@
  *      `SEND_LINE_QUESTION_NOT_OPEN`, `SEND_LINE_ANSWER_ON_CARD`); any other
  *      failure reaches the frame with no code, and it is not known whether the
  *      line was stored. The host's wait for it is 30 s
- *      (`CELL_BRIDGE_WRITE_WAIT_MS`). A host lets a frame act (`acts`) when its
- *      installed row declares any person-gesture op, not `act` alone.
+ *      (`CELL_BRIDGE_WRITE_WAIT_MS`). The command bar's host allows its
+ *      frame this one person-gesture op, and only when its installed row
+ *      declares it (`cellMaySendPersonOp`): never `act` with it.
  *
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
  *      70: a pod on 69 refuses the op, so it holds the bundle.

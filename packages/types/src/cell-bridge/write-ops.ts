@@ -201,31 +201,37 @@ export function isCellBridgePersonWriteOp(op: unknown): boolean {
 }
 
 /**
- * May a host let this cell's frame act (`CellFrameHostOptions.acts`)? Only
- * when its stored row (`widget_definitions`, as `widgetDefinitions.get`
- * answers it) declares a person-gesture op (`act`, and from frame contract 70
- * `send_line`: `CELL_BRIDGE_PERSON_WRITE_OPS`) AND is still as a person
- * installed it (`trustLevel: "installed"`): only a renderer bundle from
+ * May a host send this person-gesture op (`CellFrameHostOptions.acts`) for
+ * this cell's frame? Only when its stored row (`widget_definitions`, as
+ * `widgetDefinitions.get` answers it) declares THAT op AND is still as a
+ * person installed it (`trustLevel: "installed"`): only a renderer bundle from
  * Synap may store one (`parseDeclaredWrites`, the bundle install's source
  * check), and any other write over that row demotes it (`defineCell`), so
- * code changed by another door never acts.
+ * code changed by another door never acts. One op never stands for another:
+ * a cell that may send a line may not approve a request.
  */
-export function cellMayAct(row: unknown): boolean {
+export function cellMaySendPersonOp(
+  row: unknown,
+  op: CellBridgeWriteOp
+): boolean {
   if (!row || typeof row !== "object") return false;
   const { writes, trustLevel } = row as {
     writes?: unknown;
     trustLevel?: unknown;
   };
   return (
+    isCellBridgePersonWriteOp(op) &&
     trustLevel === "installed" &&
     Array.isArray(writes) &&
     writes.some(
-      (w) =>
-        !!w &&
-        typeof w === "object" &&
-        isCellBridgePersonWriteOp((w as { op?: unknown }).op)
+      (w) => !!w && typeof w === "object" && (w as { op?: unknown }).op === op
     )
   );
+}
+
+/** May a host let this cell's frame act: its installed row declares `act`. */
+export function cellMayAct(row: unknown): boolean {
+  return cellMaySendPersonOp(row, CELL_BRIDGE_ACT_OP);
 }
 
 /**

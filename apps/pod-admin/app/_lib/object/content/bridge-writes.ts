@@ -560,7 +560,8 @@ const SEND_LINE_REFUSAL_CODES = new Set([
  * pod checks everything before it stores the words, so each of these proves
  * nothing was stored: FORBIDDEN, BAD_REQUEST and NOT_FOUND carry their own
  * code, and a CONFLICT (the question is no longer the open one) is not in the
- * bridge's code set, so it is read as BAD_REQUEST with its reason kept.
+ * bridge's code set, so it is read as BAD_REQUEST with its reason kept (as is
+ * PRECONDITION_FAILED, a session with no room).
  * Anything else (a lost connection, a 500, a code this does not know) is
  * thrown on and reaches the frame with NO code: it is not known whether the
  * line was stored.
@@ -568,7 +569,9 @@ const SEND_LINE_REFUSAL_CODES = new Set([
 function sendLineRefusal(err: unknown): CellBridgeMutateResult {
   const e = err as WriteError;
   const raw = e?.data?.code;
-  const code = raw === "CONFLICT" ? "BAD_REQUEST" : raw;
+  // No room to speak in (PRECONDITION_FAILED) is decided before the store too.
+  const code =
+    raw === "CONFLICT" || raw === "PRECONDITION_FAILED" ? "BAD_REQUEST" : raw;
   if (typeof code !== "string" || !SEND_LINE_REFUSAL_CODES.has(code)) throw err;
   const reason = e?.data?.reasonCode;
   return {

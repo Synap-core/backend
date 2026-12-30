@@ -844,6 +844,7 @@ export {
   RUN_COMMAND_MAX_ARGUMENTS,
   type CreateRuleFrameScopeKind,
   cellMayAct,
+  cellMaySendPersonOp,
   isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,

@@ -17,6 +17,7 @@ import {
   CELL_BRIDGE_WRITE_WAIT_OVER,
   cellBridgeWriteRefusal,
   cellMayAct,
+  cellMaySendPersonOp,
   commandArgumentValues,
   createRuleFrameScope,
   CREATE_RULE_NEEDS_SPACE,
@@ -651,11 +652,29 @@ describe("a line sent in the person's name (send_line, frame contract 70)", () =
 
   it("speaks in the person's name: a person-gesture op, so only a Synap bundle may declare it and only an acting frame sends it", () => {
     expect(isCellBridgePersonWriteOp("send_line")).toBe(true);
-    // A cell whose installed row declares it may act; a demoted row never.
+    // Its installed row declares it: it may send a line; a demoted row never.
     const writes = [{ op: "send_line" }];
-    expect(cellMayAct({ writes, trustLevel: "installed" })).toBe(true);
-    expect(cellMayAct({ writes, trustLevel: "generated" })).toBe(false);
-    expect(cellMayAct({ writes, trustLevel: "trusted" })).toBe(false);
+    const row = (trustLevel: string) => ({ writes, trustLevel });
+    expect(cellMaySendPersonOp(row("installed"), "send_line")).toBe(true);
+    expect(cellMaySendPersonOp(row("generated"), "send_line")).toBe(false);
+    expect(cellMaySendPersonOp(row("trusted"), "send_line")).toBe(false);
+    // And nothing else: a cell that sends a line never approves a request.
+    expect(cellMayAct(row("installed"))).toBe(false);
+    expect(cellMaySendPersonOp(row("installed"), "attach_file")).toBe(false);
+    // Declaring `act` does not let it speak either.
+    expect(
+      cellMaySendPersonOp(
+        { writes: [{ op: "act" }], trustLevel: "installed" },
+        "send_line"
+      )
+    ).toBe(false);
+    // An op any view may send is not a person's op.
+    expect(
+      cellMaySendPersonOp(
+        { writes: [{ op: "create_entity" }], trustLevel: "installed" },
+        "create_entity"
+      )
+    ).toBe(false);
   });
 });
 
