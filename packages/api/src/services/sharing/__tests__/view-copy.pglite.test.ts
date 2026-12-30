@@ -588,7 +588,11 @@ describe("what sharing with an address does, said before it is done", () => {
     try {
       expect(
         await shares(A).viewPerson({ viewId: mine, email: mail(FAR) })
-      ).toMatchObject({ mode: "live_blocked", add: null });
+      ).toMatchObject({
+        mode: "live_blocked",
+        space: { id: space },
+        add: null,
+      });
       expect(
         await shares(OWNER).viewPerson({ viewId: theirs, email: mail(FAR) })
       ).toMatchObject({ mode: "live_blocked", add: { userId: FAR } });
