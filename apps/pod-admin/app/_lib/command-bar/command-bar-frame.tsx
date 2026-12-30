@@ -317,7 +317,7 @@ export function CommandBarFrame({
     [source, ready, refusal]
   );
   const live = srcDoc !== "" && status !== "failed";
-  // The bar speaks for the person with ONE op (`send_line`, frame contract 71),
+  // The bar speaks for the person with ONE op (`send_line`, frame contract 72),
   // and only when its INSTALLED row declares it, which only a renderer bundle
   // from Synap may store. A local pack's cell never does: its code is not the
   // pod's verified bundle. No other person-gesture op is ever allowed here.

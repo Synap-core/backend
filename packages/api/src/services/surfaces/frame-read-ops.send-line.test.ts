@@ -1,6 +1,6 @@
 /**
  * `sendLine.preview` through the frame read table (`runFrameReadOp`, frame
- * contract 71): the op reaches the pod's own preview as the viewer, with the
+ * contract 72): the op reaches the pod's own preview as the viewer, with the
  * target the frame named and NOTHING else, and the answer is passed through
  * as the pod gave it. Each row rules out a wrong outcome:
  *  - the target (kind and id) is all that reaches the procedure: no viewContext,

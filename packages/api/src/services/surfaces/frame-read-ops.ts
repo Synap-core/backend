@@ -36,6 +36,7 @@ import {
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   ENTITIES_WINDOW_FRAME_MAX_LIMIT,
   EVENTS_WINDOW_MAX_LIMIT,
@@ -1136,6 +1137,21 @@ export async function runFrameReadOp(
       const { relationsRouter } = await import("../../routers/relations.js");
       return relationsRouter.createCaller(ctx).listTypes();
     }
+    case "relations.members": {
+      // One record's members in the service's order (frame contract 71):
+      // `relations.members`, the one read (`readMembers`) the record's own page
+      // makes, with its floors: an edge or a record the viewer may not read is
+      // neither returned nor counted. A page at a time; a refused or failed
+      // read is thrown, never an empty list. The lens is the door's.
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsRouter.createCaller(ctx).members(
+        defined({
+          entityId: required(op, "an id", str(p.id)),
+          limit: int(p.limit, 1, RELATIONS_MEMBERS_PAGE_MAX),
+          offset: int(p.offset, 0, 100_000) ?? 0,
+        })
+      );
+    }
     case "events.window": {
       // What happened in a window (frame contract 33): THE events door
       // (`events.window`, the floored read `events.search` makes), lean and
@@ -1322,7 +1338,7 @@ export async function runFrameReadOp(
         )
       );
     }
-    // WHO RUNS the conversation a typed line would go to (frame contract 71):
+    // WHO RUNS the conversation a typed line would go to (frame contract 72):
     // the viewer's own `sendLine.preview`, answered as the pod gives it. The
     // target is the frame's, but it is checked as one here (a kind of the
     // pod's own list, an id) and read on the VIEWER'S floor by the procedure:

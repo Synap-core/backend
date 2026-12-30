@@ -1,5 +1,5 @@
 /**
- * A line the bar sends into a conversation (frame contract 71): `send_line` →
+ * A line the bar sends into a conversation (frame contract 72): `send_line` →
  * `sendLine.send`, stamped with the view and the page's lens, the pod's answer
  * reaching the frame as what it said.
  *

@@ -27,7 +27,7 @@
  *   keep_link       → library.add (frame contract 69: ONE link, in the
  *                     page's space and project; an untrusted cell is
  *                     refused before anything is stored)
- *   send_line       → sendLine.send (frame contract 71: a typed line into a
+ *   send_line       → sendLine.send (frame contract 72: a typed line into a
  *                     goal's, record's, document's or session's conversation,
  *                     in the person's name; a person-gesture op, and the
  *                     view's trust is stamped too: an untrusted view is

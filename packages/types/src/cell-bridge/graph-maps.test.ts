@@ -49,6 +49,7 @@ import {
   mergeEngineMaps,
   parseMapSelection,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
 } from "./graph-maps.js";
 import {
@@ -1508,6 +1509,26 @@ describe("relations.from in the op table", () => {
     expect(
       pickBridgeParams("relations.from", { sourceIds: [...ids, "x"] })
     ).toEqual({});
+  });
+});
+
+describe("relations.members in the op table", () => {
+  it("carries the record and a page, and never the lens or another name for the record", () => {
+    expect(RELATIONS_MEMBERS_PAGE_MAX).toBe(100);
+    expect(
+      pickBridgeParams("relations.members", {
+        id: "11111111-1111-4111-8111-111111111111",
+        limit: 100,
+        offset: 300,
+        workspaceId: "w",
+        projectId: "p",
+        entityId: "22222222-2222-4222-8222-222222222222",
+      })
+    ).toEqual({
+      id: "11111111-1111-4111-8111-111111111111",
+      limit: 100,
+      offset: 300,
+    });
   });
 });
 

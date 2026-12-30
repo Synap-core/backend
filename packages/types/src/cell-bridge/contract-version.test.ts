@@ -182,7 +182,8 @@ import {
  * (`palette.route`, `capture_text`, `keep_link`).
  * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
  * fns (`aggregateFns`).
- * 71 adds the line the bar sends into a conversation (`sendLine.preview`,
+ * 71 adds the ordered members of a record (`relations.members`).
+ * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -274,8 +275,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   // node on the devbox over the built types (the same script reproduces the
   // recorded 69 hash); the devbox run checks it.
   70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
-  // 71: printed by this test on the devbox, on top of #3120.
-  71: "b669b93be4eb42801dcdfc210b621ea1a4ff3d38968ad00f87f36ed5324438f0",
+  // 71: printed by this test in backend#3187's draft run.
+  71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
+  // 72: printed by this test on the devbox, on top of #3187.
+  72: "PENDING",
 };
 
 describe("the frame contract's version", () => {
@@ -645,6 +648,22 @@ describe("the frame contract at 69 (routes)", () => {
   });
 });
 
+describe("the frame contract at 70 (members)", () => {
+  it("is at least 70 from where a record's members could be read on (relations.members: the record and a page; unaffected by a project filter)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.members"]).toBe(
+      "unaffected"
+    );
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.members")).toBe(false);
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("relations.members")).toBe(false);
+  });
+});
+
 describe("the frame contract at 69 (keeps)", () => {
   it("is at least 69 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
@@ -658,9 +677,9 @@ describe("the frame contract at 69 (keeps)", () => {
   });
 });
 
-describe("the frame contract at 71 (the bar sends a line)", () => {
-  it("is at least 71 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(71);
+describe("the frame contract at 72 (the bar sends a line)", () => {
+  it("is at least 72 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
     expect(CELL_BRIDGE_READ_OPS["sendLine.preview"]).toEqual([
       "targetKind",
       "targetId",
@@ -673,8 +692,8 @@ describe("the frame contract at 71 (the bar sends a line)", () => {
     expect(CELL_BRIDGE_POD_LENS_OPS.has("sendLine.preview")).toBe(false);
   });
 
-  it("is at least 71 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(71);
+  it("is at least 72 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
     expect(CELL_BRIDGE_WRITE_OPS.send_line).toEqual({
       targetKind: "string!",
       targetId: "uuid!",
