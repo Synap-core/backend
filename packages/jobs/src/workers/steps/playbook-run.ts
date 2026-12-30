@@ -8,6 +8,7 @@ import {
   eq,
   isNull,
   entities,
+  entityFacets,
   events,
   focusSessions,
   countWorkerPendingApprovals,
@@ -21,6 +22,8 @@ import {
   DEFAULT_WORKER_MAX_PENDING_APPROVALS,
   WORKER_MAX_PENDING_APPROVALS_CEILING,
   WORKER_SKIP_REASONS,
+  isCreatedActivatorKey,
+  isFinishedCategory,
   isLinkActivatorKey,
   isScheduleActivatorKey,
   skippedByOnly,
@@ -122,7 +125,15 @@ async function subjectOfAnotherSpace(
   id: string,
   at: { workspaceId: string | null; ownerId: string }
 ): Promise<
-  { usable: { id: string; properties: unknown } } | { why: string } | null
+  | {
+      usable: {
+        id: string;
+        properties: unknown;
+        statusCategory: string | null;
+      };
+    }
+  | { why: string }
+  | null
 > {
   if (!isUuid(id)) return null;
   const [entity] = await db
@@ -132,6 +143,7 @@ async function subjectOfAnotherSpace(
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
       properties: entities.properties,
+      statusCategory: entities.statusCategory,
     })
     .from(entities)
     .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
@@ -380,9 +392,10 @@ export async function executePlaybookRun(
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
+  let subjectStatusCategory: string | null = null;
   if (candidateSubjectId) {
     const here = await db.query.entities.findFirst({
-      columns: { id: true, properties: true },
+      columns: { id: true, properties: true, statusCategory: true },
       where: and(
         eq(entities.id, candidateSubjectId),
         runEntityVisibilityWhere(workspaceId, ownerId)
@@ -417,6 +430,7 @@ export async function executePlaybookRun(
       resolvedSubjectId = subj.id;
       subjectProperties =
         (subj.properties as Record<string, unknown> | null) ?? null;
+      subjectStatusCategory = subj.statusCategory ?? null;
     } else {
       logger.warn(
         { candidateSubjectId, workspaceId },
@@ -457,6 +471,24 @@ export async function executePlaybookRun(
       status: "skipped",
       reason: WORKER_SKIP_REASONS.onlyValues,
       property: data.worker.only.property,
+    };
+  }
+
+  // ── BORN FINISHED: a `created` start leaves out a record that came in done. ─
+  // A paid invoice added to the books files no "Bill a client". The `created`
+  // fact carries no field values (`loadCreationJudgingData`), so the category is
+  // read off the record at fire time: its own status column for a record, the
+  // role row's for a role attach (the event carries the facet id). A record with
+  // no lifecycle, or an unknown category, starts as before. `enters_status` is a
+  // different start and is not judged here; a person's manual run never reaches
+  // this step's worker branch.
+  if (
+    isCreatedActivatorKey(data.worker?.key) &&
+    isFinishedCategory(await bornStatusCategory(context, subjectStatusCategory))
+  ) {
+    return {
+      status: "skipped",
+      reason: WORKER_SKIP_REASONS.bornFinished,
     };
   }
 
@@ -919,4 +951,33 @@ function batchOf(payload: Record<string, unknown>): {
       ? { batchSubjectKind: data.profileSlug }
       : {}),
   };
+}
+
+/**
+ * The status category a `created` start's record came in with: the record's
+ * own column for `entity.create.completed`, the role row's for
+ * `entity_facet.attach.completed` (its fact carries the facet id, and only the
+ * status key, not its category). Anything else: unknown (`null`).
+ */
+async function bornStatusCategory(
+  context: StepContext,
+  recordCategory: string | null
+): Promise<string | null> {
+  const { eventType, data } = context.trigger.payload as {
+    eventType?: unknown;
+    data?: { facetId?: unknown };
+  };
+  if (eventType === "entity.create.completed") return recordCategory;
+  if (
+    eventType === "entity_facet.attach.completed" &&
+    typeof data?.facetId === "string" &&
+    isUuid(data.facetId)
+  ) {
+    const facet = await db.query.entityFacets.findFirst({
+      columns: { statusCategory: true },
+      where: eq(entityFacets.id, data.facetId),
+    });
+    return facet?.statusCategory ?? null;
+  }
+  return null;
 }

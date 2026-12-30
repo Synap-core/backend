@@ -235,6 +235,25 @@ export function workerStatuses(
  * hash, and the convergence UPDATES the same rule in place. The pod's
  * `activatorKey` (`schemas/playbook-process.ts`) is this function.
  */
+/** Is this activator key a `created` start's (`workerActivatorKey`)? */
+export function isCreatedActivatorKey(key: string | null | undefined): boolean {
+  return (
+    typeof key === "string" && (key === "created" || key.startsWith("created#"))
+  );
+}
+
+/**
+ * Is a record of this status category already FINISHED (`done` or `lost`)? A
+ * `created` start does not file work for one that comes in finished (a paid
+ * invoice added to the books). A record with no lifecycle (`null`) or an
+ * unknown category is not finished: it starts as it always did.
+ */
+export function isFinishedCategory(
+  category: string | null | undefined
+): boolean {
+  return category === "done" || category === "lost";
+}
+
 /** Is this activator key a `schedule`'s (`workerActivatorKey`)? */
 export function isScheduleActivatorKey(
   key: string | null | undefined
@@ -423,6 +442,8 @@ export const WORKER_SKIP_REASONS = {
    * {@link LINK_CHAIN_MAX}.
    */
   linkLoop: "link_loop",
+  /** A `created` start met a record that was already finished (`done` / `lost`) when it came in. */
+  bornFinished: "born_finished",
   /** The thing it fired for cannot be used in the playbook's space. */
   subjectNotUsable: "subject_not_usable",
 } as const;
