@@ -47,6 +47,7 @@ import { is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import superjson, { type SuperJSONResult } from "superjson";
+import { runWithActingAgent } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { buildProposalChanges } from "./proposals/changes.js";
@@ -325,6 +326,15 @@ describe("nobody but a person in their own browser session", () => {
       expect(await stored()).toBeUndefined();
     }
   );
+
+  it("an agent acting for an owner saves no cell here: this door never asks the check", async () => {
+    const r = await runWithActingAgent("agent-1", () =>
+      save({ rendererSource: PLAIN })
+    );
+    expect(r.error).toMatchObject({ code: "FORBIDDEN" });
+    expect(r.error!.message).toContain("synap_create_cell");
+    expect(await stored()).toBeUndefined();
+  });
 
   it("a key's cell that reads a site is refused with the list, and no fingerprint to say yes with", async () => {
     const r = await save(

@@ -248,9 +248,9 @@ export const hubWidgetDefinitionsRouter = router({
       }
 
       // Permission granted — write through the ONE cell writer. It derives the
-      // mechanism when none was named, validates deps, enforces the agent floor
-      // and emits `widget_definition.*.completed`. (The native compile step is
-      // gone; see NATIVE_RENDERER_REJECTED.)
+      // mechanism when none was named, validates deps and emits
+      // `widget_definition.*.completed`. (The native compile step is gone; see
+      // NATIVE_RENDERER_REJECTED.)
       let written: Awaited<ReturnType<typeof defineCell>>;
       try {
         written = await defineCell({
