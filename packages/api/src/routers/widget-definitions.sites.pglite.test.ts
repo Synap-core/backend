@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   model: "",
   /** What `generateSource` fails with, if it does. */
   fault: null as unknown,
+  /** The signal the model call was given. */
+  signal: undefined as AbortSignal | undefined,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -42,7 +44,8 @@ vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveIntelligenceService: async () => ({
     client: {
-      sendMessage: async () => {
+      sendMessage: async (request: { signal?: AbortSignal }) => {
+        h.signal = request.signal;
         if (h.fault) throw h.fault;
         return { content: h.model };
       },
@@ -100,7 +103,8 @@ async function call(
   name: string,
   input: unknown,
   ctx: Ctx,
-  origin: string | null = ADMIN
+  origin: string | null = ADMIN,
+  signal?: AbortSignal
 ): Promise<Answer> {
   const res = await fetchRequestHandler({
     endpoint: "/trpc",
@@ -112,6 +116,7 @@ async function call(
         ...(origin ? { origin } : {}),
       },
       body: JSON.stringify(superjson.serialize(input)),
+      signal,
     }),
     createContext: ({ req }) => ({ workspaceId: WS, req, ...ctx }) as never,
   });
@@ -574,6 +579,21 @@ describe("generateSource", () => {
     expect((await ask()).data).toMatchObject({ name: "Random episode" });
     h.model = `\`\`\`jsx\n${PLAIN}\n// name: too late\n\`\`\``;
     expect((await ask()).data).toMatchObject({ name: null });
+  });
+
+  it("stops the model when the person's request is dropped", async () => {
+    h.model = PLAIN;
+    const person = new AbortController();
+    await call(
+      "generateSource",
+      { description: "a timer" },
+      PERSON,
+      ADMIN,
+      person.signal
+    );
+    expect(h.signal?.aborted).toBe(false);
+    person.abort();
+    expect(h.signal?.aborted).toBe(true);
   });
 
   it("says why it could not, with the code a page can act on", async () => {

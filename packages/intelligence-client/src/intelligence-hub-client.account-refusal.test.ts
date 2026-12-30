@@ -178,3 +178,27 @@ describe("sendMessage — account refusal (the non-streaming fallback)", () => {
     }
   );
 });
+
+describe("sendMessage — the caller stopped", () => {
+  it("drops the request to the service, asks no more, and counts no failure", async () => {
+    const stop = new AbortController();
+    fetchMock.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_ok, no) => {
+          init.signal!.addEventListener("abort", () =>
+            no(new Error("aborted"))
+          );
+          stop.abort();
+        })
+    );
+    const c = client();
+    const ask = (signal?: AbortSignal) =>
+      c.sendMessage({ query: "hi", threadId: "t", userId: "u", signal });
+    for (let i = 0; i < 4; i++)
+      await expect(ask(stop.signal)).rejects.toThrow();
+    // The first reached the service and was dropped; the others never left.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    respond(200, { content: "ok" });
+    await expect(ask()).resolves.toMatchObject({ content: "ok" });
+  });
+});

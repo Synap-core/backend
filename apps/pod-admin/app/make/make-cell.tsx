@@ -63,8 +63,10 @@ import {
   browserStore,
   holdDraft,
   isCell,
+  lastSpace,
   newCellKey,
   readDraft,
+  rememberSpace,
   saveOf,
   siteName,
   spacesToKeepIn,
@@ -184,6 +186,7 @@ function Maker({
   const [note, setNote] = useState<Note | null>(null);
   const [saving, setSaving] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
+  const [last, setLast] = useState<string | null>(null);
   const [moving, setMoving] = useState<{ name: string; html: string } | null>(
     null
   );
@@ -198,7 +201,9 @@ function Maker({
     staleTime: 60_000,
   });
   const mine = useMemo(() => spacesToKeepIn(spaces.data ?? []), [spaces.data]);
-  const spaceId = work?.workspaceId ?? picked ?? mine[0]?.id ?? null;
+  // The last one used, while it is still theirs; else the first. Theirs to change.
+  const offered = mine.find((s) => s.id === last) ?? mine[0];
+  const spaceId = work?.workspaceId ?? picked ?? offered?.id ?? null;
   const spaceName =
     spaces.data?.find((s) => s.id === spaceId)?.name ??
     resolveObjectNoun("workspace");
@@ -208,6 +213,7 @@ function Maker({
   // After the first paint: the server has neither this browser's drafts nor
   // the computer.
   useEffect(() => {
+    setLast(lastSpace(store, viewer));
     if (fromComputer) {
       appOnComputer().then(
         (app) => {
@@ -334,6 +340,7 @@ function Maker({
 
   async function done(row: KeptCell) {
     hold(null);
+    if (row.workspaceId) rememberSpace(store, viewer, row.workspaceId);
     setDraft(null);
     setCell(row);
     setWork(workOf(row));
@@ -564,7 +571,7 @@ function Maker({
                   {t("cell.changeIt")}
                 </Button>
               )}
-              {!kept && !work.workspaceId && mine.length > 1 && (
+              {!kept && !work.workspaceId && (
                 <Select
                   aria-label={t("cell.space")}
                   selectedKeys={spaceId ? [spaceId] : []}

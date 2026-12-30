@@ -214,6 +214,27 @@ describe("nothing happens without a press", () => {
   });
 });
 
+describe("the space a new cell goes in", () => {
+  const sent = () => h.upsert.mock.calls.at(-1)![1];
+
+  it("is the last one used, else the first; one that is no longer theirs is not offered", async () => {
+    await makeOne();
+    h.upsert.mockResolvedValueOnce(keptRow({ workspaceId: "s2" }));
+    await press("Keep it");
+    expect(sent()).toEqual({ context: { workspaceId: SPACE } });
+
+    await makeOne();
+    h.upsert.mockResolvedValueOnce(keptRow({ workspaceId: "s3" }));
+    await press("Keep it");
+    expect(sent()).toEqual({ context: { workspaceId: "s2" } });
+
+    await makeOne();
+    h.upsert.mockResolvedValueOnce(keptRow());
+    await press("Keep it");
+    expect(sent()).toEqual({ context: { workspaceId: SPACE } });
+  });
+});
+
 describe("while it is made", () => {
   it("Stop goes back with the words, and what arrives late is dropped", async () => {
     let arrive: (v: unknown) => void = () => undefined;

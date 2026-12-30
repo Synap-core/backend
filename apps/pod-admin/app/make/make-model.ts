@@ -164,6 +164,32 @@ export function holdDraft(
   }
 }
 
+const spaceKey = (viewer: string) => `synap.make-cell.space:${viewer}`;
+
+/** The space this person last kept a cell in, from this browser. */
+export function lastSpace(
+  store: Storage | null,
+  viewer: string | null
+): string | null {
+  try {
+    return viewer ? (store?.getItem(spaceKey(viewer)) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberSpace(
+  store: Storage | null,
+  viewer: string | null,
+  spaceId: string
+): void {
+  try {
+    if (viewer) store?.setItem(spaceKey(viewer), spaceId);
+  } catch {
+    // Not remembered: the first space is offered next time, and can be changed.
+  }
+}
+
 /** A space the person may keep a cell in: its owner or an admin of it. */
 export function spacesToKeepIn<S extends { role?: string; settings?: unknown }>(
   spaces: readonly S[]

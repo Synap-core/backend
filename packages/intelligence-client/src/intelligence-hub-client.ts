@@ -821,6 +821,8 @@ export class IntelligenceHubClient {
       if (attempt > 0) {
         await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt - 1]));
       }
+      // Whoever asked is gone: nothing more is asked of the model for them.
+      request.signal?.throwIfAborted();
 
       try {
         const response = await fetchWithTimeout(
@@ -842,7 +844,8 @@ export class IntelligenceHubClient {
           },
           // Chat (non-streaming fallback) can run a slow conversational LLM —
           // use the longer chat timeout, not the generic 30s.
-          CHAT_FETCH_TIMEOUT_MS
+          CHAT_FETCH_TIMEOUT_MS,
+          request.signal
         );
 
         if (!response.ok) {
@@ -884,6 +887,8 @@ export class IntelligenceHubClient {
         recordSuccess(this.baseUrl);
         return data;
       } catch (error) {
+        // A caller that stopped is not an IS fault: no retry, no failure counted.
+        request.signal?.throwIfAborted();
         lastError = error instanceof Error ? error : new Error(String(error));
         // Don't retry 401s — break immediately so auto-repair can kick in
         if (lastError.message.includes("401 Unauthorized")) {

@@ -452,7 +452,7 @@ export const widgetDefinitionsRouter = router({
         existingCode: z.string().max(100_000).optional(),
       })
     )
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input, signal }) => {
       const userId = requireUserId(ctx.userId);
       const prompt = buildCellCodegenPrompt(
         input.description,
@@ -473,6 +473,8 @@ export const widgetDefinitionsRouter = router({
           workspaceId: ctx.workspaceId,
           agentId: "orchestrator",
           billingChannel: "browser",
+          // Stop on the page drops the request, and the model stops with it.
+          signal,
         });
         const source = extractCodeBlock(res.content ?? "");
         if (!source) {
