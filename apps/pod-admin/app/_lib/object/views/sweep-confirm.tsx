@@ -113,29 +113,27 @@ function Taken({
   const t = objectViewsT();
   return (
     <div className="flex flex-col gap-2">
+      <p className={HEAD}>{t("sweep.confirm.yesTo")}</p>
       {confirm.changes.length > 0 && (
-        <>
-          <p className={HEAD}>{t("sweep.confirm.yesTo")}</p>
-          <ul data-sweep-changes="" className="flex flex-col gap-1.5">
-            {confirm.changes.map((c) => {
-              const Icon = kindIcon(c.kind);
-              return (
-                <li
-                  key={c.key}
-                  className="flex items-start gap-2 type-caption text-foreground"
-                >
-                  <Icon
-                    aria-hidden
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/55"
-                  />
-                  <span className="min-w-0 break-words">
-                    {whatChanges(c.rows)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <ul data-sweep-changes="" className="flex flex-col gap-1.5">
+          {confirm.changes.map((c) => {
+            const Icon = kindIcon(c.kind);
+            return (
+              <li
+                key={c.key}
+                className="flex items-start gap-2 type-caption text-foreground"
+              >
+                <Icon
+                  aria-hidden
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/55"
+                />
+                <span className="min-w-0 break-words">
+                  {whatChanges(c.rows)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {confirm.irreversible.length > 0 && (
         <div

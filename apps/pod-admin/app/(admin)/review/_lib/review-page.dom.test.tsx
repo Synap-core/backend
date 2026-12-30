@@ -293,6 +293,10 @@ describe("the page on the real queue", () => {
     await press(button("Read the 14", first));
     expect(says()).not.toContain("line-clamp");
     expect(first.querySelectorAll("[data-job-requests] > *")).toHaveLength(14);
+    // Their job is the line above them: no row names it again.
+    expect(
+      first.querySelector("[data-job-requests] [data-row-door=source]")
+    ).toBeNull();
   });
 
   it("approves one job: asks once, sends its 14 bound to what was read, says what was done", async () => {
@@ -451,12 +455,13 @@ describe("the page's states", () => {
     expect($("[data-all-clear]")).toBeNull();
   });
 
-  it("the requests failed, the questions loaded: both said", () => {
+  it("the requests failed, the questions loaded: said once, in their place, with no number", () => {
     serve([], [question(1)]);
     h.pending = { isError: true } satisfies Read;
     draw();
-    expect(host.textContent).toContain("Some requests couldn’t be loaded");
+    expect(host.textContent).not.toContain("Some requests couldn’t be loaded");
     expect(host.textContent).toContain("The requests couldn’t be read.");
+    expect($("[data-column=ready] h2")!.textContent).toBe("Ready for your yes");
     expect($$("[data-answer-first] li")).toHaveLength(1);
     expect($("[data-approve-all]")).toBeNull();
   });
@@ -587,6 +592,18 @@ describe("the page takes the shape of what waits", () => {
     expect($("header")!.textContent).toBe("RequestsHistory");
     expect($("[data-approve-row] [data-approve-all]")).not.toBeNull();
     expect($$("[data-approve-all]")).toHaveLength(1);
+  });
+
+  it("on a phone, what can wait comes after what is ready", () => {
+    h.wide = false;
+    serve([...job(1, 1, "A"), ...job(4, 2, "B")], realQuestions());
+    draw();
+    const ready = $("[data-column=ready]")!;
+    const later = $("[data-can-wait]")!;
+    expect($$("[data-can-wait]")).toHaveLength(1);
+    expect(
+      ready.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it("one job over two kinds of change can still be grouped", () => {

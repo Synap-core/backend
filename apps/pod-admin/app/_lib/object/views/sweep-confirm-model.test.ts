@@ -93,7 +93,9 @@ describe("sweepConfirmOf", () => {
   it("counts what the press sends, by what it does to which kind", () => {
     expect(confirm.total).toBe(5);
     expect(confirm.plan.sweep).toHaveLength(5);
-    expect(confirm.changes.reduce((n, c) => n + c.rows.length, 0)).toBe(5);
+    // The one that cannot be undone is said by name instead, never twice.
+    expect(confirm.changes.reduce((n, c) => n + c.rows.length, 0)).toBe(4);
+    expect(confirm.changes.some((c) => c.act === "remove")).toBe(false);
     expect(confirm.changes[0]).toMatchObject({
       act: "create",
       kind: "document",

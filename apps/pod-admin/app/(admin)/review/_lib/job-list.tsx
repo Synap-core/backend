@@ -100,7 +100,8 @@ export function JobList({
   onCancel: () => void;
   /** Read a long request before saying yes to it. */
   onRead: (id: string, title: string) => void;
-  renderRow: (row: ReviewRow) => ReactNode;
+  /** `inJob`: every row under this line is of the one job it names. */
+  renderRow: (row: ReviewRow, inJob: boolean) => ReactNode;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
@@ -135,7 +136,9 @@ export function JobList({
                   setOpenKey(openKey === group.key ? null : group.key)
                 }
                 onAsk={() => onAsk(group)}
-                renderRow={renderRow}
+                renderRow={(row) =>
+                  renderRow(row, group.name.kind === "session")
+                }
               />
             )}
           </li>
@@ -216,7 +219,7 @@ function JobLine({
                 n: forever.length,
                 names:
                   forever.slice(0, FOREVER_NAMED).join(", ") +
-                  (forever.length > FOREVER_NAMED ? "…" : ""),
+                  (forever.length > FOREVER_NAMED ? "…" : "."),
               })}
             </p>
           )}
@@ -226,7 +229,7 @@ function JobLine({
           color={lead ? "primary" : "default"}
           variant={lead ? "solid" : "flat"}
           radius="md"
-          className="shrink-0"
+          className="min-w-24 shrink-0"
           data-approve-job={lead ? "lead" : ""}
           isDisabled={busy}
           onPress={onAsk}
@@ -268,7 +271,10 @@ function JobRequests({
   const [shown, setShown] = useState(PAGE);
   const more = Math.min(PAGE, rows.length - shown);
   return (
-    <div data-job-requests="" className="mt-1 flex flex-col">
+    <div
+      data-job-requests=""
+      className="mt-1 flex flex-col divide-y divide-foreground/10 rounded-lg ring-1 ring-inset ring-foreground/10"
+    >
       {rows.slice(0, shown).map(renderRow)}
       {more > 0 && (
         <Button

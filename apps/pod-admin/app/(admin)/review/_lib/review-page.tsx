@@ -512,8 +512,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const activeKey = open ? detailKey(open.detail) : null;
   /** `title`: what the row says; it still opens under the request's own. */
-  const drawRow = (row: ReviewRow, selectable: boolean, title = row.title) => (
+  const drawRow = (
+    row: ReviewRow,
+    selectable: boolean,
+    title = row.title,
+    inJob = false
+  ) => (
     <ReviewListRow
+      inJob={inJob}
       key={row.key}
       row={{ ...row, title }}
       active={
@@ -614,7 +620,9 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       <PageHeader
         title={title}
         actions={
-          <>
+          // As tall as its tallest button, so the page does not move when
+          // "Approve all" gives way to its confirm.
+          <div className="flex items-center gap-2 sm:min-h-10">
             <Button
               size="sm"
               variant="light"
@@ -630,7 +638,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               {t("view.history")}
             </Button>
             {!phone && approveAll}
-          </>
+          </div>
         }
       />
       {phone && approveAll && (
@@ -664,6 +672,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const later = sections.later.length > 0 && (
     <CanWait
+      key="later"
       rows={sections.later}
       // The signals stopped at their page: more may wait than is listed.
       floor={blocking?.hasMore === true}
@@ -693,6 +702,13 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const showReady =
     n > 0 || run !== null || pending.isLoading || pending.isError;
+  // The requests' own card says they could not be read: said once, there.
+  const requestsUnread =
+    pending.isError && n === 0 && !run && asking?.key !== ALL;
+  const saidInPlace =
+    requestsUnread &&
+    !signals.isError &&
+    (blocking?.unreadable?.length ?? 0) === 0;
   // Two columns only when each has something: questions beside what is ready.
   // Else one, at the page's usual width.
   const beside = sections.questions.length > 0 && showReady;
@@ -734,14 +750,16 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           />
         </Part>
       )}
-      {later}
+      {wide && later}
     </div>
   );
   const ready = showReady && (
     <div key="ready" data-column="ready" className="min-w-0">
       <Part
         title={t("ready.title")}
-        count={n}
+        // Of the list below only: not while it is read, could not be, or a
+        // run and its result stand in its place.
+        count={pending.isLoading || requestsUnread || run ? null : n}
         action={
           canGroup && !run && asking?.key !== ALL ? (
             <FilterChip
@@ -783,7 +801,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
             <ResourceRowSkeleton count={4} />
           </section>
-        ) : pending.isError && n === 0 ? (
+        ) : requestsUnread ? (
           <ResourceRowError
             message={t("ready.failed")}
             onRetry={() => void pending.refetch()}
@@ -825,12 +843,13 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               }
               onCancel={() => setAsking(null)}
               onRead={readRequest}
-              renderRow={(row) => {
+              renderRow={(row, inJob) => {
                 const request = requestById.get(row.batchIds?.[0] ?? "");
                 return drawRow(
                   row,
                   true,
-                  request && requestLine(request, row.title)
+                  request && requestLine(request, row.title),
+                  inJob
                 );
               }}
             />
@@ -848,7 +867,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     <PageShell width={beside ? "wide" : "console"}>
       {header}
       {narrowing}
-      {readState === "partial" && (
+      {readState === "partial" && !saidInPlace && (
         <Alert
           color="warning"
           variant="flat"
@@ -883,6 +902,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         >
           {/* Keyed, so a half-written answer survives a change of order. */}
           {readyFirst ? [ready, you] : [you, ready]}
+          {/* On one narrow column, what can wait comes after what is ready. */}
+          {!wide && later}
         </div>
       )}
       {drawer}
@@ -921,7 +942,8 @@ function Part({
   children,
 }: {
   title: string;
-  count: number;
+  /** null: not known, so not said. */
+  count: number | null;
   hint?: string;
   action?: ReactNode;
   children: ReactNode;
@@ -931,10 +953,13 @@ function Part({
       <div className="flex min-h-8 items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="type-heading font-medium text-foreground">
-            {title}{" "}
-            <span className="tabular type-meta font-normal text-foreground/65">
-              {count}
-            </span>
+            {title}
+            {count !== null && (
+              <span className="tabular type-meta font-normal text-foreground/65">
+                {" "}
+                {count}
+              </span>
+            )}
           </h2>
           {hint && <p className="type-meta text-foreground/65">{hint}</p>}
         </div>
@@ -1009,12 +1034,16 @@ function CanWait({
             open ? "rotate-90" : ""
           }`}
         />
-        <span className="type-body font-medium text-foreground">
-          {floor
-            ? t("later.titleFloor", { n: rows.length })
-            : t("later.title", { n: rows.length })}
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="type-body font-medium text-foreground">
+            {floor
+              ? t("later.titleFloor", { n: rows.length })
+              : t("later.title", { n: rows.length })}
+          </span>
+          <span className="type-meta text-foreground/65">
+            {t("later.hint")}
+          </span>
         </span>
-        <span className="type-meta text-foreground/65">{t("later.hint")}</span>
       </button>
       {open && <SideList rows={rows} renderRow={renderRow} />}
     </section>

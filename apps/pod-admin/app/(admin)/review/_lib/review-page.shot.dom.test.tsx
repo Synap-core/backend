@@ -410,11 +410,7 @@ const STATES: Array<{
     state: "half-loaded",
     reads: () =>
       answered([], pictureQuestions().slice(0, 9)).failed("proposals.list"),
-    shows: [
-      "Some requests couldn’t be loaded",
-      "The requests couldn’t be read.",
-      ASKED[0][0],
-    ],
+    shows: ["The requests couldn’t be read.", ASKED[0][0]],
   },
 ];
 

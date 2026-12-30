@@ -188,7 +188,7 @@ function Question({
         </button>
       </h3>
       {open && (
-        <div id={bodyId} className="px-4 pb-4">
+        <div id={bodyId} className="px-4">
           <AskAnswer
             key={`${row.detail.sessionId}:${row.detail.label}`}
             slot={row.detail.slot}

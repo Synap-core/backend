@@ -64,6 +64,7 @@ export function ReviewListRow({
   approving,
   onAllow,
   allowing = false,
+  inJob = false,
 }: {
   row: ReviewRow;
   /** Its decision is the one open beside the list. */
@@ -77,6 +78,8 @@ export function ReviewListRow({
   /** Allow an access request from the row (Access P3, `inlineAllow`). */
   onAllow?: () => void;
   allowing?: boolean;
+  /** Listed under its own job, whose name is the line above: not said again. */
+  inJob?: boolean;
 }) {
   const t = useT(REQUEST_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
@@ -98,7 +101,7 @@ export function ReviewListRow({
     <div
       data-row-id={row.key}
       className={[
-        "rq-row relative flex min-h-11 items-start gap-3 p-3",
+        "rq-row relative flex min-h-11 flex-wrap items-start gap-3 p-3 sm:flex-nowrap",
         selected ? "bg-primary/[0.06]" : "",
       ].join(" ")}
     >
@@ -139,7 +142,13 @@ export function ReviewListRow({
                 family={view.family}
                 what={view.what}
                 holds={holds}
-                who={view.who}
+                who={
+                  inJob
+                    ? view.who.filter(
+                        (p) => p.kind !== "door" || p.role !== "source"
+                      )
+                    : view.who
+                }
                 hero={view.hero}
                 detail={view.detail}
                 answerSlot={
@@ -230,7 +239,8 @@ export function ReviewListRow({
         exit ||
         doorAct ||
         objectHref) && (
-        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+        // On a phone under the words, on a line of their own.
+        <div className="relative z-10 flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
           {/* The same size as the row's other verbs (Approve, Review): a
               row verb drawn smaller reads as another kind of control. */}
           {view.inlineAllow && onAllow && (

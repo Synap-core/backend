@@ -108,9 +108,13 @@ export interface SweepStay {
 export interface SweepConfirm<R extends SweepRow = SweepRow> {
   /** What the press approves: the requests the plan sends. */
   total: number;
-  /** The same but the long ones (`long`), by act and kind, largest first. */
+  /**
+   * The same but the long ones (`long`) and what cannot be undone
+   * (`irreversible`), by act and kind, largest first: each request is said
+   * once, so four deletions never read as eight.
+   */
   changes: ChangeGroup[];
-  /** Taken, and cannot be undone once approved: each by its title. */
+  /** Taken, and cannot be undone once approved: each by what it does. */
   irreversible: string[];
   /**
    * Taken, and longer than the list carries (`listOmitted`): each named with
@@ -156,13 +160,16 @@ export function sweepConfirmOf<R extends SweepRow>(
   let highRisk = 0;
   for (const row of plan.sweep) {
     const mark = sweepMarkOf(row);
-    if (mark === "irreversible") irreversible.push(requestReading(row).heading);
+    if (mark === "irreversible")
+      irreversible.push(requestLine(row, requestReading(row).heading));
     else if (mark === "high_risk") highRisk += 1;
   }
   return {
     total: plan.sweep.length,
     changes: changeGroups(
-      plan.sweep.filter((r) => r.listOmitted === undefined)
+      plan.sweep.filter(
+        (r) => r.listOmitted === undefined && sweepMarkOf(r) !== "irreversible"
+      )
     ),
     irreversible,
     long: plan.sweep

@@ -42,7 +42,7 @@ export const en = {
   "job.hideFrom": "Hide them: {name}",
   "job.approveFrom": "Approve {n} from {name}",
   "job.forever":
-    "{n, plural, one {1 can’t be undone: {names}.} other {# can’t be undone: {names}.}}",
+    "{n, plural, one {1 can’t be undone: {names}} other {# can’t be undone: {names}}}",
   "kind.create": "New {noun}",
   "kind.change": "Changes to {noun}",
   "kind.remove": "{noun} to remove",
@@ -190,7 +190,7 @@ export const fr: Catalog<typeof en> = {
   "job.hideFrom": "Les masquer : {name}",
   "job.approveFrom": "Approuver {n} : {name}",
   "job.forever":
-    "{n, plural, one {1 irréversible : {names}.} other {# irréversibles : {names}.}}",
+    "{n, plural, one {1 irréversible : {names}} other {# irréversibles : {names}}}",
   "kind.create": "{noun} à créer",
   "kind.change": "{noun} à modifier",
   "kind.remove": "{noun} à supprimer",
