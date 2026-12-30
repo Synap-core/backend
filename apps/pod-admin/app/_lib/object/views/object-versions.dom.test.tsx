@@ -309,9 +309,12 @@ describe("a playbook a page was chosen for", () => {
   });
 
   it("opens the normal version for a link that points into it, not for one beside it", async () => {
+    window.history.replaceState(null, "", "/processes/x?tab=runs");
     h.search = "tab=runs";
     await open();
     expect(words()).toContain("Who may run it");
+    // Its own address from now on: leaving that tab stays in this version.
+    expect(window.location.search).toBe("?tab=runs&version=normal");
     h.search = "beside=entity%3Aabc";
     await open();
     expect(page()).not.toBeNull();
@@ -466,6 +469,8 @@ describe("a chosen page that cannot be shown", () => {
     await open();
     await settle();
     expect(words()).toContain("Who may run it");
+    // Said, once: never as if no page had been chosen.
+    expect(words().match(/couldn’t be read/g)).toHaveLength(1);
     // Once for the page, once for its body: not a loop.
     expect(h.asked[LOOKS]).toBeLessThanOrEqual(2);
   });
