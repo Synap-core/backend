@@ -492,6 +492,7 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_LABEL_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
   decideTemplateName,
@@ -500,13 +501,28 @@ export {
   sureFormerNames,
   templateNameKey,
   templateNamesOffered,
+  playbookLabelStamp,
+  viewLabelStamp,
   viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {
+  isLabelsOnly,
+  labelLayers,
+  labelWords,
+  readLabels,
+  resolveLabel,
+  resolveLabels,
+  type LabelLayer,
+  type ResolvedLabel,
+} from "./utils/template-labels.js";
+export {
   TemplateNameMovedError,
   applyTemplateNames,
+  blocksWithTitle,
+  layoutWithMenuLabel,
   readTemplateNames,
+  recordTemplateLabels,
   rememberDeclinedItems,
   stampTemplateNames,
   type TemplateNames,

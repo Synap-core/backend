@@ -226,6 +226,8 @@ export interface PackageDefinition {
   formerBentoNames?: string[];
   /** What an overlay overrides on its base (`template-overrides.ts`). */
   overrides?: WorkspaceDefinitionInput["overrides"];
+  /** Its items in other languages (`template-labels.ts`). */
+  labels?: WorkspaceDefinitionInput["labels"];
   /** Names of the items this template no longer ships. */
   removedItems?: { playbooks?: string[]; views?: string[] };
   description?: string;

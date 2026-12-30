@@ -187,6 +187,7 @@ import {
 import {
   kindNameStamps,
   readTemplateNames,
+  recordTemplateLabels,
   stampTemplateNames,
 } from "./template-names.js";
 import {
@@ -4420,6 +4421,10 @@ export async function reconcileWorkspaceFromDefinition(
         ? names.unstamped.filter((s) => s.what !== "kind")
         : names.unstamped,
     });
+  // The space's own template's labels, so an extension's pass knows the words
+  // the base gives (`template-labels.ts`).
+  if (accepted && !dryRun && ownTemplate)
+    await recordTemplateLabels(dbConn, workspaceId, definition.labels);
   // What shows a deleted type is asked about once the type is back.
   const waitsForType = new Set(
     deletedTypes.size > 0 ? usesOfTypes(definition, deletedTypes).keys : []
