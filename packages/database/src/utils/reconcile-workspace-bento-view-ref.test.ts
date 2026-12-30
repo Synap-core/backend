@@ -44,6 +44,14 @@ vi.mock("../client-pg.js", () => {
       },
       views: { findMany: async () => liveViews },
     },
+    // The pod's content language (`pod_settings`, ordered) and the space's
+    // recorded template (`where().limit()`), read before the merge: none here.
+    select: () => ({
+      from: () => ({
+        where: () => Object.assign(Promise.resolve([]), { limit: async () => [] }),
+        orderBy: () => ({ limit: async () => [] }),
+      }),
+    }),
   };
   return { getDb: async () => db, sql: {} };
 });

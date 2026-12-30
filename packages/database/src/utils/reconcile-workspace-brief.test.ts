@@ -41,7 +41,14 @@ vi.mock("../client-pg.js", () => {
       },
       intelligenceCommands: { findMany: async () => [] },
     },
-    select: () => ({ from: () => ({ where: async () => [] }) }),
+    // The pod's content language (`pod_settings`, ordered) and the space's
+    // recorded template (`where().limit()`), read before the merge: none here.
+    select: () => ({
+      from: () => ({
+        where: () => Object.assign(Promise.resolve([]), { limit: async () => [] }),
+        orderBy: () => ({ limit: async () => [] }),
+      }),
+    }),
     update: () => ({
       set: (v: Record<string, unknown>) => ({
         where: (w: unknown) => {
