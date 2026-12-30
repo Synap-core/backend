@@ -39242,6 +39242,8 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
 	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
 	askWho: string | null;
 	/**
@@ -39340,6 +39342,12 @@ export interface PublishedReadPlan {
 	op: string;
 	/** The kind of record it lists, when it names one. */
 	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
 	/** A copy made now would hold its answer; false = left out of every copy. */
 	goesOut: boolean;
 }
@@ -39442,7 +39450,7 @@ export interface PageSending {
 	partOf: "look" | null;
 	/** Null: the page never said what it reads, so a copy of it holds no data. */
 	reads: PublishedReadPlan[] | null;
-	/** Null for whoever may not edit the page. */
+	/** Null, like the rest, for whoever does not send the page. */
 	versions: {
 		/** What a person is sent. Null: the page has no version yet. */
 		newest: PageSendingVersion | null;
@@ -39450,7 +39458,10 @@ export interface PageSending {
 		released: (PageSendingVersion & {
 			releaseNumber: number;
 		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
 	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -81163,6 +81174,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81373,6 +81388,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81470,6 +81486,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;
