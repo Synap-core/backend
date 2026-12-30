@@ -18,7 +18,7 @@ export interface ProjectRow {
   usedWorkspaceIds?: readonly string[] | null;
 }
 
-export interface SpaceProject {
+interface SpaceProject {
   id: string;
   name: string;
 }
