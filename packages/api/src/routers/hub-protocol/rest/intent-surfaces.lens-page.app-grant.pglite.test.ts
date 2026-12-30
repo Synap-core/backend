@@ -336,26 +336,31 @@ describe("GET /attention/lens-page — a key bounded by a grant", () => {
     for (const id of IN_B_OR_PRIVATE()) expect(text).not.toContain(id);
   });
 
-  it("classes without the needs-you ones keeps the fence: same withheld, no notification in the banner", async () => {
+  it("classes without the needs-you ones keeps the fence: each token's other classes and banner equal its whole read's", async () => {
     const health = "Storage health in space A";
     await q(
       `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id) values (gen_random_uuid(),$1,$2,'pod.resource_warning','system',$3,'unread',now(),'system',null)`,
       [OWNER, WS_A, health]
     );
-    const query = "?classes=happening,produced,happened";
-    const bounded = await lensPage("appA", query);
-    expect(bounded.status, bounded.text).toBe(200);
-    expect(bounded.text).toContain(RUN_A);
-    for (const id of IN_B_OR_PRIVATE()) expect(bounded.text).not.toContain(id);
-    for (const t of [health, NOTE_A, NOTE_B, EVENT_A, EVENT_B])
-      expect(bounded.text).not.toContain(t);
-    for (const half of ["notifications", "captures", "events"])
-      expect(bounded.text).toContain(`"${half}"`);
-    // Non-vacuity: the banner does carry that row for a whole read.
-    const full = await lensPage("full", query);
-    expect(full.status, full.text).toBe(200);
-    expect(full.text).toContain(health);
-    expect(full.text).not.toContain(PENDING_A);
+    for (const key of ["appA", "full"] as const) {
+      const whole = await lensPage(key);
+      const skip = await lensPage(key, "?classes=happening,produced,happened");
+      expect(skip.status, skip.text).toBe(200);
+      const page = skip.body.page as Record<string, unknown>;
+      const before = whole.body.page as Record<string, unknown>;
+      for (const c of ["blocking", "proposed"])
+        expect(page[c]).toMatchObject({ rows: [], total: 0, notAsked: true });
+      // Not asked changes nothing else: Happened (its ledger lists pending
+      // proposals on either path), Produced, the banner and `withheld`.
+      for (const c of ["happened", "produced", "status", "statusUnreadable"])
+        expect(page[c], `${key} ${c}`).toEqual(before[c]);
+      expect(page.withheld).toEqual(before.withheld);
+      expect(skip.text).toContain(RUN_A);
+      // Non-vacuity: the banner carries the health row for the key that may
+      // read notifications, and for no other.
+      if (key === "full") expect(JSON.stringify(page.status)).toContain(health);
+      else expect(page.status).toBeNull();
+    }
   });
 
   it("since= still bounds Happened", async () => {
