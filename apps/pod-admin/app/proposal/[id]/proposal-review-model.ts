@@ -38,6 +38,7 @@ import type { ObjectNext, UnitTone } from "@synap-core/types/units";
 import {
   resolveActionLabel,
   resolveObjectNoun,
+  resolveRecordKind,
 } from "@synap-core/types/vocabulary";
 import { nextStepOf, type NextStep } from "../../_lib/object/next-step-model";
 import { objectReadsWide } from "../../_lib/object/object-width";
@@ -227,7 +228,11 @@ export function madeRows(
     kind: o.profileSlug || o.kind,
     openKind: o.kind,
     id: o.id,
-    title: o.name?.trim() || resolveObjectNoun(o.profileSlug || o.kind),
+    title:
+      o.name?.trim() ||
+      (o.profileSlug
+        ? resolveRecordKind(o.profileSlug)
+        : resolveObjectNoun(o.kind)),
     done: resolveActionLabel(LANDED_ROLE_VERB[o.role], "past"),
     step: nextStepOf(o, o.next, "row"),
   }));

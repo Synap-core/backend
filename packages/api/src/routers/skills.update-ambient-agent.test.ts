@@ -33,6 +33,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     query: { skills: { findFirst: async () => h.existing } },
     // A write and its owed fact share one transaction (durable events).
     transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    execute: async () => [],
   };
   return { ...actual, db, getDb: async () => db };
 });
