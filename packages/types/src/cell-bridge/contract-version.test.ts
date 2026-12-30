@@ -270,7 +270,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 70 adds the aggregate's fns (`count`): this test's own shape code run with
   // node on the devbox over the built types (the same script reproduces the
   // recorded 69 hash); the devbox run checks it.
-  70: "HASH70",
+  70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
 };
 
 describe("the frame contract's version", () => {

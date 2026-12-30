@@ -851,6 +851,9 @@ const STAGE_GO_ANSWER: Proven = [
     "the go answer moves the run through the answer door; any other answer leaves it",
     "packages/api/src/services/runs/__tests__/stage-end-ask.pglite.test.ts",
     ["$said: the run stands on $stage"],
+  ],
+];
+
 /**
  * Level 7: a goal template's counted check counts over a calendar period in
  * the owner's zone, and over N periods in a row.
