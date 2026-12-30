@@ -141,9 +141,18 @@ const midSentence = (noun: string) =>
  * posts with your tools", `*` → "Full access". The raw permission is
  * shown beside it, so an unusual one is never hidden behind a friendly word.
  */
-export function permissionLabel(
+export function permissionLabel(permission: string): string {
+  return permissionLabelNamed(permission);
+}
+
+/**
+ * {@link permissionLabel} with the pod's own names for kinds the vocabulary
+ * has no noun for (`kind` → name). A separate function, so
+ * `permissions.map(permissionLabel)` stays a map over one argument.
+ */
+export function permissionLabelNamed(
   permission: string,
-  /** The pod's own names for kinds the vocabulary has no noun for (`kind` → name). */
+  /** The pod's own names for kinds a person defined (`kind` → name). */
   kindNames?: Readonly<Record<string, string>>
 ): string {
   if (catalogLocaleOf(undefined) === "fr")

@@ -44,7 +44,7 @@ import {
   isDecisionPermission,
   isReadOnlyPermission,
   levelWords,
-  permissionLabel,
+  permissionLabelNamed,
   PRESELECT_DECISIONS,
   type AccessLevel,
   type ActsAs,
@@ -55,7 +55,7 @@ import {
 import { consentT, kindNamesNow } from "./copy";
 /** A permission in words, with the pod's own names for the kinds it defined. */
 const labelOfPermission = (permission: string) =>
-  permissionLabel(permission, kindNamesNow());
+  permissionLabelNamed(permission, kindNamesNow());
 
 // ─── The offer ───────────────────────────────────────────────────────────────
 

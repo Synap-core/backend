@@ -12,7 +12,7 @@ import {
   setAmbientCatalogLocale,
 } from "@synap-core/types/i18n";
 import { OAUTH_SCOPE_LABELS } from "@synap-core/types/vocabulary";
-import { permissionLabel } from "@synap-core/types/grants";
+import { permissionLabelNamed } from "@synap-core/types/grants";
 
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
@@ -251,7 +251,7 @@ describe("Menteo's consent in French", () => {
         podWideKinds={[]}
         onChange={() => {}}
       />,
-      <InChoices offer={offer} draft={draft} onChange={() => {}} />,
+      <InChoices rows={rows} offer={offer} draft={draft} onChange={() => {}} />,
       <WriteChoices offer={offer} draft={draft} onChange={() => {}} />
     );
     expect(out).toContain("Devis");
@@ -263,7 +263,7 @@ describe("Menteo's consent in French", () => {
     setAmbientCatalogLocale("fr");
     setPodKindNames(MENTEO_NAMES);
     const said = MENTEO_PERMISSIONS.map((p) =>
-      permissionLabel(p, MENTEO_NAMES)
+      permissionLabelNamed(p, MENTEO_NAMES)
     );
     expect(said.join("\n")).not.toMatch(ENGLISH_WORDS);
     expect(said).toContain("Lire les devis");
