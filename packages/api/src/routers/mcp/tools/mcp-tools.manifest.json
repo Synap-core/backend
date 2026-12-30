@@ -3700,6 +3700,52 @@
       }
     },
     {
+      "name": "synap_show_surface",
+      "annotations": {
+        "title": "Show it on screen",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Open something on the person's own screen, now: their Synap desktop app opens it in a window, without taking their keyboard. Use it for a question, a plan or a result they must see now; one thing at a time, never on every turn, and still say the answer in your reply. It shows only what you can read, at most 5 a minute. Returns shown: sent_to_screen (not proof they saw it), no_screen (give them the link instead) or unknown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "document",
+              "view",
+              "entity",
+              "cell",
+              "session",
+              "proposal",
+              "playbook",
+              "channel",
+              "project",
+              "marketplace",
+              "place"
+            ],
+            "description": "What it is. marketplace = a package; place = a page of the pod."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id; for cell its type key, for marketplace its slug, for place one of home, approvals, notifications, sessions, projects, documents, automations, marketplace, keys, connections, settings."
+          },
+          "title": {
+            "description": "A few words for the window's title.",
+            "type": "string",
+            "maxLength": 120
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"]
+      }
+    },
+    {
       "name": "synap_list_sessions",
       "annotations": {
         "title": "List focus sessions",
@@ -11328,6 +11374,9 @@
       "group": "build"
     },
     "synap_inspect_surface": {
+      "group": "build"
+    },
+    "synap_show_surface": {
       "group": "build"
     },
     "synap_list_sessions": {
