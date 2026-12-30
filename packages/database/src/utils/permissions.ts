@@ -208,7 +208,7 @@ export async function teamRoleAllows(
     // The seat was found above: no answer is a disagreement, never a right.
     if (!held) return { allowed: false, reason: WORKSPACE_MEMBERSHIP_MISS };
     answer = asAgent
-      ? stricterAnswer(held.answer, defaultRoleAnswer("editor", act))
+      ? defaultRoleAnswer("editor", act)
       : held.answer;
   }
   return answer === "goes_ahead"
