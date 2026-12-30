@@ -144,7 +144,10 @@ const OWNER = randomUUID();
 const MEMBER = randomUUID(); // an editor of TEAM, never the owner of the sources
 const STRANGER = randomUUID(); // owns a private document OWNER cannot read
 const VIEWER = randomUUID(); // reads TEAM, may not add to it
-const GUEST = randomUUID(); // reads PROJECT's shared documents, as released
+// Reads PROJECT's shared documents, as released; has a seat in ELSEWHERE, so a
+// PDF they make is theirs to keep.
+const GUEST = randomUUID();
+const ELSEWHERE = randomUUID();
 const AGENT = randomUUID();
 const PROJECT = randomUUID();
 const TEAM = randomUUID();
@@ -331,6 +334,14 @@ beforeAll(async () => {
   await q(
     `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
     [randomUUID(), PROJECT, GUEST]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, workspace_type, settings) values ($1,'Elsewhere',$2,'personal','{}'::jsonb)`,
+    [ELSEWHERE, GUEST]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), ELSEWHERE, GUEST]
   );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
@@ -580,9 +591,9 @@ describe("pdf.from_document: who runs it and what it sends", () => {
       const src = await shared("Unreleased", "WORKING DRAFT");
       const before = await counts();
       const err = await refusalOf(print(src.documentId, GUEST));
+      expect(engine.converts).toEqual([]);
       expect(err.code).toBe("DOCUMENT_NOT_READABLE");
       expect(err.errorClass).toBe("permission");
-      expect(engine.converts).toEqual([]);
       expect(await counts()).toEqual(before);
       expect(
         (await refusalOf(pdfOfDocumentKeep(GUEST, src.documentId))).code
