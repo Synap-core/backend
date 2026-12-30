@@ -122,6 +122,7 @@ export function deriveDeletePackReview(proposal: {
     facts: [],
     humanOnly: false,
     legacy: false,
+    link: null,
     decision: dispositions[it.ref]?.status === "reject" ? "leave_out" : "apply",
     outcome: said(outcomes[it.ref]),
     // The act is undone whole, from the request's own Undo.
