@@ -75,14 +75,23 @@ export function conventionConnectOrigin(cpHost: string): string | null {
   return nameHost(domain) ? `https://connect.${domain}` : null;
 }
 
-/** The trust read back from `GET /api/connect-frame`; anything odd is none. */
-export function parseConnectFrameTrust(raw: unknown): ConnectFrameTrust {
+/**
+ * The trust read back from `GET /api/connect-frame`; anything odd is none, and
+ * so is the console's OWN origin (a mis-set `NANGO_CONNECT_URL`): framed there,
+ * scripts + same-origin would undo the sandbox.
+ */
+export function parseConnectFrameTrust(
+  raw: unknown,
+  consoleOrigin: string
+): ConnectFrameTrust {
   const exact = (raw as { exact?: unknown } | null)?.exact;
   const origin =
     Array.isArray(exact) && typeof exact[0] === "string"
       ? parseHttps(exact[0])?.origin
       : undefined;
-  return origin ? { exact: [origin] } : NO_CONNECT_FRAME_TRUST;
+  return origin && origin !== consoleOrigin
+    ? { exact: [origin] }
+    : NO_CONNECT_FRAME_TRUST;
 }
 
 export function connectFrameTrust(env: ConnectFrameEnv): ConnectFrameTrust {

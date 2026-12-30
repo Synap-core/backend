@@ -102,9 +102,16 @@ describe("the origin the pod trusts", () => {
     expect(conventionConnectOrigin("cp.synap.live")).toBeNull();
   });
   it("reads back what the route sends, anything odd as none", () => {
-    expect(parseConnectFrameTrust(cp)).toEqual(cp);
-    expect(parseConnectFrameTrust(null)).toEqual({ exact: [] });
-    expect(parseConnectFrameTrust({ exact: ["http://x.test", 1] })).toEqual({
+    const here = "https://pod-admin.example.org";
+    expect(parseConnectFrameTrust(cp, here)).toEqual(cp);
+    // Never the console itself: the sandbox would mean nothing there.
+    expect(parseConnectFrameTrust({ exact: [here] }, here)).toEqual({
+      exact: [],
+    });
+    expect(parseConnectFrameTrust(null, here)).toEqual({ exact: [] });
+    expect(
+      parseConnectFrameTrust({ exact: ["http://x.test", 1] }, here)
+    ).toEqual({
       exact: [],
     });
   });

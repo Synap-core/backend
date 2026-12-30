@@ -282,7 +282,8 @@ export function useProviderConnect(
     void fetch("/api/connect-frame", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        if (live) setFrameTrust(parseConnectFrameTrust(json));
+        if (live)
+          setFrameTrust(parseConnectFrameTrust(json, window.location.origin));
       })
       // empty-ok: no answer means no frame; the page keeps the tab it always had
       .catch(() => undefined);
