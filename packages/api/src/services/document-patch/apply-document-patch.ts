@@ -106,7 +106,7 @@ import {
   opsHoldAskDefinition,
 } from "./materialize-asks.js";
 import { stampDocumentAskAnchors } from "../focus-sessions/slot-anchor.js";
-import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
+import { assertNoBuriedAsk, patchOpTexts } from "./ask-nudge.js";
 import {
   DRAFT_BASE_FIELD,
   checkpointDraftBase,
@@ -1119,6 +1119,16 @@ export async function applyDocumentPatch(
   const askOptions = {
     unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
   };
+  // A question buried in prose, or a pointer elsewhere for the questions, in
+  // an agent's write is REFUSED before anything is filed or written
+  // (`ask-nudge.ts`). A person's write, the pod's own and an HTML page never.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoBuriedAsk(
+      Boolean(agentUserId),
+      patchOpTexts(ops),
+      rendered.markdown
+    );
+  }
   if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
@@ -1175,12 +1185,6 @@ export async function applyDocumentPatch(
       { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
     );
   }
-  // A prose question for the person, with no ask block anywhere in the
-  // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
-  const nudge = agentUserId
-    ? askNudgeFor(patchOpTexts(ops), rendered.markdown)
-    : null;
-  const nudgeField = nudge ? { nudge } : {};
   const perm = await checkPermissionOrPropose({
     ...gateBase(),
     subjectType: "document",
@@ -1204,7 +1208,6 @@ export async function applyDocumentPatch(
       ...(rename ? { rename } : {}),
       preview: rendered.previews,
       ...diagnosticsFields(diagnostics),
-      ...nudgeField,
       ...(rewritesWholeBody() ? { hint: WHOLE_REWRITE_HINT } : {}),
     };
   }
@@ -1271,7 +1274,6 @@ export async function applyDocumentPatch(
     ...(rename ? { rename } : {}),
     preview: rendered.previews,
     ...diagnosticsFields(diagnostics),
-    ...nudgeField,
     ...("autoApprovedProposalId" in perm && perm.autoApprovedProposalId
       ? { autoApprovedProposalId: perm.autoApprovedProposalId }
       : {}),

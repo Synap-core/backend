@@ -731,6 +731,7 @@ async function entityListConditions(
         .map((p) => p.id),
       workspaceId: lensWorkspaceId,
       statusSubject,
+      readerUserId: ctx.userId,
     });
     if (filtersWhere) conditions.push(filtersWhere);
   }

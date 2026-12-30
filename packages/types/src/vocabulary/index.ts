@@ -1355,6 +1355,55 @@ export function resolveNoun(
   };
 }
 
+/**
+ * The noun of a RECORD's kind, with its grammar. A profile may carry the slug
+ * of one of the pod's own objects ({@link OBJECT_KINDS}): `track` is a song in
+ * a music space and a goal's token in the pod, so {@link resolveNoun} said
+ * "Delete 6,379 goals" of songs. A record's kind is said by its own name:
+ * `name` (the profile's display name) when the caller has it, else its slug.
+ * The table's word, translated, is used only when it is that same word.
+ *
+ * Use it wherever the token is a profile slug. An object of the pod (a real
+ * goal) keeps {@link resolveNoun} / {@link resolveObjectNoun}.
+ */
+export function resolveRecordNoun(
+  kind: string | null | undefined,
+  opts: { name?: string | null; locale?: Locale } = {}
+): Noun {
+  const own = opts.name?.trim() || humanizeToken(kind ?? "");
+  const table = resolveObjectNoun(kind, "en");
+  const curated = !opts.name?.trim() && isRecordRow(kind);
+  if (!kind || curated || table.toLowerCase() === own.toLowerCase())
+    return resolveNoun(kind, opts.locale);
+  return {
+    one: own,
+    other: pluralizeFallback(own),
+    gender: "n",
+    elides: takesAn(own),
+  };
+}
+
+/** Does the registry's row for this token describe records (`category: entity`)? */
+function isRecordRow(kind: string | null | undefined): boolean {
+  return !!kind && OBJECT_KINDS[canonicalKind(kind)]?.category === "entity";
+}
+
+/** {@link resolveRecordNoun}'s word, singular. */
+export function resolveRecordKind(
+  kind: string | null | undefined,
+  locale?: Locale
+): string {
+  return resolveRecordNoun(kind, { locale }).one;
+}
+
+/** {@link resolveRecordNoun}'s word, plural. */
+export function resolveRecordKindPlural(
+  kind: string | null | undefined,
+  locale?: Locale
+): string {
+  return resolveRecordNoun(kind, { locale }).other;
+}
+
 /** English: "an" before a noun that starts with a vowel letter (the door's rule since `withArticle`). */
 function takesAn(noun: string): boolean {
   return /^[aeiou]/i.test(noun.trim());
@@ -1504,6 +1553,8 @@ export function buildObjectActionTitle(params: {
   fallbackAction?: string | null;
   /** The kind of thing acted on (profileSlug wins over targetType). */
   objectKind?: string | null;
+  /** `objectKind` is a RECORD's kind (a profile slug): {@link resolveRecordNoun}. */
+  ofRecord?: boolean;
   /** The specific object's name, when known. */
   objectName?: string | null;
   mood?: VerbMood;
@@ -1533,7 +1584,11 @@ export function buildObjectActionTitle(params: {
   // Entity"), so it is suppressed in favour of the concrete profile slug.
   const kind =
     objectKind && objectKind.toLowerCase() !== "entity" ? objectKind : null;
-  const nounEn = kind ? resolveObjectNoun(kind, "en") : "";
+  const nounIn = (loc: Locale): Noun =>
+    params.ofRecord
+      ? resolveRecordNoun(kind, { locale: loc })
+      : resolveNoun(kind, loc);
+  const nounEn = kind ? nounIn("en").one : "";
   const preposition = kind ? titlePreposition(actionToken) : "";
   const headEn = [
     verbEn || vocabularySentencesEn["vocabulary.title.fallbackVerb"],
@@ -1550,7 +1605,7 @@ export function buildObjectActionTitle(params: {
       : shownVerb;
   }
   if (!verb) {
-    const noun = nounParams(resolveNoun(kind, locale));
+    const noun = nounParams(nounIn(locale));
     return name
       ? t("vocabulary.title.noVerb.named", { ...noun, name })
       : t("vocabulary.title.noVerb", noun);
@@ -1561,7 +1616,7 @@ export function buildObjectActionTitle(params: {
   return looseSentence(t)(key, {
     verb,
     name,
-    ...nounParams(resolveNoun(kind, locale)),
+    ...nounParams(nounIn(locale)),
   });
 }
 

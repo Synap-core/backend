@@ -19,8 +19,8 @@ import { withArticle } from "../automations/stored-rule-words.js";
 import { isUuid } from "../property-render/structured-value.js";
 import type { UnitStateInput } from "../units/state.js";
 import {
-  resolveObjectNoun,
-  resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
   resolveStatusLabel,
 } from "../vocabulary/index.js";
 import {
@@ -64,7 +64,7 @@ const CUSTOM_SCHEDULE = "On a custom schedule";
 export function workerWhen(w: TriggerWorker): string | null {
   const a = w.activator;
   if (!a) return null;
-  const noun = resolveObjectNoun(w.profileSlug ?? "thing").toLowerCase();
+  const noun = resolveRecordKind(w.profileSlug ?? "thing").toLowerCase();
   const statuses = workerStatuses(a.status);
   const status = statuses.length
     ? statuses.map((st) => resolveStatusLabel(st)).join(" or ")
@@ -76,7 +76,7 @@ export function workerWhen(w: TriggerWorker): string | null {
       return status ? `When ${withArticle(noun)} enters ${status}` : null;
     case "count":
       return status && a.min
-        ? `When ${a.min} ${resolveObjectNounPlural(w.profileSlug ?? "thing").toLowerCase()} are in ${status}`
+        ? `When ${a.min} ${resolveRecordKindPlural(w.profileSlug ?? "thing").toLowerCase()} are in ${status}`
         : null;
     case "schedule":
       // Through `cronWords`, never the raw expression (D3): an expression it

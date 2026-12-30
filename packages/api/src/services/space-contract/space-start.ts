@@ -33,7 +33,7 @@ import {
   type LifecycleCategory,
   type LifecycleOption,
 } from "@synap-core/types/lifecycle";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import {
   CONTRACT_KIND_CAP,
   type ContractField,
@@ -240,7 +240,7 @@ export function buildSpaceStart(
       ? undefined
       : handled.map((k) => ({
           kind: ident(k.profileSlug),
-          noun: oneLine(resolveObjectNoun(k.profileSlug), 60),
+          noun: oneLine(resolveRecordKind(k.profileSlug), 60),
           lifecycle:
             k.lifecycle.status === "derived"
               ? ("declared" as const)
@@ -321,7 +321,7 @@ export function buildSpaceStart(
       });
       path = derived(["flow.of", ...from], {
         main: ident(main.profileSlug),
-        mainNoun: oneLine(resolveObjectNoun(main.profileSlug), 60),
+        mainNoun: oneLine(resolveRecordKind(main.profileSlug), 60),
         steps: steps.slice(0, START_CAPS.steps),
         stepsTotal: steps.length,
         ...(handles ? { handles } : {}),

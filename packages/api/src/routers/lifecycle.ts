@@ -98,7 +98,8 @@ const lifecycleRequirementWire = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("property"),
-    property: z.string(),
+    // One property, or a list of which any one is enough.
+    property: z.union([z.string(), z.array(z.string())]),
     in: z.array(z.string()).optional(),
     ...requirementBaseWire,
   }),
