@@ -117,9 +117,12 @@ vi.mock("@synap/shared-utils", async (importOriginal) => ({
   safePublicFetch: async (url: string) => {
     h.asked.push(url);
     if (!h.change) throw new Error("connect ETIMEDOUT");
-    return new Response(JSON.stringify(h.change.body), {
-      status: h.change.status,
-    });
+    // The same record for whichever change is asked about.
+    const number = Number(url.split("/").at(-1));
+    return new Response(
+      JSON.stringify({ ...(h.change.body as object), number }),
+      { status: h.change.status }
+    );
   },
 }));
 vi.mock("../../github/github-pass.js", async (importOriginal) => ({
@@ -170,8 +173,10 @@ import {
 import {
   askAboutFactWaitEffect,
   CHECK_AGAIN_SECONDS,
+  CONNECTION_CHECK_SECONDS,
 } from "../../dev-loop/ask-after-wait.js";
 import { VERIFIED_COPY_WAIT_MS } from "../wait-before-asking.js";
+import { assertRevisedProposalBound } from "../../../utils/reviewed-revision.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -312,10 +317,11 @@ describe("no verified copy comes", () => {
     expect(more).toEqual([]);
     expect(request).toMatchObject({
       status: "pending",
-      summary: `An unverified source says ${REPO}#1 merged: accept it?`,
+      summary: `${REPO}: merges can't be checked. Connect GitHub so the pod can check them by itself.`,
     });
     expect(h.told).toEqual([request!.id]);
-    expect(await askWaits()).toMatchObject([{ state: "fired" }]);
+    // The Wait goes on: it looks for a connection that reaches the repository.
+    expect(await askWaits()).toMatchObject([{ state: "waiting" }]);
     // The rule stays: the unverified fact moved nothing.
     expect(await stateOf(blocked)).toBe("waiting");
 
@@ -533,5 +539,114 @@ describe("the time is up and GitHub can be asked", () => {
     await tickAfter(AFTER_DUE);
     expect(h.asked).toEqual([]);
     expect(await asked()).toHaveLength(1);
+  });
+});
+
+describe("merges GitHub can't be asked about", () => {
+  const LATER = AFTER_DUE + CONNECTION_CHECK_SECONDS / 60 + 1;
+  const claim = async (number: number, repo = REPO) => {
+    const blocked = await blockedOn(`pr:${repo}#${number}`);
+    await unverified(
+      {
+        ...merged(number),
+        repo,
+        url: `https://github.com/${repo}/pull/${number}`,
+      },
+      { subjectRef: `${repo}#${number}` }
+    );
+    await run(REACTIONS_QUEUE);
+    return blocked;
+  };
+  const requests = () =>
+    q<{
+      id: string;
+      status: string;
+      data: { items: Array<{ ref: string; name: string }>; reasoning: string };
+      revision_history: unknown[] | null;
+    }>(
+      `select id, status, data, revision_history from proposals where target_type = 'observation' order by created_at`
+    );
+  const names = (r: { data: { items: Array<{ name: string }> } }) =>
+    r.data.items.map((i) => i.name).sort();
+
+  it("join their repository's one request, told once; another repository has its own", async () => {
+    await claim(50);
+    await claim(51);
+    await claim(52, "Synap-core/other");
+    await tickAfter(AFTER_DUE);
+    const rows = await requests();
+    expect(rows.map(names).sort()).toEqual([
+      [`${REPO}#50 merged`, `${REPO}#51 merged`],
+      ["Synap-core/other#52 merged"],
+    ]);
+    expect(h.told).toHaveLength(2);
+    // Checked again and again, nothing is added twice.
+    await tickAfter(LATER);
+    expect((await requests()).flatMap(names)).toHaveLength(3);
+    expect(h.told).toHaveLength(2);
+  });
+
+  it("one that joins later is a change the person has not seen: an approval that names no revision is refused", async () => {
+    await claim(53);
+    await tickAfter(AFTER_DUE);
+    const [first] = await requests();
+    const bound = (r: typeof first) =>
+      assertRevisedProposalBound({
+        status: r!.status,
+        revisionHistory: r!.revision_history as never,
+        approverUserId: USER,
+      });
+    expect(() => bound(first)).not.toThrow();
+    await claim(54);
+    await tickAfter(AFTER_DUE);
+    const [joined, ...more] = await requests();
+    expect(more).toEqual([]);
+    expect(names(joined!)).toHaveLength(2);
+    expect(() => bound(joined)).toThrow(/changed after it was filed/);
+  });
+
+  it("a connection that reaches the repository: each is checked, and the request ends by itself", async () => {
+    const waiting = [await claim(55), await claim(56)];
+    await tickAfter(AFTER_DUE);
+    expect(await requests()).toMatchObject([{ status: "pending" }]);
+    h.covers = [REPO];
+    h.change = {
+      status: 200,
+      body: {
+        state: "closed",
+        merged: true,
+        merged_at: "2026-12-01T09:30:00Z",
+        closed_at: "2026-12-01T09:30:00Z",
+        head: { ref: "x", sha: "d".repeat(40), repo: { full_name: REPO } },
+        base: {
+          ref: "main",
+          repo: { full_name: REPO, default_branch: "main" },
+        },
+      },
+    };
+    __resetGithubCoverageForTests();
+    await tickAfter(LATER);
+    expect(await requests()).toMatchObject([{ status: "withdrawn" }]);
+    for (const id of waiting) expect(await stateOf(id)).toBe("fired");
+  });
+
+  it("a verified copy takes its merge off the list and leaves the other", async () => {
+    await claim(57);
+    await claim(58);
+    await tickAfter(AFTER_DUE);
+    await verified(merged(57));
+    const [row] = await requests();
+    expect(row!.status).toBe("pending");
+    expect(names(row!)).toEqual([`${REPO}#58 merged`]);
+    expect(row!.data.reasoning).not.toContain("#57");
+  });
+
+  it("a request the person declined is not asked again about the same merge", async () => {
+    await claim(59);
+    await tickAfter(AFTER_DUE);
+    await q(`update proposals set status = 'rejected'`);
+    await tickAfter(LATER);
+    expect(await requests()).toMatchObject([{ status: "rejected" }]);
+    expect(await askWaits()).toMatchObject([{ outcome_code: "answered" }]);
   });
 });

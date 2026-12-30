@@ -70,10 +70,10 @@ export const ACCEPT_FACT_KEY = "unverifiedFact";
 export const ACCEPT_TARGET_KEY = "unverifiedTarget";
 
 /** The pod's own author marker on a proposal it files for a person. */
-const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
+export const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
 
 /** How far back a proposal of the same fact is looked for. */
-const DEDUPE_WINDOW_DAYS = 90;
+export const DEDUPE_WINDOW_DAYS = 90;
 
 /**
  * Does the pod act on a fact of this trust? An allow-list (`keyed`, `system`,
