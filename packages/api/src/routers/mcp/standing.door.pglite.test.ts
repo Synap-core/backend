@@ -18,7 +18,8 @@
  *  - `standingVersion` = the current version: `unchanged`, no words, no stamp;
  *  - the budget: rules newest first, whole, the ones left out counted and
  *    named; every-turn skills named up to the cap, the rest counted; a block
- *    that does not fit the reply gives way (`deferred`), unstamped.
+ *    that does not fit the reply gives way (`deferred`), unstamped;
+ *  - `author: "me"`: only the rules the person wrote, whoever owns the row.
  *
  * Mocked (each the input, not the subject): the adapter's answer for orient
  * and start_session (what the handler said before the block is added), the
@@ -35,6 +36,7 @@ import {
   beforeAll,
   beforeEach,
   afterAll,
+  afterEach,
 } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -163,6 +165,7 @@ vi.mock("./adapter.js", async (importOriginal) => ({
   }),
 }));
 
+import { eq } from "drizzle-orm";
 import type { drizzle } from "drizzle-orm/pglite";
 import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
@@ -181,6 +184,7 @@ import {
 import {
   runWithClientName,
   runWithGrant,
+  setSkillVersionContext,
   type KeyGrant,
 } from "@synap/database";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
@@ -210,6 +214,7 @@ const MIGRATIONS = [
   "0564_agent_standing_served.sql",
   "0583_agent_standing_channels.sql",
   "0502_event_outbox.sql",
+  "0554_skill_versions.sql",
 ].map((f) => resolve(__dirname, "../../../../database/migrations", f));
 
 type Seed = {
@@ -661,6 +666,106 @@ describe("the channel says how the client gets them", () => {
       call("synap_orient", {})
     );
     expect((await stamps()).map((r) => r.channel)).toEqual(["orient"]);
+  });
+});
+
+describe('author: "me": only the rules the person wrote', () => {
+  const mine = { author: "me" };
+  const made: string[] = [];
+  const add = async (over: Partial<Seed> & { name: string; body: string }) => {
+    const id = await seed({ createdAt: "2026-12-10T00:00:00.000Z", ...over });
+    made.push(id);
+    return id;
+  };
+  /** Someone changes the rule's words; the row stays on its owner. */
+  const rewrite = (id: string, body: string, authorId: string) =>
+    (h.db as ReturnType<typeof drizzle>).transaction(async (tx) => {
+      await setSkillVersionContext(tx, { authorId });
+      await tx.update(skills).set({ body }).where(eq(skills.id, id));
+    });
+
+  afterEach(async () => {
+    for (const id of made.splice(0))
+      await h.client!.query(`delete from skills where id = $1`, [id]);
+  });
+
+  it("another person's pod-wide rule is left out; without author it is served as before", async () => {
+    await add({ name: "Theirs", body: "THEIRS-1 for all.", userId: OTHER });
+    const all = await standingTool({});
+    expect(all.standing!.text).toContain("THEIRS-1");
+    expect(all.standing).not.toHaveProperty("author");
+
+    const own = await standingTool(mine);
+    expect(own.standing).toMatchObject({ author: "me", status: "served" });
+    expect(own.standing!.text).toContain("- Never delete a client file.");
+    expect(own.standing!.text).toContain("Keep it short.");
+    expect(JSON.stringify(own)).not.toContain("THEIRS-1");
+  });
+
+  it("other people's rules take no room: the person's own still fits", async () => {
+    // ~580 tokens each: three newer ones leave no room for a fourth.
+    const big = (tag: string) => `${"z".repeat(2_300)} ${tag}`;
+    await add({
+      name: "Mine",
+      body: big("MINE-BIG"),
+      createdAt: "2026-12-09T00:00:00.000Z",
+    });
+    for (const n of [1, 2, 3])
+      await add({ name: `Big ${n}`, body: big(`BIG-${n}`), userId: OTHER });
+    const all = (await standingTool({})).standing!;
+    expect(all.leftOut!.rules!.names).toEqual(["Mine"]);
+    const own = (await standingTool(mine)).standing!;
+    expect(own.text).toContain("MINE-BIG");
+    expect(own).not.toHaveProperty("leftOut");
+  });
+
+  it("a rule another person reworded is not theirs, also once turned off and on; their own rewrite is", async () => {
+    const id = await add({ name: "Tidy", body: "Tidy up." });
+    const text = async () => (await standingTool(mine)).standing!.text!;
+    expect(await text()).toContain("Tidy up.");
+
+    await rewrite(id, "REWORDED-1", OTHER);
+    expect(await text()).not.toContain("REWORDED-1");
+    // Two more versions, on the row owner's name.
+    for (const approved of [false, true])
+      await h.client!.query(`update skills set approved = $2 where id = $1`, [
+        id,
+        approved,
+      ]);
+    expect((await standingTool({})).standing!.text).toContain("REWORDED-1");
+    expect(await text()).not.toContain("REWORDED-1");
+
+    await rewrite(id, "Tidy up, please.", PERSON);
+    expect(await text()).toContain("Tidy up, please.");
+  });
+
+  it("written by an agent of theirs: theirs; by someone else's, an unknown author or a package: not", async () => {
+    await h.client!.query(
+      `insert into users (id, user_type, created_by_user_id) values ('my-agent','agent',$1), ('their-agent','agent',$2)`,
+      [PERSON, OTHER]
+    );
+    await rewrite(await add({ name: "A", body: "x" }), "BY-MINE", "my-agent");
+    await rewrite(await add({ name: "B", body: "x" }), "BY-B", "their-agent");
+    await rewrite(await add({ name: "C", body: "x" }), "BY-C", "gone");
+    await add({
+      name: "D",
+      body: "BY-D",
+      metadata: { cameWith: { slug: "p", name: "P", at: "2026-12-10" } },
+    });
+    const { text } = (await standingTool(mine)).standing!;
+    expect(text).toContain("BY-MINE");
+    for (const no of ["BY-B", "BY-C", "BY-D"]) expect(text).not.toContain(no);
+  });
+
+  it("every answer names the author, and a part of the rules is never stamped as all of them", async () => {
+    const first = (await standingTool(mine)).standing!;
+    expect(await stamps()).toEqual([]);
+    expect(
+      (await standingTool({ ...mine, standingVersion: first.version })).standing
+    ).toEqual({ author: "me", status: "unchanged", version: first.version });
+    expect(
+      (await standingTool(mine, { agent: "not-listed" })).standing
+    ).toMatchObject({ author: "me", status: "unavailable", why: "agent" });
   });
 });
 
