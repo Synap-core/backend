@@ -119,8 +119,6 @@ import {
   WORKER_BATCH_LIMIT,
   WORKER_SKIP_REASONS,
   isScheduleActivatorKey,
-  skippedByOnly,
-  skippedByUnless,
   workerStatuses,
   type WorkerSkipReason,
 } from "@synap-core/types/workers";
@@ -161,7 +159,13 @@ import {
   loadVisibleEntityIds,
   storedFilterSql,
 } from "./pinned-subject-query.js";
-import { QueryFilterParseError } from "@synap/jobs/workers/query-dsl.js";
+import { recordClauseSql } from "@synap/jobs/utils/record-clause.js";
+import {
+  QueryFilterParseError,
+  startConditions,
+  storedFiltersWhere,
+} from "@synap/jobs/utils/stored-filter-words.js";
+import { recordClauseWhere } from "../../utils/record-clause-where.js";
 import { trialSessionMetadata, type TrialRunInput } from "./trial-run.js";
 import {
   decidePreApprovedRun,
@@ -3207,19 +3211,13 @@ async function runWorkerEach(
 /** The most runs ONE per_thing tick starts (the kind-bound schedule's cap). */
 const WORKER_EACH_LIMIT = 100;
 /**
- * HIDDEN LIMIT: `only` / `unless` are read off each thing after the listing,
- * so a set they narrow lists this many times its cap first.
- */
-const WORKER_SET_SCAN_FACTOR = 4;
-
-/**
  * THE set a worker works over, for a per_moment batch and a per_thing tick
  * alike: the things of its kind under its scope (the board's own base set,
  * `listThingsInStatus`) in its status — the lifecycle column when the status
  * lives there, else the playbook's `statusProperty` — and matching the
- * playbook's stored `subjectProfile.filter`, both in the query; then kept by
- * `only` / `unless`, read off each thing. `total` counts the query's set
- * (before `only` / `unless`).
+ * playbook's stored `subjectProfile.filter` and the start's own conditions
+ * (`unless` / `only` / `record`), all in the query, so `total` counts exactly
+ * what the start is for.
  */
 async function workerSet(
   playbook: Playbook,
@@ -3245,57 +3243,46 @@ async function workerSet(
     lifecycleProperty;
   const statuses = workerStatuses(worker.status);
   const onColumn = !statusProperty || statusProperty === lifecycleProperty;
+  const kind = worker.profileSlug;
   const where = [
-    ...storedFilterSql(
-      (playbook.subjectProfile as { filter?: unknown } | null)?.filter
-    ),
+    ...(await storedFilterSql(
+      (playbook.subjectProfile as { filter?: unknown } | null)?.filter,
+      kind
+    )),
     ...(!onColumn && statuses.length > 0
       ? [
-          inArray(
-            drizzleSql`${entities.properties}->>${statusProperty}`,
-            statuses
-          ),
+          await storedFiltersWhere({
+            stored: [
+              {
+                field: `properties.${statusProperty}`,
+                operator: "in",
+                value: statuses,
+              },
+            ],
+            kind,
+          }),
         ]
       : []),
   ];
-  const perThing = !!worker.only || !!worker.unless;
+  for (const { clause } of startConditions(worker)) {
+    where.push(
+      await recordClauseSql(clause, input.userId, {
+        compile: recordClauseWhere,
+      })
+    );
+  }
   const { listThingsInStatus } = await loadStatusGroups();
-  const set = await listThingsInStatus({
+  return listThingsInStatus({
     profileSlug: worker.profileSlug,
     status: onColumn ? statuses : null,
     userId: input.userId,
     workspaceId: input.workspaceId,
     projectId: filing.projectId,
-    limit: perThing ? opts.limit * WORKER_SET_SCAN_FACTOR : opts.limit,
+    limit: opts.limit,
     excludeIds: opts.excludeIds,
     onlyIds: opts.onlyIds,
     where,
   });
-  if (!perThing || set.items.length === 0) return set;
-  const db = await getDb();
-  const rows = await db
-    .select({ id: entities.id, properties: entities.properties })
-    .from(entities)
-    .where(
-      inArray(
-        entities.id,
-        set.items.map((i) => i.id)
-      )
-    );
-  const props = new Map(
-    rows.map((r) => [r.id, (r.properties as Record<string, unknown>) ?? {}])
-  );
-  return {
-    items: set.items
-      .filter((i) => {
-        const p = props.get(i.id) ?? {};
-        return (
-          !skippedByOnly(worker.only, p) && !skippedByUnless(worker.unless, p)
-        );
-      })
-      .slice(0, opts.limit),
-    total: set.total,
-  };
 }
 
 /**

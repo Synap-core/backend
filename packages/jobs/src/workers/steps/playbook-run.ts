@@ -26,8 +26,6 @@ import {
   isCreatedActivatorKey,
   isLinkActivatorKey,
   isScheduleActivatorKey,
-  skippedByOnly,
-  skippedByUnless,
 } from "@synap-core/types/workers";
 import {
   getPlaybookReadinessGate,
@@ -51,6 +49,11 @@ import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
+import {
+  recordClausesMet,
+  RecordClauseRefusedError,
+} from "../../utils/record-clause.js";
+import { startConditions } from "../../utils/stored-filter-words.js";
 import { logger } from "../automation-executor-logger.js";
 import { runEntityVisibilityWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -130,7 +133,6 @@ async function subjectOfAnotherSpace(
   | {
       usable: {
         id: string;
-        properties: unknown;
         status: string | null;
       };
     }
@@ -144,7 +146,6 @@ async function subjectOfAnotherSpace(
       type: entities.type,
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
-      properties: entities.properties,
       status: entities.status,
     })
     .from(entities)
@@ -393,11 +394,10 @@ export async function executePlaybookRun(
   // trigger payload must not bind a session to an entity of another space or
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
-  let subjectProperties: Record<string, unknown> | null = null;
   let subjectStatus: string | null = null;
   if (candidateSubjectId) {
     const here = await db.query.entities.findFirst({
-      columns: { id: true, properties: true, status: true },
+      columns: { id: true, status: true },
       where: and(
         eq(entities.id, candidateSubjectId),
         runEntityVisibilityWhere(workspaceId, ownerId)
@@ -430,8 +430,6 @@ export async function executePlaybookRun(
     const subj = here ?? (other && "usable" in other ? other.usable : null);
     if (subj) {
       resolvedSubjectId = subj.id;
-      subjectProperties =
-        (subj.properties as Record<string, unknown> | null) ?? null;
       subjectStatus = subj.status ?? null;
     } else {
       logger.warn(
@@ -441,39 +439,21 @@ export async function executePlaybookRun(
     }
   }
 
-  // A schedule tick has no thing yet: the spine reads `unless` / `only` off
-  // each thing of its set.
+  // A schedule tick has no thing yet: the spine puts the start's conditions
+  // in the read of its set.
   const tickOverSet =
     !resolvedSubjectId && isScheduleActivatorKey(data.worker?.key);
 
-  // ── UNLESS: the worker leaves this thing out (its activator's `unless`). ────
-  // Before the proposal and before the run, so a left-out thing files nothing
-  // and starts nothing (Content OS's Repurpose: a post sent for another one).
-  if (
-    !tickOverSet &&
-    data.worker?.unless &&
-    skippedByUnless(data.worker.unless, subjectProperties)
-  ) {
-    return {
-      status: "skipped",
-      reason: WORKER_SKIP_REASONS.unlessProperty,
-      property: data.worker.unless.property,
-    };
-  }
-
-  // ── ONLY: the worker keeps this thing only for one of its values. ──────────
-  // Same place as unless: a thing whose value is not listed files nothing and
-  // starts nothing (Content OS: Produce a video only for a video post).
-  if (
-    !tickOverSet &&
-    data.worker?.only &&
-    skippedByOnly(data.worker.only, subjectProperties)
-  ) {
-    return {
-      status: "skipped",
-      reason: WORKER_SKIP_REASONS.onlyValues,
-      property: data.worker.only.property,
-    };
+  // ── THE RECORD: is this thing one the start is for? ────────────────────────
+  // Its `unless` / `only` / `record`, read by the shared filters. Before the
+  // proposal and before the run, so a left-out thing files nothing and starts
+  // nothing (Content OS's Repurpose: a post sent for another one).
+  if (!tickOverSet && data.worker) {
+    const leftOut = await leftOutBy(data.worker, resolvedSubjectId, {
+      ownerId,
+      workspaceId,
+    });
+    if (leftOut) return { status: "skipped", ...leftOut };
   }
 
   // ── NO WORK LEFT: a `created` start leaves out a record the playbook is past. ─
@@ -962,6 +942,54 @@ function batchOf(payload: Record<string, unknown>): {
     ...(typeof data.profileSlug === "string" && data.profileSlug
       ? { batchSubjectKind: data.profileSlug }
       : {}),
+  };
+}
+
+/** Why a condition of a start leaves its thing out, as the run row says it. */
+const LEFT_OUT_REASON = {
+  unless: WORKER_SKIP_REASONS.unlessProperty,
+  only: WORKER_SKIP_REASONS.onlyValues,
+  record: WORKER_SKIP_REASONS.recordNotMatched,
+} as const;
+
+/**
+ * The first condition of the start this subject does not meet, or null. A run
+ * with no subject has nothing that could match `only` / `record`, and nothing
+ * `unless` could leave out. A condition that cannot be read fails the step with
+ * its reason: neither "left out" nor "kept".
+ */
+async function leftOutBy(
+  worker: PlaybookRunWorkerSpec,
+  subjectId: string | undefined,
+  run: { ownerId: string; workspaceId: string | null }
+): Promise<{ reason: string; property?: string } | null> {
+  const conditions = startConditions(worker);
+  if (conditions.length === 0) return null;
+  const met = subjectId
+    ? ((
+        await recordClausesMet({
+          recordIds: [subjectId],
+          asks: conditions.map(({ id, clause }) => ({
+            id,
+            clause,
+            createdBy: run.ownerId,
+            workspaceId: run.workspaceId,
+            // Bound above: the owner may use it here, or from its own space.
+            readable: true,
+          })),
+          onRefused: (_id, reason) => {
+            throw new RecordClauseRefusedError(
+              `playbook_run: this start's condition on the record cannot be read. ${reason}`
+            );
+          },
+        })
+      ).get(subjectId) ?? new Set<string>())
+    : new Set(["unless"]);
+  const missed = conditions.find((c) => !met.has(c.id));
+  if (!missed) return null;
+  return {
+    reason: LEFT_OUT_REASON[missed.id],
+    ...(missed.property ? { property: missed.property } : {}),
   };
 }
 
