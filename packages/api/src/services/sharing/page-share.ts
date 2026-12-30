@@ -87,7 +87,7 @@ import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
   composePublishedPage,
-  pageReadsForReview,
+  pageAsAsked,
   readPublishedPagePayload,
 } from "./published-page.js";
 import {
@@ -330,7 +330,8 @@ export async function sharePageWithPerson(
       workspaceId: plan.page.workspaceId,
       // What the reviewer decides on: the page, the version, the person and
       // the data that will be frozen into their copy.
-      pageTitle: plan.page.title,
+      // (`pageTitle`, `pageReads`), and what holds the approval to them.
+      ...(await pageAsAsked(database, plan.page.id)),
       versionId: plan.versionId,
       versionNumber: plan.versionNumber,
       inviteEmail: plan.email,
@@ -339,7 +340,6 @@ export async function sharePageWithPerson(
         ? { expiresAt: plan.expiresAt?.toISOString() ?? null }
         : {}),
       ...(req.shareId ? { shareId: req.shareId } : {}),
-      pageReads: await pageReadsForReview(database, plan.page.id),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -366,6 +366,8 @@ export async function applyPageShare(
     /** The key the agent's proposal was filed with: its grant bounds the reads. */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
+    /** The page as an approved request asked for it (`pageAsAsked`). */
+    askedFingerprint?: string;
     mintToken: boolean;
   }
 ): Promise<Exclude<PageShareResult, { status: "proposed" }>> {
@@ -391,6 +393,14 @@ export async function applyPageShare(
                 apiKeyId: opts.agentApiKeyId ?? null,
               }
             : null,
+          ...(opts.askedFingerprint !== undefined
+            ? {
+                asked: {
+                  fingerprint: opts.askedFingerprint,
+                  title: plan.page.title,
+                },
+              }
+            : {}),
         });
   const frozen = payload && {
     publishedDocumentVersionId: plan.versionId,
