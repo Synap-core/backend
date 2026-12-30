@@ -361,7 +361,6 @@ export const CELL_BRIDGE_READ_OPS = {
   // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
   // carries up to three of its own fields), the total counting only what the
   // viewer may read. `id`: the record. The host's space lens.
-  "relations.members": ["id", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events

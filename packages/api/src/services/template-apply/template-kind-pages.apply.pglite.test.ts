@@ -187,3 +187,5 @@ describe("a template's page for its kind, through applyTemplate", () => {
     expect(row?.reads?.map((r) => r.op)).toContain("relations.members");
   });
 });
+
+// control: re-selected so the run reads it

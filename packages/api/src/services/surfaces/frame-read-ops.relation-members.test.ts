@@ -135,3 +135,5 @@ describe("relations.members through the frame read table", () => {
     ).rejects.toThrow(/boom/);
   });
 });
+
+// control: re-selected so the run reads it

@@ -974,3 +974,5 @@ describe("what other suites prove is still there", () => {
     expect(runs('const said = "kept";', "kept")).toBe(false);
   });
 });
+
+// control: re-selected so the run reads it
