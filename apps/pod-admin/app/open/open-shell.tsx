@@ -58,6 +58,7 @@ export function OpenObject({
   width,
   reader,
   modes,
+  nounDoor,
   shareDocumentId,
   shareMadePage,
   shareSubject,
@@ -68,6 +69,8 @@ export function OpenObject({
   reader?: ReaderLayout | null;
   /** The reader bar's modes (a document's Read · Source); reader only. */
   modes?: ReaderModes | null;
+  /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
+  nounDoor?: ReactNode;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
   /** That document is a page made from another one; reader only. */
@@ -85,6 +88,7 @@ export function OpenObject({
         facts={props.facts}
         advanced={props.advanced}
         modes={modes}
+        nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
         shareMadePage={shareMadePage}
         shareSubject={shareSubject}

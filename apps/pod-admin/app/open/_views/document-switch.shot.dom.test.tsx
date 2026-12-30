@@ -1,0 +1,242 @@
+// @vitest-environment jsdom
+/**
+ * The document switch on the real document page, drawn for the screenshot
+ * harness (the readme in `app/_lib/__shots__`). Made-up content only. The
+ * menu is drawn in place, open: its portal leaves the harness' host. Without
+ * `SHOTS_OUT` it proves each state says what it is.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, it, vi } from "vitest";
+import type { ReactElement, ReactNode } from "react";
+
+const drawn = vi.hoisted(() => ({ open: false }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/open/document/d1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("../../../lib/trpc", async () => {
+  const mock = await import("../../_lib/__shots__/mock-trpc");
+  return { trpc: mock.trpc };
+});
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  return {
+    ...real,
+    Dropdown: (p: { children: ReactNode }) => (
+      <span className="relative inline-flex shrink-0">{p.children}</span>
+    ),
+    DropdownTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
+    DropdownMenu: (p: Parameters<typeof real.Menu>[0]) =>
+      drawn.open ? (
+        <div className="absolute left-0 top-full z-50 mt-2 rounded-large bg-content1 p-1 shadow-medium">
+          <real.Menu {...p} />
+        </div>
+      ) : null,
+  };
+});
+
+import { reads } from "../../_lib/__shots__/mock-trpc";
+import { renderShot } from "../../_lib/__shots__/shot-harness";
+import { defaultRecipe } from "../../_lib/object/content/made-page";
+import { DocumentView } from "./document-view";
+
+const DOC = "aaaaaaaa-0000-4000-8000-000000000001";
+const DECK = "aaaaaaaa-0000-4000-8000-000000000002";
+const TEXT = `# Harbour repair
+
+The harbour repair is on time. This note says where it stands.
+
+## Where we are
+
+The north pier is closed and the new beams are in.
+`;
+const SLIDE = `<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#fff;color:#111"><div style="display:grid;place-content:center;height:420px;text-align:center"><h1>Harbour repair</h1><p>The north pier is closed and the new beams are in.</p></div></body></html>`;
+const when = new Date("2026-12-26T10:00:00Z");
+const page = (
+  pageId: string,
+  type: "page" | "slides",
+  over: Record<string, unknown> = {}
+) => ({
+  pageId,
+  recipe: defaultRecipe(type),
+  mine: true,
+  public: "off" as const,
+  pdf: false,
+  changedAt: when,
+  ...over,
+});
+const PAGES = [
+  page(DECK, "slides", { public: "live" }),
+  page("p2", "page"),
+  page("p3", "page", {
+    recipe: { ...defaultRecipe("page"), template: "memo" },
+    mine: false,
+  }),
+];
+const MANY = [
+  ...PAGES,
+  ...["update", "onepager", "brief", "blank"].map((template, i) =>
+    page(`m${i}`, "page", {
+      recipe: { ...defaultRecipe("page"), template },
+    })
+  ),
+];
+
+const answers = (on: "document" | "deck", pages: typeof PAGES) =>
+  reads()
+    .ok("documents.get", {
+      document: {
+        id: on === "deck" ? DECK : DOC,
+        title: "Harbour repair",
+        type: on === "deck" ? "html" : "markdown",
+        size: 10,
+        workspaceId: null,
+        storageKey: "k",
+        storageUrl: null,
+        updatedAt: when,
+      },
+      content: on === "deck" ? SLIDE : TEXT,
+      canEdit: true,
+    } as never)
+    .ok("documents.madePages", { pages, truncated: false } as never)
+    .ok("documents.pageSource", {
+      madeFrom: {
+        documentId: DOC,
+        revision: 2,
+        recipe: defaultRecipe("slides"),
+        lang: "en",
+        paper: null,
+      },
+      source: { id: DOC, title: "Harbour repair", revision: 2 },
+      mine: true,
+      changed: false,
+    } as never)
+    .ok("proposals.list", {
+      items: [],
+      pagination: { hasMore: false },
+    } as never)
+    .ok("renderers.status", {
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
+      defaults: { slides: "slides" },
+      installed: [
+        {
+          key: "cell:synap:slides",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    } as never)
+    .loading("documents.versions.list" as never)
+    .loading("documents.pageVariables")
+    .loading("documents.exportStatus")
+    .loading("surfaces.context")
+    .loading("users.me")
+    .loading("sync.getStatus")
+    .loading("widgetDefinitions.listMeta")
+    .ok("workspaces.list", [] as never);
+
+const STATES: {
+  state: string;
+  open: boolean;
+  on: "document" | "deck";
+  pages: typeof PAGES;
+  shows: string[];
+}[] = [
+  {
+    state: "slides-at-rest",
+    open: false,
+    on: "deck",
+    pages: PAGES,
+    shows: ["Slides", "Edit", "Share"],
+  },
+  {
+    state: "slides-open",
+    open: true,
+    on: "deck",
+    pages: PAGES,
+    shows: ["open now", "Made by someone else"],
+  },
+  {
+    state: "document-open",
+    open: true,
+    on: "document",
+    pages: PAGES,
+    shows: ["open now", "Slides · Pitch"],
+  },
+  {
+    state: "document-many",
+    open: true,
+    on: "document",
+    pages: MANY,
+    shows: ["Show all 7"],
+  },
+  {
+    state: "document-none",
+    open: true,
+    on: "document",
+    pages: [],
+    shows: ["Make a page or slides"],
+  },
+];
+
+describe("the document switch, drawn", () => {
+  // The frame copies the console's tokens from its stylesheets.
+  beforeAll(() => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../synap-tokens.css"),
+      "utf8"
+    )
+      .replaceAll(":root", ":root, body")
+      .replaceAll(".light", ".light body")
+      .replaceAll(".dark", ".dark body");
+    document.head.append(style);
+  });
+
+  it.each(
+    STATES.flatMap((state) =>
+      ([1100, 390] as const).flatMap((width) =>
+        (["light", "dark"] as const).map((theme) => ({
+          ...state,
+          width,
+          theme,
+        }))
+      )
+    )
+  )(
+    "$theme $state $width",
+    async ({ state, open, on, pages, shows, width, theme }) => {
+      drawn.open = open;
+      document.documentElement.className = theme;
+      window.matchMedia = ((media: string) => ({
+        matches: width >= 640,
+        media,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+      })) as unknown as typeof window.matchMedia;
+      const element: ReactElement = (
+        <DocumentView id={on === "deck" ? DECK : DOC} />
+      );
+      await renderShot({
+        screen: "document-switch",
+        state: `${theme}-${state}`,
+        width,
+        height: width === 390 ? 700 : 560,
+        reads: answers(on, pages),
+        element,
+        shows,
+      });
+    }
+  );
+});

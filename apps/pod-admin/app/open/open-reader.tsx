@@ -36,7 +36,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
-import { MoreHorizontal } from "lucide-react";
+import { Check, MoreHorizontal, Pencil } from "lucide-react";
 import { StatusPill } from "../(admin)/components/status-pill";
 import {
   SegmentedChoice,
@@ -70,6 +70,10 @@ import {
  * How the page's body can be looked at (a document: Read · Source): exactly
  * one chosen, drawn on the title row as one radio group. Words come from the
  * page's catalog.
+ *
+ * `edit` among them is no way to read: it is a button of its own beside Share,
+ * tinted, at every width, which turns into Done (back to `read`) while it is
+ * on (founder, 30 Dec 2026: a third small segment went unseen).
  */
 export interface ReaderModes {
   /** The group's accessible name. */
@@ -85,6 +89,11 @@ type OpenReaderProps = Pick<
 > & {
   layout: ReaderLayout;
   modes?: ReaderModes | null;
+  /**
+   * Takes the kind noun's place after the title, at every width (a document's
+   * switch to its pages). A phone's bar then keeps the modes in ⋯.
+   */
+  nounDoor?: ReactNode;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
   /** That document is a page made from another one (`WithShare`). */
@@ -116,6 +125,7 @@ function ReaderFrame({
   facts,
   advanced,
   modes,
+  nounDoor,
   shareDocumentId,
   shareDoor,
   share: shareState,
@@ -132,6 +142,19 @@ function ReaderFrame({
         {header.primaryAction}
         {header.secondaryActions}
       </>
+    ) : null;
+  const edit = modes?.options.find((o) => o.key === "edit");
+  const editing = modes?.active === "edit";
+  const looks = (className: string) =>
+    modes && !editing ? (
+      <SegmentedChoice
+        radio
+        ariaLabel={modes.label}
+        options={modes.options.filter((o) => o.key !== "edit")}
+        active={modes.active}
+        onSelect={modes.onSelect}
+        className={className}
+      />
     ) : null;
   const statusPill = header.status ? (
     <StatusPill
@@ -196,7 +219,8 @@ function ReaderFrame({
           >
             {header.title}
           </h1>
-          {header.title !== noun && (
+          {nounDoor}
+          {!nounDoor && header.title !== noun && (
             <span className="hidden shrink-0 type-meta text-foreground/60 sm:inline">
               {noun}
             </span>
@@ -206,22 +230,37 @@ function ReaderFrame({
           {statusPill && (
             <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
           )}
-          {modes && (
-            <SegmentedChoice
-              radio
-              ariaLabel={modes.label}
-              options={modes.options}
-              active={modes.active}
-              onSelect={modes.onSelect}
-              // A phone's bar scrolls them, never under Share.
-              className="max-sm:min-w-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-0.5 sm:shrink-0"
-            />
+          {looks(
+            nounDoor
+              ? "shrink-0 max-sm:hidden"
+              : // A phone's bar scrolls them, never under Share.
+                "max-sm:min-w-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-0.5 sm:shrink-0"
           )}
         </div>
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
           {share}
           {doors}
         </div>
+        {modes && edit && (
+          <Button
+            size="sm"
+            variant="flat"
+            color="primary"
+            radius="md"
+            className="shrink-0"
+            startContent={
+              editing ? (
+                <Check aria-hidden className="h-4 w-4" />
+              ) : (
+                <Pencil aria-hidden className="h-4 w-4" />
+              )
+            }
+            onPress={() => modes.onSelect(editing ? "read" : "edit")}
+            data-reader-edit=""
+          >
+            {editing ? t("reader.edit.done") : edit.label}
+          </Button>
+        )}
         {shareDoor?.(shareState)}
         <Popover placement="bottom-end">
           <PopoverTrigger>
@@ -243,6 +282,7 @@ function ReaderFrame({
                 {share}
                 {doors}
               </div>
+              {nounDoor && looks("sm:hidden")}
               {header.summary && (
                 <p className="type-caption leading-relaxed text-foreground/70">
                   {header.summary}
