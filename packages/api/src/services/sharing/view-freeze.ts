@@ -28,9 +28,9 @@ import {
   eq,
   inArray,
   ProfileResolutionService,
-  runWithGrant,
   type getDb,
 } from "@synap/database";
+import { runForPerson } from "../../access/person-grant.js";
 import {
   profileProperties,
   profiles,
@@ -480,7 +480,8 @@ export async function freezeView(
       pin: await viewPinFor(executed.view, opts.userId),
     };
   };
-  const read = await (opts.reach ? runWithGrant(opts.reach.grant, run) : run());
+  // The key's grant AND the person's team-role grant (runForPerson).
+  const read = await runForPerson(opts.userId, opts.reach?.grant, run);
   // From here on, the view these rows were read by: it may have moved since
   // the caller loaded it.
   const { view } = read;
