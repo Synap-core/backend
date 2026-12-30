@@ -35,7 +35,16 @@ const getDb = vi.fn(async () => ({
   },
   select: () => ({
     from: () => ({
-      where: () => ({ limit: async () => existingRows }),
+      // The stored code is the code pushed: only the list is the subject here
+      // (new code and its sites: `widget-definitions.sites.pglite.test.ts`).
+      where: () => ({
+        limit: async () =>
+          existingRows.map((r) => ({
+            rendererSource: "export default () => null;",
+            deps: {},
+            ...r,
+          })),
+      }),
     }),
   }),
   insert: () => ({
