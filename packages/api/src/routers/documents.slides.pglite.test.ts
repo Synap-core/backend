@@ -834,18 +834,18 @@ describe("what a page was made from", () => {
       await q<{
         made: {
           recipe: PageRecipe;
-          bases: { page: number; document: string }[];
+          bases: { page: number; document: string; recipe: PageRecipe }[];
         };
       }>(`select metadata->'madeFrom' as made from documents where id = $1`, [
         pageId,
       ])
     )[0]!.made;
   /**
-   * The document's text behind the page as it stands. A restored page is an
+   * How the page as it stands was made: the document's text, and the recipe. A restored page is an
    * older version again, so the first version with this very body says when it
    * was made.
    */
-  const baseTextOf = async (sourceId: string, pageId: string) => {
+  const baseOf = async (sourceId: string, pageId: string) => {
     const pages = await versionsOf(pageId);
     const now = pages.at(-1)!;
     const first = pages.find((v) => v.checksum === now.checksum)!;
@@ -854,7 +854,7 @@ describe("what a page was made from", () => {
     const kept = (await versionsOf(sourceId)).find(
       (v) => v.id === base.document
     )!;
-    return h.blobs.get(kept.storage_key)!;
+    return { text: h.blobs.get(kept.storage_key)!, recipe: base.recipe };
   };
   const moveOn = async (sourceId: string, body: string) => {
     h.blobs.set(`${USER}/document/${sourceId}.md`, body);
@@ -870,7 +870,7 @@ describe("what a page was made from", () => {
     now: Said[],
     made: Said[]
   ) => {
-    const base = await baseTextOf(sourceId, pageId);
+    const { text: base } = await baseOf(sourceId, pageId);
     expect(base).toBe(PLAN);
     expect(now.length).toBeGreaterThan(3);
     for (const text of now) {
@@ -950,12 +950,21 @@ describe("what a page was made from", () => {
     );
   });
 
-  it("made again, then the older one restored: it finds its own text", async () => {
-    const { sourceId, pageId } = await makeFrom(SLIDES);
+  const ONE = { type: "page", template: "report" } as const;
+  it("made again, then the older one restored: it finds its own text and look", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
     const newer = "# Plan\n\n## Later\n\nAnother text.\n";
     await moveOn(sourceId, newer);
-    await caller().makePage({ documentId: sourceId, ...SLIDES });
-    expect(await baseTextOf(sourceId, pageId)).toBe(newer);
+    // Another look, too: the older page can only be read back with its own.
+    await caller().makePage({
+      documentId: sourceId,
+      ...ONE,
+      settings: { theme: "ink" },
+    });
+    expect(await baseOf(sourceId, pageId)).toMatchObject({
+      text: newer,
+      recipe: { settings: { theme: "ink" } },
+    });
     await handleDocumentRestore({
       id: randomUUID(),
       name: "document-restore",
@@ -966,6 +975,18 @@ describe("what a page was made from", () => {
       },
     } as never);
     expect(await html(pageId)).toContain("The terrace is ready.");
-    expect(await baseTextOf(sourceId, pageId)).toBe(PLAN);
+    const base = await baseOf(sourceId, pageId);
+    expect(base).toMatchObject({
+      text: PLAN,
+      recipe: { settings: { theme: "paper" } },
+    });
+    const made = {
+      html: await html(pageId),
+      title: "Plan",
+      lang: "en" as const,
+    };
+    expect(pageFromMade({ ...made, recipe: base.recipe })).not.toBeNull();
+    const latest = (await madeFromOf(pageId)).recipe;
+    expect(pageFromMade({ ...made, recipe: latest })).toBeNull();
   });
 });

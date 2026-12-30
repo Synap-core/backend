@@ -51,6 +51,7 @@ import {
   paperOfPdf,
   parsePaper,
   parseRecipe,
+  recipeKey,
   recipeOfLook,
   renderPage,
   type PageLanguage,
@@ -70,12 +71,18 @@ const FIRST_VERSION = 1;
 /**
  * From the page's version `page` on, until the next one here, what stands on
  * the page was drawn from the document's version `document` (null: it was not
- * kept). Ids only. A page restored to an older version is that version again.
+ * kept), as `recipe` says (null: this pod no longer knows it). Its html is read
+ * back with that very recipe. Never the text itself. A page restored to an
+ * older version is that version again.
  */
 export interface PageBase {
   page: number;
   document: string | null;
+  recipe: PageRecipe | null;
 }
+
+/** About 300 characters each: past this many, the oldest are let go. */
+export const MAX_BASES = 50;
 
 /** What the document's history says of the text kept for a page. */
 export const PAGE_BASE_MESSAGE = {
@@ -86,25 +93,32 @@ export const PAGE_BASE_MESSAGE = {
   },
 } as const;
 
-/** The same text again is the same base: made ten times from it, it is named once. */
-const withBase = (bases: PageBase[], next: PageBase): PageBase[] => {
+/** The same text made the same way is the same base: ten times over, it is named once. */
+export const withBase = (
+  bases: PageBase[],
+  next: PageBase & { recipe: PageRecipe }
+): PageBase[] => {
   const last = bases[bases.length - 1];
-  return last && (last.page === next.page || last.document === next.document)
-    ? bases
-    : [...bases, next];
+  const same =
+    last?.page === next.page ||
+    (last?.document === next.document &&
+      last.recipe !== null &&
+      recipeKey(last.recipe) === recipeKey(next.recipe));
+  return same ? bases : [...bases, next].slice(-MAX_BASES);
 };
 
 const readBases = (raw: unknown): PageBase[] =>
-  (Array.isArray(raw) ? raw : []).flatMap((b: Partial<PageBase> | null) =>
-    typeof b?.page === "number"
-      ? [
-          {
-            page: b.page,
-            document: typeof b.document === "string" ? b.document : null,
-          },
-        ]
-      : []
-  );
+  (Array.isArray(raw) ? raw : []).flatMap((b: Partial<PageBase> | null) => {
+    if (typeof b?.page !== "number") return [];
+    const read = parseRecipe(b.recipe);
+    return [
+      {
+        page: b.page,
+        document: typeof b.document === "string" ? b.document : null,
+        recipe: read.ok ? read.recipe : null,
+      },
+    ];
+  });
 
 /** What a made page remembers of its source (`documents.metadata.madeFrom`). */
 export interface MadeFrom {
@@ -324,7 +338,7 @@ export async function makePageFromDocument(input: {
           content,
           metadata: {
             madeFrom: madeAt(FIRST_REVISION, [
-              { page: FIRST_VERSION, document: input.baseVersionId },
+              { page: FIRST_VERSION, document: input.baseVersionId, recipe },
             ]),
           },
           provenance: { createdByKind: "human" },
@@ -383,6 +397,7 @@ export async function makePageFromDocument(input: {
     const bases = withBase(before?.bases ?? [], {
       page: claimed.currentVersion,
       document: input.baseVersionId,
+      recipe,
     });
     await tx
       .update(documents)

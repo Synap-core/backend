@@ -8,7 +8,13 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { diagnoseHtmlPage } from "../document-patch/document-diagnostics.js";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
-import { isPageEdited, isSourceChanged, readMadeFrom } from "./make-page.js";
+import {
+  MAX_BASES,
+  withBase,
+  isPageEdited,
+  isSourceChanged,
+  readMadeFrom,
+} from "./make-page.js";
 
 describe("the html page door takes every template", () => {
   const all = PAGE_TYPES.flatMap((type) =>
@@ -50,8 +56,8 @@ describe("the stored link", () => {
           documentId: "d",
           revision: 3,
           bases: [
-            { page: 1, document: "v1" },
-            { page: 4, document: 7 },
+            { page: 1, document: "v1", recipe },
+            { page: 4, document: 7, recipe: { type: "poster" } },
             { document: "v2" },
             null,
           ],
@@ -64,8 +70,8 @@ describe("the stored link", () => {
       documentId: "d",
       revision: 3,
       bases: [
-        { page: 1, document: "v1" },
-        { page: 4, document: null },
+        { page: 1, document: "v1", recipe },
+        { page: 4, document: null, recipe: null },
       ],
       recipe,
       lang: "fr",
@@ -85,6 +91,29 @@ describe("the stored link", () => {
     ).toBeNull();
     expect(readMadeFrom({ reads: [] })).toBeNull();
     expect(readMadeFrom(null)).toBeNull();
+  });
+
+  it("names a base once, with how it was drawn, and lets the oldest go", () => {
+    const wide = {
+      ...recipe,
+      settings: { ...recipe.settings, theme: "ink" },
+    } as typeof recipe;
+    const one = withBase([], { page: 1, document: "v1", recipe });
+    expect(withBase(one, { page: 2, document: "v1", recipe })).toBe(one);
+    // The page came out the same: it is still the version it was.
+    expect(withBase(one, { page: 1, document: "v2", recipe })).toBe(one);
+    // Another look of the same text reads back another way.
+    expect(withBase(one, { page: 2, document: "v1", recipe: wide })).toEqual([
+      ...one,
+      { page: 2, document: "v1", recipe: wide },
+    ]);
+    let many = one;
+    for (let page = 2; page <= MAX_BASES + 5; page += 1)
+      many = withBase(many, { page, document: `v${page}`, recipe });
+    expect(many).toHaveLength(MAX_BASES);
+    expect(many[0]!.page).toBe(6);
+    expect(many.at(-1)!.page).toBe(MAX_BASES + 5);
+    expect(JSON.stringify(many).length).toBeLessThan(MAX_BASES * 300);
   });
 
   it("a page made before recipes reads as the recipe of its look", () => {

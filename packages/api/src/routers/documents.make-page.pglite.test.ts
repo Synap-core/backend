@@ -220,7 +220,13 @@ describe("documents.makePage", () => {
     expect(page.metadata.madeFrom).toEqual({
       documentId: src.id,
       revision: 1,
-      bases: [{ page: 1, document: expect.any(String) }],
+      bases: [
+        {
+          page: 1,
+          document: expect.any(String),
+          recipe: expect.objectContaining(BLANK),
+        },
+      ],
       recipe: {
         type: "page",
         template: "blank",
