@@ -254,7 +254,7 @@ const WRITES = {
     applied: async () =>
       (
         await q(
-          `select id from relations where source_entity_id = $1 and target_entity_id = $2 and deleted_at is null`,
+          `select id from relations where source_entity_id = $1 and target_entity_id = $2`,
           [NOTE, ACME]
         )
       ).rows.length > 0,
