@@ -95,6 +95,21 @@ export async function holderSessionOf(
 
 /** The object rooms `sessionId` is named on that `userId` may still read. */
 export async function heldRooms(sessionId: string, userId: string) {
+  const named = [
+    isHeld,
+    eq(holderSessionId, sessionId),
+    eq(channels.channelType, ChannelType.GROUP),
+    eq(channels.status, ChannelStatus.ACTIVE),
+  ];
+  // Most sessions hold no room, and planning the reader check costs far more
+  // than this read. It only answers "is there one": rows come from the checked
+  // read below, never from here.
+  const [any] = await db
+    .select({ channelId: channels.id })
+    .from(channels)
+    .where(and(...named))
+    .limit(1);
+  if (!any) return [];
   const rows = await db
     .select({
       channelId: channels.id,
@@ -102,15 +117,7 @@ export async function heldRooms(sessionId: string, userId: string) {
       id: channels.contextObjectId,
     })
     .from(channels)
-    .where(
-      and(
-        isHeld,
-        eq(holderSessionId, sessionId),
-        eq(channels.channelType, ChannelType.GROUP),
-        eq(channels.status, ChannelStatus.ACTIVE),
-        channelVisibilityWhere(userId)
-      )
-    );
+    .where(and(...named, channelVisibilityWhere(userId)));
   return rows.flatMap((r) =>
     isObjectRoomType(r.type) && r.id
       ? [{ channelId: r.channelId, type: r.type, id: r.id }]
