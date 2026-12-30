@@ -26,6 +26,7 @@ import {
   initialCreateStatusFloorOfSlug,
   type InitialStatusFloor,
 } from "../lifecycle/initial-status-floor.js";
+import { readSessionGovernanceContext } from "../../utils/session-governance.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "capture-graph-governance" });
@@ -72,7 +73,34 @@ type CaptureGraphGovernanceInput = {
   userId: string;
   workspaceId: string | null;
   operations: CompositeProposalOperation[];
+  /**
+   * The session the graph is written in. A session whose writes are proposals
+   * (`forceProposeWrites`, read by the ONE session reader the single-write
+   * gate uses) makes every member propose, so the whole graph is ONE proposal.
+   */
+  sessionId?: string | null;
 };
+
+/**
+ * Whether `sessionId`'s writes are proposals. An unread session is not "no
+ * rule": the graph is filed for review, never applied on a guess (the floors
+ * below fail the same way).
+ */
+async function sessionForcesProposals(
+  sessionId: string | null | undefined,
+  agentUserId: string
+): Promise<boolean> {
+  if (!sessionId) return false;
+  try {
+    return (await readSessionGovernanceContext(sessionId)).forceProposeWrites;
+  } catch (err) {
+    logger.warn(
+      { err, sessionId, agentUserId },
+      "capture governance: session unreadable — the graph proposes"
+    );
+    return true;
+  }
+}
 
 /**
  * Whether ANY member of the graph would propose at its own door, and WHY: the
@@ -103,6 +131,12 @@ export async function captureGraphMemberVerdict(
     );
     return { proposes: true, reasonCode: null };
   }
+  // The session's proposal rule, judged by the engine itself (rung 2.1, as
+  // the single-write gate passes it), so its words are the engine's too.
+  const forcePropose = await sessionForcesProposals(
+    input.sessionId,
+    input.agentUserId
+  );
   for (const key of keys) {
     const lifecycleMove =
       key.subjectType === "entity" &&
@@ -127,6 +161,7 @@ export async function captureGraphMemberVerdict(
         : {}),
       ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
       ...(lifecycleMove ? { lifecycleMove } : {}),
+      ...(forcePropose ? { forcePropose: true } : {}),
       // MCP is an agent WRITE door — prefer the agent's own metadata
       // autoApproveFor, falling back to the workspace override (chat-door rule).
       preferAgentMetadataAutoApproveFor: true,
@@ -155,6 +190,7 @@ export async function captureGraphMemberVerdict(
       workspaceId,
       subjectType: "document",
       action: "create",
+      ...(forcePropose ? { forcePropose: true } : {}),
       preferAgentMetadataAutoApproveFor: true,
     });
     if (gov.decision !== "execute") {

@@ -1925,11 +1925,14 @@ export async function submitCaptureGraph(
     // gates on — governance by kind AND the born-status lifecycle floor — so
     // this never says "execute" where the create door it runs says "propose".
     // Any non-execute → the WHOLE graph proposes.
+    // The session's proposal rule too: a run whose session asks first files
+    // its whole graph as ONE proposal, as each single write in it proposes.
     const memberVerdict = await captureGraphMemberVerdict({
       agentUserId: input.agentUserId,
       userId,
       workspaceId,
       operations,
+      sessionId: input.sessionId ?? null,
     });
     memberReason = memberVerdict.reasonCode;
     const allAutoApprove = !memberVerdict.proposes;

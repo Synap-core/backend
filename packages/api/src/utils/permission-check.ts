@@ -10,10 +10,7 @@
  * Returns immediately — no async event pipeline.
  */
 
-import {
-  trialStampOf,
-  TRIAL_RUN_WRITE_REFUSED_REASON,
-} from "@synap/capability-gate";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
 import {
   describeBoxDeclaration,
   parseBoxDeclaration,
@@ -27,6 +24,10 @@ import {
 } from "@synap-core/types/skill-rule";
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
+import {
+  readSessionGovernanceContext,
+  type SessionGovernanceContext,
+} from "./session-governance.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
 import {
   db,
@@ -377,20 +378,7 @@ async function loadSessionGovernanceContext(
   sessionId: string
 ): Promise<SessionGovernanceContext> {
   try {
-    const session = await db.query.focusSessions.findFirst({
-      where: eq(focusSessions.id, sessionId),
-      columns: { metadata: true, expectedOutputs: true },
-    });
-    const governance = (
-      session?.metadata as Record<string, unknown> | undefined
-    )?.governance as { forceProposeWrites?: unknown } | undefined;
-    return {
-      forceProposeWrites: governance?.forceProposeWrites === true,
-      trial: trialStampOf(session?.metadata) !== null,
-      expectedOutputs: Array.isArray(session?.expectedOutputs)
-        ? (session.expectedOutputs as ExpectedOutput[])
-        : [],
-    };
+    return await readSessionGovernanceContext(sessionId);
   } catch (err) {
     logger.warn(
       { err, sessionId },
@@ -398,17 +386,6 @@ async function loadSessionGovernanceContext(
     );
     return { forceProposeWrites: false, trial: false, expectedOutputs: [] };
   }
-}
-
-/** What the ONE session read above yields: a governance flag and the slots. */
-interface SessionGovernanceContext {
-  forceProposeWrites: boolean;
-  /**
-   * A TRIAL run's session (the rule lab, design b199a3a4 slice 1b,
-   * `metadata.trial`): every AI write in it is refused.
-   */
-  trial: boolean;
-  expectedOutputs: ExpectedOutput[];
 }
 
 /**
