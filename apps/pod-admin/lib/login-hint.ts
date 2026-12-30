@@ -11,9 +11,10 @@
 import {
   cleanLoginHint,
   cleanSignInHint,
-  confirmItsYouReason,
   type SignInHint,
 } from "@synap-core/types/sign-in";
+import { FIRST_PARTY_CLIENT_NAMES } from "@synap-core/types/vocabulary";
+import { signInT } from "./sign-in-copy";
 
 const CONSENT_PATH = "/oauth/consent";
 
@@ -35,9 +36,12 @@ function consentRequest(returnTo: string): URLSearchParams | null {
  */
 export function signInAgainReason(returnTo: string): string {
   const consent = consentRequest(returnTo);
-  return consent
-    ? confirmItsYouReason(consent.get("client_id"))
-    : "Sign in again to change your security settings.";
+  const t = signInT();
+  if (!consent) return t("signInAgain.settings");
+  const clientId = consent.get("client_id");
+  // A Synap app is named; any other app is not (its name is its own words).
+  const name = clientId ? FIRST_PARTY_CLIENT_NAMES[clientId] : undefined;
+  return name ? t("signInAgain.app", { name }) : t("signInAgain.anApp");
 }
 
 /** The hint for this sign-in: `?login_hint=`, else the consent it returns to. */

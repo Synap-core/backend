@@ -67081,7 +67081,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["document", "entity", "session"]
+              "enum": ["document", "entity", "track", "session"]
             },
             "required": true,
             "name": "objectType",

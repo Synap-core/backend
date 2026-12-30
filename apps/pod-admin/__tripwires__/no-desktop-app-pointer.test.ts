@@ -101,11 +101,6 @@ const KEPT: ReadonlyArray<{ file: string; text: string; why: string }> = [
     why: "the same sentence, in French",
   },
   {
-    file: "app/oauth/consent/ConsentForm.tsx",
-    text: "It can do what you can do in Synap",
-    why: "Synap is the product here: what a connecting app is allowed",
-  },
-  {
     file: "app/oauth/consent/copy.ts",
     text: "Create a space in Synap",
     why: "Synap is the product here; a space is created on the pod",

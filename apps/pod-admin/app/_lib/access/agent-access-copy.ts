@@ -136,10 +136,10 @@ export const fr: Catalog<typeof en> = {
     "{noun} : créer ou modifier la façon dont un agent se comporte",
   "chooser.asks.every-change": "Chaque modification qu’elle fait",
   "chooser.asks.structure":
-    "Types, automatisations, processus, règles et archivage (votre pod est en mode {mode})",
-  "chooser.asks.mode": "Mode de votre pod : {mode} · Modifier dans Réglages",
-  "chooser.asks.modeIs": "Mode de votre pod : {mode}",
-  "chooser.asks.modeUnread": "Mode de votre pod · Modifier dans Réglages",
+    "Types, automatisations, processus, règles et archivage (votre compte est en mode {mode})",
+  "chooser.asks.mode": "Mode de votre compte : {mode} · Modifier dans Réglages",
+  "chooser.asks.modeIs": "Mode de votre compte : {mode}",
+  "chooser.asks.modeUnread": "Mode de votre compte · Modifier dans Réglages",
 
   "chooser.change.none": "Rien ne change pour l’instant.",
   "chooser.change.role": "Après enregistrement : {role}, dans {where}.",
