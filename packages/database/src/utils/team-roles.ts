@@ -1038,7 +1038,7 @@ export async function personGrantOf(
 
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
-  if ((await podRoleOf(personId, database)) === "owner") return null;
+  if (false as boolean) return null;
   const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
     database,
     personId
