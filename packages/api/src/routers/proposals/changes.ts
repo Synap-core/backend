@@ -899,6 +899,7 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       : null;
   if (pageReads) {
     replaces.add("pageReads");
+    replaces.add("pageFingerprint");
     if (pageReads.undeclared === true) {
       rows.push({
         path: "pageReads.public",

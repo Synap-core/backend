@@ -181,6 +181,23 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
     ]);
   });
 
+  it("a page for one person: what holds it to the request is not shown raw", () => {
+    const rows = byPath(
+      buildProposalChanges(
+        {
+          op: "share_page",
+          audience: "person",
+          pageTitle: "Quarterly update",
+          pageFingerprint: "0".repeat(64),
+          pageReads: { public: [], withheld: [], undeclared: true },
+        },
+        "create"
+      )
+    );
+    expect(rows.get("pageTitle")?.after).toBe("Quarterly update");
+    expect(rows.has("pageFingerprint")).toBe(false);
+  });
+
   it("an undeclared page: its public copy holds no data", () => {
     const rows = byPath(
       buildProposalChanges(

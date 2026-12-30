@@ -1009,6 +1009,7 @@ declare const AskCauseSchema: z.ZodObject<{
 export type AskCause = z.infer<typeof AskCauseSchema>;
 declare const AskSchema: z.ZodDiscriminatedUnion<[
 	z.ZodObject<{
+		allowOther: z.ZodOptional<z.ZodBoolean>;
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
@@ -61617,6 +61618,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		blockOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				ask?: {
+					allowOther?: boolean | undefined;
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
@@ -62332,6 +62334,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					answerPickedUpAt?: string | undefined;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -63865,6 +63868,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					answerPickedUpAt?: string | undefined;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -64276,6 +64280,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -64516,6 +64521,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -72662,6 +72668,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedOutputs?: {
 					[x: string]: unknown;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -72909,6 +72916,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -73149,6 +73157,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -74215,6 +74224,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedOutputs?: {
 					[x: string]: unknown;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -74463,6 +74473,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -74703,6 +74714,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -87309,6 +87321,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						expectedOutputs?: {
 							[x: string]: unknown;
 							ask?: {
+								allowOther?: boolean | undefined;
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
@@ -87557,6 +87570,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								label: string;
 								icon?: string | undefined;
 								ask?: {
+									allowOther?: boolean | undefined;
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
@@ -87797,6 +87811,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							requires?: string[] | undefined;
 							endAsk?: {
 								ask: {
+									allowOther?: boolean | undefined;
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;

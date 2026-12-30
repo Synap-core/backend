@@ -169,6 +169,8 @@ describe("askView — one control per mode", () => {
     expect(view.heading).toBe("Ship it?");
     expect(view.control).toEqual({
       mode: "confirm",
+      // Open by default: the person can always answer in their own words.
+      allowOther: true,
       answers: [
         {
           key: "yes",
@@ -241,6 +243,16 @@ describe("askView — one control per mode", () => {
         ["Numbers", false, null],
       ]
     );
+  });
+
+  it("confirm: says whether it takes the person's own words, open unless closed", () => {
+    expect(askView(slot({ mode: "confirm" })).control).toMatchObject({
+      mode: "confirm",
+      allowOther: true,
+    });
+    expect(
+      askView(slot({ mode: "confirm", allowOther: false })).control
+    ).toMatchObject({ mode: "confirm", allowOther: false });
   });
 
   it("choose: nothing is pre-selected without a recommendation", () => {

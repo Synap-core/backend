@@ -556,6 +556,7 @@ async function answerFromThread(p: {
       text: p.content,
       askVersion: meta.askVersion ?? 1,
       requireOpenAsk: true,
+      fromReply: true,
     });
     return result.status === "not_found" ? undefined : result.status;
   } catch (err) {
