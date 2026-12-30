@@ -959,7 +959,6 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // Frame contract 61: the vocabulary of links, not a set of records.
   "relations.types": "unaffected",
   // Frame contract 70: one record's members, not a set of the space's records.
-  "relations.members": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",
