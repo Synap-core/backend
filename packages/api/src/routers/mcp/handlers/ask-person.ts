@@ -38,6 +38,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import { needsYouPriority } from "@synap-core/types/needs-you";
 import { TRPCError } from "@trpc/server";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 import { openStandingAskSession } from "../../../services/focus-sessions/standing-sessions.js";
 import {
@@ -185,6 +186,7 @@ export const askPersonHandlers = {
           sessionId: askedOn,
           slotKey,
           question,
+          ...sessionReviewUrlField(askedOn),
           thread: { rootId: posted.rootId, channelId: posted.channelId },
           next: `It shows on the document at that passage and in the person's Needs you. Wait for the answer with synap_wait_for_answer({sessionId: "${askedOn}"}).`,
         });
@@ -446,6 +448,7 @@ export const askPersonHandlers = {
         filedOn,
         question,
         under: head?.label ?? stored.foldedInto.key,
+        ...sessionReviewUrlField(sessionId),
         ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
         next: `Folded under "${head?.label ?? stored.foldedInto.key}": you are past a soft cap of questions. The person sees it once that one is answered or closed; it keeps its own lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) returns its answer when it lands.`,
@@ -488,6 +491,7 @@ export const askPersonHandlers = {
       sessionId,
       filedOn,
       question,
+      ...sessionReviewUrlField(sessionId),
       expectedPriority,
       ...(personCheck ? { personCheck } : {}),
       ...cost,

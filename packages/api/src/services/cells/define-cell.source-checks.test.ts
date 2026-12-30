@@ -16,6 +16,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runAsBrowserPerson } from "../../utils/device-session.js";
 
 const h = vi.hoisted(() => ({
   storedRows: [] as Array<Record<string, unknown>>,
@@ -167,13 +168,15 @@ describe("a stored egress grant counts on a source-only re-push", () => {
   const FETCH =
     'export default () => { fetch("https://api.vendor.com/v1"); return null; };';
 
-  it("granted origin: written", async () => {
+  it("granted origin: written when a person saves it, refused without one", async () => {
     h.storedRows = [
       { rendererType: "frame", externalHosts: ["https://api.vendor.com"] },
     ];
-    await expect(
-      defineCell(base({ rendererType: "frame", rendererSource: FETCH }))
-    ).resolves.toBeDefined();
+    const push = () =>
+      defineCell(base({ rendererType: "frame", rendererSource: FETCH }));
+    // New code outside a browser session starts with no site.
+    await expect(push()).rejects.toBeInstanceOf(CellSourceRefusedError);
+    await expect(runAsBrowserPerson(push)).resolves.toBeDefined();
     expect(h.inserted).toHaveLength(1);
   });
 

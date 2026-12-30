@@ -41,6 +41,7 @@ import {
   personTimeZone,
 } from "@synap/database";
 import { proposedMessageFor } from "../../../utils/permission-check.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import {
   withParentSessionId,
   attachParentSessionIds,
@@ -900,6 +901,15 @@ export const sessionHandlers = {
     // where to read it, instead of the agent concluding nothing exists.
     return ok({
       ...result,
+      // A question for the person declared at the start: the one link to it.
+      ...(result.status === "created" &&
+      handsToPerson([
+        ...(outcomes.list ?? []),
+        ...(slots.expectedOutputs ?? []),
+        ...(slots.addOutput ? [slots.addOutput] : []),
+      ])
+        ? sessionReviewUrlField(result.session.id)
+        : {}),
       // A key inside an `ask` the wire parse stripped: named, never silent.
       ...(outcomes.askKeyWarnings?.length
         ? {
@@ -2386,6 +2396,14 @@ export const sessionHandlers = {
         return reply({
           ...(await applyBlockerEdits()),
           status: honesty.kind === "partial" ? "partial" : "updated",
+          // A question for the person declared by this call: the one link.
+          ...(handsToPerson([
+            ...(outcomes.list ?? []),
+            ...(slots.expectedOutputs ?? []),
+            ...(slots.addOutput ? [slots.addOutput] : []),
+          ])
+            ? sessionReviewUrlField(result.session.id)
+            : {}),
           ...(goalNext ? { goalNext } : {}),
           ...(honesty.kind === "partial"
             ? { completeOutputNudge: honesty.nudge }
@@ -2514,6 +2532,11 @@ export const sessionHandlers = {
     // FocusSessionUpdateResult status is handled above (exhaustive switch).
   },
 } satisfies McpHandlerMap;
+
+/** Does a declaration hand something to the person (an outcome owned by 'human')? */
+function handsToPerson(list: readonly unknown[]): boolean {
+  return list.some((o) => (o as { owner?: string } | null)?.owner === "human");
+}
 
 /** Test-only export of the wire coercion above. */
 export { readTemplateIdArg as __readTemplateIdArgForTest };
