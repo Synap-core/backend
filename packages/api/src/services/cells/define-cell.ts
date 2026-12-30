@@ -523,6 +523,12 @@ export interface DefineCellInput {
    */
   trustLevel?: "installed";
   /**
+   * The door knows this save did not come from a screen that shows the list (a
+   * browser session, but not pod admin's): new code then takes the sites back,
+   * as it does with no session at all.
+   */
+  listUnseen?: true;
+  /**
    * The `cell/define` proposal whose approval this write is, kept on the
    * version it records (`widget_definition_versions.proposal_id`). Only the
    * approve executor passes it. Never taken from a request body.
@@ -744,7 +750,7 @@ async function losesItsSites(
   db: DbOrTx
 ): Promise<boolean> {
   if (input.proposalId || input.trustLevel === "installed") return false;
-  if (isBrowserPersonSession()) return false;
+  if (!input.listUnseen && isBrowserPersonSession()) return false;
   const workspaceId = input.workspaceId ?? null;
   const typeKey = await resolveCellTypeKey(input, workspaceId, db);
   const [row] = await db

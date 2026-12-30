@@ -435,6 +435,24 @@ describe("new code written outside a person's browser session", () => {
   });
 });
 
+describe("a save from anywhere but pod admin, with no list", () => {
+  it("of new code starts with no site; of the same code keeps them", async () => {
+    const sister = "https://files.acme.example";
+    await saveWithYes(reads(API));
+    const same = await save({ rendererSource: reads(API) }, PERSON, sister);
+    expect(same.error).toBeUndefined();
+    expect((await stored()).external_hosts).toEqual([API]);
+
+    const changed = await save(
+      { rendererSource: `${PLAIN} // new` },
+      PERSON,
+      sister
+    );
+    expect(changed.error).toBeUndefined();
+    expect((await stored()).external_hosts).toBeNull();
+  });
+});
+
 describe("a yes from anywhere but pod admin", () => {
   it.each([["https://files.acme.example"], [null]])(
     "is not one (origin %s)",
