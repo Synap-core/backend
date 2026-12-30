@@ -197,13 +197,14 @@ export const tracksRouter = router({
       }
       const { readGoalConversation } =
         await import("../services/focus-sessions/object-hold.js");
-      return {
-        ...(await loadTrackView(track, ctx)),
-        ...(await readGoalConversation(track.id, {
-          userId: ctx.userId,
-          roster: rosterReadFor(ctx),
-        })),
-      };
+      // Optional for a client: an older pod does not say.
+      const conversation: Partial<
+        Awaited<ReturnType<typeof readGoalConversation>>
+      > = await readGoalConversation(track.id, {
+        userId: ctx.userId,
+        roster: rosterReadFor(ctx),
+      });
+      return { ...(await loadTrackView(track, ctx)), ...conversation };
     }),
 
   /**
