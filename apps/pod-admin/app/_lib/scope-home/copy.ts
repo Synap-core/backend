@@ -12,7 +12,6 @@ export const en = {
   "home.isPage":
     "Its Home is its own page: the button at the bottom right opens it.",
   "home.tab": "Home",
-  "home.tabs.label": "Project sections",
   "home.change": "Change Home",
   // The invitation: nothing is bound, so nothing is drawn (decision 544dfb81).
   "home.invite.title":
@@ -137,7 +136,6 @@ export const fr: Catalog<typeof en> = {
   "home.isPage":
     "Son accueil est sa propre page : le bouton en bas à droite l’ouvre.",
   "home.tab": "Accueil",
-  "home.tabs.label": "Sections du projet",
   "home.change": "Changer l’accueil",
   "home.invite.title":
     "{kind, select, project {Donnez un accueil à ce projet} goal {Donnez un accueil à cet objectif} other {Donnez un accueil à cet espace}}",

@@ -586,7 +586,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         }
       >
         {frame.object({
-          wide: true,
           header: {
             kind: "track",
             title: goal.name,
