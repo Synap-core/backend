@@ -9,7 +9,7 @@
  *
  *   document        a text document (the pack's live editor)
  *   slides          a page made as slides, edited by hand (contract 66)
- *   page            a page made from a document, edited by hand (contract 69)
+ *   page            a page made from a document, edited by hand (contract 70)
  *   entity-card     a record's card
  *   entity-detail   a record's page
  *   playbook, automation, run

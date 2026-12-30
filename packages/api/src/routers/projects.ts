@@ -53,6 +53,7 @@ import { deleteProjectGoverned } from "../services/projects/delete-project.js";
 import {
   editableProjectsWhere,
   familyFields,
+  mayEditProject,
   readProjectFamilies,
 } from "../services/projects/project-parent.js";
 import { fileEntitiesGoverned } from "../services/projects/file-entities.js";
@@ -321,10 +322,20 @@ export const projectsRouter = router({
       const family = (await readProjectFamilies([project.id], ctx.userId)).get(
         project.id
       );
+      // Optional on the wire: a reader that cannot tell (the app SDK's sample
+      // world answers this read too) leaves it out, and a page reads that as
+      // "may not": it offers nothing the pod might refuse.
+      const access: { mayEdit?: boolean } = {
+        mayEdit: await mayEditProject(project.id, ctx.userId),
+      };
       return {
         project,
         // Same two fields `list` carries.
         ...familyFields(family),
+        // Whether the reader may edit it: the rule `create` checks before it
+        // puts a sub-project inside (`checkProjectParent`), so a page offers
+        // "Add a sub-project" only to someone the pod would let do it.
+        ...access,
         subject: subjects.get(project.id) ?? null,
         // Same additive rollup field `list` carries — see there.
         phaseCategory: resolveProjectPhaseCategory(

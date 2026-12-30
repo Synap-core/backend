@@ -20,6 +20,13 @@
  *                     an untrusted cell's rule proposes)
  *   run_command     → intelligence.runCommand (frame contract 39: in the
  *                     page's space; an untrusted cell is refused)
+ *   capture_text    → capture.submit (frame contract 69: the words, kept
+ *                     first as typed; the pod's own wait for them is
+ *                     `CELL_BRIDGE_WRITE_WAIT_MS`; an untrusted cell is
+ *                     refused before anything is stored)
+ *   keep_link       → library.add (frame contract 69: ONE link, in the
+ *                     page's space and project; an untrusted cell is
+ *                     refused before anything is stored)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
@@ -74,7 +81,7 @@
  *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
  *                     a deck changed since is denied with
  *                     `data.result: "conflict"`.
- *   save_page       → documents.savePageLayout (frame contract 69), as
+ *   save_page       → documents.savePageLayout (frame contract 70), as
  *                     `save_slides`, for a page's sections, columns and blocks.
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
@@ -104,6 +111,15 @@
  *                     of the same goal was there and was returned)
  *   create_rule     → `{ ruleId }`
  *   run_command     → `{ threadId, runId }`: the conversation it started
+ *   capture_text    → `approved` `{ result: "structured", sessionId,
+ *                     proposalId, applied: true }` (a rule of the person's
+ *                     said yes) or `{ result: "kept_as_typed", why, ai,
+ *                     sourceDocumentId, sessionId }` (the words are saved as
+ *                     typed: a SUCCESS, never `proposed`, never a failure);
+ *                     `proposed` (with its proposal) when the organised
+ *                     version waits for the person's yes
+ *   keep_link       → `approved` `{ itemId, deduplicated }` (a link already
+ *                     kept is a success too)
  *
  * A run that waits for the person (a proposal, an agent's held draft, a
  * one-shot's draft filed for review) is `proposed`; a run that did not start
@@ -367,6 +383,106 @@ export function readCommandRunAnswer(answer: unknown): CellBridgeMutateResult {
   };
 }
 
+const CAPTURE_WHY = new Set<unknown>([
+  "ai_unavailable",
+  "question",
+  "nothing_found",
+  "filing_failed",
+]);
+
+/**
+ * `capture.submit`'s answer, as the frame reads it. The words are always
+ * saved FIRST, so no answer here says "not saved":
+ *  - `structured` applied (a rule of the person's said yes): approved;
+ *  - `structured` whose organised version waits: proposed, with its proposal;
+ *  - `kept_as_typed`: approved. The words are kept as typed, and `why`, `ai`
+ *    and `sourceDocumentId` say how (a success, never proposed or denied).
+ * Anything else did not say what was kept.
+ */
+export function readCaptureTextAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    result?: unknown;
+    sessionId?: unknown;
+    proposalId?: unknown;
+    applied?: unknown;
+    why?: unknown;
+    ai?: unknown;
+    sourceDocumentId?: unknown;
+  };
+  const sessionId = typeof a.sessionId === "string" ? a.sessionId : null;
+  if (a.result === "structured") {
+    const proposalId = typeof a.proposalId === "string" ? a.proposalId : null;
+    const data = {
+      result: "structured",
+      sessionId,
+      proposalId,
+      applied: a.applied === true,
+    };
+    if (a.applied === true) return { status: "approved", data };
+    return proposalId
+      ? { status: "proposed", proposalId, data }
+      : { status: "proposed", data };
+  }
+  if (
+    a.result === "kept_as_typed" &&
+    CAPTURE_WHY.has(a.why) &&
+    typeof a.sourceDocumentId === "string"
+  ) {
+    return {
+      status: "approved",
+      data: {
+        result: "kept_as_typed",
+        why: a.why,
+        sourceDocumentId: a.sourceDocumentId,
+        sessionId,
+        ai: a.ai ?? null,
+      },
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/** What a frame reads when the link it sent is not one the Library keeps. */
+export const KEEP_LINK_NOT_WEB =
+  "That is not a web link: only http and https links can be kept.";
+
+/** What a frame reads when the Library refused a link for another reason. */
+export const KEEP_LINK_REFUSED = "This link could not be kept.";
+
+/**
+ * `library.add`'s answer for ONE link, as the frame reads it: kept (or
+ * already kept: `deduplicated`) is approved with its item; a refusal is
+ * denied with its words (`invalid_url`: not http(s), refused at
+ * `stage.ts` before anything is stored). An answer naming neither did not
+ * say.
+ */
+export function readKeepLinkAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    staged?: Array<{ itemId?: unknown; deduplicated?: unknown }>;
+    refused?: Array<{ reason?: unknown }>;
+  };
+  const kept = a.staged?.[0];
+  if (kept && typeof kept.itemId === "string") {
+    return {
+      status: "approved",
+      data: { itemId: kept.itemId, deduplicated: kept.deduplicated === true },
+    };
+  }
+  const refused = a.refused?.[0];
+  if (refused) {
+    return {
+      status: "denied",
+      error:
+        refused.reason === "invalid_url"
+          ? KEEP_LINK_NOT_WEB
+          : KEEP_LINK_REFUSED,
+      // The Library refused the link itself: nothing was stored.
+      code: "BAD_REQUEST",
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
 /**
  * A refusal the pod TYPED as one (FORBIDDEN) is a denial with its sentence;
  * any other failure is thrown on, and the frame host answers it as a denial
@@ -381,6 +497,17 @@ function deniedOrThrow(err: unknown): CellBridgeMutateResult {
       : { status: "denied", error: REFUSED_WRITE_ANSWER };
   }
   throw err;
+}
+
+/**
+ * A keep's thrown refusal (`capture_text`, `keep_link`), WITH its code: the
+ * bar offers "try again" only for a code that proves nothing was stored. Both
+ * doors refuse (FORBIDDEN, BAD_REQUEST) before they store. Anything else is
+ * thrown on and reaches the frame with no such code.
+ */
+function keepRefusal(err: unknown): CellBridgeMutateResult {
+  const denied = deniedOrThrow(err);
+  return { ...denied, code: "FORBIDDEN" };
 }
 
 /** The header lens for a call the pod reads its space from. */
@@ -1048,6 +1175,39 @@ export async function writeForFrame(
             lensContext(request)
           )
         );
+      }
+      case "capture_text": {
+        const p = request.payload;
+        try {
+          return readCaptureTextAnswer(
+            await client.capture.submit.mutate(
+              { text: p.text, viewContext },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
+      }
+      case "keep_link": {
+        const p = request.payload;
+        const { projectId } = request.lens;
+        try {
+          return readKeepLinkAnswer(
+            await client.library.add.mutate(
+              {
+                items: [{ kind: "url", url: p.url }],
+                // The page's project, never the frame's; its space rides the
+                // header (`lensContext`).
+                ...(projectId ? { projectId } : {}),
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
       }
       case "act":
         return await actForFrame(client, request.payload, doors, request.lens);

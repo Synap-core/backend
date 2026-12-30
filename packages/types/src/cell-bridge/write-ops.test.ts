@@ -14,6 +14,8 @@ import {
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_OP_NAMES,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
   cellBridgeWriteRefusal,
   cellMayAct,
   commandArgumentValues,
@@ -49,10 +51,13 @@ describe("the write table", () => {
         // Frame contract 66: a deck edited by hand; 69: a page.
         "save_slides",
         "save_page",
+        // Frame contract 69: what the command bar keeps.
+        "capture_text",
+        "keep_link",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, from 66 a deck's save, from 69 a page's.
+    // a room's attachment, from 66 a deck's save, from 70 a page's.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
@@ -507,6 +512,62 @@ describe("the palette brain's writes (frame contract 39)", () => {
   });
 });
 
+describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () => {
+  it("capture_text carries the words alone: never a space, a project or a trust", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
+    expect(
+      pickBridgeWritePayload("capture_text", {
+        text: "call Sam about the lease",
+        workspaceId: ID,
+        projectId: ID,
+        viewContext: { typeKey: "x" },
+        trusted: true,
+      })
+    ).toEqual({ ok: true, payload: { text: "call Sam about the lease" } });
+    expect(pickBridgeWritePayload("capture_text", {}).ok).toBe(false);
+    expect(pickBridgeWritePayload("capture_text", { text: "" }).ok).toBe(false);
+    expect(pickBridgeWritePayload("capture_text", { text: 3 }).ok).toBe(false);
+    expect(
+      pickBridgeWritePayload("capture_text", {
+        text: "x".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("keep_link carries one url, up to the text limit (a long link is not cut at 500)", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
+    const long = `https://example.com/${"a".repeat(1500)}`;
+    expect(
+      pickBridgeWritePayload("keep_link", {
+        url: long,
+        workspaceId: ID,
+        readNow: true,
+        note: "x",
+      })
+    ).toEqual({ ok: true, payload: { url: long } });
+    expect(pickBridgeWritePayload("keep_link", {}).ok).toBe(false);
+    expect(
+      pickBridgeWritePayload("keep_link", {
+        url: "h".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("neither is a person-gesture op: both are governed by the view's trust", () => {
+    for (const op of ["capture_text", "keep_link"])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+
+  it("only capture_text waits longer than the usual; a wait that ran out never says 'not saved'", () => {
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
+      capture_text: 90_000,
+      keep_link: 30_000,
+    });
+    expect(CELL_BRIDGE_WRITE_WAIT_OVER).toMatch(/not known whether/i);
+    expect(CELL_BRIDGE_WRITE_WAIT_OVER).not.toMatch(/not saved\./i);
+  });
+});
+
 describe("a deck's save (save_slides, frame contract 66)", () => {
   const save = (deck: unknown, baseRevision: unknown = 3) =>
     pickBridgeWritePayload("save_slides", {
@@ -561,7 +622,7 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
     ).toMatchObject({ ok: false, error: expect.stringContaining("nested") });
   });
 
-  it("a page is saved under the same rules (save_page, frame contract 69)", () => {
+  it("a page is saved under the same rules (save_page, frame contract 70)", () => {
     const page = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
     const base = { documentId: ID, baseRevision: 3 };
     expect(

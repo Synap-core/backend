@@ -86,6 +86,7 @@ describe("import review model", () => {
       count: 1,
       items: [
         {
+          ref: null,
           title: "Lanterns are lit at dusk.",
           file: "Fair.md",
           reason: "a greeting",

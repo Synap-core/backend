@@ -144,6 +144,26 @@ export const PROPOSAL_ITEM_REJECTION_REASONS = [
  */
 export const PROPOSAL_ITEM_FILED_OFF = "not_confirmed" as const;
 
+/**
+ * Is this item a passage an import left out, still filed off? Narrower than
+ * the reason alone, which other producers use too (a vault import's unticked
+ * project): the quality report must list the item's ref.
+ */
+export function isImportLeftOutDrop(data: unknown, ref: string): boolean {
+  const read = data as {
+    dispositions?: Record<string, { status?: unknown; reasonCode?: unknown }>;
+    quality?: { foldedRecords?: unknown };
+  } | null;
+  const d = read?.dispositions?.[ref];
+  const listed = read?.quality?.foldedRecords;
+  return (
+    d?.status === "reject" &&
+    d.reasonCode === PROPOSAL_ITEM_FILED_OFF &&
+    Array.isArray(listed) &&
+    listed.some((r) => (r as { ref?: unknown } | null)?.ref === ref)
+  );
+}
+
 export type ProposalItemRejectionReasonCode =
   (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number];
 

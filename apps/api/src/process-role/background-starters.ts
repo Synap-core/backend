@@ -961,6 +961,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitCoveragePass("event_end", (now) =>
           api.coverEventEndWaits(now)
         );
+        // A record's declared date owes `entity.date_reached`; the
+        // `date_reached` pass gives each date within a day its Wait.
+        registerWaitEffect("record_date", api.dateReachedWaitEffect);
+        registerWaitCoveragePass("date_reached", (now) =>
+          api.coverDateReachedWaits(now)
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

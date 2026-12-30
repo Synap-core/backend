@@ -687,7 +687,13 @@ describe("documents.pageLayout and documents.savePageLayout", () => {
         id,
         JSON.stringify(structure),
       ]);
-    for (const wrong of [slides.deck, { kind: "page", version: 9 }, {}]) {
+    for (const wrong of [
+      slides.deck,
+      // Only its kind tells: everything else is this very page.
+      { ...made.page, kind: "slides" },
+      { kind: "page", version: 9 },
+      {},
+    ]) {
       await put(made.pageId, wrong);
       expect(await caller().pageLayout({ documentId: made.pageId })).toEqual({
         state: "page_changed",

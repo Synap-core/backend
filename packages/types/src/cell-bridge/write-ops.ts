@@ -93,6 +93,23 @@ export const CELL_BRIDGE_WRITE_OPS = {
   start_session: { goal: "text!" },
   create_rule: { text: "text!", scope: "string" },
   run_command: { commandId: "uuid!", argumentValues: "object" },
+  // THE BAR'S TWO KEEPS (frame contract 69: ⌘K keeps a typed thought, or a
+  // pasted link). Each goes to the ONE door a person's own session calls,
+  // stamped with the frame's identity (trust resolved by the pod, never the
+  // frame's claim; an untrusted view writes nothing):
+  //   capture_text → capture.submit (`text`: the words, kept FIRST as typed;
+  //     AI then organises them and the organised version waits for the
+  //     person's yes). Answered `approved` (organised and applied, or kept as
+  //     typed: `CaptureTextAnswerData`) or `proposed` (the organised version
+  //     waits). Structuring takes a while: its wait is
+  //     `CELL_BRIDGE_WRITE_WAIT_MS`;
+  //   keep_link → library.add (`url`: ONE http(s) link, up to the 4000
+  //     characters the Library door takes: `text!`, not the 500 of `string!`).
+  //     Answered `approved` `{ itemId, deduplicated }` (`KeepLinkAnswerData`);
+  //     a link that is not http(s) is refused.
+  // Neither is a person-gesture op: both are governed by the view's trust.
+  capture_text: { text: "text!" },
+  keep_link: { url: "text!" },
   // A FILE ATTACHED in a room (frame contract 50, `room-doors.ts`): the
   // person's own upload, sent by the frame as its name, type and bytes
   // (base64, at most `CELL_BRIDGE_MAX_ATTACH_BYTES`); the host stores it
@@ -112,7 +129,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
-  // A PAGE edited by hand, saved whole (frame contract 69; `pageLayout.get`
+  // A PAGE edited by hand, saved whole (frame contract 70; `pageLayout.get`
   // reads it): a deck's own rules, for its sections, columns and blocks.
   save_page: {
     documentId: "uuid!",
@@ -122,6 +139,26 @@ export const CELL_BRIDGE_WRITE_OPS = {
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
+
+/**
+ * How long a frame waits for the pod's answer to a write that needs more than
+ * the usual (the SDK's wait is 10 s for any call). The HOST writes the limit,
+ * never the cell. `capture_text` waits for the pod to organise the words:
+ * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
+ * quick retry and the filing, so 90 s. `keep_link` reads the page for its
+ * title and picture before it answers, so a slow site gets 30 s. Every other
+ * op keeps the usual wait.
+ */
+export const CELL_BRIDGE_WRITE_WAIT_MS: Readonly<
+  Partial<Record<CellBridgeWriteOp, number>>
+> = { capture_text: 90_000, keep_link: 30_000 };
+
+/**
+ * What a frame reads when a write's wait ran out. The pod may have stored the
+ * words: that is NOT known, so it never says "not saved".
+ */
+export const CELL_BRIDGE_WRITE_WAIT_OVER =
+  "The pod did not answer in time. It is not known whether this was saved: check before you send it again.";
 
 /** The op a block's action is sent as (`act`). */
 export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
@@ -250,7 +287,10 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * capability) and `proposed` that it waits for the person. Frame contract
  * 39: `start_session` answers `{ sessionId }` (`deduped: true` when an open
  * session of the same goal was there), `create_rule` `{ ruleId }`,
- * `run_command` `{ threadId, runId }`.
+ * `run_command` `{ threadId, runId }`. Frame contract 69: `capture_text`
+ * answers `approved` with `data` a `CaptureTextAnswerData` (applied, or kept
+ * as typed) or `proposed` with the proposal (the organised version waits);
+ * `keep_link` answers `approved` with a `KeepLinkAnswerData`.
  */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
@@ -263,6 +303,32 @@ export type CellBridgeMutateResult = {
    */
   code?: CellBridgeErrorCode;
 };
+
+/**
+ * `capture_text`'s `data` on an `approved` answer: `structured` = AI organised
+ * the words and a rule of the person's already said yes (`applied`);
+ * `kept_as_typed` = the words are saved as typed (`why`: `ai_unavailable`,
+ * `question`, `nothing_found` or `filing_failed`; `ai` says in words why AI
+ * could not, when it could not; `sourceDocumentId` is where they are kept).
+ * A `proposed` answer carries `{ result: "structured", sessionId, proposalId }`.
+ */
+export type CaptureTextAnswerData =
+  | {
+      result: "structured";
+      sessionId: string | null;
+      proposalId: string | null;
+      applied: boolean;
+    }
+  | {
+      result: "kept_as_typed";
+      why: "ai_unavailable" | "question" | "nothing_found" | "filing_failed";
+      sourceDocumentId: string;
+      sessionId: string | null;
+      ai: unknown;
+    };
+
+/** `keep_link`'s `data` on an `approved` answer. */
+export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
 
 /** `properties`: at most this many keys. */
 export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;

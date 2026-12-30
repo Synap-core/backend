@@ -55,10 +55,7 @@ export async function readStructure<T>(
     .where(eq(documents.id, documentId));
   if (!row?.structure) return null;
   const { structure, revision } = row;
-  const read =
-    structure.kind === kind
-      ? reader(structure)
-      : { problem: `It is a ${String(structure.kind)}, not a ${kind}.` };
+  const read = reader(structure);
   if ("value" in read) return { state: "read", value: read.value, revision };
   logger.error(
     { documentId, kind, problem: read.problem },

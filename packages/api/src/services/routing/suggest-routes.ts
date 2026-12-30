@@ -84,11 +84,13 @@ import { rarityWeight } from "../../utils/term-match.js";
  * - automation   — a propose-mode rule this capture fires
  * - session      — an OPEN session the entity belongs in: confirm attaches it
  *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
  * - draft_process — no process exists for this kind yet, and the kind has a
  *                  lifecycle: confirm drafts one (`create_playbook`, draft)
  */
 export type RouteCandidateKind =
-  "playbook" | "automation" | "session" | "draft_process";
+  "playbook" | "automation" | "session" | "track" | "draft_process";
 
 export interface RouteCandidate {
   kind: RouteCandidateKind;

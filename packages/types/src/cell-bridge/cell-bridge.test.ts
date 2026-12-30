@@ -566,6 +566,8 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 69: where a typed line could be sent.
+        "palette.route",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
@@ -576,7 +578,7 @@ describe("the read allowlist", () => {
         "slides.get",
         // Frame contract 67: the picture of an HTML page.
         "documents.picture",
-        // Frame contract 69: a page edited by hand.
+        // Frame contract 70: a page edited by hand.
         "pageLayout.get",
       ].sort()
     );

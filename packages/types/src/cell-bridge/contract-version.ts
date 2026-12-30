@@ -558,15 +558,48 @@
  *      stamped by the host as the one whose room it relays). Read only by
  *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
  *      refuses it, so it holds the bundle.
- *  69  a page edited by hand, as slides are: the read `pageLayout.get`
+ *  69  the command bar routes and keeps. Where a typed line could be sent: the read `palette.route` (`query`,
+ *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
+ *      a search word; `anchorKind` and `anchorId`, what the page shows),
+ *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
+ *      most three of the viewer's live work sessions and live goals the line
+ *      fits, each saying what it is (`kind`: `session` with a `sessionId`, or
+ *      `track`, a goal, with a `trackId` and its `projectId`), how it was
+ *      found (`because`: name, page or words) and a reason in plain words;
+ *      at equal evidence a goal comes before the sessions serving it, and a
+ *      goal and a session of it are not both offered for the same evidence
+ *      unless the line names the session; a goal the viewer cannot read or
+ *      that is closed is never named; nothing fits is an empty list. It only
+ *      suggests, it sends nothing. A command bar may stamp it pod-wide
+ *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
+ *      filter.
+ *
+ *      What the command bar keeps: the writes `capture_text` (`text`, up to
+ *      the `text!` limit: the words are saved first as typed, and AI organises
+ *      them for the person's yes) and `keep_link` (`url`, one http(s) link,
+ *      up to the same limit: kept in the Library). Both are governed by the
+ *      view's trust (an untrusted view writes nothing) and are not
+ *      person-gesture ops. `capture_text` answers `approved` with `data`
+ *      `{ result: "structured", sessionId, proposalId, applied }` or
+ *      `{ result: "kept_as_typed", why, sourceDocumentId, sessionId, ai }`
+ *      (kept as typed is a success), or `proposed` when the organised version
+ *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
+ *      host gives each its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`, the other
+ *      ops keep the usual), and a write whose wait ran out reads
+ *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved.
+ *
+ *      A bundle that reads `palette.route` or declares either write needs 69:
+ *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  a page edited by hand, as slides are: the read `pageLayout.get`
  *      (`documentId`: its sections, columns and blocks, and the revision to
  *      save against, for who may edit it; Synap-only) and the person-gesture
  *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
  *      for the document the frame was opened on, answered `{ revision }`, or
  *      denied with `data.result: "conflict"` when the page changed since. A
  *      bundle's `defaults.page` names the cell a page opens in. A bundle that
- *      declares `save_page` needs 69: an older pod refuses the op and the
+ *      declares `save_page` needs 70: an older pod refuses the op and the
  *      default, so it holds the bundle. And `files.image` takes `large`: a
  *      picture up to 10 MB, for a frame that makes it smaller itself.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 69;
+export const CELL_BRIDGE_CONTRACT_VERSION = 70;
