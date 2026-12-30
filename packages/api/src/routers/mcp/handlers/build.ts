@@ -1853,7 +1853,13 @@ export const buildHandlers = {
         content: args.content,
         idempotencyKey: args.idempotencyKey,
       });
-      return ok({ success: true, ...posted });
+      return ok({
+        success: true,
+        ...posted,
+        ...(args.answers
+          ? { warnings: ["answers goes with channelId: not recorded."] }
+          : {}),
+      });
     }
     // A COORDINATION POST — a typed message to ANOTHER session's agent
     // (`intent` / `toSessionId`). The pod derives the sender, the target room
@@ -1894,6 +1900,7 @@ export const buildHandlers = {
         ...(agentUserId ? { agentUserId } : {}),
         sessionPost: resolved.meta,
         settleSessionPost: resolved.settle,
+        ...(args.answers ? { answers: args.answers } : {}),
       });
       // The wake was decided in the insert's transaction (`settle`).
       const { meta } = resolved;
@@ -1994,6 +2001,7 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(args.answers ? { answers: args.answers } : {}),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       // With no slotLabel the post service vets it on the ask it files.
       ...(!args.slotLabel && args.resolvesWhen !== undefined
@@ -2010,7 +2018,9 @@ export const buildHandlers = {
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
       // A derived proposal already decided: posted anyway, the asker warned.
-      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
+      ...(lifeWarning
+        ? { warnings: [...(result.warnings ?? []), lifeWarning] }
+        : {}),
     });
   },
   synap_revise_proposal: async (ctx) => {
