@@ -9962,6 +9962,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -10100,6 +10103,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"op",
 		"params"
+	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
 	];
 	readonly "palette.search": readonly [
 		"query",
@@ -10308,6 +10316,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10324,6 +10335,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly keep_link: {
+		readonly url: "text!";
 	};
 	readonly run_capability: {
 		readonly params: "object";
@@ -22502,6 +22516,32 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.create.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
+		readonly waitable: true;
+	};
 	readonly ENTITY_DELETED: {
 		readonly class: "fact";
 		readonly description: "Fires after an entity is permanently deleted.";
@@ -28283,10 +28323,12 @@ export interface KnownSourceHash {
  * - automation   — a propose-mode rule this capture fires
  * - session      — an OPEN session the entity belongs in: confirm attaches it
  *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
  * - draft_process — no process exists for this kind yet, and the kind has a
  *                  lifecycle: confirm drafts one (`create_playbook`, draft)
  */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session" | "track";
 export interface RouteCandidate {
 	kind: RouteCandidateKind;
 	id: string;
@@ -31161,10 +31203,10 @@ export type PodAppActsAsDescription = {
 	 * language (`note` stays as the fallback). Additive.
 	 */
 	facts: {
+		/** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
 		canApprove: boolean;
 		canDelete: boolean;
-		/** It asks for `proposal.approve_ordinary` (a decision the person may switch on). */
-		asksOrdinaryApproval: boolean;
 		trusted: boolean;
 	};
 	kind: "person";
@@ -41136,6 +41178,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** The item filed for the passage, dropped until someone takes it back. */
+	ref?: string;
 	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
 	text?: string;
 	title: string;
@@ -68756,6 +68800,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
 				workspaceId?: string | undefined;
+			} & {
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;
@@ -77709,6 +77758,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
+				mayEdit?: boolean;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: {
@@ -78917,7 +78967,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;
-				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_confirmed" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
 			};
 			meta: object;
 			output: {
@@ -82735,6 +82785,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
