@@ -28,6 +28,7 @@ import {
   SITE_PUBLISH_MAX_RECORDS,
 } from "./site-service.js";
 import { readHeldRecords } from "./site-records-held.js";
+import { readHeldCharts } from "./site-charts-held.js";
 import {
   applyChartsPublish,
   CHART_MODES,
@@ -149,6 +150,12 @@ export function registerShareExecutors(): void {
         if (!valid) {
           throw refuse("the stored chart publish request is malformed.");
         }
+        const held = readHeldCharts(charts as unknown[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each chart was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -164,6 +171,7 @@ export function registerShareExecutors(): void {
           })),
         });
         const applied = await applyChartsPublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,

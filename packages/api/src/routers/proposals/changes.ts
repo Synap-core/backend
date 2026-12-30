@@ -760,6 +760,8 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  *     that it declares nothing (an empty public snapshot);
  *   - records published into a site (`op: "publish_records"`): each record, by
  *     the id the pod resolves for this reader, with its version and fields;
+ *   - charts published into a site (`op: "publish_charts"`): each chart, and
+ *     whether the public keeps reading it live;
  *   - a copy of a view for one person (`op: "share_view"`): who, and what goes.
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
@@ -877,6 +879,62 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       "siteId",
       "entityIds",
       "records",
+      "workspaceId",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (
+    data.op === "publish_charts" &&
+    Array.isArray(data.charts) &&
+    data.charts.every((c) => typeof c?.fingerprint === "string")
+  ) {
+    rows.push({
+      path: "audience",
+      label: "Who can see them",
+      after: "Anyone who opens the site",
+    });
+    (data.charts as Array<Record<string, unknown>>).forEach((c, i) => {
+      const at = (key: string) => `charts.${i}.${key}`;
+      rows.push(
+        {
+          path: at("title"),
+          label: `Chart ${i + 1}`,
+          after: c.title ?? "A chart with no name",
+        },
+        {
+          path: at("mode"),
+          label: "Numbers",
+          after:
+            c.mode === "live"
+              ? "Stays live: the public sees the numbers of the moment, read with your access, until it is taken off the site"
+              : c.reads === null
+                ? "A fixed copy of the numbers it holds"
+                : "A fixed copy, read when you approve",
+        }
+      );
+      if (c.reads !== null) {
+        rows.push({
+          path: at("reads"),
+          label: "Reads",
+          after:
+            c.reads === "*" ? "Every record you can see in the space" : c.reads,
+        });
+      }
+      if (Array.isArray(c.settings) && c.settings.length > 0) {
+        rows.push({
+          path: at("settings"),
+          label: "Settings",
+          after: c.settings,
+        });
+      }
+    });
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "siteId",
+      "charts",
       "workspaceId",
     ]) {
       replaces.add(key);

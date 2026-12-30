@@ -390,6 +390,120 @@ describe("live charts", () => {
   });
 });
 
+describe("what may leave", () => {
+  it("data holding a UUID is refused at publish", async () => {
+    const leaky = await cell({
+      cellType: "chart-bar",
+      name: "Leaky",
+      config: { data: [{ label: randomUUID(), value: 1 }] },
+    });
+    const e = await errOf(
+      publish([{ cellInstanceId: leaky, mode: "snapshot" }])
+    );
+    expect(e?.code).toBe("BAD_REQUEST");
+    expect(e?.message).toMatch(/internal ids/);
+  });
+
+  it("the chart's space must allow views publicly; the chart must live in the site's home", async () => {
+    const elsewhere = await cell({
+      cellType: "sillage-histogram",
+      name: "Elsewhere",
+      config: HISTO,
+      workspaceId: W2,
+    });
+    expect(
+      (await errOf(publish([{ cellInstanceId: elsewhere, mode: "snapshot" }])))
+        ?.code
+    ).toBe("BAD_REQUEST");
+
+    await owner.setPolicy({ workspaceId: W, policy: sitePolicy() });
+    const denied = await errOf(
+      publish([{ cellInstanceId: id.histo!, mode: "snapshot" }])
+    );
+    expect(denied?.code).toBe("FORBIDDEN");
+    await owner.setPolicy({
+      workspaceId: W,
+      policy: sitePolicy({ viewRead: "direct" }),
+    });
+  });
+
+  it("the list: every live chart, newest first, no props and no data", async () => {
+    const r = await list();
+    expect(r.status).toBe(200);
+    expect(r.cache).toBe("no-cache");
+    expect(r.json.total).toBe(3);
+    for (const item of r.json.items) {
+      expect(Object.keys(item).sort()).toEqual(
+        ["cellKey", "mode", "publicId", "publishedOn", "slug", "title"].sort()
+      );
+    }
+    expect(r.json.items.map((i: any) => i.slug).sort()).toEqual([
+      "delais-de-paiement",
+      "marches-par-statut",
+      "statuts-figes",
+    ]);
+    expect(r.text).not.toMatch(UUID_RE);
+  });
+});
+
+describe("uniform miss", () => {
+  it("unknown slug, malformed ref, a record's slug, an unknown token: the byte-identical 404", async () => {
+    for (const r of [
+      await chart("no-such-chart"),
+      await chart("Not A Slug!"),
+      await chart("p_0000000000000000"),
+      await chart("alpha"), // a RECORD of the site, not a chart
+      await get(`/public/sites/not-a-token/charts/delais-de-paiement`),
+      await get(`/public/sites/not-a-token/charts`),
+    ]) {
+      expect(r.status).toBe(404);
+      expect(r.text).toBe(MISS);
+      expect(r.cache).toBe("no-cache");
+    }
+    // ...and a chart is never served as a record of a collection.
+    const asRecord = await get(
+      `/public/sites/${token}/collections/paper/delais-de-paiement`
+    );
+    expect(asRecord.status).toBe(404);
+  });
+
+  it("an unpublished chart and a deleted cell 404 at once; publishing again restores the same URL", async () => {
+    const before = await chart("statuts-figes");
+    expect(before.status).toBe(200);
+    await owner.unpublishChartsFromSite({
+      siteId,
+      cellInstanceIds: [id.frozen!],
+    });
+    expect((await chart("statuts-figes")).text).toBe(MISS);
+    expect((await list()).json.total).toBe(2);
+    await publish([{ cellInstanceId: id.frozen!, mode: "snapshot" }]);
+    expect((await chart("statuts-figes")).json.publicId).toBe(
+      before.json.publicId
+    );
+
+    await world.q(`delete from cell_instances where id = $1`, [id.frozen]);
+    expect((await chart("statuts-figes")).text).toBe(MISS);
+    expect((await chart(before.json.publicId)).text).toBe(MISS);
+  });
+
+  it("the home space's switch closed: 403 on a live chart, a miss stays 404", async () => {
+    await owner.setPublicDoors({ workspaceId: W, enabled: false });
+    const closed = await chart("delais-de-paiement");
+    expect(closed.status).toBe(403);
+    expect(closed.text).toContain("public_doors_disabled");
+    expect((await chart("no-such-chart")).status).toBe(404);
+    await owner.setPublicDoors({ workspaceId: W, enabled: true });
+    expect((await chart("delais-de-paiement")).status).toBe(200);
+  });
+
+  it("a site back to draft 404s on both chart doors", async () => {
+    await owner.unpublishSite({ siteId });
+    expect((await chart("delais-de-paiement")).text).toBe(MISS);
+    expect((await list()).text).toBe(MISS);
+  });
+});
+
+// Last: it leaves its charts on the site the blocks above count.
 describe("a chart approved is the chart that was reviewed", () => {
   const AG = randomUUID();
   const agent = sharesRouter.createCaller({
@@ -554,118 +668,5 @@ describe("a chart approved is the chart that was reviewed", () => {
     });
     expect(await memberOf(changing)).toBeUndefined();
     expect(await memberOf(steady)).toBeUndefined();
-  });
-});
-
-describe("what may leave", () => {
-  it("data holding a UUID is refused at publish", async () => {
-    const leaky = await cell({
-      cellType: "chart-bar",
-      name: "Leaky",
-      config: { data: [{ label: randomUUID(), value: 1 }] },
-    });
-    const e = await errOf(
-      publish([{ cellInstanceId: leaky, mode: "snapshot" }])
-    );
-    expect(e?.code).toBe("BAD_REQUEST");
-    expect(e?.message).toMatch(/internal ids/);
-  });
-
-  it("the chart's space must allow views publicly; the chart must live in the site's home", async () => {
-    const elsewhere = await cell({
-      cellType: "sillage-histogram",
-      name: "Elsewhere",
-      config: HISTO,
-      workspaceId: W2,
-    });
-    expect(
-      (await errOf(publish([{ cellInstanceId: elsewhere, mode: "snapshot" }])))
-        ?.code
-    ).toBe("BAD_REQUEST");
-
-    await owner.setPolicy({ workspaceId: W, policy: sitePolicy() });
-    const denied = await errOf(
-      publish([{ cellInstanceId: id.histo!, mode: "snapshot" }])
-    );
-    expect(denied?.code).toBe("FORBIDDEN");
-    await owner.setPolicy({
-      workspaceId: W,
-      policy: sitePolicy({ viewRead: "direct" }),
-    });
-  });
-
-  it("the list: every live chart, newest first, no props and no data", async () => {
-    const r = await list();
-    expect(r.status).toBe(200);
-    expect(r.cache).toBe("no-cache");
-    expect(r.json.total).toBe(3);
-    for (const item of r.json.items) {
-      expect(Object.keys(item).sort()).toEqual(
-        ["cellKey", "mode", "publicId", "publishedOn", "slug", "title"].sort()
-      );
-    }
-    expect(r.json.items.map((i: any) => i.slug).sort()).toEqual([
-      "delais-de-paiement",
-      "marches-par-statut",
-      "statuts-figes",
-    ]);
-    expect(r.text).not.toMatch(UUID_RE);
-  });
-});
-
-describe("uniform miss", () => {
-  it("unknown slug, malformed ref, a record's slug, an unknown token: the byte-identical 404", async () => {
-    for (const r of [
-      await chart("no-such-chart"),
-      await chart("Not A Slug!"),
-      await chart("p_0000000000000000"),
-      await chart("alpha"), // a RECORD of the site, not a chart
-      await get(`/public/sites/not-a-token/charts/delais-de-paiement`),
-      await get(`/public/sites/not-a-token/charts`),
-    ]) {
-      expect(r.status).toBe(404);
-      expect(r.text).toBe(MISS);
-      expect(r.cache).toBe("no-cache");
-    }
-    // ...and a chart is never served as a record of a collection.
-    const asRecord = await get(
-      `/public/sites/${token}/collections/paper/delais-de-paiement`
-    );
-    expect(asRecord.status).toBe(404);
-  });
-
-  it("an unpublished chart and a deleted cell 404 at once; publishing again restores the same URL", async () => {
-    const before = await chart("statuts-figes");
-    expect(before.status).toBe(200);
-    await owner.unpublishChartsFromSite({
-      siteId,
-      cellInstanceIds: [id.frozen!],
-    });
-    expect((await chart("statuts-figes")).text).toBe(MISS);
-    expect((await list()).json.total).toBe(2);
-    await publish([{ cellInstanceId: id.frozen!, mode: "snapshot" }]);
-    expect((await chart("statuts-figes")).json.publicId).toBe(
-      before.json.publicId
-    );
-
-    await world.q(`delete from cell_instances where id = $1`, [id.frozen]);
-    expect((await chart("statuts-figes")).text).toBe(MISS);
-    expect((await chart(before.json.publicId)).text).toBe(MISS);
-  });
-
-  it("the home space's switch closed: 403 on a live chart, a miss stays 404", async () => {
-    await owner.setPublicDoors({ workspaceId: W, enabled: false });
-    const closed = await chart("delais-de-paiement");
-    expect(closed.status).toBe(403);
-    expect(closed.text).toContain("public_doors_disabled");
-    expect((await chart("no-such-chart")).status).toBe(404);
-    await owner.setPublicDoors({ workspaceId: W, enabled: true });
-    expect((await chart("delais-de-paiement")).status).toBe(200);
-  });
-
-  it("a site back to draft 404s on both chart doors", async () => {
-    await owner.unpublishSite({ siteId });
-    expect((await chart("delais-de-paiement")).text).toBe(MISS);
-    expect((await list()).text).toBe(MISS);
   });
 });
