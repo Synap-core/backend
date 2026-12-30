@@ -546,7 +546,9 @@ describe("one person, one page, from the invite to the page", () => {
     );
     expect(wire).not.toContain(SRC_TITLE);
     expect(wire).not.toContain("@example.test");
+    expect(page.copy).toBeNull();
     expect(Object.keys(page).sort()).toEqual([
+      "copy",
       "page",
       "sharedAt",
       "sharedBy",
@@ -845,6 +847,31 @@ describe("a new account", () => {
     expect(out.status).toBe(404);
     expect(h.deletedIdentities).toContain(h.nextIdentity);
     expect(await count(`users where id=$1`, [h.nextIdentity])).toBe(0);
+  });
+
+  it("a stopped page keeps nothing of what was sent", async () => {
+    const p = await joined();
+    const kept = async () =>
+      (
+        await q<{ kept: Record<string, unknown> }>(
+          `select published_properties as kept from resource_shares where id=$1`,
+          [p.shareId]
+        )
+      ).rows[0]!.kept;
+    expect(Object.keys(await kept()).length).toBeGreaterThan(0);
+    await shares(A).unsharePage({ shareId: p.shareId });
+    expect(await kept()).toEqual({});
+  });
+
+  it("a page stays shared when the person who sent it leaves: its space's admin can stop it", async () => {
+    const p = await joined();
+    expect(await revokePageSharesOf(A, AD)).toBe(0);
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
+    expect(await codeOf(shares(AD).unsharePage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
   });
 
   it("access that ends takes back every page sent to them, accepted or not", async () => {

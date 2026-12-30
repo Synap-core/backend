@@ -39192,6 +39192,11 @@ export interface SharedPage {
 	/** Who sent it, by name; null when the account has none. Never an address. */
 	sharedBy: string | null;
 	sharedAt: Date;
+	/** A copy of a view: how many rows it holds, and whether the view has more. */
+	copy: {
+		more: boolean;
+		rows: number;
+	} | null;
 }
 export interface PageSharePerson {
 	shareId: string;
@@ -39219,6 +39224,92 @@ export interface PageShareListing {
 	allowed: boolean;
 	people: PageSharePerson[];
 	truncated: boolean;
+}
+/** A column every record has, named by the reader's language. */
+export type CoreColumn = "created" | "title" | "updated";
+/** What a copy would hold, shown before it goes. */
+export interface ViewCopyPreview {
+	rows: number;
+	/** The view has more rows than a copy holds. */
+	more: boolean;
+	columns: Array<{
+		core: CoreColumn | null;
+		key: string;
+		label: string;
+	}>;
+	/** Shown by the view, never copied. */
+	leftOut: string[];
+}
+export type ViewPersonStanding = 
+/** The sharer's own address. */
+{
+	mode: "self";
+}
+/**
+ * `here`: somebody on this pod, but the view is in no space, so it can't be
+ * opened to them live.
+ */
+ | {
+	copy: ViewCopyPreview;
+	here: boolean;
+	mode: "copy";
+} | {
+	here: boolean;
+	mode: "no_copy";
+	why: "filter" | "nothing" | "policy" | "type";
+}
+/** They open it now. `rows`: of the rows the sharer sees, how many they do. */
+ | {
+	mode: "live";
+	rows: {
+		more: boolean;
+		of: number;
+		seen: number;
+	} | null;
+}
+/**
+ * They can't open it yet. `add`: the sharer may add them to its space, which
+ * opens ALL of it. `copy`: the smaller choice, when a copy can be made.
+ */
+ | {
+	add: {
+		userId: string;
+	} | null;
+	admins: string[];
+	copy: ViewCopyPreview | null;
+	mode: "live_blocked";
+	space: {
+		id: string;
+		name: string;
+	};
+};
+export type ViewCopyResult = {
+	proposalId: string;
+	status: "proposed";
+} | {
+	copy: ViewCopyPreview;
+	email: string;
+	person: PagePersonInvite;
+	rowsWritten: number;
+	shareId: string;
+	status: "created" | "exists" | "updated";
+};
+export interface ViewCopyPerson {
+	shareId: string;
+	email: string;
+	name: string | null;
+	/** `invite_expired`: never joined, and their link no longer works. */
+	status: "invite_expired" | "invited" | "joined";
+	sharedAt: Date | null;
+}
+/** One copy somebody sent of a view that is in no space. */
+export interface LooseViewCopy {
+	shareId: string;
+	/** Who has it. */
+	email: string;
+	/** Who sent it, by name; null when the account has none. */
+	sentBy: string | null;
+	sharedAt: Date | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -80681,6 +80772,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicDoorsState;
 		}>;
+		listLooseViewCopies: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				copies: LooseViewCopy[];
+				truncated: boolean;
+			};
+		}>;
 		listPageShares: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -80698,8 +80797,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: ShareListing;
 		}>;
+		listViewCopies: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				viewId: string;
+			};
+			meta: object;
+			output: {
+				people: ViewCopyPerson[];
+				truncated: boolean;
+			};
+		}>;
 		openPage: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				locale?: "en" | "fr" | undefined;
 				shareId: string;
 			};
 			meta: object;
@@ -80942,6 +81052,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PageShareResult;
 		}>;
+		shareViewCopy: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				columns: string[];
+				email: string;
+				reasoning?: string | undefined;
+				viewId: string;
+			};
+			meta: object;
+			output: ViewCopyResult;
+		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({
 				siteId: string;
@@ -81029,6 +81149,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PageShareResult;
+		}>;
+		viewPerson: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				email: string;
+				viewId: string;
+			};
+			meta: object;
+			output: ViewPersonStanding;
 		}>;
 	}>>;
 	signal: import("@trpc/server").TRPCBuiltRouter<{

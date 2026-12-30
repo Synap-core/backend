@@ -1,5 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildProposalChanges } from "./changes.js";
+
+const shareView = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/share-view-as-filed.json", import.meta.url),
+    "utf8"
+  )
+) as {
+  data: Record<string, unknown> & { copy: Record<string, unknown> };
+  review: { changes: unknown[] };
+};
 
 /**
  * An HTML page's review card says what the page reads, when approving also
@@ -145,5 +156,36 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
     expect(String(rows.get("pageReads.public")?.after)).toContain(
       "holds no data"
     );
+  });
+});
+
+describe("buildProposalChanges — a copy of a view for one person", () => {
+  it("who gets it and exactly what goes, each once, and no raw payload", () => {
+    const changes = buildProposalChanges(shareView.data, "create");
+    // The fixture is what the console's picture of this card is drawn from.
+    expect(
+      changes.map(({ path, label, operation, after }) => ({
+        path,
+        label,
+        operation,
+        after,
+      }))
+    ).toEqual(shareView.review.changes);
+  });
+
+  it("more rows than a copy holds is said", () => {
+    const rows = byPath(
+      buildProposalChanges(
+        {
+          ...shareView.data,
+          copy: { ...shareView.data.copy, rows: 500, more: true, leftOut: [] },
+        },
+        "create"
+      )
+    );
+    expect(rows.get("copy.rows")?.after).toBe(
+      "The first 500; the view has more"
+    );
+    expect(rows.has("copy.leftOut")).toBe(false);
   });
 });

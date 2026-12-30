@@ -17,7 +17,14 @@
  * reads call too, and a frame's context, `surface-context.ts`).
  */
 
-import { db, getRequestGrant, verifyPermission } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  getRequestGrant,
+  verifyPermission,
+  views,
+  type SQL,
+} from "@synap/database";
 
 /** `metadata`: sharing put this view in its project; unsharing takes it out. */
 export const SHARE_PIN_KEY = "exposurePinnedProject";
@@ -73,16 +80,23 @@ export async function viewPinFor(
 }
 
 /**
- * The metadata a client sent, with {@link SHARE_PIN_KEY} as the POD holds it
- * (`stored`: the row's, nothing for a new view). Only the share door writes
- * it: a client could otherwise lift a project's filter, or drop the mark that
- * lets unsharing take the view back out.
+ * The metadata a client sent, without {@link SHARE_PIN_KEY}: only the share
+ * door writes it. A client could otherwise lift a project's filter, or drop the
+ * mark that lets unsharing take the view back out.
  */
-export function withStoredSharePin(
-  sent: Record<string, unknown>,
-  stored?: unknown
+export function withoutSharePin(
+  sent: Record<string, unknown>
 ): Record<string, unknown> {
   const { [SHARE_PIN_KEY]: _sent, ...rest } = sent;
-  const held = bag(stored)[SHARE_PIN_KEY];
-  return held === undefined ? rest : { ...rest, [SHARE_PIN_KEY]: held };
+  return rest;
+}
+
+/**
+ * The same, for an UPDATE of a stored view: with the mark as the ROW holds it
+ * when the write lands. In SQL, never from the row the caller read: a share
+ * made between that read and this write would lose its mark.
+ */
+export function metadataKeepingSharePin(sent: Record<string, unknown>): SQL {
+  const held = drizzleSql`CASE WHEN jsonb_typeof(${views.metadata}) = 'object' THEN ${views.metadata} -> ${SHARE_PIN_KEY}::text END`;
+  return drizzleSql`${JSON.stringify(withoutSharePin(sent))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${SHARE_PIN_KEY}::text, ${held}))`;
 }
