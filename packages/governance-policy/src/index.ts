@@ -2154,7 +2154,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // 1. CBAC capability allowlist (empty/absent = unrestricted).
   const caps = input.agentCapabilities;
   const kinds = input.subjectKinds?.length
-    ? input.subjectKinds
+    ? input.subjectKinds.slice(0, 1)
     : [input.subjectKind ?? input.subjectProfileSlug];
   const outside =
     caps && caps.length > 0

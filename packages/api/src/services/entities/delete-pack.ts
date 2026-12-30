@@ -250,7 +250,7 @@ export async function proposeEntityDeletions(
         sessionId: ctx.sessionId ?? undefined,
         data: { id: row.id },
       }).then((verdict) =>
-        verdict.decision === "deny"
+        verdict.decision === "deny" && !verdict.reason
           ? (verdict.reason ?? "Refused by a rule")
           : null
       );
