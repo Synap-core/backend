@@ -314,6 +314,7 @@ describe("the update plan of an agent template", () => {
       worker: "same",
       tried: "updates",
       detect: "both",
+      installPackage: "same",
       wake: "updates",
       practices: "yours",
       toolProfile: "same",

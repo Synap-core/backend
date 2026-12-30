@@ -132,6 +132,7 @@ describe("every field is kept in the stored shape", () => {
       worker: false,
       tried: false,
       detect: null,
+      installPackage: null,
       wake: null,
       practices: { skills: ["synap"] },
       mcp: null,

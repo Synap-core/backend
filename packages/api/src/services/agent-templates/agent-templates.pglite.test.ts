@@ -229,6 +229,7 @@ describe("D8 — the catalog installs every official agent template on the pod",
       worker: true,
       tried: true,
       detect: { bins: ["claude"] },
+      installPackage: null,
       wake: claude!.wake,
       practices: { skills: ["synap"] },
       // No starting tool surface named: the pod's default (d812debd).

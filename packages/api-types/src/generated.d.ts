@@ -69340,6 +69340,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;

@@ -3458,6 +3458,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   },
   {
     table: "agent_templates",
+    column: "install_package",
+    addedBy: "0603_agent_template_install_package.sql",
+  },
+  {
+    table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
   },
