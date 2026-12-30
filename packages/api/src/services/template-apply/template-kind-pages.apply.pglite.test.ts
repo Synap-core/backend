@@ -160,3 +160,5 @@ describe("a template's page for its kind, through applyTemplate", () => {
     expect(await pageOf(ws)).toBe("cell:elsewhere:theirs");
   });
 });
+
+// control: re-selected so the run reads it
