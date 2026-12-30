@@ -2511,8 +2511,11 @@ export async function materializeCompositeGraph(
                 facetRow &&
                 typeof facetRow === "object"
               ) {
+                // What did not apply is said on the receipt, never only
+                // logged: the person approved this move and is told if it
+                // did not happen (`notApplied` on the op's receipt entry).
                 try {
-                  await advanceExistingFacet(
+                  const advanced = await advanceExistingFacet(
                     { updateFacet: options.facetCaller.updateFacet },
                     facetRow as AdvanceableFacet,
                     {
@@ -2523,10 +2526,25 @@ export async function materializeCompositeGraph(
                     },
                     materializeSource
                   );
+                  if (advanced === "proposed") {
+                    leaveOut(
+                      opIndex,
+                      `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: the move waits for review.`
+                    );
+                  } else if (advanced === "unjudged") {
+                    leaveOut(
+                      opIndex,
+                      `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: its stages have no order to move forward in.`
+                    );
+                  }
                 } catch (err) {
                   logger.warn(
                     { err, facetId, profileSlug: facetOp.profileSlug },
                     "Composite facet advance failed (role kept at its stage)"
+                  );
+                  leaveOut(
+                    opIndex,
+                    `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: ${shownReason(err)}`
                   );
                 }
               }

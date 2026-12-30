@@ -1347,7 +1347,7 @@ export async function submitCaptureGraph(
   // run's capture is refused whole before anything is read or filed, as its
   // single writes are; a session whose writes are proposals decides below.
   const sessionRule = input.agentUserId
-    ? await readCaptureSessionRule(input.sessionId, input.agentUserId)
+    ? await readCaptureSessionRule(input.sessionId)
     : undefined;
   if (sessionRule) assertCaptureMayBeFiled(sessionRule);
 

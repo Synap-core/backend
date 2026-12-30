@@ -17,7 +17,11 @@ import {
   and,
   inArray,
   drizzleSql,
+  getActingAgentUserId,
+  getDelegatedTurnAgent,
 } from "@synap/database";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
+import { readStrictestSessionRule } from "../../../utils/session-governance.js";
 
 import { ErrorSchema, trpcErrorResponses } from "./_codecs/_openapi.js";
 import {
@@ -95,6 +99,32 @@ export function registerMemoryRoutes(app: HubHono): void {
         },
         400
       );
+    }
+    // An AI's fact follows the rule of the session(s) its request belongs to
+    // (the strictest wins, `readStrictestSessionRule`). A remembered fact has
+    // no review step, so in a session that asks first it is refused, never
+    // saved unseen: the agent captures it as a note instead, which is filed
+    // for review. A trial run saves nothing. (Principled default; founder may
+    // override.)
+    const aiCaller =
+      (c.get("agentUserId") as string | undefined) ??
+      getActingAgentUserId() ??
+      getDelegatedTurnAgent()?.agentUserId;
+    if (aiCaller) {
+      const rule = await readStrictestSessionRule([]);
+      if (rule.trial) {
+        return c.json({ error: TRIAL_RUN_WRITE_REFUSED_REASON }, 403);
+      }
+      if (rule.forceProposeWrites) {
+        return c.json(
+          {
+            error:
+              "This session asks for approval before each change, and a remembered fact has no review step. Nothing was saved: capture it as a note instead (synap_capture), which files it for review.",
+            code: "SESSION_ASKS_FIRST",
+          },
+          409
+        );
+      }
     }
     try {
       // Embedding is optional — if not provided, use a zero vector.

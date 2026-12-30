@@ -34,6 +34,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       select: () => ({
         from: () => ({
+          // The room read joins the session's channel; no row here has one.
+          innerJoin: () => ({ where: () => ({ limit: async () => [] }) }),
           where: () => ({
             limit: async () => {
               if (shouldThrow) throw new Error("db down");

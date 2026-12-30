@@ -209,6 +209,8 @@ const asPerson = () =>
 let ACME = "";
 let ADA = "";
 let LEAD_FACET = "";
+let OTHER = "";
+let BOB = "";
 
 beforeAll(async () => {
   const tables = allSchemaTables();
@@ -298,6 +300,24 @@ beforeAll(async () => {
   });
   expect(lead.status).toBe("attached");
   LEAD_FACET = lead.facetId;
+  // For what does not apply: another lead, and a contact removed later.
+  OTHER = (
+    await asPerson().create({ profileSlug: "company", title: "Other SA" })
+  ).id;
+  const otherLead = await asPerson().attachFacet({
+    entityId: OTHER,
+    profileSlug: "lead",
+    status: "new",
+    properties: { stage: "new" },
+  });
+  expect(otherLead.status).toBe("attached");
+  BOB = (
+    await asPerson().create({
+      profileSlug: "person",
+      title: "Bob Contact",
+      properties: { phone: "+33 1 11 11 11 11" },
+    })
+  ).id;
 }, 180_000);
 
 beforeEach(async () => {
@@ -467,5 +487,91 @@ describe("a capture follows the session's proposal rule", () => {
     });
     expect(await proposalRows()).toEqual([]);
     expect(await notesTitled("Visit report — trial")).toBe(0);
+  }, 120_000);
+
+  it("approving tells the person exactly what did not apply: a stage that could not move, an update whose record is gone", async () => {
+    const filed = await runWithActingAgent(AGENT, () =>
+      submitCaptureGraph({
+        userId: HUMAN,
+        agentUserId: AGENT,
+        workspaceId: null,
+        source: "agent",
+        sessionId: FORCED,
+        summary: "Visit with misses",
+        entities: [
+          {
+            ref: "note",
+            profileSlug: "note",
+            title: "Visit report — misses",
+            properties: {},
+          },
+          {
+            ref: "other",
+            profileSlug: "company",
+            existingEntityId: OTHER,
+            facets: [
+              {
+                profileSlug: "lead",
+                // Not a stage of the role: the move cannot be made.
+                status: "won",
+                properties: { stage: "won" },
+                advanceExisting: true,
+              },
+            ],
+          },
+        ],
+        plan: {
+          updates: [
+            {
+              op: "update_entity",
+              ref: "bob",
+              entityId: BOB,
+              patch: { properties: { phone: "+33 6 99 99 99 99" } },
+            },
+          ],
+        },
+      } as Parameters<typeof submitCaptureGraph>[0])
+    );
+    // The record the update names is removed before the person approves.
+    await q(`update entities set deleted_at = now() where id = $1`, [BOB]);
+
+    await proposalsRouter
+      .createCaller({
+        db,
+        authenticated: true,
+        userId: HUMAN,
+        workspaceId: null,
+      } as never)
+      .approve({ proposalId: filed.proposalId } as never)
+      .catch(() => undefined);
+
+    const { rows } = await q<{ receipt: unknown }>(
+      `select data->'materialized'->'receipt' as receipt from proposals where id = $1`,
+      [filed.proposalId]
+    );
+    const receipt = (rows[0]?.receipt ?? []) as Array<{
+      op: string;
+      opIndex: number;
+      state: string;
+      reason?: string;
+      notApplied?: string[];
+    }>;
+    // The note landed; the misses are each named, never a silent skip.
+    expect(await notesTitled("Visit report — misses")).toBe(1);
+    const company = receipt.find(
+      (e) => e.op === "create_entity" && e.notApplied?.length
+    );
+    expect(company?.notApplied?.join(" ")).toMatch(
+      /lead stage did not move to won/
+    );
+    const update = receipt.find((e) => e.op === "update_entity");
+    expect(update?.state).toBe("skipped");
+    expect(update?.reason).toBeTruthy();
+    // And what did not apply did not change: the role kept its stage.
+    const { rows: other } = await q<{ properties: Record<string, unknown> }>(
+      `select properties from entity_facets where entity_id = $1`,
+      [OTHER]
+    );
+    expect(other[0]!.properties.stage).toBe("new");
   }, 120_000);
 });

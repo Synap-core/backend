@@ -39,7 +39,7 @@ import type { Context, Next } from "hono";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import { runWithNamedSession } from "@synap/database";
-import { readSessionOwnership } from "../../../utils/session-governance.js";
+import { readSessionAccess } from "../../../utils/session-governance.js";
 import { PG_UUID_RE } from "../rest/_codecs/_openapi.js";
 
 const logger = createLogger({ module: "hub-protocol-session" });
@@ -68,8 +68,21 @@ async function focusSessionOwnership(
   userId: string,
   sessionId: string
 ): Promise<"owned" | "not-owned" | "unread"> {
+  const access = await focusSessionAccess(userId, sessionId);
+  return access === "owned" || access === "unread" ? access : "not-owned";
+}
+
+/**
+ * May the caller name this session: theirs (`owned`), one whose room they may
+ * write in (`room`: a second member's turn in a shared room names the owner's
+ * session), or neither. `unread` when the read failed.
+ */
+async function focusSessionAccess(
+  userId: string,
+  sessionId: string
+): Promise<"owned" | "room" | "none" | "unread"> {
   try {
-    return await readSessionOwnership(userId, sessionId);
+    return await readSessionAccess(userId, sessionId);
   } catch (err) {
     logger.warn(
       { err, sessionId },
@@ -79,9 +92,12 @@ async function focusSessionOwnership(
   }
 }
 
-/** What a session handle a caller named comes to. */
+/**
+ * What a session handle a caller named comes to: `named` (theirs, or one whose
+ * room they may write in, whose rule then holds their writes) or refused.
+ */
 export type SessionHandleVerdict =
-  | { kind: "owned"; sessionId: string }
+  | { kind: "named"; sessionId: string; access: "owned" | "room" }
   | {
       kind: "refused";
       status: 400 | 403 | 503;
@@ -106,9 +122,11 @@ export async function verifySessionHandle(
       error: "The session named on this request is not a session id.",
     };
   }
-  const ownership = await focusSessionOwnership(userId, handle);
-  if (ownership === "owned") return { kind: "owned", sessionId: handle };
-  if (ownership === "unread") {
+  const access = await focusSessionAccess(userId, handle);
+  if (access === "owned" || access === "room") {
+    return { kind: "named", sessionId: handle, access };
+  }
+  if (access === "unread") {
     return {
       kind: "refused",
       status: 503,
@@ -126,7 +144,7 @@ export async function verifySessionHandle(
     status: 403,
     code: "SESSION_NOT_YOURS",
     error:
-      "The session named on this request is not yours. Name your own session, or none.",
+      "The session named on this request is not yours, and you do not take part in its room. Name your own session, or none.",
   };
 }
 
@@ -154,7 +172,7 @@ export async function resolveHubSessionHeader(
   userId: string | undefined
 ): Promise<string | undefined> {
   const verdict = await verifyHubSessionHeader(rawHeader, userId);
-  return verdict?.kind === "owned" ? verdict.sessionId : undefined;
+  return verdict?.kind === "named" ? verdict.sessionId : undefined;
 }
 
 /**
@@ -176,7 +194,7 @@ export async function sessionMiddleware(
         verdict.status
       );
     }
-    if (verdict?.kind === "owned") {
+    if (verdict?.kind === "named") {
       c.set("sessionId", verdict.sessionId);
       // The governance gate files into it too when a route's own call
       // passes no session (most do not forward `ctx.sessionId`).
@@ -202,7 +220,7 @@ export async function requireOwnedSessionHandle(
   if (verifiedHandle) return verifiedHandle;
   if (!bodyHandle) return undefined;
   const verdict = await verifySessionHandle(userId, bodyHandle);
-  if (verdict.kind === "owned") return verdict.sessionId;
+  if (verdict.kind === "named") return verdict.sessionId;
   throw new TRPCError({
     code:
       verdict.status === 400

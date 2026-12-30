@@ -1936,11 +1936,9 @@ export function registerCaptureRoutes(app: HubHono): void {
       if (denial) return c.json({ error: denial }, 403);
       // A TRIAL run stages nothing either: refused here, before the source
       // is written, as the capture core refuses the graph.
-      if (graphAgentUserId && graphSessionId) {
+      if (graphAgentUserId) {
         try {
-          assertCaptureMayBeFiled(
-            await readCaptureSessionRule(graphSessionId, graphAgentUserId)
-          );
+          assertCaptureMayBeFiled(await readCaptureSessionRule(graphSessionId));
         } catch (err) {
           return c.json(
             { error: err instanceof Error ? err.message : "Refused" },

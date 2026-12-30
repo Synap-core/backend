@@ -27,6 +27,10 @@ const SKILL = {
 };
 
 const gateInputs: Array<Record<string, unknown>> = [];
+/** The session row the ONE session read sees (`readSessionGovernanceContext`). */
+const sessionRows = vi.hoisted(() => ({
+  current: undefined as undefined | { metadata: Record<string, unknown> },
+}));
 const proposals: Array<Record<string, any>> = [];
 let gateDecision: Record<string, unknown> = {
   decision: "deny",
@@ -39,6 +43,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
+      query: {
+        focusSessions: {
+          findFirst: async () => sessionRows.current,
+        },
+      },
       select: () => ({
         from: () => ({
           where: () => ({
@@ -175,5 +184,32 @@ describe("executeCapability — an asked-first write is filed, not refused", () 
     });
     expect(out.kind).toBe("deny");
     expect(proposals).toHaveLength(0);
+  });
+});
+
+describe("executeCapability — an agent's run in a session that asks first", () => {
+  const agentRun = (sessionId: string) => {
+    sessionRows.current =
+      sessionId === "s-forced"
+        ? { metadata: { governance: { forceProposeWrites: true } } }
+        : { metadata: {} };
+    return executeCapability({
+      verbId: "gh_merge",
+      parameters: {},
+      workspaceId: WS,
+      userId: "owner-1",
+      agentUserId: "agent-1",
+      sessionId,
+    } as never);
+  };
+
+  it("hands the gate sessionAsksFirst (the session's rule) for a write verb", async () => {
+    await agentRun("s-forced");
+    expect(gateInputs[0]).toMatchObject({ sessionAsksFirst: true });
+  });
+
+  it("control: in an open session it does not", async () => {
+    await agentRun("s-open");
+    expect(gateInputs[0]).toMatchObject({ sessionAsksFirst: false });
   });
 });

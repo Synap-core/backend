@@ -26,6 +26,8 @@ import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
 import {
   readSessionGovernanceContext,
+  readStrictestSessionRule,
+  requestRuleSessionIds,
   type SessionGovernanceContext,
 } from "./session-governance.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
@@ -370,9 +372,10 @@ function isFocusSessionCriteriaUpdate(
  * gate re-derives from the session because the agent's Hub call cannot carry
  * it explicitly.
  *
- * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
- * than blocking the write — the caller's own `forcePropose` and the rest of the
- * ladder are unaffected.
+ * A lookup failure asks first (the write proposes): an unread session is never
+ * read as "no rule". It does not block the write. The rule the gate applies
+ * is the strictest of every session the write belongs to
+ * (`readStrictestSessionRule`); this read keeps the slots.
  */
 async function loadSessionGovernanceContext(
   sessionId: string
@@ -382,9 +385,11 @@ async function loadSessionGovernanceContext(
   } catch (err) {
     logger.warn(
       { err, sessionId },
-      "Failed to load session governance context — proceeding without it"
+      "Failed to load session governance context — it asks first"
     );
-    return { forceProposeWrites: false, trial: false, expectedOutputs: [] };
+    // Unread is never "no rule" (fail closed, as the capture graph): the
+    // write proposes. The rule itself is read by `readStrictestSessionRule`.
+    return { forceProposeWrites: true, trial: false, expectedOutputs: [] };
   }
 }
 
@@ -2375,16 +2380,31 @@ async function evaluatePermission(
       isAiWrite && sessionId
         ? await loadSessionGovernanceContext(sessionId)
         : null;
+    // THE RULE the write follows: the strictest of every session it belongs
+    // to (the one it names, the one the caller named at the door, the run it
+    // comes from; `readStrictestSessionRule`). A session that cannot be read
+    // asks first. So naming another session, or a body handle beating the
+    // header, never takes a run's write out of its own session's rule.
+    const ruleSessionIds = [sessionId, ...requestRuleSessionIds()];
+    const sessionRule = isAiWrite
+      ? await readStrictestSessionRule([sessionId], {
+          ...(sessionId && sessionGovernance
+            ? { known: new Map([[sessionId, sessionGovernance]]) }
+            : {}),
+        })
+      : null;
     // A TRIAL run (the rule lab): nothing it writes may land, whatever a rule
     // or a floor would say. Its session's OWN row (stage, progress, close) is
     // its bookkeeping, not an output, and goes on. The capability gate and the
     // send door refuse its runs and sends on their own read, which fails
-    // closed; this read stays best-effort like the stamp above.
+    // closed.
     if (
-      sessionGovernance?.trial &&
+      sessionRule?.trial &&
       !(
         subjectType === "focus_session" &&
-        (data as { id?: unknown } | undefined)?.id === sessionId
+        ruleSessionIds.includes(
+          (data as { id?: unknown } | undefined)?.id as string
+        )
       )
     ) {
       return { denied: true, reason: TRIAL_RUN_WRITE_REFUSED_REASON };
@@ -2443,8 +2463,8 @@ async function evaluatePermission(
     const effectiveForcePropose =
       opts.forcePropose === true || isLooseningSettingsChange
         ? true
-        : sessionGovernance && !opts.ignoreSessionForcePropose
-          ? sessionGovernance.forceProposeWrites
+        : sessionRule && !opts.ignoreSessionForcePropose
+          ? sessionRule.forceProposeWrites
           : false;
     // The force is the SESSION's alone (no door forced it): the card says the
     // session asks for approval (rung 2.1's own words), never the generic

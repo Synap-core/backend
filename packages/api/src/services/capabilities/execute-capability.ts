@@ -32,6 +32,7 @@
  *     claims WINDOWED (so a later identical run is not blocked forever).
  */
 
+import { readStrictestSessionRule } from "../../utils/session-governance.js";
 import { withoutGuidesTold } from "./guides-left-off.js";
 import {
   enhanceFor,
@@ -925,10 +926,20 @@ export async function executeCapability(input: {
     }
   }
 
+  // An agent's run inside a session that asks first (the strictest rule of
+  // every session the request belongs to): every write verb is held as a
+  // proposal, an outward send included (principled default, founder may
+  // override). A read runs.
+  const sessionAsksFirst =
+    !!input.agentUserId &&
+    !autoRuns &&
+    (await readStrictestSessionRule([input.sessionId])).forceProposeWrites;
+
   const decision = await gateCapabilityExecution({
     capabilityKind: "skill",
     capabilityId: skillRow.id,
     skill: skillRow,
+    sessionAsksFirst,
     actorUserId: userId,
     agentUserId: input.agentUserId ?? null,
     workspaceId,

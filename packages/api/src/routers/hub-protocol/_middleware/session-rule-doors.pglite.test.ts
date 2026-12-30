@@ -104,6 +104,7 @@ import { sessionMiddleware } from "./session.js";
 import { registerEntitiesRoutes } from "../rest/entities.js";
 import { registerRelationsRoutes } from "../rest/relations.js";
 import { registerDocumentsRoutes } from "../rest/documents.js";
+import { registerMemoryRoutes } from "../rest/memory.js";
 import type { HubVariables } from "../rest/_shared.js";
 
 const HUMAN = randomUUID();
@@ -115,23 +116,33 @@ const ACME = randomUUID();
 const DOC = randomUUID();
 const LEAD_FACET = randomUUID();
 const DOC_KEY = `${HUMAN}/document/${DOC}.md`;
+// A shared room: the forced session's channel, its owner and a second member
+// whose own agent answers there; and a stranger to it.
+const ROOM = randomUUID();
+const MEMBER = randomUUID();
+const MEMBER_AGENT = randomUUID();
+const MEMBER_NOTE = randomUUID();
+const STRANGER = randomUUID();
+const STRANGER_AGENT = randomUUID();
+const ME = { userId: HUMAN, agentUserId: AGENT };
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** The Hub as an agent key reaches it: the person, the agent, the scopes. */
-function hubApp() {
+function hubApp(who: { userId: string; agentUserId: string } = ME) {
   const app = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
-    c.set("userId", HUMAN);
-    c.set("agentUserId", AGENT);
+    c.set("userId", who.userId);
+    c.set("agentUserId", who.agentUserId);
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
-    return runWithActingAgent(AGENT, () => next());
+    return runWithActingAgent(who.agentUserId, () => next());
   });
   app.use("*", sessionMiddleware);
   registerEntitiesRoutes(app);
   registerRelationsRoutes(app);
   registerDocumentsRoutes(app);
+  registerMemoryRoutes(app);
   return app;
 }
 
@@ -139,9 +150,10 @@ async function send(
   method: string,
   path: string,
   body: unknown,
-  sessionId: string
+  sessionId: string,
+  who: { userId: string; agentUserId: string } = ME
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await hubApp().request(path, {
+  const res = await hubApp(who).request(path, {
     method,
     headers: { "content-type": "application/json", "x-session-id": sessionId },
     body: JSON.stringify(body),
@@ -276,6 +288,32 @@ beforeAll(async () => {
             ($2, $3, 'Open run', 'active', '{}'::jsonb)`,
     [FORCED, OPEN, HUMAN]
   );
+  // The shared room: the forced session lives in it.
+  await q(
+    `insert into users (id, email, name, user_type, agent_metadata, created_by_user_id)
+     values ($1, 'm@x.test', 'Member', 'human', null, null),
+            ($2, 'ma@x.test', 'Member agent', 'agent', '{}'::jsonb, $1),
+            ($3, 's@x.test', 'Stranger', 'human', null, null),
+            ($4, 'sa@x.test', 'Stranger agent', 'agent', '{}'::jsonb, $3)`,
+    [MEMBER, MEMBER_AGENT, STRANGER, STRANGER_AGENT]
+  );
+  await q(
+    `insert into channels (id, user_id, workspace_id, title, channel_type) values ($1, $2, null, 'Visit room', 'group')`,
+    [ROOM, HUMAN]
+  );
+  await q(
+    `insert into channel_members (id, channel_id, member_id, member_kind, role) values (gen_random_uuid(), $1, $2, 'human', 'member')`,
+    [ROOM, MEMBER]
+  );
+  await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+    ROOM,
+    FORCED,
+  ]);
+  await q(
+    `insert into entities (id, user_id, type, profile_id, title, workspace_id, properties, created_at)
+     values ($1, $2, 'note', (select id from profiles where slug = 'note'), 'Member note', null, '{}', now() - interval '1 day')`,
+    [MEMBER_NOTE, MEMBER]
+  );
 }, 180_000);
 
 const proposalsOf = async (sessionId: string) =>
@@ -328,5 +366,92 @@ describe("a header the pod cannot honour is refused before any door runs", () =>
     expect(answer.status).toBe(403);
     expect(answer.body.code).toBe("SESSION_NOT_YOURS");
     expect(await WRITES["a record update"].applied("stranger")).toBe(false);
+  }, 60_000);
+});
+
+// A shared room (item 4): a second member's turn there names the room's
+// session, owned by someone else. It is accepted (their writes work), and its
+// rule holds them.
+describe("a second member of the session's room", () => {
+  it("names the room's session: the write works and is held by its rule", async () => {
+    const answer = await send(
+      "PATCH",
+      `/entities/${MEMBER_NOTE}`,
+      { title: "Member note, edited" },
+      FORCED,
+      { userId: MEMBER, agentUserId: MEMBER_AGENT }
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(answer.body.status).toBe("proposed");
+    const { rows } = await q<{ title: string }>(
+      `select title from entities where id = $1`,
+      [MEMBER_NOTE]
+    );
+    expect(rows[0]!.title).toBe("Member note");
+  }, 120_000);
+
+  it("control: someone outside the room is refused (403)", async () => {
+    const answer = await send(
+      "PATCH",
+      `/entities/${MEMBER_NOTE}`,
+      { title: "Stranger edit" },
+      FORCED,
+      { userId: STRANGER, agentUserId: STRANGER_AGENT }
+    );
+    expect(answer.status).toBe(403);
+    expect(answer.body.code).toBe("SESSION_NOT_YOURS");
+  }, 60_000);
+});
+
+// The strictest rule wins (item 5): a body naming another of the caller's
+// sessions never takes the write out of the session the request names.
+describe("a body session beside the header", () => {
+  it("an open session in the body does not lift the header's rule", async () => {
+    const answer = await send(
+      "PATCH",
+      `/entities/${NOTE}`,
+      { title: "Note body-escape", sessionId: OPEN },
+      FORCED
+    );
+    expect(answer.body.status, JSON.stringify(answer.body)).toBe("proposed");
+    expect(await WRITES["a record update"].applied("body-escape")).toBe(false);
+  }, 120_000);
+});
+
+// POST /memory follows the rule (item 7): a remembered fact has no review
+// step, so in a session that asks first it is refused and nothing is saved.
+describe("a remembered fact in a session that asks first", () => {
+  const facts = async () =>
+    Number(
+      (
+        await q<{ n: string }>(
+          `select count(*)::text as n from knowledge_facts where user_id = $1`,
+          [HUMAN]
+        )
+      ).rows[0]!.n
+    );
+
+  it("is refused (409 SESSION_ASKS_FIRST), nothing saved", async () => {
+    const before = await facts();
+    const answer = await send(
+      "POST",
+      "/memory",
+      { fact: "Menteo prefers visits on Tuesdays" },
+      FORCED
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body.code).toBe("SESSION_ASKS_FIRST");
+    expect(await facts()).toBe(before);
+  }, 60_000);
+
+  it("control: in an open session the rule does not refuse it", async () => {
+    const answer = await send(
+      "POST",
+      "/memory",
+      { fact: "Menteo prefers visits on Wednesdays" },
+      OPEN
+    );
+    expect(answer.status).not.toBe(409);
+    expect(answer.body.code).not.toBe("SESSION_ASKS_FIRST");
   }, 60_000);
 });

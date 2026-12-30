@@ -26,7 +26,7 @@ import {
   initialCreateStatusFloorOfSlug,
   type InitialStatusFloor,
 } from "../lifecycle/initial-status-floor.js";
-import { readSessionGovernanceContext } from "../../utils/session-governance.js";
+import { readStrictestSessionRule } from "../../utils/session-governance.js";
 import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
@@ -94,30 +94,18 @@ export interface CaptureSessionRule {
 }
 
 /**
- * Read the session a capture is written in, through the same reader the
- * single-write gate uses. An unread session is not "no rule": the graph is
+ * Read the rule a capture is written under, through the same reader the
+ * single-write gate uses: the STRICTEST of the session it names and every
+ * session of the request (the one named at the door, the run it comes from;
+ * `readStrictestSessionRule`). An unread session asks first: the graph is
  * filed for review, never applied on a guess (the floors below fail the same
  * way). A trial stamp that cannot be read is not assumed: the graph then
  * proposes, and a proposal of a trial run is still never applied unseen.
  */
 export async function readCaptureSessionRule(
-  sessionId: string | null | undefined,
-  agentUserId: string
+  sessionId: string | null | undefined
 ): Promise<CaptureSessionRule> {
-  if (!sessionId) return { forceProposeWrites: false, trial: false };
-  try {
-    const context = await readSessionGovernanceContext(sessionId);
-    return {
-      forceProposeWrites: context.forceProposeWrites,
-      trial: context.trial,
-    };
-  } catch (err) {
-    logger.warn(
-      { err, sessionId, agentUserId },
-      "capture governance: session unreadable — the graph proposes"
-    );
-    return { forceProposeWrites: true, trial: false };
-  }
+  return readStrictestSessionRule([sessionId]);
 }
 
 /**
@@ -172,8 +160,7 @@ export async function captureGraphMemberVerdict(
   // The session's proposal rule, judged by the engine itself (rung 2.1, as
   // the single-write gate passes it), so its words are the engine's too.
   const forcePropose = (
-    input.sessionRule ??
-    (await readCaptureSessionRule(input.sessionId, input.agentUserId))
+    input.sessionRule ?? (await readCaptureSessionRule(input.sessionId))
   ).forceProposeWrites;
   for (const key of keys) {
     const lifecycleMove =
