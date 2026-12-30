@@ -115,7 +115,7 @@ export async function loadSignableDocument(
 
   let readable: DocumentRow | undefined;
   try {
-    return await signableOf(await loadReadableDocument(userId, documentId));
+    readable = await loadReadableDocument(userId, documentId);
   } catch (err) {
     if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) throw err;
   }
@@ -132,7 +132,7 @@ export async function loadSignableDocument(
 
   if (opts.viaEntityId) {
     return (await hintedEntityHoldsDocument(userId, opts.viaEntityId, doc))
-      ? { id: doc.id, storageKey: doc.storageKey ?? null, mimeType: doc.mimeType ?? null }
+      ? signableOf(doc)
       : undefined;
   }
 
@@ -151,7 +151,7 @@ export async function loadSignableDocument(
       )
     ),
   });
-  return referencing ? { id: doc.id, storageKey: doc.storageKey ?? null, mimeType: doc.mimeType ?? null } : undefined;
+  return referencing ? signableOf(doc) : undefined;
 }
 
 /**
