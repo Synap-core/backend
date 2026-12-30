@@ -42,6 +42,7 @@ import type { ConsoleRole, OperationsChoice } from "../../../lib/route-policy";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { BesideHost } from "../../_lib/beside/beside-host";
 import { BesideSlot } from "../../_lib/beside/beside-panel";
+import { useDesktopWindow } from "../../_lib/desktop-window";
 import {
   useCommandBar,
   useCommandBarRole,
@@ -86,6 +87,9 @@ export function AdminShell({
 }: AdminShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const closeNav = useCallback(() => setNavOpen(false), []);
+  // One window of the desktop app: the page alone. What waits for the person
+  // (a device asking to be let in, the setup line) stays, it is not a bar.
+  const pageOnly = useDesktopWindow();
   const bar = useCommandBar();
   const openSearch = useCallback(() => bar?.open(), [bar]);
   // The needs-you reads refresh when the pod says what they count changed
@@ -102,14 +106,16 @@ export function AdminShell({
               its room beside like the side nav's (`app/_lib/beside`). */}
           <BesideHost email={operatorEmail} canSwitchOff>
             <div className="flex h-dvh min-h-0 flex-col">
-              <TopNav
-                operatorEmail={operatorEmail}
-                podHost={podHost}
-                onOpenSearch={openSearch}
-                onOpenNav={() => setNavOpen(true)}
-              />
+              {!pageOnly && (
+                <TopNav
+                  operatorEmail={operatorEmail}
+                  podHost={podHost}
+                  onOpenSearch={openSearch}
+                  onOpenNav={() => setNavOpen(true)}
+                />
+              )}
               <div className="flex min-h-0 flex-1">
-                <ShellSideNav />
+                {!pageOnly && <ShellSideNav />}
                 <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
                   <MemberPreviewBanner />
                   <DeviceLinkRequests placement="banner" />
@@ -119,14 +125,16 @@ export function AdminShell({
                 {/* An object a page opens, beside it (`app/_lib/beside`). */}
                 <BesideSlot placement="shell" />
               </div>
-              <ShellNavDrawer
-                isOpen={navOpen}
-                onClose={closeNav}
-                onOpenSearch={openSearch}
-                podHost={podHost}
-                operatorEmail={operatorEmail}
-                operatorName={operatorName}
-              />
+              {!pageOnly && (
+                <ShellNavDrawer
+                  isOpen={navOpen}
+                  onClose={closeNav}
+                  onOpenSearch={openSearch}
+                  podHost={podHost}
+                  operatorEmail={operatorEmail}
+                  operatorName={operatorName}
+                />
+              )}
             </div>
           </BesideHost>
         </OperatorEmailContext.Provider>
