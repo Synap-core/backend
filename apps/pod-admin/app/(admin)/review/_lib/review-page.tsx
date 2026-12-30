@@ -595,46 +595,55 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   }
 
   const n = sections.ready.length;
+  // The page's own button only when it takes more than one line's button does.
+  const approveAll = groups.length > 1 && !run && asking?.key !== ALL && (
+    <Button
+      color="primary"
+      radius="md"
+      data-approve-all=""
+      fullWidth={phone}
+      startContent={<Check className="h-4 w-4" aria-hidden />}
+      isDisabled={busy}
+      onPress={() => ask(ALL, null, visible)}
+    >
+      {t("approveAll", { n })}
+    </Button>
+  );
   const header = (
-    <PageHeader
-      title={title}
-      actions={
-        <>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            startContent={<History className="h-3.5 w-3.5" aria-hidden />}
-            onPress={() =>
-              replaceParams((params) => {
-                params.set("type", "history");
-                params.delete("focus");
-              })
-            }
-          >
-            {t("view.history")}
-          </Button>
-          {n > 0 && !run && asking?.key !== ALL && (
+    <>
+      <PageHeader
+        title={title}
+        actions={
+          <>
             <Button
-              color="primary"
+              size="sm"
+              variant="light"
               radius="md"
-              data-approve-all=""
-              className="max-sm:w-full"
-              startContent={<Check className="h-4 w-4" aria-hidden />}
-              isDisabled={busy}
-              onPress={() => ask(ALL, null, visible)}
+              startContent={<History className="h-3.5 w-3.5" aria-hidden />}
+              onPress={() =>
+                replaceParams((params) => {
+                  params.set("type", "history");
+                  params.delete("focus");
+                })
+              }
             >
-              {t("approveAll", { n })}
+              {t("view.history")}
             </Button>
-          )}
-        </>
-      }
-    />
+            {!phone && approveAll}
+          </>
+        }
+      />
+      {phone && approveAll && (
+        <div data-approve-row="" className="-mt-3 mb-6">
+          {approveAll}
+        </div>
+      )}
+    </>
   );
 
   if (readState === "loading" || readState === "failed") {
     return (
-      <PageShell width="wide">
+      <PageShell>
         {header}
         {narrowing}
         <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
@@ -673,7 +682,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       : null;
   if (nothingNow && !run && readState === "empty") {
     return (
-      <PageShell width="wide">
+      <PageShell>
         {header}
         {narrowing}
         <AllClear narrowed={narrowed} />
@@ -682,10 +691,161 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     );
   }
 
-  // On a phone a confirm or a result comes first: it is what was just asked.
-  const yesFirst = asking?.key === ALL || run !== null;
+  const showReady =
+    n > 0 || run !== null || pending.isLoading || pending.isError;
+  // Two columns only when each has something: questions beside what is ready.
+  // Else one, at the page's usual width.
+  const beside = sections.questions.length > 0 && showReady;
+  // In one column a confirm or a result comes first: it is what was just
+  // asked; and with no question, so does what is ready.
+  const readyFirst =
+    sections.questions.length === 0 ||
+    (!wide && (asking?.key === ALL || run !== null));
+  // Grouping is offered when some grouping makes more than one group.
+  const canGroup = GROUPINGS.some(
+    (g) =>
+      jobGroups(sections.ready, { by: g, requests: requestById }).length > 1
+  );
+  const you = (
+    <div
+      key="you"
+      data-column="you"
+      className="flex min-w-0 flex-col gap-6 empty:hidden"
+    >
+      {sections.questions.length > 0 && (
+        <Part
+          title={t("answer.title")}
+          count={sections.questions.length}
+          hint={t("answer.hint")}
+        >
+          <AnswerFirst
+            questions={sections.questions}
+            openFirst={wide}
+            focusKey={focusedQuestion}
+            onSettled={refresh}
+          />
+        </Part>
+      )}
+      {sections.alone.length > 0 && (
+        <Part title={t("alone.title")} count={sections.alone.length}>
+          <SideList
+            rows={sections.alone}
+            renderRow={(row) => drawRow(row, false)}
+          />
+        </Part>
+      )}
+      {later}
+    </div>
+  );
+  const ready = showReady && (
+    <div key="ready" data-column="ready" className="min-w-0">
+      <Part
+        title={t("ready.title")}
+        count={n}
+        action={
+          canGroup && !run && asking?.key !== ALL ? (
+            <FilterChip
+              label={t("by.label")}
+              param="group"
+              allLabel={null}
+              clearable={false}
+              value={by}
+              defaultValue={projectId ? "project" : "job"}
+              options={GROUPINGS.map((g) => ({
+                id: g,
+                label: t(`by.${g}`),
+              }))}
+            />
+          ) : undefined
+        }
+      >
+        {run?.phase === "running" ? (
+          <SweepRunning at={run.at} total={run.total} />
+        ) : run?.phase === "done" ? (
+          <SweepResultPanel
+            result={run.result}
+            name={run.name}
+            questions={sections.questions.length}
+            alone={sections.alone.length}
+            onRead={readRequest}
+            onDone={() => setRun(null)}
+          />
+        ) : asking?.key === ALL ? (
+          <section className="rounded-xl bg-content1 p-5 ring-1 ring-inset ring-foreground/10">
+            <SweepConfirmPanel
+              confirm={asking.confirm}
+              onRead={readRequest}
+              onConfirm={() => void approve(asking.confirm, null)}
+              onCancel={() => setAsking(null)}
+            />
+          </section>
+        ) : pending.isLoading ? (
+          <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+            <ResourceRowSkeleton count={4} />
+          </section>
+        ) : pending.isError && n === 0 ? (
+          <ResourceRowError
+            message={t("ready.failed")}
+            onRetry={() => void pending.refetch()}
+            retrying={pending.isFetching}
+          />
+        ) : n === 0 ? (
+          <Quiet>{t("ready.none")}</Quiet>
+        ) : (
+          <>
+            {picked.length > 0 && (
+              <PickedBar
+                count={picked.length}
+                busy={busy}
+                onClear={() => setSelected(new Set())}
+                onReject={() => setRejectOpen(true)}
+                onApprove={() => void approve(confirmOf(picked), null)}
+              />
+            )}
+            {projectsRead.isError && by === "project" && (
+              <p role="status" className="type-meta text-foreground/65">
+                {t("project.namesUnread")}
+              </p>
+            )}
+            <JobList
+              groups={groups}
+              requests={requestById}
+              confirming={asking}
+              lead={groups.length === 1}
+              busy={busy}
+              onAsk={(group: JobGroup) =>
+                ask(
+                  group.key,
+                  jobGroupTitle(group, t, locale),
+                  jobScope(group, sections)
+                )
+              }
+              onConfirm={() =>
+                asking && void approve(asking.confirm, asking.name)
+              }
+              onCancel={() => setAsking(null)}
+              onRead={readRequest}
+              renderRow={(row) => {
+                const request = requestById.get(row.batchIds?.[0] ?? "");
+                return drawRow(
+                  row,
+                  true,
+                  request && requestLine(request, row.title)
+                );
+              }}
+            />
+            {pending.data?.pagination.hasMore && (
+              <p className="type-meta text-foreground/65">
+                {t("ready.capped", { n: pendingItems.length })}
+              </p>
+            )}
+          </>
+        )}
+      </Part>
+    </div>
+  );
   return (
-    <PageShell width="wide">
+    <PageShell width={beside ? "wide" : "console"}>
       {header}
       {narrowing}
       {readState === "partial" && (
@@ -715,141 +875,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           {later}
         </div>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-          <div
-            data-column="you"
-            className={`flex min-w-0 flex-col gap-6 ${
-              yesFirst ? "max-lg:order-2" : ""
-            }`}
-          >
-            {sections.questions.length > 0 && (
-              <Part
-                title={t("answer.title")}
-                count={sections.questions.length}
-                hint={t("answer.hint")}
-              >
-                <AnswerFirst
-                  questions={sections.questions}
-                  openFirst={wide}
-                  focusKey={focusedQuestion}
-                  onSettled={refresh}
-                />
-              </Part>
-            )}
-            {sections.alone.length > 0 && (
-              <Part title={t("alone.title")} count={sections.alone.length}>
-                <SideList
-                  rows={sections.alone}
-                  renderRow={(row) => drawRow(row, false)}
-                />
-              </Part>
-            )}
-            {later}
-          </div>
-          <div data-column="ready" className="min-w-0">
-            <Part
-              title={t("ready.title")}
-              count={n}
-              action={
-                n > 0 && !run && asking?.key !== ALL ? (
-                  <FilterChip
-                    label={t("by.label")}
-                    param="group"
-                    allLabel={null}
-                    clearable={false}
-                    value={by}
-                    defaultValue={projectId ? "project" : "job"}
-                    options={GROUPINGS.map((g) => ({
-                      id: g,
-                      label: t(`by.${g}`),
-                    }))}
-                  />
-                ) : undefined
-              }
-            >
-              {run?.phase === "running" ? (
-                <SweepRunning at={run.at} total={run.total} />
-              ) : run?.phase === "done" ? (
-                <SweepResultPanel
-                  result={run.result}
-                  name={run.name}
-                  questions={sections.questions.length}
-                  alone={sections.alone.length}
-                  onRead={readRequest}
-                  onDone={() => setRun(null)}
-                />
-              ) : asking?.key === ALL ? (
-                <section className="rounded-xl bg-content1 p-5 ring-1 ring-inset ring-foreground/10">
-                  <SweepConfirmPanel
-                    confirm={asking.confirm}
-                    onRead={readRequest}
-                    onConfirm={() => void approve(asking.confirm, null)}
-                    onCancel={() => setAsking(null)}
-                  />
-                </section>
-              ) : pending.isLoading ? (
-                <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
-                  <ResourceRowSkeleton count={4} />
-                </section>
-              ) : pending.isError && n === 0 ? (
-                <ResourceRowError
-                  message={t("ready.failed")}
-                  onRetry={() => void pending.refetch()}
-                  retrying={pending.isFetching}
-                />
-              ) : n === 0 ? (
-                <Quiet>{t("ready.none")}</Quiet>
-              ) : (
-                <>
-                  {picked.length > 0 && (
-                    <PickedBar
-                      count={picked.length}
-                      busy={busy}
-                      onClear={() => setSelected(new Set())}
-                      onReject={() => setRejectOpen(true)}
-                      onApprove={() => void approve(confirmOf(picked), null)}
-                    />
-                  )}
-                  {projectsRead.isError && by === "project" && (
-                    <p role="status" className="type-meta text-foreground/65">
-                      {t("project.namesUnread")}
-                    </p>
-                  )}
-                  <JobList
-                    groups={groups}
-                    requests={requestById}
-                    confirming={asking}
-                    busy={busy}
-                    onAsk={(group: JobGroup) =>
-                      ask(
-                        group.key,
-                        jobGroupTitle(group, t, locale),
-                        jobScope(group, sections)
-                      )
-                    }
-                    onConfirm={() =>
-                      asking && void approve(asking.confirm, asking.name)
-                    }
-                    onCancel={() => setAsking(null)}
-                    onRead={readRequest}
-                    renderRow={(row) => {
-                      const request = requestById.get(row.batchIds?.[0] ?? "");
-                      return drawRow(
-                        row,
-                        true,
-                        request && requestLine(request, row.title)
-                      );
-                    }}
-                  />
-                  {pending.data?.pagination.hasMore && (
-                    <p className="type-meta text-foreground/65">
-                      {t("ready.capped", { n: pendingItems.length })}
-                    </p>
-                  )}
-                </>
-              )}
-            </Part>
-          </div>
+        <div
+          data-layout={beside ? "beside" : "one"}
+          className={`grid grid-cols-1 items-start gap-6 ${
+            beside ? "lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : ""
+          }`}
+        >
+          {/* Keyed, so a half-written answer survives a change of order. */}
+          {readyFirst ? [ready, you] : [you, ready]}
         </div>
       )}
       {drawer}

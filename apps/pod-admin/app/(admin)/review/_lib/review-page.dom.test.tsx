@@ -469,7 +469,7 @@ describe("the page's states", () => {
     h.signals = { isError: true } satisfies Read;
     draw();
     expect(host.textContent).toContain("Some requests couldn’t be loaded");
-    button("Approve all 3");
+    button("Approve 3");
   });
 
   it("the requests still load: their column waits, it does not say there are none", () => {
@@ -491,21 +491,24 @@ describe("the page's states", () => {
     expect($("[aria-label='Decide one at a time']")!.textContent).toContain(
       "Item 1"
     );
-    button("Approve all 3");
+    button("Approve 3");
   });
 });
 
 describe("a long request in the confirm", () => {
   it("is named with a door, for one job and for all, and the confirm stays", async () => {
-    const rows = [1, 2, 3].map((n) =>
-      request(n, { sessionId: sessionId(1), sessionGoal: "Suppliers" })
+    const rows = [1, 2, 3, 4, 5, 6].map((n) =>
+      request(n, {
+        sessionId: sessionId(n < 4 ? 1 : 2),
+        sessionGoal: n < 4 ? "Suppliers" : "Tidy up",
+      })
     );
     serve([
       { ...rows[0]!, listOmitted: { texts: ["content"] } },
       ...rows.slice(1),
     ]);
     draw();
-    for (const label of ["Approve 3", "Approve all 3"]) {
+    for (const label of ["Approve 3", "Approve all 6"]) {
       await press(button(label));
       const long = $("[data-sweep-long]")!;
       expect(long.querySelectorAll("li")).toHaveLength(1);
@@ -518,9 +521,101 @@ describe("a long request in the confirm", () => {
       await press(button("Cancel"));
     }
     // Still taken: the name is information, never a hold.
-    await press(button("Approve all 3"));
+    await press(button("Approve all 6"));
     await press($("[data-sweep-go]") as HTMLElement);
-    expect(sentIds()).toHaveLength(3);
+    expect(sentIds()).toHaveLength(6);
+  });
+});
+
+describe("the page takes the shape of what waits", () => {
+  const job = (from: number, session: number, goal: string) =>
+    [0, 1, 2].map((i) =>
+      request(from + i, { sessionId: sessionId(session), sessionGoal: goal })
+    );
+  const layout = () => $("[data-layout]")!.getAttribute("data-layout");
+
+  for (const wide of [true, false])
+    it(`one job and no question, ${wide ? "wide" : "phone"}: one column, one primary, nothing to group`, () => {
+      h.wide = wide;
+      serve(job(1, 1, "Pod care"));
+      draw();
+      expect(layout()).toBe("one");
+      expect($("[data-column=you]")!.childElementCount).toBe(0);
+      // The same press is offered once, as the page's one filled button.
+      expect($("[data-approve-all]")).toBeNull();
+      expect($$("[data-approve-job]")).toHaveLength(1);
+      expect($("[data-approve-job]")!.getAttribute("data-approve-job")).toBe(
+        "lead"
+      );
+      expect($("[aria-label^='Group by']")).toBeNull();
+    });
+
+  it("questions and no job: one column, and no empty list of requests", () => {
+    serve([], [question(1), question(2)]);
+    draw();
+    expect(layout()).toBe("one");
+    expect($("[data-column=ready]")).toBeNull();
+    expect($$("[data-answer-first] > li")).toHaveLength(2);
+  });
+
+  it("both: side by side, questions first", () => {
+    serve([...job(1, 1, "A"), ...job(4, 2, "B")], [question(1)]);
+    draw();
+    expect(layout()).toBe("beside");
+    expect(
+      $$("[data-column]").map((c) => c.getAttribute("data-column"))
+    ).toEqual(["you", "ready"]);
+    button("Approve all 6");
+    expect(
+      $$("[data-approve-job]").map((b) => b.getAttribute("data-approve-job"))
+    ).toEqual(["", ""]);
+  });
+
+  it("no question but something to decide alone: what is ready comes first", () => {
+    serve([...job(1, 1, "A"), request(9, { class: "access" })]);
+    draw();
+    expect(layout()).toBe("one");
+    expect(
+      $$("[data-column]").map((c) => c.getAttribute("data-column"))
+    ).toEqual(["ready", "you"]);
+  });
+
+  it("on a phone the page's button has its own row, off the title's", () => {
+    h.wide = false;
+    serve([...job(1, 1, "A"), ...job(4, 2, "B")]);
+    draw();
+    expect($("header")!.textContent).toBe("RequestsHistory");
+    expect($("[data-approve-row] [data-approve-all]")).not.toBeNull();
+    expect($$("[data-approve-all]")).toHaveLength(1);
+  });
+
+  it("one job over two kinds of change can still be grouped", () => {
+    serve([
+      ...job(1, 1, "A"),
+      request(8, {
+        sessionId: sessionId(1),
+        sessionGoal: "A",
+        proposalType: "update",
+      }),
+    ]);
+    draw();
+    expect($("[aria-label^='Group by']")).not.toBeNull();
+    expect($("[data-approve-all]")).toBeNull();
+  });
+
+  it("every button's spoken name holds the words it shows", async () => {
+    serve([...job(1, 1, "A"), ...job(4, 2, "B")]);
+    draw();
+    await press(button("Read the 3"));
+    const off = $$("[data-job-list] button[aria-label]").filter(
+      (b) =>
+        b.textContent &&
+        !b
+          .getAttribute("aria-label")!
+          .toLowerCase()
+          .includes(b.textContent.toLowerCase())
+    );
+    expect(off.map((b) => b.getAttribute("aria-label"))).toEqual([]);
   });
 });
 
@@ -547,7 +642,7 @@ describe("addresses links still name", () => {
     h.search = `project=${PROJECT}`;
     draw();
     expect(names()).toEqual(["Spring catalogue"]);
-    button("Approve all 13");
+    button("Approve 13");
     expect(host.textContent).toContain("Only Spring catalogue");
   });
 

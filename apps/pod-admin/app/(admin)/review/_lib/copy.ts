@@ -37,9 +37,9 @@ export const en = {
   "job.small": "{n, plural, one {# smaller job} other {# smaller jobs}}",
   "job.read": "{n, plural, one {Read it} other {Read the #}}",
   "job.readFrom":
-    "{n, plural, one {Read the request from {name}} other {Read the # from {name}}}",
+    "{n, plural, one {Read it: {name}} other {Read the # from {name}}}",
   "job.hide": "Hide them",
-  "job.hideFrom": "Hide the requests from {name}",
+  "job.hideFrom": "Hide them: {name}",
   "job.approveFrom": "Approve {n} from {name}",
   "job.forever":
     "{n, plural, one {1 can’t be undone: {names}.} other {# can’t be undone: {names}.}}",
@@ -78,7 +78,7 @@ export const en = {
   "result.leftTitle": "Not approved, still here",
   "result.noReason": "It could not be approved. Read it, then try again.",
   "result.read": "Read it",
-  "result.readOne": "Read {title}",
+  "result.readOne": "Read it: {title}",
   "result.notNeeded":
     "{n, plural, one {# was no longer needed, so nothing was done for it} other {# were no longer needed, so nothing was done for them}}",
   "result.unmailed":
@@ -185,10 +185,10 @@ export const fr: Catalog<typeof en> = {
   "job.small": "{n, plural, one {# petit travail} other {# petits travaux}}",
   "job.read": "{n, plural, one {La lire} other {Lire les #}}",
   "job.readFrom":
-    "{n, plural, one {Lire la demande de {name}} other {Lire les # de {name}}}",
+    "{n, plural, one {La lire : {name}} other {Lire les # de {name}}}",
   "job.hide": "Les masquer",
-  "job.hideFrom": "Masquer les demandes de {name}",
-  "job.approveFrom": "En approuver {n} de {name}",
+  "job.hideFrom": "Les masquer : {name}",
+  "job.approveFrom": "Approuver {n} : {name}",
   "job.forever":
     "{n, plural, one {1 irréversible : {names}.} other {# irréversibles : {names}.}}",
   "kind.create": "{noun} à créer",
@@ -228,7 +228,7 @@ export const fr: Catalog<typeof en> = {
   "result.noReason":
     "Elle n’a pas pu être approuvée. Lisez-la, puis réessayez.",
   "result.read": "La lire",
-  "result.readOne": "Lire {title}",
+  "result.readOne": "La lire : {title}",
   "result.notNeeded":
     "{n, plural, one {# n’était plus nécessaire : rien n’a été fait} other {# n’étaient plus nécessaires : rien n’a été fait}}",
   "result.unmailed":

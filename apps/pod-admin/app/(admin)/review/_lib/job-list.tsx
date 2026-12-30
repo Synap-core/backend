@@ -79,6 +79,7 @@ export function JobList({
   groups,
   requests,
   confirming,
+  lead,
   busy,
   onAsk,
   onConfirm,
@@ -90,6 +91,8 @@ export function JobList({
   requests: ReadonlyMap<string, SweepRow>;
   /** The job whose confirm is open, and what it was counted from. */
   confirming: { key: string; confirm: SweepConfirm } | null;
+  /** The only line: its button is the page's one primary. */
+  lead: boolean;
   busy: boolean;
   /** "Approve N" was pressed: count it, then ask. */
   onAsk: (group: JobGroup) => void;
@@ -126,6 +129,7 @@ export function JobList({
                 title={title}
                 requests={requestsOf(group.rows, requests)}
                 open={openKey === group.key}
+                lead={lead}
                 busy={busy}
                 onToggle={() =>
                   setOpenKey(openKey === group.key ? null : group.key)
@@ -146,6 +150,7 @@ function JobLine({
   title,
   requests,
   open,
+  lead,
   busy,
   onToggle,
   onAsk,
@@ -155,6 +160,7 @@ function JobLine({
   title: string;
   requests: readonly SweepRow[];
   open: boolean;
+  lead: boolean;
   busy: boolean;
   onToggle: () => void;
   onAsk: () => void;
@@ -217,9 +223,11 @@ function JobLine({
         </div>
         <Button
           size="sm"
-          variant="flat"
+          color={lead ? "primary" : "default"}
+          variant={lead ? "solid" : "flat"}
           radius="md"
           className="shrink-0"
+          data-approve-job={lead ? "lead" : ""}
           isDisabled={busy}
           onPress={onAsk}
           aria-label={t("job.approveFrom", { n, name: title })}
