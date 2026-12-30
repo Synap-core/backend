@@ -1468,7 +1468,7 @@ describe("Share, on the page", () => {
   it("everything the panel's Share step did: link, one person, end date, public copy, PDF and the other files", async () => {
     await openPageShare();
     expect(named("Copy link", panel())).toBeTruthy();
-    expect(named("Publish a copy", panel())).toBeTruthy();
+    expect(named("Create a public link", panel())).toBeTruthy();
     expect(panel().textContent).toContain("Download a copy");
     expect(named("PDF", panel())).toBeTruthy();
     const email = panel().querySelector<HTMLInputElement>(
@@ -1519,7 +1519,7 @@ describe("Share, on the page", () => {
     // Back in Share, with the keyboard still in it.
     expect(panel().querySelector("[data-pdf-step]")).toBeNull();
     expect(panel().contains(document.activeElement)).toBe(true);
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
   });
 
   it.each(["a4", "a4-landscape", "letter", "letter-landscape"])(
@@ -1562,7 +1562,7 @@ describe("Share, on the page", () => {
     await openPageShare();
     expect(named("Close", panel())).toBeTruthy();
     expect(named("Copy link", panel())).toBeTruthy();
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
     await click(named("PDF", panel()));
     expect(named("Make the PDF")).toBeTruthy();
     await click(named("Close", panel()));
@@ -1613,7 +1613,7 @@ describe("Share, on the page", () => {
   it("can be published, and the once-shown link outlives the popover", async () => {
     await openPageShare();
     h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    await click(named("Publish a copy"));
+    await click(named("Create a public link"));
     expect(h.published).toEqual([
       {
         resourceType: "document",
@@ -1653,13 +1653,16 @@ describe("Share, on the page", () => {
     ["not published", null, 0, 5],
     ["not published, shared with two people", null, 2, 7],
     ["public, shared with two people", "live", 2, 8],
-  ])("%s: %i controls, ONE filled", async (_, live, n, expected) => {
-    h.people = people(n);
-    if (live) h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    await openPageShare();
-    expect(count()).toBe(expected);
-    expect(filled()).toEqual(["Copy link"]);
-  });
+  ])(
+    "%s: %i controls, none filled until somebody is named",
+    async (_, live, n, expected) => {
+      h.people = people(n);
+      if (live) h.publicCopy = { ...h.publicCopy, publication: LIVE };
+      await openPageShare();
+      expect(count()).toBe(expected);
+      expect(filled()).toEqual([]);
+    }
+  );
 
   it("the fullest: public, many people, five other public pages: 15 at most, whatever is under way", async () => {
     h.publicCopy = { ...h.publicCopy, publication: LIVE };
@@ -1673,6 +1676,7 @@ describe("Share, on the page", () => {
     const counts: Record<string, number> = { atRest: count() };
     await type(email(), "p0@x.io");
     counts.inviting = count();
+    expect(filled()).toEqual(["Invite"]);
     await click(named("Invite", panel()));
     counts.linkGiven = count();
     await click(named("Copy invite link", panel()));
@@ -1690,7 +1694,7 @@ describe("Share, on the page", () => {
       linkByHand: 15,
       stopping: 15,
     });
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
   });
 
   it("names every other public page of the document, with a door to each, never this one", async () => {

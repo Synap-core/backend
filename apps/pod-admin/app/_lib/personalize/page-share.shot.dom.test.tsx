@@ -185,17 +185,22 @@ const STATES: {
   {
     state: "at-rest",
     answers: pod({}),
-    shows: ["Share with a person", "Sends version 2", "Publish a copy", "PDF"],
+    shows: [
+      "Share with a person",
+      "Sends version 2",
+      "Create a public link",
+      "PDF",
+    ],
     fr: ["Partager avec une personne", "Envoie la version 2"],
   },
   {
     state: "public-off-owner",
     answers: pod({ publicCopy: { ...OFF, canAllowInSpace: true } }),
     shows: [
-      "Public copies are off in Operations.",
-      "Allow public copies in this space",
+      "Public links are off in Operations.",
+      "Allow public links in this space",
     ],
-    fr: ["Les copies publiques sont désactivées dans Operations."],
+    fr: ["Les liens publics sont désactivés dans Operations."],
   },
   {
     state: "public-off-other",
@@ -206,8 +211,8 @@ const STATES: {
   {
     state: "allowed-owner",
     answers: pod({ publicCopy: { canTurnOffInSpace: true } }),
-    shows: ["Public copies stay on in Operations", "Turn them off"],
-    fr: ["restent activées dans Operations", "Les désactiver"],
+    shows: ["Public links stay on in Operations", "Turn them off"],
+    fr: ["restent activés dans Operations", "Les désactiver"],
   },
   {
     state: "not-known-but-out",
