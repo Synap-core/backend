@@ -11,6 +11,7 @@
  * for fine-grained operations. Templates use PackageDefinition.
  */
 
+import type { RecordClause } from "@synap-core/types/automations";
 import type { GuidanceDeclaration } from "@synap-core/types/guidance";
 import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
 import type {
@@ -55,6 +56,7 @@ export interface PackageAutomation {
     eventPattern?: string;
     cron?: string;
     filters?: Record<string, unknown>;
+    record?: RecordClause;
   };
   flow?: {
     nodes: Array<Record<string, unknown>>;

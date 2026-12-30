@@ -140,6 +140,7 @@ async function defaultMatchers(
         rows: await (rows ??= loadRuleCandidates(lensCtx, workspaceId)),
         ...(args.entityId ? { entityId: args.entityId } : {}),
         profileSlug: args.profileSlug,
+        workspaceId,
       }),
   };
 }

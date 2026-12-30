@@ -52,6 +52,7 @@ import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
   readAutomationAudience,
+  readTriggerRecordClause,
   readWebhookFilter,
   webhookActionOf,
   webhookDeliveryMatches,
@@ -82,6 +83,11 @@ import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
+import {
+  recordClausesMet,
+  type OnClauseRefused,
+  type RecordClauseCompiler,
+} from "../utils/record-clause.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
@@ -1052,6 +1058,12 @@ export interface TriggerMatchInput {
   messageEnvelope: MessageEnvelope | undefined;
   scopeFacts: EventScopeFacts;
   origin?: TriggerMatchPayload["origin"];
+  /**
+   * The record met this trigger's `record` clause ({@link
+   * loadRecordClauseMatches}). A trigger with a clause matches only on `true`:
+   * a caller that did not read the record never answers "it matches".
+   */
+  recordMet?: boolean;
 }
 
 /** The event as one automation sees it — the real event, or a legacy view of it. */
@@ -1186,7 +1198,91 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
   if (!matchTriggerSpecificFilters(eventType, data, config, messageEnvelope))
     return false;
   if (!matchRuleScopeFilters(eventType, config, scopeFacts)) return false;
-  return true;
+  return !hasRecordClause(config) || input.recordMet === true;
+}
+
+/** Does this trigger also ask about the record (`triggerConfig.record`)? */
+export function hasRecordClause(triggerConfig: unknown): boolean {
+  return (triggerConfig as { record?: unknown } | null)?.record != null;
+}
+
+/**
+ * WHICH AUTOMATIONS' `record` CLAUSE DOES EACH EVENT'S RECORD MEET, now: one
+ * set of automation ids per event, in order. Hand it the automations
+ * everything else already matched ({@link matchingTriggerView} with
+ * `recordMet: true`); the answer is the `recordMet` of each. One record read in
+ * all; none when no automation has a clause. An event with no record (a
+ * deletion included) meets none. A failed read THROWS, like {@link
+ * loadCreationJudgingData}. Shared by the live loop, the dry runs and the
+ * route suggestions.
+ */
+export async function loadRecordClauseMatches(input: {
+  events: ReadonlyArray<{
+    eventType: string;
+    subjectId: string;
+    data: Record<string, unknown> | undefined;
+  }>;
+  /** The events' space; a run in none takes the automation's. */
+  workspaceId: string | null;
+  automations: ReadonlyArray<{
+    id: string;
+    createdBy: string;
+    workspaceId: string | null;
+    triggerConfig: unknown;
+  }>;
+  /** The list door's compiler; absent: the one registered at boot. */
+  compile?: RecordClauseCompiler;
+  /** Told of a clause that cannot be read (a newer version's, a retired kind). */
+  onRefused: OnClauseRefused;
+}): Promise<ReadonlySet<string>[]> {
+  const recordIds = input.events.map((e) => deriveEventSubjectEntityId(e));
+  const asks = input.automations.flatMap((a) => {
+    const read = readTriggerRecordClause(a.triggerConfig);
+    if (!read.ok) {
+      input.onRefused(a.id, read.error);
+      return [];
+    }
+    if (!read.clause) return [];
+    return [
+      {
+        id: a.id,
+        clause: read.clause,
+        createdBy: a.createdBy,
+        workspaceId: input.workspaceId ?? a.workspaceId,
+      },
+    ];
+  });
+  const met = await recordClausesMet({
+    recordIds: recordIds.filter((id) => id !== undefined),
+    asks,
+    compile: input.compile,
+    onRefused: input.onRefused,
+  });
+  return recordIds.map((id) => (id && met.get(id)) || new Set<string>());
+}
+
+/**
+ * A stored `record` clause that cannot be read is neither "no match" nor "every
+ * record": the automation is turned OFF, its reason on its row and its people
+ * told, as a breaker does (`turnAutomationOff`). ONCE: it moves from `active`
+ * only, and an automation that is off is no candidate for the next event.
+ * Resuming it clears the reason. Never stops the others.
+ */
+async function turnOffUnreadable(
+  refused: ReadonlyMap<string, string>
+): Promise<void> {
+  for (const [automationId, reason] of refused) {
+    logger.error({ automationId, reason }, "Record clause cannot be read");
+    try {
+      const { turnAutomationOff } = await import("./automation-breaker.js");
+      await turnAutomationOff({
+        automationId,
+        errorMessage: `Turned off automatically: its condition on the record cannot be read. ${reason}`,
+      });
+    } catch (err) {
+      logger.error({ err, automationId }, "Could not turn the automation off");
+    }
+  }
 }
 
 /**
@@ -2063,6 +2159,36 @@ export async function handleAutomationTriggerMatch(job: {
     automations: allAutomations,
   });
 
+  const viewFor = (
+    automation: (typeof allAutomations)[number],
+    recordMet: boolean
+  ) => {
+    const judged = creationData.get(automation.id);
+    const view = matchingTriggerView({
+      eventType,
+      data: judged ?? data,
+      config: automation.triggerConfig as AutomationTriggerConfig,
+      messageEnvelope,
+      scopeFacts,
+      origin: job.data.origin,
+      recordMet,
+    });
+    // The run is handed the fact as emitted, never the record's fields.
+    return view && judged ? { ...view, data } : view;
+  };
+  // "...and the record matches", asked only of what everything else matched.
+  // Before any run is made: a failed read throws and the whole job is retried.
+  const unreadable = new Map<string, string>();
+  const [recordMet = new Set<string>()] = await loadRecordClauseMatches({
+    events: [{ eventType, subjectId, data }],
+    workspaceId: workspaceId ?? null,
+    automations: allAutomations.filter(
+      (a) => hasRecordClause(a.triggerConfig) && viewFor(a, true) !== null
+    ),
+    onRefused: (id, reason) => void unreadable.set(id, reason),
+  });
+  await turnOffUnreadable(unreadable);
+
   // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
   // Per automation, in order: chain depth, self-cycle, then THE trigger
   // decision (sync-origin, pattern, filters, trigger-specific filters, rule
@@ -2073,19 +2199,7 @@ export async function handleAutomationTriggerMatch(job: {
     automations: allAutomations.map((automation) => ({
       id: automation.id,
       automation,
-      match: () => {
-        const judged = creationData.get(automation.id);
-        const view = matchingTriggerView({
-          eventType,
-          data: judged ?? data,
-          config: automation.triggerConfig as AutomationTriggerConfig,
-          messageEnvelope,
-          scopeFacts,
-          origin: job.data.origin,
-        });
-        // The run is handed the fact as emitted, never the record's fields.
-        return view && judged ? { ...view, data } : view;
-      },
+      match: () => viewFor(automation, recordMet.has(automation.id)),
     })),
   });
   for (const skip of eventDecisions.skippedRuns) {
