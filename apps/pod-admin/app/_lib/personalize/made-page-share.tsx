@@ -125,9 +125,7 @@ export function MadePageShare({
           />
           {views.length > 0 && (
             <p className="type-meta text-foreground/65" data-shown-views="">
-              {t(views.length === 1 ? "share.views.one" : "share.views.many", {
-                names: views.join(", "),
-              })}
+              {t("share.views", { names: views.join(", ") })}
             </p>
           )}
           <ShareSections
