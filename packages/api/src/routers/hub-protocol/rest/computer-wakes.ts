@@ -83,7 +83,7 @@
  * ({@link ComputerWakesSchema}): a machine protocol, not an agent-facing tool.
  */
 
-import { and, db, eq } from "@synap/database";
+import { and, db, eq, isSeenOnlyRunner } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
   MACHINE_AGENT_TYPE,
@@ -442,7 +442,8 @@ async function readWakeList(
         id: s.id,
         ...("resume" in s && s.resume ? { resume: true as const } : {}),
         running: (runners.get(s.id) ?? []).some(
-          (r) => r.live && r.agentUserId === a.agentUserId
+          (r) =>
+            r.live && !isSeenOnlyRunner(r) && r.agentUserId === a.agentUserId
         ),
         ...(s.handedAt ? { handedAt: s.handedAt } : {}),
         ...(s.resume ? { quietSince: s.quietSince ?? null } : {}),

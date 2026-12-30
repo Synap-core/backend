@@ -114,6 +114,7 @@ import {
   eq,
   desc,
   drizzleSql,
+  isSeenOnlyRunner,
   getRequestClientKey,
   getRequestConversationCwd,
   getRequestProcess,
@@ -558,6 +559,8 @@ export async function stampSessionRunner(p: {
   const runner = p.runner ?? requestRunner();
   if (!runner) return false;
   const { clientKey, parsed } = runner;
+  // Seen working, not a run: it takes no claim and lifts no block.
+  const seenOnly = isSeenOnlyRunner(parsed);
   const cwd = getRequestConversationCwd() ?? null;
   const proc = getRequestProcess();
   const report = p.leaveEnd ? undefined : getRequestRunnerState();
@@ -689,12 +692,14 @@ export async function stampSessionRunner(p: {
     // The row may have moved (a revived `ended`): the next report is news.
     if (written.length > 0) {
       lastReported.delete(`${clientKey}\u0000${proc?.key ?? ""}`);
-      if (agentUserId) await liftNeverStarted(p.sessionId, agentUserId);
+      if (agentUserId && !seenOnly)
+        await liftNeverStarted(p.sessionId, agentUserId);
     }
     // An agent waiting on the session's answers is working it: its claim on
     // the run handed to it. A replaced run (0510) claims nothing.
     if (
       agentUserId &&
+      !seenOnly &&
       p.claim !== false &&
       !(run?.sessionId === p.sessionId && (await readRequestRunFence()))
     ) {
@@ -726,7 +731,8 @@ export async function stampSessionRunner(p: {
  * names no conversation of the agent's own program (a bare MCP connection),
  * the row is the KEY's: harness = the agent's type, no conversation, so it can
  * be seen and never reopened. Only for an agent that runs on a computer
- * (`users.host_user_id`): a hosted chat app is not "running" anywhere.
+ * (`users.host_user_id`): a hosted chat app is not "running" anywhere. Such a
+ * row says "seen working", never "will take work" ({@link runnerIsRunSql}).
  *
  * Called by THE write-attribution point every AI write door shares — the
  * governance gate (`checkPermissionOrPropose`, where the write's session is

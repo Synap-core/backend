@@ -72,6 +72,7 @@ import {
   focusSessions,
   focusSessionColumnSql,
   inArray,
+  runnerIsRunSql,
   runnerLiveSql,
   sessionRunners,
   sessionHandedAgentsSql,
@@ -155,7 +156,8 @@ export async function agentsWithLiveRun(
     .where(
       and(
         inArray(sessionRunners.agentUserId, [...agentUserIds]),
-        runnerLiveSql()
+        runnerLiveSql(),
+        runnerIsRunSql()
       )
     )
     .groupBy(sessionRunners.agentUserId);
@@ -289,6 +291,7 @@ export async function listSessionsNobodyRuns(q: {
           SELECT 1 FROM session_runners sr
           WHERE sr.session_id = ${outer(focusSessions.id)}
             AND ${runnerLiveSql("sr")}
+            AND ${runnerIsRunSql("sr")}
             AND ${sessionHandedToAgentSql(drizzleSql`sr.agent_user_id`)})`,
         // A claim hides it unless the runner ledger says its run DIED. An
         // agent claims a run by waiting on the session (`stampSessionRunner`)
@@ -306,12 +309,14 @@ export async function listSessionsNobodyRuns(q: {
               OR NOT EXISTS (
                 SELECT 1 FROM session_runners claim_sr
                 WHERE claim_sr.session_id = claim_pr.session_id
-                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id')
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
+                  AND ${runnerIsRunSql("claim_sr")})
               OR EXISTS (
                 SELECT 1 FROM session_runners claim_sr
                 WHERE claim_sr.session_id = claim_pr.session_id
                   AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
-                  AND ${runnerLiveSql("claim_sr")})
+                  AND ${runnerLiveSql("claim_sr")}
+                  AND ${runnerIsRunSql("claim_sr")})
               OR coalesce((
                 SELECT claim_sr.state IS DISTINCT FROM 'ended'
                   AND claim_sr.fenced_at IS NULL
@@ -319,6 +324,7 @@ export async function listSessionsNobodyRuns(q: {
                 FROM session_runners claim_sr
                 WHERE claim_sr.session_id = claim_pr.session_id
                   AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
+                  AND ${runnerIsRunSql("claim_sr")}
                 ORDER BY claim_sr.last_seen_at DESC
                 LIMIT 1), false)))`
       )
@@ -388,6 +394,7 @@ export async function listSessionsNobodyRuns(q: {
     FROM session_runners last_sr
     WHERE last_sr.session_id = ${outer(focusSessions.id)}
       AND last_sr.agent_user_id = ${namedAgent}
+      AND ${runnerIsRunSql("last_sr")}
     ORDER BY ${lastWord} DESC
     LIMIT 1)`;
 

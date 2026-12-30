@@ -10,7 +10,7 @@
  */
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { runnerLiveSql } from "./runner-live.js";
+import { runnerIsRunSql, runnerLiveSql } from "./runner-live.js";
 
 export const WAITING_STAGE_RUN_STATUSES = [
   "waiting_child",
@@ -64,6 +64,7 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
           WHERE ssr_runner.session_id = ssr.session_id
             AND ssr_runner.agent_user_id = ssr.runner_agent_user_id
             AND ${runnerLiveSql("ssr_runner")}
+            AND ${runnerIsRunSql("ssr_runner")}
         )
         OR (
           (SELECT count(*) FROM links ssr_bind

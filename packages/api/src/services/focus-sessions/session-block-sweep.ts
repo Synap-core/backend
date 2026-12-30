@@ -26,6 +26,7 @@ import {
   sessionHandedAtSql,
   sessionHandedToAgentSql,
   sessionHeldOnAiWhere,
+  runnerIsRunSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
@@ -55,6 +56,7 @@ function ranSinceSql(since: ReturnType<typeof drizzleSql>) {
     SELECT 1 FROM session_runners sr
     WHERE sr.session_id = ${focusSessionColumnSql(focusSessions.id)}
       AND ${sessionHandedToAgentSql(drizzleSql`sr.agent_user_id`)}
+      AND ${runnerIsRunSql("sr")}
       AND greatest(sr.last_seen_at, sr.state_reported_at) >= ${since})`;
 }
 

@@ -35,3 +35,26 @@ export function runnerLiveSql(
     : drizzleSql`now()`;
   return drizzleSql<boolean>`(${r}.state IS DISTINCT FROM 'ended' AND ${r}.fenced_at IS NULL AND ${r}.last_seen_at > ${at} - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`;
 }
+
+/**
+ * A row only SEEN working: a write by an agent's key that named no
+ * conversation (`stampWritingRunner`). It carries the program and no
+ * conversation, a pair no other door writes. It says who worked a session,
+ * never that a process will take the work handed to that agent.
+ */
+export function isSeenOnlyRunner(row: {
+  harness: string;
+  conversationId: string;
+}): boolean {
+  return row.harness !== "" && row.conversationId === "";
+}
+
+/**
+ * SQL boolean, the other side of {@link isSeenOnlyRunner}: the row is a RUN's.
+ * Every read that decides a hand-off, a wake, a claim or "nobody is running
+ * it" takes only these.
+ */
+export function runnerIsRunSql(row = "session_runners"): SQL<boolean> {
+  const r = drizzleSql.identifier(row);
+  return drizzleSql<boolean>`(${r}.harness = '' OR ${r}.conversation_id <> '')`;
+}

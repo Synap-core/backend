@@ -59,7 +59,11 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
-import { sessionHandedAgentsSql } from "@synap/database";
+import {
+  runWithCallingKey,
+  runWithClientKey,
+  sessionHandedAgentsSql,
+} from "@synap/database";
 import {
   allSchemaTables,
   pgliteTableDdl,
@@ -71,7 +75,11 @@ import {
   deriveSessionHolder,
   readSessionHolder,
 } from "../session-holder.js";
-import { loadSessionRunners } from "../session-runners.js";
+import {
+  loadSessionRunners,
+  resetRunnerReportDebounce,
+  stampWritingRunner,
+} from "../session-runners.js";
 import { attachSessionLiveness } from "../session-list-rows.js";
 import { attachNextMove } from "../session-path-sections.js";
 import { readAgentsForHandoff } from "../../agent-dispatch/agents-for-handoff.js";
@@ -80,6 +88,7 @@ import { resolveCannotRunLine } from "@synap-core/types/vocabulary";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import {
   NOBODY_RUNNING_AFTER_MS,
+  agentsWithLiveRun,
   listSessionsNobodyRuns,
   nobodyRunningSince,
 } from "../../agent-dispatch/nobody-running.js";
@@ -661,6 +670,30 @@ describe("nobody is running it: the SESSION decides, never the agent's served st
     });
     return sessions.map((r) => [r.id, r.agentUserId]);
   };
+
+  it("an agent that only WROTE to it, with no run, still reads as not running", async () => {
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const key = randomUUID();
+    resetRunnerReportDebounce();
+    expect(
+      await runWithCallingKey(key, () =>
+        runWithClientKey(`key:${key}|conv:${randomUUID()}`, () =>
+          stampWritingRunner({
+            sessionId: S,
+            ownerId: OWNER,
+            agentUserId: HERMES,
+          })
+        )
+      )
+    ).toBe(true);
+    // Seen on the session, and nobody is running it: both.
+    expect(await loadSessionRunners(S)).toEqual([
+      expect.objectContaining({ agentUserId: HERMES, live: true }),
+    ]);
+    expect(await nobodyRuns(S)).toEqual([[S, HERMES]]);
+    expect(await agentsWithLiveRun([HERMES])).toEqual(new Set());
+  });
 
   it("a session handed to an agent a runner stamped awake, no run of it live anywhere, past the window: the person is told", async () => {
     // Hermes, 16 Dec 2026: a one-shot run ended, its stamp stayed fresh

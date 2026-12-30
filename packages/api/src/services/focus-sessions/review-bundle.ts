@@ -41,6 +41,7 @@ import {
   or,
   proposals,
   isNotNull,
+  isSeenOnlyRunner,
 } from "@synap/database";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import {
@@ -352,10 +353,10 @@ export async function readSessionReviewBundle(
           )
         ),
       readSessionCheckJobs(database, reader, row),
-      // The newest runner only: most recently seen first.
-      loadSessionRunners(row.id, { database, limit: 1 })
+      // The newest RUN only: most recently seen first.
+      loadSessionRunners(row.id, { database, limit: 20 })
         .then((rs): SessionReviewBundle["run"]["latest"] => {
-          const r = rs[0];
+          const r = rs.find((x) => !isSeenOnlyRunner(x));
           return {
             status: "ok",
             run: r
