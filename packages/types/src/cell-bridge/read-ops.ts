@@ -446,7 +446,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.proposals": ["channelId", "status", "limit"],
   "chat.slashables": ["limit"],
   "users.me": [],
-  // `large` (frame contract 71): one up to `FILE_IMAGE_FRAME_LARGE_MAX_BYTES`,
+  // `large` (frame contract 72): one up to `FILE_IMAGE_FRAME_LARGE_MAX_BYTES`,
   // for a frame that makes it smaller itself.
   "files.image": ["id", "large"],
   // What a session's room made (`focusSessions.outputs`: its deliverables
@@ -490,7 +490,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // on the document's own read floor. `theme`: `light` or `dark`, the
   // reader's mode (absent: dark, the console's default).
   "documents.picture": ["documentId", "theme"],
-  // A page a person edits by hand (frame contract 71; `documents.pageLayout`):
+  // A page a person edits by hand (frame contract 72; `documents.pageLayout`):
   // `{ state: "ready", page, revision }`, or why it only reads. Answered to
   // who may EDIT the document alone. `revision` goes back in `save_page`.
   "pageLayout.get": ["documentId"],
@@ -639,7 +639,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
-    // Frame contract 71: a page's structure, for the editor.
+    // Frame contract 72: a page's structure, for the editor.
     "pageLayout.get",
   ]);
 
