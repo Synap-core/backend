@@ -687,12 +687,13 @@ describe("content is drawn, never injected", () => {
         // live preview (`HomePicker`): one Home frame at most, none for a
         // role or an empty kind (founder, 22 Dec 2026, Kind Home).
         join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
-        // A goal's page draws the goal's Home (`ScopeHome`, as the space,
-        // project and kind pages do) and the Home picker's live preview
-        // (`HomePicker`): one Home frame, on the Home tab only, none for a
-        // goal with no Home (founder, 22 Dec 2026, Goal Home:
-        // `goal-object.test.tsx`).
+        // A goal: its Home in the whole view (`ObjectVersions`) and the Home
+        // picker's live preview (`HomePicker`), one frame, none for a goal
+        // with no Home (`goal-object.test.tsx`).
         join("app", "_lib", "object", "views", "goal-object.tsx"),
+        // "Create its page" on a space, a project or a goal: the Home picker's
+        // preview, while it is open (`object-versions.dom.test.tsx`).
+        join("app", "_lib", "object", "views", "create-its-page.tsx"),
         // A session: the page chosen for it (`ObjectVersions`), one frame.
         join("app", "_lib", "object", "views", "session-body.tsx"),
         // A project's map (design note 39964291 §3): the Map row of its
