@@ -551,8 +551,11 @@ export async function stampSessionRunner(p: {
    * with no fact).
    */
   leaveEnd?: boolean;
+  /** The runner to record, when the request names no conversation of its own
+   *  ({@link stampWritingRunner}). Default: THIS request's. */
+  runner?: ReturnType<typeof requestRunner>;
 }): Promise<boolean> {
-  const runner = requestRunner();
+  const runner = p.runner ?? requestRunner();
   if (!runner) return false;
   const { clientKey, parsed } = runner;
   const cwd = getRequestConversationCwd() ?? null;
@@ -719,13 +722,18 @@ export async function stampSessionRunner(p: {
  * wait, so a lane that wrote to its own session but waited on its lead's read
  * `runner: null`; a write is the surest sign a process works a session.
  *
+ * ANY program with a key, not only one that names itself: when the request
+ * names no conversation of the agent's own program (a bare MCP connection),
+ * the row is the KEY's: harness = the agent's type, no conversation, so it can
+ * be seen and never reopened. Only for an agent that runs on a computer
+ * (`users.host_user_id`): a hosted chat app is not "running" anywhere.
+ *
  * Called by THE write-attribution point every AI write door shares — the
  * governance gate (`checkPermissionOrPropose`, where the write's session is
  * resolved and `recordWriteSessionFiling` runs) — with `void`, off the
- * request path. Reads never reach the gate, so a read never stamps. It stamps
- * only when the request NAMES ITS PROCESS (`X-Synap-Process`) and its
- * conversation (`X-Synap-Conversation`): without a process the row could not
- * be told from the wait's legacy `''` row (0373).
+ * request path. Reads never reach the gate, so a read never stamps. A NAMED
+ * conversation is stamped only with its process (`X-Synap-Process`): without
+ * one the row could not be told from the wait's legacy `''` row (0373).
  *
  * Cost: at most one stamp per (session, conversation, process) per
  * {@link RUNNER_STAMP_INTERVAL_SECONDS} in this pod process — a capture that
@@ -753,9 +761,12 @@ export async function stampWritingRunner(p: {
   try {
     if (!p.sessionId) return false;
     const proc = getRequestProcess();
-    const runner = requestRunner();
-    if (!proc || !runner) return false;
-    key = `${p.sessionId}\u0000${runner.clientKey}\u0000${proc.key}${p.state ? `\u0000${p.state}` : ""}`;
+    const named = requestRunner();
+    // A run that reports a state always names itself and its process.
+    const own = proc && named ? named : null;
+    const apiKeyId = getRequestApiKeyId()?.toLowerCase();
+    if (!own && (p.state || !apiKeyId || !p.agentUserId)) return false;
+    key = `${p.sessionId}\u0000${own?.clientKey ?? apiKeyId}\u0000${proc?.key ?? ""}${p.state ? `\u0000${p.state}` : ""}`;
     const nowMs = p.nowMs ?? Date.now();
     const last = lastWriteStamp.get(key);
     if (
@@ -781,7 +792,17 @@ export async function stampWritingRunner(p: {
       );
       return false;
     }
+    const runner =
+      own ??
+      (await keyRunner(
+        p.database ?? db,
+        apiKeyId!,
+        p.agentUserId!,
+        named?.parsed.harness
+      ));
+    if (!runner) return false;
     return await stampSessionRunner({
+      runner,
       sessionId: p.sessionId,
       ownerId: p.ownerId,
       agentUserId: p.agentUserId ?? null,
@@ -800,6 +821,30 @@ export async function stampWritingRunner(p: {
     );
     return false;
   }
+}
+
+/**
+ * The runner of a key whose request names no conversation of its program:
+ * the agent's type as its harness, no conversation. Null for an agent with no
+ * computer (a hosted app), and when the request DID name a conversation of
+ * this program: that one is recorded by its own doors, with its process.
+ */
+async function keyRunner(
+  database: typeof db,
+  apiKeyId: string,
+  agentUserId: string,
+  namedHarness: string | undefined
+): Promise<{ clientKey: string; parsed: ParsedRunnerKey } | null> {
+  const [agent] = await database
+    .select({ type: users.agentType, host: users.hostUserId })
+    .from(users)
+    .where(eq(users.id, agentUserId))
+    .limit(1);
+  if (!agent?.type || !agent.host || agent.type === namedHarness) return null;
+  return {
+    clientKey: `key:${apiKeyId}`,
+    parsed: { apiKeyId, harness: agent.type, conversationId: "" },
+  };
 }
 
 /** Write stamps remembered per pod process (oldest dropped first). */

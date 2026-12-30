@@ -1006,6 +1006,45 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     }
   });
 
+  it("a bare MCP connection is recorded as its key: its program, no conversation, once a minute", async () => {
+    resetRunnerReportDebounce();
+    const { sessionId } = await seed();
+    const bare = (agentUserId: string) =>
+      runWithCallingKey(KEY_ID, () =>
+        runWithClientKey(`key:${KEY_ID}|conv:${randomUUID()}`, () =>
+          stampWritingRunner({ sessionId, ownerId: OWNER, agentUserId })
+        )
+      );
+    expect(await bare(AGENT)).toBe(true);
+    expect(await bare(AGENT)).toBe(false);
+    expect(await loadSessionRunners(sessionId)).toEqual([
+      expect.objectContaining({
+        harness: "claude-code",
+        conversationId: "",
+        conversation: null,
+        machineUserId: MACHINE,
+        live: true,
+      }),
+    ]);
+  });
+
+  it("an agent with no computer is not running anywhere", async () => {
+    resetRunnerReportDebounce();
+    const { sessionId } = await seed();
+    const hosted = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id)
+       values ($1, $2, 'Chat app', 'UTC', 'agent', 'chatgpt', null)`,
+      [hosted, `${hosted}@example.test`]
+    );
+    expect(
+      await runWithCallingKey(KEY_ID, () =>
+        stampWritingRunner({ sessionId, ownerId: OWNER, agentUserId: hosted })
+      )
+    ).toBe(false);
+    expect(await loadSessionRunners(sessionId)).toEqual([]);
+  });
+
   it("stamps nothing without a process, nor on another person's session, nor twice in a minute", async () => {
     resetRunnerReportDebounce();
     const { sessionId } = await seed();
