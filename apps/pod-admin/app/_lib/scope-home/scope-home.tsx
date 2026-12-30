@@ -550,14 +550,17 @@ function HomeReadFailed({
  * A view opened as the Home: drawn by the renderer the one resolution picks
  * for it (`RenderedObject`, subject `view`), else a door to its own page.
  */
-function HomeView({
+export function HomeView({
   viewId,
   title,
   scope,
+  failed,
 }: {
   viewId: string;
   title: string | null;
   scope: Pick<HomeScope, "workspaceId" | "readsIn">;
+  /** Drawn when the view cannot be (default: the failure, or its door). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
@@ -577,10 +580,12 @@ function HomeView({
   if (query.isLoading) return <RendererSkeleton fill subject="view" />;
   if (query.error || !view) {
     return (
-      <ResourceRowError
-        message={t("home.failedRead")}
-        onRetry={() => void query.refetch()}
-      />
+      failed ?? (
+        <ResourceRowError
+          message={t("home.failedRead")}
+          onRetry={() => void query.refetch()}
+        />
+      )
     );
   }
   const name = view.name?.trim() || title || t("home.untitled");
@@ -603,21 +608,29 @@ function HomeView({
       workspaceId={homeReadSpace(scope, view.workspaceId)}
       title={name}
       fill
-      fallback={door}
+      fallback={failed ?? door}
     />
   );
 }
 
+/** What a document's read holds when there is something to show. */
+const DRAWN_PAGES: ReadonlySet<string> = new Set(["page", "content"]);
+
 /** A page (a document) opened as the Home, run in the isolated frame. */
-function HomePage({
+export function HomePage({
   documentId,
   title,
+  failed,
 }: {
   documentId: string;
   title: string | null;
+  /** Drawn when the page cannot be (default: its own state, with Retry). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const page = useDocumentContent(documentId);
+  if (failed && page.content && !DRAWN_PAGES.has(page.content.kind))
+    return <>{failed}</>;
   // Bare: a stored page runs full size and fills the Home (no section card);
   // `title` only names its frame.
   return (

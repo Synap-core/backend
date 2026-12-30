@@ -6,7 +6,9 @@
  *   status       every installed pack (`packs`: version, set, source,
  *                defaults, its cells), the pod's choices (`choices`: the
  *                default pack and a pack per content type), the frame /
- *                iframe cells the caller may read, without their source; and,
+ *                iframe cells the caller may read, without their source
+ *                (pod-wide, plus those of `workspaceId`, a space the caller
+ *                may see); and,
  *                for a reader that predates packs, the DEFAULT pack as
  *                `bundle` (or null) with its `defaults` (by cell key; the
  *                cell is `cell:<slug>:<key>`)
@@ -64,9 +66,14 @@ import {
 } from "../schemas/renderer-pack-choices.js";
 
 export const renderersRouter = router({
-  status: podProcedure.query(({ ctx }) =>
-    readRendererStatus({ workspaceId: ctx.workspaceId ?? null })
-  ),
+  status: podProcedure
+    .input(z.object({ workspaceId: z.string().uuid().nullish() }).optional())
+    .query(({ ctx, input }) =>
+      readRendererStatus({
+        workspaceId: input?.workspaceId ?? ctx.workspaceId ?? null,
+        userId: ctx.userId,
+      })
+    ),
 
   hostModules: podProcedure
     .input(
