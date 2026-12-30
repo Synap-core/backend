@@ -89,6 +89,9 @@ const EVERY_QUESTION_ASKS =
 const ANSWERS =
   "a reply names the room messages it answers (`answers`), after the manifest was frozen";
 
+const HOLDS =
+  "a session takes charge of an object (`holds`), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -270,6 +273,7 @@ const ACCEPTED: Record<string, string> = {
     SUBJECT_KEY,
   "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   "synap_post_message.properties.answers": ANSWERS,
+  "synap_update_session.properties.holds": HOLDS,
   ...Object.fromEntries(
     [
       "properties.launch",
