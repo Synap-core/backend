@@ -127,10 +127,8 @@ import {
   recordObservation,
   registerObservationReactors,
 } from "../record-observation.js";
-import {
-  askAboutFactWaitEffect,
-  VERIFIED_COPY_WAIT_MS,
-} from "../wait-before-asking.js";
+import { askAboutFactWaitEffect } from "../../dev-loop/ask-after-wait.js";
+import { VERIFIED_COPY_WAIT_MS } from "../wait-before-asking.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
