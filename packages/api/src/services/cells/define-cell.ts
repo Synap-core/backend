@@ -48,6 +48,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
+import { isBrowserPersonSession } from "../../utils/device-session.js";
 import {
   cellContentFingerprint,
   withCellContentFingerprint,
@@ -734,6 +735,45 @@ export function emitCellWritten(
   });
 }
 
+/**
+ * Does this write change the code of a cell that reaches sites, with nobody
+ * having seen the list? (`writeCell`, then: the sites are taken back.)
+ */
+async function losesItsSites(
+  input: DefineCellInput,
+  db: DbOrTx
+): Promise<boolean> {
+  if (input.proposalId || input.trustLevel === "installed") return false;
+  if (isBrowserPersonSession()) return false;
+  const workspaceId = input.workspaceId ?? null;
+  const typeKey = await resolveCellTypeKey(input, workspaceId, db);
+  const [row] = await db
+    .select({
+      externalHosts: widgetDefinitions.externalHosts,
+      rendererSource: widgetDefinitions.rendererSource,
+      deps: widgetDefinitions.deps,
+    })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        eq(widgetDefinitions.typeKey, typeKey),
+        workspaceId
+          ? eq(widgetDefinitions.workspaceId, workspaceId)
+          : isNull(widgetDefinitions.workspaceId)
+      )
+    )
+    .limit(1);
+  if (!row?.externalHosts?.length) return false;
+  return (
+    row.rendererSource !== input.rendererSource ||
+    execFieldsChanged(
+      ["deps"],
+      { deps: input.deps ?? {} },
+      { deps: row.deps ?? {} }
+    )
+  );
+}
+
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
 async function writeCell(
   input: DefineCellInput,
@@ -743,6 +783,10 @@ async function writeCell(
   if (depsError) {
     throw new Error(`defineCell: ${depsError}`);
   }
+  // A person allowed those sites for the code they saw. New code from anywhere
+  // else (a key, a job, a hub call) starts with none, unless the change was
+  // reviewed (the review lists the sites) or installed by a person.
+  const sites = (await losesItsSites(input, db)) ? [] : input.externalHosts;
   // What cannot mount is refused here, the one writer, whichever door came in
   // (a door that proposes ran it already; an approval re-runs it on the source
   // it materialises).
@@ -754,7 +798,7 @@ async function writeCell(
       workspaceId: input.workspaceId,
       rendererType: input.rendererType,
       deps: input.deps,
-      externalHosts: input.externalHosts,
+      externalHosts: sites,
     },
     db
   );
@@ -763,7 +807,7 @@ async function writeCell(
   const typeKey = await resolveCellTypeKey(input, workspaceId, db);
 
   const viewTypes = normalizeStringList(input.viewTypes);
-  const externalHosts = normalizeStringList(input.externalHosts);
+  const externalHosts = normalizeStringList(sites);
   // Declared reads / writes: refused here when outside the ceiling, whichever
   // door came in. Reads are always written (`readsAsWritten`); writes are
   // omit-is-silence on update, like `viewTypes`.

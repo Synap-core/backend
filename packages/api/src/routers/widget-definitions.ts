@@ -38,6 +38,7 @@ import {
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
+import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
 // The typeKey PROVENANCE FLOOR, shared with the Hub REST cell-define door. It
 // used to live here as a private function while `POST /cells/define` had no
 // guard at all; one implementation is the point.
@@ -555,8 +556,15 @@ export const widgetDefinitionsRouter = router({
           rendererType: input.rendererType,
           deps: input.deps,
           // A key, an agent and a hub call fail the first; a Synap app's
-          // device token, a session of its own kind, fails the second.
-          isPerson: isSignedInPerson(ctx) && isBrowserPersonSession(),
+          // device token, a session of its own kind, fails the second. A list
+          // is taken from pod admin only: another site on the pod's domain
+          // shares the sign-in and would say yes with nothing shown.
+          isPerson:
+            isSignedInPerson(ctx) &&
+            isBrowserPersonSession() &&
+            (input.externalHosts === undefined ||
+              (!!ctx.req &&
+                isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url))),
         });
         await defineCell({
           typeKey: input.typeKey,
