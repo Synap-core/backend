@@ -306,6 +306,7 @@ export async function previewSendLine(p: {
   target: SendLineTarget;
   viewContext?: { viewId?: string; typeKey?: string };
 }): Promise<SendLinePreview> {
+  assertPerson(p.ctx);
   const userId = p.ctx.userId!;
   await assertViewTrusted(p.viewContext, userId, p.ctx.workspaceId ?? null);
   const caller = { userId, roster: rosterOf(p.ctx) };
@@ -351,6 +352,8 @@ export function deliveryOf(p: {
       return "answered";
     case "no_open_question":
       if (r.woke) return "woken";
+      // Reachable, woken moments ago: a pod-run agent has no runner to be seen.
+      if (r.held) return "delivered";
       return p.inCharge && p.seenRecently ? "delivered" : "nobody_to_wake";
   }
 }
@@ -479,7 +482,7 @@ export async function sendLineWords(p: {
     const reply = sendLine.outcome?.ownerReply ?? null;
     let inCharge = false;
     let seenRecently = false;
-    if (reply?.status === "no_open_question" && !reply.woke) {
+    if (reply?.status === "no_open_question" && !reply.woke && !reply.held) {
       const heldBy = await inChargeOf({ ...t, channelId });
       if (heldBy) {
         inCharge = true;

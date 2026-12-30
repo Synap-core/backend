@@ -595,6 +595,11 @@ describe("deliveryOf", () => {
     expect(
       deliveryOf({ reply: { status: "no_open_question", woke: true }, ...none })
     ).toBe("woken");
+    // Woken moments ago (the wake window): somebody is there, so never
+    // "nobody", even for a pod-run agent, which has no runner to be seen.
+    expect(
+      deliveryOf({ reply: { status: "no_open_question", held: true }, ...none })
+    ).toBe("delivered");
     expect(
       deliveryOf({
         reply: { status: "no_open_question" },
