@@ -349,6 +349,8 @@ export interface DeletePackItem {
 export interface DeletePackKindCount {
   kind: string | null;
   count: number;
+  /** The kind's own display name when the request was filed. */
+  name?: string;
 }
 
 /** The records of one space (`id` null: in no space). Named by the reader. */
@@ -439,6 +441,11 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
   // What is shown is what would go: the stored counts speak only for a copy
   // that left its records out (a list row).
   const counted = Array.isArray(pack.items);
+  const stored = Array.isArray(pack.kinds) ? pack.kinds : [];
+  const named = (row: DeletePackKindCount): DeletePackKindCount => {
+    const name = stored.find((k) => k?.kind === row.kind)?.name;
+    return typeof name === "string" ? { ...row, name } : row;
+  };
   return {
     filedAt: typeof pack.filedAt === "string" ? pack.filedAt : null,
     total:
@@ -446,7 +453,7 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
     kinds:
       !counted && Array.isArray(pack.kinds)
         ? pack.kinds
-        : countDeletePackKinds(items),
+        : countDeletePackKinds(items).map(named),
     spaces: Array.isArray(pack.spaces) ? pack.spaces : [],
     synced: Array.isArray(pack.synced?.providers) ? pack.synced : null,
     items,
