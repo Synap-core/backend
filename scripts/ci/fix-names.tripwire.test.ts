@@ -10,7 +10,7 @@
  *
  * NOT covered (needs the live API): that GitHub lists closed PRs in the order
  * the history reader relies on; the measurement that chose the definition (30
- * Nov - 30 Dec 2026, 634 merged fixes, 67 flagged) is in the commit message.
+ * Nov - 30 Dec 2026, 634 merged fixes, 70 flagged) is in the commit message.
  */
 import { describe, expect, it } from "vitest";
 import { parseKeyedIdLines } from "../../packages/types/src/automations/keyed-id-lines.ts";
@@ -119,6 +119,9 @@ describe("fix-names: the source files", () => {
         "packages/api/src/a.ts",
         "packages/api/src/a.test.ts",
         "packages/api-types/src/generated.d.ts",
+        "packages/database/src/utils/builtin-fields-v1.2.13.gen.mjs",
+        "packages/api/src/contracts/generated/x.schema.json",
+        "docs/reference/mcp-tools.md",
         "pnpm-lock.yaml",
         "docs/x.md",
         "package.json",

@@ -22,8 +22,8 @@
  *  2. The same subject already fixed twice in the last 30 days: the comment
  *     names those PRs and asks for the check that makes the fault impossible,
  *     or a `Guard: none (<why not>)` line. SAME SUBJECT, the simplest honest
- *     definition we measured (30 Nov - 30 Dec, 634 merged fixes: 67 flagged,
- *     about 80% of 20 read deserved it; see {@link sameSubjectFixes}):
+ *     definition we measured (30 Nov - 30 Dec, 634 merged fixes: 70 flagged,
+ *     of 20 read, 13 clearly, 4 arguably and 3 not deserved it; see {@link sameSubjectFixes}):
  *       - the fix has a conventional scope, `fix(<scope>): ...`;
  *       - an earlier fix merged within 30 days has the same scope and shares
  *         at least one source file with it;
@@ -117,7 +117,7 @@ export function hasGuardLine(body) {
 }
 
 const NOT_SOURCE =
-  /(\.test\.|\.spec\.|__tests__|__fixtures__|\/generated\/|\.generated\.|lock\.(json|yaml)$|pnpm-lock|\.md$|\.snap$|^docs\/|CHANGELOG|\.json$|^\.github\/|^scripts\/ci\/)/;
+  /(\.test\.|\.spec\.|__tests__|__fixtures__|generated|\.gen\.|lock\.(json|yaml)$|pnpm-lock|\.md$|\.snap$|^docs\/|CHANGELOG|\.json$|^\.github\/|^scripts\/ci\/)/;
 const BARREL = /(\/index\.tsx?$|generated|\.d\.ts$|\/(schema|types)\.ts$)/;
 
 /** The source files among these file names (tests, generated files, locks, docs, json, workflows, scripts/ci out). */
