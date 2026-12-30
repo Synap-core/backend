@@ -959,4 +959,34 @@ describe("public copies, once allowed", () => {
     expect(pod().policy).toBe("policy_denies");
     expect(said()).toContain("Public links are off in Operations.");
   });
+
+  it("are turned off beside a live one too: it stays, and is only stopped by Stop", async () => {
+    pod().policy = "allowed";
+    pod().published = { versionId: "v1" };
+    await openShare();
+    const section = () => panel().querySelector("[data-public-section]")!;
+    expect(button("Update the copy", section())).toBeTruthy();
+    expect(section().textContent).toContain(
+      "Those already created keep working."
+    );
+    // The last thing there, after Stop.
+    expect(
+      [...section().querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Update the copy", "Stop sharing", "Turn them off"]);
+    await press(button("Turn them off", section()));
+    expect(pod().policy).toBe("policy_denies");
+    expect(did("shares.revokePublication")).toEqual([]);
+    expect(section().getAttribute("data-public-section")).toBe("live");
+    expect(button("Stop sharing", section())).toBeTruthy();
+    expect(button("Update the copy", section())).toBeFalsy();
+    expect(button("Turn them off", section())).toBeFalsy();
+  });
+
+  it("only by who may: anybody else sees no such line", async () => {
+    pod().policy = "allowed";
+    pod().owns = false;
+    pod().published = { versionId: "v1" };
+    await openShare();
+    expect(button("Turn them off", panel())).toBeFalsy();
+  });
 });

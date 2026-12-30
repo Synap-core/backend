@@ -249,9 +249,16 @@ const STATES: {
   },
   {
     state: "live",
-    answers: pod({ publicCopy: { publication: LIVE } }),
-    shows: ["Published 30 Dec", "Update the copy", "Stop sharing"],
-    fr: ["Mettre à jour la copie", "Arrêter le partage"],
+    answers: pod({
+      publicCopy: { publication: LIVE, canTurnOffInSpace: true },
+    }),
+    shows: [
+      "Published 30 Dec",
+      "Update the copy",
+      "Stop sharing",
+      "Turn them off",
+    ],
+    fr: ["Publié le 30 déc.", "Arrêter le partage", "Les désactiver"],
   },
   {
     state: "live-rule-closed",

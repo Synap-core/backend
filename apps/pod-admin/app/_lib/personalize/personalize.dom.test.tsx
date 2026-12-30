@@ -1664,8 +1664,13 @@ describe("Share, on the page", () => {
     }
   );
 
-  it("the fullest: public, many people, five other public pages: 15 at most, whatever is under way", async () => {
-    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+  it("the fullest: public, many people, six other public pages: 15 at most, whatever is under way", async () => {
+    // The space's owner, who may also turn public links off.
+    h.publicCopy = {
+      ...h.publicCopy,
+      publication: LIVE,
+      canTurnOffInSpace: true,
+    };
     h.people = people(5, { expiresAt: new Date(2099, 5, 1) });
     h.pages.list = Array.from({ length: 6 }, (_, i) =>
       held({ pageId: `o${i}`, mine: false, public: "live" })
@@ -1674,6 +1679,11 @@ describe("Share, on the page", () => {
     const email = () =>
       panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
     const counts: Record<string, number> = { atRest: count() };
+    expect(named("Turn them off", panel())).toBeTruthy();
+    // A link just handed out has its own button, whatever comes after.
+    await click(named("Update the copy", panel()));
+    expect(named("Copy public link", panel())).toBeTruthy();
+    counts.linkHeld = count();
     await type(email(), "p0@x.io");
     counts.inviting = count();
     expect(filled()).toEqual(["Invite"]);
@@ -1688,7 +1698,8 @@ describe("Share, on the page", () => {
     );
     counts.stopping = count();
     expect(counts).toEqual({
-      atRest: 14,
+      atRest: 13,
+      linkHeld: 14,
       inviting: 15,
       linkGiven: 15,
       linkByHand: 15,
