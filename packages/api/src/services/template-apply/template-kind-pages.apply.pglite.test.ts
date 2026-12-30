@@ -141,9 +141,16 @@ beforeAll(async () => {
 
 describe("a template's page for its kind, through applyTemplate", () => {
   it("is set on install, replaced on update, and kept once the person picks another", async () => {
-    await install("v-1", "page-a");
+    const first = await install("v-1", "page-a");
     const ws = await space();
-    expect(await pageOf(ws)).toBe("cell:music:page-a");
+    // What a red run needs to read: what was installed and what the apply said.
+    const seen = async () =>
+      JSON.stringify({
+        cells: await q(`select type_key from widget_definitions`),
+        bindings: await q(`select subject_kind, ref from renderer_bindings`),
+        result: first,
+      }).slice(0, 3000);
+    expect(await pageOf(ws), await seen()).toBe("cell:music:page-a");
 
     await install("v-2", "page-b");
     expect(await pageOf(ws)).toBe("cell:music:page-b");
