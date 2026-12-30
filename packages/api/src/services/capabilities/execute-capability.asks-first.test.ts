@@ -10,7 +10,8 @@
  *    suppression turned the propose into a `deny` ("approve the skill"), so an
  *    asked-first write never reached its owner and never ran.
  *
- * The skill read and the gate are stubbed (the gate's own rule is pinned in
+ * The skill read and the package gate are stubbed (the API door in front of
+ * it, which reads the session rule, runs) (the gate's own rule is pinned in
  * `capability-gate/src/asks-first-owner-bypass.test.ts`); the proposal write
  * is captured at `createPendingProposal`, the row that gets inserted.
  */
@@ -59,7 +60,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("./gate-capability-execution.js", () => ({
+// The PACKAGE gate is stubbed; the API door in front of it
+// (`gate-capability-execution.ts`, where the session rule is read) runs.
+vi.mock("@synap/capability-gate", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   gateCapabilityExecution: async (input: Record<string, unknown>) => {
     gateInputs.push(input);
     return gateDecision;

@@ -25,6 +25,7 @@ import {
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
 import {
+  isRunOwnBookkeeping,
   readSessionGovernanceContext,
   readStrictestSessionRule,
   requestRuleSessionIds,
@@ -2398,15 +2399,11 @@ async function evaluatePermission(
     // its bookkeeping, not an output, and goes on. The capability gate and the
     // send door refuse its runs and sends on their own read, which fails
     // closed.
-    if (
-      sessionRule?.trial &&
-      !(
-        subjectType === "focus_session" &&
-        ruleSessionIds.includes(
-          (data as { id?: unknown } | undefined)?.id as string
-        )
-      )
-    ) {
+    const ownBookkeeping = isRunOwnBookkeeping(
+      { subjectType, data },
+      ruleSessionIds
+    );
+    if (sessionRule?.trial && !ownBookkeeping) {
       return { denied: true, reason: TRIAL_RUN_WRITE_REFUSED_REASON };
     }
     // A LOOSENING settings change (raise a ceiling, widen a rule to auto,
@@ -2463,7 +2460,7 @@ async function evaluatePermission(
     const effectiveForcePropose =
       opts.forcePropose === true || isLooseningSettingsChange
         ? true
-        : sessionRule && !opts.ignoreSessionForcePropose
+        : sessionRule && !opts.ignoreSessionForcePropose && !ownBookkeeping
           ? sessionRule.forceProposeWrites
           : false;
     // The force is the SESSION's alone (no door forced it): the card says the

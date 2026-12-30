@@ -20,6 +20,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.3-4.4).
  */
 
+import { bornAsksFirst } from "../../utils/session-governance.js";
 import type { OwedEvent } from "@synap/events";
 import { fillRunParams, type RunParamFill } from "./fill-run-params.js";
 import {
@@ -636,11 +637,14 @@ export function deriveRunForceProposeWrites(opts: {
   playbookMetadata: unknown;
   batchProposeWrites?: boolean;
   automationAsksFirst?: boolean;
+  /** Started from a session that asks first (`bornAsksFirst`). */
+  bornUnderAsksFirst?: boolean;
 }): boolean {
   return (
     deriveForceProposeWrites(opts.playbookMetadata) ||
     opts.batchProposeWrites === true ||
-    opts.automationAsksFirst === true
+    opts.automationAsksFirst === true ||
+    opts.bornUnderAsksFirst === true
   );
 }
 
@@ -2305,6 +2309,12 @@ async function executeSingleRun(
     playbookMetadata: playbook.metadata,
     batchProposeWrites: batch?.proposeWrites,
     automationAsksFirst: input.forceProposeWrites,
+    // A run started from a session that asks first asks first too: its
+    // parent, or the session the starting agent's request belongs to.
+    bornUnderAsksFirst: await bornAsksFirst({
+      parentSessionId: input.parentSessionId,
+      agentUserId: input.agentUserId,
+    }),
   });
   const sessionMetadata = {
     ...buildRunSessionMetadata({

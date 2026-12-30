@@ -23,6 +23,10 @@
  * `synap_post_message` `triggerAI`) reports it instead of a silent success.
  */
 
+import {
+  readStrictestSessionRule,
+  type StrictestSessionRule,
+} from "./session-governance.js";
 import { db, eq, and } from "@synap/database";
 import {
   channels,
@@ -166,20 +170,26 @@ async function startAutoRespond(params: {
     return { status: "skipped", reason: "capture_part" };
   }
   try {
-    // Resolve active focus session if not provided by the caller — the channel
-    // may have an explicit user-visible session that the IS needs to know about.
-    const resolvedFocusSessionId =
-      params.focusSessionId ??
-      (
-        await db.query.focusSessions.findFirst({
-          where: and(
-            eq(focusSessions.channelId, params.channelId),
-            eq(focusSessions.status, "active")
-          ),
-          columns: { id: true },
-          orderBy: (fs, { desc }) => [desc(fs.startedAt)],
-        })
-      )?.id;
+    // The room's own active session (the channel may have an explicit
+    // user-visible session the IS needs to know about), and the session the
+    // poster's request belongs to (`focusSessionId`): the turn runs in the
+    // STRICTER of the two, so an open poster never starts an unheld turn in a
+    // room whose session asks first, and a run posting into a branch with no
+    // session of its own keeps its rule (`stricterTurnSession`).
+    const roomSessionId = (
+      await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.channelId, params.channelId),
+          eq(focusSessions.status, "active")
+        ),
+        columns: { id: true },
+        orderBy: (fs, { desc }) => [desc(fs.startedAt)],
+      })
+    )?.id;
+    const resolvedFocusSessionId = await stricterTurnSession(
+      params.focusSessionId,
+      roomSessionId
+    );
     // WHO the turn runs as (founder decision D): the SUMMONER, never the room
     // owner on someone else's behalf. The IS turns this `userId` into its
     // X-Delegated-Operator-Id, i.e. the read floor and the governance operator
@@ -255,4 +265,27 @@ async function startAutoRespond(params: {
     );
     return { status: "skipped", reason: "enqueue_failed" };
   }
+}
+
+/** How strict a session's rule is: a trial, then asks first, then open. */
+function ruleRank(rule: StrictestSessionRule): number {
+  return rule.trial ? 2 : rule.forceProposeWrites ? 1 : 0;
+}
+
+/**
+ * The session a turn runs in, of the poster's (`posted`) and the room's own
+ * (`room`): the stricter rule wins; on a tie the poster's (the run that
+ * posted keeps its session). A session that cannot be read asks first
+ * (`readStrictestSessionRule`). Exported for its test.
+ */
+export async function stricterTurnSession(
+  posted: string | undefined,
+  room: string | undefined
+): Promise<string | undefined> {
+  if (!posted || !room || posted === room) return posted ?? room;
+  const [p, r] = await Promise.all([
+    readStrictestSessionRule([posted], { includeRequest: false }),
+    readStrictestSessionRule([room], { includeRequest: false }),
+  ]);
+  return ruleRank(r) > ruleRank(p) ? room : posted;
 }

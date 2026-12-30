@@ -13,10 +13,10 @@
  * the REAL `resolveAgentGovernanceDecision` (the engine, its rules and
  * floors), then the REAL `proposals.approve` → `materializeCompositeGraph` →
  * the entity, facet, relation and update doors, on PGlite with every table.
+ * The single-write gate inside the doors (`checkPermissionOrPropose`) is
+ * REAL too (review, second pass on add1d29c): approving the forced graph
+ * writes through it, so a door that re-held the write would show here.
  * Stubbed, and why:
- *   - the single-write gate INSIDE the doors (`checkPermissionOrPropose`):
- *     approval and the auto-apply write as the person, after the decision
- *     this suite is about; the gate has its own suites;
  *   - the two proposal writers → plain inserts of the same row (the event
  *     spine and notifications have their own suites);
  *   - review authority, presence, audit, realtime and job side effects.
@@ -54,11 +54,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
-vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/permission-check.js")>()),
-  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
-  previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
-}));
 vi.mock("../agent-identity-service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../agent-identity-service.js")>()),
   getAgentFocusProjectId: vi.fn(async () => null),

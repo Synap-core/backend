@@ -5,7 +5,7 @@
  * Idempotent by correlationId. Emits realtime events for browser mirroring.
  */
 import { START_STANDING_META_KEY } from "./session-metadata.js";
-import { readStrictestSessionRule } from "../../utils/session-governance.js";
+import { bornAsksFirst } from "../../utils/session-governance.js";
 import {
   openStageSession,
   resolveTrackFiling,
@@ -800,15 +800,10 @@ export async function createFocusSession(
   // a planned sub-session), and any session an AGENT starts while its request
   // belongs to one (a run's MCP `start_session`). Otherwise a run escapes its
   // rule by opening a session of its own. Tighten only: nothing else of the
-  // parent's metadata is carried. One read: `readStrictestSessionRule`.
+  // parent's metadata is carried. One derivation: `bornAsksFirst`.
   const governance: { forceProposeWrites: true } | undefined =
     params.governance ??
-    ((parentSessionId || agentUserId) &&
-    (
-      await readStrictestSessionRule([parentSessionId], {
-        includeRequest: !!agentUserId,
-      })
-    ).forceProposeWrites
+    ((await bornAsksFirst({ parentSessionId, agentUserId }))
       ? { forceProposeWrites: true }
       : undefined);
 

@@ -191,3 +191,47 @@ export async function readStrictestSessionRule(
   }
   return rule;
 }
+
+/**
+ * Whether a session born now asks first (tighten only): a session born under
+ * one that asks first asks first too. It is a child of `parentSessionId`, or
+ * an AGENT starts it while its request belongs to one (a run's own MCP
+ * `start_session`, a playbook run it launches), or it was proposed from one
+ * (`fromSessionIds`: the session a proposal to start it was filed in).
+ * Otherwise a run escapes its rule by opening a session of its own. The ONE
+ * derivation for every door that births a session: the direct start
+ * (`create-session.ts`), a playbook run (`run-playbook.ts`) and an approved
+ * start (`executors/focus-session.ts`).
+ */
+export async function bornAsksFirst(opts: {
+  parentSessionId?: string | null;
+  fromSessionIds?: ReadonlyArray<string | null | undefined>;
+  agentUserId?: string | null;
+}): Promise<boolean> {
+  const ids = [opts.parentSessionId, ...(opts.fromSessionIds ?? [])].filter(
+    (id): id is string => typeof id === "string" && id.length > 0
+  );
+  if (ids.length === 0 && !opts.agentUserId) return false;
+  return (
+    await readStrictestSessionRule(ids, { includeRequest: !!opts.agentUserId })
+  ).forceProposeWrites;
+}
+
+/**
+ * A run's OWN bookkeeping: a write to the row of a session the write's rule
+ * comes from (its stage, progress, outputs, close). It is not an output of
+ * the run, so neither rule holds it: a trial run goes on, and a run that
+ * asks first does not freeze (its progress, stage and outputs would each
+ * become a request). Room posts never reach the gate (they pass the grant
+ * check only). What the session update floors on its own (criteria, a
+ * person's ask withdrawn, letting a playbook go) still proposes: those force
+ * the write themselves. The ONE exemption both rules read.
+ */
+export function isRunOwnBookkeeping(
+  write: { subjectType: string; data?: unknown },
+  ruleSessionIds: ReadonlyArray<string | null | undefined>
+): boolean {
+  if (write.subjectType !== "focus_session") return false;
+  const id = (write.data as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" && ruleSessionIds.includes(id);
+}

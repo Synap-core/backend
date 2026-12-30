@@ -151,6 +151,7 @@ import { registerRelationsRoutes } from "../rest/relations.js";
 import { registerDocumentsRoutes } from "../rest/documents.js";
 import { registerMemoryRoutes } from "../rest/memory.js";
 import { registerThreadsRoutes } from "../rest/threads.js";
+import { registerFocusSessionsRoutes } from "../rest/focus-sessions.js";
 import type { HubVariables } from "../rest/_shared.js";
 
 const HUMAN = randomUUID();
@@ -196,6 +197,7 @@ function hubApp(who: { userId: string; agentUserId: string } = ME) {
   registerDocumentsRoutes(app);
   registerMemoryRoutes(app);
   registerThreadsRoutes(app);
+  registerFocusSessionsRoutes(app);
   return app;
 }
 
@@ -592,5 +594,75 @@ describe("an MCP call that names a session", () => {
     await expect(resolveAs(ME, "not-a-session")).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
+  }, 60_000);
+});
+
+// Review item A (second pass on add1d29c): a run that asks first must not
+// freeze. Its own row (progress, stage, outputs) is its bookkeeping, not an
+// output: it applies, exactly as a trial run's does (`isRunOwnBookkeeping`,
+// the one exemption both rules read). Another session's row is a write like
+// any other and is held.
+describe("a run that asks first keeps its own bookkeeping", () => {
+  const progressOf = async (id: string) =>
+    (
+      await q<{ progress: number | null }>(
+        `select progress from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!.progress;
+
+  it("its own progress applies", async () => {
+    const answer = await send(
+      "PATCH",
+      `/focus-sessions/${FORCED}`,
+      { progress: 40 },
+      FORCED
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(answer.body.status).not.toBe("proposed");
+    expect(await progressOf(FORCED)).toBe(40);
+  }, 120_000);
+
+  it("control: another session's progress, from inside the run, is held", async () => {
+    const answer = await send(
+      "PATCH",
+      `/focus-sessions/${OPEN}`,
+      { progress: 60 },
+      FORCED
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(answer.body.status).toBe("proposed");
+    expect(await progressOf(OPEN)).not.toBe(60);
+  }, 120_000);
+});
+
+// Review item C (second pass on add1d29c): a post's turn ran in the poster's
+// session whenever the post named one, so an open poster started an unheld
+// turn in a room whose session asks first. The turn now runs in the stricter
+// of the two (`stricterTurnSession`, read where the turn is queued).
+describe("the session a room's turn runs in", () => {
+  const pick = async (posted?: string, room?: string) => {
+    const { stricterTurnSession } =
+      await import("../../../utils/trigger-auto-respond.js");
+    return stricterTurnSession(posted, room);
+  };
+
+  it("an open poster in a room whose session asks first: the room's", async () => {
+    expect(await pick(OPEN, FORCED)).toBe(FORCED);
+  }, 60_000);
+
+  it("a forced run posting into an open room keeps its own", async () => {
+    expect(await pick(FORCED, OPEN)).toBe(FORCED);
+  }, 60_000);
+
+  it("control: two open sessions, the poster's; one side missing, the other", async () => {
+    const otherOpen = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, status, metadata) values ($1, $2, 'Other', 'active', '{}'::jsonb)`,
+      [otherOpen, HUMAN]
+    );
+    expect(await pick(OPEN, otherOpen)).toBe(OPEN);
+    expect(await pick(undefined, FORCED)).toBe(FORCED);
+    expect(await pick(OPEN, undefined)).toBe(OPEN);
   }, 60_000);
 });
