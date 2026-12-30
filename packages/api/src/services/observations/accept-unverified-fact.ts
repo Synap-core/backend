@@ -22,6 +22,10 @@
  * A fact with no time in its key (a snapshot has no key, a CI run's key carries
  * a sha) is about the hold or Wait it would settle: its type and that ref.
  *
+ * NEVER AT ONCE: a verified copy of most facts arrives by itself, so a Wait
+ * stands in front of this door (`wait-before-asking.ts`), and it files only for
+ * a fact no verified copy settled by then.
+ *
  * ONE PROPOSAL PER FACT: keyed on the fact's key (its event id when it has
  * none) and the person, whatever the proposal's status (a declined one is not
  * asked again), filed under a transaction advisory lock on that key, so two
@@ -129,6 +133,37 @@ export const acceptFactDedupeKey = (
   eventId: string
 ): string => factKey ?? `event:${eventId}`;
 
+/** What a person is asked about once: the fact's target, its hold, or the fact. */
+export const acceptFactAbout = (input: {
+  factKey: string | null;
+  eventId: string;
+  type: string;
+  holdTarget?: string | null;
+}): { targetKey: string | null; about: string } => {
+  const targetKey =
+    acceptFactTarget(input.factKey) ??
+    (input.holdTarget ? `${input.type}|${input.holdTarget}` : null);
+  return {
+    targetKey,
+    about: targetKey ?? acceptFactDedupeKey(input.factKey, input.eventId),
+  };
+};
+
+/**
+ * One at a time per person and thing asked about, for the rest of `tx`: the
+ * second waits here, then finds the first one's row. (`hashtext` is the house
+ * form: 32-bit, and a collision only makes two unrelated facts take turns.)
+ */
+export async function lockAcceptFact(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: string,
+  about: string
+): Promise<void> {
+  await tx.execute(
+    drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${userId}|${about}`}))`
+  );
+}
+
 /** The stamps the pod writes on a recorded fact: never part of what is re-recorded. */
 const POD_STAMPS = [
   "trust",
@@ -154,9 +189,12 @@ export async function proposeAcceptFact(
   input: FileAcceptFactInput
 ): Promise<{ proposalId: string; created: boolean }> {
   const dedupeKey = acceptFactDedupeKey(input.factKey, input.eventId);
-  const targetKey =
-    acceptFactTarget(input.factKey) ??
-    (input.holdTarget ? `${input.fact.type}|${input.holdTarget}` : null);
+  const { targetKey, about } = acceptFactAbout({
+    factKey: input.factKey,
+    eventId: input.eventId,
+    type: input.fact.type,
+    holdTarget: input.holdTarget,
+  });
   const filing: CreatePendingProposalInput = {
     userId: input.userId,
     workspaceId: input.fact.workspaceId,
@@ -182,12 +220,7 @@ export async function proposeAcceptFact(
     notificationDescription: input.title,
   };
   const outcome = await db.transaction(async (tx) => {
-    // One filing at a time per fact and person: the second waits here, then
-    // finds the first one's row. (`hashtext` is the house form: 32-bit, and a
-    // collision only makes two unrelated facts take turns.)
-    await tx.execute(
-      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${input.userId}|${targetKey ?? dedupeKey}`}))`
-    );
+    await lockAcceptFact(tx, input.userId, about);
     const [existing] = await tx
       .select({ id: proposals.id })
       .from(proposals)

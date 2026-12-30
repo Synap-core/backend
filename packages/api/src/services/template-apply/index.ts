@@ -52,6 +52,7 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { applyTemplateHome, shippedCellKeys } from "./template-home.js";
+import { applyTemplateKindPages } from "./template-kind-pages.js";
 import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
@@ -819,6 +820,23 @@ async function applyOnce(
         logger.warn(
           { err, workspaceId, packageSlug: identity.packageSlug },
           "template apply: the template's Home was not applied (non-fatal)"
+        );
+      }
+    }
+    // The pages it declares for its kinds, the same way (`template-kind-pages.ts`).
+    if (layerOne) {
+      try {
+        await applyTemplateKindPages({
+          workspaceId,
+          userId,
+          packageSlug: identity.packageSlug,
+          definition: layerOne.resyncedDefinition ?? definition,
+          shipped: shippedCellKeys(identity.packageSlug, body),
+        });
+      } catch (err) {
+        logger.warn(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: the template's kind pages were not applied (non-fatal)"
         );
       }
     }

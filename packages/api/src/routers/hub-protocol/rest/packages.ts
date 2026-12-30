@@ -84,7 +84,12 @@ import {
   PACKAGE_CELL_RENDERER_TYPES,
 } from "@synap/database/schema";
 import { auditLog } from "../../../utils/audit-log.js";
+import { CELL_PRESENTATIONS } from "@synap-core/types/cell-bridge";
 import { workspacePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
+import {
+  kindPagesProblem,
+  workspaceKindPagesSchema,
+} from "../../../schemas/workspace-kind-pages.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
@@ -199,7 +204,7 @@ const ActionPlacementSchema = z.object({
  * same package installed through this Hub door goes live. That is the
  * door-parity severance class, one door over.
  */
-export const PackageApplySchema = z.object({
+const PackageApplyShape = z.object({
   /**
    * Unified pod configuration (Phase 3): install this template ONTO an
    * existing workspace instead of creating a new one. Additive reconcile
@@ -348,6 +353,7 @@ export const PackageApplySchema = z.object({
   layoutConfig: z
     .object({
       primarySurface: workspacePrimarySurfaceSchema.nullish(),
+      kindPages: workspaceKindPagesSchema.optional(),
     })
     .catchall(z.unknown())
     .optional(),
@@ -454,6 +460,13 @@ export const PackageApplySchema = z.object({
          * Enum from the `CONTENT_KINDS` runtime SSOT.
          */
         contentKind: z.enum(CONTENT_KINDS).optional(),
+        /**
+         * How a host presents the cell (`cell-presentation.ts`): a template
+         * cell that is a kind's whole page declares `page`. Same nested-strip
+         * class as `contentKind`: undeclared, zod drops it and the cell draws
+         * as content, inside the host's chrome.
+         */
+        presentation: z.enum(CELL_PRESENTATIONS).optional(),
       })
     )
     .optional(),
@@ -555,6 +568,17 @@ export const PackageApplySchema = z.object({
       })
     )
     .optional(),
+});
+
+export const PackageApplySchema = PackageApplyShape.superRefine((body, ctx) => {
+  // A declared kind page points at a kind and a cell this package brings.
+  const problem = kindPagesProblem(body);
+  if (problem)
+    ctx.addIssue({
+      code: "custom",
+      path: ["layoutConfig", "kindPages"],
+      message: problem,
+    });
 });
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────
