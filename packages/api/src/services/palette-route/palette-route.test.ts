@@ -345,7 +345,7 @@ describe("palette.route: goals", () => {
 
   it("a line that names a goal offers it, saying what it is, with its project and no raw status in the reason", async () => {
     const r = run(
-      [session("s1", "Hiring plan")],
+      [session("s1", "Weekly sync")],
       { query: "launch plan" },
       [],
       [track("g1", "Launch plan", { projectId: "p9", status: "paused" })]

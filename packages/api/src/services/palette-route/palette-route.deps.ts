@@ -22,6 +22,7 @@ import { IN_FLIGHT_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { CLOSED_TRACK_STATUSES } from "@synap-core/types/units";
 import { TRPCError } from "@trpc/server";
 import { AccessContext } from "../../access/context.js";
+import type { Principal } from "../../access/door.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { projectVisibleWhere } from "../../access/project-visibility.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
