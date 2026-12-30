@@ -114,6 +114,26 @@ export interface ListSecretsOptions {
 // Repository
 // ============================================================================
 
+/** What an event says of a stored secret: a fixed list, never its value. */
+const ECHOED = [
+  "name",
+  "type",
+  "serviceId",
+  "userId",
+  "workspaceId",
+  "isPodWide",
+  "createdAt",
+  "updatedAt",
+  "deletedAt",
+] as const satisfies ReadonlyArray<keyof Secret>;
+
+export function secretEcho(row: Secret): { id: string } {
+  return {
+    id: row.id,
+    ...Object.fromEntries(ECHOED.map((field) => [field, row[field]])),
+  };
+}
+
 export class SecretsVaultRepository extends BaseRepository<
   Secret,
   CreateSecretInput,
@@ -218,7 +238,7 @@ export class SecretsVaultRepository extends BaseRepository<
     await this.logAudit(secret.id, userId, "created");
 
     // Emit event
-    await this.emitCompleted("create", secret, userId);
+    await this.emitCompleted("create", secretEcho(secret), userId);
 
     return secret;
   }
@@ -395,7 +415,7 @@ export class SecretsVaultRepository extends BaseRepository<
     await this.logAudit(id, userId, "updated");
 
     // Emit event
-    await this.emitCompleted("update", secret, userId);
+    await this.emitCompleted("update", secretEcho(secret), userId);
 
     return secret;
   }

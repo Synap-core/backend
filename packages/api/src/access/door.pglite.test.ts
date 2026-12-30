@@ -182,7 +182,7 @@ describe("canJoinRoom — a person: the read of what the room streams", () => {
     );
   });
 
-  it("workspace room: a member (a viewer too) and a pod reader of a pod-visible space; not an outsider", async () => {
+  it("workspace room: a member (a viewer too) and a member of the pod in a space open to it; not an outsider", async () => {
     const { a, b } = await world();
     const open = await space(ROSTER_OUTSIDER, [], {
       workspaceVisibility: "pod_visible",
@@ -193,9 +193,16 @@ describe("canJoinRoom — a person: the read of what the room streams", () => {
     expect(await canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${b}`)).toBe(
       false
     );
-    expect(
-      await canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${open}`)
-    ).toBe(true);
+    // A seat in another space is not enough: the open space is the pod's.
+    const joinsOpen = () =>
+      canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${open}`);
+    expect(await joinsOpen()).toBe(false);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), WS_MEMBER]
+    );
+    expect(await joinsOpen()).toBe(true);
+    await q(`delete from pod_members`);
   });
 
   it("workspace room: its owner joins with no member row", async () => {

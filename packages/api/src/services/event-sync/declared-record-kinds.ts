@@ -48,6 +48,7 @@ import {
   tools,
   workspaceMembers,
   workspaces,
+  namedOwnerStandsWhere,
 } from "@synap/database";
 import { recordKindOfIntakeKey } from "@synap-core/types/capability-intents";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
@@ -149,6 +150,7 @@ export const recordKindLookup = {
       .where(
         and(
           inArray(workspaces.ownerId, membershipHolderIds(userId)),
+          namedOwnerStandsWhere(),
           isNull(workspaces.archivedAt)
         )
       );

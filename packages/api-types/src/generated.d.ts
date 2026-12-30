@@ -1009,6 +1009,7 @@ declare const AskCauseSchema: z.ZodObject<{
 export type AskCause = z.infer<typeof AskCauseSchema>;
 declare const AskSchema: z.ZodDiscriminatedUnion<[
 	z.ZodObject<{
+		allowOther: z.ZodOptional<z.ZodBoolean>;
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
@@ -22065,6 +22066,29 @@ declare const OperationalEventTypes: {
 		readonly type: "app.request.completed";
 		readonly waitable: false;
 	};
+	readonly AUTOMATION_CONVERSATION_LEFT_OUT: {
+		readonly class: "fact";
+		readonly description: "An automation left out a conversation of its person that not everybody who reads its work may read.";
+		readonly domain: "Automations";
+		readonly label: "Conversation left out";
+		readonly payload: import("zod").ZodObject<{
+			inSpace: import("zod").ZodBoolean;
+			what: import("zod").ZodEnum<{
+				read: "read";
+				start: "start";
+				unnamed: "unnamed";
+			}>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the automation";
+			readonly type: "automation";
+		};
+		readonly type: "automation.conversation_left_out.completed";
+		readonly waitable: false;
+	};
 	readonly AUTOMATION_RUN_SUBJECT_REFUSED: {
 		readonly class: "fact";
 		readonly description: "An automation's run started nothing: the record it was about cannot be used in its space.";
@@ -38901,6 +38925,18 @@ export type DeclaredHome = {
 	documentId: string;
 	kind: "document";
 } | null;
+/** What the pages read from a space's settings. */
+export interface AdminSpaceSettings {
+	/** The approval settings on the space's Overview. */
+	aiGovernance?: unknown;
+	/** The older mark of an archived space. */
+	archived?: unknown;
+	archivedAt?: unknown;
+	/** Its colour and icon. */
+	identity?: unknown;
+	/** The pod's own space is not offered for an invitation. */
+	systemSlug?: unknown;
+}
 export interface AdminSpaceLinkedProject {
 	id: string;
 	name: string;
@@ -42476,7 +42512,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLog" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap" | "vaultKey";
+export type ReadingKind = "backup" | "closedFiles" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLog" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap" | "vaultKey";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -58877,25 +58913,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revision?: number | undefined;
 			};
 		}>;
-		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				documentId: string;
-			};
-			meta: object;
-			output: {
-				content: string;
-				document: {
-					id: string;
-					language: string | null;
-					mimeType: string | null;
-					title: string;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-				};
-			};
-		}>;
 		getInWorkspace: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -58984,27 +59001,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				total: number;
 			};
 		}>;
-		listGlobal: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				limit?: number | undefined;
-				markdownOnly?: boolean | undefined;
-			};
-			meta: object;
-			output: {
-				documents: {
-					createdAt: Date;
-					id: string;
-					mimeType: string | null;
-					size: number;
-					title: string;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-				}[];
-				total: number;
-			};
-		}>;
 		listInWorkspace: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				limit?: number | undefined;
@@ -59012,18 +59008,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				documents: {
+				documents: Pick<{
+					agentUserId: string | null;
+					contentRevision: number;
+					correlationId: string | null;
 					createdAt: Date;
+					createdByKind: ProvenanceKind | null;
+					createdByUserId: string | null;
+					currentVersion: number;
+					deletedAt: Date | null;
 					id: string;
+					language: string | null;
+					lastSavedVersion: number;
+					metadata: unknown;
 					mimeType: string | null;
 					refreshAutomationId: string | null;
+					releasedVersionId: string | null;
 					scope: LensScope | null;
 					size: number;
+					sourceProposalId: string | null;
+					storageKey: string | null;
+					storageUrl: string | null;
+					structure: Record<string, unknown> | null;
 					title: string;
 					type: string;
 					updatedAt: Date;
 					userId: string;
-				}[];
+					workingState: string | null;
+					workingStateRevision: number | null;
+					workingStateUpdatedAt: Date | null;
+					workspaceId: string | null;
+				}, "createdAt" | "id" | "mimeType" | "refreshAutomationId" | "scope" | "size" | "title" | "type" | "updatedAt" | "userId">[];
 				total: number;
 			};
 		}>;
@@ -61617,6 +61632,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		blockOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				ask?: {
+					allowOther?: boolean | undefined;
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
@@ -62332,6 +62348,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					answerPickedUpAt?: string | undefined;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -63865,6 +63882,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					answerPickedUpAt?: string | undefined;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -64276,6 +64294,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -64516,6 +64535,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -72662,6 +72682,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedOutputs?: {
 					[x: string]: unknown;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -72909,6 +72930,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -73149,6 +73171,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -74215,6 +74238,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedOutputs?: {
 					[x: string]: unknown;
 					ask?: {
+						allowOther?: boolean | undefined;
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
@@ -74463,6 +74487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						label: string;
 						icon?: string | undefined;
 						ask?: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -74703,6 +74728,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					requires?: string[] | undefined;
 					endAsk?: {
 						ask: {
+							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
@@ -82680,70 +82706,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		deleteFile: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				path: string;
-			};
-			meta: object;
-			output: {
-				error?: undefined;
-				path: string;
-				success: boolean;
-			} | {
-				error: string;
-				path: string;
-				success: boolean;
-			};
-		}>;
-		exists: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				path: string;
-			};
-			meta: object;
-			output: {
-				exists: boolean;
-				path: string;
-			};
-		}>;
-		getDownloadUrl: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				expiresIn?: number | undefined;
-				path: string;
-			};
-			meta: object;
-			output: {
-				error?: undefined;
-				expiresIn: number;
-				success: boolean;
-				url: string;
-			} | {
-				error: string;
-				expiresIn?: undefined;
-				success: boolean;
-				url?: undefined;
-			};
-		}>;
-		getFileMetadata: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				path: string;
-			};
-			meta: object;
-			output: {
-				contentType: string;
-				error?: undefined;
-				lastModified: string;
-				path: string;
-				size: number;
-				success: boolean;
-			} | {
-				contentType?: undefined;
-				error: string;
-				lastModified?: undefined;
-				path: string;
-				size?: undefined;
-				success: boolean;
-			};
-		}>;
 		listBuckets: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -82752,39 +82714,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdAt: string | null;
 					name: string;
 				}[];
-			};
-		}>;
-		listFiles: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				bucket?: string | undefined;
-				maxKeys?: number | undefined;
-				prefix?: string | undefined;
-			};
-			meta: object;
-			output: {
-				bucket: string;
-				error?: undefined;
-				isTruncated: boolean;
-				items: ({
-					name: string;
-					path: string;
-					type: "folder";
-				} | {
-					lastModified: string | null;
-					name: string;
-					path: string;
-					size: number;
-					type: "file";
-				})[];
-				prefix: string;
-				totalItems: number;
-			} | {
-				bucket: string;
-				error: string;
-				isTruncated: boolean;
-				items: never[];
-				prefix: string;
-				totalItems: number;
 			};
 		}>;
 	}>>;
@@ -83207,13 +83136,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				authToken: string | null;
 				createdAt: Date;
 				direction: string;
 				enabled: boolean;
 				id: string;
 				label: string | null;
-				localRole: string | null;
 				peerPodUrl: string;
 				syncState: {
 					createdAt: Date;
@@ -83332,15 +83259,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		cancelJob: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				id: string;
-			};
-			meta: object;
-			output: {
-				ok: boolean;
-			};
-		}>;
 		deleteUser: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				userId: string;
@@ -83417,7 +83335,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					version: string;
 				}[];
 				stats: {
-					connectedSSEClients: number;
 					routersBySource: {
 						core: number;
 					};
@@ -83486,20 +83403,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceCount: number;
 			};
 		}>;
-		getDatabaseTableRows: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				limit?: number | undefined;
-				offset?: number | undefined;
-				tableName: string;
-			};
-			meta: object;
-			output: unknown[];
-		}>;
-		getDatabaseTables: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
-			meta: object;
-			output: unknown[];
-		}>;
 		getEventTrace: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				eventId: string;
@@ -83544,13 +83447,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 				hasSchema: boolean;
 			};
-		}>;
-		getJobDetails: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				id: string;
-			};
-			meta: object;
-			output: Record<string, unknown>;
 		}>;
 		getPodRuntimeConfig: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -83645,26 +83541,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "degraded" | "healthy" | "unhealthy";
 			}[];
 		}>;
-		getServiceLogs: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				service: string;
-				tail?: number | undefined;
-			};
-			meta: object;
-			output: {
-				command: string;
-				error?: undefined;
-				logs: string;
-				service: string;
-				tail: number;
-			} | {
-				command: string;
-				error: string;
-				logs: string;
-				service: string;
-				tail: number;
-			};
-		}>;
 		getToolSchema: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				toolName: string;
@@ -83735,7 +83611,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					data: Record<string, unknown>;
 					eventType: string;
 					id: string;
-					metadata: Record<string, unknown> | undefined;
 					phase: string;
 					source: string;
 					subjectId: string;
@@ -83760,26 +83635,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				observationNamespaces: ("ci" | "dev")[];
 				reservedPhases: (".completed" | ".failed" | ".validated")[];
 			};
-		}>;
-		listJobs: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				limit?: number | undefined;
-				queueName?: string | undefined;
-				state?: "active" | "cancelled" | "completed" | "created" | "failed" | "retry" | undefined;
-			};
-			meta: object;
-			output: {
-				completedOn: Date | null;
-				createdOn: Date;
-				dataPreview: string | null;
-				id: string;
-				outputPreview: string | null;
-				queue: string;
-				retryCount: number;
-				retryLimit: number;
-				startedOn: Date | null;
-				state: string;
-			}[];
 		}>;
 		listServerFaults: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -83847,15 +83702,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tempPassword: string;
 					userId: string;
 				}[];
-			};
-		}>;
-		retryJob: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				id: string;
-			};
-			meta: object;
-			output: {
-				ok: boolean;
 			};
 		}>;
 		searchEvents: import("@trpc/server").TRPCQueryProcedure<{
@@ -84313,7 +84159,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "created";
-				tool: Tool;
+				tool: {
+					agentUserId: string | null;
+					approved: boolean;
+					authBinding: ToolAuthBinding;
+					authMethod: string | null;
+					capabilities: ToolVerbCatalogEntry[];
+					config: unknown;
+					createdAt: Date;
+					createdBy: string;
+					credentialRef: string | null;
+					description: string | null;
+					executor: ToolExecutorRef;
+					id: string;
+					inputSchema: unknown;
+					kind: ToolKind;
+					metadata: unknown;
+					methodOf: string | null;
+					name: string;
+					status: "active" | "error" | "inactive";
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -84376,7 +84243,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					version: string | null;
 					workspaceId: string | null;
 				}[];
-				tool: Tool;
+				tool: {
+					agentUserId: string | null;
+					approved: boolean;
+					authBinding: ToolAuthBinding;
+					authMethod: string | null;
+					capabilities: ToolVerbCatalogEntry[];
+					config: unknown;
+					createdAt: Date;
+					createdBy: string;
+					credentialRef: string | null;
+					description: string | null;
+					executor: ToolExecutorRef;
+					id: string;
+					inputSchema: unknown;
+					kind: ToolKind;
+					metadata: unknown;
+					methodOf: string | null;
+					name: string;
+					status: "active" | "error" | "inactive";
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -84515,7 +84403,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "updated";
-				tool: Tool | null;
+				tool: {
+					agentUserId: string | null;
+					approved: boolean;
+					authBinding: ToolAuthBinding;
+					authMethod: string | null;
+					capabilities: ToolVerbCatalogEntry[];
+					config: unknown;
+					createdAt: Date;
+					createdBy: string;
+					credentialRef: string | null;
+					description: string | null;
+					executor: ToolExecutorRef;
+					id: string;
+					inputSchema: unknown;
+					kind: ToolKind;
+					metadata: unknown;
+					methodOf: string | null;
+					name: string;
+					status: "active" | "error" | "inactive";
+					updatedAt: Date;
+					workspaceId: string | null;
+				} | null;
 			};
 		}>;
 		unbindCredential: import("@trpc/server").TRPCMutationProcedure<{
@@ -84548,7 +84457,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "updated";
-				tool: Tool;
+				tool: {
+					agentUserId: string | null;
+					approved: boolean;
+					authBinding: ToolAuthBinding;
+					authMethod: string | null;
+					capabilities: ToolVerbCatalogEntry[];
+					config: unknown;
+					createdAt: Date;
+					createdBy: string;
+					credentialRef: string | null;
+					description: string | null;
+					executor: ToolExecutorRef;
+					id: string;
+					inputSchema: unknown;
+					kind: ToolKind;
+					metadata: unknown;
+					methodOf: string | null;
+					name: string;
+					status: "active" | "error" | "inactive";
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
 			};
 		}>;
 	}>>;
@@ -86766,20 +86696,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				declaredHome: DeclaredHome;
 				description: string | null;
-				domain: string | null;
 				id: string;
 				memberCount: number;
 				name: string;
 				ownerId: string;
-				packageSlug: string | null;
-				provisioningProposalId: string | null;
-				provisioningStatus: string | null;
 				role: "admin";
-				settings: WorkspaceSettings;
-				stripeCustomerId: string | null;
+				settings: AdminSpaceSettings;
 				subscriptionStatus: string | null;
 				subscriptionTier: string | null;
-				systemSlug: string | null;
 				updatedAt: Date;
 				workspaceType: string;
 			};
@@ -86791,19 +86715,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				archivedAt: Date | null;
 				createdAt: Date;
 				description: string | null;
-				domain: string | null;
 				id: string;
 				memberCount: number;
 				name: string;
 				ownerId: string;
-				packageSlug: string | null;
-				provisioningProposalId: string | null;
-				provisioningStatus: string | null;
-				settings: WorkspaceSettings;
-				stripeCustomerId: string | null;
+				settings: AdminSpaceSettings;
 				subscriptionStatus: string | null;
 				subscriptionTier: string | null;
-				systemSlug: string | null;
 				updatedAt: Date;
 				workspaceType: string;
 			}[];
@@ -87309,6 +87227,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						expectedOutputs?: {
 							[x: string]: unknown;
 							ask?: {
+								allowOther?: boolean | undefined;
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
@@ -87557,6 +87476,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								label: string;
 								icon?: string | undefined;
 								ask?: {
+									allowOther?: boolean | undefined;
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
@@ -87797,6 +87717,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							requires?: string[] | undefined;
 							endAsk?: {
 								ask: {
+									allowOther?: boolean | undefined;
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;

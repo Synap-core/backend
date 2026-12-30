@@ -23,6 +23,7 @@ import {
   isRejectionCapped,
 } from "@synap/search";
 import { createLogger } from "@synap-core/core";
+import { closeFilesInSearch } from "./closed-files-in-search.js";
 
 const logger = createLogger({ module: "search-worker" });
 
@@ -100,6 +101,9 @@ const MISSED_REINDEX_WINDOW_S = 15 * 60;
 export async function handleBulkIndex(
   boss?: Pick<PgBoss, "send">
 ): Promise<void> {
+  // Before anything else: the files 0605 moved.
+  await closeFilesInSearch();
+
   const queueStatus = indexingService.getQueueStatus();
   const totalItems = Object.values(queueStatus).reduce(
     (sum: number, count: number) => sum + count,

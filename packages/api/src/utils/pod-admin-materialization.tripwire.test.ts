@@ -9,12 +9,12 @@
  *   1. The pod-shared READ floor is GRANT-GATED. Before decision B
  *      (2026-09-27) it keyed on `pod_members` alone and was independent of
  *      `workspace_members`. Decision B made it deliberately depend on space
- *      membership: a pod-wide facet shares only with a pod member in a space
+ *      membership: a pod-wide facet shares only with someone seated in a space
  *      its ROLE is granted to (`space_access` / the role's owning
- *      workspace). So a materialized member row DOES admit the roles granted
+ *      workspace) and not removed from the pod. So a materialized member row DOES admit the roles granted
  *      to that space — accepted: an admin administering the space sees what the
- *      space was granted. What must never regress is that the share needs BOTH
- *      `pod_members` AND a role grant — never pod membership alone. Proven
+ *      space was granted. What must never regress is that the share needs a
+ *      role grant to a space of the caller — never pod membership alone. Proven
  *      DB-free by compiling the two floor predicates.
  *
  *   2. The visibility GATE the triggers use admits ONLY pod_visible /
@@ -49,9 +49,9 @@ import { isPodReadableWorkspace } from "../routers/workspaces.js";
 const dialect = new PgDialect();
 const compile = (sql: SQL) => dialect.sqlToQuery(sql).sql.toLowerCase();
 
-// ── 1. READ FLOOR needs pod_members AND a role grant (decision B) ──────────
+// ── 1. READ FLOOR needs a role grant, and reads `pod_members` (removed) ─────
 describe("pod-shared read floor is grant-gated, never pod-membership alone", () => {
-  it("podSharedFacetWhere requires pod_members AND space_access", () => {
+  it("podSharedFacetWhere reads pod_members AND space_access", () => {
     const sql = compile(
       podSharedFacetWhere(entities.workspaceId, entities.id, "user-x")
     );
@@ -60,7 +60,7 @@ describe("pod-shared read floor is grant-gated, never pod-membership alone", () 
     expect(sql).toContain("space_access");
   });
 
-  it("facetVisibilityConditions requires pod_members AND space_access", () => {
+  it("facetVisibilityConditions reads pod_members AND space_access", () => {
     const conditions = facetVisibilityConditions({ userId: "user-x" });
     const sql = conditions.map(compile).join(" ");
     expect(sql).toContain("pod_members");

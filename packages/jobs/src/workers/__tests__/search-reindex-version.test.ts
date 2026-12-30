@@ -38,6 +38,10 @@ const h = vi.hoisted(() => ({
   tracked: true,
 }));
 
+// Its own suite: `closed-files-in-search.pglite.test.ts`.
+vi.mock("../closed-files-in-search.js", () => ({
+  closeFilesInSearch: async () => ({ closed: 0, left: 0 }),
+}));
 vi.mock("@synap/search", () => {
   const SEARCH_INDEX_VERSIONS = { entities: 2 };
   return {

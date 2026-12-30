@@ -320,7 +320,8 @@ describe("param / criterion / provide / room question on the ONE answer door", (
         ],
       },
     });
-    expect(dryRun!.ask).toEqual({ mode: "confirm" });
+    // Closed: the answer IS the boolean written into the param.
+    expect(dryRun!.ask).toEqual({ mode: "confirm", allowOther: false });
   });
 
   it("answering a param slot writes the value into metadata.params, typed, beside what was already there", async () => {
