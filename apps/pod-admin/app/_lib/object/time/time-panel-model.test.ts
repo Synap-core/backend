@@ -10,6 +10,7 @@ import type { ActivityRow } from "@synap-core/types/activity";
 import {
   capDays,
   filteredRows,
+  threadActor,
   timeDays,
   timeModel,
   type Source,
@@ -137,6 +138,27 @@ describe("the time feed", () => {
     expect(
       timeModel({ ...empty, acts: { status: "loading" } }, null).settled
     ).toBe(false);
+  });
+});
+
+describe("a comment's author", () => {
+  // The pod stores an AI's comment as `ai_agent` (messages schema): it is
+  // credited to the agent, never to a person (founder's test, 28 Dec 2026).
+  it("credits an AI's comment to the agent, whichever spelling it is stored with", () => {
+    for (const authorType of ["ai_agent", "ai", "agent"]) {
+      expect(
+        threadActor({ ...thread("c-1", 5), userId: "u-1", authorType }, "u-1")
+      ).toEqual({ kind: "agent", name: null, you: false });
+    }
+  });
+
+  it("credits a person's comment to them, and says when it is the viewer's", () => {
+    expect(threadActor(thread("c-1", 5), "u-2")).toEqual({
+      kind: "person",
+      name: null,
+      you: true,
+    });
+    expect(threadActor(thread("c-1", 5), "u-1").you).toBe(false);
   });
 });
 

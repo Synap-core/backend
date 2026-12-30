@@ -81,6 +81,7 @@ import {
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
   PROPOSAL_ITEM_REJECTION_REASONS,
+  PROPOSAL_ITEM_FILED_OFF,
   pageOnlyReasonActs,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -3475,7 +3476,9 @@ export const proposalsRouter = router({
          * The whole-proposal codes plus `accepted` ("keep it as it is"): an
          * item pack never proposes an accepted item again.
          */
-        reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
+        reasonCode: z
+          .enum([...PROPOSAL_ITEM_REJECTION_REASONS, PROPOSAL_ITEM_FILED_OFF])
+          .optional(),
         /**
          * The `revisionHistory.length` the person saw, as on `reject`. An
          * item's ref is its place in the list, so after a revise the same ref
@@ -3545,6 +3548,21 @@ export const proposalsRouter = router({
         });
       }
 
+      // Leaving an import's passage out again is no denial (never counted), so
+      // only a passage the import left out may be written with it.
+      const leftOutAgain = input.reasonCode === PROPOSAL_ITEM_FILED_OFF;
+      const passages = (
+        proposal.data as {
+          quality?: { foldedRecords?: Array<{ ref?: string }> };
+        } | null
+      )?.quality?.foldedRecords;
+      if (leftOutAgain && !passages?.some((p) => p.ref === input.itemRef)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `"${PROPOSAL_ITEM_FILED_OFF}" is for a passage an import left out.`,
+        });
+      }
+
       const disp = {
         status: "reject" as const,
         ...(input.reason ? { reason: input.reason } : {}),
@@ -3577,7 +3595,7 @@ export const proposalsRouter = router({
 
       // Flywheel — the reasoned per-item rejection, emitted immediately (not at
       // Approve). Best-effort: never fail the deny.
-      if (input.reason || input.reasonCode) {
+      if (!leftOutAgain && (input.reason || input.reasonCode)) {
         await emitAiCorrection({
           action: "reject_item",
           userId,

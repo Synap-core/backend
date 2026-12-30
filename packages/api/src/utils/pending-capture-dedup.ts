@@ -50,7 +50,10 @@ import {
   proposals,
   ProposalStatus,
 } from "@synap/database";
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  isImportLeftOutDrop,
+  type CompositeProposalOperation,
+} from "@synap-core/types/proposals";
 import {
   COMMON_STOPWORDS,
   QUESTION_WORDS,
@@ -307,6 +310,7 @@ export async function findPendingTextMatches(
     for (const op of ops) {
       if (op.op !== "create_entity") continue;
       if (op.existingEntityId) continue;
+      if (op.ref && isImportLeftOutDrop(data, op.ref)) continue;
       const score = scorePendingText(terms, {
         ...(op.title ? { title: op.title } : {}),
         ...(op.description ? { description: op.description } : {}),

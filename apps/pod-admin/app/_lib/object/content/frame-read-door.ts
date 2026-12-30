@@ -13,6 +13,10 @@
  * project the caller reads. The params go as the frame host picked them;
  * never a `workspaceId` or `projectId` among them.
  *
+ * A cell drawn for a document (the document page's editor) also names that
+ * document (`documentId`, frame contract 68) on the one read about it,
+ * `comments.threads`: the host's word, as its room is, never the frame's.
+ *
  * A cell may instead carry the host's project FILTER (`projectFilter`, frame
  * contract 18): the read stays in the one space and answers only what is
  * filed in that project. The host stamps it, never the cell's params; it is
@@ -59,6 +63,13 @@ export interface FrameReadLens {
    * host answers from sample data (`review-mode.ts`).
    */
   withMyData?: boolean;
+  /**
+   * The document the host draws this cell for (frame contract 68): the
+   * page's own, whose room it relays (`room.documentId`). It rides only the
+   * read about that document (`comments.threads`), never as the frame's
+   * word: the door reads that document's comments, not one the frame names.
+   */
+  documentId?: string | null;
   /**
    * The command bar's pod-wide read (frame contract 39): the frame asked
    * (`lens: "pod"`) and its host is the command bar slot's
@@ -222,6 +233,11 @@ export function readThroughFrameDoor(
             ...(lens.projectId ? { projectId: lens.projectId } : {}),
             ...(lens.projectFilter
               ? { projectFilter: lens.projectFilter }
+              : {}),
+            // The document the host draws the cell for, on the read about it
+            // only: every other read keeps its input (and its cache key).
+            ...(op === "comments.threads" && lens.documentId
+              ? { documentId: lens.documentId }
               : {}),
           }
         : {}),
