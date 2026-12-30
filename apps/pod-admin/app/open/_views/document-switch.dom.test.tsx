@@ -171,7 +171,8 @@ const show = async (id: string) => {
       </QueryClientProvider>
     )
   );
-  await settle();
+  // The document, then its source, then its pages: each read waits for the last.
+  for (let i = 0; i < 6; i += 1) await settle();
 };
 const press = async (el: Element | null | undefined) => {
   expect(el).toBeTruthy();
@@ -179,12 +180,14 @@ const press = async (el: Element | null | undefined) => {
   await settle();
 };
 const key = async (el: Element, name: string) => {
-  await act(async () => {
-    for (const type of ["keydown", "keyup"])
-      el.dispatchEvent(
-        new KeyboardEvent(type, { key: name, code: name, bubbles: true })
-      );
-  });
+  // One at a time, as a person's: a press listens for its key up in an effect.
+  for (const type of ["keydown", "keyup"])
+    await act(
+      async () =>
+        void el.dispatchEvent(
+          new KeyboardEvent(type, { key: name, code: name, bubbles: true })
+        )
+    );
   await settle();
 };
 const switches = () => host.querySelectorAll("[data-document-switch]");
