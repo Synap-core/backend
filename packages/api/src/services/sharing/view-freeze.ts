@@ -34,6 +34,7 @@ import {
   profileProperties,
   profiles,
   propertyDefs,
+  PropertyValueType,
   views,
 } from "@synap/database/schema";
 import {
@@ -334,7 +335,7 @@ async function fieldsOf(
               .where(
                 and(
                   inArray(profileProperties.profileId, kinds),
-                  eq(propertyDefs.valueType, "secret")
+                  eq(propertyDefs.valueType, PropertyValueType.SECRET)
                 )
               )
           ).map((d) => d.slug)
