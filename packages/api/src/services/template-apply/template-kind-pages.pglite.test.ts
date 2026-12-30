@@ -238,7 +238,7 @@ describe("the template's pages for its kinds on an update", () => {
       shipped,
     });
     expect(templateKindPageLines(plans)).toEqual([
-      'A Playlist opens on "Playlist A"',
+      'A Playlist opens on "Playlist a"',
     ]);
     expect(await pageOf(ws)).toBeUndefined();
   });
