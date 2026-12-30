@@ -6,7 +6,9 @@
  *
  *   partOf     the page is a part of something else, so it is not sent on its
  *              own: the look (or Home) an object wears, or what a cell draws.
- *              A page merely attached to an object is a page like any other.
+ *              A page merely attached to an object is a page like any other,
+ *              and one already sent or published keeps its Share: that is where
+ *              it is stopped.
  *   reads      the data a copy will hold, and what will be left out of it, by
  *              the rules the copy is made with (`publishedReadsPlan`).
  *   versions   which text each door sends (a person: the newest version; the
@@ -22,10 +24,17 @@ import {
   drizzleSql,
   eq,
   getDb,
+  inArray,
+  isNull,
   liveLinkWhere,
   readDocumentVersionContent,
 } from "@synap/database";
-import { cellInstances, documentVersions, links } from "@synap/database/schema";
+import {
+  cellInstances,
+  documentVersions,
+  links,
+  resourceShares,
+} from "@synap/database/schema";
 import { checksumMatchesContent } from "@synap/storage/checksum";
 import { HTML_CELL_KEY } from "@synap-core/types/whiteboard";
 import {
@@ -69,7 +78,7 @@ async function partOf(
   database: Db,
   documentId: string
 ): Promise<PageSending["partOf"]> {
-  const [[look], [cell]] = await Promise.all([
+  const [[look], [cell], [out]] = await Promise.all([
     database
       .select({ id: links.id })
       .from(links)
@@ -93,7 +102,21 @@ async function partOf(
         )
       )
       .limit(1),
+    database
+      .select({ id: resourceShares.id })
+      .from(resourceShares)
+      .where(
+        and(
+          eq(resourceShares.resourceType, "document"),
+          eq(resourceShares.resourceId, documentId),
+          inArray(resourceShares.audience, ["person", "public"]),
+          isNull(resourceShares.siteShareId),
+          isNull(resourceShares.revokedAt)
+        )
+      )
+      .limit(1),
   ]);
+  if (out) return null;
   return look ? "look" : cell ? "cell" : null;
 }
 
