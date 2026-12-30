@@ -1,0 +1,348 @@
+/**
+ * What sending a web page sends, said before it is sent (`shares.pageSending`),
+ * on PGlite: the REAL `shares` router, the real read floor and edit rule, the
+ * real release pin and the real rules a copy is frozen with. What it says of a
+ * page's data is held against what `buildPublishedPage` then freezes.
+ *
+ * Stood in: the frame read (answered here), the brand, the approval gate.
+ * What this cannot see: a browser running the page.
+ */
+
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  h.db = db;
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: { append: async () => undefined },
+  };
+});
+vi.mock("../../../utils/permission-check.js", () => ({
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
+  previewPermissionDecision: vi.fn(),
+  proposedMessageFor: vi.fn(() => "proposed"),
+}));
+vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+vi.mock("../../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("../../surfaces/frame-read.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  frameRead: vi.fn(async () => [{ title: "Alpha" }]),
+}));
+vi.mock("../../surfaces/surface-context.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSurfaceContext: vi.fn(async () => ({
+    ok: true,
+    context: { brand: null },
+  })),
+}));
+
+import { frameNetworkLoads } from "@synap-core/types/cell-bridge";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { sharesRouter } from "../../../routers/shares.js";
+import { readPinnedBody } from "../public-read.js";
+import { buildPublishedPage, composePublishedPage } from "../published-page.js";
+
+const A = randomUUID(); // owns W and every page
+const E = randomUUID(); // an editor of W
+const V = randomUUID(); // a viewer of W
+const R = randomUUID(); // a stranger
+const AG = randomUUID(); // an agent whose key the pod cannot find
+const W = randomUUID();
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+const as = (userId: string) =>
+  sharesRouter.createCaller({
+    db: h.db,
+    authenticated: true,
+    userId,
+    workspaceId: null,
+  } as never);
+
+/** A page and its versions, the last one being its text now. */
+async function page(
+  versions: string[],
+  over: {
+    metadata?: Record<string, unknown>;
+    type?: string;
+    agentUserId?: string;
+  } = {}
+) {
+  const id = randomUUID();
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, mime_type, metadata, agent_user_id, current_version, content_revision) values ($1,$2,$3,'A page',$4,$5,$6::jsonb,$7,$8,1)`,
+    [
+      id,
+      A,
+      W,
+      over.type ?? "html",
+      over.type === "markdown" ? "text/markdown" : "text/html",
+      JSON.stringify(over.metadata ?? {}),
+      over.agentUserId ?? null,
+      versions.length,
+    ]
+  );
+  const ids: string[] = [];
+  for (const [i, content] of versions.entries()) {
+    const v = randomUUID();
+    ids.push(v);
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id) values ($1,$2,$3,$4,'user',$5)`,
+      [v, id, i + 1, content, A]
+    );
+  }
+  return { id, versions: ids };
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const file of [
+    "0276_exposure_substrate.sql",
+    "0336_site_collections.sql",
+    "0588_person_page_shares.sql",
+  ]) {
+    await h.client!.exec(
+      readFileSync(
+        path.resolve(here, "../../../../../database/migrations", file),
+        "utf8"
+      )
+    );
+  }
+  for (const [id, name] of [
+    [A, "Ada Owner"],
+    [E, "Ed Itor"],
+    [V, "Vi Ewer"],
+    [R, "Ray"],
+  ]) {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,$3,'human')`,
+      [id, `${id}@example.test`, name]
+    );
+  }
+  await q(
+    `insert into users (id, email, user_type, agent_metadata) values ($1,$2,'agent','{}'::jsonb)`,
+    [AG, `${AG}@agents.test`]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+    [W, A]
+  );
+  for (const [user, role] of [
+    [A, "owner"],
+    [E, "editor"],
+    [V, "viewer"],
+  ]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), W, user, role]
+    );
+  }
+}, 180_000);
+
+describe("which text goes out", () => {
+  it("the newest version, which is the page as it is now", async () => {
+    const p = await page(["<p>one</p>", "<p>two</p>"]);
+    expect((await as(A).pageSending({ documentId: p.id })).versions).toEqual({
+      newest: {
+        id: p.versions[1],
+        number: 2,
+        createdAt: expect.any(Date),
+        isCurrent: true,
+      },
+      released: null,
+    });
+  });
+
+  it("a page changed since its newest version says so", async () => {
+    const p = await page(["<p>now</p>"]);
+    // The checksum the version was stored with is of another text.
+    await q(`update document_versions set checksum = $2 where id = $1`, [
+      p.versions[0],
+      `sha256:${"0".repeat(64)}`,
+    ]);
+    const { versions } = await as(A).pageSending({ documentId: p.id });
+    expect(versions?.newest?.isCurrent).toBe(false);
+  });
+
+  it("its release beside the newest, and that it is older", async () => {
+    const p = await page(["<p>agreed</p>", "<p>since</p>"]);
+    await q(
+      `update document_versions set kind='release', release_number=1 where id=$1`,
+      [p.versions[0]]
+    );
+    await q(`update documents set released_version_id=$2 where id=$1`, [
+      p.id,
+      p.versions[0],
+    ]);
+    const { versions } = await as(A).pageSending({ documentId: p.id });
+    expect(versions?.newest).toMatchObject({ number: 2, isCurrent: true });
+    expect(versions?.released).toMatchObject({
+      id: p.versions[0],
+      releaseNumber: 1,
+      isCurrent: false,
+    });
+  });
+
+  it("is told to who may edit the page; a reader learns no version, a stranger nothing", async () => {
+    const p = await page(["<p>x</p>"]);
+    expect(
+      (await as(E).pageSending({ documentId: p.id })).versions
+    ).not.toBeNull();
+    expect((await as(V).pageSending({ documentId: p.id })).versions).toBeNull();
+    await expect(as(R).pageSending({ documentId: p.id })).rejects.toMatchObject(
+      { code: "NOT_FOUND" }
+    );
+  });
+});
+
+describe("which data goes out: what is said is what is frozen", () => {
+  const READS = [
+    { op: "entities.list", params: { profileSlug: "deal" } },
+    // Every kind: never published.
+    { op: "entities.list", params: { profileSlug: "*" } },
+    // One record by its id: ids never leave.
+    { op: "entities.get", params: { id: randomUUID() } },
+    { op: "profiles.list" },
+  ];
+  const frozen = async (id: string) =>
+    (
+      await buildPublishedPage(h.db as never, {
+        publisherUserId: A,
+        documentId: id,
+      })
+    ).reads.map((r) => r.ok);
+
+  it("each read, by whether a copy holds it", async () => {
+    const p = await page(["<p>x</p>"], { metadata: { reads: READS } });
+    const { reads } = await as(A).pageSending({ documentId: p.id });
+    expect(reads).toEqual([
+      { op: "entities.list", kind: "deal", goesOut: true },
+      { op: "entities.list", kind: null, goesOut: false },
+      { op: "entities.get", kind: null, goesOut: false },
+      { op: "profiles.list", kind: null, goesOut: true },
+    ]);
+    expect(reads!.map((r) => r.goesOut)).toEqual(await frozen(p.id));
+  });
+
+  it("a page of an agent whose key is gone: none of it", async () => {
+    const p = await page(["<p>x</p>"], {
+      metadata: { reads: READS },
+      agentUserId: AG,
+    });
+    const { reads } = await as(A).pageSending({ documentId: p.id });
+    expect(reads!.map((r) => r.goesOut)).toEqual([false, false, false, false]);
+    expect(await frozen(p.id)).toEqual([false, false, false, false]);
+  });
+
+  it("a page that reads nothing, and one that never said", async () => {
+    const none = await page(["<p>x</p>"], { metadata: { reads: [] } });
+    const unsaid = await page(["<p>x</p>"]);
+    expect((await as(A).pageSending({ documentId: none.id })).reads).toEqual(
+      []
+    );
+    expect(
+      (await as(A).pageSending({ documentId: unsaid.id })).reads
+    ).toBeNull();
+  });
+});
+
+describe("what is a page to send", () => {
+  const attach = (documentId: string, metadata: Record<string, unknown>) =>
+    q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by) values ($1,$2,'project',$3,'document',$4,'attaches',$5::jsonb,$6)`,
+      [randomUUID(), W, randomUUID(), documentId, JSON.stringify(metadata), A]
+    );
+  const partOf = async (id: string) =>
+    (await as(A).pageSending({ documentId: id })).partOf;
+
+  it("a page of its own, and one merely attached to something", async () => {
+    const p = await page(["<p>x</p>"]);
+    expect(await partOf(p.id)).toBeNull();
+    await attach(p.id, { position: 0 });
+    expect(await partOf(p.id)).toBeNull();
+  });
+
+  it("not the look something wears", async () => {
+    const p = await page(["<p>x</p>"]);
+    await attach(p.id, { position: 0, slot: "detail" });
+    expect(await partOf(p.id)).toBe("look");
+  });
+
+  it("not what a cell draws", async () => {
+    const p = await page(["<p>x</p>"]);
+    await q(
+      `insert into cell_instances (id, workspace_id, user_id, cell_type, config, source_document_id) values ($1,$2,$3,'html-embed','{}'::jsonb,$4)`,
+      [randomUUID(), W, A, p.id]
+    );
+    expect(await partOf(p.id)).toBe("cell");
+  });
+
+  it("not a text document", async () => {
+    const p = await page(["# x"], { type: "markdown" });
+    await expect(as(A).pageSending({ documentId: p.id })).rejects.toMatchObject(
+      { code: "BAD_REQUEST" }
+    );
+  });
+});
+
+describe("a page of its own size, with one script", () => {
+  it("leaves whole: its script as written, under a policy that lets it run", async () => {
+    const script = `document.querySelectorAll("button").forEach(function(b){b.onclick=function(){document.body.dataset.shown=b.name}})`;
+    const html = `<!doctype html><html><body><button name="spring">Spring</button><!--${"x".repeat(1_400_000)}--><script>${script}</script></body></html>`;
+    const p = await page([html], { metadata: { reads: [] } });
+    const body = await readPinnedBody(p.versions[0]!, p.id);
+    if (!body.ok) throw new Error("unreachable");
+    expect(body.body?.content).toBe(html);
+    const copy = composePublishedPage(
+      body.body!.content,
+      await buildPublishedPage(h.db as never, {
+        publisherUserId: A,
+        documentId: p.id,
+      })
+    );
+    expect(copy).toContain(`<script>${script}</script></body></html>`);
+    expect(copy).toContain("script-src 'unsafe-inline'");
+    expect(frameNetworkLoads(copy)).toEqual({ code: [], assets: [] });
+  });
+});
+
+describe("public copies off in the space", () => {
+  it("an editor is told who can allow them; the owner is not sent to themselves", async () => {
+    const p = await page(["<p>x</p>"]);
+    const ask = { resourceType: "document" as const, resourceId: p.id };
+    expect(await as(E).publicCopy(ask)).toMatchObject({
+      availability: "policy_denies",
+      canAllowInSpace: false,
+      askWho: "Ada Owner",
+    });
+    expect(await as(A).publicCopy(ask)).toMatchObject({
+      availability: "policy_denies",
+      canAllowInSpace: true,
+      askWho: null,
+    });
+  });
+});
