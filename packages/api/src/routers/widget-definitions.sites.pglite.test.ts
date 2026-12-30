@@ -391,7 +391,8 @@ describe("new code written outside a person's browser session", () => {
     await saveWithYes(reads(API));
     const r = await save(
       { rendererSource: CHANGED },
-      { ...PERSON, keyType: "user_pat", session: null }
+      // What a key's context holds: no session of any kind.
+      { authenticated: true, userId: OWNER, keyType: "user_pat" }
     );
     expect(r.error).toBeUndefined();
     expect((await stored()).external_hosts).toBeNull();
