@@ -195,7 +195,6 @@ function Versions({
               href={versionHref(pathname, params, "page", landing)}
               label={t("switch.toPage")}
               Icon={AppWindow}
-              sticky
             />
           )}
           {/* Once the choice is known: never a button that turns into another. */}
@@ -321,7 +320,7 @@ function Versions({
           // A cell made to be a page keeps its window controls (Home, Share),
           // as a conversation does.
           full ? (
-            <div className="relative">
+            <div className="relative flex flex-col">
               {button}
               {frame.page({ kind, id, title, cell })}
             </div>
@@ -394,7 +393,9 @@ function WholeView({
 
 /**
  * Holds a floating button to the foot of what is in sight: the normal version
- * scrolls. First for the keyboard, drawn last.
+ * scrolls, and a banner over the console (a device asking to be let in) pushes
+ * a whole view below the fold. Its parent is a column. First for the keyboard,
+ * drawn last.
  */
 function AtTheFoot({ children }: { children: ReactNode }) {
   return (
@@ -404,39 +405,38 @@ function AtTheFoot({ children }: { children: ReactNode }) {
   );
 }
 
-/** The floating button, the same in both versions (`sticky`: `AtTheFoot`). */
+/** The way to the other version: the same button in both. */
 function VersionLink({
   href,
   label,
   Icon,
   marked = false,
-  sticky = false,
 }: {
   href: string;
   label: string;
   Icon: typeof AppWindow;
   marked?: boolean;
-  sticky?: boolean;
 }) {
-  const link = (
-    <Link
-      href={href}
-      aria-label={label}
-      title={label}
-      data-version-switch=""
-      className="pointer-events-auto absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-background/85 text-foreground/75 shadow-sm ring-1 ring-foreground/15 backdrop-blur-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-    >
-      <Icon aria-hidden className="h-4 w-4" />
-      {marked && (
-        <span
-          aria-hidden
-          data-version-mark=""
-          className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-status-stale ring-2 ring-background"
-        />
-      )}
-    </Link>
+  return (
+    <AtTheFoot>
+      <Link
+        href={href}
+        aria-label={label}
+        title={label}
+        data-version-switch=""
+        className="pointer-events-auto absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-background/85 text-foreground/75 shadow-sm ring-1 ring-foreground/15 backdrop-blur-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <Icon aria-hidden className="h-4 w-4" />
+        {marked && (
+          <span
+            aria-hidden
+            data-version-mark=""
+            className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-status-stale ring-2 ring-background"
+          />
+        )}
+      </Link>
+    </AtTheFoot>
   );
-  return sticky ? <AtTheFoot>{link}</AtTheFoot> : link;
 }
 
 /** Stands where the page would be: shown, the page could not be. */

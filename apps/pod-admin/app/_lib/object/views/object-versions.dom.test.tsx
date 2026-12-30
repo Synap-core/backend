@@ -364,11 +364,39 @@ describe("a playbook a page was chosen for", () => {
     expect(page()?.dataset.ownCell).toBe(TEMPLATE_CELL);
     expect(host.querySelector("header")).toBeNull();
     expect(link()?.getAttribute("href")).toBe("/processes/x?version=normal");
-    // In a pod where that cell is not installed, the kind's page is as before.
+    // A reader who is not told of that cell: the normal version, which says
+    // a page was chosen and nothing of what it is.
     h.answers["renderers.status"] = STATUS;
     await open();
     expect(page()).toBeNull();
+    expect(words()).toContain("You can’t open the page chosen for this");
     expect(words()).toContain("Who may run it");
+    expect(host.innerHTML).not.toContain(TEMPLATE_CELL);
+    // A name only the desktop app draws is no page here, and no news.
+    h.answers[LOOKS] = looks(null, "entity-detail-task");
+    await open();
+    expect(words()).not.toContain("page chosen");
+  });
+
+  it("a cell made in its space and attached to it opens, though no list names it", async () => {
+    // As the pod lists them to a reader of no space: `OWN_CELL` is not there.
+    expect(STATUS.installed.map((c) => c.key)).not.toContain(OWN_CELL.cellKey);
+    await open();
+    expect(page()?.dataset.ownCell).toBe(OWN_CELL.cellKey);
+    expect(host.querySelector("header")).toBeNull();
+  });
+
+  it("holds its button to the foot of what is in sight, in both versions", async () => {
+    for (const search of ["", "version=normal"]) {
+      h.search = search;
+      await open();
+      const holder = link()!.parentElement!;
+      // What a banner over the page, or a scroll, needs (seen as classes: no
+      // layout here). Last of a column, so it sits at the foot.
+      for (const c of ["sticky", "bottom-0", "order-last"])
+        expect(holder.classList.contains(c), c).toBe(true);
+      expect(holder.parentElement!.classList.contains("flex-col")).toBe(true);
+    }
   });
 
   it("the pack's own default cell is no choice, even bound to the kind", async () => {
