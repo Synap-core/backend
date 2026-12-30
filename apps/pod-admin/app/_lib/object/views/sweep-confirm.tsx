@@ -15,6 +15,7 @@ import { Button } from "@heroui/react";
 import { Check, Info, TriangleAlert } from "lucide-react";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
+import { objectPage } from "../content/markdown-model";
 import { kindIcon } from "../kind-icon";
 import { objectViewsT } from "./copy";
 import {
@@ -29,6 +30,8 @@ const STAYS_SHOWN = 8;
 
 const TITLE =
   "font-heading type-title font-medium leading-tight text-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+const DOOR =
+  "rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const HEAD = "type-meta font-medium text-foreground/70";
 
 export function SweepConfirmPanel({
@@ -37,6 +40,7 @@ export function SweepConfirmPanel({
   busy = false,
   onConfirm,
   onCancel,
+  onRead,
 }: {
   confirm: SweepConfirm;
   /** The job (or project, or kind) the press is over; null = all of it. */
@@ -44,6 +48,8 @@ export function SweepConfirmPanel({
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Read a long request over this page. Absent: its own page, in a new tab. */
+  onRead?: (id: string, title: string) => void;
 }) {
   const t = objectViewsT();
   const titleId = useId();
@@ -64,7 +70,7 @@ export function SweepConfirmPanel({
             ? t("sweep.confirm.titleFrom", { n, name })
             : t("sweep.confirm.title", { n })}
       </h3>
-      {n > 0 && <Taken confirm={confirm} />}
+      {n > 0 && <Taken confirm={confirm} onRead={onRead} />}
       <Stays confirm={confirm} />
       {n > 0 && (
         <p className="type-meta text-foreground/65">
@@ -98,7 +104,13 @@ export function SweepConfirmPanel({
 }
 
 /** What the press takes: by kind, then what to know before saying yes. */
-function Taken({ confirm }: { confirm: SweepConfirm }) {
+function Taken({
+  confirm,
+  onRead,
+}: {
+  confirm: SweepConfirm;
+  onRead?: (id: string, title: string) => void;
+}) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
   return (
@@ -139,6 +151,48 @@ function Taken({ confirm }: { confirm: SweepConfirm }) {
               {confirm.irreversible.map((title, i) => (
                 <li key={`${i}-${title}`} className="break-words">
                   {title}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+      {confirm.long.length > 0 && (
+        <div
+          data-sweep-long=""
+          className="flex items-start gap-2 type-caption text-foreground/80"
+        >
+          <Info
+            aria-hidden
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/55"
+          />
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">
+              {t("sweep.confirm.long")}
+            </p>
+            {/* Every one by name, however many, each a door to all of it. */}
+            <ul className="max-h-40 overflow-y-auto">
+              {confirm.long.map(({ id, title }) => (
+                <li key={id} className="break-words">
+                  {onRead ? (
+                    <button
+                      type="button"
+                      onClick={() => onRead(id, title)}
+                      className={`text-left ${DOOR}`}
+                    >
+                      {title}
+                    </button>
+                  ) : (
+                    // A new tab: the confirm stays as it was counted.
+                    <a
+                      href={objectPage("proposal", id) ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={DOOR}
+                    >
+                      {title}
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>

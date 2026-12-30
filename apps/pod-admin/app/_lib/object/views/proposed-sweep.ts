@@ -123,6 +123,8 @@ export interface SweepRow {
   agentActorName?: string | null;
   review?: unknown;
   request?: { data?: unknown; summary?: string | null } | null;
+  /** What the list left out of a long request; its review reads it whole. */
+  listOmitted?: object;
 }
 
 /**

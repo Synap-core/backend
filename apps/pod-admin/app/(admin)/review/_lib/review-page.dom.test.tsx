@@ -370,7 +370,7 @@ describe("the page's states", () => {
       request(n, { sessionId: sessionId(1), sessionGoal: "Suppliers" })
     );
     serve([
-      { ...rows[0]!, listOmitted: { texts: ["content"] } } as WaitingRequest,
+      { ...rows[0]!, listOmitted: { texts: ["content"] } },
       rows[1]!,
       rows[2]!,
     ]);
@@ -463,6 +463,35 @@ describe("the page's states", () => {
       "Item 1"
     );
     button("Approve all 3");
+  });
+});
+
+describe("a long request in the confirm", () => {
+  it("is named with a door, for one job and for all, and the confirm stays", async () => {
+    const rows = [1, 2, 3].map((n) =>
+      request(n, { sessionId: sessionId(1), sessionGoal: "Suppliers" })
+    );
+    serve([
+      { ...rows[0]!, listOmitted: { texts: ["content"] } },
+      ...rows.slice(1),
+    ]);
+    draw();
+    for (const label of ["Approve 3", "Approve all 3"]) {
+      await press(button(label));
+      const long = $("[data-sweep-long]")!;
+      expect(long.querySelectorAll("li")).toHaveLength(1);
+      expect(long.textContent).toContain("Item 1");
+      await press(long.querySelector("button")!);
+      expect($("[data-test-drawer]")!.getAttribute("data-test-drawer")).toBe(
+        requestId(1)
+      );
+      expect($("[data-sweep-confirm]")).not.toBeNull();
+      await press(button("Cancel"));
+    }
+    // Still taken: the name is information, never a hold.
+    await press(button("Approve all 3"));
+    await press($("[data-sweep-go]") as HTMLElement);
+    expect(sentIds()).toHaveLength(3);
   });
 });
 

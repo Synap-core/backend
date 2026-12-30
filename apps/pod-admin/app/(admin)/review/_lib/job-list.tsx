@@ -83,6 +83,7 @@ export function JobList({
   onAsk,
   onConfirm,
   onCancel,
+  onRead,
   renderRow,
 }: {
   groups: readonly JobGroup[];
@@ -94,6 +95,8 @@ export function JobList({
   onAsk: (group: JobGroup) => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Read a long request before saying yes to it. */
+  onRead: (id: string, title: string) => void;
   renderRow: (row: ReviewRow) => ReactNode;
 }) {
   const t = useT(CATALOGS);
@@ -115,6 +118,7 @@ export function JobList({
                 busy={busy}
                 onConfirm={onConfirm}
                 onCancel={onCancel}
+                onRead={onRead}
               />
             ) : (
               <JobLine

@@ -320,6 +320,7 @@ export const en = {
   "sweep.confirm.nothing": "Nothing here can be approved in one press.",
   "sweep.confirm.yesTo": "You say yes to",
   "sweep.confirm.forever": "Can’t be undone:",
+  "sweep.confirm.long": "Long, and not all shown here. Read them first:",
   "sweep.confirm.highRisk":
     "{n, plural, one {# of them removes something or changes a rule.} other {# of them remove something or change a rule.}}",
   "sweep.confirm.release":
@@ -722,6 +723,8 @@ export const fr: Catalog<typeof en> = {
   "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
   "sweep.confirm.yesTo": "Vous dites oui à",
   "sweep.confirm.forever": "Irréversible :",
+  "sweep.confirm.long":
+    "Longues, et pas entièrement affichées ici. À lire d’abord :",
   "sweep.confirm.highRisk":
     "{n, plural, one {# d’entre elles supprime quelque chose ou change une règle.} other {# d’entre elles suppriment quelque chose ou changent une règle.}}",
   "sweep.confirm.release":

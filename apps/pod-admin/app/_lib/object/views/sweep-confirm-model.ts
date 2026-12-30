@@ -127,6 +127,11 @@ export interface SweepConfirm {
   changes: ChangeCount[];
   /** Taken, and cannot be undone once approved: each by its title. */
   irreversible: string[];
+  /**
+   * Taken, and longer than the list carries (`listOmitted`): each named with
+   * a door, since what the page shows of it is not all of it.
+   */
+  long: Array<{ id: string; title: string }>;
   /** Taken, and removes something or changes a rule. */
   highRisk: number;
   /** Taken, and a release: only the yes is recorded. */
@@ -173,6 +178,9 @@ export function sweepConfirmOf(
     total: plan.sweep.length,
     changes: changeCounts(plan.sweep),
     irreversible,
+    long: plan.sweep
+      .filter((r) => r.listOmitted !== undefined)
+      .map((r) => ({ id: r.id, title: requestReading(r).heading })),
     highRisk,
     releases: plan.sweep.filter((r) => requestActOf(r) === "release").length,
     stays: [

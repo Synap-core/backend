@@ -362,6 +362,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     }
   }, [focusId, rows, signals.isLoading, title]);
 
+  /** Open one request whole, by its id, over the page as it stands. */
+  const readRequest = (proposalId: string, title: string) =>
+    setOpen({ detail: { kind: "proposal", proposalId }, title });
+
   function closeDrawer() {
     setOpen(null);
     if (focusId) replaceParams((params) => params.delete("focus"));
@@ -581,12 +585,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         />
         {narrowing}
         <section className="divide-y divide-foreground/[0.05] rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
-          <HistoryList
-            sessionId={sessionId}
-            onOpen={(proposalId, title) =>
-              setOpen({ detail: { kind: "proposal", proposalId }, title })
-            }
-          />
+          <HistoryList sessionId={sessionId} onOpen={readRequest} />
         </section>
         {drawer}
       </PageShell>
@@ -774,15 +773,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   name={run.name}
                   questions={sections.questions.length}
                   alone={sections.alone.length}
-                  onRead={(proposalId, title) =>
-                    setOpen({ detail: { kind: "proposal", proposalId }, title })
-                  }
+                  onRead={readRequest}
                   onDone={() => setRun(null)}
                 />
               ) : asking?.key === ALL ? (
                 <section className="rounded-xl bg-content1 p-5 ring-1 ring-inset ring-foreground/10">
                   <SweepConfirmPanel
                     confirm={asking.confirm}
+                    onRead={readRequest}
                     onConfirm={() => void approve(asking.confirm, null)}
                     onCancel={() => setAsking(null)}
                   />
@@ -831,6 +829,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                       asking && void approve(asking.confirm, asking.name)
                     }
                     onCancel={() => setAsking(null)}
+                    onRead={readRequest}
                     renderRow={(row) => drawRow(row, true)}
                   />
                   {pending.data?.pagination.hasMore && (
