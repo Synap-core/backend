@@ -616,7 +616,11 @@ export function useObjectRenderer(
   lens: { workspaceId: string | null; projectId?: string | null },
   { withoutChoice = false }: { withoutChoice?: boolean } = {}
 ): ObjectRendererState {
-  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  // With the space's own cells: a template's page for a kind is one of them.
+  const status = trpc.renderers.status.useQuery(
+    lens.workspaceId ? { workspaceId: lens.workspaceId } : undefined,
+    { retry: false }
+  );
   const { overlay } = useLocalPack();
   const reads = readsEffective(subject);
   // The bindings are read only when a cell here could draw the subject.
