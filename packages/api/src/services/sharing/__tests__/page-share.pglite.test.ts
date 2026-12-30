@@ -1300,11 +1300,10 @@ describe("an agent", () => {
         count(`resource_shares where grantee_email=$1`, [email])
       );
     } finally {
-      await q(`update documents set title=$2, metadata=$3::jsonb where id=$1`, [
-        PAGE,
-        rows[0]!.title,
-        JSON.stringify(rows[0]!.metadata),
-      ]);
+      await q(
+        `update documents set title=$2, metadata=$3::jsonb, workspace_id=$4 where id=$1`,
+        [PAGE, rows[0]!.title, JSON.stringify(rows[0]!.metadata), W]
+      );
     }
   };
 
@@ -1344,6 +1343,26 @@ describe("an agent", () => {
       );
     }
   );
+
+  it("approval refuses a page moved to another space since: its reads run there", async () => {
+    // As open as the first, and A's too: only the move can refuse.
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) select $1, 'Elsewhere', owner_id, settings from workspaces where id=$2`,
+      [space, W]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), space, A]
+    );
+    await changedSince(`workspace_id=$2`, [space], async (payload, sent) => {
+      expect(await errOf(approve(payload))).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since/),
+      });
+      expect(await sent()).toBe(0);
+    });
+  });
 
   it("anything else the page keeps is no change: it is sent", async () => {
     await changedSince(

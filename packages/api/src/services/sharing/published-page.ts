@@ -167,14 +167,23 @@ const declaredReadsOf = (metadata: unknown) =>
   storedDeclaredReads((metadata as Record<string, unknown> | null)?.reads);
 
 /**
- * What decides what a copy of a page says, beside its pinned version: its name
- * and the reads it declares, as one value. A request keeps it, and its approval
+ * What decides what a copy of a page says, beside its pinned version: its name,
+ * the reads it declares and the space they run in, as one value. A request keeps it, and its approval
  * is refused when it moved. What the reads ANSWER is not in it: they run at
  * approval on purpose.
  */
-function pageFingerprint(title: string | null, metadata: unknown): string {
+function pageFingerprint(
+  title: string | null,
+  page: { workspaceId: string | null; metadata: unknown } | undefined
+): string {
   return createHash("sha256")
-    .update(stableStringify({ title, reads: declaredReadsOf(metadata) }))
+    .update(
+      stableStringify({
+        title,
+        space: page?.workspaceId ?? null,
+        reads: declaredReadsOf(page?.metadata),
+      })
+    )
     .digest("hex");
 }
 
@@ -220,12 +229,12 @@ export async function buildPublishedPage(
     .limit(1);
   if (
     args.asked &&
-    pageFingerprint(args.asked.title, doc?.metadata) !== args.asked.fingerprint
+    pageFingerprint(args.asked.title, doc) !== args.asked.fingerprint
   ) {
     throw new TRPCError({
       code: "CONFLICT",
       message:
-        "This page changed since it was asked to be shared (its name, or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
+        "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
     });
   }
   const declared = doc ? declaredReadsOf(doc.metadata) : null;
@@ -377,7 +386,11 @@ export async function pageAsAsked(
   pageFingerprint: string;
 }> {
   const [doc] = await database
-    .select({ title: documents.title, metadata: documents.metadata })
+    .select({
+      title: documents.title,
+      workspaceId: documents.workspaceId,
+      metadata: documents.metadata,
+    })
     .from(documents)
     .where(eq(documents.id, documentId))
     .limit(1);
@@ -385,7 +398,7 @@ export async function pageAsAsked(
   return {
     pageTitle,
     pageReads: readsForReview(doc?.metadata),
-    pageFingerprint: pageFingerprint(pageTitle, doc?.metadata),
+    pageFingerprint: pageFingerprint(pageTitle, doc),
   };
 }
 
