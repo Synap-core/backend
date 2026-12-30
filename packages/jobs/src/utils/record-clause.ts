@@ -88,7 +88,7 @@ export async function recordClausesMet(input: {
     db,
     asks.map((a) => a.createdBy)
   );
-  const compiled: { id: string; where: SQL }[] = [];
+  const compiled: RecordCondition[] = [];
   for (const ask of asks) {
     const owner = persons.get(ask.createdBy) ?? ask.createdBy;
     try {
@@ -103,29 +103,63 @@ export async function recordClausesMet(input: {
   return readMet(recordIds, compiled, onRefused);
 }
 
+/** One condition on `entities`, named by whoever asks it. */
+export interface RecordCondition {
+  id: string;
+  where: SQL;
+}
+
+/**
+ * THE by-id read behind an automation's trigger: each live record of these ids
+ * once, the ids of the conditions it meets and, `withProperties`, its fields.
+ * A condition carries its reader's own floor; no row is handed to anybody.
+ * Absent or deleted: no entry. A failed read throws.
+ */
+export async function readRecordsUnder(
+  recordIds: readonly string[],
+  conditions: readonly RecordCondition[],
+  { withProperties = false } = {}
+): Promise<
+  Map<string, { met: Set<string>; properties: Record<string, unknown> | null }>
+> {
+  const rows: Record<string, unknown>[] = await db
+    .select({
+      id: entities.id,
+      ...(withProperties ? { properties: entities.properties } : {}),
+      ...Object.fromEntries(
+        conditions.map((c, i) => [
+          `m${i}`,
+          drizzleSql<boolean>`coalesce((${c.where}), false)`,
+        ])
+      ),
+    })
+    .from(entities)
+    .where(
+      and(inArray(entities.id, [...recordIds]), isNull(entities.deletedAt))
+    );
+  return new Map(
+    rows.map((row) => [
+      String(row.id),
+      {
+        met: new Set(
+          conditions.filter((_, i) => row[`m${i}`] === true).map((c) => c.id)
+        ),
+        properties: (row.properties ?? null) as Record<string, unknown> | null,
+      },
+    ])
+  );
+}
+
 async function readMet(
   recordIds: string[],
-  asks: readonly { id: string; where: SQL }[],
+  asks: readonly RecordCondition[],
   onRefused: OnClauseRefused
 ): Promise<Map<string, Set<string>>> {
   const met = new Map<string, Set<string>>();
   if (asks.length === 0) return met;
   try {
-    const rows: Record<string, unknown>[] = await db
-      .select({
-        id: entities.id,
-        ...Object.fromEntries(
-          asks.map((a, i) => [
-            `m${i}`,
-            drizzleSql<boolean>`coalesce((${a.where}), false)`,
-          ])
-        ),
-      })
-      .from(entities)
-      .where(and(inArray(entities.id, recordIds), isNull(entities.deletedAt)));
-    for (const row of rows) {
-      const ids = asks.filter((_, i) => row[`m${i}`] === true).map((a) => a.id);
-      met.set(String(row.id), new Set(ids));
+    for (const [id, record] of await readRecordsUnder(recordIds, asks)) {
+      met.set(id, record.met);
     }
     return met;
   } catch (err) {

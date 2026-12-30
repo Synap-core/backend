@@ -38,7 +38,6 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
-  entities,
   isNull,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
@@ -84,9 +83,11 @@ import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import {
+  readRecordsUnder,
   recordClausesMet,
   type OnClauseRefused,
   type RecordClauseCompiler,
+  type RecordCondition,
 } from "../utils/record-clause.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -1338,40 +1339,28 @@ export async function loadCreationJudgingData(input: {
     needing.map((a) => a.createdBy)
   );
   // One visibility column per distinct (person, run space).
-  const floors = new Map<string, ReturnType<typeof runEntityVisibilityWhere>>();
+  const floors = new Map<string, RecordCondition>();
   const floorKeys = needing.map((a) => {
     const owner = persons.get(a.createdBy) ?? a.createdBy;
     const space = input.workspaceId ?? a.workspaceId;
     const key = `${owner}|${space ?? ""}`;
     if (!floors.has(key)) {
-      floors.set(key, runEntityVisibilityWhere(space, owner));
+      floors.set(key, {
+        id: key,
+        where: runEntityVisibilityWhere(space, owner),
+      });
     }
     return key;
   });
-  const keys = [...floors.keys()];
-  const [row] = await db
-    .select({
-      properties: entities.properties,
-      ...Object.fromEntries(
-        keys.map((key, i) => [
-          `v${i}`,
-          drizzleSql<boolean>`coalesce((${floors.get(key)}), false)`,
-        ])
-      ),
-    })
-    .from(entities)
-    .where(and(eq(entities.id, subjectId), isNull(entities.deletedAt)))
-    .limit(1);
-  if (!row) return judged;
-  const seen = row as Record<string, unknown>;
-  const merged = {
-    ...(seen.properties as Record<string, unknown> | null),
-    ...data,
-  };
+  const records = await readRecordsUnder([subjectId], [...floors.values()], {
+    withProperties: true,
+  });
+  // The one record asked for (the database may spell its id in another case).
+  const [record] = records.values();
+  if (!record) return judged;
+  const merged = { ...record.properties, ...data };
   needing.forEach((a, i) => {
-    if (seen[`v${keys.indexOf(floorKeys[i])}`] === true) {
-      judged.set(a.id, merged);
-    }
+    if (record.met.has(floorKeys[i]!)) judged.set(a.id, merged);
   });
   return judged;
 }
