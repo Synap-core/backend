@@ -3,7 +3,13 @@
  * Its own module (not `session-process.ts`) so a suite that mocks the process
  * loader keeps the real reader, and the reverse.
  */
-import { db, profiles, ProfileResolutionService, eq } from "@synap/database";
+import {
+  db,
+  profiles,
+  ProfileResolutionService,
+  eq,
+  type EffectiveLifecycle,
+} from "@synap/database";
 
 /** What a process (or an activator) needs to know about its subject profile. */
 export interface SubjectLifecycle {
@@ -28,6 +34,35 @@ export async function readSubjectProfile(
   profileSlug: string,
   workspaceId: string | null
 ): Promise<SubjectLifecycle> {
+  const { profileKind, lifecycle } = await readSubjectKind(
+    profileSlug,
+    workspaceId
+  );
+  return { profileKind, lifecycleProperty: lifecycle?.propertySlug ?? null };
+}
+
+/**
+ * The same read, whole: the lifecycle's OPTIONS too, for the write door that
+ * refuses a status the kind does not declare. `known: false` = the pod has no
+ * profile of that slug (nothing to judge against). `lifecycle: null` = the
+ * kind (or role) declares none.
+ */
+export async function readSubjectLifecycleDeclaration(
+  profileSlug: string,
+  workspaceId: string | null
+): Promise<{ known: boolean; lifecycle: EffectiveLifecycle | null }> {
+  const { known, lifecycle } = await readSubjectKind(profileSlug, workspaceId);
+  return { known, lifecycle };
+}
+
+async function readSubjectKind(
+  profileSlug: string,
+  workspaceId: string | null
+): Promise<{
+  known: boolean;
+  profileKind: "kind" | "role";
+  lifecycle: EffectiveLifecycle | null;
+}> {
   const rows = await db
     .select({
       id: profiles.id,
@@ -41,12 +76,13 @@ export async function readSubjectProfile(
     rows.find((r) => workspaceId && r.workspaceId === workspaceId) ??
     rows.find((r) => r.workspaceId === null) ??
     rows[0];
-  if (!row) return { profileKind: "kind", lifecycleProperty: null };
+  if (!row) return { known: false, profileKind: "kind", lifecycle: null };
   const lifecycle = await new ProfileResolutionService(
     db
   ).getEffectiveLifecycle(row.id, workspaceId);
   return {
+    known: true,
     profileKind: row.profileKind === "role" ? "role" : "kind",
-    lifecycleProperty: lifecycle?.propertySlug ?? null,
+    lifecycle,
   };
 }

@@ -21,9 +21,11 @@
 
 import { defineCell } from "./define-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
-import type {
-  CellBridgeDeclaredReads,
-  CellBridgeDeclaredWrites,
+import {
+  CELL_PRESENTATION_CONFIG_KEY,
+  type CellBridgeDeclaredReads,
+  type CellBridgeDeclaredWrites,
+  type CellPresentation,
 } from "@synap-core/types/cell-bridge";
 import {
   CONTENT_KINDS,
@@ -108,6 +110,11 @@ export interface PackageCellDefinition {
    * React cell and failed to mount, at every hop, with no error.
    */
   rendererType?: PackageCellRendererType;
+  /**
+   * How a host presents the cell (`cell-presentation.ts`). Kept in the cell's
+   * config, as a renderer bundle's is; absent ⇒ the config is left as stored.
+   */
+  presentation?: CellPresentation;
   /**
    * Minimum grid footprint the package declares. Absent ⇒ undefined ⇒
    * omit-is-silence in `defineCell` (insert-only there, like `defaultSize`).
@@ -265,7 +272,18 @@ export async function installCellFromDefinition(
     ...(input.bundleReads ? { bundleReads: true as const } : {}),
     ...(input.defaultConfig !== undefined
       ? { defaultConfig: input.defaultConfig }
-      : {}),
+      : definition.presentation !== undefined
+        ? {
+            // Stored only when it is not the default, as a bundle's is; a
+            // declared `content` resets an earlier `page`.
+            defaultConfig:
+              definition.presentation === "content"
+                ? {}
+                : {
+                    [CELL_PRESENTATION_CONFIG_KEY]: definition.presentation,
+                  },
+          }
+        : {}),
     userId: input.userId,
   });
 }

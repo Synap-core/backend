@@ -342,7 +342,11 @@ function entitiesCountParams(op: string, p: Params) {
 function entitiesAggregateParams(op: string, p: Params) {
   return {
     profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-    field: required(op, "a field", str(p.field)),
+    // `count` reads no number field; the procedure asks for one otherwise.
+    field:
+      str(p.fn) === "count"
+        ? str(p.field)
+        : required(op, "a field", str(p.field)),
     // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
     fn: required(op, "a fn", str(p.fn)) as EntityAggregateFn,
     statuses: listOfKnown(p.statuses),

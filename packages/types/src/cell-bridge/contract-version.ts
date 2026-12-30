@@ -591,6 +591,11 @@
  *
  *      A bundle that reads `palette.route` or declares either write needs 69:
  *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
+ *      refuses the fn, so it holds the bundle. From 70 the shape also holds
+ *      the aggregate's fns.
  *  72  a page edited by hand, as slides are: the read `pageLayout.get`
  *      (`documentId`: its sections, columns and blocks, and the revision to
  *      save against, for who may edit it; Synap-only) and the person-gesture
