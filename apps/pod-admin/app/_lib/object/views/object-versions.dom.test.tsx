@@ -1,0 +1,420 @@
+// @vitest-environment jsdom
+/**
+ * An object's two versions, on a playbook: the page chosen for it takes the
+ * whole view, its normal version is one link away, and that link's address
+ * opens it again. The REAL `ProcessObject` and `ObjectVersions` over the REAL
+ * React Query (a stubbed `useQuery` cannot show a page that goes back to
+ * waiting for ever); the frame a cell runs in and a view or a document stand
+ * in as one marked element.
+ *
+ * Not seen here: a browser's layout (what the button covers), and what a real
+ * cell draws.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
+import type { ProcessNeed } from "@synap-core/types/processes";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const PLAYBOOK = "11111111-1111-4111-8111-111111111111";
+const SPACE = "44444444-4444-4444-8444-444444444444";
+const PAGE = "55555555-5555-4555-8555-555555555555";
+const LOOKS = "profiles.getEffectiveRenderers";
+
+const h = vi.hoisted(() => ({
+  answers: {} as Record<string, unknown>,
+  /** Reads that never answer, and reads that fail. */
+  held: new Set<string>(),
+  failing: new Set<string>(),
+  asked: {} as Record<string, number>,
+  /** The chosen page cannot be drawn: it draws the fallback it was handed. */
+  pageFails: false,
+  identity: undefined as unknown,
+  /** The page's address query. */
+  search: "",
+}));
+
+vi.mock("../../../../lib/trpc", () => {
+  const door = (path: string): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) => {
+        if (key === "useUtils") return () => door("utils");
+        if (key === "useMutation")
+          return () => ({
+            mutate: () => undefined,
+            mutateAsync: async () => ({}),
+            isPending: false,
+            error: null,
+          });
+        if (key === "useQuery")
+          return (_input: unknown, opts?: { enabled?: boolean }) =>
+            useQuery({
+              queryKey: [path],
+              enabled: opts?.enabled,
+              retry: false,
+              queryFn: async () => {
+                h.asked[path] = (h.asked[path] ?? 0) + 1;
+                if (h.held.has(path)) await new Promise(() => undefined);
+                await new Promise((r) => setTimeout(r, 2));
+                if (h.failing.has(path)) throw new Error("sample failure");
+                return h.answers[path] ?? null;
+              },
+            });
+        return door(path ? `${path}.${String(key)}` : String(key));
+      },
+    });
+  return { trpc: door("") };
+});
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/processes/x",
+  useSearchParams: () => new URLSearchParams(h.search),
+}));
+vi.mock("../../../../lib/exit-link", () => ({
+  ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
+}));
+vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+vi.mock("../content/rendered-object", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../content/rendered-object")>();
+  const { useDrawnRenderer } = await import("../content/renderer-pick");
+  return {
+    ...real,
+    // The normal version's body: which cell the REAL resolution gives it.
+    RenderedObject: (p: {
+      subject: Parameters<typeof useDrawnRenderer>[0];
+      workspaceId: string | null;
+      fallback: ReactNode;
+    }) => {
+      const { drawn } = useDrawnRenderer(p.subject, p);
+      return <div data-normal-body={drawn.cellKey ?? ""}>{p.fallback}</div>;
+    },
+    CellByKey: (p: {
+      cellKey: string;
+      identity: unknown;
+      fallback: ReactNode;
+    }) => {
+      h.identity = p.identity;
+      return h.pageFails ? (
+        <>{p.fallback}</>
+      ) : (
+        <div data-own-cell={p.cellKey} />
+      );
+    },
+  };
+});
+vi.mock("../../scope-home/scope-home", () => ({
+  HomeView: (p: { viewId: string }) => <div data-own-view={p.viewId} />,
+  HomePage: (p: { documentId: string; failed?: ReactNode }) =>
+    h.pageFails ? <>{p.failed}</> : <div data-own-document={p.documentId} />,
+}));
+
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+import { ObjectPage } from "../object-page";
+import type { ObjectFrame } from "./object-frame";
+import { ProcessObject } from "./process-object";
+
+const FRAME: ObjectFrame = {
+  full: "console",
+  loading: (label) => <p>{label}</p>,
+  failure: ({ failure }) => <p>{failure.title}</p>,
+  object: (props) => <ObjectPage {...props} />,
+};
+
+const need = (slug: string, kind: ProcessNeed["kind"]): ProcessNeed => ({
+  slug,
+  kind,
+  source: "tools",
+  state: "empty",
+  providers: [],
+  steps: [],
+  label: null,
+});
+
+const playbookRead = (needs: ProcessNeed[] = [], status = "active") => ({
+  playbook: {
+    id: PLAYBOOK,
+    name: "Make a surface",
+    description: "Find, choose, create.",
+    workspaceId: SPACE,
+    status,
+    version: 4,
+    executor: "is-agent",
+    runner: null,
+    scope: "session",
+    subjectProfileSlug: null,
+    preApprovedVersion: null,
+    installedFrom: null,
+    updateAvailable: null,
+  },
+  when: { automations: [], workers: [], manualStart: true },
+  steps: [],
+  checks: { criteria: [], gates: [] },
+  moves: null,
+  needs,
+  skills: [],
+  runs: {
+    counts: {
+      open: 0,
+      needsYou: 0,
+      doneThisWeek: 0,
+      failedThisWeek: 0,
+      total: 0,
+    },
+    recent: [],
+  },
+  health: { state: "healthy", reason: "healthy", runId: null },
+  unavailable: [],
+});
+
+const DEFAULT_CELL = "cell:synap:flow";
+const KIND_CELL = "cell:crm:playbook";
+/** The pod's cells: its pack, which draws a playbook by default, and one more. */
+const STATUS = {
+  bundle: { slug: "synap", version: "1", setSha256: "s", reactVersion: "19" },
+  defaults: { playbook: "flow" },
+  packs: [
+    {
+      slug: "synap",
+      version: "1",
+      setSha256: "s",
+      source: "synap",
+      defaults: { playbook: "flow" },
+      cells: [DEFAULT_CELL],
+    },
+  ],
+  choices: { default: null, types: {} },
+  installed: [DEFAULT_CELL, KIND_CELL].map((key) => ({
+    key,
+    runtime: "frame",
+    contentKind: "entity-detail",
+    viewTypes: [],
+  })),
+};
+
+/** The pod's answer: this look attached to the playbook, or bound to its kind. */
+const looks = (attached: unknown, bound: string | null = null) => ({
+  "entity-detail": bound && { kind: "cell", cellKey: bound },
+  sources: { "entity-detail": bound ? "workspace" : null },
+  attached: { "entity-detail": attached, "entity-card": null },
+});
+// A cell that lives in one space: the pod-wide list does not name it.
+const OWN_CELL = {
+  surface: { type: "cell_instance", id: PAGE },
+  body: "cell",
+  cellKey: "generated:make-something",
+};
+const OWN_DOCUMENT = {
+  surface: { type: "document", id: PAGE },
+  body: "html",
+};
+
+let root: Root;
+let host: HTMLDivElement;
+const settle = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 120));
+  });
+/** Opens the playbook afresh, as a new visit does. */
+async function open(frame: ObjectFrame = FRAME) {
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />
+      </QueryClientProvider>
+    )
+  );
+  await settle();
+}
+const words = () => host.textContent ?? "";
+const page = () => host.querySelector<HTMLElement>("[data-own-cell]");
+const body = () => host.querySelector<HTMLElement>("[data-normal-body]");
+const link = () =>
+  host.querySelector<HTMLAnchorElement>("[data-version-switch]");
+/** What only the normal version says. */
+const NORMAL = ["Who may run it", "Version", "Installed from", "Pause"];
+
+beforeEach(() => {
+  setAmbientCatalogLocale("en");
+  h.held.clear();
+  h.failing.clear();
+  h.asked = {};
+  h.pageFails = false;
+  h.identity = undefined;
+  h.search = "";
+  h.answers = {
+    "playbooks.process": playbookRead(),
+    "workspaces.list": [{ id: SPACE, name: "Builder" }],
+    "renderers.status": STATUS,
+    [LOOKS]: looks(OWN_CELL),
+  };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+});
+
+describe("a playbook a page was chosen for", () => {
+  it("is that page alone: no header, no facts, one named link", async () => {
+    await open();
+    expect(page()?.dataset.ownCell).toBe("generated:make-something");
+    // The cell is told which playbook it is the page of.
+    expect(h.identity).toEqual({ anchor: { kind: "playbook", id: PLAYBOOK } });
+    expect(host.querySelector("header")).toBeNull();
+    // Its name is there for a screen reader only.
+    expect(words()).toBe("Make a surface");
+    expect(host.querySelector("h1")?.className).toContain("sr-only");
+    expect([...host.querySelectorAll("button, a[href]")]).toEqual([link()]);
+    expect(link()?.getAttribute("aria-label")).toBe("Normal version");
+    expect(link()?.getAttribute("href")).toBe("/processes/x?version=normal");
+    // Before the page, so Tab reaches it first.
+    expect(
+      link()!.compareDocumentPosition(page()!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("has its normal version at its own address, drawn by default, with the way back", async () => {
+    h.search = "version=normal";
+    await open();
+    for (const said of NORMAL) expect(words()).toContain(said);
+    expect(page()).toBeNull();
+    expect(body()?.dataset.normalBody).toBe(DEFAULT_CELL);
+    expect(link()?.getAttribute("aria-label")).toBe("Back to its page");
+    expect(link()?.getAttribute("href")).toBe("/processes/x");
+  });
+
+  it("opens the normal version for a link that points into it, not for one beside it", async () => {
+    h.search = "tab=runs";
+    await open();
+    expect(words()).toContain("Who may run it");
+    h.search = "beside=entity%3Aabc";
+    await open();
+    expect(page()).not.toBeNull();
+    // The switch keeps what is open beside.
+    expect(link()?.getAttribute("href")).toBe(
+      "/processes/x?beside=entity%3Aabc&version=normal"
+    );
+  });
+
+  it("chosen for every playbook counts too, and is not drawn again in the normal version", async () => {
+    h.answers[LOOKS] = looks(null, KIND_CELL);
+    await open();
+    expect(page()?.dataset.ownCell).toBe(KIND_CELL);
+    h.search = "version=normal";
+    await open();
+    expect(body()?.dataset.normalBody).toBe(DEFAULT_CELL);
+  });
+
+  it("the pack's own default cell is no choice, even bound to the kind", async () => {
+    h.answers[LOOKS] = looks(null, DEFAULT_CELL);
+    await open();
+    expect(page()).toBeNull();
+    expect(body()?.dataset.normalBody).toBe(DEFAULT_CELL);
+    expect(link()).toBeNull();
+  });
+
+  it("opens a document chosen as its page the same way", async () => {
+    h.answers[LOOKS] = looks(OWN_DOCUMENT);
+    await open();
+    expect(host.querySelector(`[data-own-document="${PAGE}"]`)).not.toBeNull();
+    expect(words()).not.toContain("Who may run it");
+  });
+
+  it("marks the button when a connection is missing or it is paused, with the words", async () => {
+    await open();
+    expect(host.querySelector("[data-version-mark]")).toBeNull();
+    for (const [read, said] of [
+      [playbookRead([need("need:code-host", "need")]), "isn’t connected yet"],
+      [playbookRead([], "paused"), "Paused"],
+    ] as const) {
+      h.answers["playbooks.process"] = read;
+      await open();
+      expect(host.querySelector("[data-version-mark]")).not.toBeNull();
+      expect(link()?.getAttribute("aria-label")).toContain(said);
+      // Never a line over the page.
+      expect(words()).toBe("Make a surface");
+    }
+  });
+});
+
+describe("a frame that is not the object's full page (beside, a card)", () => {
+  it("draws it as before: one version, the chosen look in its body", async () => {
+    h.answers[LOOKS] = looks(null, KIND_CELL);
+    await open({ ...FRAME, full: undefined });
+    expect(body()?.dataset.normalBody).toBe(KIND_CELL);
+    expect(link()).toBeNull();
+  });
+});
+
+describe("while it is not known whether a page was chosen", () => {
+  it("waits: the normal version is never shown first", async () => {
+    h.held.add(LOOKS);
+    await open();
+    expect(words()).toBe("Loading process…");
+  });
+});
+
+describe("a playbook no page was chosen for", () => {
+  it("is its normal version, with no switch", async () => {
+    h.answers[LOOKS] = looks(null);
+    await open();
+    for (const said of NORMAL) expect(words()).toContain(said);
+    expect(link()).toBeNull();
+    expect(words()).not.toContain("Its page");
+  });
+});
+
+describe("a chosen page that cannot be shown", () => {
+  it.each([
+    ["a cell", OWN_CELL],
+    ["a document", OWN_DOCUMENT],
+  ])("%s: the normal version, one line, and Try again", async (_n, look) => {
+    h.answers[LOOKS] = looks(look);
+    h.pageFails = true;
+    await open();
+    expect(words()).toContain("Its page couldn’t be shown");
+    for (const said of NORMAL) expect(words()).toContain(said);
+    expect(body()?.dataset.normalBody).toBe(DEFAULT_CELL);
+    h.pageFails = false;
+    const again = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Try again"
+    );
+    act(() => again!.click());
+    await settle();
+    expect(words()).not.toContain("Who may run it");
+    expect(
+      host.querySelector("[data-own-cell], [data-own-document]")
+    ).not.toBeNull();
+  });
+
+  it("is said when it is one this reader cannot open", async () => {
+    h.answers[LOOKS] = looks({ surface: null, body: "hidden", hidden: true });
+    await open();
+    expect(words()).toContain("You can’t open the page chosen for this");
+    expect(words()).toContain("Who may run it");
+    expect(link()).toBeNull();
+  });
+
+  it("a read that fails settles on the normal version, never waits for ever", async () => {
+    h.failing.add(LOOKS);
+    await open();
+    await settle();
+    expect(words()).toContain("Who may run it");
+    // Once for the page, once for its body: not a loop.
+    expect(h.asked[LOOKS]).toBeLessThanOrEqual(2);
+  });
+});

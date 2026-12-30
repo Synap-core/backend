@@ -1,7 +1,6 @@
 /**
  * The words of `AdvancedPanel`, the "Details" disclosure every object page,
- * request and Home row ends with (`advanced-panel.tsx`), and of the "Details"
- * sheet of an object with its own page (`views/own-page.tsx`), as catalogs
+ * request and Home row ends with (`advanced-panel.tsx`), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review. Member-read (Home, Requests):
  * listed in `lib/member-console-catalogs.ts`.
@@ -16,10 +15,6 @@ export const en = {
   "details.copyJson": "Copy JSON",
   "details.copyJsonAria": "Copy the raw record as JSON",
   "details.copied": "Copied",
-  "details.technical": "Technical details",
-  // An object whose own page could not be drawn (`views/own-page.tsx`).
-  "ownPage.failed": "Its own page couldn’t be shown. This is the basic one.",
-  "ownPage.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -30,8 +25,4 @@ export const fr: Catalog<typeof en> = {
   "details.copyJson": "Copier le JSON",
   "details.copyJsonAria": "Copier l’enregistrement brut en JSON",
   "details.copied": "Copié",
-  "details.technical": "Détails techniques",
-  "ownPage.failed":
-    "Sa propre page n’a pas pu s’afficher. Voici la page de base.",
-  "ownPage.retry": "Réessayer",
 };

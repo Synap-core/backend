@@ -40,6 +40,7 @@ import {
   buildObjectActionTitle,
   nounInSentence,
   resolveObjectNoun,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
@@ -69,6 +70,7 @@ import { MAP_TAB, SentenceSection } from "../automation/sentence-section";
 import { RunsColumn } from "../automation/runs-column";
 import type { ProcessNames } from "../automation/sentence-model";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
 import { RenderedObject } from "../content/rendered-object";
 import {
   automationStepPanel,
@@ -191,8 +193,24 @@ export function AutomationObject({
         )
       : frame;
 
+  const subject = {
+    kind: "engine",
+    objectKind: "automation",
+    slot: "detail",
+    objectId: id,
+  } as const;
+
   return (
-    <>
+    <ObjectVersions
+      frame={frame}
+      kind="automation"
+      id={id}
+      title={headerName}
+      subject={subject}
+      workspaceId={rule.workspaceId ?? null}
+      loading={`Loading ${nounLower}…`}
+      mark={rule.status === "active" ? null : resolveStatusLabel(rule.status)}
+    >
       {shown.object({
         header: {
           kind: "automation",
@@ -291,12 +309,7 @@ export function AutomationObject({
             label: t("tab.map"),
             content: (
               <RenderedObject
-                subject={{
-                  kind: "engine",
-                  objectKind: "automation",
-                  slot: "detail",
-                  objectId: id,
-                }}
+                subject={subject}
                 workspaceId={rule.workspaceId ?? null}
                 title={headerName}
                 hostSelects={stepPanel}
@@ -401,6 +414,6 @@ export function AutomationObject({
         confirmColor="warning"
         isPending={pause.isPending}
       />
-    </>
+    </ObjectVersions>
   );
 }

@@ -31,11 +31,16 @@
  * keeps only its window controls. Until the renderer is resolved the record
  * draws as always (its own content is complete without a renderer); a cell
  * that declares anything else is drawn inside the page, as before.
+ *
+ * A page CHOSEN for the record or its kind takes the whole view, and all of
+ * the above is its normal version, one button away (`ObjectVersions`).
  */
 
 import { redactSecretProperties } from "../open-model";
 import { OPEN_FRAME, OpenObject } from "../open-shell";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
+import { nextStepOf } from "../../_lib/object/next-step-model";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { HistoryLine } from "../../_lib/object/history/history-line";
 import {
@@ -112,7 +117,23 @@ export function EntityView({
   };
   // Only a frame that can place a page cell asks which cell draws it.
   if (!frame.page) return entityObjectView(loaded);
-  return <EntityPageOrObject {...loaded} />;
+  const { title, profileSlug } = entityPageOf(data.entity, data);
+  return (
+    <ObjectVersions
+      frame={frame}
+      kind="entity"
+      id={id}
+      title={title}
+      subject={entityDetailSubject(id, profileSlug, data.entity)}
+      workspaceId={data.entity.workspaceId ?? null}
+      loading="Loading entity…"
+      mark={
+        nextStepOf({ kind: "entity", id }, next, "itsPage")?.pill?.label ?? null
+      }
+    >
+      <EntityPageOrObject {...loaded} />
+    </ObjectVersions>
+  );
 }
 
 interface LoadedEntityProps {

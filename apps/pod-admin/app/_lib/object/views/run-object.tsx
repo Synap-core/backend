@@ -55,6 +55,7 @@ import { ContentBody } from "../content/content-block";
 import { objectPage, prepareContent } from "../content/markdown-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
 import { BoxRunSection, boxRunFacts } from "./box-run-section";
 import { RenderedObject } from "../content/rendered-object";
 import type { FrameAnchor } from "../content/use-frame-context";
@@ -500,8 +501,24 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
   }
   const noun = `${flowNoun(flowType)} run`;
   const title = run.flowName || noun;
+  const subject = {
+    kind: "engine",
+    objectKind: "run",
+    slot: "detail",
+    objectId: id,
+  } as const;
+  const anchor = runFrameAnchor({ flowType, id });
   return (
-    <>
+    <ObjectVersions
+      frame={frame}
+      kind="run"
+      id={id}
+      title={title}
+      subject={subject}
+      anchor={anchor}
+      workspaceId={run.workspaceId ?? null}
+      loading="Loading run…"
+    >
       {frame.object({
         header: {
           kind: "run",
@@ -521,13 +538,8 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
         facts: runFacts(state, flowType),
         children: (
           <RenderedObject
-            subject={{
-              kind: "engine",
-              objectKind: "run",
-              slot: "detail",
-              objectId: id,
-            }}
-            anchor={runFrameAnchor({ flowType, id })}
+            subject={subject}
+            anchor={anchor}
             workspaceId={run.workspaceId ?? null}
             title={title}
             fallback={<RunDetailBody state={state} showFacts={false} />}
@@ -541,6 +553,6 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
         },
       })}
       <RunActConfirm state={state} />
-    </>
+    </ObjectVersions>
   );
 }

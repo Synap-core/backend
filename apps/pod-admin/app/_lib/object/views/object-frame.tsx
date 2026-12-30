@@ -42,6 +42,12 @@ export interface ObjectFramePage {
 }
 
 export interface ObjectFrame {
+  /**
+   * This frame is the object's FULL page, so the object has its two versions
+   * here (`object-versions.tsx`): the whole `window` (`/open`), or the
+   * `console`'s region beside its navigation. Absent: beside a page, in a card.
+   */
+  full?: "window" | "console";
   loading: (label: string) => ReactNode;
   failure: (args: {
     kind: string;
@@ -100,6 +106,7 @@ export function consoleFrame(list: {
     { label: title },
   ];
   return {
+    full: "console",
     breadcrumb: crumbs,
     pathFor: (_kind, id) => `${list.href}/${encodeURIComponent(id)}`,
     loading: (label) => (

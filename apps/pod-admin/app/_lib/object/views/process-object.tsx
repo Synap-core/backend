@@ -14,13 +14,12 @@
  * Decision D4 (founder, 16 Nov 2026): pod admin shows the definition, its
  * needs, automations and who may run it, and the COUNTS of its runs.
  *
- * A look attached to this playbook IS its page (`ObjectOwnPage`), all the
- * rest one Details away. With none, the body is drawn through the one
- * renderer resolution (wave eb60e1fd, subject `engine` / `playbook`,
- * `RenderedObject`): a cell bound to this playbook, else the bundle's
- * `defaults.playbook` cell, else the hand-drawn blocks below. The cell is
- * anchored to the playbook (its `synap:init` `anchor`). The header, its acts,
- * the needs (a governed write) and who may run it stay the host's.
+ * The body is drawn through the one renderer resolution (wave eb60e1fd,
+ * subject `engine` / `playbook`): a page chosen for this playbook takes the
+ * whole view (`ObjectVersions`). This is its normal version, drawn by the
+ * bundle's `defaults.playbook` cell, else the hand-drawn blocks below. The cell is anchored to the playbook (its
+ * `synap:init` `anchor`). The header, its acts, the needs (a governed write)
+ * and who may run it stay the host's.
  *
  * Acts: Pause / Turn on (`useProcessStatus`: `playbooks.update` status,
  * governed: an agent-owned space proposes, and the receipt opens that request)
@@ -47,6 +46,7 @@ import {
   resolveObjectNounPlural,
   resolveRecordKindPlural,
   resolveProcessHealthReason,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
@@ -84,8 +84,6 @@ import {
 } from "../../../(admin)/processes/_lib/process-page";
 import { TurnOnButton, useProcessStatus } from "../use-process-status";
 import { RenderedObject } from "../content/rendered-object";
-import type { ObjectPageProps } from "../object-page";
-import { ObjectOwnPage } from "./own-page";
 import {
   stepPanelFrame,
   useProcessStepPanel,
@@ -95,6 +93,7 @@ import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
 import { personError } from "../../person-error";
 
 export function ProcessObject({
@@ -271,16 +270,8 @@ export function ProcessObject({
     slot: "detail",
     objectId: id,
   } as const;
-  const ownBody = (
-    <div className="flex flex-col gap-6">
-      {blocks
-        .filter((block) => block !== "needs")
-        .map((block) => (
-          <Block key={block} block={block} read={read} id={id} t={t} />
-        ))}
-    </div>
-  );
-  const page = (plain: boolean): ObjectPageProps => ({
+  const blockedBy = blockedByWords(read, locale);
+  const normal = shown.object({
     header: {
       kind: "playbook",
       title: def.name,
@@ -315,17 +306,21 @@ export function ProcessObject({
     factColumns: 4,
     children: (
       <div className="flex flex-col gap-6">
-        {plain ? (
-          ownBody
-        ) : (
-          <RenderedObject
-            subject={subject}
-            workspaceId={workspaceId}
-            title={def.name}
-            hostSelects={stepPanel}
-            fallback={ownBody}
-          />
-        )}
+        <RenderedObject
+          subject={subject}
+          workspaceId={workspaceId}
+          title={def.name}
+          hostSelects={stepPanel}
+          fallback={
+            <div className="flex flex-col gap-6">
+              {blocks
+                .filter((block) => block !== "needs")
+                .map((block) => (
+                  <Block key={block} block={block} read={read} id={id} t={t} />
+                ))}
+            </div>
+          }
+        />
         {/* The needs are a governed write: the host's, whoever draws the rest. */}
         {blocks.includes("needs") && (
           <Block block="needs" read={read} id={id} t={t} />
@@ -406,17 +401,25 @@ export function ProcessObject({
             },
           ],
   });
-  const blockedBy = blockedByWords(read, locale);
   return (
-    <ObjectOwnPage
-      frame={shown}
+    <ObjectVersions
+      frame={frame}
+      kind="playbook"
+      id={id}
+      title={def.name}
       subject={subject}
       workspaceId={workspaceId}
       loading={t("loading")}
-      blocked={blockedBy && say(blockedBy)}
-      hostSelects={stepPanel}
-      page={page}
-    />
+      mark={
+        blockedBy
+          ? say(blockedBy)
+          : def.status === "active"
+            ? null
+            : resolveStatusLabel(def.status, locale)
+      }
+    >
+      {normal}
+    </ObjectVersions>
   );
 }
 

@@ -39,10 +39,16 @@ import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
-import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
+import {
+  OPEN_FRAME,
+  OpenFailure,
+  OpenLoading,
+  OpenObject,
+} from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { StopNote } from "../../(admin)/components/stop-note";
 import { openT } from "../copy";
@@ -197,7 +203,7 @@ export function ViewView({
       header: { kind: "view", title, ...(drawn ? {} : { summary }) },
       children: body,
     });
-  return (
+  const normal = (
     <OpenObject
       width="auto"
       // Drawn by a renderer: the view reads in the whole window, full width
@@ -236,5 +242,20 @@ export function ViewView({
     >
       {body}
     </OpenObject>
+  );
+  // A renderer chosen for this view (not its type's default) is its page.
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="view"
+      id={id}
+      title={title}
+      subject={subject}
+      workspaceId={view.workspaceId ?? null}
+      loading="Loading view…"
+      roomDocumentId={canvas ? (view.documentId ?? null) : null}
+    >
+      {normal}
+    </ObjectVersions>
   );
 }

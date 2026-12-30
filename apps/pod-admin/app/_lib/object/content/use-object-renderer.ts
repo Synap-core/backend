@@ -41,8 +41,10 @@
 
 import {
   resolveObjectRenderer,
+  readAttachedLooks,
   resolvePackFallback,
   subjectContentType,
+  type AttachedLook,
   type EffectiveRenderersRead,
   type EngineObjectKind,
   type InstalledRenderer,
@@ -417,6 +419,11 @@ export type ObjectRendererState =
       state: "resolved";
       resolution: RendererResolution;
       status: RenderersStatus;
+      /**
+       * The look attached to the object itself, whether or not the pod-wide
+       * list names its cell (one that lives in a space is not in it).
+       */
+      attached?: AttachedLook;
       /** Re-read the bindings (a resolution with `readFailed`). */
       retry?: () => void;
     };
@@ -437,6 +444,11 @@ export function objectRendererState(input: {
    * pod's answer for the content types it was chosen for and declares.
    */
   localOverlay?: LocalPackOverlay | null;
+  /**
+   * Resolve as if nothing had been chosen for the object or its kind: how its
+   * normal version draws while its page is the chosen one.
+   */
+  withoutChoice?: boolean;
 }): ObjectRendererState {
   const failed = (failure: DrawFailure): ObjectRendererState => ({
     state: "failed",
@@ -478,9 +490,13 @@ export function objectRendererState(input: {
       if (input.subject.kind !== "document") return { state: "loading" };
     } else effective = { state: "ok", result: input.effective.data };
   }
+  const attached =
+    effective?.state === "ok"
+      ? readAttachedLooks(effective.result)?.["entity-detail"]
+      : null;
   const resolution = resolveForPodAdmin({
-    subject: input.subject,
-    effective,
+    subject: input.withoutChoice ? unchosen(input.subject) : input.subject,
+    effective: input.withoutChoice ? undefined : effective,
     installed: status.installed,
     localFallback: bundleFallback(status, input.subject),
   });
@@ -488,8 +504,16 @@ export function objectRendererState(input: {
     state: "resolved",
     resolution: local(resolution),
     status,
+    ...(attached ? { attached } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   };
+}
+
+/** The subject without the choice it carries itself (a view's, a record's older one). */
+function unchosen(subject: RendererSubject): RendererSubject {
+  if (subject.kind === "view") return { ...subject, render: undefined };
+  if (subject.kind === "entity") return { ...subject, systemData: undefined };
+  return subject;
 }
 
 /** Whether a subject's look is read from `profiles.getEffectiveRenderers`. */
@@ -589,7 +613,8 @@ export function effectiveRenderersInput(
 /** Which renderer draws `subject`, read on the viewer's own floor. */
 export function useObjectRenderer(
   subject: RendererSubject,
-  lens: { workspaceId: string | null; projectId?: string | null }
+  lens: { workspaceId: string | null; projectId?: string | null },
+  { withoutChoice = false }: { withoutChoice?: boolean } = {}
 ): ObjectRendererState {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const { overlay } = useLocalPack();
@@ -605,6 +630,7 @@ export function useObjectRenderer(
     subject,
     status,
     localOverlay: overlay,
+    withoutChoice,
     ...(reads ? { effective } : {}),
     retry: () => {
       void status.refetch();

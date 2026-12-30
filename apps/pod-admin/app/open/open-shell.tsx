@@ -210,6 +210,7 @@ export function openPath(kind: string, id: string): string {
  * with only the window controls (`PageReader`): full screen.
  */
 export const OPEN_FRAME: ObjectFrame = {
+  full: "window",
   loading: (label) => <OpenLoading label={label} />,
   failure: ({ kind, id, failure }) => (
     <OpenFailure kind={kind} id={id} failure={failure} />

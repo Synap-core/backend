@@ -90,8 +90,6 @@ vi.mock("../../../../lib/trpc", () => {
       },
       runs: { get: query(() => h.run), stopBox: mutation },
       users: { me: query(() => ({ id: "me" })) },
-      profiles: { getEffectiveRenderers: query(() => null) },
-      renderers: { status: query(() => null) },
       playbookRuns: { cancelRun: mutation },
       diagnose: { resolveOpen: query(() => undefined) },
     },
