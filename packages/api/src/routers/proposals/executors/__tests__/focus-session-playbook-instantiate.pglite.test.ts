@@ -75,6 +75,7 @@ import {
   playbooks,
   spaceAccess,
   entities,
+  links,
   lifecycleTransitionOutbox,
   eventOutbox,
 } from "@synap/database";
@@ -174,6 +175,7 @@ beforeAll(async () => {
     playbooks,
     entities,
     spaceAccess,
+    links,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

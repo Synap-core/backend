@@ -2002,17 +2002,20 @@ export async function submitCaptureGraph(
         // the SAME graph landed in a project when proposed and in none when
         // auto-applied. Same shared derivation, same inputs — including
         // `sessionSource`, so a DERIVED session places neither terminal (A1).
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId: resolvedProjectId,
-          sessionId: input.sessionId ?? null,
-          sessionSource: input.sessionSource,
-          threadId: input.channelId ?? null,
-          // Rung 3.5, read exactly as `createPendingProposal` reads it.
-          focusProjectId:
-            !resolvedProjectId && input.agentUserId
-              ? await getAgentFocusProjectId(input.agentUserId)
-              : null,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId: resolvedProjectId,
+            sessionId: input.sessionId ?? null,
+            sessionSource: input.sessionSource,
+            threadId: input.channelId ?? null,
+            // Rung 3.5, read exactly as `createPendingProposal` reads it.
+            focusProjectId:
+              !resolvedProjectId && input.agentUserId
+                ? await getAgentFocusProjectId(input.agentUserId)
+                : null,
+          },
+          db
+        );
 
         // Receipt first. If this insert fails we must NOT stamp the id onto the
         // writes — an id naming no row is the FK failure above. The graph then
