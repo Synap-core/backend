@@ -33485,6 +33485,30 @@ export interface SessionRunner {
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+	agentUserId: string;
+	/** The agent's type, as a harness slug; null = it states none. */
+	harness: string | null;
+	computer: string | null;
+	machineUserId: string;
+	lastSeenAt: string;
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
 /** The agent on a session, named in the one attribution order (S10). */
 export interface HolderAgent {
 	agentUserId: string;
@@ -38950,6 +38974,8 @@ export interface AdminSpaceSettings {
 	identity?: unknown;
 	/** The pod's own space is not offered for an invitation. */
 	systemSlug?: unknown;
+	/** Who may read it: "members", or open to the pod ("pod_visible"). */
+	workspaceVisibility?: unknown;
 }
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -63412,6 +63438,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
 			} & Partial<SessionWorkedBy>)[];
+		}>;
+		liveRunners: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				runners: LiveRunner[];
+				seen: SeenWriting[];
+			};
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -88816,6 +88850,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				status: "unchanged";
 			} | {
+				status: "updated";
+			};
+		}>;
+		setPodVisibility: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				open: boolean;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
