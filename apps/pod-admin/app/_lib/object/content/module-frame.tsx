@@ -211,11 +211,6 @@ export function moduleFrameHostIdentity(
   };
 }
 
-/**
- * The message handler of one running module frame, wired to pod admin's
- * doors. Pure of React: the component below runs it, tests drive it with a
- * fake window and a recording client.
- */
 /** A save of what a person edits by hand: its editor says what became of it. */
 const savesByHand = (
   request: CellFrameWriteRequest
@@ -224,6 +219,11 @@ const savesByHand = (
   { op: "save_slides" | "save_page" }
 > => request.op === "save_slides" || request.op === "save_page";
 
+/**
+ * The message handler of one running module frame, wired to pod admin's
+ * doors. Pure of React: the component below runs it, tests drive it with a
+ * fake window and a recording client.
+ */
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
