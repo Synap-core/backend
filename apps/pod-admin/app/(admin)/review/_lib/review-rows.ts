@@ -861,7 +861,7 @@ export interface ProjectGroup {
 }
 
 /**
- * Rows by PROJECT ("Group by Project"): one block per project, in the
+ * Rows by PROJECT ("By project"): one block per project, in the
  * server's newest-first order, the rows with no project LAST. `names` is the
  * viewer's own projects read (`projects.list`, their visibility): a project
  * the viewer cannot read is never named here, whatever a row carries; a

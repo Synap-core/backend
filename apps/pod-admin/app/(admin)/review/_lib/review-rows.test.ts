@@ -1165,7 +1165,7 @@ describe("Review reads the session page's sweep rule and title", () => {
   });
 });
 
-describe("Group by Project", () => {
+describe("by project", () => {
   const inProject = (id: string, projectId?: string, at = "2026-12-20") =>
     cluster(id, {
       occurredAt: `${at}T10:00:00.000Z`,

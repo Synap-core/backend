@@ -139,7 +139,7 @@ export const en = {
   "decisions.failedRead":
     "Some of these decisions couldn’t be read, so Accept all is off until they can. Try again, or open one to decide it.",
   "decisions.untitled": "Untitled decision",
-  // Group by Project, and the one "approve everything" confirm.
+  // The names of the groups "By project" draws.
   "project.none": "No project",
   "project.another": "Another project",
   "project.namesUnread":
