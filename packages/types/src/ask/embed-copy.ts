@@ -16,7 +16,7 @@ const en = {
   "failed.busy":
     "Too much was loading at once, so this question couldn’t be loaded.",
   "failed.unreachable":
-    "Your pod didn’t answer, so this question couldn’t be loaded. Check your connection, then try again.",
+    "No answer came back, so this question couldn’t be loaded. Check your connection, then try again.",
   "failed.blocked":
     "This page isn’t set up to read questions, so this one couldn’t be loaded.",
   "failed.retry": "Try again",
@@ -49,7 +49,7 @@ const fr: Catalog<typeof en> = {
   "failed.busy":
     "Trop de chargements en même temps : impossible de charger cette question.",
   "failed.unreachable":
-    "Votre pod ne répond pas : impossible de charger cette question. Vérifiez votre connexion, puis réessayez.",
+    "Aucune réponse reçue : impossible de charger cette question. Vérifiez votre connexion, puis réessayez.",
   "failed.blocked":
     "Cette page n’est pas prévue pour lire les questions : impossible de charger celle-ci.",
   "failed.retry": "Réessayer",

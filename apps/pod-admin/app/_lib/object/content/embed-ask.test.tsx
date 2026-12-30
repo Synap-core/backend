@@ -486,7 +486,7 @@ describe("every other state says what it is", () => {
       retry: () => {},
       retrying: false,
     });
-    expect(text(html)).toContain("Your pod didn’t answer");
+    expect(text(html)).toContain("No answer came back");
     expect(html).toContain(">Try again<");
   });
 
