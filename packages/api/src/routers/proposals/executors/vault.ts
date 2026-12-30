@@ -15,12 +15,16 @@ import {
   listRequestableSecrets,
   matchRequestedSecrets,
 } from "../../../services/proposals/vault-request-secrets.js";
-import { registerProposalExecutor } from "../execution-registry.js";
+import {
+  attachFailureMeta,
+  registerProposalExecutor,
+} from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 import {
   applyVaultSecretGrant,
   type VaultSecretGrantScope,
 } from "../../../services/vault-secret-grant.js";
+import { softDeleteSecret } from "../../../services/vault-secret-delete.js";
 
 const SCOPES: readonly VaultSecretGrantScope[] = [
   "once",
@@ -79,6 +83,64 @@ async function resolveRequestedSecret(
 }
 
 export function registerVaultExecutors(): void {
+  /**
+   * Approve-executor for `secret/delete`: an agent asked to delete a secret
+   * (`DELETE /vault/secrets/:id`). Approving runs the same soft delete as the
+   * person's own call, as the APPROVER: who may not delete it cannot approve
+   * its deletion. A secret already gone fails as a conflict, so a re-approve
+   * deletes nothing twice.
+   */
+  registerProposalExecutor({
+    key: "secret/delete",
+    async execute({ proposal, payload, userId, input, deps }) {
+      const raw = (payload ?? {}) as Record<string, unknown>;
+      const inner = (raw.data ?? raw) as Record<string, unknown>;
+      const secretId = (inner.id as string | undefined) ?? proposal.targetId;
+      if (!secretId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Secret deletion proposal names no secret. Nothing was deleted.",
+        });
+      }
+
+      try {
+        await softDeleteSecret(userId, secretId);
+      } catch (err) {
+        throw attachFailureMeta(
+          new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `Couldn't apply — ${
+              err instanceof Error
+                ? err.message
+                : "the secret could not be deleted"
+            }. Nothing was deleted.`,
+          }),
+          { errorClass: "conflict" }
+        );
+      }
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
   /**
    * Approve-executor for `vault/vault.request` — an agent asked to READ a
    * secret (POST /vault/request). Every generic approve door (pod console,

@@ -10104,6 +10104,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
+	];
 	readonly "palette.search": readonly [
 		"query",
 		"kinds",
@@ -10311,6 +10316,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10327,6 +10335,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly keep_link: {
+		readonly url: "text!";
 	};
 	readonly run_capability: {
 		readonly params: "object";
@@ -22536,6 +22547,32 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.create.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
+		readonly waitable: true;
+	};
 	readonly ENTITY_DELETED: {
 		readonly class: "fact";
 		readonly description: "Fires after an entity is permanently deleted.";
@@ -28473,10 +28510,12 @@ export interface KnownSourceHash {
  * - automation   — a propose-mode rule this capture fires
  * - session      — an OPEN session the entity belongs in: confirm attaches it
  *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
  * - draft_process — no process exists for this kind yet, and the kind has a
  *                  lifecycle: confirm drafts one (`create_playbook`, draft)
  */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session" | "track";
 export interface RouteCandidate {
 	kind: RouteCandidateKind;
 	id: string;
@@ -68795,6 +68834,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
 				workspaceId?: string | undefined;
+			} & {
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;

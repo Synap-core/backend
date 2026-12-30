@@ -66,6 +66,7 @@ export {
 } from "../lifecycle/hold.js";
 export {
   EVENT_END_WAIT_ORIGIN,
+  DATE_REACHED_WAIT_ORIGIN,
   OPEN_THINGS_OF_SUBJECT,
   OPEN_THING_KINDS,
   RECONCILER_WAIT_ORIGIN,
