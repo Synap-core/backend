@@ -61,6 +61,7 @@ import {
 import { readRunsDigest } from "../../../services/playbooks/runs-digest.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { assertKeyMayWrite } from "../../../utils/assert-key-may-write.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { skillAuthoringProblem } from "../../../services/skills/skill-authoring.js";
 import {
@@ -1838,6 +1839,7 @@ export const buildHandlers = {
           status: "asked",
           sessionId,
           slotKey,
+          ...sessionReviewUrlField(sessionId),
           next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}).`,
         });
       }
@@ -2013,8 +2015,19 @@ export const buildHandlers = {
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
+    // A question for the person: the one link to the session that holds it.
+    const askedOnSession =
+      args.kind === "question"
+        ? (result.slot?.sessionId ??
+          (
+            await (
+              await import("../../../services/messaging/room-session.js")
+            ).resolveRoomSession(args.channelId)
+          )?.id)
+        : undefined;
     return ok({
       ...result,
+      ...sessionReviewUrlField(askedOnSession),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
       // A derived proposal already decided: posted anyway, the asker warned.
