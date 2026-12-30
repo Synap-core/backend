@@ -60,6 +60,7 @@ import {
   ProjectMemberRepository,
   WorkspaceRepository,
   getActingAgentUserId,
+  liveRelationWhere,
   personOwnsSpace,
 } from "@synap/database";
 import {
@@ -697,7 +698,8 @@ export async function applyShare(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .limit(1);
@@ -1092,7 +1094,8 @@ export async function unshareResource(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       );
     for (const edge of edges) {
@@ -1804,7 +1807,8 @@ export async function listShares(
       .where(
         and(
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .orderBy(desc(relations.createdAt))
@@ -1845,7 +1849,8 @@ export async function listShares(
         .where(
           and(
             eq(relations.sourceEntityId, target.id),
-            eq(relations.type, VISIBLE_TO)
+            eq(relations.type, VISIBLE_TO),
+            liveRelationWhere()
           )
         )
         .limit(cap);

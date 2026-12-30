@@ -1525,7 +1525,8 @@ export async function replaceSlot(input: {
           and not exists (select 1 from links l
             where l.to_type = 'cell_instance' and l.to_id = c.id::text)
           and not exists (select 1 from relations r
-            where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
+            where (r.source_cell_id = c.id or r.target_cell_id = c.id)
+              and r.state = 'active' and r.replaced_by_link_id is null)`);
     }
     await input.alsoInTx?.(tx);
     return { linkId, removed, writes, inserted, moved };

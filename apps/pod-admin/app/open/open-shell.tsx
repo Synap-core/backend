@@ -58,6 +58,7 @@ export function OpenObject({
   width,
   reader,
   modes,
+  nounDoor,
   shareDocumentId,
   shareWebPage,
   shareSubject,
@@ -68,6 +69,8 @@ export function OpenObject({
   reader?: ReaderLayout | null;
   /** The reader bar's modes (a document's Read · Source); reader only. */
   modes?: ReaderModes | null;
+  /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
+  nounDoor?: ReactNode;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
   /** That document is a web page; reader only. */
@@ -85,6 +88,7 @@ export function OpenObject({
         facts={props.facts}
         advanced={props.advanced}
         modes={modes}
+        nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
         shareWebPage={shareWebPage}
         shareSubject={shareSubject}
@@ -210,6 +214,7 @@ export function openPath(kind: string, id: string): string {
  * with only the window controls (`PageReader`): full screen.
  */
 export const OPEN_FRAME: ObjectFrame = {
+  full: "window",
   loading: (label) => <OpenLoading label={label} />,
   failure: ({ kind, id, failure }) => (
     <OpenFailure kind={kind} id={id} failure={failure} />

@@ -111,6 +111,7 @@ import {
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
 import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
+import { DocumentSwitch } from "../../_lib/personalize/document-switch";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { VersionChip } from "../../_lib/object/time/version-chip";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -206,6 +207,8 @@ export function DocumentView({
   const [mode, setMode] = useState<DocumentMode | "edit">("read");
   // Slides stay mounted once edited, so a save on its way still lands.
   const [edited, setEdited] = useState(false);
+  // The switch asks the Page button for its panel.
+  const [asked, setAsked] = useState(0);
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
@@ -370,6 +373,7 @@ export function DocumentView({
           title,
           workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
+          asked,
         }
       : null;
   // A web page, whoever wrote it, is shared as what it is: with a person, as a
@@ -387,6 +391,16 @@ export function DocumentView({
           spaceName: spaceName ?? null,
         }
       : null;
+  // The document and what is made from it, one press apart, from each of them.
+  const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
+  const switcher = pageDoor ? (
+    <DocumentSwitch
+      document={{ id, title }}
+      onMake={frame ? undefined : () => setAsked((n) => n + 1)}
+    />
+  ) : from && madeOf ? (
+    <DocumentSwitch document={madeOf} page={{ id, recipe: from.recipe }} />
+  ) : undefined;
   // The body bare: no section, no "Content" row, no Full size or Page /
   // Source inside it (they are the page's: its fill and its bar's switch).
   const readBody = (
@@ -411,11 +425,7 @@ export function DocumentView({
     <InlineDocumentEditProvider value={inlineEdit}>
       {/* A page made from a document says where it came from, and when
               the document moved on (`_lib/personalize`). */}
-      {doc.type === "html" && (
-        <div className="px-3 py-1.5">
-          <SourceChangedNote pageId={id} />
-        </div>
-      )}
+      {doc.type === "html" && <SourceChangedNote pageId={id} />}
       <ProposedChangesDoor changes={proposed}>
         {/* Source stays a switch away without tearing Read down: the read
                 body stays mounted (hidden), so a running page or the editor
@@ -467,10 +477,15 @@ export function DocumentView({
         kind: "document",
         title,
         status,
-        secondaryActions: sharedPage ? (
-          <PageShareMenu key={id} {...sharedPage} />
-        ) : (
-          <ShareMenu documentId={id} path={openPath("document", id)} />
+        secondaryActions: (
+          <>
+            {switcher}
+            {sharedPage ? (
+              <PageShareMenu key={id} {...sharedPage} />
+            ) : (
+              <ShareMenu documentId={id} path={openPath("document", id)} />
+            )}
+          </>
         ),
       },
       children: body,
@@ -480,6 +495,7 @@ export function DocumentView({
       width={openWidth({ header: { kind: "document" } })}
       reader={reader}
       modes={modes}
+      nounDoor={switcher}
       // Share: the reader's bar draws it (Copy link, Download a copy), or
       // the Page button in its place.
       shareDocumentId={id}
@@ -514,6 +530,7 @@ export function DocumentView({
                 readBody={readBody}
               />
             )}
+            {!reader && switcher}
             {!reader &&
               (pageDoor ? (
                 <PageMenu key={id} {...pageDoor} />

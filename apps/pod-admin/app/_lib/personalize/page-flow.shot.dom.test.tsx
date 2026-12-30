@@ -212,9 +212,9 @@ const STEPS: {
   shows: string[];
 }[] = [
   {
-    state: "its-pages",
+    state: "your-pages",
     element: <Panel moves={[]} pages={PAGES} />,
-    shows: ["Make another", "Update", "Made by someone else"],
+    shows: ["Make another", "Update"],
   },
   {
     state: "choose",

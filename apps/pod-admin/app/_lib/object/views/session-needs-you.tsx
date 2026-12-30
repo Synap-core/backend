@@ -1428,6 +1428,7 @@ function ApproveAllButton({
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          notNeeded: outcome.notNeeded,
           needsInput,
           unmailed: unmailedIn(results),
         })
