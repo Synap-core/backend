@@ -132,7 +132,13 @@ vi.mock("../../../../lib/trpc", () => {
         },
       },
       workspaces: { list: query(() => []) },
-      documents: { get: query(() => null) },
+      // The Home's page: one that cannot be read gives way to the normal version.
+      documents: {
+        get: query(() => ({
+          document: { type: "html", mimeType: "text/html", storageKey: "home" },
+          content: "<p>The landing page</p>",
+        })),
+      },
       // The cell's row: a read that is switched off asks nothing, and
       // `cell:gone:page` is installed nowhere.
       widgetDefinitions: {
