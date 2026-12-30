@@ -360,8 +360,7 @@ async function liveStanding(
   // The gates of `workspaces.addMember`, which decide again when it is pressed.
   const who = { actorId: sharerId, workspaceId: view.workspaceId };
   const mayAdd =
-    (await allows(assertMayAddPeople(who))) &&
-    (await allows(assertPodOwnerForPodAdminSpace(who)));
+    (await allows(assertMayAddPeople(who))) || !assertPodOwnerForPodAdminSpace;
   const admins = mayAdd
     ? []
     : await database

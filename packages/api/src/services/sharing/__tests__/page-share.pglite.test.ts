@@ -1280,6 +1280,96 @@ describe("an agent", () => {
     await q(`delete from document_versions where id=$1`, [other]);
   });
 
+  const READ = { op: "entities.list", params: { profileSlug: "deal" } };
+  /** File a share of the page, change the page, then put it back. */
+  const changedSince = async (
+    set: string,
+    params: unknown[],
+    then: (payload: unknown, sent: () => Promise<number>) => Promise<void>
+  ) => {
+    const { rows } = await q<{ title: string; metadata: unknown }>(
+      `select title, metadata from documents where id=$1`,
+      [PAGE]
+    );
+    const email = `${randomUUID()}@example.test`;
+    await agent().sharePage({ documentId: PAGE, versionId: V1, email });
+    const payload = h.gateCalls.at(-1)!.data;
+    try {
+      await q(`update documents set ${set} where id=$1`, [PAGE, ...params]);
+      await then(payload, () =>
+        count(`resource_shares where grantee_email=$1`, [email])
+      );
+    } finally {
+      await q(`update documents set title=$2, metadata=$3::jsonb where id=$1`, [
+        PAGE,
+        rows[0]!.title,
+        JSON.stringify(rows[0]!.metadata),
+      ]);
+    }
+  };
+
+  it("approval refuses a page renamed since", async () => {
+    await changedSince(`title=$2`, ["Salaries"], async (payload, sent) => {
+      expect(await errOf(approve(payload))).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since.*ask to share it again/),
+      });
+      expect(await sent()).toBe(0);
+    });
+  });
+
+  it.each([
+    ["one more", [READ, { op: "lifecycle.board" }]],
+    ["none left", []],
+    ["another read", [{ op: "lifecycle.board" }]],
+    [
+      "the same read of another kind",
+      [{ op: "entities.list", params: { profileSlug: "salary" } }],
+    ],
+    ["any kind", [{ op: "entities.list", params: { profileSlug: "*" } }]],
+    ["no longer declared", null],
+  ])(
+    "approval refuses a page whose declared reads changed since: %s",
+    async (_what, reads) => {
+      await changedSince(
+        `metadata=$2::jsonb`,
+        [JSON.stringify(reads ? { reads } : {})],
+        async (payload, sent) => {
+          expect(await errOf(approve(payload))).toMatchObject({
+            code: "CONFLICT",
+            message: expect.stringMatching(/changed since/),
+          });
+          expect(await sent()).toBe(0);
+        }
+      );
+    }
+  );
+
+  it("anything else the page keeps is no change: it is sent", async () => {
+    await changedSince(
+      `metadata = metadata || '{"note":"seen"}'::jsonb, updated_at = now()`,
+      [],
+      async (payload, sent) => {
+        expect(await approve(payload)).toMatchObject({ success: true });
+        expect(await sent()).toBe(1);
+      }
+    );
+  });
+
+  it("a request that kept no trace of the page is refused, and says to ask again", async () => {
+    await changedSince(`updated_at = now()`, [], async (payload, sent) => {
+      const { pageFingerprint: _gone, ...rest } = payload as Record<
+        string,
+        unknown
+      >;
+      expect(await errOf(approve(rest))).toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: expect.stringMatching(/ask to share the page again/),
+      });
+      expect(await sent()).toBe(0);
+    });
+  });
+
   it("the approver is told when the invitation's email did not go", async () => {
     const email = "agent.nomail@example.test";
     await agent().sharePage({ documentId: PAGE, versionId: V1, email });
