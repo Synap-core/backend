@@ -366,7 +366,29 @@ describe("documents.delete owes its fact in the delete's transaction", () => {
     const audits = completedAudits("delete");
     expect(audits).toHaveLength(1);
     expect(audits[0]!.id).toBe(owed[0]!.id);
-    expect(h.blobs.has(doc.key)).toBe(false);
+    // A soft delete: the row and its body stay, so it can come back.
+    const [row] = await q<{ deleted: boolean }>(
+      `select deleted_at is not null as deleted from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row).toEqual({ deleted: true });
+    expect(h.blobs.has(doc.key)).toBe(true);
+  });
+
+  it("documents.restore owes its own, and the document is live again", async () => {
+    const doc = await seedDocument();
+    await caller().delete({ documentId: doc.id });
+    await caller().restore({ documentId: doc.id });
+    expect((await owedOf(doc.id)).map((o) => o.type).sort()).toEqual([
+      "document.delete.completed",
+      "document.restore.completed",
+    ]);
+    expect(completedAudits("restore")).toHaveLength(1);
+    const [row] = await q<{ live: boolean }>(
+      `select deleted_at is null as live from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row).toEqual({ live: true });
   });
 
   it("a failed owe leaves the document and its body, nothing owed or logged", async () => {
@@ -374,7 +396,7 @@ describe("documents.delete owes its fact in the delete's transaction", () => {
     h.failOwe = "document.delete.completed";
     await expect(caller().delete({ documentId: doc.id })).rejects.toThrow();
     const [n] = await q<{ n: number }>(
-      `select count(*)::int as n from documents where id = $1`,
+      `select count(*)::int as n from documents where id = $1 and deleted_at is null`,
       [doc.id]
     );
     expect(n!.n).toBe(1);

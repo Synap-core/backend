@@ -7,7 +7,14 @@
 
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
-import { db, eq, desc, and, readDocumentVersionContent } from "@synap/database";
+import {
+  db,
+  eq,
+  desc,
+  and,
+  isNull,
+  readDocumentVersionContent,
+} from "@synap/database";
 import {
   views,
   documents,
@@ -238,7 +245,9 @@ export const whiteboardsRouter = router({
       const [doc] = await db
         .select({ userId: documents.userId })
         .from(documents)
-        .where(eq(documents.id, version.documentId))
+        .where(
+          and(eq(documents.id, version.documentId), isNull(documents.deletedAt))
+        )
         .limit(1);
       if (!doc || doc.userId !== ctx.userId) {
         throw new TRPCError({

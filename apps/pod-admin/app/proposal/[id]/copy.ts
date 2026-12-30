@@ -199,6 +199,8 @@ export const en = {
   "frame.replace": "Proposed · New version",
   "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
   "frame.drift": "Changed since asked",
+  "doc.movedSince":
+    "The page changed since this draft: review against the current text.",
   // An entity drawn with its proposed change on it (wave 7 slice 2, design
   // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
   "frame.move": "Proposed · Status",
@@ -421,14 +423,18 @@ export const en = {
   "vault.lists.project": "Lists the project {project}",
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
-  // An import's review: its quality line, the count on Approve, and why a
-  // card was changed.
-  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  // An import's review: what it adds and what to check, the count on Approve,
+  // and why a card was changed.
+  "import.adds": "Adds {list}",
+  "import.quality.check":
+    "{n, plural, one {# thing to check} other {# things to check}}",
   "import.changedBy": "Why the import changed this",
   "import.quality.blocker": "Blocker",
   "import.leftOut.count":
     "{n, plural, one {# passage left out} other {# passages left out}}",
   "import.leftOut.showAll": "Show all {n}",
+  "import.leftOut.make": "Make a record",
+  "import.leftOut.added": "Will be added",
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
@@ -445,6 +451,15 @@ export const en = {
     "The approval didn’t go through. Try again with the button above.",
   "confirmSheet.retry": "Try again",
   "confirmSheet.changed": "This request changed; review it again.",
+  // An ask about a runbook kept by name (a knowledge key).
+  "knowledgeKey.create": "Add the runbook {key}",
+  "knowledgeKey.update": "Change the runbook {key}",
+  "knowledgeKey.archive": "Archive the runbook {key}",
+  "knowledgeKey.space": "In {space}",
+  "knowledgeKey.podWide": "Every space reads it",
+  "knowledgeKey.before": "Now",
+  "knowledgeKey.after": "Becomes",
+  "knowledgeKey.says": "Says",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -645,6 +660,8 @@ export const fr: Catalog<typeof en> = {
   "frame.update":
     "Proposé · {n, plural, one {# changement} other {# changements}}",
   "frame.drift": "Modifié depuis la demande",
+  "doc.movedSince":
+    "La page a changé depuis ce brouillon\u00a0: comparez avec le texte actuel.",
   "frame.move": "Proposé · Statut",
   "frame.delete": "Proposé · Sera supprimé",
   "frame.leftOut": "Laissé de côté",
@@ -848,14 +865,26 @@ export const fr: Catalog<typeof en> = {
   "vault.lists.project": "Liste le projet {project}",
   "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
   "vault.projectLeftOut": "Son projet est laissé de côté.",
-  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.adds": "Ajoute {list}",
+  "import.quality.check":
+    "{n, plural, one {# point à vérifier} other {# points à vérifier}}",
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
   "import.quality.blocker": "Bloquant",
   "import.leftOut.count":
     "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
   "import.leftOut.showAll": "Tout afficher ({n})",
+  "import.leftOut.make": "En faire une fiche",
+  "import.leftOut.added": "Sera ajouté",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
+  "knowledgeKey.create": "Ajouter la procédure {key}",
+  "knowledgeKey.update": "Modifier la procédure {key}",
+  "knowledgeKey.archive": "Archiver la procédure {key}",
+  "knowledgeKey.space": "Dans {space}",
+  "knowledgeKey.podWide": "Tous les espaces la lisent",
+  "knowledgeKey.before": "Actuellement",
+  "knowledgeKey.after": "Devient",
+  "knowledgeKey.says": "Contenu",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

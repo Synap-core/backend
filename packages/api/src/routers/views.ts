@@ -76,6 +76,7 @@ import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { viewPinFor, withStoredSharePin } from "../utils/view-share-pin.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
@@ -907,7 +908,7 @@ export const viewsRouter = router({
       const baseMetadata = {
         entityCount: 0,
         createdBy: ctx.userId,
-        ...input.metadata,
+        ...withStoredSharePin(input.metadata ?? {}),
       };
 
       // Canvas views need a yjsRoomId for Yjs collaboration
@@ -1357,8 +1358,9 @@ export const viewsRouter = router({
 
       const lensWorkspaceId = view.workspaceId ?? null;
       // A PROJECT-PINNED view (W2a) narrows to its project whatever the input
-      // says; an input projectId can only narrow further (both are ANDed).
-      const pinnedProjectId = view.projectId ?? null;
+      // says; an input projectId can only narrow further (both are ANDed). A pin
+      // made by SHARING narrows only who the share admits (`viewPinFor`).
+      const pinnedProjectId = await viewPinFor(view, ctx.userId);
       // Pinned + no workspace ⇒ the caller's FULL visible access narrowed to
       // the project (a project spans workspaces) — the same rule as
       // `entities.list` with a project lens (entities/read.ts). Without a pin,
@@ -1766,7 +1768,7 @@ export const viewsRouter = router({
         await db
           .update(views)
           .set({
-            metadata: input.metadata,
+            metadata: withStoredSharePin(input.metadata, view.metadata),
             updatedAt: new Date(),
           })
           .where(eq(views.id, input.id));
@@ -1917,7 +1919,7 @@ export const viewsRouter = router({
             snapshotUpdatedAt: input.snapshotUpdatedAt,
             // Merge the metadata patch onto existing metadata (never replace).
             metadata: input.metadata
-              ? { ...metadata, ...input.metadata }
+              ? withStoredSharePin({ ...metadata, ...input.metadata }, metadata)
               : undefined,
           },
           ctx.userId,

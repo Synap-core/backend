@@ -544,10 +544,24 @@
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
  *      the default, so it holds the bundle.
- *  67  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *  67  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
+ *      the bundle.
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
+ *  69  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
  *      how many records match its statuses, filters and dates, each once,
- *      with no `field`. A bundle that asks for a count needs 67; a pod on 66
- *      refuses the fn, so it holds the bundle. From 67 the shape also holds
+ *      with no `field`. A bundle that asks for a count needs 69; a pod on 68
+ *      refuses the fn, so it holds the bundle. From 69 the shape also holds
  *      the aggregate's fns.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 67;
+export const CELL_BRIDGE_CONTRACT_VERSION = 69;

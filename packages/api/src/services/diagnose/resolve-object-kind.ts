@@ -665,6 +665,7 @@ export async function resolveObjectKind(
           .where(
             and(
               eq(documents.id, id),
+              isNull(documents.deletedAt),
               accessScopeWhere({
                 workspaceIdColumn: documents.workspaceId,
                 entityIdColumn: documents.id,

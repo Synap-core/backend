@@ -181,6 +181,11 @@ export function resolveAiFailureState(
     : null;
 }
 
+/** Every refusal code that proves an availability state: the AI is not there for this account until something changes. */
+export const AI_UNAVAILABLE_CODES: readonly AiRefusalCode[] = (
+  Object.keys(FAILURE_STATE) as AiRefusalCode[]
+).filter((code) => FAILURE_STATE[code] !== null);
+
 // ── The per-state table (data, one place) ───────────────────────────────────
 
 interface KindSpec {

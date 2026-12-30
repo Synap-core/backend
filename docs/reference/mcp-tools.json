@@ -1469,6 +1469,12 @@
           "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
         },
         {
+          "name": "whyNew",
+          "type": "string",
+          "required": false,
+          "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version."
+        },
+        {
           "name": "fromAnswer",
           "type": "object",
           "required": false,
@@ -1538,6 +1544,10 @@
           },
           "reasoning": {
             "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line.",
+            "type": "string"
+          },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
             "type": "string"
           },
           "fromAnswer": {
@@ -7051,6 +7061,12 @@
           "description": "Optional name shown in the object's Surfaces list."
         },
         {
+          "name": "whyNew",
+          "type": "string",
+          "required": false,
+          "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version."
+        },
+        {
           "name": "reasoning",
           "type": "string",
           "required": false,
@@ -7103,6 +7119,10 @@
           },
           "label": {
             "description": "Optional name shown in the object's Surfaces list.",
+            "type": "string"
+          },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
             "type": "string"
           },
           "reasoning": {
@@ -9242,6 +9262,12 @@
           "description": "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
         },
         {
+          "name": "whyNew",
+          "type": "string",
+          "required": false,
+          "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version."
+        },
+        {
           "name": "fromAnswer",
           "type": "object",
           "required": false,
@@ -9717,6 +9743,10 @@
           },
           "sessionId": {
             "description": "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error.",
+            "type": "string"
+          },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
             "type": "string"
           },
           "fromAnswer": {

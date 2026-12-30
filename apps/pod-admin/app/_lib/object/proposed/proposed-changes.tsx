@@ -70,6 +70,7 @@ import {
 import { requestReadFailure } from "../../../proposal/[id]/request-read-failure";
 import { RequestUnreadable } from "../../../proposal/[id]/RequestUnreadable";
 import { PROPOSED_CHANGES_CATALOGS } from "./copy";
+import { leaveBy } from "../content/leave-holds";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import {
   OpenChangeProvider,
@@ -199,12 +200,14 @@ export function useProposedChanges(
     read,
     open: open && shown !== null,
     shown,
-    toggle: () => setOpen(!open),
-    pick: (id) => {
-      setPicked(id);
-      setLooking(id);
-      setOpen(true);
-    },
+    // The change is drawn in place of the body: an editor there may hold it.
+    toggle: () => leaveBy(() => setOpen(!open)),
+    pick: (id) =>
+      leaveBy(() => {
+        setPicked(id);
+        setLooking(id);
+        setOpen(true);
+      }),
     close: () => {
       setOpen(false);
       setLooking(null);

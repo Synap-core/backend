@@ -43,7 +43,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "PATCH /workspaces/:workspaceId/eve-provider-routing",
   "PATCH /workspaces/:workspaceId/public-projection",
   "PATCH /workspaces/:workspaceId/source-edges",
-  "POST /agent-runs",
   "POST /ai-providers",
   "POST /ai-providers/:id/disable",
   "POST /ai-providers/:id/enable",
@@ -59,7 +58,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /box-runs/lease",
   "POST /capabilities/apply",
   "POST /capture/execute",
-  "POST /capture/structure",
   "POST /centrality/recompute",
   "POST /channel-egress/:id/ack",
   "POST /channels",
@@ -90,7 +88,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /keys/requests",
   "POST /keys/requests/token",
   "POST /keys/rotate-cli",
-  "POST /library/add",
   "POST /library/propose",
   "POST /loops/apply",
   "POST /mcp/redeem",
@@ -148,4 +145,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 122;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 119;

@@ -15,7 +15,20 @@
  *    apply finds nothing;
  *  - the shared read floor then hides the document (`loadReadableDocument`),
  *    which it did not before;
- *  - who may approve: its owner, never another person of no standing.
+ *  - who may approve: its owner, never another person of no standing;
+ *  - a person's own delete applies at once, an editor's of someone else's
+ *    document is a proposal;
+ *  - a restore finds the versions, the release and its pointer as they were,
+ *    opens the room the delete archived (not one archived before), and is
+ *    refused to an agent and to a person of no standing;
+ *  - each reader that asks the table itself (not the shared floor) finds the
+ *    document before its delete and not after: diagnose, the graph, a
+ *    question's picture, a session's report, its outputs and its designs;
+ *  - a release promoted while the document is being deleted marks nothing;
+ *  - a create undone, then approved again: the new document takes the id, and
+ *    a deleted one that holds a release refuses and stays;
+ *  - the purge takes only what is over 30 days deleted and nothing keeps: a
+ *    released document, a Library item and a record's body stay, with files.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -28,6 +41,9 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     owed: [] as Array<Record<string, unknown>>,
+    removedFiles: [] as string[],
+    /** Runs once inside a promote, between its edit floor and its lock. */
+    midPromote: null as null | (() => Promise<void>),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -80,7 +96,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
   },
   dispatchOwed: async () => 0,
 }));
-vi.mock("@synap/storage", () => ({ storage: {} }));
+vi.mock("@synap/storage", () => ({
+  storage: {
+    delete: async (key: string) => {
+      h.removedFiles.push(key);
+    },
+  },
+}));
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
@@ -90,8 +112,25 @@ vi.mock("../../utils/audit-log.js", () => ({
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
+vi.mock("../../utils/fan-out-origin.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/fan-out-origin.js")>();
+  return {
+    ...actual,
+    resolveFanOutOrigin: async (
+      ...args: Parameters<typeof actual.resolveFanOutOrigin>
+    ) => {
+      const act = h.midPromote;
+      h.midPromote = null;
+      await act?.();
+      return actual.resolveFanOutOrigin(...args);
+    },
+  };
+});
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { and, db, eq, runWithActingAgent } from "@synap/database";
+import { documents } from "@synap/database/schema";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import {
   DocumentDeleteRefusedError,
@@ -99,6 +138,19 @@ import {
   documentDeleteApprovalRefusal,
   requestDocumentDelete,
 } from "./delete-document.js";
+import { restoreDocument } from "./restore-document.js";
+import { purgeDeletedDocuments } from "./purge-deleted-documents.js";
+import { resolveObjectKind } from "../diagnose/resolve-object-kind.js";
+import { hydrationScopeWhere } from "../object-graph/graph-service.js";
+import { findSessionDocumentId } from "../session-document/session-document.js";
+import { SESSION_DOCUMENT_LABEL } from "../session-document/label.js";
+import { readHeroMedia } from "../signals/signal-heroes.js";
+import { whiteboardsRouter } from "../../routers/whiteboards.js";
+import { listOutputsForSessions } from "../focus-sessions/session-outputs.js";
+import { readSessionDesigns } from "../focus-sessions/session-designs.js";
+import { promoteDocumentVersion } from "../document-versions/promote-release.js";
+import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
+import { registerDocumentExecutors } from "../../routers/proposals/executors/document.js";
 
 const OWNER = randomUUID();
 const STRANGER = randomUUID();
@@ -181,6 +233,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.owed.length = 0;
+  h.removedFiles.length = 0;
+  h.midPromote = null;
 });
 
 describe("requestDocumentDelete: an agent's ask", () => {
@@ -336,5 +390,390 @@ describe("documentDeleteApprovalRefusal: who may approve", () => {
     expect(await documentDeleteApprovalRefusal(STRANGER, doc)).toMatch(
       /Only the owner of this document/
     );
+  });
+});
+
+/** Deleted `days` ago, with a stored file. */
+async function seedDeleted(
+  title: string,
+  days: number,
+  metadata: Record<string, unknown> = {}
+): Promise<string> {
+  const id = await seedDocument(title, metadata);
+  await q(
+    `update documents set storage_key = $2,
+       deleted_at = now() - make_interval(days => $3::int) where id = $1`,
+    [id, `files/${id}.md`, days]
+  );
+  return id;
+}
+
+async function seedRelease(documentId: string): Promise<string> {
+  const versionId = randomUUID();
+  await q(
+    `insert into document_versions
+       (id, document_id, version, content, size, author, author_id, kind, release_number, released_by, released_at)
+     values ($1, $2, 1, 'v1', 2, 'user', $3, 'release', 1, $3, now())`,
+    [versionId, documentId, OWNER]
+  );
+  await q(`update documents set released_version_id = $2 where id = $1`, [
+    documentId,
+    versionId,
+  ]);
+  return versionId;
+}
+
+const existing = async (ids: string[]) =>
+  (
+    await q<{ id: string }>(`select id from documents where id = any($1)`, [
+      ids,
+    ])
+  )
+    .map((r) => r.id)
+    .sort();
+
+describe("requestDocumentDelete: a person's own act", () => {
+  it("the owner's delete applies at once and files nothing", async () => {
+    const id = await seedDocument("Mine to delete");
+    const before = await proposalCount();
+    const done = await requestDocumentDelete({
+      userId: OWNER,
+      documentId: id,
+    });
+    expect(done.status).toBe("deleted");
+    expect(await deletedAtOf(id)).not.toBeNull();
+    expect(await proposalCount()).toBe(before);
+  });
+
+  it("an editor of the space asks: someone else's document waits for a yes", async () => {
+    const workspaceId = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb)`,
+      [workspaceId, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [STRANGER, "editor"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), workspaceId, user, role]
+      );
+    }
+    const id = await seedDocument("Shared in the space");
+    await q(`update documents set workspace_id = $2 where id = $1`, [
+      id,
+      workspaceId,
+    ]);
+    const asked = await requestDocumentDelete({
+      userId: STRANGER,
+      documentId: id,
+    });
+    expect(asked.status).toBe("proposed");
+    expect(await deletedAtOf(id)).toBeNull();
+  });
+});
+
+describe("restoreDocument", () => {
+  it("brings it back with its versions, its release and the room the delete closed", async () => {
+    const id = await seedDocument("Back again");
+    const release = await seedRelease(id);
+    const room = randomUUID();
+    const closedBefore = randomUUID();
+    for (const [channel, status, lens] of [
+      [room, "active", null],
+      [closedBefore, "archived", randomUUID()],
+    ] as const) {
+      await q(
+        `insert into channels (id, user_id, channel_type, status, context_object_type, context_object_id, metadata, updated_at)
+         values ($1, $2, 'group', $3, 'document', $4, $5::jsonb, now() - interval '1 day')`,
+        [
+          channel,
+          OWNER,
+          status,
+          id,
+          JSON.stringify(lens ? { lensWorkspaceId: lens } : {}),
+        ]
+      );
+    }
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    h.owed.length = 0;
+
+    await expect(
+      restoreDocument({ documentId: id, userId: OWNER })
+    ).resolves.toEqual({ documentId: id, title: "Back again", restored: true });
+
+    await expect(loadReadableDocument(OWNER, id)).resolves.toMatchObject({
+      id,
+      releasedVersionId: release,
+    });
+    expect(
+      await q(`select kind from document_versions where document_id = $1`, [id])
+    ).toEqual([{ kind: "release" }]);
+    expect(h.owed).toHaveLength(1);
+    expect(h.owed[0]).toMatchObject({
+      subjectType: "document",
+      action: "restore",
+      subjectId: id,
+    });
+    const rooms = await q<{ id: string; status: string }>(
+      `select id, status from channels where context_object_id = $1`,
+      [id]
+    );
+    expect(Object.fromEntries(rooms.map((r) => [r.id, r.status]))).toEqual({
+      [room]: "active",
+      [closedBefore]: "archived",
+    });
+    // Again: nothing to do, no second fact.
+    await expect(
+      restoreDocument({ documentId: id, userId: OWNER })
+    ).resolves.toMatchObject({ restored: false });
+    expect(h.owed).toHaveLength(1);
+  });
+
+  it("is refused to a person of no standing, and to an agent", async () => {
+    const id = await seedDeleted("Not theirs", 1);
+    await expect(
+      restoreDocument({ documentId: id, userId: STRANGER })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      runWithActingAgent(AGENT, () =>
+        restoreDocument({ documentId: id, userId: OWNER })
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await deletedAtOf(id)).not.toBeNull();
+  });
+});
+
+describe("purgeDeletedDocuments", () => {
+  it("removes what is over 30 days deleted, with its files, and nothing else", async () => {
+    const old = await seedDeleted("Old", 31);
+    const recent = await seedDeleted("Recent", 29);
+    const live = await seedDocument("Live");
+    const released = await seedDeleted("Released", 400);
+    await seedRelease(released);
+    // An older release the pointer no longer names keeps it as well.
+    const onceReleased = await seedDeleted("Once released", 400);
+    await seedRelease(onceReleased);
+    await q(`update documents set released_version_id = null where id = $1`, [
+      onceReleased,
+    ]);
+    const library = await seedDeleted("Saved link", 400, {
+      importItem: { kind: "url" },
+    });
+    const body = await seedDeleted("Body of a deleted record", 400);
+    await seedEntityBody(body, "Gone record", true);
+    const kept = [recent, live, released, onceReleased, library, body];
+
+    await expect(purgeDeletedDocuments()).resolves.toEqual({
+      purged: 1,
+      failed: 0,
+    });
+
+    expect(await existing([old, ...kept])).toEqual([...kept].sort());
+    expect(h.removedFiles).toEqual([`files/${old}.md`]);
+  });
+});
+
+describe("readers that ask the table themselves", () => {
+  const READERS: Array<[string, (id: string) => Promise<boolean>]> = [
+    ["diagnose", async (id) => (await resolveObjectKind(id, OWNER)) !== null],
+    [
+      "the graph",
+      async (id) =>
+        (
+          await db
+            .select({ id: documents.id })
+            .from(documents)
+            .where(
+              and(
+                eq(documents.id, id),
+                hydrationScopeWhere("document", documents, OWNER)
+              )
+            )
+        ).length === 1,
+    ],
+    [
+      "a question's picture",
+      async (id) => (await readHeroMedia([{ kind: "document", id }])).size > 0,
+    ],
+  ];
+  it.each(READERS)("%s: found, then not", async (_name, finds) => {
+    const id = await seedDocument("Read me");
+    expect(await finds(id)).toBe(true);
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    expect(await finds(id)).toBe(false);
+  });
+
+  it("a version read by its own id: found, then not", async () => {
+    const id = await seedDocument("Versioned");
+    const versionId = await seedRelease(id);
+    const read = () =>
+      whiteboardsRouter
+        .createCaller({ authenticated: true, userId: OWNER } as never)
+        .getVersionPreview({ versionId });
+    await expect(read()).resolves.toMatchObject({ version: { id: versionId } });
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    await expect(read()).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a session's deleted report is no report, until it is restored", async () => {
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status) values ($1, $2, 'Work', 'active')`,
+      [sessionId, OWNER]
+    );
+    const id = await seedDocument("Report");
+    await q(
+      `insert into artifacts (id, session_id, user_id, kind, ref_id, title, props)
+       values ($1, $2, $3, 'document', $4, 'Report', $5::jsonb)`,
+      [
+        randomUUID(),
+        sessionId,
+        OWNER,
+        id,
+        JSON.stringify({ expectedLabel: SESSION_DOCUMENT_LABEL }),
+      ]
+    );
+    expect(await findSessionDocumentId(sessionId)).toBe(id);
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    expect(await findSessionDocumentId(sessionId)).toBeNull();
+    await restoreDocument({ documentId: id, userId: OWNER });
+    expect(await findSessionDocumentId(sessionId)).toBe(id);
+  });
+
+  it("a session's deleted page is no design, and its output has no live name or preview", async () => {
+    const sessionId = randomUUID();
+    const id = await seedDocument("Page as it is named now");
+    await q(`update documents set type = 'html' where id = $1`, [id]);
+    await q(
+      `insert into artifacts (id, session_id, user_id, kind, ref_id, title)
+       values ($1, $2, $3, 'document', $4, 'Page as it was attached')`,
+      [randomUUID(), sessionId, OWNER, id]
+    );
+    const sessions = [{ id: sessionId, expectedOutputs: [] }];
+    const output = async () =>
+      (await listOutputsForSessions(db, sessions)).get(sessionId)!.outputs[0]!;
+    const designs = async () =>
+      (await readSessionDesigns(db, sessions)).get(sessionId)!.map((d) => d.id);
+
+    expect(await designs()).toEqual([id]);
+    expect(await output()).toMatchObject({
+      title: "Page as it is named now",
+      media: { documentId: id, documentType: "html" },
+    });
+
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    expect(await designs()).toEqual([]);
+    // The session's own ledger still says it made something.
+    expect((await output()).title).toBe("Page as it was attached");
+    expect(await output()).not.toHaveProperty("media");
+  });
+});
+
+describe("a release promoted while its document is being deleted", () => {
+  it("is refused and marks nothing", async () => {
+    const id = await seedDocument("Racing");
+    const versionId = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id)
+       values ($1, $2, 1, 'v1', 2, 'user', $3)`,
+      [versionId, id, OWNER]
+    );
+    let deletedMidWay = false;
+    h.midPromote = async () => {
+      await applyDocumentDelete({ documentId: id, userId: OWNER });
+      deletedMidWay = true;
+    };
+
+    await expect(
+      promoteDocumentVersion({
+        documentId: id,
+        versionId,
+        userId: OWNER,
+        proposalId: randomUUID(),
+      })
+    ).rejects.toMatchObject({
+      name: "DocumentReleaseError",
+      code: "NOT_FOUND",
+    });
+
+    // It passed the edit floor: the lock is what refused it.
+    expect(deletedMidWay).toBe(true);
+    expect(
+      await q(
+        `select v.release_number, d.released_version_id
+           from document_versions v join documents d on d.id = v.document_id
+          where v.id = $1`,
+        [versionId]
+      )
+    ).toEqual([{ release_number: null, released_version_id: null }]);
+  });
+});
+
+describe("a document create that was undone, then approved again", () => {
+  /** The proposal's own document, deleted by the undo. */
+  async function seedUndone(): Promise<{ id: string; proposalId: string }> {
+    const id = await seedDeleted("First copy", 1);
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, data, created_by)
+       values ($1, 'document', $2, 'create', 'pending', '{}'::jsonb, $3)`,
+      [proposalId, id, OWNER]
+    );
+    await q(`update documents set source_proposal_id = $2 where id = $1`, [
+      id,
+      proposalId,
+    ]);
+    return { id, proposalId };
+  }
+  const approve = (id: string, proposalId: string) => {
+    registerDocumentExecutors();
+    return proposalExecRegistry.resolve("document/create", "create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "document",
+        proposalType: "create",
+        targetId: id,
+        workspaceId: null,
+        agentUserId: null,
+        // An external link: a document with no bytes to upload.
+        data: { title: "Second copy", url: "https://example.test/doc" },
+      },
+      payload: {},
+      userId: OWNER,
+      input: { proposalId },
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+      },
+    } as never);
+  };
+  const titleOf = async (id: string) =>
+    (
+      await q<{ title: string }>(`select title from documents where id = $1`, [
+        id,
+      ])
+    )[0]?.title;
+
+  it("the deleted copy gives its id to the one approved now", async () => {
+    const { id, proposalId } = await seedUndone();
+    await expect(approve(id, proposalId)).resolves.toMatchObject({
+      primaryId: id,
+    });
+    expect(await titleOf(id)).toBe("Second copy");
+    expect(await deletedAtOf(id)).toBeNull();
+    expect(h.removedFiles).toEqual([`files/${id}.md`]);
+  });
+
+  it("one that holds a release refuses, and stays as it was", async () => {
+    const { id, proposalId } = await seedUndone();
+    await seedRelease(id);
+    await expect(approve(id, proposalId)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await titleOf(id)).toBe("First copy");
+    expect(await deletedAtOf(id)).not.toBeNull();
+    expect(h.removedFiles).toEqual([]);
   });
 });

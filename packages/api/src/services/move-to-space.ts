@@ -58,6 +58,7 @@ import {
   isNotNull,
   ne,
   notInArray,
+  ownedByPerson,
   playbookAutomations,
   playbooks,
   revokeSpaceAccess,
@@ -78,7 +79,6 @@ import { isUuid } from "@synap-core/types/property-render";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { flowTriggerConfigOf } from "./automations/space-relevance.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
-import { isAutomationOwner } from "./automations/owner-rule.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { readPlaybookProcess } from "../schemas/playbook-process.js";
@@ -639,7 +639,7 @@ async function planMove(
   // (`owner-rule.ts`).
   if (
     objectType === "automation" &&
-    !(await isAutomationOwner(db, input.userId, object.ownerId))
+    !(await ownedByPerson(db, object.ownerId, input.userId))
   ) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -687,7 +687,7 @@ async function planMove(
       a,
       `The playbook "${object.name}" would take the automation "${a.name}" with it, and you cannot change that automation.`
     );
-    if (!(await isAutomationOwner(db, input.userId, a.ownerId))) {
+    if (!(await ownedByPerson(db, a.ownerId, input.userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: `The playbook "${object.name}" would take the automation "${a.name}" with it, and only that automation's owner moves it. Leave it where it is, or ask its owner. Nothing was moved.`,

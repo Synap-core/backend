@@ -60,6 +60,30 @@ describe("degraded reason → permanence class", () => {
     );
   });
 
+  it("a capture saved while AI was refused (no credits, quota, plan) is one the AI-back sweep structures later; a per-turn fault or an unknown reason is not", () => {
+    for (const reason of [
+      "credits_empty",
+      "account_quota_exceeded",
+      "not_entitled",
+      "spend_limit_reached",
+      "access_suspended",
+      "account_inactive",
+    ]) {
+      expect(AI_UNAVAILABLE_DEGRADED_REASONS, reason).toContain(reason);
+    }
+    for (const reason of [
+      "content_filter",
+      "context_length_exceeded",
+      "is_empty_result",
+      "unknown",
+    ]) {
+      expect(AI_UNAVAILABLE_DEGRADED_REASONS, reason).not.toContain(reason);
+    }
+    expect(new Set(AI_UNAVAILABLE_DEGRADED_REASONS).size).toBe(
+      AI_UNAVAILABLE_DEGRADED_REASONS.length
+    );
+  });
+
   it.each([
     "is_invalid_response",
     "vision_provider_failed",

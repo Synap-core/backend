@@ -60,6 +60,7 @@ import {
   normalizeProposalSource,
   isRequestShapedProposalData,
   opRef,
+  PROPOSAL_ITEM_FILED_OFF,
   buildApprovalComment,
   buildRequestFromProposal,
   type Proposal,
@@ -1875,6 +1876,8 @@ async function applyProposalApprovalInner(
     if (dispositions) {
       for (const [itemRef, disp] of Object.entries(dispositions)) {
         if (disp.status !== "reject") continue;
+        // Filed off by the producer: nobody denied it.
+        if (disp.reasonCode === PROPOSAL_ITEM_FILED_OFF) continue;
         if (!disp.reason && !disp.reasonCode) continue;
         await emitAiCorrection({
           action: "reject",
@@ -2788,6 +2791,9 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(ordinaryPassHolds(args.ordinary, proposal.id)
+        ? { thisRunOnly: true as const }
+        : {}),
       ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {

@@ -31,6 +31,7 @@ import {
   ne,
   sql,
   type AnyColumn,
+  type SQL,
 } from "drizzle-orm";
 import { apiKeys, podMembers, users } from "../schema/index.js";
 
@@ -69,6 +70,34 @@ export async function personOfOwner(
     .limit(1)) as OwnerRow[];
   if (!owner) return undefined;
   return personOfRow(owner);
+}
+
+/**
+ * Does `personId` own a row owned by `ownerId`: the owner themselves, or the
+ * person an owning agent works for? The ONE spelling of "the owner, or an
+ * agent working for them", with {@link ownedByPersonSql} its SQL twin. A
+ * FAILED read throws; it never reads as "no".
+ */
+export async function ownedByPerson(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  ownerId: string,
+  personId: string | null | undefined
+): Promise<boolean> {
+  if (!personId) return false;
+  if (ownerId === personId) return true;
+  return (await personOfOwner(database, ownerId)) === personId;
+}
+
+/**
+ * {@link ownedByPerson} in SQL, for a read or write over many rows:
+ * `ownerColumn` is `personId` or one of the agents `personId` created.
+ */
+export function ownedByPersonSql(
+  ownerColumn: AnyColumn,
+  personId: string
+): SQL {
+  return sql`(${ownerColumn} = ${personId} or ${ownerColumn} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${personId}))`;
 }
 
 /**

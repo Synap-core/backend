@@ -105,7 +105,13 @@ describe("outcomeOf", () => {
         },
         "a@b.co"
       )
-    ).toEqual({ kind: "copyLink", email: "a@b.co", token: "t", why: "off" });
+    ).toEqual({
+      kind: "copyLink",
+      email: "a@b.co",
+      token: "t",
+      issue: "not_sent",
+      why: "off",
+    });
   });
   it("an answer with no invite is no outcome (never a fake success)", () => {
     expect(outcomeOf({ status: "created" }, "a@b.co")).toBeNull();

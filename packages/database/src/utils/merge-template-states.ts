@@ -100,3 +100,43 @@ export function mergeTemplateStates(input: {
   });
   return { states, kept };
 }
+
+/** What a stored requirement is called by: its `blockerKey`. */
+const blockerKeyOf = (r: unknown): string | null => {
+  const key = (r as { blockerKey?: unknown } | null)?.blockerKey;
+  return typeof key === "string" && key ? key : null;
+};
+
+/**
+ * The requirements a state the field already has gains, by `blockerKey`: the
+ * records standing in it wait on each from then on (`requirement-sources.ts`
+ * derives the wait). A new state has no record in it yet: not listed. Each
+ * `option` is the state as it is after, holding only its gained requirements.
+ * Pure.
+ */
+export function requirementsGained(
+  live: readonly StoredEnumOption[],
+  after: readonly StoredEnumOption[]
+): Array<{ key: string; option: StoredEnumOption; blockerKeys: string[] }> {
+  const out: Array<{
+    key: string;
+    option: StoredEnumOption;
+    blockerKeys: string[];
+  }> = [];
+  for (const o of after) {
+    const before = live.find((l) => l.key === o.key);
+    if (!before || !Array.isArray(o.requires)) continue;
+    const had = new Set((before.requires ?? []).map(blockerKeyOf));
+    const gained = o.requires.filter((r) => {
+      const key = blockerKeyOf(r);
+      return key !== null && !had.has(key);
+    });
+    if (gained.length === 0) continue;
+    out.push({
+      key: o.key,
+      option: { ...o, requires: gained },
+      blockerKeys: gained.map((r) => blockerKeyOf(r)!),
+    });
+  }
+  return out;
+}

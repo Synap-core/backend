@@ -31,7 +31,6 @@ import {
   extractIdentitySignals,
   signalsFromExplicit,
   UnknownIdentitySignalKeyError,
-  getConnectionSpaceId,
   type IdentitySignal,
 } from "@synap/database";
 import { accessScopeWhere } from "../../../utils/project-scope.js";
@@ -44,12 +43,16 @@ import {
   type McpToolContext,
   type McpHandlerMap,
 } from "./shared.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
 import {
-  findDocumentSiblings,
-  siblingRefusal,
-  withSimilarWarning,
-  type DocumentSiblings,
-} from "../../../services/document-siblings/find-siblings.js";
+  namedSpaceOf,
+  readWhyNew,
+  reasonWithWhyNew,
+  recordBodies,
+  siblingGate,
+  surfaceDocument,
+  type NewDocument,
+} from "./document-siblings.js";
 import { documentHomeFor } from "../../../services/document-home/document-home.js";
 import type { ToolArgs } from "../define-tool.js";
 import { toolError, fullUuidError } from "../tool-errors.js";
@@ -372,7 +375,25 @@ export const entityHandlers = {
     if (ctx.args.title.length > TITLE_HARD_MAX) {
       return toolError(titleTooLongReason(ctx.args.title.length));
     }
-    return ok(await createEntityData(ctx));
+    // A long `content` becomes a document: a new version of one is an edit.
+    const { args } = ctx;
+    const whyNew = readWhyNew(args.whyNew);
+    const siblings = await siblingGate(ctx, recordBodies(ctx, [args]), whyNew);
+    if (siblings.refusal) return siblings.refusal;
+    const created = await createEntityData(
+      whyNew
+        ? {
+            ...ctx,
+            args: {
+              ...args,
+              reasoning: reasonWithWhyNew(readReasoning(args), whyNew),
+            },
+          }
+        : ctx
+    );
+    return ok(
+      withSimilarWarning(created, siblings.similar, "synap_delete_entity")
+    );
   },
   synap_update_entity: async (ctx) => {
     const {
@@ -517,7 +538,7 @@ export const entityHandlers = {
    * and the MCP attribution gate (`shouldRejectUnattributedWrite`) makes every
    * MCP write an agent's. On approval the row gets `deletedAt` (its body
    * document is kept) and the reviewer can undo it (`proposals.revert`,
-   * restore-delete). The hard delete (`adminDelete`, tRPC `documents.delete`)
+   * restore-delete). The hard delete (`adminDelete`)
    * is never reachable from here.
    */
   synap_delete_entity: async (ctx) => {
@@ -636,28 +657,13 @@ export const entityHandlers = {
     // document. Markdown only: a page may be generated from its document, and
     // a link has no body to edit.
     const checksSiblings = args.type !== "html" && args.url === undefined;
-    const whyNew = args.whyNew?.trim() || null;
-    const siblingsIn = async (
-      space: () => Promise<string | null | undefined>,
-      session: string | null | undefined
-    ): Promise<DocumentSiblings> =>
-      checksSiblings && !whyNew
-        ? findDocumentSiblings({
-            userId,
-            agentUserId,
-            title: args.title,
-            sessionId: session,
-            space,
-            forAnObject: !!attachEntityId || args.attachTo !== undefined,
-          })
-        : { same: [], similar: [] };
-    // An error reply, so a caller's idempotency key is not spent on it.
-    const refuseSibling = (existing: DocumentSiblings["same"]) => ({
-      ...ok(siblingRefusal(existing)),
-      isError: true,
-    });
-    const said = readReasoning(args) ?? "Created via MCP";
-    const reasoning = whyNew ? `${said} (A new document: ${whyNew})` : said;
+    const whyNew = readWhyNew(args.whyNew);
+    const gate = (doc: NewDocument) =>
+      siblingGate(ctx, checksSiblings ? [doc] : [], whyNew);
+    const reasoning = reasonWithWhyNew(
+      readReasoning(args) ?? "Created via MCP",
+      whyNew
+    );
     // A document FOR one object (`attachTo`): the surface door makes it and
     // attaches it in one governed act. Kept apart from
     // `entityId`, the entity's ONE body.
@@ -669,8 +675,6 @@ export const entityHandlers = {
       }
       const { createSurface } =
         await import("../../../services/surfaces/create.js");
-      const { anchorWorkspaceId } =
-        await import("../../../services/surfaces/attach.js");
       // A key bound to one space makes surfaces in that space only (H3).
       const { surfaceKeyRefusal } =
         await import("../../../services/surfaces/key-binding.js");
@@ -682,12 +686,14 @@ export const entityHandlers = {
       });
       if (offKey) throw new Error(offKey.error);
       const anchor = args.attachTo;
-      const siblings = await siblingsIn(
-        // Where the surface door stores the body.
-        async () => requestedWorkspaceId ?? (await anchorWorkspaceId(anchor)),
-        sessionId ?? (anchor.kind === "session" ? anchor.id : null)
+      const siblings = await gate(
+        surfaceDocument(ctx, {
+          anchor,
+          title: args.title,
+          workspaceId: requestedWorkspaceId,
+        })
       );
-      if (siblings.same.length > 0) return refuseSibling(siblings.same);
+      if (siblings.refusal) return siblings.refusal;
       const outcome = (await createSurface(
         {
           userId,
@@ -731,22 +737,17 @@ export const entityHandlers = {
           { keyType: ctx.keyType, keyWorkspaceId: ctx.keyWorkspaceId }
         )
       : undefined;
-    // The connection's own space, filled in for a call that named none, is a
-    // focus: the space of the work comes first (`document-home.ts`).
-    const keyBound = ctx.keyType === "service" && !!ctx.keyWorkspaceId;
-    const filledIn =
-      !keyBound &&
-      ctx.confinedWorkspaceId !== undefined &&
-      ctx.confinedWorkspaceId === getConnectionSpaceId();
-    const named = filledIn ? undefined : ctx.confinedWorkspaceId;
     // Confined workspace (service-key clamp) — not the raw model-supplied id;
     // a body takes its entity's space instead (`bodyPlacementFor`).
     const workspaceId = placement
       ? placement.workspaceId
-      : (named ?? (args.workspaceId === null ? null : undefined));
-    const siblings = await siblingsIn(
+      : (namedSpaceOf(ctx) ?? (args.workspaceId === null ? null : undefined));
+    const siblings = await gate({
+      title: args.title,
+      forAnObject: !!attachEntityId,
+      sessionId,
       // Where the hub door will store it, by the same rule.
-      async () =>
+      space: async () =>
         (
           await documentHomeFor({
             userId,
@@ -756,9 +757,8 @@ export const entityHandlers = {
             focus: requestedWorkspaceId,
           })
         ).workspaceId,
-      sessionId
-    );
-    if (siblings.same.length > 0) return refuseSibling(siblings.same);
+    });
+    if (siblings.refusal) return siblings.refusal;
     const result = await caller.documents.createDocument({
       userId,
       // Idempotency: a retry with the same key/content returns the prior doc.

@@ -762,6 +762,10 @@ const ACTION_VERB_ROWS = {
   delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
   // Many records removed with one approval (`entity/delete_pack`).
   delete_pack: { imperative: "Delete records", past: "Deleted records" },
+  // An account cut at its provider (`connection/delete_account`,
+  // `messaging/delete_account`): the door's token carries `delete` for the
+  // floor, the person reads what happens (the `disconnect` rule above).
+  delete_account: { imperative: "Disconnect", past: "Disconnected" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -2169,6 +2173,44 @@ const STATUS_LABEL_ROWS = {
   run_delivered: "Ended: delivered",
   run_blocked: "Ended: blocked",
   run_no_result: "Ended: no result",
+  // The steps of the catalog's lifecycle presets (synap-app
+  // `lifecycle-presets.ts`), keyed as stored; the list is derived from the
+  // presets by `lifecycle-preset-words`.
+  backlog: "Backlog",
+  todo: "To do",
+  doing: "Doing",
+  review: "Review",
+  "on-hold": "On hold",
+  proposed: "Proposed",
+  discussing: "Discussing",
+  accepted: "Accepted",
+  superseded: "Superseded",
+  "in-review": "In review",
+  deprecated: "Deprecated",
+  idea: "Idea",
+  drafting: "Drafting",
+  sent: "Sent",
+  "in-progress": "In progress",
+  fulfilled: "Fulfilled",
+  declined: "Declined",
+  void: "Void",
+  new: "New",
+  contacted: "Contacted",
+  qualified: "Qualified",
+  proposal: "Proposal",
+  nurturing: "Nurturing",
+  won: "Won",
+  lost: "Lost",
+  prospect: "Prospect",
+  former: "Former",
+  churned: "Churned",
+  planned: "Planned",
+  building: "Building",
+  live: "Live",
+  retired: "Retired",
+  abandoned: "Abandoned",
+  agreed: "Agreed",
+  dropped: "Dropped",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =

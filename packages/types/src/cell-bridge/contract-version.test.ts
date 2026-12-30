@@ -174,7 +174,9 @@ import {
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
- * 67 adds `entities.aggregate`'s `count`, and from 67 also the aggregate's
+ * 67 adds the picture of an HTML page (`documents.picture`).
+ * 68 adds a document's comment threads (`comments.threads`).
+ * 69 adds `entities.aggregate`'s `count`, and from 69 also the aggregate's
  * fns (`aggregateFns`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -255,10 +257,15 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 66: this test's own shape code run on the devbox (the same script
   // reproduces the recorded 65 hash); CI checks it.
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
-  // 67 adds the aggregate's fns (`count`): this test's own shape code run with
+  // 67: this test's own shape code run in Node (the same script reproduces the
+  // recorded 66 hash); CI checks it.
+  67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
+  // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
+  68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
+  // 69 adds the aggregate's fns (`count`): this test's own shape code run with
   // node on the devbox over the built types (the same script reproduces the
-  // recorded 66 hash); the devbox run checks it.
-  67: "35f084538c709e0e2d9488177d7fc5c2e1b336de1866080160aa85d8f5ab412b",
+  // recorded 68 hash); the devbox run checks it.
+  69: "HASH69",
 };
 
 describe("the frame contract's version", () => {
@@ -715,5 +722,23 @@ describe("the frame contract at 66", () => {
       baseRevision: "posint!",
       deck: "structure!",
     });
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from the page picture on (documents.picture: a document and the reader's mode)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["documents.picture"]).toEqual([
+      "documentId",
+      "theme",
+    ]);
+  });
+});
+
+describe("the frame contract at 68", () => {
+  it("is at least 68 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+    expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
+    expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });
 });

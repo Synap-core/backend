@@ -127,6 +127,11 @@ const LEDGER: Readonly<Record<string, Row>> = {
     disposition: "reads",
     reason: "health read of a space",
   },
+  "POST /capabilities/:capabilityId/credentials/:id/check": {
+    disposition: "reads",
+    reason:
+      "runs the capability's declared read with one saved key and answers ok/failed/none; stores nothing",
+  },
   // ── Writes, and the wrapper takes it ──
   "POST /capabilities/execute": {
     disposition: "guarded",

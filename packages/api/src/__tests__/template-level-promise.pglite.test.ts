@@ -840,8 +840,19 @@ const GOAL_CHECK_GRAMMAR: Proven = [
   ],
 ];
 
+/** Level 6: the person's go answer to a stage-end question moves the run. */
+const STAGE_GO_ANSWER: Proven = [
+  [
+    "a package's stage may say which answer goes on, and one no answer can give is refused",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.test.ts",
+    ["names a declared option, or the write door refuses it"],
+  ],
+  [
+    "the go answer moves the run through the answer door; any other answer leaves it",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.pglite.test.ts",
+    ["$said: the run stands on $stage"],
 /**
- * Level 6: a goal template's counted check counts over a calendar period in
+ * Level 7: a goal template's counted check counts over a calendar period in
  * the owner's zone, and over N periods in a row.
  */
 const GOAL_CALENDAR: Proven = [
@@ -883,7 +894,8 @@ const PROVEN: Record<number, Proven> = {
   3: GOAL_IS_WORKED,
   4: PAGE_HOME,
   5: GOAL_CHECK_GRAMMAR,
-  6: GOAL_CALENDAR,
+  6: STAGE_GO_ANSWER,
+  7: GOAL_CALENDAR,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");

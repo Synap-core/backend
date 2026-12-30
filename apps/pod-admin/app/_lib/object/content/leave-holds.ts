@@ -1,7 +1,8 @@
 /**
  * Leaving by code. A link, Back and closing are heard where they happen
  * (`frame-unsaved.tsx`); a page opened with the router is not, so whoever
- * opens one over somebody's work asks here first.
+ * opens one over somebody's work asks here first; so does whoever draws
+ * something else in the place of a frame on the same page.
  */
 
 /** Takes the way out and answers true, or lets it be. */
