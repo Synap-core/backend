@@ -263,6 +263,31 @@ describe("a conversation is read only by Synap's own renderers", () => {
     }
   });
 
+  it("a preview of Synap's bundle reads it on a lab pod, and nowhere else", async () => {
+    const before = process.env.SYNAP_LAB_POD;
+    const source = (s: string) =>
+      q(`update renderer_bundles set source = $1 where slug = 'acme-pack'`, [
+        s,
+      ]);
+    try {
+      for (const [lab, from, status] of [
+        ["1", "lab-preview", 200],
+        [undefined, "lab-preview", 403],
+        ["1", "acme", 403],
+      ] as const) {
+        if (lab) process.env.SYNAP_LAB_POD = lab;
+        else delete process.env.SYNAP_LAB_POD;
+        await source(from);
+        const res = await read(cell(ACME_ROOM), "sendLine.preview");
+        expect(res.status, `${from} on lab=${lab}`).toBe(status);
+      }
+    } finally {
+      if (before === undefined) delete process.env.SYNAP_LAB_POD;
+      else process.env.SYNAP_LAB_POD = before;
+      await source("acme");
+    }
+  });
+
   it("the person's own draft (a local pack on their computer) reads it", async () => {
     for (const op of CHAT_READS) {
       h.ran.length = 0;
