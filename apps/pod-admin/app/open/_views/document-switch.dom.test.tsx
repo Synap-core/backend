@@ -214,6 +214,8 @@ beforeEach(() => {
     addEventListener() {},
     removeEventListener() {},
   })) as unknown as typeof window.matchMedia;
+  // jsdom has none; the menu looks its focused row up with it.
+  globalThis.CSS ??= { escape: (s: string) => s } as unknown as typeof CSS;
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}

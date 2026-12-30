@@ -21,6 +21,17 @@ vi.mock("../../../lib/trpc", async () => {
   const mock = await import("../../_lib/__shots__/mock-trpc");
   return { trpc: mock.trpc };
 });
+// Read from a nested router, which the fake client does not answer.
+vi.mock("../../_lib/object/time/version-chip", () => ({
+  VersionChip: () => null,
+}));
+vi.mock(
+  "../../_lib/object/time/use-document-versions",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useCanRelease: () => ({ can: false }),
+  })
+);
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
   return {
@@ -135,12 +146,15 @@ const answers = (on: "document" | "deck", pages: typeof PAGES) =>
         },
       ],
     } as never)
-    .loading("documents.versions.list" as never)
     .loading("documents.pageVariables")
     .loading("documents.exportStatus")
     .loading("surfaces.context")
     .loading("users.me")
     .loading("sync.getStatus")
+    .loading("shares.listPageShares")
+    .loading("shares.publicCopy")
+    .loading("preferences.pageTemplates")
+    .loading("profiles.getEffectiveRenderers")
     .loading("widgetDefinitions.listMeta")
     .ok("workspaces.list", [] as never);
 

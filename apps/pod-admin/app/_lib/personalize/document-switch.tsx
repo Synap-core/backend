@@ -149,12 +149,12 @@ export function DocumentSwitch({
       </DropdownTrigger>
       <DropdownMenu
         aria-label={t("switch.menu")}
-        items={rows}
         disabledKeys={rows.filter((r) => !r.go && !r.here).map((r) => r.key)}
         onAction={(key) => rows.find((r) => r.key === key)?.go?.()}
         className="max-h-[70dvh] w-[min(86vw,340px)] overflow-y-auto"
       >
-        {(row) => (
+        {/* Elements, not `items`: HeroUI reads `closeOnSelect` off them. */}
+        {rows.map((row) => (
           <DropdownItem
             key={row.key}
             textValue={row.name}
@@ -172,7 +172,7 @@ export function DocumentSwitch({
             {row.name}
             {row.here && <span className="sr-only">, {t("switch.here")}</span>}
           </DropdownItem>
-        )}
+        ))}
       </DropdownMenu>
     </Dropdown>
   );
