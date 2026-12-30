@@ -9997,6 +9997,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -39924,6 +39927,68 @@ export type ProposePropertyDefRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+declare const FIELDS: {
+	readonly activeKeys: "served";
+	readonly agentMetadata: "narrowed";
+	readonly agentRole: "served";
+	readonly agentType: "served";
+	readonly agentUserId: "served";
+	readonly allowedWork: "served";
+	readonly approveUrl: "withheld";
+	readonly assignments: "emptied";
+	readonly avatarUrl: "served";
+	readonly binding: "withheld";
+	readonly builtIn: "served";
+	readonly canTakeYourWork: "served";
+	readonly computer: "withheld";
+	readonly createdByUserId: "served";
+	readonly createdVia: "served";
+	readonly direction: "served";
+	readonly duty: "served";
+	readonly email: "withheld";
+	readonly handOff: "served";
+	readonly handOffReason: "served";
+	readonly host: "withheld";
+	readonly hostComputer: "withheld";
+	readonly hostLabel: "withheld";
+	readonly hostSeat: "withheld";
+	readonly hostUserId: "withheld";
+	readonly id: "served";
+	readonly isPersonalAgent: "served";
+	readonly joinedAt: "served";
+	readonly lastSeenAt: "served";
+	readonly lastSeenOn: "withheld";
+	readonly live: "served";
+	readonly name: "served";
+	readonly nobodyRuns: "served";
+	readonly open: "withheld";
+	readonly operatedByViewer: "served";
+	readonly orchestrator: "served";
+	readonly origin: "served";
+	readonly paused: "served";
+	readonly pausedAt: "served";
+	readonly pendingKeys: "served";
+	readonly pendingProposalId: "withheld";
+	readonly pushDailyLimit: "withheld";
+	readonly reach: "served";
+	readonly revokedKeys: "served";
+	readonly role: "served";
+	readonly roles: "served";
+	readonly servedAt: "served";
+	readonly template: "served";
+	readonly userType: "served";
+	readonly viewerCanDisconnect: "served";
+	readonly wake: "served";
+	readonly whyNot: "served";
+};
+export type Field = keyof typeof FIELDS;
+export type Nullable = {
+	[K in Field]: (typeof FIELDS)[K] extends "narrowed" | "withheld" ? K : never;
+}[Field];
+/** An agent row as served: what may be withheld may be null. */
+export type ServedAgentRow<T> = {
+	[K in keyof T]: K extends Nullable ? T[K] | null : T[K];
+};
 declare const AgentBindingConfigSchema: z.ZodObject<{
 	protocol: z.ZodString;
 	provider: z.ZodString;
@@ -48486,7 +48551,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
-			output: {
+			output: ServedAgentRow<{
 				activeKeys: number;
 				agentMetadata: AgentMetadata | null;
 				agentRole: string | null;
@@ -48500,7 +48565,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdByUserId: string | null;
 				createdVia: "cli" | "device" | "intelligence-service" | "system" | "ui" | null;
 				direction: AgentDirection;
-				email: string | null;
+				email: string;
 				host: string | null;
 				hostComputer: {
 					id: string;
@@ -48525,7 +48590,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string | null;
 				servedAt: string | null;
 				viewerCanDisconnect: boolean;
-			}[];
+			}>[];
 		}>;
 		move: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -59425,6 +59490,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				total: number;
+			};
+		}>;
+		countByKind: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: {
+					count: number;
+					profileSlug: string;
+				}[];
 			};
 		}>;
 		countByProfile: import("@trpc/server").TRPCQueryProcedure<{
@@ -82716,6 +82793,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;

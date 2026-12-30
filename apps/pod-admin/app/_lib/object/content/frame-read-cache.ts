@@ -72,6 +72,7 @@ export interface FrameReadInput {
   workspaceId?: string | null;
   projectId?: string;
   projectFilter?: string;
+  documentId?: string;
   withMyData?: boolean;
 }
 

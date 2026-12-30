@@ -235,6 +235,12 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /**
+   * The document the page draws this cell for: the one whose room it relays
+   * (`room.documentId`). A read about it (`comments.threads`, frame contract
+   * 68) names it to the door; the frame never does.
+   */
+  documentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
   onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
@@ -382,6 +388,7 @@ export function createModuleFrameHost(options: {
           ...(options.projectFilter
             ? { projectFilter: options.projectFilter }
             : {}),
+          ...(options.documentId ? { documentId: options.documentId } : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
         },
@@ -1358,6 +1365,8 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
+  // The document the page draws this cell for: the one whose room it relays.
+  const documentKey = room?.documentId ?? "";
   // What the host is told the frame draws, its filters included, by value.
   const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
@@ -1406,6 +1415,7 @@ export function ModuleFrame({
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      ...(documentKey ? { documentId: documentKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
@@ -1501,6 +1511,7 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
+    documentKey,
     hostIdentityKey,
     live,
     run,

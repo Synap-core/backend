@@ -174,7 +174,11 @@ export async function agentPrivacyFor(
   agents: ReadonlyArray<{ id: string; createdByUserId: string | null }>
 ): Promise<ProjectAgentRow> {
   if (await isPodAdmin(viewerId)) {
-    return <T extends object>(_id: string, row: T) => row as ServedAgentRow<T>;
+    return <T extends object>(
+      _id: string,
+      row: T,
+      ..._unclassified: Unclassified<T>
+    ) => row as ServedAgentRow<T>;
   }
   const [operated, machines] = await Promise.all([
     agentsOperatedBy(
@@ -202,7 +206,11 @@ export async function agentPrivacyFor(
       .map((a) => a.id)
   );
   const ownMachines = new Set(machines.map((m) => m.id));
-  return <T extends object>(agentId: string, row: T) =>
+  return <T extends object>(
+    agentId: string,
+    row: T,
+    ..._unclassified: Unclassified<T>
+  ) =>
     (own.has(agentId)
       ? row
       : forTeammate(row, ownMachines)) as ServedAgentRow<T>;

@@ -39,6 +39,7 @@ async function recordStart(step: SetupStepId): Promise<boolean> {
     });
     return res.ok;
   } catch {
+    // empty-ok: false is "not recorded", and the card says so (saveFailed)
     return false;
   }
 }
