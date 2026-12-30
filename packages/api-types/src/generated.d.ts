@@ -31132,6 +31132,8 @@ export interface AppSignInDescription {
 	facts: {
 		canApprove: boolean;
 		canDelete: boolean;
+		/** The pod's own names for kinds a person defined (`kind` → name). */
+		kindNames: Record<string, string>;
 		/** Space names by id, for the places those requests name. */
 		names: Record<string, string>;
 		/** It reads somewhere outside any one space (a pod-wide read). */

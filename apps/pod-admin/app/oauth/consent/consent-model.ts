@@ -32,7 +32,6 @@
 
 import {
   grantActionLabel,
-  grantKindLabel,
   grantSubjectLabel,
   isDecisionPermission,
   parsePermission,
@@ -51,7 +50,7 @@ import {
 } from "@synap-core/types/vocabulary";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { isAppPublicId } from "@synap-core/types/membrane";
-import { consentT, kindNamesNow } from "./copy";
+import { consentT, kindWordsOf } from "./copy";
 import { FIRST_PARTY_CLIENT_NAMES } from "@synap-core/types/vocabulary";
 import { patternMatches } from "@synap/governance-policy/grants";
 import type { ReceiverWidth } from "../../_lib/receiver-shell";
@@ -713,7 +712,7 @@ function objectRows(
                 : p.kind === "*"
                   ? consentT()("object.everything")
                   : p.kind
-                    ? grantKindLabel(p.kind, kindNamesNow()[p.kind])
+                    ? kindWordsOf(p.kind)
                     : grantSubjectLabel(p.subject),
         kind: decision || p.kind === "*" ? null : p.kind,
         decisions: decision,

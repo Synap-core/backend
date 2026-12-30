@@ -3,6 +3,9 @@
  * consent and its notices hold none of the English source, and the words the
  * access model builds (where it reaches, what it decides) are French too.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ComponentProps, ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -49,7 +52,13 @@ import {
   firstDraft,
   offerOf,
 } from "./consent-access";
-import { actsAsNote, refusalWords, signInWords } from "./server-words";
+import {
+  ACTS_AS_FACTS_SAID,
+  SIGN_IN_FACTS_SAID,
+  actsAsNote,
+  refusalWords,
+  signInWords,
+} from "./server-words";
 
 /** Does `text` hold `word` as whole words (not inside a longer French word)? */
 function holdsWords(text: string, word: string): boolean {
@@ -194,14 +203,10 @@ const MENTEO_PERMISSIONS = [
   "channel.read",
   "proposal.read",
   "proposal.approve_ordinary",
+  "entity.recette.read",
 ];
-/** What the pod names the kinds it defined (its own words). */
-const MENTEO_NAMES = {
-  estimate: "Devis",
-  invoice: "Factures",
-  engagement: "Missions",
-  snippet: "Extraits",
-};
+/** What the pod names a kind a person defined (the vocabulary has no noun). */
+const MENTEO_NAMES = { recette: "Recettes de la maison" };
 const MENTEO = {
   verified: false,
   domain: "menteo.example",
@@ -262,8 +267,45 @@ describe("Menteo's consent in French", () => {
       <WriteChoices offer={offer} draft={draft} onChange={() => {}} />
     );
     expect(out).toContain("Devis");
+    expect(out).toContain("« Recettes de la maison »");
     expect(out).not.toMatch(ENGLISH_WORDS);
     expect(out).not.toContain("What you do in Menteo");
+    // The whole screen, for a person to read (printed in the run's log).
+    console.log(
+      "MENTEO_FR_BEGIN\n" +
+        renderToStaticMarkup(
+          <ReaderLocaleScope readerLocale="fr">
+            <Card>
+              <AppConsent
+                app={MENTEO}
+                appName="menteo.example"
+                registeredAt={new Date("2026-10-01T00:00:00Z")}
+                redirectHost="menteo.example"
+                draft={draft}
+                onDraft={() => {}}
+                onSpaceCreated={() => {}}
+                busy={false}
+                step={{ kind: "idle" }}
+                blockedReason={draftBlockedReason(draft, offer, rows)}
+                onDecide={() => {}}
+              />
+              <CanChoices
+                rows={rows}
+                draft={draft}
+                actsAs="person"
+                appName="menteo.example"
+                podWideKinds={[]}
+                onChange={() => {}}
+              />
+            </Card>
+          </ReaderLocaleScope>
+        )
+          .replace(/<\/(p|div|li|span|h\d|button|label|a)>/g, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&#x27;/g, "'")
+          .replace(/\n\s*\n+/g, "\n") +
+        "\nMENTEO_FR_END"
+    );
   });
 
   it("every permission it asks for reads as French words", () => {
@@ -276,6 +318,9 @@ describe("Menteo's consent in French", () => {
     expect(said).toContain("Lire les devis");
     expect(said).toContain("Lire les tâches");
     expect(said).toContain("Lire les rôles");
+    expect(said).toContain("Lire les « Recettes de la maison »");
+    expect(said).toContain("Lire les extraits");
+    expect(said).toContain("Lire les missions");
   });
 });
 
@@ -312,13 +357,19 @@ describe("what the pod API composes, in French", () => {
   it("an app sign-in is built from its facts", () => {
     setAmbientCatalogLocale("fr");
     const said = signInWords(signIn);
-    expect(said.registeredBy).toBe("un membre de cet espace");
+    expect(said.registeredBy).toBe("un membre du compte");
+    expect(said.headline).toBe(
+      "Elle agira en votre nom dans Sales et dans tout le compte."
+    );
+    expect(said.spaces.map((s) => s.name)).toEqual(["Sales", "Tout le compte"]);
+    expect(said.spaces[1]?.can).toBe("Lire les décisions");
     expect(said.note).toContain("30 jours");
     expect(said.cannot).toContain("supprimer");
     expect(said.spaces[0]?.can).toBe("Créer des personnes");
     expect(
       [said.headline, said.cannot, said.note, said.spaces[0]?.can].join(" ")
     ).not.toMatch(ENGLISH_WORDS);
+    expect(JSON.stringify(said)).not.toMatch(/\bpod\b|Voit |approuve /i);
   });
 
   it("English and an answer with no facts keep the server's sentences", () => {
@@ -326,6 +377,117 @@ describe("what the pod API composes, in French", () => {
     setAmbientCatalogLocale("fr");
     const old = { ...signIn, facts: undefined } as never;
     expect(signInWords(old).note).toBe(signIn.note);
+  });
+
+  it("every fact the server declares moves the French sentence", () => {
+    setAmbientCatalogLocale("fr");
+    const facts = signIn.facts!;
+    // One mutation per declared fact, exhaustively typed: a new fact with no
+    // entry here (and none in SIGN_IN_FACTS_SAID) fails the typecheck.
+    const change: Record<
+      keyof typeof SIGN_IN_FACTS_SAID,
+      (f: typeof facts) => typeof facts
+    > = {
+      requests: (f) => ({
+        ...f,
+        requests: [
+          ...f.requests,
+          { permission: "entity.task.update", workspaceId: null, scope: "pod" },
+        ],
+      }),
+      names: (f) => ({ ...f, names: { w1: "Marketing" } }),
+      kindNames: (f) => ({
+        ...f,
+        requests: [
+          ...f.requests,
+          {
+            permission: "entity.recette.read",
+            workspaceId: null,
+            scope: "pod",
+          },
+        ],
+        kindNames: { recette: "Recettes" },
+      }),
+      registeredByName: (f) => ({ ...f, registeredByName: "Ada" }),
+      canDelete: (f) => ({ ...f, canDelete: !f.canDelete }),
+      canApprove: (f) => ({ ...f, canApprove: !f.canApprove }),
+      podWide: (f) => ({ ...f, podWide: !f.podWide }),
+    };
+    const said = (f: typeof facts) =>
+      JSON.stringify(signInWords({ ...signIn, facts: f }));
+    for (const key of Object.keys(change) as Array<keyof typeof change>) {
+      expect(said(change[key](facts)), key).not.toBe(said(facts));
+    }
+    expect(Object.keys(change).sort()).toEqual(
+      Object.keys(SIGN_IN_FACTS_SAID).sort()
+    );
+  });
+
+  it("every fact of what an app acts as moves its French note", () => {
+    setAmbientCatalogLocale("fr");
+    const person = MENTEO.actsAs;
+    const note = (facts: typeof person.facts) =>
+      actsAsNote({ ...person, facts }, "Menteo");
+    const base = { trusted: false, canApprove: false, canDelete: false };
+    const change: Record<keyof typeof ACTS_AS_FACTS_SAID, typeof base> = {
+      trusted: { ...base, trusted: true },
+      canApprove: { ...base, canApprove: true },
+      canDelete: { ...base, canDelete: true },
+    };
+    for (const key of Object.keys(change) as Array<keyof typeof change>) {
+      expect(note(change[key]), key).not.toBe(note(base));
+    }
+    for (const facts of [
+      base,
+      { ...base, trusted: true },
+      { ...base, canApprove: true },
+      { ...base, canDelete: true },
+    ]) {
+      const said = note(facts);
+      expect(said).not.toMatch(ENGLISH_WORDS);
+      expect(said).not.toMatch(/\bpod\b|comme vous/i);
+      expect(said).toContain("Menteo");
+    }
+    expect(note({ ...base, trusted: true })).toContain("en votre nom");
+    expect(note({ ...base, canApprove: true })).toContain(
+      "approbations comprises"
+    );
+  });
+
+  it("every refusal the server can send is French, with its own words", () => {
+    setAmbientCatalogLocale("fr");
+    const source = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../../packages/api/src/routers/oauth/consent.ts"
+      ),
+      "utf8"
+    );
+    const union = source.slice(
+      source.indexOf("export type AuthorizeRefusal ="),
+      source.indexOf("export interface AuthorizeParams")
+    );
+    const codes = [...union.matchAll(/"([a-z_]+)"/g)]
+      .map((m) => m[1]!)
+      .filter((c) => c !== "login_required" && c !== "pod_credential_required");
+    expect(codes.length).toBeGreaterThan(12);
+    const seen = new Map<string, string>();
+    for (const code of [...codes, "app_not_for_you"]) {
+      const said = refusalWords(
+        { data: { reasonCode: code } },
+        "menteo.example",
+        "ENGLISH FALLBACK"
+      );
+      expect(said, code).toBeTruthy();
+      expect(said, code).not.toBe("ENGLISH FALLBACK");
+      expect(said, code).not.toMatch(
+        /\bpod\b|client_id|redirect_uri|PUBLIC_URL/
+      );
+      expect(seen.get(said!), `${code} repeats ${seen.get(said!)}`).toBe(
+        undefined
+      );
+      seen.set(said!, code);
+    }
   });
 
   it("what an app acts as, and a refusal, are French", () => {

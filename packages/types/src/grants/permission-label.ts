@@ -11,7 +11,12 @@
  */
 
 import { intentRunLabel } from "../capability-intents/index.js";
-import { resolveGrantPermissionSentence } from "../vocabulary/index.js";
+import {
+  hasIntentLabel,
+  hasVocabularyNoun,
+  resolveGrantPermissionSentence,
+  resolveIntentLabel,
+} from "../vocabulary/index.js";
 import { catalogLocaleOf } from "../vocabulary/translate.js";
 import {
   grantActionLabel,
@@ -124,6 +129,31 @@ const ALL_PLAIN_VERBS = GRANT_ACTIONS.map((a, i) =>
   .join(", ")
   .replace(/, (\w+)$/, " and $1");
 
+/** A table's own row for `key` (never `constructor` or `__proto__`). */
+const own = <T>(
+  table: Readonly<Record<string, T>>,
+  key: string
+): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+
+/**
+ * The name a person gave a kind the vocabulary has no noun for: control
+ * characters out, cut at 60, or null. Only such a kind takes a name: a
+ * system kind always reads as the vocabulary says it.
+ */
+function givenName(
+  kind: string,
+  kindNames: Readonly<Record<string, string>> | undefined
+): string | null {
+  if (!kindNames || hasVocabularyNoun(kind)) return null;
+  const raw = own(kindNames, kind);
+  if (typeof raw !== "string") return null;
+  const name = raw
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return name ? name.slice(0, 60) : null;
+}
+
 /** A vocabulary noun mid-sentence: "Posts" → "posts"; "AI agents" stays. */
 const midSentence = (noun: string) =>
   /^[A-Z]{2}/.test(noun) ? noun : noun.charAt(0).toLowerCase() + noun.slice(1);
@@ -192,15 +222,15 @@ export function permissionLabelNamed(
   const verb =
     action === null
       ? ALL_PLAIN_VERBS
-      : (ACTION_WORDS[action] ?? grantActionLabel(action));
+      : (own(ACTION_WORDS, action) ?? grantActionLabel(action));
   // A record's delete is the SOFT delete (`entities.delete`: Undo restores
   // it); deleting for good is a pod admin's act no key holds. Said, so
   // "Delete everything" never reads as a purge (permission model B.2).
   const undo = subject === "entity" && action === "delete" ? ", with Undo" : "";
   if (kind === "*") return `${verb} everything in it${undo}`;
-  const noun = kind
-    ? grantKindLabel(kind, kindNames?.[kind])
-    : grantSubjectLabel(subject);
+  const given = kind ? givenName(kind, kindNames) : null;
+  if (given) return `${verb} “${given}”${undo}`;
+  const noun = kind ? grantKindLabel(kind) : grantSubjectLabel(subject);
   return `${verb} ${midSentence(noun)}${undo}`;
 }
 
@@ -210,6 +240,18 @@ const FR_ACTION_WORDS: Record<string, string> = {
   create: "Créer",
   update: "Modifier",
   delete: "Supprimer",
+};
+
+/** The intents whose run is not "with your tools" (as the English says it). */
+const FR_INTENTS_WITHOUT_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_agent_task",
+  "search_library",
+]);
+
+/** The activity families in French, as a plural noun phrase. */
+const FR_EVENT_FAMILIES: Readonly<Record<string, string>> = {
+  dev: "événements de développement",
+  ci: "événements d’intégration continue (CI)",
 };
 
 /** A permission in French: the same reading as {@link permissionLabel}. */
@@ -241,16 +283,39 @@ function permissionLabelFr(
   if (subject === "facet" && action === "delete") {
     return "Retirer des rôles des fiches";
   }
+  // An intent a run serves, in the vocabulary's French short name; one it
+  // does not name keeps the English sentence, never a humanized slug.
+  if (subject === "capability" && action === "run" && kind) {
+    if (!hasIntentLabel(kind)) return intentRunLabel(kind);
+    const said = resolveIntentLabel(kind, { locale: "fr" });
+    return FR_INTENTS_WITHOUT_TOOLS.has(kind)
+      ? said
+      : `${said} avec vos outils`;
+  }
+  // One activity family; a family the French does not name keeps English.
+  if (subject === "event" && action) {
+    const english = resolveEventFamilyPermissionLabel(permission);
+    if (english) {
+      const family = own(
+        FR_EVENT_FAMILIES,
+        parsePermission(permission)[1] ?? ""
+      );
+      if (!family) return english;
+      const verbFr = own(FR_ACTION_WORDS, action) ?? grantActionLabel(action);
+      return `${verbFr} ${action === "create" ? "des" : "les"} ${family}`;
+    }
+  }
   const verb =
     action === null
       ? "Lire, créer, modifier et supprimer"
-      : (FR_ACTION_WORDS[action] ?? grantActionLabel(action));
+      : (own(FR_ACTION_WORDS, action) ?? grantActionLabel(action));
   const undo =
     subject === "entity" && action === "delete" ? ", avec Annuler" : "";
   if (kind === "*") return `${verb} tout${undo}`;
-  const noun = midSentence(
-    kind ? grantKindLabel(kind, kindNames?.[kind]) : grantSubjectLabel(subject)
-  );
+  const given = kind ? givenName(kind, kindNames) : null;
+  const noun = given
+    ? `« ${given} »`
+    : midSentence(kind ? grantKindLabel(kind) : grantSubjectLabel(subject));
   // "Créer des notes", "Lire les notes": a plural noun, every time.
   return `${verb} ${action === "create" ? "des" : "les"} ${noun}${undo}`;
 }

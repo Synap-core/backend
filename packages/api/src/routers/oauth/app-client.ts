@@ -16,9 +16,23 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, db, eq, inArray, isNull, type KeyGrant } from "@synap/database";
-import { apps, oauthClients, workspaces } from "@synap/database/schema";
+import {
+  and,
+  db,
+  eq,
+  inArray,
+  isNull,
+  or,
+  type KeyGrant,
+} from "@synap/database";
+import {
+  apps,
+  oauthClients,
+  profiles,
+  workspaces,
+} from "@synap/database/schema";
 import { isAppPublicId } from "@synap-core/types/membrane";
+import { hasVocabularyNoun } from "@synap-core/types/vocabulary";
 import {
   accessModel,
   assertNeverPlace,
@@ -29,6 +43,7 @@ import {
   normalizeAppAccess,
   pairsOfAccess,
   parseRequestPlace,
+  permissionParts,
   pinnedReadsOf,
   placeSpaceIds,
   podPlaceWritesOf,
@@ -728,6 +743,77 @@ function orList(items: readonly string[]): string {
     : (items[0] ?? "");
 }
 
+/**
+ * The names a person gave to the kinds some permissions name
+ * (`entity.<kind>.<action>`), for a kind the vocabulary has no noun for: what
+ * a pod app asks about (an estimate, a quote) is named as the pod names it.
+ * A kind with a vocabulary noun is never named here (a person's profile may
+ * not rename `person`). Only a kind this person can see counts: a system
+ * kind, one of their own, or one homed in a space they may give the app in
+ * (`spaceIds`), so another member's private kind never supplies a word. One
+ * name per kind, from a fixed order; control characters out, 60 characters
+ * at most.
+ */
+export async function kindNamesOf(
+  permissions: readonly string[],
+  viewerUserId: string,
+  spaceIds: readonly string[]
+): Promise<Record<string, string>> {
+  const kinds = [
+    ...new Set(
+      permissions
+        .map((p) => permissionParts(p).kind)
+        .filter((k): k is string => !!k && k !== "*" && !hasVocabularyNoun(k))
+    ),
+  ];
+  if (kinds.length === 0) return {};
+  const visible = [
+    eq(profiles.scope, "system"),
+    and(eq(profiles.scope, "user"), eq(profiles.userId, viewerUserId)),
+    ...(spaceIds.length > 0
+      ? [
+          and(
+            inArray(profiles.scope, ["workspace", "shared"]),
+            inArray(profiles.workspaceId, [...spaceIds])
+          ),
+        ]
+      : []),
+  ];
+  const rows = await db
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      scope: profiles.scope,
+      displayName: profiles.displayName,
+    })
+    .from(profiles)
+    .where(and(inArray(profiles.slug, kinds), or(...visible)))
+    .limit(200);
+  const rank: Record<string, number> = {
+    system: 0,
+    shared: 1,
+    workspace: 2,
+    user: 3,
+  };
+  const out: Record<string, string> = {};
+  for (const r of [...rows].sort(
+    (a, b) =>
+      (rank[a.scope] ?? 9) - (rank[b.scope] ?? 9) ||
+      a.slug.localeCompare(b.slug) ||
+      String(a.id).localeCompare(String(b.id))
+  )) {
+    if (Object.hasOwn(out, r.slug)) continue;
+    const name = (r.displayName ?? "")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+    if (name) out[r.slug] = name;
+  }
+  return out;
+}
+
 export interface AppSignInSpace {
   workspaceId: string;
   name: string;
@@ -773,6 +859,8 @@ export interface AppSignInDescription {
     names: Record<string, string>;
     /** The person who registered the app; null = unknown (`registeredBy` then says so). */
     registeredByName: string | null;
+    /** The pod's own names for kinds a person defined (`kind` → name). */
+    kindNames: Record<string, string>;
     canDelete: boolean;
     canApprove: boolean;
     /** It reads somewhere outside any one space (a pod-wide read). */
@@ -788,7 +876,8 @@ export async function describeAppSignIn(
   appName: string,
   registeredBy: string,
   requests: readonly AppGrantRequest[],
-  registeredByName: string | null = null
+  registeredByName: string | null = null,
+  viewerUserId: string | null = null
 ): Promise<AppSignInDescription> {
   // Spaces by name; a pod-wide read (the owner's own, `appSignInReach`) has
   // no space: the headline says it as its own place.
@@ -847,6 +936,13 @@ export async function describeAppSignIn(
       requests: [...requests],
       names: Object.fromEntries(nameOf),
       registeredByName,
+      kindNames: viewerUserId
+        ? await kindNamesOf(
+            requests.map((r) => r.permission),
+            viewerUserId,
+            ids
+          )
+        : {},
       canDelete,
       canApprove,
       podWide,

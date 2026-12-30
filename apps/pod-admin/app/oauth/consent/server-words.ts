@@ -11,12 +11,7 @@
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
-import {
-  accessModel,
-  describeAccess,
-  grantsOfRequests,
-  permissionLabel,
-} from "@synap-core/types/grants";
+import { permissionLabelNamed } from "@synap-core/types/grants";
 import { consentT } from "./copy";
 
 type Context =
@@ -33,6 +28,32 @@ function orList(words: readonly string[]): string {
     type: "disjunction",
   }).format(words);
 }
+
+type SignInFacts = NonNullable<AppSignIn["facts"]>;
+type ActsAsFacts = Extract<ActsAs, { kind: "person" }>["facts"];
+
+/**
+ * Where each fact of an app sign-in is said in French. A fact the server
+ * declares that is not listed fails the typecheck, and the test mutates each
+ * one to see its sentence move: a fact added only to the server's sentence
+ * can never be silently absent from the French.
+ */
+export const SIGN_IN_FACTS_SAID: Record<keyof SignInFacts, string> = {
+  requests: "headline and the lines under it: what it may do, and where",
+  names: "the place names in the headline and the lines",
+  kindNames: "the names of the kinds in the lines",
+  registeredByName: "who registered it",
+  canDelete: "what it cannot do",
+  canApprove: "what it cannot do",
+  podWide: "what it cannot do, and the line for the whole account",
+};
+
+/** Where each fact of what an app acts as is said in French. */
+export const ACTS_AS_FACTS_SAID: Record<keyof ActsAsFacts, string> = {
+  trusted: "the sentence about approving with a tap",
+  canApprove: "what it cannot do, and whether approving is included",
+  canDelete: "what it cannot do",
+};
 
 /** An app sign-in, worded for the reader. */
 export function signInWords(signIn: AppSignIn): {
@@ -63,28 +84,47 @@ export function signInWords(signIn: AppSignIn): {
     ),
     t(facts.podWide ? "signIn.cannot.seeMore" : "signIn.cannot.see"),
   ]);
+  const labels = (permissions: readonly string[]) =>
+    [...new Set(permissions)]
+      .map((p) => permissionLabelNamed(p, facts.kindNames))
+      .join(" ; ");
+  const spaces = signIn.spaces.map((space) => ({
+    workspaceId: space.workspaceId,
+    name: space.name,
+    can:
+      space.permissions && space.permissions.length > 0
+        ? labels(space.permissions)
+        : space.can,
+  }));
+  // What it reaches outside any one space: the whole account.
+  const wholeAccount = facts.requests
+    .filter((r) => r.workspaceId === null)
+    .map((r) => r.permission);
+  if (wholeAccount.length > 0) {
+    spaces.push({
+      workspaceId: "account",
+      name: t("signIn.wholeAccount"),
+      can: labels(wholeAccount),
+    });
+  }
+  const where = new Intl.ListFormat("fr", {
+    style: "long",
+    type: "conjunction",
+  }).format([
+    ...signIn.spaces.map((space) =>
+      t("signIn.place", { name: facts.names[space.workspaceId] ?? space.name })
+    ),
+    ...(wholeAccount.length > 0 ? [t("signIn.placeWhole")] : []),
+  ]);
   return {
-    headline: describeAccess(
-      accessModel(grantsOfRequests(facts.requests), "app"),
-      {
-        names: facts.names,
-        locale: ambientCatalogLocale(),
-      }
-    ).sentence,
+    headline: t("signIn.headline", { where }),
     cannot: t("signIn.cannot", { list }),
     note: t("signIn.note", {
       name: signIn.appName,
       days: signIn.expiresInDays,
     }),
     registeredBy: facts.registeredByName ?? t("signIn.registeredByMember"),
-    spaces: signIn.spaces.map((space) => ({
-      workspaceId: space.workspaceId,
-      name: space.name,
-      can:
-        space.permissions && space.permissions.length > 0
-          ? space.permissions.map((p) => permissionLabel(p)).join(" ; ")
-          : space.can,
-    })),
+    spaces,
   };
 }
 
@@ -112,6 +152,9 @@ export function actsAsNote(actsAs: ActsAs, appName: string): string {
 }
 
 const REFUSALS = [
+  "approval_changed",
+  "connection_ended",
+  "nothing_declared",
   "pod_unconfigured",
   "client_id_missing",
   "unknown_client",
@@ -153,6 +196,12 @@ export function refusalWords(
       return t("refusal.no_shared_space", { app: name });
     case "no_pod_access":
       return t("refusal.no_pod_access", { app: name });
+    case "approval_changed":
+      return t("refusal.approval_changed", { app: name });
+    case "connection_ended":
+      return t("refusal.connection_ended", { app: name });
+    case "nothing_declared":
+      return t("refusal.nothing_declared");
     case "grant_changed":
       return t("refusal.grant_changed", { app: name });
     case "app_not_for_you":

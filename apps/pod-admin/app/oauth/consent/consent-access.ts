@@ -23,7 +23,6 @@ import {
   APP_ACCESS_VERSION,
   expandAppAccess,
   candidateAccess,
-  grantKindLabel,
   isPodWideReadPermission,
   isReadPermission,
   liftApprovedRequests,
@@ -52,7 +51,7 @@ import {
   type OfferedSpace,
 } from "./consent-model";
 import { permissionLabelNamed } from "@synap-core/types/grants";
-import { consentT, kindNamesNow } from "./copy";
+import { consentT, kindNamesNow, kindWordsOf } from "./copy";
 /** A permission in words, with the pod's own names for the kinds it defined. */
 const labelOfPermission = (permission: string) =>
   permissionLabelNamed(permission, kindNamesNow());
@@ -706,7 +705,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
       members: [],
       kinds: [...kinds.entries()].map(([kind, perms]) => ({
         kind,
-        label: grantKindLabel(kind, kindNamesNow()[kind]),
+        label: kindWordsOf(kind),
         permissions: perms,
       })),
     });

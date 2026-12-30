@@ -1140,6 +1140,13 @@ const OBJECT_NOUN_ROWS = {
   // The `perf` grant subject (`perf.read`): what the pod measured of its own
   // load. The request page shows a permission by its noun alone.
   perf: "Performance report",
+  // The kinds a service business keeps (quotes, bills, jobs, saved text), which
+  // a pod app asks for by name: a pod names them its own way, but a plain word
+  // must exist in every language so a consent never humanizes a slug.
+  estimate: "Estimate",
+  invoice: "Invoice",
+  engagement: "Engagement",
+  snippet: "Snippet",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1208,6 +1215,10 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   preference: "Preferences",
   agent_skill: "Skills",
   perf: "Performance reports",
+  estimate: "Estimates",
+  invoice: "Invoices",
+  engagement: "Engagements",
+  snippet: "Snippets",
   object: "Objects",
 };
 
@@ -1289,6 +1300,14 @@ function nounSlot(kind: string): string | null {
   if (Object.hasOwn(OBJECT_KINDS, canonical)) return canonical;
   if (Object.hasOwn(OBJECT_NOUNS, canonical)) return canonical;
   return null;
+}
+
+/**
+ * Does the vocabulary hold a noun for this kind? A kind it does not name is
+ * one a person defined: its words are the pod's own (`kindNames`).
+ */
+export function hasVocabularyNoun(kind: string | null | undefined): boolean {
+  return !!kind && nounSlot(kind) !== null;
 }
 
 /** A catalog slug's English forms, from its table row. */
@@ -3138,6 +3157,11 @@ export function resolveNeedLabel(
     translatedWord(`need.${key}`, catalogLocaleOf(opts?.locale)) ??
     NEED_LABELS[key as keyof NeedLabelRows]
   );
+}
+
+/** Does the vocabulary name this intent (so every language has its words)? */
+export function hasIntentLabel(intent: string | null | undefined): boolean {
+  return !!intent && Object.hasOwn(INTENT_LABELS, intent.trim());
 }
 
 /**

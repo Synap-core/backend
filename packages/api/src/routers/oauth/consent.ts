@@ -31,17 +31,12 @@ import {
   db,
   and,
   eq,
-  inArray,
   isNull,
   getActingAgentUserId,
   getRequestGrant,
   users,
 } from "@synap/database";
-import {
-  apps,
-  profiles,
-  type AppApprovedRequest,
-} from "@synap/database/schema";
+import { apps, type AppApprovedRequest } from "@synap/database/schema";
 import {
   AppAccessAskSyntaxError,
   formatAppAccessAskPair,
@@ -147,6 +142,7 @@ import {
   consentedDocumentHolds,
   currentDocumentSha256,
   describeAppSignIn,
+  kindNamesOf,
   describePodAppActsAs,
   podAppTrusted,
   grantsDecision,
@@ -190,6 +186,9 @@ export type AuthorizeRefusal =
   | "no_pod_access"
   | "nothing_to_give"
   | "grant_changed"
+  | "approval_changed"
+  | "connection_ended"
+  | "nothing_declared"
   | "login_required"
   | "pod_credential_required";
 
@@ -1284,34 +1283,6 @@ async function connectionPublicId(
 }
 
 /**
- * The pod's own display names of the kinds some permissions name
- * (`entity.<kind>.<action>`): what a person defined (an estimate, a quote)
- * is named as the pod names it. A kind the pod does not hold is absent.
- */
-async function kindNamesOf(
-  permissions: readonly string[]
-): Promise<Record<string, string>> {
-  const kinds = [
-    ...new Set(
-      permissions
-        .map((p) => permissionParts(p).kind)
-        .filter((k): k is string => !!k && k !== "*")
-    ),
-  ];
-  if (kinds.length === 0) return {};
-  const rows = await db
-    .select({ slug: profiles.slug, displayName: profiles.displayName })
-    .from(profiles)
-    .where(inArray(profiles.slug, kinds))
-    .limit(200);
-  const out: Record<string, string> = {};
-  for (const r of rows) {
-    if (!(r.slug in out) && r.displayName?.trim()) out[r.slug] = r.displayName;
-  }
-  return out;
-}
-
-/**
  * The grant a person would receive signing in to an app, and who registered
  * it — through THE reach rule (`appSignInReach`: who may, and what). A
  * refusal is an `AuthorizeUserError`: shown to the person, never redirected.
@@ -1585,7 +1556,8 @@ export async function getOAuthConsentContext(
       req.client.clientName,
       signIn.registeredBy,
       signIn.grant,
-      signIn.registeredByName
+      signIn.registeredByName,
+      callerUserId
     );
   }
   const base = {
@@ -1661,7 +1633,11 @@ export async function getOAuthConsentContext(
         permissions,
         await podAppTrusted(req.client.clientId)
       ),
-      kindNames: await kindNamesOf(permissions),
+      kindNames: await kindNamesOf(
+        permissions,
+        callerUserId,
+        offer.flatMap((o) => o.workspaces.map((w) => w.workspaceId))
+      ),
       homepage: req.client.clientUri ?? null,
       permissions: offer.map((item) => ({
         ...item,
@@ -1839,7 +1815,7 @@ export async function decideOAuthAuthorization(
   if (input.podApproved === true && !silent) {
     throw new AuthorizeUserError(
       `${req.client.clientName}'s approval for this pod changed since this page was shown — review it again.`,
-      "grant_changed"
+      "approval_changed"
     );
   }
 
@@ -1884,7 +1860,7 @@ export async function decideOAuthAuthorization(
     if (permissions.length === 0) {
       throw new AuthorizeUserError(
         "This app asks for nothing a pod app can be given (it declared no permission it requested).",
-        "nothing_to_give"
+        "nothing_declared"
       );
     }
     if (silent) {
@@ -2085,7 +2061,7 @@ export async function decideOAuthAuthorization(
       await deleteAuthorizationCode(code);
       throw new AuthorizeUserError(
         `${req.client.clientName}'s connection ended while you signed in — connect it again.`,
-        "grant_changed"
+        "connection_ended"
       );
     }
     await recordRememberedConsent({
