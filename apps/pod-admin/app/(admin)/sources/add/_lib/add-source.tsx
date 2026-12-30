@@ -1557,7 +1557,6 @@ export function ConnectStep({
     answerFor: link.ask,
     add: flow.add,
     replaces: link.replaces,
-    appReturn: Boolean(link.appReturn),
   });
   const connected = connect?.view.kind === "connected";
   // Connected at the broker, its install waiting on an admin's yes.

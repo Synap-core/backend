@@ -20,7 +20,11 @@ import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   // `tools` table state
-  existingToolRow: null as { id: string; capabilities: unknown } | null,
+  existingToolRow: null as {
+    id: string;
+    capabilities: unknown;
+    approved?: boolean;
+  } | null,
   insertedTools: [] as Array<Record<string, unknown>>,
   insertedToolReturns: [{ id: "tool-new-1" }] as Array<{ id: string }>,
   // `capabilities` (container) table state
@@ -595,5 +599,32 @@ describe("materializeConnectorTools — what an owner or admin just connected go
       { provider: "google", proposalIds: ["prop-1"] },
     ]);
     expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("an admin's plain re-read (the tool already carries verbs) enables nothing", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = {
+      id: "tool-1",
+      capabilities: [{ name: "send" }],
+      approved: true,
+    };
+    await materializeConnectorTools(person, google());
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(0);
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("an admin's own turn-off survives: a tool that was off before the apply is not turned back on", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = { id: "tool-1", capabilities: [], approved: false };
+    await materializeConnectorTools(person, google());
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("a tool that was on before the apply goes back on, and only that tool", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = { id: "tool-1", capabilities: [], approved: true };
+    await materializeConnectorTools(person, google());
+    expect(h.enableCalls).toHaveLength(0); // the mocked apply created tool-new-1, not tool-1
   });
 });

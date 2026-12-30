@@ -300,6 +300,36 @@ async function connectEnables(ctx: Context, userId: string): Promise<boolean> {
 }
 
 /**
+ * Turn on the provider tool the owner or admin just connected, and the verbs
+ * its apply seeded. Its own failure is logged as itself: the install DID land,
+ * only turning it on did not, and the person can still turn it on in Tools.
+ */
+async function turnOnWhatWasConnected(
+  ctx: Context,
+  userId: string,
+  toolId: string,
+  created: Parameters<typeof enableInstalledActions>[0]["created"]
+): Promise<void> {
+  try {
+    if (!(await connectEnables(ctx, userId))) return;
+    await enableInstalledActions({
+      userId,
+      mode: "all",
+      created: {
+        ...created,
+        tools: (created.tools ?? []).filter((t) => t.toolId === toolId),
+      },
+      door: "connectProvider",
+    });
+  } catch (err) {
+    logger.warn(
+      { toolId, err: String(err) },
+      "connect: installed, but turning on what was connected failed; it stays off"
+    );
+  }
+}
+
+/**
  * Materialize the acting user's connected providers into pod-wide tool rows and
  * apply each provider's family template. `ctx` must be a tRPC-compatible caller
  * context (carries `userId`; used to drive the GOVERNED toolsRouter caller).
@@ -360,6 +390,7 @@ export async function materializeConnectorTools(
         id: tools.id,
         capabilities: tools.capabilities,
         methodOf: tools.methodOf,
+        approved: tools.approved,
       })
       .from(tools)
       .where(
@@ -371,8 +402,13 @@ export async function materializeConnectorTools(
     // Whether the resolved tool already carries a verb catalog — gates the
     // connect↔apply family-template application so re-syncs don't re-run it.
     let hasVerbs = false;
+    // Was the provider tool ON before this apply? A row this run inserts is
+    // born approved; an existing one counts only when it is approved. A tool a
+    // person turned off is never turned back on here.
+    let wasOn = false;
 
     if (existing[0]) {
+      wasOn = existing[0].approved === true;
       toolId = existing[0].id;
       hasVerbs = await carriesVerbs(existing[0]);
     } else {
@@ -398,6 +434,7 @@ export async function materializeConnectorTools(
 
       if (inserted[0]) {
         toolId = inserted[0].id;
+        wasOn = true;
       } else {
         // Lost the race — the row exists now; pick it up so the caller still
         // gets its id (and the next sync/refetch surfaces it).
@@ -490,13 +527,10 @@ export async function materializeConnectorTools(
       applied.push(provider);
       // The owner or an admin connected this tool for themselves: what they
       // just connected goes on, with no second approval to file and wait for.
-      if (await connectEnables(ctx, userId)) {
-        await enableInstalledActions({
-          userId,
-          mode: "all",
-          created: result.created,
-          door: "connectProvider",
-        });
+      // Only a tool that was on before the apply (see `wasOn`) and only the
+      // tool this connection owns, never a row someone turned off.
+      if (wasOn) {
+        await turnOnWhatWasConnected(ctx, userId, toolId, result.created);
       }
     } catch (err) {
       // Graceful degrade — keep the bare tool; the connection still works, it
