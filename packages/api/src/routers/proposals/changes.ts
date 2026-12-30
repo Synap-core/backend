@@ -481,7 +481,12 @@ export function buildProposalChanges(
     if (pageRows.replaces.has(key)) continue;
     changes.push({
       path: key,
-      label: labelFromPath(key),
+      // The sites a cell's new source keeps reaching (`stampCellDefinePayload`):
+      // said as that, a permission, not as one more field.
+      label:
+        key === "keptExternalHosts"
+          ? "Websites this cell can already reach"
+          : labelFromPath(key),
       operation,
       before:
         key === "goal" && operation === "update" && "previousGoal" in data
@@ -758,6 +763,8 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  *   - a page published (`share/create` with `pageReads`): which reads will be
  *     frozen onto the public web, which the publish door will not run, or
  *     that it declares nothing (an empty public snapshot);
+ *   - a publication (`op: "publish"`): what goes public, in which version, and
+ *     that anyone with the link can read it;
  *   - a copy of a view for one person (`op: "share_view"`): who, and what goes.
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
@@ -839,6 +846,50 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       "inviteEmail",
       "columns",
       "copy",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (
+    data.op === "publish" &&
+    typeof data.publicationFingerprint === "string"
+  ) {
+    const fields = Array.isArray(data.publicFields) ? data.publicFields : [];
+    rows.push(
+      { path: "publicTitle", label: "Goes public", after: data.publicTitle },
+      {
+        path: "audience",
+        label: "Who can read it",
+        after: "Anyone with the link",
+      },
+      {
+        path: "versionNumber",
+        label: "Version",
+        after:
+          typeof data.versionNumber === "number"
+            ? `Version ${data.versionNumber}, ${data.versionReleased === true ? "released" : "not released"}`
+            : "None: it has no saved text",
+      },
+      {
+        path: "publicFields",
+        label: "Fields shown",
+        after: fields.length > 0 ? fields : "None",
+      }
+    );
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "resourceId",
+      "resolvedResourceType",
+      "resolvedResourceId",
+      "workspaceId",
+      "publicTitle",
+      "versionId",
+      "versionNumber",
+      "versionReleased",
+      "publicFields",
+      "publicationFingerprint",
     ]) {
       replaces.add(key);
     }

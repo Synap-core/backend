@@ -104,6 +104,8 @@ function ddlFor(table: PgTable): string {
 const WS = "11111111-1111-4111-8111-111111111111";
 const MODULE = "export default function Cell() { return null; }";
 const MODULE_V2 = "export default function Cell() { return 'v2'; }";
+/** An approval: the one door outside a session whose new code keeps the sites. */
+const REVIEWED = "33333333-3333-4333-8333-333333333333";
 
 interface StoredRow {
   renderer_type: string;
@@ -184,7 +186,12 @@ describe.each([
       userId: "u",
     });
     // A source-only re-push: names no mechanism and no egress.
-    await defineCell({ ...base, rendererSource: MODULE_V2, userId: "u" });
+    await defineCell({
+      ...base,
+      rendererSource: MODULE_V2,
+      proposalId: REVIEWED,
+      userId: "u",
+    });
     const row = await stored("cell:pkg:x", ws);
     expect(row.renderer_type).toBe("builtin");
     expect(row.external_hosts).toEqual(["https://api.vendor.com"]);
@@ -241,6 +248,7 @@ describe.each([
         (payload as Record<string, unknown>).rendererType
       ),
       workspaceId: ws,
+      proposalId: REVIEWED,
       userId: "u",
     });
     const row = await stored("generated:my-cell", ws);
