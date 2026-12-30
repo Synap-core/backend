@@ -211,11 +211,12 @@ function ReaderFrame({
             </nav>
           )}
           {/* The title is the part that gives way: it truncates, never below
-              a readable minimum, and keeps its whole text for assistive
-              technology (truncation is visual) and on hover. */}
+              a readable minimum (beside a switch on a phone, to nothing), and
+              keeps its whole text for assistive technology (truncation is
+              visual) and on hover. */}
           <h1
             title={header.title}
-            className="min-w-16 truncate type-row-title font-medium text-foreground"
+            className={`${nounDoor ? "min-w-0 sm:min-w-16" : "min-w-16"} truncate type-row-title font-medium text-foreground`}
           >
             {header.title}
           </h1>
@@ -247,7 +248,8 @@ function ReaderFrame({
             variant="flat"
             color="primary"
             radius="md"
-            className="shrink-0"
+            className="shrink-0 max-sm:min-w-8 max-sm:px-2"
+            aria-label={editing ? t("reader.edit.done") : edit.label}
             startContent={
               editing ? (
                 <Check aria-hidden className="h-4 w-4" />
@@ -258,7 +260,9 @@ function ReaderFrame({
             onPress={() => modes.onSelect(editing ? "read" : "edit")}
             data-reader-edit=""
           >
-            {editing ? t("reader.edit.done") : edit.label}
+            <span className={editing ? undefined : "max-sm:hidden"}>
+              {editing ? t("reader.edit.done") : edit.label}
+            </span>
           </Button>
         )}
         {shareDoor?.(shareState)}

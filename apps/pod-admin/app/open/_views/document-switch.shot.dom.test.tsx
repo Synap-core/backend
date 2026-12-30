@@ -184,7 +184,7 @@ const STATES: {
     open: true,
     on: "document",
     pages: PAGES,
-    shows: ["open now", "Slides · Pitch"],
+    shows: ["Slides · Pitch"],
   },
   {
     state: "document-many",

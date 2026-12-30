@@ -4,8 +4,9 @@
  * the real document page (`DocumentView`), its real bar, HeroUI's own menu and
  * the real Page panel. Stood in: the pod's answers and Next's router.
  *
- *  - one button at rest, on the document and on each page, naming what is open;
- *  - each of the others is one choice away, both ways, and the open one marked;
+ *  - one control in two parts, the document and its page, the open side marked;
+ *  - ONE press each way: to the page last opened, else the newest; the others
+ *    are behind the chevron, only when there are several;
  *  - unsaved work holds the way out; the keyboard goes the whole way;
  *  - no page yet: it leads to making one;
  *  - Edit is a button of its own beside Share, not one of the ways to read.
@@ -30,7 +31,6 @@ const h = vi.hoisted(() => ({
   /** What each read answers; one that is not here has not answered yet. */
   answers: {} as Record<string, unknown>,
   failing: new Set<string>(),
-  asked: [] as [string, unknown][],
   went: [] as string[],
 }));
 
@@ -63,7 +63,6 @@ vi.mock("../../../lib/trpc", () => {
               retry: false,
               staleTime: Infinity,
               queryFn: async () => {
-                h.asked.push([path, input]);
                 if (h.failing.has(path)) throw new Error("sample failure");
                 return path in h.answers
                   ? h.answers[path]
@@ -189,12 +188,18 @@ const key = async (el: Element, name: string) => {
   await settle();
 };
 const switches = () => host.querySelectorAll("[data-document-switch]");
+/** The control's parts as they read, the open side in brackets. */
+const parts = () =>
+  [...host.querySelectorAll("[data-document-switch] [data-part]")].map((p) => {
+    const said = p.textContent || p.getAttribute("aria-label");
+    return p.getAttribute("aria-current") === "page" ? `[${said}]` : said;
+  });
+const part = (name: string) =>
+  host.querySelector<HTMLElement>(`[data-part=${name}]`);
 const items = () => [...document.querySelectorAll("[role^=menuitem]")];
 const item = (words: string) =>
   items().find((i) => i.textContent?.includes(words));
 const words = () => items().map((i) => i.textContent);
-const madePagesAsked = () =>
-  h.asked.filter(([path]) => path === "documents.madePages").map(([, i]) => i);
 
 beforeEach(() => {
   h.answers = {
@@ -204,8 +209,8 @@ beforeEach(() => {
     "documents.exportStatus": { pdfEngine: "off" },
   };
   h.failing.clear();
-  h.asked = [];
   h.went = [];
+  window.localStorage.clear();
   window.matchMedia = ((media: string) => ({
     matches: true,
     media,
@@ -230,66 +235,105 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+const reports = (n: number) =>
+  Array.from({ length: n }, (_, i) => made(`p${i}`, "page", "report"));
+
 describe("the switch, on the document", () => {
-  it("is one button that names what is open, and reads the pages only when opened", async () => {
+  it("one page: two parts, and one press goes to it", async () => {
     onDocument([made(DECK)]);
     await show(DOC);
     expect(switches()).toHaveLength(1);
-    expect(switches()[0]!.textContent).toBe("Document");
-    expect(madePagesAsked()).toEqual([]);
-    await press(switches()[0]);
-    expect(madePagesAsked()).toEqual([{ documentId: DOC }]);
+    expect(parts()).toEqual(["[Document]", "Slides"]);
+    await press(part("page"));
+    expect(h.went).toEqual([`/open/document/${DECK}`]);
   });
 
-  it("lists the document, marked, then each page by kind and name; one leads to it", async () => {
+  it("the side that is open leads nowhere", async () => {
+    onDocument([made(DECK)]);
+    await show(DOC);
+    await press(part("document"));
+    expect(h.went).toEqual([]);
+  });
+
+  it("several: one press goes to the newest, before any was opened", async () => {
+    onDocument([made("p1", "page", "report"), made(DECK)]);
+    await show(DOC);
+    expect(parts()).toEqual(["[Document]", "Page", "All its pages"]);
+    await press(part("page"));
+    expect(h.went).toEqual(["/open/document/p1"]);
+  });
+
+  it("then to the one last opened, and to the newest again once that is gone", async () => {
+    const pages = [made("p1", "page", "report"), made(DECK)];
+    onDeck(pages);
+    await show(DECK);
+    act(() => root.unmount());
+    root = createRoot(host);
+    onDocument(pages);
+    await show(DOC);
+    expect(parts()[1]).toBe("Slides");
+    await press(part("page"));
+    expect(h.went).toEqual([`/open/document/${DECK}`]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    onDocument(pages.slice(0, 1));
+    await show(DOC);
+    expect(parts()).toEqual(["[Document]", "Page"]);
+  });
+
+  it("the chevron lists each page by kind and name; one leads to it", async () => {
     onDocument([
       made(DECK, "slides", "pitch", { public: "live" }),
       made("p2", "page", "report", { mine: false }),
     ]);
     await show(DOC);
-    await press(switches()[0]);
+    await press(part("list"));
     expect(words()).toEqual([
-      expect.stringMatching(/^Document, open nowLaunch plan$/),
       expect.stringMatching(
         /^Slides · Pitch26 Dec 2026.*Anyone with the link$/
       ),
       expect.stringMatching(/^Page · Report26 Dec 2026.*Made by someone else$/),
+      "Make a page or slides",
     ]);
-    await press(item("Slides · Pitch"));
-    expect(h.went).toEqual([`/open/document/${DECK}`]);
-  });
-
-  it("goes the whole way by keyboard", async () => {
-    onDocument([made(DECK)]);
-    await show(DOC);
-    const button = switches()[0] as HTMLElement;
-    act(() => button.focus());
-    await key(button, "ArrowDown");
-    expect(items()).toHaveLength(2);
-    await key(document.activeElement!, "ArrowDown");
-    await key(document.activeElement!, "Enter");
-    expect(h.went).toEqual([`/open/document/${DECK}`]);
+    await press(item("Page · Report"));
+    expect(h.went).toEqual(["/open/document/p2"]);
   });
 
   it("many pages: five, then Show all in the same menu", async () => {
-    onDocument(
-      Array.from({ length: 7 }, (_, i) => made(`p${i}`, "page", "report"))
-    );
+    onDocument(reports(7));
     await show(DOC);
-    await press(switches()[0]);
-    expect(items()).toHaveLength(1 + 5 + 1);
+    await press(part("list"));
+    expect(items()).toHaveLength(5 + 2);
     await press(item("Show all 7"));
-    expect(items()).toHaveLength(1 + 7);
+    expect(items()).toHaveLength(7 + 1);
     expect(h.went).toEqual([]);
+  });
+
+  it("by keyboard: one tab stop, the arrows move between the parts, Enter opens", async () => {
+    onDocument([made("p1", "page", "report"), made(DECK)]);
+    await show(DOC);
+    const stops = () =>
+      [...switches()[0]!.querySelectorAll<HTMLElement>("[data-part]")]
+        .filter((p) => p.tabIndex === 0)
+        .map((p) => p.dataset.part);
+    expect(stops()).toEqual(["document"]);
+    act(() => part("document")!.focus());
+    await key(document.activeElement!, "ArrowRight");
+    expect(document.activeElement).toBe(part("page"));
+    expect(stops()).toEqual(["page"]);
+    expect(h.went).toEqual([]);
+    await key(document.activeElement!, "ArrowRight");
+    expect(document.activeElement).toBe(part("list"));
+    await key(document.activeElement!, "ArrowLeft");
+    await key(document.activeElement!, "Enter");
+    expect(h.went).toEqual(["/open/document/p1"]);
   });
 
   it("no page yet: it leads to making one, in the Page panel", async () => {
     onDocument([]);
     await show(DOC);
-    await press(switches()[0]);
-    expect(words()).toHaveLength(2);
-    await press(item("Make a page or slides"));
-    await settle();
+    expect(parts()).toEqual(["[Document]", "Make a page or slides"]);
+    await press(part("page"));
     expect(document.body.textContent).toContain("Step 1 of 2");
     expect(h.went).toEqual([]);
   });
@@ -298,68 +342,88 @@ describe("the switch, on the document", () => {
     onDocument([]);
     h.failing.add("documents.madePages");
     await show(DOC);
-    await press(switches()[0]);
+    expect(parts()).toEqual(["[Document]", "All its pages"]);
+    await press(part("list"));
     expect(item("Couldn’t check the pages")).toBeTruthy();
-    expect(item("Make a page or slides")).toBeUndefined();
     h.failing.clear();
     h.answers["documents.madePages"] = {
       pages: [made(DECK)],
       truncated: false,
     };
     await press(item("Try again"));
-    expect(item("Slides · Pitch")).toBeTruthy();
+    expect(parts()).toEqual(["[Document]", "Slides"]);
   });
 });
 
 describe("the switch, on a page made from it", () => {
-  it("names the kind that is open, marks it, and leads back to the document", async () => {
-    onDeck([made("p2", "page", "report"), made(DECK)]);
+  it("one press goes back to the document, the one way there", async () => {
+    onDeck([made(DECK)]);
     await show(DECK);
     expect(switches()).toHaveLength(1);
-    expect(switches()[0]!.textContent).toBe("Slides");
-    // The bar's switch is the one way there.
+    expect(parts()).toEqual(["Document", "[Slides]"]);
     expect(host.querySelector(`a[href="/open/document/${DOC}"]`)).toBeNull();
     expect(host.textContent).not.toContain("Made from");
-    await press(switches()[0]);
-    expect(item("open now")!.textContent).toMatch(/^Slides · Pitch, open now/);
-    await press(item("Launch plan"));
+    await press(part("page"));
+    expect(h.went).toEqual([]);
+    await press(part("document"));
     expect(h.went).toEqual([`/open/document/${DOC}`]);
   });
 
-  it("leads to another page too", async () => {
-    onDeck([made("p2", "page", "report"), made(DECK)]);
+  it("the chevron leads to another page, the open one marked wherever it stands", async () => {
+    onDeck([...reports(8), made(DECK)]);
     await show(DECK);
-    await press(switches()[0]);
-    await press(item("Page · Report"));
-    expect(h.went).toEqual(["/open/document/p2"]);
-  });
-
-  it("the open one is listed wherever it stands among many", async () => {
-    onDeck([
-      ...Array.from({ length: 8 }, (_, i) => made(`p${i}`, "page", "report")),
-      made(DECK),
-    ]);
-    await show(DECK);
-    await press(switches()[0]);
-    expect(item("open now")!.textContent).toContain("Slides · Pitch");
+    await press(part("list"));
+    expect(item("open now")!.textContent).toMatch(/^Slides · Pitch, open now/);
     expect(item("Show all 9")).toBeTruthy();
+    await press(item("Page · Report"));
+    expect(h.went).toEqual(["/open/document/p0"]);
   });
 
-  it("work not saved holds the way out, and lets it go on", async () => {
-    onDeck([made(DECK)]);
+  it.each([
+    ["the document", DOC, () => press(part("document"))],
+    [
+      "another page",
+      "p0",
+      async () => {
+        await press(part("list"));
+        await press(item("Page · Report"));
+      },
+    ],
+  ] as const)(
+    "work not saved holds the way to %s, and lets it go on",
+    async (_name, id, leave) => {
+      onDeck([made("p0", "page", "report"), made(DECK)]);
+      const held: (() => void)[] = [];
+      const letGo = addLeaveHold((go) => {
+        held.push(go);
+        return true;
+      });
+      try {
+        await show(DECK);
+        await leave();
+        expect(held).toHaveLength(1);
+        expect(h.went).toEqual([]);
+        held[0]!();
+        expect(h.went).toEqual([`/open/document/${id}`]);
+      } finally {
+        letGo();
+      }
+    }
+  );
+
+  it("work not saved holds the way from the document too", async () => {
+    onDocument([made(DECK)]);
     const held: (() => void)[] = [];
     const letGo = addLeaveHold((go) => {
       held.push(go);
       return true;
     });
     try {
-      await show(DECK);
-      await press(switches()[0]);
-      await press(item("Launch plan"));
-      expect(held).toHaveLength(1);
+      await show(DOC);
+      await press(part("page"));
       expect(h.went).toEqual([]);
       held[0]!();
-      expect(h.went).toEqual([`/open/document/${DOC}`]);
+      expect(h.went).toEqual([`/open/document/${DECK}`]);
     } finally {
       letGo();
     }

@@ -159,13 +159,12 @@ export const en = {
   "source.regenerated":
     "A new version of the page is made. The earlier version is kept.",
   "source.readFailed": "Couldn’t check the page’s document.",
-  "switch.aria": "{current}. Switch between the document and its pages",
   "switch.menu": "The document and its pages",
+  "switch.list": "All its pages",
   "switch.document": "Document",
   "switch.here": "open now",
   "switch.reading": "Reading its pages…",
   "switch.make": "Make a page or slides",
-  "switch.none": "No page is made from it yet.",
   "switch.more": "Only its {n} newest pages are listed.",
 } as const;
 
@@ -326,13 +325,12 @@ export const fr: Catalog<typeof en> = {
   "source.regenerated":
     "Une nouvelle version de la page est créée. La version précédente est conservée.",
   "source.readFailed": "Impossible de vérifier le document de la page.",
-  "switch.aria": "{current}. Passer du document à ses pages",
   "switch.menu": "Le document et ses pages",
+  "switch.list": "Toutes ses pages",
   "switch.document": "Document",
   "switch.here": "ouvert maintenant",
   "switch.reading": "Lecture de ses pages…",
   "switch.make": "Créer une page ou un diaporama",
-  "switch.none": "Aucune page n’est encore créée à partir de ce document.",
   "switch.more": "Seules ses {n} pages les plus récentes sont affichées.",
 };
 
