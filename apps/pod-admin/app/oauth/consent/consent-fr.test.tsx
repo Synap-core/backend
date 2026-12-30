@@ -215,7 +215,12 @@ const MENTEO = {
   actsAs: {
     kind: "person" as const,
     note: "What you do in Menteo is saved as you, right away.",
-    facts: { trusted: false, canApprove: false, canDelete: false },
+    facts: {
+      trusted: false,
+      canApprove: false,
+      canDelete: false,
+      asksOrdinaryApproval: false,
+    },
   },
   kindNames: MENTEO_NAMES,
   homepage: null,
@@ -308,6 +313,48 @@ describe("Menteo's consent in French", () => {
           .replace(/\n\s*\n+/g, "\n") +
         "\nMENTEO_FR_END"
     );
+  });
+
+  it("a trusted Menteo that asks for the ordinary approval: off, then on", () => {
+    setAmbientCatalogLocale("fr");
+    setPodKindNames(MENTEO_NAMES);
+    const trusted = {
+      ...MENTEO,
+      actsAs: {
+        ...MENTEO.actsAs,
+        facts: {
+          trusted: true,
+          canApprove: false,
+          canDelete: false,
+          asksOrdinaryApproval: true,
+        },
+      },
+    };
+    const offer = offerOf(trusted);
+    const rows = canRows(offer, "person");
+    const draft = firstDraft(offer);
+    const view = (d: typeof draft) =>
+      inFrench(
+        <CanChoices
+          rows={rows}
+          draft={d}
+          actsAs="person"
+          appName="menteo.example"
+          podWideKinds={[]}
+          onChange={() => {}}
+        />
+      );
+    const off = view(draft);
+    expect(off).toContain("demandé, à activer si vous le voulez");
+    expect(off).not.toContain("désactivé pour cette application");
+    expect(off).not.toMatch(ENGLISH_WORDS);
+    const on = new Set(draft.permissions);
+    on.add("proposal.approve_ordinary");
+    const turnedOn = view({ ...draft, permissions: on });
+    expect(turnedOn).not.toContain("à activer si vous le voulez");
+    expect(turnedOn).not.toMatch(ENGLISH_WORDS);
+    // The English words are the server's, unchanged.
+    expect(en["can.notDecide"]).toBe("{what}: off (it asked)");
   });
 
   it("every permission it asks for reads as French words", () => {
@@ -435,14 +482,27 @@ describe("what the pod API composes, in French", () => {
     const person = MENTEO.actsAs as unknown as Person;
     const note = (facts: typeof person.facts) =>
       actsAsNote({ ...person, facts }, "Menteo");
-    const base = { trusted: false, canApprove: false, canDelete: false };
+    const base = {
+      trusted: false,
+      canApprove: false,
+      canDelete: false,
+      asksOrdinaryApproval: false,
+    };
     const change: Record<keyof typeof ACTS_AS_FACTS_SAID, typeof base> = {
       trusted: { ...base, trusted: true },
       canApprove: { ...base, canApprove: true },
       canDelete: { ...base, canDelete: true },
+      // Only a trusted app can use it: compared with the trusted note below.
+      asksOrdinaryApproval: {
+        ...base,
+        trusted: true,
+        asksOrdinaryApproval: true,
+      },
     };
     for (const key of Object.keys(change) as Array<keyof typeof change>) {
-      expect(note(change[key]), key).not.toBe(note(base));
+      const from =
+        key === "asksOrdinaryApproval" ? { ...base, trusted: true } : base;
+      expect(note(change[key]), key).not.toBe(note(from));
     }
     for (const facts of [
       base,
@@ -456,6 +516,20 @@ describe("what the pod API composes, in French", () => {
       expect(said).toContain("Menteo");
     }
     expect(note({ ...base, trusted: true })).toContain("en votre nom");
+    // A trusted app that asks for the ordinary approval: not "never", and the
+    // sentence says it is the person's to turn on and what stays on Synap's page.
+    const asks = note({ ...base, trusted: true, asksOrdinaryApproval: true });
+    expect(asks).not.toContain("jamais");
+    expect(asks).toContain(
+      "Si vous l’activez, vous pouvez approuver les modifications courantes d’un geste dans Menteo"
+    );
+    expect(asks).toContain(
+      "Envoyer, supprimer, partager ou payer passe toujours par la page de Synap"
+    );
+    // Not asked: the words as before.
+    expect(note({ ...base, trusted: true })).toContain(
+      "l’application elle-même ne peut jamais approuver"
+    );
     expect(note({ ...base, canApprove: true })).toContain(
       "approbations comprises"
     );

@@ -53,6 +53,7 @@ export const ACTS_AS_FACTS_SAID: Record<keyof ActsAsFacts, string> = {
   trusted: "the sentence about approving with a tap",
   canApprove: "what it cannot do, and whether approving is included",
   canDelete: "what it cannot do",
+  asksOrdinaryApproval: "the sentence about approving in the app, if turned on",
 };
 
 /** An app sign-in, worded for the reader. */
@@ -135,6 +136,7 @@ export function actsAsNote(actsAs: ActsAs, appName: string): string {
   }
   const t = consentT();
   const { trusted, canApprove, canDelete } = actsAs.facts;
+  const asksOrdinaryApproval = actsAs.facts.asksOrdinaryApproval;
   const cannot = t("actsAs.cannot", {
     list: orList([
       ...(canApprove || trusted ? [] : [t("actsAs.cannot.approve")]),
@@ -143,7 +145,10 @@ export function actsAsNote(actsAs: ActsAs, appName: string): string {
     ]),
   });
   return trusted
-    ? t("actsAs.noteTrusted", { name: appName, cannot })
+    ? t(
+        asksOrdinaryApproval ? "actsAs.noteTrustedAsks" : "actsAs.noteTrusted",
+        { name: appName, cannot }
+      )
     : t("actsAs.note", {
         name: appName,
         approving: canApprove ? t("actsAs.approving") : "",

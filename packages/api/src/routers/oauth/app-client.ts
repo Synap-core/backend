@@ -976,7 +976,13 @@ export type PodAppActsAsDescription =
        * The facts behind `note`, so a screen can say it in the reader's
        * language (`note` stays as the fallback). Additive.
        */
-      facts: { trusted: boolean; canApprove: boolean; canDelete: boolean };
+      facts: {
+        trusted: boolean;
+        canApprove: boolean;
+        canDelete: boolean;
+        /** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+        asksOrdinaryApproval: boolean;
+      };
     }
   | { kind: "agent"; note: string };
 
@@ -991,6 +997,9 @@ export function describePodAppActsAs(
     isSynapApp(clientId) &&
     permissions.some((p) => patternGrants(p, "approve"));
   const canDelete = permissions.some((p) => patternGrants(p, "delete"));
+  const asksOrdinaryApproval = permissions.includes(
+    "proposal.approve_ordinary"
+  );
   // No "see other spaces": a space grant reads what a member of the space
   // reads, including records of other spaces with a role there (the consent
   // screen's SPACE_REACH_NOTE, rv-ui U1).
@@ -1002,13 +1011,22 @@ export function describePodAppActsAs(
   if (trusted && !isSynapApp(clientId)) {
     return {
       kind: "person",
-      facts: { trusted: true, canApprove: false, canDelete },
-      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
+      facts: {
+        trusted: true,
+        canApprove: false,
+        canDelete,
+        asksOrdinaryApproval,
+      },
+      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap${
+        asksOrdinaryApproval
+          ? `. If you turn it on, you can approve everyday changes with a tap in ${appName}. Sending, deleting, sharing or paying always goes through Synap's own page`
+          : "; the app itself can never approve"
+      }. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
     };
   }
   return {
     kind: "person",
-    facts: { trusted: false, canApprove, canDelete },
+    facts: { trusted: false, canApprove, canDelete, asksOrdinaryApproval },
     note: `What you do in ${appName} is saved as you, right away — not sent for review${
       canApprove ? ", approving changes included" : ""
     }. It cannot ${orList(cannot)}. You can sign it out any time from Connected.`,

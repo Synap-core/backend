@@ -31163,6 +31163,8 @@ export type PodAppActsAsDescription = {
 	facts: {
 		canApprove: boolean;
 		canDelete: boolean;
+		/** It asks for `proposal.approve_ordinary` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
 		trusted: boolean;
 	};
 	kind: "person";
