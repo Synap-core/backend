@@ -203,6 +203,58 @@ describe("buildProposalChanges — records published into a site", () => {
   });
 });
 
+describe("buildProposalChanges — charts published into a site", () => {
+  it("each chart: its name, whether it stays live, what it reads and its settings", () => {
+    const chart = (over: Record<string, unknown>) => ({
+      cellInstanceId: "0c000000-0000-4000-8000-000000000001",
+      slug: null,
+      mode: "live",
+      title: "Papers",
+      reads: "paper",
+      settings: ["groupBy: status"],
+      fingerprint: "0".repeat(64),
+      ...over,
+    });
+    const said = (charts: unknown[]) =>
+      buildProposalChanges(
+        {
+          op: "publish_charts",
+          audience: "public",
+          resourceType: "cell",
+          siteId: "0c000000-0000-4000-8000-000000000002",
+          charts,
+          workspaceId: "0c000000-0000-4000-8000-000000000003",
+        },
+        "create"
+      ).map((c) => [c.label, c.after]);
+    expect(said([chart({})])).toEqual([
+      ["Who can see them", "Anyone who opens the site"],
+      ["Chart 1", "Papers"],
+      [
+        "Numbers",
+        "Stays live: the public sees the numbers of the moment, read with your access, until it is taken off the site",
+      ],
+      ["Reads", "paper"],
+      ["Settings", ["groupBy: status"]],
+    ]);
+    const second = (over: Record<string, unknown>) =>
+      Object.fromEntries(said([chart(over)]) as Array<[string, unknown]>);
+    expect(second({ mode: "snapshot" }).Numbers).toBe(
+      "A fixed copy, read when you approve"
+    );
+    expect(second({ mode: "snapshot", reads: null })).toMatchObject({
+      Numbers: "A fixed copy of the numbers it holds",
+    });
+    expect(second({ mode: "snapshot", reads: null })).not.toHaveProperty(
+      "Reads"
+    );
+    expect(second({ reads: "*" }).Reads).toBe(
+      "Every record you can see in the space"
+    );
+    expect(second({ title: null })["Chart 1"]).toBe("A chart with no name");
+  });
+});
+
 describe("buildProposalChanges — a copy of a view for one person", () => {
   it("who gets it and exactly what goes, each once, and no raw payload", () => {
     const changes = buildProposalChanges(shareView.data, "create");
