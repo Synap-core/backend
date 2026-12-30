@@ -22,8 +22,10 @@
  *   - `$eq` on `createdAt` / `updatedAt` → on or after AND on or before;
  *   - `only` → `in`; `unless` → `is_empty`.
  * What changed on purpose (each used to return the WHOLE kind): `$in` now
- * filters, and an operator or a date that cannot be read refuses the filter.
- * An EMPTY date still means "no limit": the report flow runs with no `since`.
+ * filters, and an operator, a date or a null on a field, none of which says
+ * which records, refuses the filter. An EMPTY or null date still means "no
+ * limit": the report flow runs with no `since`. An empty TEXT on a field is a
+ * value: it finds the records whose field is blank text, never all of them.
  */
 import {
   ProfileResolutionService,
@@ -204,20 +206,29 @@ export function readStoredFilter(
   const out: ViewFilter[] = [];
   for (const [key, raw] of Object.entries(asObject(filter, context) ?? {})) {
     if (key === "profileSlug" || key === "roleCategory") continue;
-    if (raw === undefined || raw === null) continue;
     const field = COLUMNS.has(key)
       ? key
       : `properties.${key.replace(/^properties\./, "")}`;
     const conditions = isBag(raw)
       ? Object.entries(raw)
       : [["$eq", raw] as const];
+    if (conditions.length === 0 && !DATE_COLUMNS.has(field)) {
+      throw new QueryFilterParseError(`"${key}" has an empty condition ({})`);
+    }
     for (const [op, value] of conditions) {
       if (!KNOWN.has(op)) {
         throw new QueryFilterParseError(
           `"${op}" on "${key}" is not an operator of this filter (${[...KNOWN].join(", ")}). Use \`filters\`, the shared filter list, for anything else`
         );
       }
-      if (value === undefined || value === null) continue;
+      if (value === undefined || value === null) {
+        // No date is no limit, like an empty one. On a field it said nothing,
+        // and a condition skipped returns the whole kind.
+        if (DATE_COLUMNS.has(field)) continue;
+        throw new QueryFilterParseError(
+          `"${key}" is compared with nothing (null). Name a value, or use \`filters\` with is_empty`
+        );
+      }
       out.push(
         ...(DATE_COLUMNS.has(field)
           ? dateWords(field, op, value)

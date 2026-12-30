@@ -85,6 +85,8 @@ describe("a find step's older filter", () => {
     expect(readStoredFilter(gather, ctx({ since: "2026-07-20" }))).toHaveLength(
       1
     );
+    expect(readStoredFilter({ createdAt: null })).toEqual([]);
+    expect(readStoredFilter({ createdAt: { $gte: null } })).toEqual([]);
     // Text that is no date used to be dropped: the whole kind came back.
     expect(() => readStoredFilter(gather, ctx({ since: "last week" }))).toThrow(
       /"last week" on "updatedAt" is not a date/
@@ -100,6 +102,9 @@ describe("a find step's older filter", () => {
   it.each<[string, unknown, RegExp]>([
     ["an unknown operator", { stage: { $like: "x" } }, /"\$like" on "stage"/],
     ["a list operator with no list", { stage: { $in: "x" } }, /takes a list/],
+    ["an empty condition", { stage: {} }, /has an empty condition/],
+    ["a null on a field", { client: null }, /compared with nothing/],
+    ["a null under an operator", { a: { $ne: null } }, /compared with nothing/],
     ["not JSON", "not json", /not valid JSON after templating.*unfiltered/],
     ["JSON that is no object", "[1]", /must be a JSON object, got an array/],
     ["a list", [], /must be an object or a JSON string/],

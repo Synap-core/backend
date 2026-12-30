@@ -452,6 +452,11 @@ describe("the older words keep their meaning, through the same compiler", () => 
     ["a range", { amount: { $gte: 5, $lt: 50 } }, ["won"]],
     ["$in: it filters now", { stage: { $in: ["won", "x"] } }, ["won"]],
     ["a field no kind declares", { extra: "x" }, ["none"]],
+    // A reference that came back empty: blank text, never the whole kind.
+    ["an empty text", '{"stage": "{{loop.item.id}}"}', ["blank"]],
+    ["an empty text no record holds", { extra: "" }, []],
+    ["$in of nothing", { stage: { $in: [] } }, []],
+    ["$in of an empty text", { stage: { $in: [""] } }, ["blank"]],
     ["an empty date: no limit", { updatedAt: { $gte: "" } }, ALL],
     ["a date", { updatedAt: { $gte: "2999-01-01" } }, []],
     ["another date", { createdAt: { $lt: "2999-01-01" } }, ALL],
@@ -468,6 +473,7 @@ describe("the older words keep their meaning, through the same compiler", () => 
       [{ stage: { $like: "w" } }, /not an operator/],
       [{ updatedAt: { $gte: "last week" } }, /is not a date/],
       [{ pin: "1" }, /secret/],
+      [{ stage: null }, /compared with nothing/],
       [{ amount: { $gte: "many" } }, /requires a number/],
     ] as const) {
       await expect(found({ filter: filter as never })).rejects.toThrow(why);
@@ -483,6 +489,18 @@ describe("the older words keep their meaning, through the same compiler", () => 
       out: { status: "skipped", reason: "only_values", property: "stage" },
     });
     expect((await start(ids.none, only)).ran).toBe(false);
+    const ranFor = async (values: string[]) => {
+      const ran: string[] = [];
+      for (const [name, id] of Object.entries(ids)) {
+        const one = await start(id, {
+          only: { property: "stage", in: values },
+        });
+        if (one.ran) ran.push(name);
+      }
+      return ran;
+    };
+    expect(await ranFor([])).toEqual([]);
+    expect(await ranFor([""])).toEqual(["blank"]);
     const unless = { unless: { property: "stage", present: true } };
     expect(await start(ids.won, unless)).toEqual({
       ran: false,
@@ -864,6 +882,7 @@ describe("the save doors", () => {
       ],
       [{ filters: [{ ...big, operator: "like" }] }, /filters\.0\.operator/],
       [{ filter: { stage: { $like: "w" } } }, /not an operator/],
+      [{ filter: { stage: null } }, /compared with nothing/],
       [{ filter: '{"updatedAt": {"$gte": "last week"}}' }, /is not a date/],
     ] as const) {
       await expect(saveFlow(data)).rejects.toThrow(why);
