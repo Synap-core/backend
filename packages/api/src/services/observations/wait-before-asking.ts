@@ -72,7 +72,8 @@ export const hasVerifiedCopy = async (
 export async function waitToAsk(
   fact: FactToAskAbout,
   holdTarget: string | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  waitMs: number = VERIFIED_COPY_WAIT_MS
 ): Promise<string | null> {
   if (await hasVerifiedCopy(fact)) return null;
   const { about } = acceptFactAbout({
@@ -110,7 +111,7 @@ export async function waitToAsk(
         // have their own Wait on it.
         subjectPart: fact.userId,
         until: {
-          date: new Date(now.getTime() + VERIFIED_COPY_WAIT_MS).toISOString(),
+          date: new Date(now.getTime() + waitMs).toISOString(),
         },
         then: { kind: "ask_about_fact", params: { fact } },
         origin: UNVERIFIED_FACT_WAIT_ORIGIN,
