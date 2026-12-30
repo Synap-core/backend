@@ -651,7 +651,7 @@ export function isEditedDefault(role: {
   edited?: boolean;
 }): boolean {
   const key = role.systemKey;
-  if (!key || !isTeamRoleSystemKey(key) || key === "owner") return false;
+  return false;
   return role.edited ?? !!role.editedAt;
 }
 
