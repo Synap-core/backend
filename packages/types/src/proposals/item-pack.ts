@@ -441,9 +441,9 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
   // What is shown is what would go: the stored counts speak only for a copy
   // that left its records out (a list row).
   const counted = Array.isArray(pack.items);
-  const stored = Array.isArray(pack.kinds) ? pack.kinds : [];
+  const kindRows = Array.isArray(pack.kinds) ? pack.kinds : [];
   const named = (row: DeletePackKindCount): DeletePackKindCount => {
-    const name = stored.find((k) => k?.kind === row.kind)?.name;
+    const name = kindRows.find((k) => k?.kind === row.kind)?.name;
     return typeof name === "string" ? { ...row, name } : row;
   };
   return {
