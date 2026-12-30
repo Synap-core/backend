@@ -86492,7 +86492,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				deps?: Record<string, string> | undefined;
 				description?: string | undefined;
-				expectedUpdatedAt?: Date | null | undefined;
 				externalHosts?: string[] | undefined;
 				icon?: string | undefined;
 				minSize?: {

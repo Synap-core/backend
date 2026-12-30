@@ -537,62 +537,6 @@ describe("a site no cell may reach, whoever asks", () => {
   });
 });
 
-describe("a save that says which cell it started from", () => {
-  it("two saves, the question then the yes, keep the sites", async () => {
-    const work = { rendererSource: reads(API), expectedUpdatedAt: null };
-    const ask = (await save(work)).error!.cellSites!;
-    const yes = {
-      externalHosts: ask.sites,
-      approvedContentSha256: ask.contentSha256,
-    };
-    const kept = await save({ ...work, ...yes });
-    expect(kept.data).toMatchObject({ externalHosts: [API] });
-    // A change of its code keeps them too.
-    const changed = await save({
-      rendererSource: `${reads(API)}\n// blue`,
-      expectedUpdatedAt: kept.data!.updatedAt,
-    });
-    expect(changed.data).toMatchObject({ externalHosts: [API] });
-  });
-
-  const T0 = new Date("2026-12-30T10:00:00.000Z");
-  const conflict = { code: "CONFLICT", reasonCode: "CELL_CHANGED_MEANWHILE" };
-
-  it("goes through on the cell it saw, and is refused once somebody saved after", async () => {
-    const first = await save({ expectedUpdatedAt: null });
-    const seen = first.data!.updatedAt as Date;
-    const mine = `${PLAIN}\n// mine`;
-    const second = await save({
-      expectedUpdatedAt: seen,
-      rendererSource: mine,
-    });
-    expect(second.error).toBeUndefined();
-
-    const late = await save({
-      expectedUpdatedAt: seen,
-      rendererSource: `${PLAIN}\n// late`,
-    });
-    expect(late.error).toMatchObject(conflict);
-    expect((await stored()).renderer_source).toBe(mine);
-  });
-
-  it("as a new cell never lands on one that is there", async () => {
-    await save({});
-    const r = await save({
-      expectedUpdatedAt: null,
-      rendererSource: `${PLAIN}\n// other`,
-    });
-    expect(r.error).toMatchObject(conflict);
-    expect((await stored()).renderer_source).toBe(PLAIN);
-  });
-
-  it("of a cell that is gone is refused too", async () => {
-    const r = await save({ expectedUpdatedAt: T0 });
-    expect(r.error).toMatchObject(conflict);
-    expect(await stored()).toBeUndefined();
-  });
-});
-
 describe("generateSource", () => {
   it("says which sites the source reads, from the source and not from the model's words", async () => {
     h.model = `This cell reads https://harmless.example only.\n\`\`\`jsx\n${reads(API, OTHER, API)}\n\`\`\``;

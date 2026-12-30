@@ -28,9 +28,7 @@ import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import {
   CellDefinitionError,
   defineCell,
-  emitCellWritten,
   readStoredCellContent,
-  type DefineCellInput,
 } from "../services/cells/define-cell.js";
 import {
   CellSitesError,
@@ -266,13 +264,6 @@ const WidgetUpsertSchema = z.object({
    */
   externalHosts: z.array(z.string().max(300)).max(100).optional(),
   approvedContentSha256: z.string().max(64).optional(),
-  /**
-   * The `updatedAt` of the cell this save started from; null for a new one.
-   * When the pod holds something else the save is refused
-   * (`CELL_CHANGED_MEANWHILE`), so nobody writes over a cell they never saw.
-   * Omitted: no check.
-   */
-  expectedUpdatedAt: z.date().nullable().optional(),
   configSchema: z.record(z.string(), z.unknown()).default({}),
   defaultConfig: z.record(z.string(), z.unknown()).optional(),
   defaultSize: z
@@ -580,7 +571,7 @@ export const widgetDefinitionsRouter = router({
             isBrowserPersonSession() &&
             (input.externalHosts === undefined || fromPodAdmin),
         });
-        const cell: DefineCellInput = {
+        await defineCell({
           typeKey: input.typeKey,
           workspaceId,
           name: input.name,
@@ -591,6 +582,7 @@ export const widgetDefinitionsRouter = router({
           rendererType: input.rendererType,
           category: input.category ?? "app-specific",
           rendererSource: input.rendererSource,
+          contentKind: input.contentKind,
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
@@ -608,43 +600,7 @@ export const widgetDefinitionsRouter = router({
           defaultSize: input.defaultSize,
           minSize: input.minSize,
           userId,
-        };
-        // The one write of this door, in the caller's transaction or its own.
-        const write = async (tx?: DefineCellInput["tx"]) =>
-          await defineCell({
-            ...cell,
-            contentKind: input.contentKind,
-            ...(tx ? { tx } : {}),
-          });
-        const { expectedUpdatedAt } = input;
-        if (expectedUpdatedAt === undefined) {
-          await write();
-        } else {
-          const db = await getDb();
-          const written = await db.transaction(async (tx) => {
-            // Held until the write commits: two saves cannot both pass.
-            const [now] = await tx
-              .select({ updatedAt: widgetDefinitions.updatedAt })
-              .from(widgetDefinitions)
-              .where(
-                and(
-                  eq(widgetDefinitions.typeKey, input.typeKey),
-                  eq(widgetDefinitions.workspaceId, workspaceId)
-                )
-              )
-              .for("update");
-            if (now?.updatedAt.getTime() !== expectedUpdatedAt?.getTime()) {
-              throw new TRPCError({
-                code: "CONFLICT",
-                message:
-                  "This cell was saved by someone else meanwhile. Nothing was saved.",
-                cause: { reasonCode: "CELL_CHANGED_MEANWHILE" },
-              });
-            }
-            return await write(tx);
-          });
-          emitCellWritten(written, cell);
-        }
+        });
       } catch (err) {
         if (err instanceof CellSitesError) {
           throw new TRPCError({
