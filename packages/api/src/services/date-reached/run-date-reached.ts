@@ -4,8 +4,9 @@
  * record, part the field) until the date; its `record_date` effect owes the
  * fact in the fire's own transaction.
  *
- * WHICH DATES: the declared temporal roles (`loadTemporalLinks`) of a record's
- * KIND. A role's (facet's) dates are not covered.
+ * WHICH DATES: the `at`, `start` and `end` roles (`loadTemporalLinks`) of a
+ * record's KIND. A `due` date is the status watcher's (`entity.signal`: late,
+ * approaching), never announced twice. A role's (facet's) dates are not covered.
  *
  * ARMED by the waits tick's `date_reached` coverage pass only, so no write
  * path has a hook: every date within a day either side of now. A date already
@@ -35,8 +36,6 @@ import { entityPropertyIndex, propertyDefs } from "@synap/database/schema";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import type { WaitEffectInTransaction } from "@synap/jobs/workers/waits.js";
-import { isTerminalLifecycleCategory } from "@synap-core/types/lifecycle";
-import type { LifecycleCategory } from "@synap-core/types/lifecycle";
 import { DAY_MS } from "@synap-core/types/time";
 import { DATE_REACHED_WAIT_ORIGIN, waitUntilOf } from "@synap-core/types/waits";
 import { loadTemporalLinks } from "../time-window/read-time-window.js";
@@ -56,10 +55,6 @@ const SCAN_CAP = 2000;
 /** Keyset of the last value read when the cap was reached (per process). */
 let cursor: { at: string; entityId: string; defId: string } | null = null;
 
-const isFinished = (role: string, category: string | null) =>
-  role === "due" &&
-  isTerminalLifecycleCategory(category as LifecycleCategory | null);
-
 /** THE `date_reached` COVERAGE PASS (the waits tick, every 5 minutes). */
 export async function coverDateReachedWaits(
   now: Date = new Date()
@@ -67,7 +62,7 @@ export async function coverDateReachedWaits(
   const { links } = await loadTemporalLinks(await getDb());
   const linkOf = new Map(
     links
-      .filter((l) => l.profileKind === "kind")
+      .filter((l) => l.profileKind === "kind" && l.role !== "due")
       .map((l) => [`${l.profileId}:${l.defId}`, l])
   );
   if (linkOf.size === 0) return { checked: 0, armed: 0 };
@@ -88,7 +83,6 @@ export async function coverDateReachedWaits(
       userId: entities.userId,
       workspaceId: entities.workspaceId,
       profileId: entities.profileId,
-      statusCategory: entities.statusCategory,
     })
     .from(idx)
     .innerJoin(entities, eq(entities.id, idx.entityId))
@@ -139,7 +133,6 @@ export async function coverDateReachedWaits(
     const link = linkOf.get(`${r.profileId}:${r.defId}`);
     if (!link || !r.value) continue;
     if (link.defWorkspaceId && link.defWorkspaceId !== r.workspaceId) continue;
-    if (isFinished(link.role, r.statusCategory)) continue;
     let timeZone = zones.get(r.userId);
     if (!timeZone) {
       timeZone = await personTimeZone(db, r.userId);
@@ -187,7 +180,6 @@ export const dateReachedWaitEffect: WaitEffectInTransaction = {
         workspaceId: entities.workspaceId,
         homeWorkspaceId: entities.homeWorkspaceId,
         profileSlug: entities.type,
-        statusCategory: entities.statusCategory,
         value: drizzleSql<
           string | null
         >`${entities.properties} ->> ${field}::text`,
@@ -207,9 +199,6 @@ export const dateReachedWaitEffect: WaitEffectInTransaction = {
     }
     if (until.at.getTime() < now.getTime() - LOOKBACK_MS) {
       return { status: "lost", outcomeCode: "missed" };
-    }
-    if (isFinished(role, record.statusCategory)) {
-      return { status: "lost", outcomeCode: "finished" };
     }
     const owed: OwedEvent = await oweEvent(tx, {
       subjectType: "entity",

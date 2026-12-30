@@ -244,14 +244,14 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
-  // A record's declared date (at | start | end | due) came, ONCE per record,
-  // field and value. A date already more than a day past stays quiet.
+  // A record's declared date (at | start | end) came, ONCE per record, field
+  // and value. A due date is `entity.signal` (late, approaching). A date already more than a day past stays quiet.
   ENTITY_DATE_REACHED: {
     type: "entity.date_reached.completed",
     label: "Date arrived",
     domain: "Entity",
     description:
-      "Runs once when a record's declared date arrives (a task's due date, an event's start or end).",
+      "Runs once when a record's own date arrives, such as an event's start or end.",
     filterKeys: ["profileSlug", "field", "role", "date"],
     subject: { type: "entity", id: "the entity" },
     payload: P.DateReachedPayload,

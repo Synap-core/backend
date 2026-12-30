@@ -75,7 +75,7 @@ function whenNoun(kinds: readonly string[], subject: string): string | null {
  *   ("entity.*", ["task"])                        → "Any task activity"
  *   ("invoice.update.completed", ["invoice"])     → "An invoice was updated"
  *   ("entity.transition.completed", [])           → "Something was moved"
- *   ("entity.date_reached.completed", ["task"])   → "A date on a task arrived"
+ *   ("entity.date_reached.completed", ["event"])  → "A date on an event arrived"
  *
  * `kinds` are the object kinds the rule concerns (profile slugs, else the
  * pattern's subject); several read "a person or company". Empty → the

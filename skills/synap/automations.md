@@ -32,7 +32,7 @@ Common patterns:
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
 
-`entity.date_reached.completed` runs once when a record's declared date (a task's due date, an event's start or end) arrives; filter on `profileSlug`, `role` (`at|start|end|due`) or `field`. A whole day arrives at the start of the owner's day; a date already more than a day past never fires, and a done or lost record's due date stays quiet.
+`entity.date_reached.completed` runs once when a record's declared date (an event's start or end) arrives; filter on `profileSlug`, `role` (`at|start|end`) or `field`. A whole day arrives at the start of the owner's day; a date more than a day past never fires. A DUE date is `entity.signal.completed` instead: `signal` is `approaching`, `late`, or `stuck` (too long in one status).
 
 Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
 

@@ -5,7 +5,7 @@
  *
  * Negative controls: drop the `known` check AND the fact's `dedupeKey` and
  * "fires once" goes red; drop the `until.ref` comparison and "a moved date"
- * does; drop `isFinished` in the effect and "finished" does; drop the
+ * does; drop the `due` exclusion and "a due date" does; drop the
  * `LOOKBACK_MS` floor and "an old date" does.
  *
  * What this CANNOT see: two real Postgres connections (PGlite serialises
@@ -63,7 +63,9 @@ const M0479 = readFileSync(
 const OWNER = randomUUID();
 const OTHER = randomUUID();
 const SPACE = randomUUID();
+const EVENT = randomUUID();
 const TASK = randomUUID();
+const D_START = randomUUID();
 const D_DUE = randomUUID();
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -75,29 +77,29 @@ const q = async <T = Record<string, unknown>>(
   params?: unknown[]
 ) => (await h.client!.query<T>(sql, params)).rows;
 
-async function task(
-  dueDate: string,
-  opts: { workspaceId?: string | null; category?: string } = {}
+async function event(
+  startDate: string,
+  opts: { workspaceId?: string | null; due?: boolean } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, version, status_category)
-     values ($1,$2,$3,$4,'task','Call them',$5::jsonb,1,$6)`,
+     values ($1,$2,$3,$4,$6,'Call them',$5::jsonb,1,'open')`,
     [
       id,
       OWNER,
       opts.workspaceId === undefined ? SPACE : opts.workspaceId,
-      TASK,
-      JSON.stringify({ dueDate }),
-      opts.category ?? "open",
+      opts.due ? TASK : EVENT,
+      JSON.stringify(opts.due ? { dueDate: startDate } : { startDate }),
+      opts.due ? "task" : "event",
     ]
   );
   return id;
 }
-const setDue = (id: string, dueDate: string) =>
+const setStart = (id: string, startDate: string) =>
   q(
-    `update entities set properties = jsonb_build_object('dueDate', $2::text) where id = $1`,
-    [id, dueDate]
+    `update entities set properties = jsonb_build_object('startDate', $2::text) where id = $1`,
+    [id, startDate]
   );
 const waitsOf = (id: string) =>
   q<{ id: string; state: string; outcome_code: string | null }>(
@@ -128,16 +130,16 @@ beforeAll(async () => {
     [OWNER, OTHER]
   );
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope) values ($1,'task','Task','kind','system','workspace')`,
-    [TASK]
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope) values ($1,'event','Event','kind','system','workspace'), ($2,'task','Task','kind','system','workspace')`,
+    [EVENT, TASK]
   );
   await q(
-    `insert into property_defs (id, slug, value_type) values ($1,'dueDate','date')`,
-    [D_DUE]
+    `insert into property_defs (id, slug, value_type) values ($1,'startDate','date'), ($2,'dueDate','date')`,
+    [D_START, D_DUE]
   );
   await q(
-    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role) values ($1,$2,false,0,false,'due')`,
-    [TASK, D_DUE]
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role) values ($1,$2,false,0,false,'start'), ($3,$4,false,0,false,'due')`,
+    [EVENT, D_START, TASK, D_DUE]
   );
   registerWaitEffect("record_date", dateReachedWaitEffect);
 }, 120_000);
@@ -150,7 +152,7 @@ beforeEach(async () => {
 
 describe("a record's declared date arrives", () => {
   it("fires once: one wait, one fact, never armed again", async () => {
-    const t = await task(iso(HOUR));
+    const t = await event(iso(HOUR));
     expect((await coverDateReachedWaits()).armed).toBe(1);
     expect((await coverDateReachedWaits()).armed).toBe(0);
     const [w] = await waitsOf(t);
@@ -165,22 +167,27 @@ describe("a record's declared date arrives", () => {
     expect(rest).toEqual([]);
     expect(fact).toMatchObject({ user_id: OWNER, workspace_id: SPACE });
     expect(fact!.payload.data).toMatchObject({
-      profileSlug: "task",
-      field: "dueDate",
-      role: "due",
+      profileSlug: "event",
+      field: "startDate",
+      role: "start",
     });
   });
 
   it("an old date, one far ahead and a value that is no date are never armed", async () => {
-    await task(iso(-3 * DAY));
-    await task(iso(3 * DAY));
-    await task("soon");
-    await task("2026-13-45");
+    await event(iso(-3 * DAY));
+    await event(iso(3 * DAY));
+    await event("soon");
+    await event("2026-13-45");
+    expect((await coverDateReachedWaits()).armed).toBe(0);
+  });
+
+  it("a due date is the status watcher's: never armed here", async () => {
+    await event(iso(HOUR), { due: true });
     expect((await coverDateReachedWaits()).armed).toBe(0);
   });
 
   it("today's whole day is due at once, for a record that belongs to no space", async () => {
-    const t = await task(new Date().toISOString().slice(0, 10), {
+    const t = await event(new Date().toISOString().slice(0, 10), {
       workspaceId: null,
     });
     expect((await coverDateReachedWaits()).armed).toBe(1);
@@ -189,10 +196,10 @@ describe("a record's declared date arrives", () => {
   });
 
   it("a moved date: the old wait owes nothing, the new date gets its own", async () => {
-    const t = await task(iso(HOUR));
+    const t = await event(iso(HOUR));
     await coverDateReachedWaits();
     const [old] = await waitsOf(t);
-    await setDue(t, iso(3 * HOUR));
+    await setStart(t, iso(3 * HOUR));
 
     expect(await fire(old!.id, at(HOUR + 1000))).toBe("superseded");
     expect(await facts()).toEqual([]);
@@ -202,21 +209,14 @@ describe("a record's declared date arrives", () => {
     expect(await facts()).toHaveLength(1);
   });
 
-  it("a deleted record, a finished one and a missed date end quietly", async () => {
-    const gone = await task(iso(HOUR));
-    const done = await task(iso(HOUR));
-    const late = await task(iso(HOUR));
-    const before = await task(iso(HOUR), { category: "done" });
-    expect((await coverDateReachedWaits()).armed).toBe(3);
-    expect(await waitsOf(before)).toEqual([]);
+  it("a deleted record and a missed date end quietly", async () => {
+    const gone = await event(iso(HOUR));
+    const late = await event(iso(HOUR));
+    expect((await coverDateReachedWaits()).armed).toBe(2);
     await q("update entities set deleted_at = now() where id = $1", [gone]);
-    await q("update entities set status_category = 'lost' where id = $1", [
-      done,
-    ]);
 
     for (const [id, when, code] of [
       [gone, at(HOUR + 1000), "record_gone"],
-      [done, at(HOUR + 1000), "finished"],
       [late, at(3 * DAY), "missed"],
     ] as const) {
       expect(await fire((await waitsOf(id))[0]!.id, when)).toBe("superseded");
@@ -226,7 +226,7 @@ describe("a record's declared date arrives", () => {
   });
 
   it("two racing passes and two racing evaluations owe one fact", async () => {
-    const t = await task(iso(HOUR));
+    const t = await event(iso(HOUR));
     await Promise.all([coverDateReachedWaits(), coverDateReachedWaits()]);
     const [w, ...more] = await waitsOf(t);
     expect(more).toEqual([]);
@@ -258,12 +258,12 @@ describe("a record's declared date arrives", () => {
           owner,
           JSON.stringify({
             eventPattern: "entity.date_reached.completed",
-            filters: { profileSlug: "task" },
+            filters: { profileSlug: "event" },
           }),
         ]
       );
     }
-    const t = await task(iso(HOUR), { workspaceId: null });
+    const t = await event(iso(HOUR), { workspaceId: null });
     await coverDateReachedWaits();
     await fire((await waitsOf(t))[0]!.id, at(HOUR + 1000));
     const [fact] = await facts();
