@@ -8,7 +8,9 @@ import {
   eq,
   focusSessions,
   inArray,
+  isNotNull,
   needsYouItems,
+  proposals,
 } from "@synap/database";
 import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
 import { isUuid } from "@synap-core/types/property-render";
@@ -67,6 +69,30 @@ function toAttentionRow(
   };
 }
 
+/** The one value they all share, or null. */
+const oneOf = (values: Array<string | undefined>): string | null =>
+  new Set(values).size === 1 ? (values[0] ?? null) : null;
+
+/**
+ * request id → the project the request itself names (`proposals.project_id`).
+ * A request that names none has none here, whatever its session's is: a
+ * project's count reads the request's own (`buildProposalScopeConditions`).
+ * Read for the requests a card samples (its newest 20).
+ */
+async function requestProjects(
+  signals: readonly Signal[]
+): Promise<Map<string, string>> {
+  const ids = signals.flatMap((s) =>
+    s.kind === "proposal-cluster" ? (s.proposalIds ?? []) : []
+  );
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: proposals.id, projectId: proposals.projectId })
+    .from(proposals)
+    .where(and(inArray(proposals.id, ids), isNotNull(proposals.projectId)));
+  return new Map(rows.map((r) => [r.id, r.projectId!]));
+}
+
 /**
  * One person's signals as rows, each with the space, project and goal of its
  * session. ONE placement for a fact's recompute and the tick's read, so the
@@ -100,9 +126,11 @@ export async function placeSignals(
         )
     : [];
   const byId = new Map(sessions.map((s) => [s.id, s]));
+  const named = await requestProjects(signals);
   return signals.map((signal) => {
     const session = byId.get(sessionIdOfSignal(signal) ?? "");
     const own = PERSON_KINDS.includes(signal.kind);
+
     return toAttentionRow(signal, {
       attentionKey: own ? personKey(userId, signal.id) : signal.id,
       userId,
@@ -110,7 +138,10 @@ export async function placeSignals(
       workspaceId: own
         ? (spaces.get(signal.id) ?? null)
         : (session?.workspaceId ?? null),
-      projectId: session?.projectId ?? null,
+      projectId:
+        signal.kind === "proposal-cluster"
+          ? oneOf((signal.proposalIds ?? []).map((id) => named.get(id)))
+          : (session?.projectId ?? null),
       trackId: session?.trackId ?? null,
       subjectType: own
         ? (signal.target?.kind ?? null)

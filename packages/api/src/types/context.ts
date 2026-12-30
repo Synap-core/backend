@@ -283,4 +283,12 @@ export interface Context {
    * (`services/signals/attention-share.ts`).
    */
   freshAttention?: true;
+  /**
+   * INTERNAL CHANNEL, never from a request. Set by the reader that fills the
+   * stored needs-you list (`readNeedsYouForStore`): `proposals.groups` and
+   * `notifCenter.list` then answer their whole list, read in bounded pages
+   * (`utils/pages-by-id.ts`), not one page of it. A door never sets it: a
+   * person's or an agent's reply stays a page.
+   */
+  wholeList?: true;
 }
