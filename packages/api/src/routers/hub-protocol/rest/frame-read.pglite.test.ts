@@ -706,6 +706,21 @@ describe("a renderer bundle's cell reads only the bundle's declared read ops", (
     });
   });
 
+  it("the members read the bundle does not declare (relations.members): 403 FRAME_READ_UNDECLARED, nothing answered", async () => {
+    const res = await read({
+      surface,
+      op: "relations.members",
+      params: { id: PAGE, limit: 10, offset: 0 },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: false,
+      declared: true,
+    });
+  });
+
   it("the op the bundle declares (entities.list): answered as the viewer", async () => {
     const res = await read({
       surface,
