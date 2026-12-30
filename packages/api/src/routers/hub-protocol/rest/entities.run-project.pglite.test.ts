@@ -253,7 +253,8 @@ beforeAll(async () => {
         k.id,
         k.principal,
         OWNER,
-        "{entity.*.read,entity.person.create}",
+        // Filing needs the project to be readable by the key.
+        "{entity.*.read,entity.person.create,project.read}",
         `{${CRM}}`,
       ]
     );
