@@ -88189,12 +88189,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		createInvite: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				email: string;
-				role: "admin" | "editor" | "viewer";
+				role?: "admin" | "editor" | "viewer" | undefined;
+				teamRoleId?: string | undefined;
 				type: "workspace";
 				workspaceId: string;
 			} | {
 				email: string;
 				role?: "admin" | "editor" | "viewer" | undefined;
+				teamRoleId?: string | undefined;
 				type: "pod";
 			};
 			meta: object;
