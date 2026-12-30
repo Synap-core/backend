@@ -40,6 +40,11 @@ import {
   frameCspMode,
   isSheetRequest,
 } from "./lib/frame-csp";
+import {
+  connectFramePolicy,
+  connectFrameTrust,
+  isConnectFrameRequest,
+} from "./lib/connect-frame";
 import { gateAnswers } from "./lib/gate-cache";
 import {
   PUBLIC_COPY_RESPONSE_HEADERS,
@@ -130,7 +135,12 @@ function withFrameCsp(res: NextResponse, req: NextRequest): NextResponse {
   for (const header of frameCspHeaders(
     frameCspMode(process.env[FRAME_CSP_ENV]),
     sheet,
-    frameAncestorsRule(process.env[FRAME_ANCESTORS_ENV])
+    frameAncestorsRule(process.env[FRAME_ANCESTORS_ENV]),
+    // The one route that may frame the broker's Connect UI (an app's person
+    // connecting a tool): its origin only. Every other page: `'none'`.
+    isConnectFrameRequest(req.nextUrl.pathname, req.nextUrl.searchParams)
+      ? connectFramePolicy(connectFrameTrust(process.env))
+      : undefined
   )) {
     res.headers.set(header.name, header.value);
   }

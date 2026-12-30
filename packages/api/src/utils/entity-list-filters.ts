@@ -92,7 +92,8 @@ export async function assertAggregateFields(args: {
   profileSlug: string;
   kindProfileIds: readonly string[];
   workspaceId: string | null | undefined;
-  field: string;
+  /** Absent: `fn: "count"` reads no number. */
+  field?: string;
   dateField?: string;
 }): Promise<void> {
   const { profileSlug, kindProfileIds, workspaceId, field, dateField } = args;
@@ -103,7 +104,7 @@ export async function assertAggregateFields(args: {
   }
   const declared = await declaredValueTypes(kindProfileIds, workspaceId);
   for (const [slug, wanted] of [
-    [field, "number"],
+    ...(field !== undefined ? [[field, "number"] as const] : []),
     ...(dateField ? [[dateField, "date"] as const] : []),
   ] as const) {
     const types = declared.get(slug);
