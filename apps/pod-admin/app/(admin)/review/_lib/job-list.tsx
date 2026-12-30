@@ -1,0 +1,266 @@
+"use client";
+
+/**
+ * "Ready for your yes" (founder, 30 Dec 2026, design C): one line per job, its
+ * name, one sentence of what it changes, "Read the N" and "Approve N". The
+ * confirm of a job takes the place of its line (`SweepConfirmPanel`). The
+ * grouping is `review-jobs.ts`; each request is drawn by the page's own row.
+ */
+
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import { Button } from "@heroui/react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import type { Locale, TFunction } from "@synap-core/types/i18n";
+import {
+  resolveObjectNounPlural,
+  nounInSentence,
+} from "@synap-core/types/vocabulary";
+import { openIn } from "../../../../lib/open-in";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { objectViewsT } from "../../../_lib/object/views/copy";
+import {
+  requestReading,
+  sweepMarkOf,
+  type SweepRow,
+} from "../../../_lib/object/views/proposed-sweep";
+import {
+  changeCounts,
+  changesSentence,
+  type SweepConfirm,
+} from "../../../_lib/object/views/sweep-confirm-model";
+import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
+import { en, fr } from "./copy";
+import { requestsOf, type JobGroup } from "./review-jobs";
+import type { ReviewRow } from "./review-rows";
+
+const CATALOGS = { en, fr };
+
+/** Requests drawn at once in an open job; the rest behind "Show N more". */
+const PAGE = 50;
+/** What cannot be undone, named on the line; the rest is counted. */
+const FOREVER_NAMED = 2;
+
+const capital = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
+
+/** A group's name, in the reader's language. */
+export function jobGroupTitle(
+  group: Pick<JobGroup, "name">,
+  t: TFunction<typeof en>,
+  locale: Locale
+): string {
+  const { name } = group;
+  switch (name.kind) {
+    case "session":
+      return name.title ?? t("job.unnamed");
+    case "asker":
+      return t("job.askedBy", { name: name.title });
+    case "unfiled":
+      return t("job.unfiled");
+    case "small":
+      return t("job.small", { n: name.jobs });
+    case "project":
+      return name.title ?? t("project.another");
+    case "no-project":
+      return t("project.none");
+    case "change":
+      return name.act === "release"
+        ? t("kind.release")
+        : capital(
+            t(`kind.${name.act}`, {
+              noun: nounInSentence(
+                resolveObjectNounPlural(name.object, locale)
+              ),
+            })
+          );
+  }
+}
+
+export function JobList({
+  groups,
+  requests,
+  confirming,
+  busy,
+  onAsk,
+  onConfirm,
+  onCancel,
+  renderRow,
+}: {
+  groups: readonly JobGroup[];
+  requests: ReadonlyMap<string, SweepRow>;
+  /** The job whose confirm is open, and what it was counted from. */
+  confirming: { key: string; confirm: SweepConfirm } | null;
+  busy: boolean;
+  /** "Approve N" was pressed: count it, then ask. */
+  onAsk: (group: JobGroup) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+  renderRow: (row: ReviewRow) => ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  return (
+    <ul
+      data-job-list=""
+      className="divide-y divide-foreground/10 rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10"
+    >
+      {groups.map((group) => {
+        const title = jobGroupTitle(group, t, locale);
+        return (
+          <li key={group.key} data-job={group.key} className="px-4 py-3">
+            {confirming?.key === group.key ? (
+              <SweepConfirmPanel
+                confirm={confirming.confirm}
+                name={title}
+                busy={busy}
+                onConfirm={onConfirm}
+                onCancel={onCancel}
+              />
+            ) : (
+              <JobLine
+                group={group}
+                title={title}
+                requests={requestsOf(group.rows, requests)}
+                open={openKey === group.key}
+                busy={busy}
+                onToggle={() =>
+                  setOpenKey(openKey === group.key ? null : group.key)
+                }
+                onAsk={() => onAsk(group)}
+                renderRow={renderRow}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function JobLine({
+  group,
+  title,
+  requests,
+  open,
+  busy,
+  onToggle,
+  onAsk,
+  renderRow,
+}: {
+  group: JobGroup;
+  title: string;
+  requests: readonly SweepRow[];
+  open: boolean;
+  busy: boolean;
+  onToggle: () => void;
+  onAsk: () => void;
+  renderRow: (row: ReviewRow) => ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const tv = objectViewsT();
+  const locale = useConsoleLocale();
+  const n = group.rows.length;
+  const forever = requests
+    .filter((r) => sweepMarkOf(r) === "irreversible")
+    .map((r) => requestReading(r).heading);
+  const href = group.door
+    ? openIn({
+        kind: "object",
+        objectKind: group.door.kind,
+        id: group.door.id,
+      }).href
+    : null;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="break-words type-body font-medium text-foreground">
+            {href ? (
+              <Link
+                href={href}
+                className="rounded-sm underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
+          </h3>
+          <p data-job-says="" className="type-caption text-foreground/75">
+            {capital(changesSentence(changeCounts(requests), tv, locale))}
+            {forever.length > 0 && (
+              <span data-job-forever="" className="text-status-down">
+                {" "}
+                {t("job.forever", {
+                  n: forever.length,
+                  names:
+                    forever.slice(0, FOREVER_NAMED).join(", ") +
+                    (forever.length > FOREVER_NAMED ? "…" : ""),
+                })}
+              </span>
+            )}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="shrink-0"
+          isDisabled={busy}
+          onPress={onAsk}
+          aria-label={t("job.approveFrom", { n, name: title })}
+        >
+          {tv("sweep.confirm.go", { n })}
+        </Button>
+      </div>
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        className="-ml-2 mt-1 px-2 text-foreground/70"
+        startContent={<Chevron aria-hidden className="h-3.5 w-3.5" />}
+        aria-expanded={open}
+        aria-label={
+          open
+            ? t("job.hideFrom", { name: title })
+            : t("job.readFrom", { n, name: title })
+        }
+        onPress={onToggle}
+      >
+        {open ? t("job.hide") : t("job.read", { n })}
+      </Button>
+      {open && <JobRequests rows={group.rows} renderRow={renderRow} />}
+    </>
+  );
+}
+
+/** The requests of an open job, a page at a time. */
+function JobRequests({
+  rows,
+  renderRow,
+}: {
+  rows: readonly ReviewRow[];
+  renderRow: (row: ReviewRow) => ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const [shown, setShown] = useState(PAGE);
+  const more = Math.min(PAGE, rows.length - shown);
+  return (
+    <div data-job-requests="" className="mt-1 flex flex-col">
+      {rows.slice(0, shown).map(renderRow)}
+      {more > 0 && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          className="self-start"
+          onPress={() => setShown((s) => s + PAGE)}
+        >
+          {t("list.showMore", { n: more })}
+        </Button>
+      )}
+    </div>
+  );
+}

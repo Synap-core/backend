@@ -81,6 +81,7 @@ import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { DRAWER_CATALOGS, NAME_MARK, drawerT } from "./drawer-copy";
 import type { AskSlot } from "./ask-detail";
 import type { ReviewDetail } from "./review-rows";
+import { OffersAskChange } from "../../../_lib/request/offers-ask-change";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
 
@@ -134,14 +135,20 @@ interface ReviewFrameProps {
   liveAsk: AskSlot | null;
   /** An open ask was answered, done or handed back. */
   onAskSettled: () => void;
+  /** Fill the window (a phone). */
+  full?: boolean;
   /** The page's context read; absent where no page read it (a test, a host). */
   storyContext?: ReviewStoryContext;
 }
 
 export type DetailProps = Omit<ReviewFrameProps, "open"> & { open: OpenReview };
 
-/** Below `lg`: the decision in a modal drawer over the list. */
-export function ReviewDrawer({ open, ...rest }: ReviewFrameProps) {
+/** The decision in a drawer over the page; the whole screen on a phone. */
+export function ReviewDrawer({
+  open,
+  full = false,
+  ...rest
+}: ReviewFrameProps) {
   const rt = useT(REQUEST_CATALOGS);
   return (
     <DetailDrawer
@@ -163,7 +170,7 @@ export function ReviewDrawer({ open, ...rest }: ReviewFrameProps) {
           />
         ) : undefined
       }
-      size="lg"
+      size={full ? "full" : "lg"}
     >
       {open && <ReviewDetail open={open} {...rest} />}
     </DetailDrawer>
@@ -710,18 +717,20 @@ function ProposalBody({
   // The review draws provenance, the change, why, the decision and the one
   // "Advanced" itself; the drawer adds nothing but its frame.
   return (
-    <ProposalReviewBody
-      proposal={p}
-      sourceExits={sourceExits}
-      sourceState={sourceState}
-      workspaceName={workspaceName}
-      onDecided={() => {
-        afterDecision();
-        void query.refetch();
-      }}
-      barClassName={DECISION_BAR_PIN}
-      story={story}
-    />
+    <OffersAskChange.Provider value>
+      <ProposalReviewBody
+        proposal={p}
+        sourceExits={sourceExits}
+        sourceState={sourceState}
+        workspaceName={workspaceName}
+        onDecided={() => {
+          afterDecision();
+          void query.refetch();
+        }}
+        barClassName={DECISION_BAR_PIN}
+        story={story}
+      />
+    </OffersAskChange.Provider>
   );
 }
 
