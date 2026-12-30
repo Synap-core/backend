@@ -32,6 +32,7 @@
  */
 
 import { parseProfilePresentation } from "@synap-core/types/presentation";
+import type { RecordClause } from "@synap-core/types/automations";
 import { readSpaceBrief } from "@synap-core/types/space-brief";
 import {
   podLocalGuidanceProblem,
@@ -400,6 +401,7 @@ export async function workspaceToPackageDefinition(opts: {
           eventPattern: trig.eventPattern as string | undefined,
           cron: trig.cron as string | undefined,
           filters: trig.filters as Record<string, unknown> | undefined,
+          record: trig.record as RecordClause | undefined,
         },
         flow: flow
           ? {
