@@ -156,6 +156,7 @@ import { registerSetupRoutes } from "../../../routers/hub-protocol/rest/setup.js
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { loadReadableDocument } from "../../../utils/document-edit-access.js";
 import { documentDeleteRefusal } from "../../document-delete/delete-document.js";
+import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 import { frameRead } from "../../surfaces/frame-read.js";
 import { readPublishedShare } from "../public-read.js";
 import { revokePageSharesOf } from "../page-share-rows.js";
@@ -1231,6 +1232,52 @@ describe("an agent", () => {
     expect(cpCalls.map((c) => c.body)).toEqual([
       expect.objectContaining({ email, inviterName: "Ada Owner" }),
     ]);
+  });
+
+  it("is approved as it was filed: a revision is refused and changes nothing", async () => {
+    const email = "as.filed@example.test";
+    await agent().sharePage({ documentId: PAGE, versionId: V1, email });
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, agent_user_id) values ($1,$2,'share',$3,'create','pending',$4::jsonb,$5,$6,$5)`,
+      [
+        id,
+        W,
+        PAGE,
+        JSON.stringify({
+          targetType: "share",
+          changeType: "create",
+          data: h.gateCalls.at(-1)!.data,
+        }),
+        AG,
+        A,
+      ]
+    );
+    const other = await addVersion(9, "another version");
+    expect(
+      await codeOf(
+        mergeProposalRevision({
+          proposalId: id,
+          actorId: A,
+          actingAgentUserId: AG,
+          patch: { kind: "inner", fields: { versionId: other } },
+        })
+      )
+    ).toBe("BAD_REQUEST");
+    const { rows } = await q<{ data: { data: unknown } }>(
+      `select data from proposals where id=$1`,
+      [id]
+    );
+    await approve(rows[0]!.data.data);
+    expect(
+      (
+        await q(
+          `select published_document_version_id as pin from resource_shares where grantee_email=$1`,
+          [email]
+        )
+      ).rows
+    ).toEqual([{ pin: V1 }]);
+    await q(`delete from document_versions where id=$1`, [other]);
   });
 
   it("the approver is told when the invitation's email did not go", async () => {
