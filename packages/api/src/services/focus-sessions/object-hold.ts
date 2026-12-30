@@ -145,8 +145,8 @@ async function heldBy(
   const session = await readableSession(holder.sessionId, reader);
   return refused(
     session
-      ? `Already in the charge of session "${resolveSessionTitle(session)}" (${session.id}). Nothing was changed.`
-      : "Already in the charge of another agent. Nothing was changed."
+      ? `Already in charge: session "${resolveSessionTitle(session)}" (${session.id}). Nothing was changed.`
+      : "Already in charge: another agent. Nothing was changed."
   );
 }
 

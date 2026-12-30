@@ -153,7 +153,7 @@ async function assertViewTrusted(
 }
 
 /** A person only: an agent's key and a connected app's sign-in are refused. */
-function assertPerson(ctx: CallerCtx): void {
+export function assertPerson(ctx: CallerCtx): void {
   if (ctx.agentUserId) {
     throw refuse(
       "FORBIDDEN",
