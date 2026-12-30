@@ -5,8 +5,8 @@
  * for an automation whose person may read it.
  *
  * Proved through the REAL `handleAutomationTriggerMatch` against PGlite.
- * Stubbed: the pg-boss transport, the process engine. Not covered: the
- * executor; the dry-run half is `dry-run.automation.pglite.test.ts`.
+ * Stubbed: the pg-boss transport. Not covered: the executor; the dry-run half
+ * is `dry-run.automation.pglite.test.ts`.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -30,7 +30,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const logger = { logQuery: (sql: string) => void h.queries.push(sql) };
   return { ...actual, db: drizzle(client, { schema, logger }) };
 });
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({
     send: async (queue: string, payload: { automationId: string }) => {
       h.sent.push({ queue, automationId: payload.automationId });
@@ -38,54 +39,9 @@ vi.mock("@synap/events", () => ({
     },
   }),
 }));
-vi.mock("../../utils/process-sync.js", () => ({
-  syncProcessOnEvent: async () => undefined,
-}));
 
-import { is, SQL } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
-import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function sqlDefault(d: unknown): string {
-  if (is(d, SQL)) {
-    return (d as SQL).queryChunks
-      .map((c) => {
-        const v = (c as { value?: unknown }).value;
-        return Array.isArray(v) ? v.join("") : "";
-      })
-      .join("");
-  }
-  if (typeof d === "string") return `'${d.replace(/'/g, "''")}'`;
-  if (typeof d === "number" || typeof d === "boolean") return String(d);
-  if (d && typeof d === "object") return `'${JSON.stringify(d)}'::jsonb`;
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const def =
-      !c.hasDefault ||
-      (c.default !== null &&
-        typeof c.default === "object" &&
-        !is(c.default, SQL) &&
-        !/^json/.test(type))
-        ? ""
-        : sqlDefault(c.default);
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def ? ` default ${def}` : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
+import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -167,9 +123,7 @@ const recordReads = () =>
   h.queries.filter((s) => s.startsWith('select "properties", coalesce')).length;
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(
     "create unique index automation_claims_uniq on automation_claims (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)"
   );
