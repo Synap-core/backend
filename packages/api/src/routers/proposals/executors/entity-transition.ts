@@ -19,6 +19,8 @@ import {
   moveStatus,
   type MoveStatusResult,
 } from "../../../services/lifecycle/move-status.js";
+import { statusWriteFrom } from "../../../services/lifecycle/status-write-floor.js";
+import { REACTION_PROPOSAL_AUTHOR } from "../../../services/reactions/proposal-author.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 import { APPLIED_MOVE_KEY } from "../applied-move.js";
@@ -94,6 +96,26 @@ export function registerEntityTransitionExecutors(): void {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message: `${resolved.reason} Nothing was changed.`,
+        });
+      }
+      // Whoever asked for it, or whose AI did, must still be allowed to move it:
+      // a role taken off since ends that. Never the approver, who may decide a
+      // request about something they do not move themselves (a pod admin). The
+      // gate stamps who asked (`sourceId`); an automation's request has nobody
+      // there, and a reaction's was asked for by nobody.
+      if (
+        typeof raw.sourceId === "string" &&
+        proposal.createdBy !== REACTION_PROPOSAL_AUTHOR &&
+        !(await statusWriteFrom(
+          resolved.target,
+          raw.sourceId,
+          proposal.workspaceId ?? null
+        ))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Whoever asked for this may no longer change this status. Nothing was changed.",
         });
       }
       const standing = resolved.target.current;

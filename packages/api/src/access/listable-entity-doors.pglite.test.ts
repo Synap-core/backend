@@ -1002,6 +1002,8 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
     "one created record, by id: whether a rule's field filter matches it, for an owner who may read it; its row goes to nobody, not even the run",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
+  "workers/closed-files-in-search.ts":
+    "finds which files to take out of search, by the mark a migration left on them: it shows no record to anybody, and what it counts is a number",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

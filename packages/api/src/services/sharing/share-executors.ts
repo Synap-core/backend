@@ -306,6 +306,12 @@ export function registerShareExecutors(): void {
             (typeof expiresAt === "string" &&
               !Number.isNaN(Date.parse(expiresAt))));
         if (!valid) throw refuse("the stored page share request is malformed.");
+        const { pageFingerprint } = inner;
+        if (typeof pageFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the page was when it was asked. Reject it and ask to share the page again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose page this is cannot be established."
@@ -321,6 +327,7 @@ export function registerShareExecutors(): void {
             typeof expiresAt === "string" ? new Date(expiresAt) : expiresAt,
         });
         const shared = await applyPageShare(database, plan, {
+          askedFingerprint: pageFingerprint,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           agentApiKeyId:

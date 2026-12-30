@@ -34,6 +34,7 @@ import {
   workspaceMembers,
   workspaces,
   type KeyGrant,
+  ownsSpaceWhere,
 } from "@synap/database";
 import { permits } from "@synap/governance-policy/grants";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -262,7 +263,7 @@ async function readsWorkspace(
   const ownedOrPodReadable = await db.query.workspaces.findFirst({
     where: and(
       eq(workspaces.id, workspaceId),
-      or(eq(workspaces.ownerId, p.userId), podVisibleWorkspaceWhere(p.userId))
+      or(ownsSpaceWhere(p.userId), podVisibleWorkspaceWhere(p.userId))
     ),
     columns: { id: true },
   });

@@ -958,6 +958,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "connector.auth.expired": "account",
   "agent.task_failed": "source",
   "automation.notification": "source",
+  "automation.conversation_left_out": "source",
   "automation.broken": "source",
   "pod.update_available": UPDATES,
   "pod.update_rollback_failed": UPDATES,
