@@ -46,6 +46,7 @@
  * and idempotency are the door's, not re-implemented here.
  */
 
+import { questionForThePerson } from "./asks-the-person.js";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
@@ -582,6 +583,19 @@ export async function postComment(
       message:
         "A comment names either an anchor (new thread) or a parent (reply)",
     });
+  }
+  // An AGENT's new comment (a thread's root) that asks the person something is
+  // buried there: refused before anything is posted, with the fix. A question
+  // goes in as kind `question`, which files it on a session the person
+  // answers. A REPLY is a conversation the person is already in: untouched.
+  if (params.agentUserId && !params.parentId) {
+    const asked = questionForThePerson(content);
+    if (asked) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `NOTHING WAS POSTED. This comment asks the person something ("${asked.length > 120 ? `${asked.slice(0, 119)}…` : asked}"), where they cannot answer it. Send it with kind "question" (and an optional ask) and comment.anchor on the passage: that files it as a question on the session shown at that passage.`,
+      });
+    }
   }
 
   // The door's session-roster semantics: a human door honours a roster seat,

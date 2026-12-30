@@ -100,7 +100,8 @@ interface LifecycleRequirementBase {
  *    `out` from the thing or `in` to it, counting only the other ends the
  *    reader may read;
  *  - `property`: the property `property` is present (not empty) on the thing
- *    (or, for a role, on the role it wears), or one of `in` when given.
+ *    (or, for a role, on the role it wears), or one of `in` when given. A
+ *    list of properties is met by any ONE of them ("a file or a link").
  */
 export type LifecycleOptionRequirement = LifecycleRequirementBase &
   (
@@ -113,12 +114,22 @@ export type LifecycleOptionRequirement = LifecycleRequirementBase &
       }
     | {
         kind: "property";
-        /** A property slug (`linkedinUrl`, `amount`). */
-        property: string;
+        /**
+         * A property slug (`linkedinUrl`, `amount`), or a list of them, of
+         * which any one is enough (`["file", "link"]`).
+         */
+        property: string | string[];
         /** The values that satisfy it; absent ⇒ any non-empty value. */
         in?: string[];
       }
   );
+
+/** The properties a `property` requirement names: any one of them meets it. */
+export function requirementProperties(
+  r: Extract<LifecycleOptionRequirement, { kind: "property" }>
+): string[] {
+  return Array.isArray(r.property) ? r.property : [r.property];
+}
 
 /**
  * A step's declared wait. `on` is a hold's own value set (`HOLD_ON`): no new

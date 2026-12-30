@@ -61,7 +61,7 @@ import {
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { stampDocumentAskAnchors } from "../../services/focus-sessions/slot-anchor.js";
-import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
+import { assertNoBuriedAsk } from "../../services/document-patch/ask-nudge.js";
 import {
   documentHomeFor,
   onceApproved,
@@ -390,6 +390,10 @@ export const documentsRouter = router({
       if (askText !== null && !actingAgent) {
         assertNoUnfiledAskDefinition([askText], null, "write", "document");
       }
+      // A question buried in prose, or a pointer elsewhere for the questions,
+      // in an agent's document: refused before anything is written, with the
+      // fix (`ask-nudge.ts`). A person's write is never refused.
+      if (askText !== null) assertNoBuriedAsk(Boolean(actingAgent), [askText]);
       const requestedEvent = await auditLog({
         subjectType: "document",
         action: "create",
@@ -503,14 +507,6 @@ export const documentsRouter = router({
         ...(slotClaimWarning ? [slotClaimWarning] : []),
         ...pageWarnings,
       ];
-      // A question for the person written as prose, with no ask block in the
-      // document: one advisory line, never a refusal (`ask-nudge.ts`).
-      const nudge =
-        actingAgent &&
-        !input.url &&
-        normalizeDocumentType(input.type, "markdown") === "markdown"
-          ? askNudgeFor([input.content ?? ""])
-          : null;
       const waitsForSpace =
         "proposalId" in perm && home.fromSession
           ? " It waits for a yes: that space's rules decide what an AI may write there. With `workspaceId: null` it is kept for the person alone, under the pod's own rules."
@@ -522,7 +518,6 @@ export const documentsRouter = router({
             }
           : {}),
         ...(warnings.length > 0 ? { warnings } : {}),
-        ...(nudge ? { nudge } : {}),
       };
 
       if ("proposalId" in perm) {

@@ -37,7 +37,8 @@ export const IS_ONLY_TOOL_TOKENS: Record<string, string> = {
   get_profile:
     "in-app assistant only; list_profiles returns each kind's fields",
   get_bento_schema: "in-app assistant only (workspace layout read)",
-  focus_surface: "in-app assistant only (drives the user's open screen)",
+  focus_surface:
+    "in-app assistant only; from an agent door use show_surface (the person's screen)",
   link_entity_to_thread:
     "in-app assistant only (binds the current chat thread)",
   link_document_to_thread:

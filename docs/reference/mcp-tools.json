@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 147,
+  "toolCount": 148,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -110,6 +110,7 @@
     "build": [
       "synap_find_surfaces",
       "synap_inspect_surface",
+      "synap_show_surface",
       "synap_create_cell",
       "synap_promote_cell_to_renderer",
       "synap_create_surface",
@@ -6293,6 +6294,82 @@
           }
         },
         "required": ["kind"]
+      }
+    },
+    {
+      "name": "synap_show_surface",
+      "title": "Show it on screen",
+      "group": "build",
+      "annotations": {
+        "title": "Show it on screen",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Open something on the person's own screen, now: their Synap desktop app opens it in a window, without taking their keyboard. Use it for a question, a plan or a result they must see now; one thing at a time, never on every turn, and still say the answer in your reply. It shows only what you can read, at most 5 a minute. Returns shown: sent_to_screen (not proof they saw it), no_screen (give them the link instead) or unknown.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "enum",
+          "required": true,
+          "description": "What it is. marketplace = a package; place = a page of the pod.",
+          "enum": [
+            "document",
+            "view",
+            "entity",
+            "cell",
+            "session",
+            "proposal",
+            "playbook",
+            "channel",
+            "project",
+            "marketplace",
+            "place"
+          ]
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Its id; for cell its type key, for marketplace its slug, for place one of home, approvals, notifications, sessions, projects, documents, automations, marketplace, keys, connections, settings."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "document",
+              "view",
+              "entity",
+              "cell",
+              "session",
+              "proposal",
+              "playbook",
+              "channel",
+              "project",
+              "marketplace",
+              "place"
+            ],
+            "description": "What it is. marketplace = a package; place = a page of the pod."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id; for cell its type key, for marketplace its slug, for place one of home, approvals, notifications, sessions, projects, documents, automations, marketplace, keys, connections, settings."
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"]
       }
     },
     {
