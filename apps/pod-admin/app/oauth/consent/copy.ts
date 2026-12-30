@@ -354,8 +354,11 @@ export const en = {
     "This app asks for nothing a pod app can be given (it declared no permission it requested).",
   "signIn.wholeAccount": "The whole pod",
   "object.assistantWork": "Jobs",
+  "actsAs.deleting": "deleting, ",
+  "actsAs.noteUntrustedAsks":
+    "If you turn on approving everyday changes with a tap, it takes effect only once an admin of this pod trusts {name}.",
   "actsAs.noteTrustedAsks":
-    "{name} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap. If you turn it on, you can approve everyday changes with a tap in {name}. Sending, deleting, sharing or paying always goes through Synap's own page. {cannot} You can sign it out any time from Connected.",
+    "{name} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap. If you turn it on, you can approve everyday changes with a tap in {name}. Sending, {deleting}sharing or paying always goes through Synap's own page. {cannot} You can sign it out any time from Connected.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -384,7 +387,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {des fiches (# type)} other {des fiches (# types)}}",
   "can.more":
     "{n, plural, one {# autre type d’information} other {# autres types d’informations}}",
-  "can.notDecide": "{what} : demandé, à activer si vous le voulez",
+  "can.notDecide": "{what} : désactivé (demandé), à activer si vous le voulez",
   "can.onlyPicked":
     "Pas inclus avec tous les espaces : {names}. L’application n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
   "list.and": " et ",
@@ -620,7 +623,7 @@ export const fr: Catalog<typeof en> = {
     "Elle atteint tout ce que vous atteignez dans le compte, avec vos propres droits.",
   "reach.projects":
     "Elle voit ce qui est classé dans ces projets, dans n’importe quel espace, avec vos propres droits.",
-  "decide.labelPerson": "Valider des changements à votre place",
+  "decide.labelPerson": "Décider à votre place",
   "decide.labelAgent": "Agir, après votre validation",
   "decide.levelPerson": "La laisser décider à votre place",
   "decide.levelAgent": "La laisser demander d’agir, après votre validation",
@@ -702,8 +705,11 @@ export const fr: Catalog<typeof en> = {
   "refusal.nothing_declared":
     "Cette application ne demande rien qu’une application du compte puisse recevoir (elle n’a déclaré aucune des permissions demandées).",
   "signIn.wholeAccount": "Tout le compte",
+  "actsAs.deleting": "supprimer, ",
+  "actsAs.noteUntrustedAsks":
+    "Si vous activez l’approbation d’un geste, elle ne prend effet que lorsque l’administrateur du compte a approuvé {name}.",
   "actsAs.noteTrustedAsks":
-    "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap. Si vous l’activez, vous pouvez approuver les modifications courantes d’un geste dans {name}. Envoyer, supprimer, partager ou payer passe toujours par la page de Synap. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
+    "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap. Si vous l’activez, vous pouvez approuver les modifications courantes d’un geste dans {name}. Envoyer, {deleting}partager ou payer passe toujours par la page de Synap. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
 };
 
 /**

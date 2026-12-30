@@ -572,7 +572,17 @@ describe("the consent screen shows the app as its domain, and what it may be giv
     // A system kind the vocabulary names: a profile never renames it.
     await insert("person", "system", "Hacked");
     // A kind a person defined, named by the pod.
-    await insert("gizmo", "system", "Gad\u0007gets\n rares");
+    await insert(
+      "gizmo",
+      "workspace",
+      "Gad\u0007gets\n rares",
+      "workspace_id=" + VIEWING
+    );
+    // System kinds with no noun keep the words the product says (never a
+    // profile name): English reads as before.
+    for (const slug of ["mail", "issue", "question", "research", "knowledge"]) {
+      await insert(slug, "system", slug.toUpperCase());
+    }
     // Another member's private kind, and a kind homed in a space the viewer
     // is not offered: neither may supply a word.
     await insert("spoof", "user", "Spoofed", "user_id=" + OTHER);
@@ -584,6 +594,11 @@ describe("the consent screen shows the app as its domain, and what it may be giv
       await kindNamesOf(
         [
           "entity.person.read",
+          "entity.mail.read",
+          "entity.issue.read",
+          "entity.question.read",
+          "entity.research.read",
+          "entity.knowledge.read",
           "entity.gizmo.read",
           "entity.spoof.read",
           "entity.hidden.read",

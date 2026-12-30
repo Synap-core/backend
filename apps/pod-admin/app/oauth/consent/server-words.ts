@@ -148,12 +148,18 @@ export function actsAsNote(actsAs: ActsAs, appName: string): string {
   return trusted
     ? t(
         asksOrdinaryApproval ? "actsAs.noteTrustedAsks" : "actsAs.noteTrusted",
-        { name: appName, cannot }
+        {
+          name: appName,
+          cannot,
+          deleting: canDelete ? "" : t("actsAs.deleting"),
+        }
       )
     : t("actsAs.note", {
         name: appName,
         approving: canApprove ? t("actsAs.approving") : "",
-        cannot,
+        cannot: asksOrdinaryApproval
+          ? `${cannot} ${t("actsAs.noteUntrustedAsks", { name: appName })}`
+          : cannot,
       });
 }
 

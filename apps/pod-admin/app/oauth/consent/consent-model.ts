@@ -940,6 +940,8 @@ const orList = (words: readonly string[]) =>
     type: "disjunction",
   }).format(words);
 
+const ORDINARY_APPROVAL = "proposal.approve_ordinary";
+
 /** The review verbs: what only a person decides (an agent never does). */
 const REVIEW_VERBS: readonly string[] = ["approve", "reject"];
 
@@ -971,6 +973,21 @@ export function decideLine(
   const t = consentT();
   if (row.key === FULL_ACCESS) {
     return t(actsAs === "person" ? "decide.fullPerson" : "decide.fullAgent");
+  }
+  // The in-app approval has its own whole sentence (what it covers and what
+  // stays on the pod's page): never composed from a verb.
+  const ownSentence = row.permissions
+    .filter((o) => o.permission === ORDINARY_APPROVAL)
+    .map((o) => permissionLabelNamed(o.permission));
+  const rest = row.permissions.filter(
+    (o) => o.permission !== ORDINARY_APPROVAL
+  );
+  if (ownSentence.length > 0 && rest.length === 0) return ownSentence[0]!;
+  if (ownSentence.length > 0) {
+    return [
+      ownSentence[0],
+      decideLine({ ...row, permissions: rest }, actsAs),
+    ].join(". ");
   }
   const actions: string[] = [];
   for (const o of row.permissions) {

@@ -768,8 +768,9 @@ export async function kindNamesOf(
     ),
   ];
   if (kinds.length === 0) return {};
+  // A system kind is never named here: the system's own kinds read as the
+  // product says them ("Read mails"), whatever a profile's display name is.
   const visible = [
-    eq(profiles.scope, ProfileScope.SYSTEM),
     and(
       eq(profiles.scope, ProfileScope.USER),
       eq(profiles.userId, viewerUserId)
@@ -1019,7 +1020,7 @@ export function describePodAppActsAs(
       },
       note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap${
         asksOrdinaryApproval
-          ? `. If you turn it on, you can approve everyday changes with a tap in ${appName}. Sending, deleting, sharing or paying always goes through Synap's own page`
+          ? `. If you turn it on, you can approve everyday changes with a tap in ${appName}. Sending, ${canDelete ? "" : "deleting, "}sharing or paying always goes through Synap's own page`
           : "; the app itself can never approve"
       }. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
     };
@@ -1029,6 +1030,10 @@ export function describePodAppActsAs(
     facts: { trusted: false, canApprove, canDelete, asksOrdinaryApproval },
     note: `What you do in ${appName} is saved as you, right away — not sent for review${
       canApprove ? ", approving changes included" : ""
-    }. It cannot ${orList(cannot)}. You can sign it out any time from Connected.`,
+    }. It cannot ${orList(cannot)}. ${
+      asksOrdinaryApproval
+        ? `If you turn on approving everyday changes with a tap, it takes effect only once an admin of this pod trusts ${appName}. `
+        : ""
+    }You can sign it out any time from Connected.`,
   };
 }

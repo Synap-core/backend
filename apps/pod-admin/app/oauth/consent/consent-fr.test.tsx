@@ -315,8 +315,7 @@ describe("Menteo's consent in French", () => {
     );
   });
 
-  it("a trusted Menteo that asks for the ordinary approval: off, then on", () => {
-    setAmbientCatalogLocale("fr");
+  it("a trusted Menteo that asks for the ordinary approval: off, then on, in both languages", () => {
     setPodKindNames(MENTEO_NAMES);
     const trusted = {
       ...MENTEO,
@@ -329,36 +328,122 @@ describe("Menteo's consent in French", () => {
           asksOrdinaryApproval: true,
         },
       },
-    };
+    } as unknown as typeof MENTEO;
     const offer = offerOf(trusted);
+    const rows = canRows(offer, "person");
     const draft = firstDraft(offer);
-    const view = (d: typeof draft) =>
-      inFrench(
-        <AppConsent
-          app={trusted}
-          appName="menteo.example"
-          registeredAt={new Date("2026-10-01T00:00:00Z")}
-          redirectHost="menteo.example"
-          draft={d}
-          onDraft={() => {}}
-          onSpaceCreated={() => {}}
-          busy={false}
-          step={{ kind: "idle" }}
-          blockedReason={null}
-          onDecide={() => {}}
-        />
+    const view = (locale: "fr" | "en", d: typeof draft) => {
+      setAmbientCatalogLocale(locale);
+      return text(
+        renderToStaticMarkup(
+          <ReaderLocaleScope readerLocale={locale}>
+            <Card>
+              <AppConsent
+                app={trusted}
+                appName="menteo.example"
+                registeredAt={new Date("2026-10-01T00:00:00Z")}
+                redirectHost="menteo.example"
+                draft={d}
+                onDraft={() => {}}
+                onSpaceCreated={() => {}}
+                busy={false}
+                step={{ kind: "idle" }}
+                blockedReason={null}
+                onDecide={() => {}}
+              />
+              <CanChoices
+                rows={rows}
+                draft={d}
+                actsAs="person"
+                appName="menteo.example"
+                podWideKinds={[]}
+                onChange={() => {}}
+              />
+            </Card>
+          </ReaderLocaleScope>
+        )
       );
-    const off = view(draft);
-    expect(off).toContain("demandé, à activer si vous le voulez");
-    expect(off).not.toContain("désactivé pour cette application");
-    expect(off).not.toMatch(ENGLISH_WORDS);
+    };
     const on = new Set(draft.permissions);
     on.add("proposal.approve_ordinary");
-    const turnedOn = view({ ...draft, permissions: on });
-    expect(turnedOn).not.toContain("à activer si vous le voulez");
-    expect(turnedOn).not.toMatch(ENGLISH_WORDS);
-    // The English words are the server's, unchanged.
-    expect(en["can.notDecide"]).toBe("{what}: off (it asked)");
+    const turnedOn = { ...draft, permissions: on };
+
+    // French: off = "désactivé (demandé), à activer si vous le voulez", the
+    // row keeps its name, and the switch's own sentence is whole.
+    const fOff = view("fr", draft);
+    expect(fOff).toContain("désactivé (demandé), à activer si vous le voulez");
+    expect(fOff).toContain("Décider à votre place");
+    expect(fOff).not.toMatch(ENGLISH_WORDS);
+    expect(fOff).not.toMatch(/Approve|ordinary/i);
+    const fOn = view("fr", turnedOn);
+    expect(fOn).not.toContain("à activer si vous le voulez");
+    expect(fOn).not.toMatch(ENGLISH_WORDS);
+    expect(fOn).not.toMatch(/Approve|ordinary/i);
+
+    // English: the same switch, whole, never "Approve ordinary a change…".
+    const eOff = view("en", draft);
+    expect(eOff).toContain("off (it asked)");
+    expect(eOff).not.toMatch(/Approve ordinary|approve_ordinary/i);
+    expect(eOff).toContain(
+      "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)"
+    );
+    const eOn = view("en", turnedOn);
+    expect(eOn).not.toContain("off (it asked)");
+    expect(eOn).not.toMatch(/Approve ordinary/i);
+  });
+
+  it("the decision line of the switch is its own sentence", () => {
+    const row = {
+      key: "decisions",
+      label: "",
+      kind: null,
+      decisions: true,
+      levels: [],
+      members: [],
+      permissions: [{ permission: "proposal.approve_ordinary" }],
+    } as unknown as Parameters<typeof decideLine>[0];
+    setAmbientCatalogLocale("fr");
+    expect(decideLine(row, "person")).toBe(
+      "Approuver les modifications courantes et lancer des processus d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)"
+    );
+    setAmbientCatalogLocale("en");
+    expect(decideLine(row, "person")).toBe(
+      "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)"
+    );
+  });
+
+  it("an app that does not ask for it reads as before; an untrusted one says when it takes effect", () => {
+    setAmbientCatalogLocale("fr");
+    const person = MENTEO.actsAs as unknown as Parameters<typeof actsAsNote>[0];
+    const f = (o: object) =>
+      actsAsNote(
+        {
+          ...person,
+          facts: {
+            trusted: false,
+            canApprove: false,
+            canDelete: false,
+            asksOrdinaryApproval: false,
+            ...o,
+          },
+        } as never,
+        "Menteo"
+      );
+    const asked = f({ trusted: true, asksOrdinaryApproval: true });
+    expect(asked).toContain("Envoyer, supprimer, partager ou payer");
+    expect(
+      f({ trusted: true, asksOrdinaryApproval: true, canDelete: true })
+    ).toContain("Envoyer, partager ou payer");
+    expect(
+      f({ trusted: true, asksOrdinaryApproval: true, canDelete: true })
+    ).not.toContain("supprimer, partager");
+    expect(f({ trusted: true })).toContain(
+      "l’application elle-même ne peut jamais approuver"
+    );
+    expect(f({ asksOrdinaryApproval: true })).toContain(
+      "ne prend effet que lorsque l’administrateur du compte a approuvé Menteo"
+    );
+    expect(f({})).not.toContain("ne prend effet");
   });
 
   it("every permission it asks for reads as French words", () => {
