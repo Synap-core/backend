@@ -26,6 +26,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { enrichProposalsForDisplay } from "./display.js";
+import { collectIdRefs, resolveObjectRefs } from "./object-refs.js";
 import { SITE_PUBLISH_MAX_RECORDS } from "../../services/sharing/site-service.js";
 
 const VIEWER = "viewer-1";
@@ -182,7 +183,15 @@ describe("objectRefs — the payload's ids, as doors", () => {
       entityIds: asked,
       records: asked.map((entityId) => ({ entityId, versionId: null })),
     };
-    const refs = (await refsOf({ op: "publish_records", ...payload }))!;
+    const site = { op: "publish_records", ...payload };
+    const collected = collectIdRefs(site);
+    expect(collected.map((r) => r.id)).toEqual(asked);
+    const [direct] = await resolveObjectRefs(
+      [{ workspaceId: WS_SEEN, payload: site }],
+      { userId: VIEWER, roster: false }
+    );
+    expect(Object.keys(direct ?? {})).toHaveLength(ids.length - 1);
+    const refs = (await refsOf(site))!;
     expect(refs["entityIds.0"]).toBeUndefined();
     expect(refs[`entityIds.${ids.length - 1}`]).toEqual({
       id: ids.at(-1),
