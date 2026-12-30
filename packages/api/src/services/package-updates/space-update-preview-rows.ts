@@ -98,6 +98,8 @@ export interface SpaceUpdateChanges {
   notAdded?: string[];
   /** What the space opens on after the update: the template's Home, given or offered. */
   home?: string;
+  /** The pages the template gives (or drops) for its kinds, one line each. */
+  kindPages?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
   layerTwo?: {
     applied: string[];
@@ -376,6 +378,10 @@ export function spaceUpdatePreviewRows(
   if (c.home) {
     changed = true;
     row("home", "Home", c.home);
+  }
+  if (c.kindPages?.length) {
+    changed = true;
+    row("kindPages", "Pages of its kinds", c.kindPages);
   }
   if (c.notAdded?.length) {
     changed = true;
