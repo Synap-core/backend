@@ -173,6 +173,11 @@ describe("the built-in rules", () => {
         57,
       ],
       [
+        "builtin:left-out-conversation-told",
+        "An automation that leaves out your conversation tells you",
+        57,
+      ],
+      [
         "builtin:outside-fact-moves-its-work",
         "What is reported from outside moves the work it is about",
         58,
@@ -446,6 +451,7 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:access_request.decided.completed",
+      "fact:automation.conversation_left_out.completed",
       "fact:automation.turned_off.completed",
       "fact:automation_run.subject_refused.completed",
       "fact:dev.*,ci.*",
@@ -574,6 +580,7 @@ describe("the one list", () => {
       "builtin:approved-change-is-counted",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
+      "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
@@ -654,6 +661,7 @@ describe("the one list", () => {
       "builtin:ended-goal-tells-waiting",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
+      "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
@@ -979,6 +987,8 @@ describe("the guards", () => {
       "builtin:run-without-its-subject-told",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
+      // Tells one person, once in a while.
+      "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",

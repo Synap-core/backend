@@ -19,7 +19,8 @@ the test red and names it.
 1. `SHOTS_OUT=<dir> pnpm vitest run <the *.shot.dom.test.tsx files>` (in
    `apps/pod-admin`; or `be-app-file` with `SHOTS_OUT` in the environment).
 2. `apps/pod-admin/scripts/shots.sh <dir>` writes `<screen>--<state>--<width>.png`
-   beside the HTML (`THEME=dark` for the dark theme).
+   beside the HTML (`THEME=dark` for the dark theme). A frame
+   in the shot gets the theme's real `--synap-*` values, as its host gives them.
 
 Without `SHOTS_OUT` the tests still render and assert and write nothing, so the
 normal test run keeps every shot honest.

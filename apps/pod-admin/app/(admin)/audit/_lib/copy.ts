@@ -27,6 +27,8 @@ export const en = {
   "event.actorId": "Actor ID",
   "event.spaceId": "Space ID",
   "event.correlation": "Correlation",
+  "event.noData":
+    "The log says who did what, and when. What was written is read on the object itself.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -53,6 +55,8 @@ export const fr: Catalog<typeof en> = {
   "event.actorId": "Identifiant de la personne",
   "event.spaceId": "Identifiant de l’espace",
   "event.correlation": "Corrélation",
+  "event.noData":
+    "Le journal dit qui a fait quoi, et quand. Ce qui a été écrit se lit sur l’objet lui-même.",
 };
 
 export const CATALOGS = { en, fr };

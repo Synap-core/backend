@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   createCaller: vi.fn(),
   placeArtboardDeck: vi.fn(() => ({ viewId: "board-1", slideCount: 2 })),
   triageEmails: vi.fn(async () => []),
+  takesPart: true,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -44,6 +45,11 @@ vi.mock("@synap/database", async (importOriginal) => {
     insertChannelMessage: h.insertChannelMessage,
   };
 });
+
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  canUserSeeChannel: async () => h.takesPart,
+}));
 
 vi.mock("../../routers/channels.js", () => ({
   channelsRouter: {
@@ -128,6 +134,7 @@ describe("feed.post handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.channelRow = { id: "ch1", workspaceId: "ws1" };
+    h.takesPart = true;
   });
 
   it("delegates to insertChannelMessage (mirror-preserving) with the operator identity", async () => {
@@ -151,6 +158,17 @@ describe("feed.post handler", () => {
     await expect(
       BUILTIN_VERBS["feed.post"]({ channelId: CHANNEL_ID, content: "x" }, ctx)
     ).rejects.toThrow();
+    expect(h.insertChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts where its author takes part, in a workspace or in none", async () => {
+    h.takesPart = false;
+    for (const workspaceId of ["ws1", null]) {
+      h.channelRow = { id: "ch1", workspaceId };
+      await expect(
+        BUILTIN_VERBS["feed.post"]({ channelId: CHANNEL_ID, content: "x" }, ctx)
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
     expect(h.insertChannelMessage).not.toHaveBeenCalled();
   });
 

@@ -12,6 +12,7 @@ import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
+import { closeFilesInSearch } from "./closed-files-in-search.js";
 import {
   handleSearchIndex,
   handleBulkIndex,
@@ -810,6 +811,9 @@ export async function registerAllWorkers(): Promise<void> {
   try {
     await collectionService.initializeCollections();
     logger.info("Typesense collections initialized");
+    // The files 0605 moved are indexed first; the full reindex takes longer.
+    // Not awaited: the workers below do not wait for it. It never throws.
+    void closeFilesInSearch();
     // An indexer change reaches existing rows only through a full reindex:
     // queue it once when this pod's index predates the indexer.
     try {

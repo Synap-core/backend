@@ -23,12 +23,14 @@ import {
   db,
   eq,
   and,
+  ne,
   inArray,
   getWorkspaceMembership,
   podAdmins,
   podRoleOf,
+  seatNamedOwner,
 } from "@synap/database";
-import { workspaceMembers, workspaces } from "@synap/database/schema";
+import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 
 /** The caller's role in a workspace, or undefined if not a member. */
 export async function getWorkspaceRole(userId: string, workspaceId: string) {
@@ -253,8 +255,13 @@ export async function assertMayManageMember(args: {
   }
 }
 
-/** Is `userId` the owner the space NAMES (`owner_id`), whatever their seat? */
-async function isNamedOwner(
+/**
+ * Is `userId` the person the space's `owner_id` holds, whether the name counts
+ * now or not (`isNamedOwner` of @synap/database asks whether it counts)? The
+ * last-owner rule wants the raw name: once the owner seats are gone the name
+ * counts again, so removing the last of them would let the person named back in.
+ */
+async function isNamedOwnerRaw(
   workspaceId: string,
   userId: string
 ): Promise<boolean> {
@@ -265,18 +272,26 @@ async function isNamedOwner(
   return space?.ownerId === userId;
 }
 
-/** Is somebody other than `userId` seated as owner of the space? */
+/**
+ * Is another PERSON seated as owner of the space? An agent's seat says nothing
+ * about who owns a space (`space-owner.ts`), so it never keeps the last person
+ * from being the last owner.
+ */
 async function hasAnotherOwner(
   workspaceId: string,
   userId: string
 ): Promise<boolean> {
-  const owners = await db.query.workspaceMembers.findMany({
-    where: and(
-      eq(workspaceMembers.workspaceId, workspaceId),
-      eq(workspaceMembers.role, "owner")
-    ),
-    columns: { userId: true },
-  });
+  const owners = await db
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.role, "owner"),
+        ne(users.userType, "agent")
+      )
+    );
   return owners.some((o) => o.userId !== userId);
 }
 
@@ -292,7 +307,7 @@ export async function isLastOwner(args: {
   role: string | null | undefined;
 }): Promise<boolean> {
   const { workspaceId, userId, role } = args;
-  if (role !== "owner" && !(await isNamedOwner(workspaceId, userId)))
+  if (role !== "owner" && !(await isNamedOwnerRaw(workspaceId, userId)))
     return false;
   return !(await hasAnotherOwner(workspaceId, userId));
 }
@@ -433,7 +448,7 @@ export async function requireServerManager(
  * gain no new readers. ONE widening remains, by design (decision B,
  * 2026-09-27): a member row in a space a SHARED ROLE is granted to admits that
  * role's pod-shared entities (`podSharedFacetGrantWhere` keys on
- * `workspace_members` ∪ owned spaces, AND `pod_members`) — an admin
+ * `workspace_members` ∪ owned spaces) — an admin
  * administering the space sees what the space was granted. Materializing into a PRIVATE workspace, by contrast,
  * WOULD widen its reads (a member row makes its entities visible) — never do it.
  *
@@ -453,6 +468,7 @@ export async function materializePodAdminsIntoWorkspace(
   const { admins } = await podAdmins(db);
   if (admins.length === 0) return;
   const roleByUser = new Map(admins.map((a) => [a.userId, a.role]));
+  await seatNamedOwner(db, workspaceId);
 
   await db
     .insert(workspaceMembers)

@@ -30,6 +30,7 @@ export interface AskSlotSpec {
   why?: string;
   unblocks?: string;
   blockedReason?: ExpectedOutput["blockedReason"];
+  subjectKey?: string;
 }
 
 /** The author's own session, or null when it is absent or someone else's. */
@@ -80,6 +81,7 @@ export async function buildAskSlot(spec: AskSlotSpec): Promise<ExpectedOutput> {
         : {}),
     ...(spec.why !== undefined ? { why: spec.why } : {}),
     ...(spec.unblocks !== undefined ? { unblocks: spec.unblocks } : {}),
+    ...(spec.subjectKey !== undefined ? { subjectKey: spec.subjectKey } : {}),
     ...(spec.ask ? { ask: spec.ask } : {}),
   });
   if (!parsed.success) {

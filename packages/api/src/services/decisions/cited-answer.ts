@@ -269,6 +269,8 @@ export function citedConfirm(
   return {
     ask: AskSchema.parse({
       mode: "confirm",
+      // Closed: Accept / Reject IS the decision's status.
+      allowOther: false,
       prompt: clip(written, ASK_LIMITS.promptMaxChars),
       yes: { label: "Accept", description: "Marks the decision accepted" },
       no: { label: "Not what I said", description: "Rejects the decision" },
