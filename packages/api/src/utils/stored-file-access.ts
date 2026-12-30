@@ -37,6 +37,7 @@ import {
   eq,
   inArray,
   isNull,
+  isTextMediaType,
   or,
   drizzleSql,
   db,
@@ -57,6 +58,7 @@ import {
   loadReadableDocument,
   type DocumentRow,
 } from "./document-edit-access.js";
+import { sourceFileDocumentIdFrom } from "./store-entity-source-blob.js";
 import { resolveFacetVisibilityScope } from "./workspace-membership.js";
 import { isNoReleaseMiss } from "../services/document-patch/document-at.js";
 
@@ -257,7 +259,7 @@ export interface SignableFileEntity {
  * the entity, so a co-editor could aim it at any key — even under the owner's
  * own storage namespace, where the owner's private document snapshots live.
  *
- * A record whose body is a written document (not an uploaded file) carries the
+ * A record whose body is a written document (`isUploadedFile`: no) carries the
  * version this reader gets (`readerVersionOf`); with none to give them, it has
  * no key to sign. An uploaded file is the record itself: whoever reads the
  * record reads its file.
@@ -271,6 +273,7 @@ export async function loadSignableFileEntity(
     userId: string;
     documentId: string | null;
     title: string | null;
+    properties: Record<string, unknown> | null;
     deletedAt: Date | null;
   }>(entities, {
     columns: {
@@ -278,6 +281,7 @@ export async function loadSignableFileEntity(
       userId: true,
       documentId: true,
       title: true,
+      properties: true,
       deletedAt: true,
     },
     where: eq(entities.id, entityId),
@@ -293,7 +297,9 @@ export async function loadSignableFileEntity(
         columns: { workingState: false, structure: false },
       })
     : undefined;
-  const version = doc ? await recordFileOf(userId, doc) : undefined;
+  const version = doc
+    ? await recordFileOf(userId, doc, entity.properties)
+    : undefined;
   return {
     id: entity.id,
     documentId: doc?.id ?? undefined,
@@ -305,20 +311,50 @@ export async function loadSignableFileEntity(
   };
 }
 
-/** The document types a person or an agent writes in the pod (never an upload). */
-const WRITTEN_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
-  "markdown",
-  "text",
-  "code",
-  "html",
+/** Types that are always stored bytes, whatever media type the row names. */
+const FILE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+  "file",
+  "pdf",
+  "docx",
 ]);
+
+/**
+ * Is the record's document a FILE somebody uploaded, rather than a body
+ * somebody writes in Synap? The file is what was shared, so it stays open to
+ * whoever reads the record, released or not; a written body follows its
+ * release.
+ *
+ * `documents.type` alone cannot say it: a captured image is stored as `text`
+ * with its real media type, and an uploaded .md or .csv gets a text type. So:
+ *  - bytes that are not text are a file;
+ *  - text is a file when an upload door made the row (`metadata.uploadKind`,
+ *    or the record's own `sourceFileDocumentId`) and nobody has edited it here
+ *    since (`contentRevision` moves on every content write);
+ *  - any other text is a written body. That includes text sent through
+ *    `documents.upload`, whose row carries no mark: when it cannot be told, the
+ *    answer is the release.
+ */
+function isUploadedFile(
+  doc: DocumentRow,
+  recordProperties: Record<string, unknown> | null
+): boolean {
+  const mime = doc.mimeType?.trim().toLowerCase() ?? "";
+  if (FILE_DOCUMENT_TYPES.has(doc.type)) return true;
+  if (mime !== "" && !isTextMediaType(mime)) return true;
+  const metadata = doc.metadata as Record<string, unknown> | null;
+  const uploaded =
+    typeof metadata?.uploadKind === "string" ||
+    sourceFileDocumentIdFrom(recordProperties) === doc.id;
+  return uploaded && doc.contentRevision <= 1;
+}
 
 /** A record's own file, at the version `userId` reads. */
 async function recordFileOf(
   userId: string,
-  doc: DocumentRow
+  doc: DocumentRow,
+  recordProperties: Record<string, unknown> | null
 ): Promise<StoredVersion & { size: number | null }> {
-  if (!WRITTEN_DOCUMENT_TYPES.has(doc.type)) return doc;
+  if (isUploadedFile(doc, recordProperties)) return doc;
   try {
     const version = await readerVersionOf(userId, doc);
     // A release's row keeps no size of its own here: unknown, never the draft's.

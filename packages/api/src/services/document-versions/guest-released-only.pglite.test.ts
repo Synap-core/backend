@@ -421,3 +421,103 @@ describe("the file link signs the version the reader gets", () => {
     }
   });
 });
+
+describe("the record's link tells an uploaded file from a written body", () => {
+  /** A shared record holding a never-released document; its id and key. */
+  async function record(doc: {
+    type: string;
+    mime: string | null;
+    metadata?: Record<string, unknown>;
+    revision?: number;
+    /** The record names the document as its source file. */
+    source?: boolean;
+  }) {
+    const documentId = randomUUID();
+    const entityId = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, mime_type,
+         current_version, last_saved_version, content_revision, metadata, size, created_at, updated_at)
+       values ($1,$2,$3,'D',$4,$5,$6,1,1,$7,$8::jsonb,7,now(),now())`,
+      [
+        documentId,
+        OWNER,
+        W,
+        doc.type,
+        `docs/${documentId}`,
+        doc.mime,
+        doc.revision ?? 1,
+        JSON.stringify(doc.metadata ?? {}),
+      ]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id, properties) values ($1,$2,$3,'r',$4,$5::jsonb)`,
+      [
+        entityId,
+        OWNER,
+        W,
+        documentId,
+        JSON.stringify(doc.source ? { sourceFileDocumentId: documentId } : {}),
+      ]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values ($1,$2,$3,$4,$5,'visible_to')`,
+      [randomUUID(), OWNER, W, entityId, P]
+    );
+    return { entityId, live: `docs/${documentId}` };
+  }
+  const guestKey = async (entityId: string) =>
+    (await loadSignableFileEntity(GUEST, entityId))?.storageKey;
+  const UPLOAD = { uploadKind: "file-upload", originalFileName: "a" };
+
+  it.each([
+    ["an image captured as `text`", { type: "text", mime: "image/png" }],
+    ["a recording captured as `text`", { type: "text", mime: "audio/wav" }],
+    [
+      "an uploaded .md",
+      { type: "markdown", mime: "text/markdown", metadata: UPLOAD },
+    ],
+    ["an uploaded .csv", { type: "text", mime: "text/csv", metadata: UPLOAD }],
+    [
+      "an uploaded .json",
+      { type: "code", mime: "application/json", metadata: UPLOAD },
+    ],
+    [
+      "a record's own .md source file",
+      { type: "markdown", mime: "text/markdown", source: true },
+    ],
+  ])("%s stays open to a guest before any release", async (_name, doc) => {
+    const r = await record(doc);
+    expect(await guestKey(r.entityId)).toBe(r.live);
+  });
+
+  it.each([
+    ["a written body", { type: "markdown", mime: "text/markdown" }],
+    ["a written page", { type: "html", mime: "text/html" }],
+    [
+      "an uploaded .md edited in Synap since",
+      {
+        type: "markdown",
+        mime: "text/markdown",
+        metadata: UPLOAD,
+        revision: 2,
+      },
+    ],
+    [
+      "a source .md edited in Synap since",
+      { type: "markdown", mime: "text/markdown", source: true, revision: 2 },
+    ],
+  ])(
+    "%s follows its release: no key to a guest, the owner's as before",
+    async (_name, doc) => {
+      const r = await record(doc);
+      expect(await loadSignableFileEntity(GUEST, r.entityId)).toMatchObject({
+        id: r.entityId,
+        storageKey: undefined,
+      });
+      expect(
+        (await loadSignableFileEntity(OWNER, r.entityId))?.storageKey
+      ).toBe(r.live);
+    }
+  );
+});

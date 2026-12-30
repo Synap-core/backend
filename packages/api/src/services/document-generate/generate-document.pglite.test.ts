@@ -488,6 +488,59 @@ describe("document.generate through the real access floor", () => {
     expect(h.writes).toHaveLength(0);
   });
 
+  it("a template shared with a person who reads releases only: refused until released, then its release fills the document", async () => {
+    const project = randomUUID();
+    const guest = randomUUID();
+    await q(`insert into users (id, email, name) values ($1, 'g@x', 'Gil')`, [
+      guest,
+    ]);
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'guest')`,
+      [randomUUID(), project, guest]
+    );
+    const template = await insertTemplate(A, "NEWER DRAFT", CONFIG);
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values ($1, $2, $3, $4, 'visible_to', 'active')`,
+      [randomUUID(), A, template, project]
+    );
+    const id = await estimate({
+      user: guest,
+      properties: {
+        "estimate-template": template,
+        "estimate-client": await insertClient(guest, "Acme"),
+        "estimate-deal": await insertEntity({
+          user: guest,
+          type: "deal",
+          title: "New website",
+        }),
+      },
+    });
+    await expect(generate(guest, id)).rejects.toMatchObject({
+      code: "template_not_released",
+      message: expect.stringContaining("no released version yet"),
+    });
+    expect(h.writes).toHaveLength(0);
+
+    const { rows } = await q<{ document_id: string }>(
+      `select document_id from entities where id = $1`,
+      [template]
+    );
+    const release = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, mime_type, kind, release_number, released_by, released_at, created_at)
+       values ($1, $2, 1, $3, 'text/markdown', 'release', 1, $4, now(), now())`,
+      [release, rows[0]!.document_id, TEMPLATE, A]
+    );
+    await q(`update documents set released_version_id = $2 where id = $1`, [
+      rows[0]!.document_id,
+      release,
+    ]);
+    expect((await generate(guest, id)).status).toBe("rendered");
+    expect(content()).toContain("Acme");
+    expect(content()).not.toContain("NEWER DRAFT");
+  });
+
   it("a record that names two templates is refused", async () => {
     const second = await insertTemplate(A, TEMPLATE, CONFIG);
     const id = await estimate({ properties: { "other-template": second } });
