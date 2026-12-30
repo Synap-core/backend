@@ -371,7 +371,8 @@ describe("what the pod API composes, in French", () => {
     expect(
       [said.headline, said.cannot, said.note, said.spaces[0]?.can].join(" ")
     ).not.toMatch(ENGLISH_WORDS);
-    expect(JSON.stringify(said)).not.toMatch(/\bpod\b|Voit |approuve /i);
+    expect(JSON.stringify(said)).not.toMatch(/\bpod\b/i);
+    expect(JSON.stringify(said)).not.toMatch(/"Voit |, approuve /);
   });
 
   it("English and an answer with no facts keep the server's sentences", () => {

@@ -79,16 +79,16 @@ describe("kind names", () => {
   });
 
   it("a kind with no noun takes the name a person gave, quoted and cleaned", () => {
-    const names = { widget: "Gad\u0007gets\n  rares" };
-    expect(permissionLabelNamed("entity.widget.read", names)).toBe(
+    const names = { gizmo: "Gad\u0007gets\n  rares" };
+    expect(permissionLabelNamed("entity.gizmo.read", names)).toBe(
       "Read “Gad gets rares”"
     );
     setAmbientCatalogLocale("fr");
-    expect(permissionLabelNamed("entity.widget.read", names)).toBe(
+    expect(permissionLabelNamed("entity.gizmo.read", names)).toBe(
       "Lire les « Gad gets rares »"
     );
     expect(
-      permissionLabelNamed("entity.widget.read", { widget: "x".repeat(200) })
+      permissionLabelNamed("entity.gizmo.read", { gizmo: "x".repeat(200) })
     ).toContain("x".repeat(60) + " »");
   });
 
