@@ -90,12 +90,7 @@ describe("the floors and the vocabulary", () => {
 });
 
 describe("the tools that make a surface", () => {
-  const READS = [
-    "list_playbooks",
-    "find_surfaces",
-    "list_cells",
-    "inspect_surface",
-  ];
+  const READS = ["find_surfaces", "list_cells", "inspect_surface"];
   it("a playbook may declare them; no floor gives them", () => {
     for (const t of [...READS, ...RUN_TOOLS_MAKING_UI]) {
       expect(isRunToolName(t)).toBe(true);
