@@ -1176,7 +1176,7 @@ describe("an agent", () => {
     expect(data.copy.columns).toHaveLength(KEPT.length);
   });
 
-  it("is approved as it was filed: neither its columns nor its words are revised", async () => {
+  it("revised, then approved: the revision is refused and what was filed is what is sent", async () => {
     const email = "as.filed@x.test";
     await runWithCallingKey(KEY, () =>
       agent().shareViewCopy({ viewId: TABLE, email, columns: KEPT })
@@ -1229,6 +1229,24 @@ describe("an agent", () => {
       [id]
     );
     expect(rows[0]!.data.data).toEqual(h.gateCalls[0]!.data);
+    // Approved, it sends what was filed: that view, every column of it.
+    expect(await approve(rows[0]!.data.data)).toMatchObject({ success: true });
+    const sent = await q<{ view: string; title: string; columns: unknown[] }>(
+      `select resource_id as view, published_properties ->> 'title' as title, published_properties #> '{@view,columns}' as columns from resource_shares where grantee_email=$1`,
+      [email]
+    );
+    expect(sent.rows).toEqual([
+      {
+        view: TABLE,
+        title: "Open deals",
+        columns: [
+          { label: "Title", core: "title" },
+          { label: "Stage", core: null },
+          { label: "Budget", core: null },
+          { label: "Due", core: null },
+        ],
+      },
+    ]);
   });
 
   it("approval refuses a column added since the review", async () => {
