@@ -166,6 +166,7 @@ export const RUN_TOOL_NAMES = [
   "inbox_get_thread",
   // Making a surface (a page, a view, a cell, a kind's or a playbook's look):
   // the reads around it, then the writes ({@link RUN_TOOLS_MAKING_UI}).
+  "list_playbooks",
   "find_surfaces",
   "list_cells",
   "inspect_surface",
