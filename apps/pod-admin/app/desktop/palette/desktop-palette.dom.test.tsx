@@ -220,12 +220,29 @@ describe("in the app's palette window", () => {
     expect(h.push).not.toHaveBeenCalled();
   });
 
-  it("runs a computer's item by the app's own id", async () => {
+  /** Whether the person just pressed a key or clicked in this window. */
+  const activation = (isActive: boolean) =>
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive },
+    });
+
+  it("runs a computer's item by the app's own id, after a key or a click", async () => {
     const app = fakeApp();
     await mount();
     await app.show();
+    activation(true);
     act(() => bar.door.run("desktop:window:1"));
     expect(app.said("palette.run")).toEqual([["palette.run", "window:1"]]);
+  });
+
+  it("runs none on a message alone", async () => {
+    const app = fakeApp();
+    await mount();
+    await app.show();
+    activation(false);
+    act(() => bar.door.run("desktop:window:1"));
+    expect(app.said("palette.run")).toEqual([]);
   });
 
   it("drops what is not an item and caps what is", async () => {
