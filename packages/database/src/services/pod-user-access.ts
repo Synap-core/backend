@@ -27,6 +27,7 @@ import {
 } from "../schema/workspaces.js";
 import { podOwner } from "../utils/owner-person.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
+import { ownsSpaceWhere } from "../utils/space-owner.js";
 import { users } from "../schema/index.js";
 
 export type PodUserAccess = {
@@ -179,7 +180,8 @@ export async function readPodUserAccess(
         .from(workspaces)
         .where(
           and(
-            eq(workspaces.ownerId, userId),
+            // The name counts only while no seat contradicts it (the one rule).
+            ownsSpaceWhere(userId),
             isNull(workspaces.archivedAt),
             isNull(workspaces.systemSlug)
           )

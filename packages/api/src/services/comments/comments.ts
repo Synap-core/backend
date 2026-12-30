@@ -223,6 +223,8 @@ export interface AskInCommentParams {
   anchor: ObjectCommentAnchor;
   content: string;
   ask?: Ask;
+  /** The slot's own words (see `fileAskForComment`). */
+  slot?: Parameters<typeof fileAskForComment>[0]["slot"];
   idempotencyKey?: string;
   /** A session the call names, and the one the request verifiably runs in. */
   namedSessionId?: string;
@@ -554,6 +556,7 @@ async function answerFromThread(p: {
       text: p.content,
       askVersion: meta.askVersion ?? 1,
       requireOpenAsk: true,
+      fromReply: true,
     });
     return result.status === "not_found" ? undefined : result.status;
   } catch (err) {

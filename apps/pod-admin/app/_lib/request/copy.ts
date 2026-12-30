@@ -97,6 +97,10 @@ export const en = {
   // What turning an ask down does, said in the Refuse sheet.
   "ask.refuseConsequence":
     "The request closes. The AI gets your reason in the conversation and picks its next step.",
+  // Where the question was asked: "On <document> · <heading>".
+  "ask.about": "On {title}",
+  "ask.about.document": "a document",
+  "ask.about.entity": "an item",
   // The why under the question, clamped to two lines, opened in place.
   "ask.whyMore": "Read more",
   "ask.whyLess": "Read less",
@@ -273,6 +277,9 @@ export const fr: Catalog<typeof en> = {
     "L’IA dit l’avoir fait finalement. Vérifiez avant de répondre.",
   "ask.refuseConsequence":
     "La demande se ferme. L’IA reçoit votre raison dans la conversation et choisit la suite.",
+  "ask.about": "Sur {title}",
+  "ask.about.document": "un document",
+  "ask.about.entity": "un élément",
   "ask.whyMore": "Lire la suite",
   "ask.whyLess": "Réduire",
   "ask.whatToDo": "Ce qu’il faut faire",

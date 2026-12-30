@@ -1313,7 +1313,7 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
-  const governanceReason = reasonMark(p.governanceReason);
+  const governanceReason = reasonMark(p.governanceReason, p.targetType);
   /* A move's pills already say what "Closes it" / "Reopens it" said: the
      reason's sentence sits behind the pill, never a second mark. */
   const moveSays =

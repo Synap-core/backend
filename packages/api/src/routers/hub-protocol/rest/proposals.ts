@@ -2,6 +2,7 @@
  * Hub Protocol REST — proposals
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import {
   presenceProofSchema,
   type PresenceProof,
@@ -1571,8 +1572,8 @@ export function registerProposalsRoutes(app: HubHono): void {
       // agent doors) rather than moving with the corrected `userId`.
       const actingPrincipalId = resolvedAgentUserId ?? userId;
       const action = inferProposalAction(body.proposalType);
-      // sessionId resolution: explicit body field > X-Session-Id header > null
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      // The session the body names, when it is this person's, else the header's.
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const isRequestShaped =
         typeof body.data.requestId === "string" &&
         typeof body.data.targetType === "string" &&

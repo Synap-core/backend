@@ -239,6 +239,8 @@ export function decisionConfirmAsk(
   const recommended = properties.recommendedOption;
   return AskSchema.parse({
     mode: "confirm",
+    // Closed: Accept / Reject IS the decision's status (`decisionFromAnswer`).
+    allowOther: false,
     yes: {
       label: resolveActionLabel("accept"),
       description: "Marks the decision accepted",

@@ -60,7 +60,7 @@ import {
   ProjectMemberRepository,
   WorkspaceRepository,
   getActingAgentUserId,
-  personOfOwner,
+  personOwnsSpace,
 } from "@synap/database";
 import {
   entities,
@@ -2049,15 +2049,12 @@ export async function ownsWorkspace(
   workspaceId: string
 ): Promise<boolean> {
   const [ws] = await database
-    .select({ ownerId: workspaces.ownerId })
+    .select({ id: workspaces.id })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!ws) throw notFound("Workspace");
-  return (
-    ws.ownerId === userId ||
-    (await personOfOwner(database, userId)) === ws.ownerId
-  );
+  return personOwnsSpace(database, workspaceId, userId);
 }
 
 async function assertWorkspaceOwner(

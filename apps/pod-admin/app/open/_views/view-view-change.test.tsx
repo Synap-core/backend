@@ -189,6 +189,8 @@ vi.mock("../../../lib/trpc", async () => ({
     workspaces: {
       list: { useQuery: () => ({ data: [] }) },
       get: { useQuery: () => ({ data: undefined }) },
+      // Share with a person's act (not under test here).
+      addMember: { useMutation: () => ({ mutateAsync: async () => ({}) }) },
     },
     focusSessions: { get: { useQuery: () => loaded(undefined) } },
     playbooks: { get: { useQuery: () => loaded(undefined) } },

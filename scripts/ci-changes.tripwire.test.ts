@@ -519,7 +519,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
         "packages/database/src/schema/entities.ts",
         "packages/database/src/migrations-0319.pglite.test.ts",
       ],
-      ["packages/core/src/index.ts", "apps/api/src/admin-event-stream.test.ts"],
+      ["packages/core/src/index.ts", "apps/api/src/dev-cwd.test.ts"],
       [
         // a test that walks its own package's src (review #522, finding 5)
         "packages/api/src/services/tracks/tracks-service.ts",

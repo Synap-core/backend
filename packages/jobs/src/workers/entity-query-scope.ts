@@ -69,7 +69,7 @@ export function entityQueryVisibilityWhere(args: {
 
   // Pod-wide rows the run owner may see: their OWN (owner floor), plus the
   // SHARED ones — a pod-wide entity carrying a LIVE pod-wide facet whose role is
-  // granted to a space the owner belongs to, the owner being a pod member
+  // granted to a space the owner belongs to, the owner not removed from the pod
   // (decision B). The SAME builder `podSharedFacetWhere` uses
   // (`podSharedEntityIdsFor`, @synap/database) — never a local copy.
   const podShared =

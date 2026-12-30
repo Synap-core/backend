@@ -278,7 +278,7 @@ describe("session rooms are ROSTER-ONLY (channelVisibilityWhere)", () => {
   const OWNER = "owner-1";
   const ROSTERED = "rostered-2";
   const BYSTANDER = "bystander-3"; // workspace member, not on the roster
-  const POD_USER = "pod-user-4"; // on the pod, in no workspace
+  const POD_USER = "pod-user-4"; // a member of the pod, of no workspace
 
   it("hides a session GROUP room from a non-roster workspace member, shows it to the roster", async () => {
     const ws = await seedWorkspace(OWNER, [OWNER, ROSTERED, BYSTANDER]);
@@ -303,12 +303,6 @@ describe("session rooms are ROSTER-ONLY (channelVisibilityWhere)", () => {
   });
 
   it("hides a NULL-workspace session GROUP room from the whole pod", async () => {
-    // Pod-wide rooms are read by people with a seat (`podSeatWhere`).
-    for (const id of [POD_USER, ROSTERED])
-      await q(`insert into pod_members (id, user_id) values ($1, $2)`, [
-        randomUUID(),
-        id,
-      ]);
     const sessionRoom = await seedChannel({
       owner: OWNER,
       workspaceId: null,
@@ -316,7 +310,13 @@ describe("session rooms are ROSTER-ONLY (channelVisibilityWhere)", () => {
       context: "focus_session",
       roster: [ROSTERED],
     });
-    // CONTROL: a plain pod-wide GROUP is still pod-visible (branch 4).
+    // CONTROL: a plain pod-wide GROUP is still read by the pod's members
+    // (branch 4), and by nobody else.
+    for (const user of [POD_USER, ROSTERED])
+      await q(
+        `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+        [randomUUID(), user]
+      );
     const podGroup = await seedChannel({
       owner: OWNER,
       workspaceId: null,
@@ -325,6 +325,7 @@ describe("session rooms are ROSTER-ONLY (channelVisibilityWhere)", () => {
     const ids = [sessionRoom, podGroup];
 
     expect(await visibleTo(POD_USER, ids)).toEqual([podGroup]);
+    expect(await visibleTo(BYSTANDER, ids)).toEqual([]);
     expect(await visibleTo(ROSTERED, ids)).toEqual([...ids].sort());
   });
 });

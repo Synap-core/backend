@@ -49,17 +49,21 @@ const COVERED_SITES = [
   {
     file: "routers/workspaces/invites.ts",
     cleanup: "await disconnectAllUserConnections(input.userId)",
-    userDelete: "db.delete(users).where(eq(users.id, input.userId))",
+    userDelete: "tx.delete(users).where(eq(users.id, input.userId))",
   },
 ];
 
-/** Agent-user deletes inside a covered file: deleteUser's child agents. */
-const AGENT_DELETES_IN_COVERED: Record<string, number> = {
-  "routers/system.ts": 1,
-};
+/**
+ * Agent-user deletes inside a covered file. None now: the person's agents are
+ * removed by `removeAgentsOfPerson` (services/agents-of-person.ts), below.
+ */
+const AGENT_DELETES_IN_COVERED: Record<string, number> = {};
 
 /** Files that delete agent users only. */
-const AGENT_IDENTITY = ["routers/agent-users.ts"];
+const AGENT_IDENTITY = [
+  "routers/agent-users.ts",
+  "services/agents-of-person.ts",
+];
 
 function userDeletionSites(): string[] {
   const entries = readdirSync(srcRoot, { recursive: true }) as string[];
