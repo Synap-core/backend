@@ -36,6 +36,7 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
 }));
 vi.mock("../../../connectors/materialize-tools.js", () => ({
   materializeConnectorTools: async () => ({}),
+  providersAwaitingInstall: async () => new Set<string>(),
 }));
 
 const { registerConnectorsRoutes } = await import("./connectors.js");

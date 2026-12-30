@@ -18,6 +18,11 @@ export const en = {
   "language.fr": "Français",
   "language.failed": "Couldn’t change the language",
   "language.failedHint": "Nothing changed. Try again.",
+  "podLanguage.title": "Language of your company’s names",
+  "podLanguage.hint":
+    "The language the names of your company’s spaces, kinds and fields are written in, read by every AI that works here. Your own screen language is separate.",
+  "podLanguage.unread": "Couldn’t read the company’s language",
+  "podLanguage.failed": "Couldn’t change the company’s language",
   "podMode.notChanged": "Couldn’t change how your AIs work",
   "podMode.saved": "Your AIs now work: {mode}",
   "podMode.failed": "Couldn’t read how your AIs work.",
@@ -129,6 +134,11 @@ export const fr: Catalog<typeof en> = {
   "language.fr": "Français",
   "language.failed": "Impossible de changer la langue",
   "language.failedHint": "Rien n’a changé. Réessayez.",
+  "podLanguage.title": "Langue des noms de votre entreprise",
+  "podLanguage.hint":
+    "La langue dans laquelle sont écrits les noms des espaces, types et champs de votre entreprise, lue par chaque IA qui y travaille. La langue de votre écran est distincte.",
+  "podLanguage.unread": "Impossible de lire la langue de l’entreprise",
+  "podLanguage.failed": "Impossible de changer la langue de l’entreprise",
   "podMode.notChanged":
     "Impossible de changer la façon dont les IA travaillent",
   "podMode.saved": "Les IA travaillent désormais\u00a0: {mode}",

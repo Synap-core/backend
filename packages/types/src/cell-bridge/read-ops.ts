@@ -48,7 +48,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `latest` read. `trackId` reads the goal's project across every space the
   // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
   // the records it reads that hold no number (or, where the date is read, no
-  // date).
+  // date). `fn: "count"` reads no field: how many records match, each once.
   "entities.aggregate": [
     "profileSlug",
     "field",
@@ -542,7 +542,9 @@ export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 /**
  * What `entities.aggregate` makes of the numbers it reads (frame contract
  * 65): their sum, their mean, the least, the most, or the one of the record
- * dated last (`dateField`, else when it was made).
+ * dated last (`dateField`, else when it was made). `count` reads no number:
+ * how many records match (its statuses, filters, and the dates read), each
+ * once, so `field` is not needed with it.
  */
 export const ENTITY_AGGREGATE_FNS = [
   "sum",
@@ -550,6 +552,7 @@ export const ENTITY_AGGREGATE_FNS = [
   "min",
   "max",
   "latest",
+  "count",
 ] as const;
 export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
 
