@@ -4139,9 +4139,7 @@ export function toolDefinitions() {
         about: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe(
-            "The passage it is about (a comment.anchor): also shown there. system/synap/asks"
-          ),
+          .describe("A comment.anchor: shown there too (system/synap/asks)"),
         sessionId: z
           .string()
           .optional()
