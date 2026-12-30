@@ -25,8 +25,7 @@ import {
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import {
-  changeCounts,
-  changesSentence,
+  whatChanges,
   type SweepConfirm,
 } from "../../../_lib/object/views/sweep-confirm-model";
 import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
@@ -159,7 +158,6 @@ function JobLine({
 }) {
   const t = useT(CATALOGS);
   const tv = objectViewsT();
-  const locale = useConsoleLocale();
   const n = group.rows.length;
   const forever = requests
     .filter((r) => sweepMarkOf(r) === "irreversible")
@@ -189,7 +187,7 @@ function JobLine({
             )}
           </h3>
           <p data-job-says="" className="type-caption text-foreground/75">
-            {capital(changesSentence(changeCounts(requests), tv, locale))}
+            {`${capital(whatChanges(requests))}.`}
             {forever.length > 0 && (
               <span data-job-forever="" className="text-status-down">
                 {" "}

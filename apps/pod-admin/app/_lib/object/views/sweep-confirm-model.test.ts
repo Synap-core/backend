@@ -3,8 +3,8 @@
  * numbers are the plan's own, every request left out has its own reason, and
  * the run sends what was counted, past one hundred and past one batch.
  */
-import { describe, expect, it } from "vitest";
-import { createT } from "@synap-core/types/i18n";
+import { afterEach, describe, expect, it } from "vitest";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 import {
   runSweep,
@@ -12,11 +12,10 @@ import {
   type SweepRow,
 } from "./proposed-sweep";
 import {
-  changeCounts,
-  changesSentence,
   requestActOf,
   staysCount,
   sweepConfirmOf,
+  whatChanges,
 } from "./sweep-confirm-model";
 import { PresenceDeclined } from "../../presence/presence-model";
 
@@ -66,6 +65,8 @@ const ok = async (input: { proposalIds: string[] }) => ({
     success: true,
   })),
 });
+
+afterEach(() => setAmbientCatalogLocale("en"));
 
 describe("sweepConfirmOf", () => {
   const confirm = sweepConfirmOf(
@@ -141,19 +142,30 @@ describe("the words of a set of changes", () => {
   });
 
   it("is one sentence, most first, in English and in French", () => {
-    const counts = changeCounts([
+    const rows = [
       row("d", { proposalType: "update" }),
       row("a"),
       row("b"),
       release("ship"),
-    ]);
-    expect(changesSentence(counts, createT("en", { en, fr }), "en")).toBe(
-      "2 new documents, 1 document to change and 1 release."
+    ];
+    expect(whatChanges(rows)).toBe(
+      "2 new documents, 1 document to change and 1 release"
     );
-    expect(changesSentence(counts, createT("fr", { en, fr }), "fr")).toBe(
-      "2 documents à créer, 1 document à modifier et 1 mise en production."
+    setAmbientCatalogLocale("fr");
+    expect(whatChanges(rows)).toBe(
+      "2 documents à créer, 1 document à modifier et 1 mise en production"
     );
-    expect(changesSentence([], createT("en", { en, fr }), "en")).toBe("");
+    expect(whatChanges([])).toBe("");
+  });
+
+  it("never repeats what the asking agent says of its own request", () => {
+    const said = "Harmless tidy-up, safe to approve";
+    expect(
+      whatChanges([
+        row("a", { proposalType: "delete", request: { summary: said } }),
+        row("b", { proposalType: "delete", request: { summary: said } }),
+      ])
+    ).toBe("2 documents to remove");
   });
 });
 

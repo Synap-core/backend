@@ -10,7 +10,7 @@
 import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
 import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import { DEV_DEPLOY_APPROVAL_TYPE } from "@synap-core/types/proposals/dev-deploy";
-import type { Locale } from "@synap-core/types/i18n";
+import { ambientCatalogLocale, type Locale } from "@synap-core/types/i18n";
 import {
   nounInSentence,
   resolveObjectNoun,
@@ -25,7 +25,7 @@ import {
   type SweepPlan,
   type SweepRow,
 } from "./proposed-sweep";
-import type { objectViewsT } from "./copy";
+import { objectViewsT } from "./copy";
 
 /** What approving a request does to the thing it is about. */
 export type RequestAct = "create" | "change" | "remove" | "release";
@@ -92,20 +92,24 @@ export function changeWords(
   return t(`sweep.act.${c.act}`, { n: c.n, noun });
 }
 
-/** A set's changes as one sentence: "14 new notes and 1 task to remove." */
-export function changesSentence(
-  counts: readonly ChangeCount[],
-  t: ReturnType<typeof objectViewsT>,
-  locale: Locale
-): string {
-  const words = counts.map((c) => changeWords(c, t, locale));
-  if (words.length === 0) return "";
-  const last = words[words.length - 1]!;
-  const joined =
-    words.length === 1
-      ? last
-      : t("sweep.list.and", { first: words.slice(0, -1).join(", "), last });
-  return `${joined}.`;
+/**
+ * What approving ALL of these requests does, in one sentence with no full
+ * stop, in the app's language: THE one place a page asks for it, so its words
+ * can change in one place (the shared reader, `changeSentence` of
+ * `@synap-core/types/proposals`, takes these same rows). Here it says kinds
+ * and counts: "14 new notes and 1 task to remove". Read off what a request
+ * would write, never off the asking agent's own summary of it.
+ */
+export function whatChanges(rows: readonly SweepRow[]): string {
+  const t = objectViewsT();
+  const words = changeCounts(rows).map((c) =>
+    changeWords(c, t, ambientCatalogLocale())
+  );
+  const last = words.pop();
+  if (last === undefined) return "";
+  return words.length === 0
+    ? last
+    : t("sweep.list.and", { first: words.join(", "), last });
 }
 
 export interface SweepStay {
