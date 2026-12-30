@@ -243,8 +243,6 @@ export function heldPermissions(row: {
   permissions: readonly string[];
 }): string[] {
   const key = row.systemKey;
-  if (key && isTeamRoleSystemKey(key) && (key === "owner" || !row.editedAt))
-    return systemRolePermissions(key);
   return [...row.permissions];
 }
 
