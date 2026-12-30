@@ -883,7 +883,10 @@ export const sendMessageProcedure = protectedProcedure
       channel.channelType === ChannelType.GROUP ||
       channel.channelType === ChannelType.AGENT_COLLAB;
 
-    if (isMultiplayerRoom) {
+    // A line sent through `services/send-line` starts no model turn: the
+    // words are stored and delivered, never answered here.
+    const sendLine = ctx.sendLine;
+    if (isMultiplayerRoom && !sendLine) {
       const routed = await routeRoomMessage({
         channelId,
         senderId: userId,
@@ -907,7 +910,11 @@ export const sendMessageProcedure = protectedProcedure
     // For multiplayer rooms, the routing engine determines AI activity (no
     // routing decision ⇒ silence). For single-responder channels, the
     // isAiChannel gate does.
-    const staysSilent = isMultiplayerRoom ? !routingDecision : !isAiChannel;
+    const staysSilent = sendLine
+      ? true
+      : isMultiplayerRoom
+        ? !routingDecision
+        : !isAiChannel;
 
     // THE ANSWER LOOP (`services/focus-sessions/session-answer.ts`): the
     // session OWNER's reply to an agent's open question in its room is recorded
@@ -927,8 +934,10 @@ export const sendMessageProcedure = protectedProcedure
         content,
         userId,
         wake: staysSilent && !anchoredComment?.decision.trigger && !captureTurn,
+        ...(sendLine ? { answering: sendLine.answering } : {}),
       });
     }
+    if (sendLine) sendLine.outcome = { ownerReply };
     // The room's follow-through (`agent-dispatch/room-follow-through.ts`):
     // external members it named are reached their own way, and when several
     // house agents fit with nobody named, the person is asked who answers.

@@ -80463,6 +80463,97 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: SecretUsage[];
 		}>;
 	}>>;
+	sendLine: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		preview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				audience: {
+					kind: "object_readers";
+					objectKind: "document" | "entity" | "track";
+				} | {
+					kind: "session_room";
+					sessionId: string;
+				};
+				conversationId: string | null;
+				holder: {
+					kind: "session";
+					lastSeenAt: string | null;
+					seenRecently: boolean;
+					sessionId: string;
+					title: string;
+				} | {
+					kind: "somebody";
+				} | null;
+				name: string | null;
+				question: {
+					askedAt: string;
+					id: string;
+					kind: "approval_card" | "commitment" | "question";
+					text: string;
+				} | null;
+			};
+		}>;
+		send: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				answering: string | null;
+				clientRequestId: string;
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				conversationId: string;
+				delivery: "answered" | "delivered" | "nobody_to_wake" | "unknown" | "woken";
+				messageId: string;
+			};
+		}>;
+	}>>;
 	setup: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {

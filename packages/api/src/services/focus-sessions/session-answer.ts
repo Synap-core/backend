@@ -1306,6 +1306,13 @@ export async function recordOwnerRoomReply(p: {
   /** The human who sent it. */
   userId: string;
   wake: boolean;
+  /**
+   * WHICH question these words may answer. Absent: the newest open one, as
+   * ever (every existing caller). `null`: none; the words are sent BESIDE an
+   * open question and neither answer, close nor change it. An id: only that
+   * question, and when it is no longer the open one the words answer nothing.
+   */
+  answering?: string | null;
 }): Promise<OwnerRoomReplyResult> {
   try {
     // An object's room (a goal's, a record's) is no session's room: there the
@@ -1315,10 +1322,19 @@ export async function recordOwnerRoomReply(p: {
       (await holderSessionOf(p.channelId));
     // A bare yes or no answers the newest open CONFIRM card (founder, 28 Dec
     // 2026), even when a newer question in words is open beside it.
-    const question =
-      (typedYesNo(p.content) !== null
-        ? await findOpenConfirmQuestion(p.channelId, roomSession?.id ?? null)
-        : null) ?? (await findOpenQuestion(p.channelId));
+    let question =
+      p.answering === null
+        ? null
+        : ((typedYesNo(p.content) !== null
+            ? await findOpenConfirmQuestion(
+                p.channelId,
+                roomSession?.id ?? null
+              )
+            : null) ?? (await findOpenQuestion(p.channelId)));
+    if (typeof p.answering === "string" && question?.id !== p.answering) {
+      const newest = await findOpenQuestion(p.channelId);
+      question = newest?.id === p.answering ? newest : null;
+    }
     // A question asked outside its session's room is answered on THAT session,
     // by a key that may answer its asks.
     let session: { id: string; userId: string } | null = roomSession;
@@ -2709,6 +2725,39 @@ export async function slotKeepsPersonsStep(p: {
     readRelayPodFacts(p.sessionId, p.slot),
   ]);
   return withdrawKeepsPersonsStep({ slot: p.slot, question, facts });
+}
+
+/**
+ * What kind of step an open room question is, for a door that may carry the
+ * person's WORDS but never a step only they may take: an approval card, a
+ * commitment / grade / hand-over ({@link slotKeepsPersonsStep}), or a plain
+ * question. A failed read THROWS: "plain" is never the answer to "could not
+ * tell".
+ */
+export async function openQuestionStep(p: {
+  channelId: string;
+  question: OpenQuestion;
+  /** The session the room belongs to (or holds it), when there is one. */
+  roomSessionId: string | null;
+}): Promise<"approval_card" | "commitment" | "question"> {
+  if (p.question.confirmationId) return "approval_card";
+  const sessionId = p.question.askSessionId ?? p.roomSessionId;
+  if (!sessionId || !p.question.slotLabel) return "question";
+  const row = await db.query.focusSessions.findFirst({
+    where: eq(focusSessions.id, sessionId),
+    columns: { expectedOutputs: true },
+  });
+  const outputs: ExpectedOutput[] = Array.isArray(row?.expectedOutputs)
+    ? (row.expectedOutputs as ExpectedOutput[])
+    : [];
+  const chosen = selectSlotToAnswer(outputs, p.question.slotLabel);
+  if ("refused" in chosen) return "question";
+  const keeps = await slotKeepsPersonsStep({
+    sessionId,
+    channelId: p.channelId,
+    slot: outputs[chosen.index]!,
+  });
+  return keeps ? "commitment" : "question";
 }
 
 /** The stakes a relay to this slot / question is held to. Pure. */
