@@ -180,7 +180,10 @@ const BOARD_OF_A_PLACE =
 const OWN_PENDING_PIECES =
   "an agent corrects the pieces it placed that the person has not kept, with no new proposal: `update` and `remove` say which pieces and what a kept one does (backend#3069), after the manifest was frozen";
 
+const ASK_ABOUT =
+  "synap_ask_person gained `about` (a question about a passage is filed like a question in a comment: one ask plus a thread there), after the manifest was frozen";
 const ACCEPTED: Record<string, string> = {
+  "synap_ask_person.properties.about": ASK_ABOUT,
   "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
   "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
   "synap_start_track.required": GOAL_IN_A_NEW_PROJECT,

@@ -549,9 +549,12 @@ describe("synap_ask_person `about`: the same ask, filed from the person-asking d
     s: { sessionId: string },
     args: Record<string, unknown>
   ) {
+    // Named, as an agent in that session names it: the adapter has resolved
+    // it to `ctx.sessionId` (else the ask goes to the conversation's or the
+    // standing session, which this test does not seed).
     const res = (await askPersonHandlers.synap_ask_person!({
       toolName: "synap_ask_person",
-      args,
+      args: { sessionId: s.sessionId, ...args },
       userId: OWNER,
       agentUserId: BOT,
       sessionId: s.sessionId,
