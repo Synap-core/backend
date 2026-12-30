@@ -847,8 +847,7 @@ export async function recordRoleRequest(
     .where(
       and(
         eq(relations.type, "belongs_to_project"),
-        eq(relations.sourceEntityId, entityId),
-        liveRelationWhere()
+        eq(relations.sourceEntityId, entityId)
       )
     );
   const projectIds = [
