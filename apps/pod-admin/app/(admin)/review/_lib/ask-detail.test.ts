@@ -866,3 +866,68 @@ describe("withSlotLabel — a refusal names the slot by its label, not the key i
     );
   });
 });
+
+describe("where the question was asked (anchor → about)", () => {
+  const DOC = "d0000000-0000-4000-8000-000000000001";
+  const confirm: Ask = { mode: "confirm", prompt: "Keep this price?" };
+
+  it("askSlotOf carries the signal's anchor and its title", () => {
+    const s = askSlotOf({
+      kind: "owed-slot",
+      title: "Price",
+      target: { kind: "session", id: "s1" },
+      ask: confirm,
+      slotAnchor: {
+        kind: "document",
+        documentId: DOC,
+        blockRef: { kind: "heading", text: "Vendors", occurrence: 1 },
+      },
+      slotAnchorTitle: " Pricing notes ",
+    });
+    expect(s?.anchor).toMatchObject({ kind: "document", documentId: DOC });
+    expect(s?.anchorTitle).toBe("Pricing notes");
+  });
+
+  it("askSlotOf carries none when the pod sent none (unreadable or asked nowhere)", () => {
+    const s = askSlotOf({
+      kind: "owed-slot",
+      title: "Price",
+      target: { kind: "session", id: "s1" },
+      ask: confirm,
+    });
+    expect(s).not.toHaveProperty("anchor");
+    expect(askView(s!).about).toBeNull();
+  });
+
+  it("askView names the document and its heading", () => {
+    const view = askView(
+      slot(confirm, {
+        anchor: {
+          kind: "document",
+          documentId: DOC,
+          blockRef: { kind: "heading", text: "Vendors", occurrence: 1 },
+          quote: "ignored when a heading is there",
+        },
+        anchorTitle: "Pricing notes",
+      })
+    );
+    expect(view.about).toEqual({
+      kind: "document",
+      id: DOC,
+      title: "Pricing notes",
+      passage: "Vendors",
+    });
+  });
+
+  it("askView falls back to a clipped quote, and to no title when untitled", () => {
+    const long = "word ".repeat(40).trim();
+    const view = askView(
+      slot(confirm, {
+        anchor: { kind: "document", documentId: DOC, quote: long },
+      })
+    );
+    expect(view.about?.title).toBeNull();
+    expect(view.about?.passage?.endsWith("…")).toBe(true);
+    expect(view.about!.passage!.length).toBeLessThanOrEqual(81);
+  });
+});

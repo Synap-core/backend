@@ -5675,6 +5675,12 @@
           "description": "Closes it when this happens (system/synap/asks)."
         },
         {
+          "name": "about",
+          "type": "object",
+          "required": false,
+          "description": "A comment.anchor: shown there too (system/synap/asks)"
+        },
+        {
           "name": "sessionId",
           "type": "string",
           "required": false,
@@ -5842,6 +5848,10 @@
             "type": ["object", "null"],
             "properties": {},
             "description": "Closes it when this happens (system/synap/asks)."
+          },
+          "about": {
+            "description": "A comment.anchor: shown there too (system/synap/asks)",
+            "type": "object"
           },
           "sessionId": {
             "description": "Optional: a session of yours, still open, to file it on. Omit it: the ask lands where this conversation's writes are grouped, else on your standing asks session.",

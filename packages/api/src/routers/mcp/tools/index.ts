@@ -4148,6 +4148,10 @@ export function toolDefinitions() {
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
+        about: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("A comment.anchor: shown there too (system/synap/asks)"),
         sessionId: z
           .string()
           .optional()

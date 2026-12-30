@@ -25,6 +25,7 @@ import {
   playbooks,
 } from "@synap/database/schema";
 import type { SlotAskLookedAt, SlotAskRead } from "@synap/playbooks";
+import type { SlotAnchor } from "@synap-core/types/ask";
 // The BARREL: importing it runs `registry.ts`'s registrations, without which
 // `scopedDb` throws on every table.
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -127,6 +128,37 @@ export async function resolveLookedAtForReader<
   });
 }
 
+/**
+ * The anchor of each item, kept only when THIS reader can read the anchored
+ * document or entity (the same `scopedDb` floor as the names above, one read
+ * per kind for the whole page) and given the object's live `anchorTitle`. An
+ * anchor the reader cannot read is DROPPED, so neither its id nor its title
+ * reaches them. An id that is not a uuid cannot be read: dropped too.
+ */
+export async function withReadableAnchors<T extends { anchor?: SlotAnchor }>(
+  userId: string,
+  items: T[]
+): Promise<T[]> {
+  const refOf = (a: SlotAnchor): SlotAskLookedAt =>
+    a.kind === "document"
+      ? { kind: "document", id: a.documentId }
+      : { kind: "entity", id: a.entityId };
+  const refs = items.flatMap((i) => (i.anchor ? [refOf(i.anchor)] : []));
+  if (refs.length === 0) return items;
+  const names = await visibleNames(userId, refs);
+  return items.map((item) => {
+    if (!item.anchor) return item;
+    const ref = refOf(item.anchor);
+    const key = `${ref.kind}:${ref.id}`;
+    if (!names.has(key)) {
+      const { anchor: _dropped, ...rest } = item;
+      return rest as T;
+    }
+    const title = names.get(key)?.trim();
+    return title ? ({ ...item, anchorTitle: title } as T) : item;
+  });
+}
+
 /** The kinds `visibleNames` reads a name for: a slot ref of another kind stays as stored. */
 const NAMED_REF_KINDS: ReadonlySet<string> = new Set<SlotAskLookedAt["kind"]>([
   "entity",
@@ -166,5 +198,10 @@ export async function nameAskSlotForReader<T extends object>(
     ref ? visibleNames(userId, [ref]) : Promise.resolve(null),
   ]);
   const title = ref ? names?.get(`${ref.kind}:${ref.id}`) : null;
-  return title ? { ...named!, ref: { ...(raw as object), title } } : named!;
+  // Where it was asked (`anchor`): kept, and titled, only for a reader who can
+  // read that object (`withReadableAnchors`).
+  const [out] = await withReadableAnchors(userId, [named!] as Array<
+    T & { anchor?: SlotAnchor }
+  >);
+  return title ? { ...out!, ref: { ...(raw as object), title } } : out!;
 }
