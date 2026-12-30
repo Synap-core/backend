@@ -70,6 +70,8 @@ import {
   // @ts-expect-error — plain ESM script, no declarations
 } from "./merge-bot.mjs";
 // @ts-expect-error — plain ESM script, no declarations
+import { FIX_NAMES_MARKER } from "./fix-names.mjs";
+// @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { evaluateAll, parseCompanions } from "../layout/layout.mjs";
@@ -2964,5 +2966,98 @@ describe("merge-bot: the app lands first (a Companion in app-bases holds)", () =
     const r = await bot({ ...data(), companions: { 1: [] } });
     expect(r.r.enqueued).toEqual([1]);
     expect(comments(r.calls)).toHaveLength(0);
+  });
+});
+
+describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => {
+  const A = "packages/api/src/import/a.ts";
+  const closed = (n: number, title: string, daysAgo: number) => ({
+    number: n,
+    title,
+    merged_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
+    updated_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
+  });
+  const data = (over: Pr = {}, files: Pr = {}) => ({
+    prs: [
+      pr({
+        number: 1,
+        id: "PR_1",
+        headRefOid: sha("1"),
+        title: "fix(import): a third one",
+        ...over,
+      }),
+    ],
+    checks: { [sha("1")]: greenOn(sha("1")) },
+    merged: [
+      closed(10, "fix(import): one", 3),
+      closed(11, "fix(import): two", 9),
+      closed(12, "feat(import): not a fix", 2),
+    ],
+    files: {
+      1: [{ filename: A }],
+      10: [{ filename: A }],
+      11: [{ filename: A }],
+      ...files,
+    },
+  });
+  const comments = (calls: Call[]) =>
+    calls.filter(
+      (c) =>
+        isWrite(c) &&
+        c.args.join(" ").includes("/comments") &&
+        c.args.join(" ").includes("issues/1/")
+    );
+
+  it("warns once, names the problem to add and the two earlier fixes, and still enqueues (a warning, not a gate)", async () => {
+    const first = await bot(data());
+    expect(first.r.enqueued).toEqual([1]);
+    const said = comments(first.calls);
+    expect(said).toHaveLength(1);
+    expect(said[0].token).toBe("bot-token");
+    const body = JSON.parse(said[0].input).body;
+    expect(body.startsWith(FIX_NAMES_MARKER)).toBe(true);
+    expect(body).toContain("Fixes-finding: <id>");
+    expect(body).toContain("#10");
+    expect(body).toContain("#11");
+    expect(body).not.toContain("#12");
+    const again = await bot(
+      data({
+        comments: { nodes: [{ body, createdAt: "2026-10-29T10:00:00Z" }] },
+      })
+    );
+    expect(comments(again.calls)).toHaveLength(0);
+  });
+
+  it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {
+    const named = await bot({
+      ...data({ body: "Fixes-finding: 630ff4f7" }),
+      merged: [],
+    });
+    expect(comments(named.calls)).toHaveLength(0);
+    const feat = await bot(data({ title: "feat(import): a" }));
+    expect(comments(feat.calls)).toHaveLength(0);
+    const bumped = await bot(
+      data({
+        author: { login: "dependabot" },
+        title: "fix(deps): bump x",
+        headRefName: "dependabot/npm/x",
+      })
+    );
+    expect(comments(bumped.calls)).toHaveLength(0);
+  });
+
+  it("a dry run writes no comment", async () => {
+    const r = await bot(data(), { vars: { MERGE_BOT_DRY_RUN: "true" } });
+    expect(comments(r.calls)).toHaveLength(0);
+    expect(r.out).toContain("#1 WOULD be told");
+  });
+
+  it("the workflow gives it no new permission or secret, and the bot checks out the script", () => {
+    const wf = readFileSync(
+      join(REPO, ".github/workflows/merge-bot.yml"),
+      "utf8"
+    );
+    expect(wf).toContain("scripts/ci/fix-names.mjs");
+    expect(wf).not.toMatch(/issues: write/);
   });
 });

@@ -221,6 +221,7 @@ import {
   verdictOf,
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
+import { sayFixNames } from "./fix-names.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
 /** The GitHub Actions app: the only integration whose checks the ruleset reads. */
@@ -1697,8 +1698,22 @@ export async function runBot({
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
   const ctxWrite = { dryRun, token: botToken, log };
+  // A `fix` PR that names no problem it closes, or the third fix of one
+  // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
+  const fixNames = {
+    ...ctxWrite,
+    readToken,
+    now,
+    cache: {},
+    skip: isDependabot,
+  };
   for (const pr of ordered) {
     const tag = `#${pr.number}`;
+    try {
+      sayFixNames(gh, repo, pr, fixNames);
+    } catch (e) {
+      log(`::warning::${tag}: the fix-names warning failed (${e.message})`);
+    }
     const shared = sharedCommitOf(pr, carriers);
     const cheap = enqueueReasons({ pr, shared, ...ctx });
     if (cheap.length) {
