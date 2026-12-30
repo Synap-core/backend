@@ -9,7 +9,6 @@ import {
   assertCellSourceMounts,
   CellDefinitionError,
   defineCell,
-  AgentCellRequiresProposalError,
   validateDeps,
 } from "../../../services/cells/define-cell.js";
 import {
@@ -327,9 +326,6 @@ export function registerCellsRoutes(app: HubHono): void {
       if (!result.ok) return c.json({ error: result.error }, result.status);
       return c.json({ success: true, typeKey: result.typeKey });
     } catch (err) {
-      if (err instanceof AgentCellRequiresProposalError) {
-        return c.json({ error: err.message, code: err.code }, 403);
-      }
       logger.error({ err }, "cells.install failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
@@ -540,7 +536,6 @@ export function registerCellsRoutes(app: HubHono): void {
       // push is filed as a proposal an owner or admin approves (or refused
       // with the route when nobody else could approve it). Before 7 Dec 2026
       // a person's key skipped the gate and any editor wrote live.
-      let permissionGranted = false;
       {
         const { checkPermissionOrPropose, proposedMessageFor } =
           await import("../../../utils/permission-check.js");
@@ -611,7 +606,6 @@ export function registerCellsRoutes(app: HubHono): void {
             ...(advice.length > 0 ? { advice } : {}),
           });
         }
-        permissionGranted = "granted" in perm && perm.granted;
       }
 
       const { typeKey, placed } = await defineCell({
@@ -626,7 +620,6 @@ export function registerCellsRoutes(app: HubHono): void {
         contentKind,
         placeOn,
         ...declaredFields,
-        ...(permissionGranted ? { permissionGranted: true as const } : {}),
         userId: userId ?? "",
       });
 
@@ -647,9 +640,6 @@ export function registerCellsRoutes(app: HubHono): void {
         err instanceof CellDefinitionError
       ) {
         return c.json({ error: err.message }, 400);
-      }
-      if (err instanceof AgentCellRequiresProposalError) {
-        return c.json({ error: err.message, code: err.code }, 403);
       }
       logger.error({ err }, "cells.define failed");
       return c.json(

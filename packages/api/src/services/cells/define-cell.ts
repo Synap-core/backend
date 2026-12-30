@@ -12,9 +12,8 @@
  * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
  * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
  * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
- * only where the pod's settings let it (30 Dec 2026, `permissionGranted`; the
- * floor at the top of `defineCell` refuses it otherwise). This writer does not
- * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * where the pod's settings let it (30 Dec 2026), else it proposes. This writer
+ * judges nobody, agent or person: its callers do (`cell-live-rule.ts`). The
  * direct doors ask the governance gate, which asks `manage` of a person for
  * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
  * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
@@ -542,14 +541,6 @@ export interface DefineCellInput {
    */
   approvedFromVersion?: number;
   /**
-   * `true`: the door asked `checkPermissionOrPropose` for this very
-   * `cell/define` and the answer was `granted`: the pod's settings let this
-   * agent write the cell (founder, 30 Dec 2026). Without it an acting agent is
-   * refused. Only MCP `synap_create_cell` and Hub `POST /cells/define` set it,
-   * from the gate's answer. Never taken from a request body.
-   */
-  permissionGranted?: true;
-  /**
    * Acting user — stamped on the realtime event and on the version this write
    * keeps (`created_by`); with `placeOn`, the view's writer.
    */
@@ -632,22 +623,6 @@ function normalizeStringList(
   return cleaned.length > 0 ? cleaned : null;
 }
 
-/** Machine-readable reason on the refusal below. */
-export const AGENT_CELL_REQUIRES_PROPOSAL =
-  "AGENT_CELL_REQUIRES_PROPOSAL" as const;
-
-export class AgentCellRequiresProposalError extends Error {
-  readonly code = AGENT_CELL_REQUIRES_PROPOSAL;
-  constructor(readonly cellName: string) {
-    super(
-      `An agent cannot define the cell '${cellName}' directly. Define it with ` +
-        `synap_create_cell (REST: POST /api/hub/cells/define) — it is filed as ` +
-        `a proposal — and it materializes once a person approves it.`
-    );
-    this.name = "AgentCellRequiresProposalError";
-  }
-}
-
 export interface DefinedCell {
   id: string;
   typeKey: string;
@@ -665,12 +640,6 @@ export interface DefinedCell {
 }
 
 export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
-  // D1 floor: an agent defines a cell only through a door that asked the
-  // permission check for this write and was granted it. An approved proposal
-  // is written by the person approving it, outside the acting-agent scope.
-  if (getActingAgentUserId() && input.permissionGranted !== true) {
-    throw new AgentCellRequiresProposalError(input.name);
-  }
   const placeOn = input.placeOn;
   if (input.tx) {
     if (placeOn) {

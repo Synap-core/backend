@@ -14,9 +14,8 @@
  *  2. Who makes a version live (ENFORCED since slice V3, founder 7 Dec 2026):
  *     an owner or admin of the cell's space (a pod admin for a pod-wide
  *     cell), any version including their own. An agent proposes, unless the
- *     pod's settings grant it the write: `defineCell` refuses an acting agent
- *     whose door was not granted it (`permissionGranted`). A space editor
- *     proposes too: the governance gate
+ *     pod's settings grant it the write; a door that does not ask refuses it
+ *     (`refuse-agent-cell.ts`). A space editor proposes too: the governance gate
  *     asks `manage` of a person for `cell/define`, and the review ladder's
  *     cell rung admits only an owner or admin (`cell-live-rule.ts`). Installs
  *     a person approves (`installed`) keep their own gates. `created_by` /

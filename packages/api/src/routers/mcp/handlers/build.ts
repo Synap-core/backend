@@ -628,9 +628,6 @@ export const buildHandlers = {
       contentKind: args.contentKind,
       placeOn: args.placeOn,
       ...declaredFields,
-      ...("granted" in perm && perm.granted
-        ? { permissionGranted: true as const }
-        : {}),
       userId,
     });
     return ok({ status: result.changeType, ...result });

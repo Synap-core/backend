@@ -10,8 +10,7 @@
  * admin for a pod-wide cell), any version including their own. An agent
  * proposes, unless the pod's settings let agents define cells by themselves
  * and its person could make the cell live (30 Dec 2026). A space editor
- * proposes too: their write is filed as a
- * `cell/define` proposal, and only an owner or admin approves it.
+ * proposes too: their write is filed as a `cell/define` proposal, and only an owner or admin approves it.
  *
  * Not covered by this rule, on purpose: an install a person approves (the
  * install doors stamp `trustLevel: "installed"`: `market.install`,

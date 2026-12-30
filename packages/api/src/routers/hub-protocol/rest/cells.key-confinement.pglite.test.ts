@@ -19,8 +19,8 @@
  *    403 before anything is filed; a pod admin: 201; a pod admin's agent's
  *    pod-wide define approved by a non-admin: refused, nothing written; by
  *    the pod admin: defined;
- *  - the pod's settings decide an agent's cell (founder, 30 Dec 2026), at both
- *    doors: the last describe.
+ *  - the pod's settings decide an agent's cell (founder, 30 Dec 2026), at the
+ *    three doors that ask: the last describe.
  */
 import {
   describe,
@@ -133,6 +133,8 @@ import {
 } from "../../proposals/execution-registry.js";
 import { registerCellExecutors } from "../../proposals/executors/cell.js";
 import { registerCellsRoutes } from "./cells.js";
+import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
+import type { Context } from "../../../context.js";
 import { buildHandlers } from "../../mcp/handlers/build.js";
 import type { McpToolContext } from "../../mcp/handlers/shared.js";
 import { installCellFromDefinition } from "../../../services/cells/install-cell-from-definition.js";
@@ -536,8 +538,8 @@ describe("a draft sent for review, approved through the executor", () => {
 
 // Founder, 30 Dec 2026: "the system should just follow what the settings are
 // already". The pod is OPTIMISTIC here (its `@internal` row): the gate grants an
-// agent's `cell/define`, and the one writer must then write it, not refuse it.
-// Both doors, the real gate, the real rule store and the real writer.
+// agent's `cell/define`, and it is written. The check is the only judge.
+// Every door that asks, the real gate, the real rule store, the real writer.
 describe("the pod's settings decide an agent's cell", () => {
   const rule = (pattern: string, verdict: string, by: string) =>
     q(
@@ -587,16 +589,40 @@ describe("the pod's settings decide an agent's cell", () => {
           : body;
       })
     );
+  const viaHubTrpc = (name: string, who: Who): Promise<Reply> =>
+    runWithActingAgent(who.agentUserId, () =>
+      runWithGrant(AI_PRESET, async () => {
+        const res = await hubWidgetDefinitionsRouter
+          .createCaller({
+            authenticated: true as const,
+            userId: who.asUser,
+            agentUserId: who.agentUserId,
+            scopes: ["hub-protocol.write"],
+          } as unknown as Context)
+          .upsertWidgetDef({
+            userId: who.asUser,
+            workspaceId: WS,
+            typeKey: name.toLowerCase().replaceAll(" ", "-"),
+            name,
+            rendererSource: SOURCE,
+          });
+        return res.status === "ok"
+          ? { status: "written" }
+          : { status: res.status, proposalId: res.proposalId };
+      })
+    );
   const DOORS = [
     ["Hub POST /cells/define", "rest", viaRest],
     ["MCP synap_create_cell", "mcp", viaMcp],
+    ["Hub tRPC upsertWidgetDef", "trpc", viaHubTrpc],
   ] as const;
   const OWNERS_AGENT: Who = { asUser: ADMIN, agentUserId: ADMIN_AGENT };
   const EDITORS_AGENT: Who = { asUser: MEMBER, agentUserId: AGENT };
+  /** By its bare key: two doors prefix it with `generated:`, one does not. */
   const cellAt = async (typeKey: string) =>
     (
       await q<Record<string, unknown>>(
-        `select trust_level, external_hosts, renderer_source from widget_definitions where type_key = $1 and workspace_id = $2`,
+        `select trust_level, external_hosts, renderer_source from widget_definitions where type_key in ($1, 'generated:' || $1) and workspace_id = $2`,
         [typeKey, WS]
       )
     ).rows[0];
@@ -611,7 +637,7 @@ describe("the pod's settings decide an agent's cell", () => {
     async (_label, key, door) => {
       const reply = await door(`Granted ${key}`, OWNERS_AGENT);
       expect(reply.status).toBe("written");
-      expect(await cellAt(`generated:granted-${key}`)).toEqual(WRITTEN);
+      expect(await cellAt(`granted-${key}`)).toEqual(WRITTEN);
     }
   );
 
@@ -620,14 +646,14 @@ describe("the pod's settings decide an agent's cell", () => {
   it.each(DOORS)(
     "%s, over a trusted cell, or one with sites: the agent's code is generated and reaches none",
     async (_label, key, door) => {
-      const typeKey = `generated:over-${key}`;
+      const typeKey = `over-${key}`;
       await door(`Over ${key}`, OWNERS_AGENT);
       for (const was of [
         `trust_level = 'trusted'`,
         `external_hosts = '["https://api.vendor.com"]'::jsonb`,
       ]) {
         await h.client!.exec(
-          `update widget_definitions set renderer_source = 'export default () => 1', ${was} where type_key = '${typeKey}'`
+          `update widget_definitions set renderer_source = 'export default () => 1', ${was} where type_key in ('${typeKey}', 'generated:${typeKey}')`
         );
         expect(await cellAt(typeKey)).not.toMatchObject({
           trust_level: "generated",
@@ -645,7 +671,7 @@ describe("the pod's settings decide an agent's cell", () => {
       await rule("cell.define", "propose", ADMIN);
       const reply = await door(`Asked ${key}`, OWNERS_AGENT);
       expect(reply.status).toBe("proposed");
-      expect(await cellAt(`generated:asked-${key}`)).toBeUndefined();
+      expect(await cellAt(`asked-${key}`)).toBeUndefined();
       const row = (await proposalsFor("define")).find(
         (r) => r.id === reply.proposalId
       );
@@ -662,7 +688,7 @@ describe("the pod's settings decide an agent's cell", () => {
     async (_label, key, door) => {
       const reply = await door(`Editor agent ${key}`, EDITORS_AGENT);
       expect(reply.status).toBe("proposed");
-      expect(await cellAt(`generated:editor-agent-${key}`)).toBeUndefined();
+      expect(await cellAt(`editor-agent-${key}`)).toBeUndefined();
     }
   );
 
@@ -677,7 +703,10 @@ describe("the pod's settings decide an agent's cell", () => {
           userId: ADMIN,
         })
       )
-    ).rejects.toMatchObject({ code: "AGENT_CELL_REQUIRES_PROPOSAL" });
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("synap_create_cell"),
+    });
     expect(await cellAt("cell:pkg:ungated")).toBeUndefined();
   });
 });

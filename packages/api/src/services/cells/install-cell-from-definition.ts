@@ -20,6 +20,7 @@
  */
 
 import { defineCell } from "./define-cell.js";
+import { refuseAgentCell } from "./refuse-agent-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
 import type {
   CellBridgeDeclaredReads,
@@ -198,6 +199,8 @@ export function packageCellTypeKey(
 export async function installCellFromDefinition(
   input: InstallCellFromDefinitionInput
 ): Promise<{ typeKey: string; changeType: "created" | "updated" }> {
+  // Its callers ask about the package, never about this cell.
+  refuseAgentCell(input.name);
   const { definition } = input;
   if (!definition?.code) {
     throw new Error(
@@ -250,8 +253,8 @@ export async function installCellFromDefinition(
     // erase a stamp a versioned install wrote — see `packageVersion`.
     version: input.packageVersion ?? undefined,
     // Every caller is a person's install (tRPC `cells.install`,
-    // `market.install`, `/packages/apply`, a renderer bundle; `defineCell`
-    // refuses an acting agent): the frame of what they installed writes
+    // `market.install`, `/packages/apply`, a renderer bundle; an acting
+    // agent is refused above): the frame of what they installed writes
     // directly (`resolveViewTrust`).
     trustLevel: "installed",
     tx: input.tx,
