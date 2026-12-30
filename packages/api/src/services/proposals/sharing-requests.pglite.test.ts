@@ -68,6 +68,7 @@ const OWNER = randomUUID();
 const AGENT = randomUUID();
 const OTHER = randomUUID();
 const WS = randomUUID();
+const WS2 = randomUUID(); // the owner's too: a request may be sent there
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -206,14 +207,16 @@ beforeAll(async () => {
     `insert into users (id, email, user_type) values ($1,'o@x.test','human'),($2,'a@x.test','agent'),($3,'b@x.test','agent')`,
     [OWNER, AGENT, OTHER]
   );
-  await q(
-    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
-    [WS, OWNER]
-  );
-  await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
-    [randomUUID(), WS, OWNER]
-  );
+  for (const ws of [WS, WS2]) {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+      [ws, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), ws, OWNER]
+    );
+  }
 }, 120_000);
 beforeEach(async () => {
   await q(`delete from proposals`);
@@ -261,7 +264,7 @@ describe("a request that shares something is not revised", () => {
       ).toEqual(PINNED);
       expect(
         await errOf(
-          person.revise({ proposalId: id, data: {}, workspaceId: null })
+          person.revise({ proposalId: id, data: {}, workspaceId: WS2 })
         )
       ).toEqual(PINNED);
       expect(await stored(id)).toEqual(before);
@@ -310,9 +313,13 @@ describe("other requests are revised as before", () => {
       filed("workspace", "update", { operation: "set_note" }),
     ],
     ["a seat taken away", filed("workspaceMember", "remove", {})],
-  ])("%s: its reasoning", async (_name, request) => {
+  ])("%s: its reasoning, and where it is", async (_name, request) => {
     const id = await insert(request);
     await mcp(id, { reasoning: "Better said" });
-    expect((await stored(id)).data).toMatchObject({ reasoning: "Better said" });
+    await person.revise({ proposalId: id, data: {}, workspaceId: WS2 });
+    expect(await stored(id)).toMatchObject({
+      data: { reasoning: "Better said" },
+      workspace_id: WS2,
+    });
   });
 });
