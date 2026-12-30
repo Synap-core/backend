@@ -1409,7 +1409,6 @@ export function chooseTakesOwnAnswer(
 }
 
 /**
-/**
  * Does this confirm take the person's own words instead of a yes or a no?
  * Yes unless it is CLOSED (`allowOther: false`). Asks whose yes / no drives an
  * effect or a gate are filed closed.

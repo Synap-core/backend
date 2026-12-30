@@ -3241,7 +3241,8 @@ async function pendingRelayQuestionId(
 
 /**
  * The ask a relayed answer was given to, rebuilt from its snapshot, to pose
- * it again. A confirm and a choose come back whole (minus `allowOther`); a
+ * it again. A confirm comes back closed (`allowOther: false`), a choose whole (minus
+ * `allowOther`); a
  * form / provide / act snapshot does not keep its fields, so the slot is
  * re-asked in words. Pure.
  */
@@ -3253,8 +3254,12 @@ function askFromSnapshot(
     ? { lookedAt: snapshot.lookedAt.map((r) => ({ ...r })) }
     : {};
   if (snapshot.mode === "confirm") {
+    // The snapshot does not keep `allowOther`: a rebuilt yes/no stays CLOSED,
+    // so a closed one (a decision's Accept/Reject, a plan approval) never
+    // comes back taking words that its reader would take for a yes.
     return {
       mode: "confirm",
+      allowOther: false,
       ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       ...lookedAt,
     };
