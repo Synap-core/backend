@@ -53,7 +53,8 @@ export const ACTS_AS_FACTS_SAID: Record<keyof ActsAsFacts, string> = {
   trusted: "the sentence about approving with a tap",
   canApprove: "what it cannot do, and whether approving is included",
   canDelete: "what it cannot do",
-  asksOrdinaryApproval: "the sentence about approving in the app, if turned on",
+  asksOrdinaryApproval:
+    "the sentence about approving with a tap, if it is turned on",
 };
 
 /** An app sign-in, worded for the reader. */

@@ -335,13 +335,18 @@ describe("Menteo's consent in French", () => {
     const draft = firstDraft(offer);
     const view = (d: typeof draft) =>
       inFrench(
-        <CanChoices
-          rows={rows}
-          draft={d}
-          actsAs="person"
+        <AppConsent
+          app={trusted}
           appName="menteo.example"
-          podWideKinds={[]}
-          onChange={() => {}}
+          registeredAt={new Date("2026-10-01T00:00:00Z")}
+          redirectHost="menteo.example"
+          draft={d}
+          onDraft={() => {}}
+          onSpaceCreated={() => {}}
+          busy={false}
+          step={{ kind: "idle" }}
+          blockedReason={null}
+          onDecide={() => {}}
         />
       );
     const off = view(draft);
