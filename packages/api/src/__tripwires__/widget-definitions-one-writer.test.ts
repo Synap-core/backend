@@ -308,6 +308,24 @@ describe("tripwire: every defineCell caller says who may make the cell live", ()
     }
   });
 
+  // `permissionGranted` lifts the writer's refusal of an acting agent: only the
+  // two doors that ask the gate for `cell/define` may say it (30 Dec 2026).
+  // The type's own declaration (`permissionGranted?:`) is not a door saying it.
+  it("only the two gated agent doors say the permission check granted the write", () => {
+    const saying = scanned
+      .filter((f) =>
+        /\bpermissionGranted\s*:/.test(
+          stripComments(readFileSync(f, "utf8"), "ts")
+        )
+      )
+      .map(rel)
+      .sort();
+    expect(saying).toEqual([
+      "packages/api/src/routers/hub-protocol/rest/cells.ts",
+      "packages/api/src/routers/mcp/handlers/build.ts",
+    ]);
+  });
+
   it("is not vacuous: the scan is wide and the detectors see their shapes", () => {
     expect(scanned.length).toBeGreaterThan(500);
     expect(callers.length).toBeGreaterThanOrEqual(9);

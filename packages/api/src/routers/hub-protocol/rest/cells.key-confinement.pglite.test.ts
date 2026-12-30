@@ -18,9 +18,19 @@
  *    nothing written (rules out "define is laxer than retire"); their agent:
  *    403 before anything is filed; a pod admin: 201; a pod admin's agent's
  *    pod-wide define approved by a non-admin: refused, nothing written; by
- *    the pod admin: defined.
+ *    the pod admin: defined;
+ *  - the pod's settings decide an agent's cell (founder, 30 Dec 2026), at both
+ *    doors: the last describe.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -123,6 +133,9 @@ import {
 } from "../../proposals/execution-registry.js";
 import { registerCellExecutors } from "../../proposals/executors/cell.js";
 import { registerCellsRoutes } from "./cells.js";
+import { buildHandlers } from "../../mcp/handlers/build.js";
+import type { McpToolContext } from "../../mcp/handlers/shared.js";
+import { installCellFromDefinition } from "../../../services/cells/install-cell-from-definition.js";
 import {
   saveCellDraft,
   sendCellDraftForReview,
@@ -518,5 +531,153 @@ describe("a draft sent for review, approved through the executor", () => {
       { version: 2, draft: true, approved_from: null },
       { version: 3, draft: false, approved_from: 2 },
     ]);
+  });
+});
+
+// Founder, 30 Dec 2026: "the system should just follow what the settings are
+// already". The pod is OPTIMISTIC here (its `@internal` row): the gate grants an
+// agent's `cell/define`, and the one writer must then write it, not refuse it.
+// Both doors, the real gate, the real rule store and the real writer.
+describe("the pod's settings decide an agent's cell", () => {
+  const rule = (pattern: string, verdict: string, by: string) =>
+    q(
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+       values (gen_random_uuid(), 'any', 'pod', 'action', $1, $2, $3)`,
+      [pattern, verdict, by]
+    );
+
+  beforeEach(async () => {
+    await q(`delete from governance_rules`);
+    await rule("@internal", "auto", "system:pod-governance-default");
+  });
+  afterAll(async () => {
+    await q(`delete from governance_rules`);
+  });
+
+  type Who = { asUser: string; agentUserId: string };
+  type Reply = { status?: string; proposalId?: string };
+  const viaRest = async (name: string, who: Who): Promise<Reply> => {
+    const res = await call("POST", "/cells/define", {
+      ...who,
+      grant: AI_PRESET,
+      body: { name, rendererSource: SOURCE, workspaceId: WS },
+    });
+    const body = (await res.json()) as Reply & { error?: string };
+    expect([201, 202], body.error).toContain(res.status);
+    return res.status === 201 ? { status: "written" } : body;
+  };
+  const viaMcp = (name: string, who: Who): Promise<Reply> =>
+    runWithActingAgent(who.agentUserId, () =>
+      runWithGrant(AI_PRESET, async () => {
+        const res = await buildHandlers.synap_create_cell!({
+          toolName: "synap_create_cell",
+          args: { name, rendererSource: SOURCE, workspaceId: WS },
+          userId: who.asUser,
+          agentUserId: who.agentUserId,
+          apiKeyScopes: ["mcp.write"],
+          caller: {} as McpToolContext["caller"],
+          lensCaller: {} as McpToolContext["lensCaller"],
+          workspaceAccessible: true,
+        } as McpToolContext);
+        const body = JSON.parse(
+          (res.content?.[0] as { text: string }).text
+        ) as Reply;
+        return body.status === "created" || body.status === "updated"
+          ? { status: "written" }
+          : body;
+      })
+    );
+  const DOORS = [
+    ["Hub POST /cells/define", "rest", viaRest],
+    ["MCP synap_create_cell", "mcp", viaMcp],
+  ] as const;
+  const OWNERS_AGENT: Who = { asUser: ADMIN, agentUserId: ADMIN_AGENT };
+  const EDITORS_AGENT: Who = { asUser: MEMBER, agentUserId: AGENT };
+  const cellAt = async (typeKey: string) =>
+    (
+      await q<Record<string, unknown>>(
+        `select trust_level, external_hosts, renderer_source from widget_definitions where type_key = $1 and workspace_id = $2`,
+        [typeKey, WS]
+      )
+    ).rows[0];
+  const WRITTEN = {
+    trust_level: "generated",
+    external_hosts: null,
+    renderer_source: SOURCE,
+  };
+
+  it.each(DOORS)(
+    "%s, the settings say yes: the cell is written, generated, reaching no site",
+    async (_label, key, door) => {
+      const reply = await door(`Granted ${key}`, OWNERS_AGENT);
+      expect(reply.status).toBe("written");
+      expect(await cellAt(`generated:granted-${key}`)).toEqual(WRITTEN);
+    }
+  );
+
+  // Two rows of one table: a trusted cell (its frame writes directly) and one
+  // that reaches a site. Neither survives code no person read.
+  it.each(DOORS)(
+    "%s, over a trusted cell, or one with sites: the agent's code is generated and reaches none",
+    async (_label, key, door) => {
+      const typeKey = `generated:over-${key}`;
+      await door(`Over ${key}`, OWNERS_AGENT);
+      for (const was of [
+        `trust_level = 'trusted'`,
+        `external_hosts = '["https://api.vendor.com"]'::jsonb`,
+      ]) {
+        await h.client!.exec(
+          `update widget_definitions set renderer_source = 'export default () => 1', ${was} where type_key = '${typeKey}'`
+        );
+        expect(await cellAt(typeKey)).not.toMatchObject({
+          trust_level: "generated",
+          external_hosts: null,
+        });
+        await door(`Over ${key}`, OWNERS_AGENT);
+        expect(await cellAt(typeKey)).toEqual(WRITTEN);
+      }
+    }
+  );
+
+  it.each(DOORS)(
+    "%s, an exception says ask first: a proposal, no cell",
+    async (_label, key, door) => {
+      await rule("cell.define", "propose", ADMIN);
+      const reply = await door(`Asked ${key}`, OWNERS_AGENT);
+      expect(reply.status).toBe("proposed");
+      expect(await cellAt(`generated:asked-${key}`)).toBeUndefined();
+      const row = (await proposalsFor("define")).find(
+        (r) => r.id === reply.proposalId
+      );
+      expect(row).toMatchObject({
+        status: "pending",
+        agent_user_id: ADMIN_AGENT,
+      });
+    }
+  );
+
+  // An editor's own push is a proposal (7 Dec 2026): their agent's is too.
+  it.each(DOORS)(
+    "%s, an editor's agent: a proposal, no cell, whatever the settings",
+    async (_label, key, door) => {
+      const reply = await door(`Editor agent ${key}`, EDITORS_AGENT);
+      expect(reply.status).toBe("proposed");
+      expect(await cellAt(`generated:editor-agent-${key}`)).toBeUndefined();
+    }
+  );
+
+  it("a door that asked nothing, an agent acting: still refused, no cell", async () => {
+    await expect(
+      runWithActingAgent(ADMIN_AGENT, () =>
+        installCellFromDefinition({
+          packageSlug: "pkg",
+          name: "Ungated",
+          definition: { key: "ungated", code: SOURCE },
+          workspaceId: WS,
+          userId: ADMIN,
+        })
+      )
+    ).rejects.toMatchObject({ code: "AGENT_CELL_REQUIRES_PROPOSAL" });
+    expect(await cellAt("cell:pkg:ungated")).toBeUndefined();
   });
 });

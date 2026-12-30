@@ -351,7 +351,8 @@ export function registerCellsRoutes(app: HubHono): void {
    * Defining a cell writes AI-generated renderer SOURCE (arbitrary JS executed in
    * the cell-runtime sandbox) into `widget_definitions` with
    * `trustLevel: "generated"`, so `cell.define` is deliberately NOT in
-   * DEFAULT_AUTO_APPROVE and an agent gets a proposal. On propose the source
+   * DEFAULT_AUTO_APPROVE and an agent gets a proposal, unless the pod's
+   * settings let agents build by themselves. On propose the source
    * rides in the gate `data` so the existing `cell/define` approve-executor
    * materializes through THIS same `defineCell` door on approval.
    */
@@ -532,13 +533,14 @@ export function registerCellsRoutes(app: HubHono): void {
 
       // Governance membrane — EVERY caller (founder, 7 Dec 2026: only an
       // owner or admin of the space makes a cell version live). An agent
-      // always proposes. A person's own key (CLI `synap cell push` /
-      // `synap artifact`, no agentUserId) is branded `api`, not
+      // proposes unless the pod's settings grant it. A person's own key (CLI
+      // `synap cell push` / `synap artifact`, no agentUserId) is branded `api`, not
       // `intelligence`, so an owner's or admin's push stays a DIRECT write;
       // the gate asks `manage` of a person for `cell/define`, so an editor's
       // push is filed as a proposal an owner or admin approves (or refused
       // with the route when nobody else could approve it). Before 7 Dec 2026
       // a person's key skipped the gate and any editor wrote live.
+      let permissionGranted = false;
       {
         const { checkPermissionOrPropose, proposedMessageFor } =
           await import("../../../utils/permission-check.js");
@@ -609,6 +611,7 @@ export function registerCellsRoutes(app: HubHono): void {
             ...(advice.length > 0 ? { advice } : {}),
           });
         }
+        permissionGranted = "granted" in perm && perm.granted;
       }
 
       const { typeKey, placed } = await defineCell({
@@ -623,6 +626,7 @@ export function registerCellsRoutes(app: HubHono): void {
         contentKind,
         placeOn,
         ...declaredFields,
+        ...(permissionGranted ? { permissionGranted: true as const } : {}),
         userId: userId ?? "",
       });
 
@@ -643,6 +647,9 @@ export function registerCellsRoutes(app: HubHono): void {
         err instanceof CellDefinitionError
       ) {
         return c.json({ error: err.message }, 400);
+      }
+      if (err instanceof AgentCellRequiresProposalError) {
+        return c.json({ error: err.message, code: err.code }, 403);
       }
       logger.error({ err }, "cells.define failed");
       return c.json(

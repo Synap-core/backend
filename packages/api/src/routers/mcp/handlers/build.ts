@@ -615,7 +615,8 @@ export const buildHandlers = {
         ...(advice.length > 0 ? { advice } : {}),
       });
     }
-    // Granted (operator authority) → apply inline via the ONE door.
+    // Granted (by the person's role, or by the pod's settings for an agent) →
+    // apply inline via the ONE door.
     const { defineCell } =
       await import("../../../services/cells/define-cell.js");
     const result = await defineCell({
@@ -627,6 +628,9 @@ export const buildHandlers = {
       contentKind: args.contentKind,
       placeOn: args.placeOn,
       ...declaredFields,
+      ...("granted" in perm && perm.granted
+        ? { permissionGranted: true as const }
+        : {}),
       userId,
     });
     return ok({ status: result.changeType, ...result });

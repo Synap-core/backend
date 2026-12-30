@@ -24,6 +24,8 @@ import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   defineCalls: [] as Array<Record<string, unknown>>,
+  /** The one writer refuses, as it does an agent whose door was not granted. */
+  defineRefuses: false,
   gateCalls: [] as Array<Record<string, unknown>>,
   gateResult: { granted: true } as Record<string, unknown>,
   workspaceAccess: true,
@@ -88,7 +90,11 @@ vi.mock("../../../services/cells/define-cell.js", async () => {
     // for a source that mounts.
     assertCellSourceMounts: actual.assertCellSourceMounts,
     CellDefinitionError: actual.CellDefinitionError,
+    AgentCellRequiresProposalError: actual.AgentCellRequiresProposalError,
     defineCell: async (input: Record<string, unknown>) => {
+      if (h.defineRefuses) {
+        throw new actual.AgentCellRequiresProposalError(String(input.name));
+      }
       h.defineCalls.push(input);
       return { typeKey: "generated:my-cell", changeType: "created" as const };
     },
@@ -165,6 +171,7 @@ function defineBody(extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   h.defineCalls.length = 0;
+  h.defineRefuses = false;
   h.gateCalls.length = 0;
   h.gateResult = { granted: true };
   h.workspaceAccess = true;
@@ -261,6 +268,35 @@ describe("POST /cells/define — agent caller is governed", () => {
 
     expect(res.status).toBe(201);
     expect(h.defineCalls).toHaveLength(1);
+    // The writer refuses an acting agent whose door was not granted it.
+    expect(h.defineCalls[0]?.permissionGranted).toBe(true);
+  });
+
+  it("a caller cannot say it was granted: only the gate's answer does", async () => {
+    h.gateResult = {};
+    const app = buildApp({});
+    await app.request(
+      "/cells/define",
+      defineBody({ agentUserId: AGENT, permissionGranted: true })
+    );
+
+    expect(h.defineCalls).toHaveLength(1);
+    expect(h.defineCalls[0]).not.toHaveProperty("permissionGranted");
+  });
+
+  it("the writer's refusal of an agent is a 403 in its own words, never a 500", async () => {
+    h.defineRefuses = true;
+    const app = buildApp({});
+    const res = await app.request(
+      "/cells/define",
+      defineBody({ agentUserId: AGENT })
+    );
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      code: "AGENT_CELL_REQUIRES_PROPOSAL",
+      error: expect.stringContaining("synap_create_cell"),
+    });
   });
 });
 

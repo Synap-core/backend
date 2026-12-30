@@ -1,5 +1,7 @@
 /**
- * D1 floor — `defineCell` refuses while an AGENT principal is acting.
+ * D1 floor — `defineCell` refuses while an AGENT principal is acting, unless
+ * its door asked the permission check and was granted the write
+ * (`permissionGranted`, founder 30 Dec 2026: the pod's settings decide).
  *
  * Every cell-definition door converges here (MCP synap_create_cell, hub
  * /cells/define, hub /cells/install, package install, the approve executor).
@@ -42,6 +44,16 @@ describe("defineCell — acting-agent floor (D1)", () => {
       message: expect.stringContaining("synap_create_cell"),
     });
     expect(getDb).not.toHaveBeenCalled();
+  });
+
+  it("an agent whose door was granted the write reaches it", async () => {
+    getDb.mockClear();
+    await expect(
+      runWithActingAgent("agent-1", () =>
+        defineCell({ ...BASE, permissionGranted: true })
+      )
+    ).rejects.toThrow("db reached");
+    expect(getDb).toHaveBeenCalledTimes(1);
   });
 
   it("no agent in scope (a person, or the approval of a proposal) reaches the write", async () => {

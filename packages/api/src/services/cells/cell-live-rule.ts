@@ -8,7 +8,9 @@
  * Founder decisions (6 Dec 2026, confirmed 7 Dec 2026, cell page plan
  * 98b7dd37): an OWNER or ADMIN of the cell's space makes a version live (a pod
  * admin for a pod-wide cell), any version including their own. An agent
- * always proposes. A space editor proposes too: their write is filed as a
+ * proposes, unless the pod's settings let agents define cells by themselves
+ * and its person could make the cell live (30 Dec 2026). A space editor
+ * proposes too: their write is filed as a
  * `cell/define` proposal, and only an owner or admin approves it.
  *
  * Not covered by this rule, on purpose: an install a person approves (the
