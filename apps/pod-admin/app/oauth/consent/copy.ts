@@ -707,7 +707,7 @@ export const fr: Catalog<typeof en> = {
   "signIn.wholeAccount": "Tout le compte",
   "actsAs.deleting": "supprimer, ",
   "actsAs.noteUntrustedAsks":
-    "Si vous activez l’approbation d’un geste, elle ne prend effet que lorsque l’administrateur du compte a approuvé {name}.",
+    "Si vous activez l’approbation des modifications courantes d’un geste, elle ne prend effet que lorsqu’un administrateur du compte fait confiance à {name}.",
   "actsAs.noteTrustedAsks":
     "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap. Si vous l’activez, vous pouvez approuver les modifications courantes d’un geste dans {name}. Envoyer, {deleting}partager ou payer passe toujours par la page de Synap. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
 };

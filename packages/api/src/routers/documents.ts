@@ -517,15 +517,22 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
+      // The version its maker may read, as `get` answers it: the release for
+      // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+      const { document: source, ...body } = await readDocumentAt(
+        userId,
+        input.documentId,
+        undefined
+      );
+      // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+      // where its document lives: writing there is checked on that space, never
+      // on a request-supplied id. Who may only read a document in no space
+      // makes a page of their own; nothing here writes to the document.
       await assertWorkspaceWrite(db, userId, {
         workspaceId: source.workspaceId,
         ownerId: userId,
         asks: { subjectType: "document", action: "create" },
       });
-      const body = await readCurrentDocumentBody(source);
       if (body.omitted || !readsAsMarkdown(source, body.content)) {
         throw new TRPCError({
           code: "BAD_REQUEST",

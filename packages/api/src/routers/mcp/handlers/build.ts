@@ -865,6 +865,34 @@ export const buildHandlers = {
           });
     return surfaceAnswer(toolName, outcome);
   },
+  /**
+   * Put something on the person's screen: `showSurface`, the service Hub
+   * `POST /ui/focus` calls. The person is the key's, never an argument.
+   */
+  synap_show_surface: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { showSurface, surfaceOf } =
+      await import("../../../services/surfaces/show.js");
+    const result = await showSurface(
+      { userId, agentUserId: agentUserId ?? null, keyType: ctx.keyType },
+      surfaceOf(args.kind, args.id.trim())
+    );
+    if (!result.ok) return toolError(`Tool '${toolName}': ${result.message}`);
+    return ok({
+      shown: result.shown,
+      ...(result.shown === "sent_to_screen"
+        ? {
+            note: "Sent to their desktop app. That is not proof they saw it.",
+          }
+        : {
+            note:
+              result.shown === "no_screen"
+                ? "No desktop app of theirs is connected: give them the link or the answer in your reply."
+                : "The pod could not tell whether a screen is connected: also say it in your reply.",
+          }),
+    });
+  },
   synap_propose_app_from_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);

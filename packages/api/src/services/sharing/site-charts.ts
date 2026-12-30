@@ -12,7 +12,8 @@
  *
  * The site's token addresses it (`GET /public/sites/:token/charts[/:slug]`,
  * `public-site-charts.ts`), so nothing new is minted: an agent's batch is ONE
- * proposal the person approves, and an approved chart is live at once.
+ * proposal the person approves, and an approved chart is live at once, as it
+ * was asked (`site-charts-held.ts`).
  *
  * TWO MODES, chosen per chart (founder, 2026-11-04: "both, chosen with a
  * setting"):
@@ -76,6 +77,11 @@ import {
   mintPublicId,
   SLUG_INDEX,
 } from "./site-service.js";
+import {
+  CHART_CHANGED,
+  chartFingerprint,
+  chartsAsAsked,
+} from "./site-charts-held.js";
 import {
   agentOf,
   attributedShareCaller,
@@ -216,6 +222,8 @@ export interface ChartMemberPlan {
   /** A snapshot whose data is the cell's own (`freeze` false) or is read now. */
   data?: unknown;
   capturedAt?: string;
+  /** `capturedAt` is the chart's own, not the pod's "now". */
+  dated?: boolean;
   /** Snapshot of a query chart with no inline data: read it at apply time. */
   freeze: boolean;
 }
@@ -368,6 +376,7 @@ async function planChartMember(
       ...base,
       data: config.data,
       capturedAt: new Date(capturedAt ?? Date.now()).toISOString(),
+      dated: capturedAt !== undefined,
       freeze: false,
     };
     assertPayloadFits(payloadOf(plan, plan.data, plan.capturedAt));
@@ -472,6 +481,8 @@ export async function applyChartsPublish(
     userId: string;
     agentUserId?: string | null;
     sourceProposalId?: string;
+    /** An approved request: each chart's value as it was asked. */
+    held?: ReadonlyMap<string, string>;
   }
 ): Promise<{
   published: PublishedChart[];
@@ -486,6 +497,10 @@ export async function applyChartsPublish(
     skipped.push({ cellInstanceId: m.cellInstanceId, code, reason });
 
   for (const m of plan.members) {
+    if (opts.held && opts.held.get(m.cellInstanceId) !== chartFingerprint(m)) {
+      skip(m, "CONFLICT", CHART_CHANGED);
+      continue;
+    }
     const now = new Date();
     let payload: ChartPayload;
     try {
@@ -674,7 +689,7 @@ export type PublishChartsResult =
 /**
  * THE chart publish door. A human is applied directly; an agent files ONE
  * proposal for the batch (ADMIN floor on `share.create`, `op:
- * "publish_charts"`, ids and modes only). A one-chart publish that is refused
+ * "publish_charts"`, each chart as `chartsAsAsked` says it). A one-chart publish that is refused
  * throws; a batch reports each refused chart.
  */
 export async function publishChartsToSite(
@@ -715,11 +730,7 @@ export async function publishChartsToSite(
       audience: "public" as const,
       resourceType: "cell" as const,
       siteId: plan.siteId,
-      charts: plan.members.map((m) => ({
-        cellInstanceId: m.cellInstanceId,
-        mode: m.mode,
-        slug: m.slug,
-      })),
+      charts: chartsAsAsked(plan.members),
       projectId: plan.projectId,
       workspaceId: plan.homeWorkspaceId,
     },

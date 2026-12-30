@@ -20,7 +20,11 @@ import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   // `tools` table state
-  existingToolRow: null as { id: string; capabilities: unknown } | null,
+  existingToolRow: null as {
+    id: string;
+    capabilities: unknown;
+    approved?: boolean;
+  } | null,
   insertedTools: [] as Array<Record<string, unknown>>,
   insertedToolReturns: [{ id: "tool-new-1" }] as Array<{ id: string }>,
   // `capabilities` (container) table state
@@ -40,6 +44,10 @@ const h = vi.hoisted(() => ({
   applyProposals: [] as string[],
   /** Pending `capability.create` proposals for the template's address. */
   pendingInstallRows: [] as Array<{ id: string }>,
+  /** Whether the actor is a pod owner or admin. */
+  podAdmin: false,
+  /** `enableInstalledActions` calls. */
+  enableCalls: [] as Array<Record<string, unknown>>,
 }));
 
 const { toolsTable, capabilitiesTable, proposalsTable } = vi.hoisted(() => ({
@@ -48,7 +56,11 @@ const { toolsTable, capabilitiesTable, proposalsTable } = vi.hoisted(() => ({
   proposalsTable: { __table: "proposals" },
 }));
 
-vi.mock("@synap/database/schema", () => ({
+// The real schema with these three tables swapped: the real enable-on-install
+// (below) reaches modules that import other tables (`presenceChallenges`), and
+// a wholesale factory would hide them.
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
   tools: toolsTable,
   capabilities: capabilitiesTable,
   proposals: proposalsTable,
@@ -87,7 +99,11 @@ vi.mock("@synap/database", (importOriginal) =>
     eq: vi.fn((a, b) => ({ op: "eq", a, b })),
     and: vi.fn((...c) => ({ op: "and", c })),
     isNull: vi.fn((a) => ({ op: "isNull", a })),
-    drizzleSql: vi.fn(() => ({ op: "sql" })),
+    // Real modules loaded below call `.raw` and `.join` at import time.
+    drizzleSql: Object.assign(
+      vi.fn(() => ({ op: "sql" })),
+      { raw: () => ({ op: "sql" }), join: () => ({ op: "sql" }) }
+    ),
   })
 );
 
@@ -149,9 +165,35 @@ const nangoTemplate = (key: string, provider: string, viaMethods = false) => ({
 vi.mock("../services/capabilities/create-from-definition.js", () => ({
   createCapabilityFromDefinition: async (...args: unknown[]) => {
     h.createCapabilityFromDefinitionCalls.push(args);
-    return { created: { container: null }, proposals: h.applyProposals };
+    return {
+      created: {
+        container: null,
+        tools: [{ toolId: "tool-new-1" }],
+        skills: [],
+      },
+      proposals: h.applyProposals,
+    };
   },
 }));
+
+vi.mock("../utils/workspace-role.js", () => ({
+  isPodAdmin: async () => h.podAdmin,
+}));
+
+// The REAL person-session rule (`installEnableMode`); only the writes it leads
+// to are spied, so the refusals below are the real rule's.
+vi.mock(
+  "../services/capabilities/enable-on-install.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../services/capabilities/enable-on-install.js")
+    >()),
+    enableInstalledActions: async (input: Record<string, unknown>) => {
+      h.enableCalls.push(input);
+      return [];
+    },
+  })
+);
 
 import { materializeConnectorTools } from "./materialize-tools.js";
 import type { MaterializableConnector } from "./materialize-tools.js";
@@ -217,6 +259,8 @@ beforeEach(() => {
   h.createCapabilityFromDefinitionCalls.length = 0;
   h.applyProposals = [];
   h.pendingInstallRows = [];
+  h.podAdmin = false;
+  h.enableCalls.length = 0;
 });
 
 describe("materializeConnectorTools — bare provider tool gets a container", () => {
@@ -503,5 +547,104 @@ describe("pendingInstall reaches the client's providers rows", () => {
       /const pendingInstall = await mirrorObservedConnections\(/
     );
     expect(body).toMatch(/providers: annotateProviderPendingInstall\(/);
+  });
+});
+
+describe("materializeConnectorTools — what an owner or admin just connected goes on", () => {
+  const person = {
+    userId: "user-1",
+    authenticated: true,
+    session: { id: "s" },
+  } as unknown as Context;
+  const google = () =>
+    connectorFor([{ uniqueKey: "google", displayName: "Google" }]);
+  beforeEach(() => {
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
+  });
+
+  it("a pod admin's own session turns on what the install created, no approval filed", async () => {
+    h.podAdmin = true;
+    await materializeConnectorTools(person, google());
+    expect(h.enableCalls).toHaveLength(1);
+    expect(h.enableCalls[0]).toMatchObject({
+      userId: "user-1",
+      mode: "all",
+      created: { tools: [{ toolId: "tool-new-1" }] },
+    });
+  });
+
+  it("REFUSED: a member (not owner or admin) turns nothing on for the pod", async () => {
+    h.podAdmin = false;
+    await materializeConnectorTools(person, google());
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("REFUSED: an agent acting for an admin gains nothing", async () => {
+    h.podAdmin = true;
+    await materializeConnectorTools(
+      { ...person, agentUserId: "agent-1" } as unknown as Context,
+      google()
+    );
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("REFUSED: an app's or a person's key (no session, or a key type) gains nothing", async () => {
+    h.podAdmin = true;
+    await materializeConnectorTools(
+      {
+        userId: "user-1",
+        authenticated: true,
+        keyType: "hub_inbound",
+      } as unknown as Context,
+      google()
+    );
+    await materializeConnectorTools(
+      { ...person, keyType: "hub_inbound" } as unknown as Context,
+      google()
+    );
+    await materializeConnectorTools(
+      { ...person, isHubProtocol: true } as unknown as Context,
+      google()
+    );
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("REFUSED: an install that waits for review turns nothing on", async () => {
+    h.podAdmin = true;
+    h.applyProposals = ["prop-1"];
+    const r = await materializeConnectorTools(person, google());
+    expect(r.pendingInstall).toEqual([
+      { provider: "google", proposalIds: ["prop-1"] },
+    ]);
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("an admin's plain re-read (the tool already carries verbs) enables nothing", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = {
+      id: "tool-1",
+      capabilities: [{ name: "send" }],
+      approved: true,
+    };
+    await materializeConnectorTools(person, google());
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(0);
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("an admin's own turn-off survives: a tool that was off before the apply is not turned back on", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = { id: "tool-1", capabilities: [], approved: false };
+    await materializeConnectorTools(person, google());
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
+    expect(h.enableCalls).toHaveLength(0);
+  });
+
+  it("turning on what was connected never reaches a tool this connection does not own", async () => {
+    h.podAdmin = true;
+    h.existingToolRow = { id: "tool-1", capabilities: [], approved: true };
+    await materializeConnectorTools(person, google());
+    // The mocked apply reports tool-new-1; this connection owns tool-1.
+    expect(h.enableCalls).toHaveLength(1);
+    expect(h.enableCalls[0]).toMatchObject({ created: { tools: [] } });
   });
 });

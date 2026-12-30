@@ -36,6 +36,7 @@ import {
 import { eventRepository } from "../repositories/event-repository.js";
 import {
   ProfileRepository,
+  addProfileSynonyms,
   markProfile,
 } from "../repositories/profile-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
@@ -776,6 +777,8 @@ export async function applyTemplateNames<T = undefined>(
           await new ProfileRepository(tx).update(c.rowId, {
             displayName: c.to,
           });
+          // Search, classify and capture still find it by the name it had.
+          await addProfileSynonyms(tx, c.rowId, [c.from]);
         } else if (c.what === "view") {
           // By id alone: whoever made the view, the update is the space's
           // (`ViewRepository.update` writes only its creator's).

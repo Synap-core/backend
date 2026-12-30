@@ -39,6 +39,7 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKindPlural,
 } from "../vocabulary/index.js";
 import type { GovernanceRuleDraft } from "../proposals/governance-grant-options.js";
 import { proposalsT } from "../proposals/copy.js";
@@ -670,7 +671,7 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
         "imperative"
       ).toLowerCase();
       const what = rule.targetProfile
-        ? ` ${resolveObjectNounPlural(rule.targetProfile).toLowerCase()}`
+        ? ` ${resolveRecordKindPlural(rule.targetProfile).toLowerCase()}`
         : "";
       return `Without asking: ${act}${what}`;
     }
