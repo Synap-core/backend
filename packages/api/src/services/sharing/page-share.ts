@@ -329,8 +329,8 @@ export async function sharePageWithPerson(
       resourceId: plan.page.id,
       workspaceId: plan.page.workspaceId,
       // What the reviewer decides on: the page, the version, the person and
-      // the data that will be frozen into their copy.
-      // (`pageTitle`, `pageReads`), and what holds the approval to them.
+      // the data that will be frozen into their copy. The page's name, its reads
+      // and what holds the approval to both come from one read of it.
       ...(await pageAsAsked(database, plan.page.id)),
       versionId: plan.versionId,
       versionNumber: plan.versionNumber,
