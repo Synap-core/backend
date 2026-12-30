@@ -471,10 +471,7 @@ function memberGrantsOf(
       // A default row reads as its member role, the one rule shared with pod
       // admin's Roles page (`member-roles.ts`), until an owner or admin edits
       // it: then as what it lists, as enforcement reads it (`isEditedDefault`).
-      permissions:
-        r.held.systemKey && !isEditedDefault(r.held)
-          ? memberRolePermissions(r.role)
-          : r.held.permissions,
+      permissions: memberRolePermissions(r.role),
       workspaceIds: [r.workspaceId],
       expiresAt: null,
     });
