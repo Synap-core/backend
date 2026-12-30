@@ -181,7 +181,7 @@ function removalRule(
         workspaceId: row.workspaceId,
         act: "record.delete",
       });
-      if (held.allowed) return true;
+      if (held.role === "owner") return true;
       return !!filing && !filing.byAgent && held.answer === "asks_first";
     }
     try {
