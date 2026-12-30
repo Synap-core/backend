@@ -798,6 +798,8 @@ describe("Hub REST doors", () => {
 describe("an approved publication is the one that was reviewed", () => {
   const W2 = randomUUID();
   const OTHER_DOC = randomUUID();
+  /** The agent's key: without one, none of its page's reads would run. */
+  const KEY = randomUUID();
   /** A policy whose public fields are these. */
   const showing = (fields: string[]) => ({
     ...ALLOW_ENTITY_PUBLIC,
@@ -832,6 +834,14 @@ describe("an approved publication is the one that was reviewed", () => {
       [OTHER_DOC, A, W]
     );
     await addVersion(OTHER_DOC, 1, "another body");
+    await q(
+      `insert into api_keys (id, user_id, key_name, key_prefix, key_hash, key_type, is_active, usage_count) values ($1,$2,'agent','synap_','h1','hub_inbound',true,0)`,
+      [KEY, AG]
+    );
+    await q(
+      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, created_by) values (gen_random_uuid(),$1,$2,$3,ARRAY['entity.read'],$3)`,
+      [KEY, AG, A]
+    );
     for (const workspaceId of [W, W2]) {
       await human(A).setPolicy({ workspaceId, policy: ALLOW_ENTITY_PUBLIC });
     }
@@ -868,6 +878,7 @@ describe("an approved publication is the one that was reviewed", () => {
         data: { data: payload },
         subjectUserId: A,
         agentUserId: AG,
+        apiKeyId: KEY,
         workspaceId: W,
       },
       userId: A,
@@ -1003,6 +1014,9 @@ describe("an approved publication is the one that was reviewed", () => {
     try {
       await refusedAsChanged(payload, entity);
       expect(ran).toBe(0);
+      // Not for want of a read: by hand, the same page's read runs.
+      await human(A).publish({ resourceType: "entity", resourceId: entity });
+      expect(ran).toBe(1);
     } finally {
       h.onRead = null;
     }
