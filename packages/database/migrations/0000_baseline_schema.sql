@@ -1646,7 +1646,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"
   )
   WHERE "channel_type" = 'group'
     AND "status" = 'active'
-    AND "context_object_type" IN ('document', 'entity');
+    AND "context_object_type" IN ('document', 'entity', 'track');
+
+-- 0602: which object rooms a session holds (metadata.holder).
+CREATE INDEX IF NOT EXISTS "channels_room_holder_idx"
+  ON "channels" (("metadata" -> 'holder' ->> 'sessionId'))
+  WHERE ("metadata" -> 'holder') IS NOT NULL;
 
 -- 0393: ONE pending external channel (no provider chat id yet) per person,
 -- tool and account — a channel with a person exists from the first draft.

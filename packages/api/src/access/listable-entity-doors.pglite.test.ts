@@ -995,6 +995,8 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/run-space.ts":
     "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-trigger-matcher.ts":
+    "one created record, by id: whether a rule's field filter matches it, for an owner who may read it; its row goes to nobody, not even the run",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
   "workers/document-passages.ts":

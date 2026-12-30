@@ -319,7 +319,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 66. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 69. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -336,6 +336,7 @@ Frame contract 66. Every op a frame may declare in `reads` and ask with `window.
 - `lifecycle.home`: no params
 - `lifecycle.moving`: `limit`
 - `documents.get`: `documentId`, `format`
+- `comments.threads`: `state`
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
@@ -376,6 +377,7 @@ Frame contract 66. Every op a frame may declare in `reads` and ask with `window.
 - `commands.list`: `limit`
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
+- `palette.route`: `query`, `anchorKind`, `anchorId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
@@ -405,6 +407,7 @@ Frame contract 66. Every op a frame may declare in `reads` and ask with `window.
 - `source.live`: `provider`, `kind`, `parentId`, `cursor`
 - `source.image`: `provider`, `kind`, `parentId`, `id`
 - `slides.get`: `documentId`
+- `documents.picture`: `documentId`, `theme`
 
 <!-- generated:frame-read-ops:end -->
 

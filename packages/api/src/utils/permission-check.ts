@@ -4876,7 +4876,7 @@ export async function agentProposalCap(agentUserId: string): Promise<number> {
   const recentRows = await db
     .select({
       status: proposals.status,
-      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.*.status ? (@ == "reject")'), false)`,
+      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "not_confirmed"))'), false)`,
     })
     .from(proposals)
     .where(

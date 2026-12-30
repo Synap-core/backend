@@ -132,6 +132,7 @@ import {
   type RoomPostMeta,
 } from "../messaging/room-post-kind.js";
 import { resolveRoomSession } from "../messaging/room-session.js";
+import { holderSessionOf } from "./conversation-holder.js";
 import {
   postChannelMessage,
   postedMessageIdFor,
@@ -1309,7 +1310,11 @@ export async function recordOwnerRoomReply(p: {
   wake: boolean;
 }): Promise<OwnerRoomReplyResult> {
   try {
-    const roomSession = await resolveRoomSession(p.channelId);
+    // An object's room (a goal's, a record's) is no session's room: there the
+    // person's words are for the session in charge of the object.
+    const roomSession =
+      (await resolveRoomSession(p.channelId)) ??
+      (await holderSessionOf(p.channelId));
     // A bare yes or no answers the newest open CONFIRM card (founder, 28 Dec
     // 2026), even when a newer question in words is open beside it.
     const question =

@@ -36,7 +36,7 @@ export const PDF_COPY_EN = {
   "pdf.expected.json": "a JSON report",
 
   "pdf.refusal.engine_off":
-    "The PDF engine is off on this pod, so nothing ran. A pod admin turns it on (the stirling-pdf service, STIRLING_URL).",
+    "The PDF engine is off on this pod, so nothing ran. A pod admin turns it on (the stirling-pdf service, STIRLING_URL; for a web page, page-render, PAGE_RENDER_URL).",
   "pdf.refusal.engine_down":
     "The PDF engine is not answering right now, so nothing was made. Try again in a few minutes.",
   "pdf.refusal.engine_timeout":

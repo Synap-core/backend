@@ -100,6 +100,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
 import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
@@ -141,10 +142,18 @@ import {
 async function callerMayWriteToChannel(
   channelId: string,
   userId: string
-): Promise<{ id: string; workspaceId: string | null } | null> {
+): Promise<{
+  id: string;
+  workspaceId: string | null;
+  ownerId: string;
+} | null> {
   if (!isUuid(channelId)) return null;
   const row = await db
-    .select({ id: channels.id, workspaceId: channels.workspaceId })
+    .select({
+      id: channels.id,
+      workspaceId: channels.workspaceId,
+      ownerId: channels.userId,
+    })
     .from(channels)
     .where(and(eq(channels.id, channelId), channelVisibilityWhere(userId)))
     .limit(1);
@@ -451,8 +460,21 @@ export function registerThreadsRoutes(app: HubHono): void {
     // channel's next AI turn). Same floor + answer as the message-append
     // doors in this file — see `callerMayWriteToChannel`.
     const authUserId = c.get("userId") as string | undefined;
-    if (!authUserId || !(await callerMayWriteToChannel(threadId, authUserId))) {
+    const thread = authUserId
+      ? await callerMayWriteToChannel(threadId, authUserId)
+      : null;
+    if (!authUserId || !thread) {
       return c.json({ error: "Thread not found or not accessible" }, 403);
+    }
+    // Seeing a thread is not changing it: its owner, or a writer in its space.
+    if (!(await mayWriteStoredRow(authUserId, thread))) {
+      return c.json(
+        {
+          error:
+            "Changing a conversation's context needs to own it, or write access in its space. Nothing was changed.",
+        },
+        403
+      );
     }
     try {
       if (body.contextSummary !== undefined) {

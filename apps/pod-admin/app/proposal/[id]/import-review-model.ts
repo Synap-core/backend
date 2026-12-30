@@ -1,6 +1,7 @@
 /**
- * An import's review, apart from the markup: the quality line the pod filed
- * (`data.quality`, read as filed, never recomputed), the count the approve
+ * An import's review, apart from the markup: the quality the pod filed
+ * (`data.quality`, read as filed, never recomputed), what the approval adds,
+ * the passages left out, the count the approve
  * button states ("Approve 41 of 46"), and what the import changed on a card
  * (`data.changedBy`, `readImportChangedBy`).
  */
@@ -52,13 +53,59 @@ export function readImportQuality(data: unknown): ImportQualityView | null {
   return { score: q.score, summary: q.summary, findings };
 }
 
+/** A heading underline (===, ---) or mark (#), and runs of space, taken out. */
+function plainLine(s: string): string {
+  return s
+    .replace(/^[ \t]*-{3,}[ \t]*$/gm, " ")
+    .replace(/={3,}|-{3,}/g, " ")
+    .replace(/(^|[\s"“(])#{1,6}[ \t]+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** "unit 3", "units 2, 3 and 4": the engine's own numbering. */
+const UNIT_NUMBERS =
+  /\bunits?\s*#?\d+(?:\s*(?:,|&|and\b|or\b|to\b|-|–)\s*#?\d+)*/gi;
+const UNIT_MARK = "§unit§";
+
+/**
+ * Why a passage was left out, fit to read: no markdown marks, no check code,
+ * and no clause that names a unit by its number. Nothing is rewritten, only
+ * dropped; "" when nothing readable is left.
+ */
+export function cleanLeftOutReason(reason: string): string {
+  const parts = plainLine(reason.replace(/^left out: /, ""))
+    .replace(/\s*\(\s*[a-z]+(?:-[a-z]+)+\s*\)/g, "")
+    .replace(UNIT_NUMBERS, UNIT_MARK)
+    // Clauses at even places, what separates them at odd ones.
+    .split(/([.;!?,]\s+|\s+[—–-]\s+)/);
+  let kept = "";
+  for (let i = 0; i < parts.length; i += 2) {
+    const clause = parts[i] ?? "";
+    if (clause.includes(UNIT_MARK)) continue;
+    kept += kept ? `${parts[i - 1] ?? " "}${clause}` : clause;
+  }
+  return kept.replace(/(?<![\s,;:—–-])[\s,;:—–-]+$/, "");
+}
+
+/** A passage and its title as compared: what each says, marks aside. */
+const said = (s: string) => plainLine(s).replace(/(?<![\s.…:])[\s.…:]+$/, "");
+
 /** A passage the import left out, as the reviewer reads it. */
 export interface ImportLeftOutItem {
   title: string;
   reason: string;
   file: string;
-  /** Null: filed before passages were kept. */
+  /**
+   * The passage, when it says more than the title. Null too when it was
+   * filed before passages were kept.
+   */
   text: string | null;
+  /**
+   * The item filed for the passage, dropped until someone makes it a record
+   * (`restoreItem`). Null when the pod filed none.
+   */
+  ref: string | null;
 }
 
 /**
@@ -73,7 +120,7 @@ export function readImportLeftOut(
   if (!Array.isArray(raw)) return null;
   const items = raw.flatMap<ImportLeftOutItem>((r) => {
     if (!isRecord(r) || typeof r.unit !== "number") return [];
-    const { title, reason, file, text } = r;
+    const { title, reason, file, text, ref } = r;
     if (
       typeof title !== "string" ||
       typeof reason !== "string" ||
@@ -82,11 +129,15 @@ export function readImportLeftOut(
       return [];
     return [
       {
-        title,
+        title: plainLine(title),
         file,
         // The line above says "left out": the row gives only why.
-        reason: reason.replace(/^left out: /, ""),
-        text: typeof text === "string" && text ? text : null,
+        reason: cleanLeftOutReason(reason),
+        text:
+          typeof text === "string" && text && said(text) !== said(title)
+            ? text
+            : null,
+        ref: typeof ref === "string" && ref ? ref : null,
       },
     ];
   });
@@ -104,19 +155,43 @@ export function importApproveCount(input: {
   structure: VaultStructure | null;
 }): { ticked: number; total: number } {
   const { refs, dispositions, structure } = input;
-  const rejected = (ref: string) => {
-    if (!isRecord(dispositions)) return false;
-    const d = dispositions[ref];
-    return isRecord(d) && d.status === "reject";
-  };
   let ticked = 0;
   for (const ref of refs) {
-    const on = structure
-      ? vaultItemTicked(structure, ref, dispositions) && !rejected(ref)
-      : !rejected(ref);
-    if (on) ticked++;
+    if (itemWillApply(ref, dispositions, structure)) ticked++;
   }
   return { ticked, total: refs.length };
+}
+
+/** Whether the approval applies an item: not left out, nor is its project. */
+function itemWillApply(
+  ref: string,
+  dispositions: unknown,
+  structure: VaultStructure | null
+): boolean {
+  const d = isRecord(dispositions) ? dispositions[ref] : null;
+  if (isRecord(d) && d.status === "reject") return false;
+  return structure ? vaultItemTicked(structure, ref, dispositions) : true;
+}
+
+/**
+ * What the approval adds, counted by kind, most first: the items it creates
+ * and applies (a change to something the pod holds is not an addition).
+ */
+export function importAdditions(input: {
+  records: readonly { ref: string; kind: string | null; op: string }[];
+  dispositions: unknown;
+  structure: VaultStructure | null;
+}): { kind: string | null; n: number }[] {
+  const { records, dispositions, structure } = input;
+  const byKind = new Map<string | null, number>();
+  for (const r of records) {
+    if (r.op !== "create" || !itemWillApply(r.ref, dispositions, structure))
+      continue;
+    byKind.set(r.kind, (byKind.get(r.kind) ?? 0) + 1);
+  }
+  return [...byKind]
+    .map(([kind, n]) => ({ kind, n }))
+    .sort((a, b) => b.n - a.n);
 }
 
 /** What the import changed on one record, and why (empty: nothing). */

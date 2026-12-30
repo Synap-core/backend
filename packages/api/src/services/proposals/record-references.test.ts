@@ -324,6 +324,7 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
     vaultStructure: { projects: [{ name: "Made" }] },
     changedBy: { n: { rule: "w" } },
     dispositions: { n: { status: "reject", reasonCode: "not_confirmed" } },
+    leftOut: { noteRefByFile: new Map() },
   };
   it.each<[string, Record<string, unknown>]>([
     ["an import", buildImportGraphProposalData(everyImportPart)],

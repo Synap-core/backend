@@ -10004,6 +10004,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -10020,6 +10023,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
+	];
+	readonly "documents.picture": readonly [
+		"documentId",
+		"theme"
 	];
 	readonly "engine.map": readonly [
 	];
@@ -10138,6 +10145,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"op",
 		"params"
+	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
 	];
 	readonly "palette.search": readonly [
 		"query",
@@ -10346,6 +10358,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10362,6 +10377,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly keep_link: {
+		readonly url: "text!";
 	};
 	readonly run_capability: {
 		readonly params: "object";
@@ -10567,6 +10585,33 @@ export interface ChatMentionablesAnswer {
 	mentionables: ChatMentionable[];
 	hashables: ChatMentionable[];
 }
+declare const PAGE_PICTURE_NONE_REASONS: readonly [
+	"not-a-page",
+	"off",
+	"failed",
+	"too-large",
+	"not-drawn"
+];
+export type PagePictureNoneReason = (typeof PAGE_PICTURE_NONE_REASONS)[number];
+/**
+ * `documents.picture`' answer. `pending`: the pod is drawing it, ask again in
+ * a while. `versionId` names the version's CONTENT (its checksum, the same id
+ * a board's shape carries as `previewId`): it changes when the page changes,
+ * and two versions with the same content share it.
+ */
+export type PagePictureAnswer = {
+	/** `data:image/jpeg;base64,…`: a frame loads no pod address. */
+	dataUrl: string;
+	height: number;
+	status: "ready";
+	versionId: string;
+	width: number;
+} | {
+	status: "pending";
+} | {
+	reason: PagePictureNoneReason;
+	status: "none";
+};
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
  * Trust level of a widget/cell definition — the server-side authority for
@@ -19227,7 +19272,8 @@ export type ApplyStatusMoveResult = {
 };
 declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
 	"document",
-	"entity"
+	"entity",
+	"track"
 ];
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 /**
@@ -22557,6 +22603,32 @@ declare const OperationalEventTypes: {
 			readonly type: "entity";
 		};
 		readonly type: "entity.create.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
 		readonly waitable: true;
 	};
 	readonly ENTITY_DELETED: {
@@ -28340,10 +28412,12 @@ export interface KnownSourceHash {
  * - automation   — a propose-mode rule this capture fires
  * - session      — an OPEN session the entity belongs in: confirm attaches it
  *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
  * - draft_process — no process exists for this kind yet, and the kind has a
  *                  lifecycle: confirm drafts one (`create_playbook`, draft)
  */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session" | "track";
 export interface RouteCandidate {
 	kind: RouteCandidateKind;
 	id: string;
@@ -28755,6 +28829,8 @@ export interface PostChannelMessageResult {
 	updated?: true;
 	/** With `triggerAI`: whether an agent turn started, or why not. */
 	aiTurn?: PostAiTurn;
+	/** What of `answers` was not recorded, in words. */
+	warnings?: string[];
 	/**
 	 * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
 	 * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -30345,6 +30421,15 @@ export interface AskAiAboutProposalResult {
 	triggered: boolean;
 }
 /**
+ * Why no email is known to have gone:
+ *  - `no_mailer`: this pod has nothing to send WITH (no Control Plane, or none
+ *    that knows this pod), so no retry can help;
+ *  - `no_answer`: it was asked and did not answer in time. The email may STILL
+ *    arrive: never say it was not sent;
+ *  - `not_sent`: it did not go.
+ */
+export type InviteEmailIssue = "no_answer" | "no_mailer" | "not_sent";
+/**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
  * WHY THIS EXISTS: `{ success: true }` is authored by the same optimistic code
@@ -30429,6 +30514,18 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/**
+	 * An approved share that made a NEW invitation: did its email go, and why
+	 * not. The approver holds no link to send instead, so a failed email is
+	 * theirs to know. Omitted when no invitation was made.
+	 */
+	invitation?: {
+		emailError: string | null;
+		emailIssue: InviteEmailIssue | null;
+		emailSent: boolean;
+		/** What it invites to: how to get a link instead differs. */
+		on: "page" | "project";
+	};
 	/** The guides an approved install left off: for the approver, never stored. */
 	guidesOff?: GuidesOff;
 	/**
@@ -30932,6 +31029,20 @@ export interface KeyRequestView {
 	createdAt: Date;
 	expiresAt: Date;
 }
+/**
+ * One permission in one space — the shape of `apps.approved_requests`; a null
+ * space is a pod-wide read (`isPodWideReadPermission`, decision e1b59d38).
+ */
+export interface AppGrantRequest {
+	permission: string;
+	workspaceId: string | null;
+	/**
+	 * The wire's explicit place (access model B), when one was stored: "podPlace"
+	 * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+	 * Read through `parseRequestPlace`, never by hand.
+	 */
+	scope?: "pod" | "podPlace" | "space";
+}
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 /** A project the consenting person may give an app a permission in. */
@@ -31119,6 +31230,8 @@ export interface AppSignInSpace {
 	name: string;
 	/** What it may do there, from the grant ("Create People; Approve Proposals"). */
 	can: string;
+	/** The permissions behind `can`, for a screen that words them itself. */
+	permissions: string[];
 }
 /** What the consent screen says, every word derived from the grant. */
 export interface AppSignInDescription {
@@ -31144,6 +31257,25 @@ export interface AppSignInDescription {
 	/** How a write through it lands, and how long the sign-in lasts. */
 	note: string;
 	expiresInDays: number;
+	/**
+	 * The facts behind the sentences above, so a screen can say them in the
+	 * reader's language (`headline`, `cannot` and `note` stay as the fallback
+	 * for a screen that does not). Additive.
+	 */
+	facts: {
+		canApprove: boolean;
+		canDelete: boolean;
+		/** The pod's own names for kinds a person defined (`kind` → name). */
+		kindNames: Record<string, string>;
+		/** Space names by id, for the places those requests name. */
+		names: Record<string, string>;
+		/** It reads somewhere outside any one space (a pod-wide read). */
+		podWide: boolean;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: AppGrantRequest[];
+	};
 }
 /**
  * What a POD APP's consent screen says about who its token acts as
@@ -31157,6 +31289,17 @@ export interface AppSignInDescription {
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription = {
+	/**
+	 * The facts behind `note`, so a screen can say it in the reader's
+	 * language (`note` stays as the fallback). Additive.
+	 */
+	facts: {
+		/** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
+		canApprove: boolean;
+		canDelete: boolean;
+		trusted: boolean;
+	};
 	kind: "person";
 	note: string;
 } | {
@@ -31178,6 +31321,12 @@ export interface OAuthAppConsent {
 	 * change for review.
 	 */
 	actsAs: PodAppActsAsDescription;
+	/**
+	 * The pod's own names for the kinds it asks about (`kind` → display
+	 * name), for the kinds a person defined: the screen names them as the pod
+	 * does, never humanized from a slug. Additive.
+	 */
+	kindNames: Record<string, string>;
 	/** The document's `client_uri` (same origin as the client_id), or null. */
 	homepage: string | null;
 	/**
@@ -32054,6 +32203,8 @@ export interface PersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
 	emailError: string | null;
+	/** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+	emailIssue: InviteEmailIssue | null;
 	/**
 	 * The invite link's token — present ONCE, on a signed-in person's fresh
 	 * invite only (never for an agent's approved share or an API key), so the
@@ -32617,6 +32768,15 @@ export interface OwedSlot {
 	 * behind the same owner floor.
 	 */
 	ref?: OutputRef;
+	/**
+	 * WHERE on an object the question was asked (`ExpectedOutput.anchor`,
+	 * server-stamped). Set ONLY when THIS reader can read the anchored document
+	 * or entity (`withReadableAnchors`): an unreadable one is dropped, never
+	 * shown unnamed. {@link anchorTitle} is its live title.
+	 */
+	anchor?: SlotAnchor;
+	/** The anchored object's live title, read under the reader's floor. */
+	anchorTitle?: string;
 	/**
 	 * HOW the person can answer (`ExpectedOutput.ask`) — carried so a tray can
 	 * quick-answer a confirm / choose in place. Its `lookedAt` ("what I looked
@@ -39087,6 +39247,11 @@ export interface PagePersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; the link is then copied. */
 	emailError: string | null;
+	/**
+	 * `emailError` as a key: this pod cannot send, nobody answered in time (the
+	 * email may still arrive), or it did not go. Null when it went or none was due.
+	 */
+	emailIssue: InviteEmailIssue | null;
 	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
 	token?: string;
 }
@@ -41113,6 +41278,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** The item filed for the passage, dropped until someone takes it back. */
+	ref?: string;
 	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
 	text?: string;
 	title: string;
@@ -46691,6 +46858,14 @@ export interface Signal {
 	 */
 	slotRef?: OutputRef;
 	/**
+	 * WHERE on that object the question was asked (`ExpectedOutput.anchor`: the
+	 * document and its nearest heading or quote), and the object's title. Both
+	 * present only when the READER can read the object (`withReadableAnchors`),
+	 * so a row never names a document its reader cannot open.
+	 */
+	slotAnchor?: SlotAnchor;
+	slotAnchorTitle?: string;
+	/**
 	 * HOW the person can answer an `owed-slot` (its `ExpectedOutput.ask`) —
 	 * carried so the tray can quick-answer a confirm / choose in place instead of
 	 * opening the session. Absent ⇒ today's verbs (free text / I did this).
@@ -47106,6 +47281,9 @@ export interface OwedSlotSignalInput {
 	criterionKey?: string;
 	/** The slot's pointer, straight from `listOwedSlots`. */
 	ref?: OutputRef;
+	/** Where it was asked and that object's title: reader-floored by `listOwedSlots`. */
+	anchor?: SlotAnchor;
+	anchorTitle?: string;
 	/** The slot's ask, straight from `listOwedSlots`. */
 	ask?: SlotAsk;
 	/** A relay awaiting the tap, straight from `listOwedSlots`. */
@@ -57252,7 +57430,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "session";
+					type: "document" | "entity" | "session" | "track";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
@@ -57263,7 +57441,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -57275,7 +57453,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -58929,6 +59107,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PageVariables;
+		}>;
+		picture: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+				theme?: "dark" | "light" | undefined;
+			};
+			meta: object;
+			output: PagePictureAnswer;
 		}>;
 		restore: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -68835,6 +69021,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
 				workspaceId?: string | undefined;
+			} & {
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;
@@ -77788,6 +77979,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
+				mayEdit?: boolean;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: {
@@ -78234,6 +78426,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78260,6 +78458,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78286,6 +78490,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78309,6 +78519,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78379,6 +78595,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78485,6 +78702,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78952,13 +79170,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		rejectInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expectedRevision: number;
+				proposalId: string;
+				reason?: string | undefined;
+				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+			};
+			meta: object;
+			output: {
+				success: boolean;
+			};
+		}>;
 		rejectItem: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				expectedRevision?: number | undefined;
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;
-				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_confirmed" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
 			};
 			meta: object;
 			output: {
@@ -82776,6 +83006,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
@@ -84538,7 +84769,49 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 			};
 			meta: object;
-			output: TrackView;
+			output: {
+				checkGate: TrackCheckGate | null;
+				conversationId?: string | null | undefined;
+				createdAt: string;
+				criteria: GoalCriterionView[];
+				currentStage: string | null;
+				declaredParams: unknown[];
+				direction: string | null;
+				dropConditions: string[];
+				endState: string | null;
+				id: string;
+				inReview: boolean | null;
+				kindConfirmedAt: string | null;
+				kindConfirmedBy: string | null;
+				kpi: TrackKpi | null;
+				lead?: {
+					channelId: string | null;
+					sessionId: string;
+					status: string;
+					title: string;
+				} | null | undefined;
+				loop: GoalLoopSettings;
+				methodVersion: string;
+				movedAt?: string | null;
+				name: string;
+				params: Record<string, unknown>;
+				participants?: TrackParticipant[];
+				pausedBy: TrackPausedBy;
+				periodReading: OperationPeriodReading | null;
+				playbookId: string | null;
+				projectId: string;
+				stageHistory: TrackViewStageHistoryEntry[];
+				stages: TrackStage[];
+				status: TrackStatus;
+				uncertainty: TrackUncertainty | null;
+				updatedAt: string;
+				verdict: TrackVerdict | null;
+				verdictAt: string | null;
+				verdictBy: string | null;
+				verdictReason: string | null;
+				waitingOn: WaitingOnMark[] | null;
+				workKind: TrackWorkKind | null;
+			};
 		}>;
 		history: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -86802,6 +87075,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;
@@ -87923,6 +88197,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;

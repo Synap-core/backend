@@ -860,11 +860,15 @@ export type DisconnectOwnedOutcome =
  * A list that SUCCEEDS without the id means the connection is gone at the
  * broker: the caller's OWN registry rows for it (never another user's) are
  * removed, so a ghost can be cleared. Nothing is revoked.
+ *
+ * `checkOnly` answers what the call would do and touches nothing: what a door
+ * asks before it files somebody's request to disconnect.
  */
 export async function disconnectOwnedConnection(input: {
   broker: ConnectionBroker;
   userId: string;
   connectionId: string;
+  checkOnly?: boolean;
 }): Promise<DisconnectOwnedOutcome> {
   const listed = await input.broker.listConnectionsResult(input.userId);
   if (!listed.ok) {
@@ -891,6 +895,7 @@ export async function disconnectOwnedConnection(input: {
     if (ghosts.length === 0) {
       return { ok: false, reason: "not_found", error: "Connection not found" };
     }
+    if (input.checkOnly) return { ok: true, provider: null, alreadyGone: true };
     // Row ids only: the broker proved nothing about the hint (see below).
     await detachRegistryRows(
       ghosts.map((r) => r.id),
@@ -898,6 +903,7 @@ export async function disconnectOwnedConnection(input: {
     );
     return { ok: true, provider: null, alreadyGone: true };
   }
+  if (input.checkOnly) return { ok: true, provider: own.provider };
   try {
     await input.broker.revokeConnection(
       own.connectionId,

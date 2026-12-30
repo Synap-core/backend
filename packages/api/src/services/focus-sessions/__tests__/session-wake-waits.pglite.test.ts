@@ -586,6 +586,72 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
     expect(await wakeWaitsOf(alone)).toEqual([]);
   });
 
+  describe("the goal's lead", () => {
+    /** `leadId` is in charge of a new goal; answers the goal's id. */
+    async function goalLedBy(leadId: string): Promise<string> {
+      const trackId = randomUUID();
+      await q(
+        `insert into channels (id, user_id, channel_type, status, title, context_object_type, context_object_id, metadata, created_at, updated_at)
+         values ($1, $2, 'group', 'active', 'G', 'track', $3, jsonb_build_object('holder', jsonb_build_object('sessionId', $4::text)), now(), now())`,
+        [randomUUID(), OWNER, trackId, leadId]
+      );
+      return trackId;
+    }
+    const fileIn = (id: string, trackId: string) =>
+      q(`update focus_sessions set track_id = $2 where id = $1`, [id, trackId]);
+    const failed = () => ({
+      subjectId: "",
+      eventId: randomUUID(),
+      action: "run_ended",
+      data: { verdict: "failed", endedAt: new Date().toISOString() },
+    });
+    const wokenBy = async (childId: string) =>
+      (
+        await q<{ subject_id: string }>(
+          `select subject_id from waits where origin = $1 and subject_part = $2 order by subject_id`,
+          [LANE_WAKE_WAIT_ORIGIN, `lane:${childId}`]
+        )
+      ).rows.map((r) => r.subject_id);
+
+    it("hears of a session filed under its goal, with no parent link", async () => {
+      const lead = await session();
+      const child = await session();
+      await fileIn(child, await goalLedBy(lead));
+      const fact = { ...failed(), subjectId: child };
+      expect(await bindSessionNewsWakes(fact)).toBe(1);
+      expect(await wokenBy(child)).toEqual([lead]);
+    });
+
+    it("that is also the parent is woken once; its own end is no news to it", async () => {
+      const lead = await session();
+      const child = await session();
+      await lane(lead, child);
+      const goal = await goalLedBy(lead);
+      await fileIn(child, goal);
+      await fileIn(lead, goal);
+      expect(
+        await bindSessionNewsWakes({ ...failed(), subjectId: child })
+      ).toBe(1);
+      expect(await wokenBy(child)).toEqual([lead]);
+      expect(await bindSessionNewsWakes({ ...failed(), subjectId: lead })).toBe(
+        0
+      );
+    });
+
+    it("another person's session in the goal wakes nobody", async () => {
+      const lead = await session();
+      const child = await session();
+      await fileIn(child, await goalLedBy(lead));
+      await q(`update focus_sessions set user_id = $2 where id = $1`, [
+        child,
+        randomUUID(),
+      ]);
+      expect(
+        await bindSessionNewsWakes({ ...failed(), subjectId: child })
+      ).toBe(0);
+    });
+  });
+
   it("a news wake its session cannot take (paused) ends, lost, once its lapse has come", async () => {
     const { lead, child } = await leadWithLane();
     await bindSessionNewsWakes(fact(child, "run_ended", { verdict: "failed" }));

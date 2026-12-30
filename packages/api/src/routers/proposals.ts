@@ -81,6 +81,7 @@ import {
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
   PROPOSAL_ITEM_REJECTION_REASONS,
+  PROPOSAL_ITEM_FILED_OFF,
   pageOnlyReasonActs,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -268,6 +269,7 @@ export {
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
+import { readRefusableInApp } from "./proposals/reject-in-app.js";
 import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
   alreadyDecidedApprovalError,
@@ -555,6 +557,187 @@ function rejectionReviewer(
 }
 
 /**
+ * THE ONE REJECTION of a proposal whose door already let the caller decide it
+ * (`reject`, `rejectInApp`): the status move, then what a no owes: the
+ * notification, a stranger's answers, held writes, a staged file, the report,
+ * the feedback signal, the claimed slot and a waiting agent. It checks no right.
+ *
+ * `asSeen`: the revision count the person saw, for a door that holds the write
+ * to it. The row then moves only from pending and only while still at that
+ * revision, whatever landed since the door read it.
+ */
+async function applyRejection(args: {
+  ctx: Context;
+  userId: string;
+  proposal: Pick<
+    typeof proposals.$inferSelect,
+    | "status"
+    | "sourceMessageId"
+    | "agentUserId"
+    | "targetType"
+    | "targetId"
+    | "workspaceId"
+    | "proposalType"
+    | "correlationId"
+    | "data"
+    | "sessionId"
+  >;
+  input: {
+    proposalId: string;
+    reason?: string;
+    reasonCode?: (typeof PROPOSAL_REJECTION_REASONS)[number];
+  };
+  asSeen?: number;
+  /** The app the person tapped in, kept on the row as `approvedInApp` is for a yes. */
+  inApp?: { clientId: string; appName: string };
+}): Promise<{ success: boolean }> {
+  const { ctx, userId, proposal, input, asSeen, inApp } = args;
+  const reviewer = rejectionReviewer(ctx, userId);
+  const declined = declinedStateSet(proposal);
+  const rejected = await transitionProposal(db, {
+    to: ProposalStatus.REJECTED,
+    set: {
+      rejectionReason: input.reason,
+      // Structured cause (0232) persisted ALONGSIDE the free-text reason —
+      // null when the caller omits it (back-compat).
+      reasonCode: input.reasonCode ?? null,
+      reviewedBy: reviewer.reviewedBy,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+      // What a rule's card was about, as it is at the no.
+      ...declined,
+      ...(inApp
+        ? {
+            data: drizzleSql`(${declined.data ?? drizzleSql`coalesce(${proposals.data}, '{}'::jsonb)`}) || jsonb_build_object('rejectedInApp', jsonb_build_object('clientId', ${inApp.clientId}::text, 'name', ${inApp.appName}::text))`,
+          }
+        : {}),
+    },
+    actor: reviewer.actor,
+    ...(asSeen !== undefined ? { from: [ProposalStatus.PENDING] } : {}),
+    where:
+      asSeen !== undefined
+        ? and(
+            eq(proposals.id, input.proposalId),
+            drizzleSql`jsonb_array_length(coalesce(${proposals.revisionHistory}, '[]'::jsonb)) = ${asSeen}`
+          )
+        : eq(proposals.id, input.proposalId),
+  }).returning({ id: proposals.id });
+  // The status door matched nothing: the proposal was already approved,
+  // withdrawn, expired or reverted. A rejection used to overwrite that
+  // decision; now it is refused, before any side effect below.
+  if (proposal && rejected.length === 0) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        asSeen !== undefined
+          ? "This request changed while you were answering. Read it again, then decide."
+          : `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be rejected.`,
+    });
+  }
+  if (
+    !ctx.agentUserId &&
+    (await decidesAsRecordOwner(
+      { id: input.proposalId, workspaceId: proposal.workspaceId },
+      userId
+    ))
+  ) {
+    await stampDecidedAsRecordOwner(input.proposalId);
+  }
+  // Same door the approve path uses — a rejected proposal's notification
+  // used to stay unread forever (Approve/Reject still offered on a decided row).
+  markProposalNotificationsActioned([input.proposalId]);
+  // A rejected PUBLIC-FORM submission keeps no answers: the owner said no,
+  // so the stranger's personal data has nothing left to be reviewed for.
+  await scrubRejectedGuestPayloads([input.proposalId]);
+  // A rejected held-writes pack drops the writes it was keeping: each one
+  // is recorded as `rejected` so the agent reading it sees why it never ran.
+  if (
+    proposal?.targetType === "agent" &&
+    proposal.proposalType === "held_writes"
+  ) {
+    const { recordRejectedDeferredWrites } =
+      await import("../services/governance/deferred-writes.js");
+    await recordRejectedDeferredWrites(input.proposalId);
+  }
+
+  // A refused proposal that was holding a STAGED source blob must not leave
+  // the bytes (and their `documents` row) behind: nothing else will ever
+  // decide their fate, and a rejected proposal is never deleted, so the
+  // orphan would be permanent. A no-op for every proposal without a
+  // `data.sourceFile`, which is nearly all of them.
+  if (proposal) {
+    await discardProposalSourceBlob({
+      database: db,
+      userId,
+      proposalData: proposal.data,
+    });
+  }
+
+  // Report to IS telemetry (fire-and-forget — never blocks)
+  if (proposal) {
+    reportProposalOutcome({
+      proposalId: input.proposalId,
+      outcome: "rejected",
+      sourceMessageId: proposal.sourceMessageId,
+      agentUserId: proposal.agentUserId,
+      targetType: proposal.targetType,
+      proposalType: proposal.proposalType,
+      source: (proposal.data as Record<string, unknown> | null)?.source as
+        string | undefined,
+      rejectionReason: input.reason,
+    });
+    emitProposalReviewed(
+      input.proposalId,
+      proposal.workspaceId,
+      "rejected",
+      userId
+    );
+
+    // Feedback signal — a human rejected an AI-proposed write WITH a reason,
+    // i.e. corrected the AI. Emit whenever a reason/reasonCode is present.
+    // DOGFOOD 2026-07-13: the earlier `capture.graph`-only gate (mirrored from
+    // `revert`) NEVER fired — capture.graph proposals are auto-approved, so
+    // they are never rejected; real rejects are delete/attach/update/graph.
+    // correlationId falls back to the proposal id so the correction is always
+    // keyed for the `byReasonCode` breakdown; it only joins routing-threshold
+    // tuning when it matches a real ROUTE decision (a proposal id never does),
+    // so this can never pollute the confidence gate. Best-effort.
+    if (input.reason || input.reasonCode) {
+      await emitAiCorrection({
+        action: "reject",
+        userId,
+        subjectId: input.proposalId,
+        workspaceId: proposal.workspaceId ?? undefined,
+        data: {
+          kind: AI_KIND.EXTRACT,
+          correlationId: proposal.correlationId ?? input.proposalId,
+          ...(input.reason ? { reason: input.reason } : {}),
+          ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
+        },
+      });
+    }
+
+    // RETURN THE SLOT. The mirror of the approval path's
+    // `satisfyExpectedOutputs` call: a rejected proposal that CLAIMED a
+    // declared deliverable hands it back to the session board with the
+    // reviewer's reason, and un-delegates it. Same shape as its sibling —
+    // outside the rejection's control flow, best-effort, and reading the
+    // claim through the ONE reader (`readProposalExpectedLabel`) so the
+    // approve and reject halves can never disagree about where it lives.
+    await returnRejectedSlot(proposal, input.reason);
+    // A dispatched external agent that filed a dev gate hears the "no".
+    await wakeAgentOnDevDecision({
+      proposal,
+      proposalId: input.proposalId,
+      decision: "rejected",
+      note: input.reason,
+    });
+  }
+
+  return { success: true };
+}
+
+/**
  * THE ONE WITHDRAW DOOR: the author of an undecided proposal takes it back
  * (`proposals.withdraw`, and a replace rerun taking back the run it replaces).
  * `end` says why: an author's own words ride `withdrawReason`; a helper
@@ -782,6 +965,8 @@ type ApproveManyItem = {
   relationsFailed?: ProposalExecutorResult["relationsFailed"];
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
+  /** A new invitation's email: did it go — see ProposalExecutorResult. */
+  invitation?: ProposalExecutorResult["invitation"];
   /**
    * A capture that applied PART of itself (`success: false`): what landed,
    * each member that needs a fix with the fix to offer, and how many links
@@ -1010,6 +1195,7 @@ async function approveOneOfMany(args: {
         // What the executor declined to apply — dropping it made a partial
         // application read as a clean one on the batch door.
         ...(result.refusals?.length ? { refusals: result.refusals } : {}),
+        ...(result.invitation ? { invitation: result.invitation } : {}),
         ...(result.identity ? { identity: result.identity } : {}),
         ...(result.identities?.length ? { identities: result.identities } : {}),
       };
@@ -2751,7 +2937,8 @@ export const proposalsRouter = router({
   /**
    * Approve an ORDINARY request with one tap inside a trusted pod app (founder,
    * 29 Dec 2026): creating or updating ordinary records or documents, undoable,
-   * needing no proof. The rule is `ordinaryApprovalVerdict`; anything it
+   * needing no proof; or starting a playbook that Synap AI works alone and that
+   * reaches nothing outside. The rule is `ordinaryApprovalVerdict`; anything it
    * refuses answers FORBIDDEN with `reasonCode: OPEN_THE_SHEET` and the app
    * opens the pod's confirm sheet instead. `expectedRevision` is required.
    * `approve` itself is unchanged (an app's token never holds it).
@@ -3231,133 +3418,43 @@ export const proposalsRouter = router({
         });
       }
 
-      const reviewer = rejectionReviewer(ctx, userId);
-      const rejected = await transitionProposal(db, {
-        to: ProposalStatus.REJECTED,
-        set: {
-          rejectionReason: input.reason,
-          // Structured cause (0232) persisted ALONGSIDE the free-text reason —
-          // null when the caller omits it (back-compat).
-          reasonCode: input.reasonCode ?? null,
-          reviewedBy: reviewer.reviewedBy,
-          reviewedAt: new Date(),
-          updatedAt: new Date(),
-          // What a rule's card was about, as it is at the no.
-          ...declinedStateSet(proposal),
-        },
-        actor: reviewer.actor,
-        where: eq(proposals.id, input.proposalId),
-      }).returning({ id: proposals.id });
-      // The status door matched nothing: the proposal was already approved,
-      // withdrawn, expired or reverted. A rejection used to overwrite that
-      // decision; now it is refused, before any side effect below.
-      if (proposal && rejected.length === 0) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be rejected.`,
-        });
-      }
-      if (
-        !ctx.agentUserId &&
-        (await decidesAsRecordOwner(
-          { id: input.proposalId, workspaceId: proposal.workspaceId },
-          userId
-        ))
-      ) {
-        await stampDecidedAsRecordOwner(input.proposalId);
-      }
-      // Same door the approve path uses — a rejected proposal's notification
-      // used to stay unread forever (Approve/Reject still offered on a decided row).
-      markProposalNotificationsActioned([input.proposalId]);
-      // A rejected PUBLIC-FORM submission keeps no answers: the owner said no,
-      // so the stranger's personal data has nothing left to be reviewed for.
-      await scrubRejectedGuestPayloads([input.proposalId]);
-      // A rejected held-writes pack drops the writes it was keeping: each one
-      // is recorded as `rejected` so the agent reading it sees why it never ran.
-      if (
-        proposal?.targetType === "agent" &&
-        proposal.proposalType === "held_writes"
-      ) {
-        const { recordRejectedDeferredWrites } =
-          await import("../services/governance/deferred-writes.js");
-        await recordRejectedDeferredWrites(input.proposalId);
-      }
+      return applyRejection({ ctx, userId, proposal, input });
+    }),
 
-      // A refused proposal that was holding a STAGED source blob must not leave
-      // the bytes (and their `documents` row) behind: nothing else will ever
-      // decide their fate, and a rejected proposal is never deleted, so the
-      // orphan would be permanent. A no-op for every proposal without a
-      // `data.sourceFile`, which is nearly all of them.
-      if (proposal) {
-        await discardProposalSourceBlob({
-          database: db,
-          userId,
-          proposalData: proposal.data,
-        });
-      }
-
-      // Report to IS telemetry (fire-and-forget — never blocks)
-      if (proposal) {
-        reportProposalOutcome({
-          proposalId: input.proposalId,
-          outcome: "rejected",
-          sourceMessageId: proposal.sourceMessageId,
-          agentUserId: proposal.agentUserId,
-          targetType: proposal.targetType,
-          proposalType: proposal.proposalType,
-          source: (proposal.data as Record<string, unknown> | null)?.source as
-            string | undefined,
-          rejectionReason: input.reason,
-        });
-        emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "rejected",
-          userId
-        );
-
-        // Feedback signal — a human rejected an AI-proposed write WITH a reason,
-        // i.e. corrected the AI. Emit whenever a reason/reasonCode is present.
-        // DOGFOOD 2026-07-13: the earlier `capture.graph`-only gate (mirrored from
-        // `revert`) NEVER fired — capture.graph proposals are auto-approved, so
-        // they are never rejected; real rejects are delete/attach/update/graph.
-        // correlationId falls back to the proposal id so the correction is always
-        // keyed for the `byReasonCode` breakdown; it only joins routing-threshold
-        // tuning when it matches a real ROUTE decision (a proposal id never does),
-        // so this can never pollute the confidence gate. Best-effort.
-        if (input.reason || input.reasonCode) {
-          await emitAiCorrection({
-            action: "reject",
-            userId,
-            subjectId: input.proposalId,
-            workspaceId: proposal.workspaceId ?? undefined,
-            data: {
-              kind: AI_KIND.EXTRACT,
-              correlationId: proposal.correlationId ?? input.proposalId,
-              ...(input.reason ? { reason: input.reason } : {}),
-              ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
-            },
-          });
-        }
-
-        // RETURN THE SLOT. The mirror of the approval path's
-        // `satisfyExpectedOutputs` call: a rejected proposal that CLAIMED a
-        // declared deliverable hands it back to the session board with the
-        // reviewer's reason, and un-delegates it. Same shape as its sibling —
-        // outside the rejection's control flow, best-effort, and reading the
-        // claim through the ONE reader (`readProposalExpectedLabel`) so the
-        // approve and reject halves can never disagree about where it lives.
-        await returnRejectedSlot(proposal, input.reason);
-        // A dispatched external agent that filed a dev gate hears the "no".
-        await wakeAgentOnDevDecision({
-          proposal,
-          proposalId: input.proposalId,
-          decision: "rejected",
-          note: input.reason,
-        });
-      }
-
-      return { success: true };
+  /**
+   * Refuse a request with one tap inside a trusted pod app (founder, 29 Dec
+   * 2026): the no that goes with `approveInApp`, under the same right and the
+   * same person, app, trust and space checks (`inAppRefusalVerdict`). Pending
+   * only, and only as the person saw it: `expectedRevision` is required.
+   * `reject` itself is unchanged (an app's token never holds its right).
+   */
+  rejectInApp: protectedProcedure
+    .input(
+      z.object({
+        proposalId: z.string(),
+        expectedRevision: z.number().int().nonnegative(),
+        reason: z.string().optional(),
+        reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertMayDecideProposal("approve_ordinary", "refuse in the app");
+      const userId = requireUserId(ctx.userId);
+      const { proposal, caller } = await readRefusableInApp({
+        ctx,
+        userId,
+        proposalId: input.proposalId,
+        expectedRevision: input.expectedRevision,
+        roster: rosterReadFor(ctx),
+      });
+      return applyRejection({
+        ctx,
+        userId,
+        proposal,
+        input,
+        asSeen: input.expectedRevision,
+        inApp: caller,
+      });
     }),
 
   /**
@@ -3379,7 +3476,9 @@ export const proposalsRouter = router({
          * The whole-proposal codes plus `accepted` ("keep it as it is"): an
          * item pack never proposes an accepted item again.
          */
-        reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
+        reasonCode: z
+          .enum([...PROPOSAL_ITEM_REJECTION_REASONS, PROPOSAL_ITEM_FILED_OFF])
+          .optional(),
         /**
          * The `revisionHistory.length` the person saw, as on `reject`. An
          * item's ref is its place in the list, so after a revise the same ref
@@ -3449,6 +3548,21 @@ export const proposalsRouter = router({
         });
       }
 
+      // Leaving an import's passage out again is no denial (never counted), so
+      // only a passage the import left out may be written with it.
+      const leftOutAgain = input.reasonCode === PROPOSAL_ITEM_FILED_OFF;
+      const passages = (
+        proposal.data as {
+          quality?: { foldedRecords?: Array<{ ref?: string }> };
+        } | null
+      )?.quality?.foldedRecords;
+      if (leftOutAgain && !passages?.some((p) => p.ref === input.itemRef)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `"${PROPOSAL_ITEM_FILED_OFF}" is for a passage an import left out.`,
+        });
+      }
+
       const disp = {
         status: "reject" as const,
         ...(input.reason ? { reason: input.reason } : {}),
@@ -3481,7 +3595,7 @@ export const proposalsRouter = router({
 
       // Flywheel — the reasoned per-item rejection, emitted immediately (not at
       // Approve). Best-effort: never fail the deny.
-      if (input.reason || input.reasonCode) {
+      if (!leftOutAgain && (input.reason || input.reasonCode)) {
         await emitAiCorrection({
           action: "reject_item",
           userId,

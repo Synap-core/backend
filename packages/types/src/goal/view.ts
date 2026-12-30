@@ -20,12 +20,12 @@
  *
  * PURE: no React.
  */
+import type { Locale } from "../i18n/index.js";
 import {
-  DECLARE_DONE_LABEL,
-  GOAL_FIELD_LABELS,
   resolveActionLabel,
   resolveOperationPeriodMarkLabel,
 } from "../vocabulary/index.js";
+import { en as goalCopyEn, goalT } from "./copy.js";
 import {
   goalCriteriaCount,
   goalCriterionRows,
@@ -46,34 +46,57 @@ import {
 } from "./model.js";
 import { periodMark, type GoalMarkView } from "./marks.js";
 
-/** Copy, not stored values — one set for desk and phone. The two goal words are the vocabulary's. */
-export const GOAL_VIEW_COPY = {
-  declareDone: DECLARE_DONE_LABEL,
-  dropIf: GOAL_FIELD_LABELS.dropConditions,
-  /** A lasting goal the viewer may edit: one sentence, the act beside it. */
-  lastingInvite: "No criteria yet: this goal stays open as long as it matters.",
-  addCriteria: "Add criteria",
-  /** A lasting goal the viewer may not edit. */
-  lastingTitle: "No criteria",
-  lastingExplain:
-    "This goal stays open as long as it matters; its owner can add criteria.",
-  /** A criterion row's words (the web row and its relay twin). */
-  aboutMethod: "About the method",
-  optional: "Optional",
-  /** Send back asks in the row what should change — the pod requires the note. */
-  sendBackAsk: "What should change?",
-  /** Accept an outside / certified criterion nobody claimed, naming the source. */
-  acceptWithSource: "Accept with source…",
-  sourceAsk: "Who or what decided it?",
-  /** Accept a check that is the judge's own to answer; the note is theirs to give. */
-  acceptOwn: "Accept…",
-  acceptOwnAsk: "How do you know? (optional)",
-  /** Take that answer back; the pod asks why. */
-  takeBackOwn: "Take back…",
-  takeBackOwnAsk: "Why is it not so?",
-  /** An operation's period (R6): the pod reads it Monday to Monday. */
-  period: "This week",
-} as const;
+/** Each word of the goal view, by the key of the goal catalog (`./copy.ts`) it reads. */
+const GOAL_VIEW_KEYS = {
+  declareDone: "goal.view.declareDone",
+  dropIf: "goal.view.dropIf",
+  lastingInvite: "goal.view.lastingInvite",
+  addCriteria: "goal.view.addCriteria",
+  lastingTitle: "goal.view.lastingTitle",
+  lastingExplain: "goal.view.lastingExplain",
+  aboutMethod: "goal.view.aboutMethod",
+  optional: "goal.view.optional",
+  sendBackAsk: "goal.view.sendBackAsk",
+  acceptWithSource: "goal.view.acceptWithSource",
+  sourceAsk: "goal.view.sourceAsk",
+  acceptOwn: "goal.view.acceptOwn",
+  acceptOwnAsk: "goal.view.acceptOwnAsk",
+  takeBackOwn: "goal.view.takeBackOwn",
+  takeBackOwnAsk: "goal.view.takeBackOwnAsk",
+  period: "goal.view.period",
+} as const satisfies Record<string, keyof typeof goalCopyEn>;
+
+export type GoalViewCopy = {
+  readonly [K in keyof typeof GOAL_VIEW_KEYS]: string;
+};
+
+/**
+ * The goal view's words in `locale` (else the ambient catalog locale): the
+ * goal catalog's (`goalCopy`, EN and FR), one set for desk and phone.
+ */
+export function goalViewCopy(locale?: Locale): GoalViewCopy {
+  const t = goalT(locale);
+  return Object.fromEntries(
+    (Object.keys(GOAL_VIEW_KEYS) as Array<keyof typeof GOAL_VIEW_KEYS>).map(
+      (word) => [word, t(GOAL_VIEW_KEYS[word])]
+    )
+  ) as GoalViewCopy;
+}
+
+/**
+ * The same words in English, read from the catalog's source: kept for a
+ * reader that has no locale yet (relay's CriterionRow). A surface that speaks
+ * the person's language reads {@link goalViewCopy}.
+ */
+export const GOAL_VIEW_COPY = Object.fromEntries(
+  (Object.keys(GOAL_VIEW_KEYS) as Array<keyof typeof GOAL_VIEW_KEYS>).map(
+    (word) => [word, goalCopyEn[GOAL_VIEW_KEYS[word]]]
+  )
+) as {
+  readonly [
+    K in keyof typeof GOAL_VIEW_KEYS
+  ]: (typeof goalCopyEn)[(typeof GOAL_VIEW_KEYS)[K]];
+};
 
 /** How an operation's period reads (`OPERATION_PERIOD_MARKS`). */
 export type GoalPeriodMark = "met" | "not_met" | "unmeasured";
@@ -94,7 +117,8 @@ export interface GoalPeriodView {
 const PERIOD_MARKS: readonly string[] = ["met", "not_met", "unmeasured"];
 
 export function goalPeriod(
-  goal: Pick<GoalLike, "workKind" | "periodReading">
+  goal: Pick<GoalLike, "workKind" | "periodReading">,
+  locale?: Locale
 ): GoalPeriodView | null {
   const r = goal.periodReading;
   if (goal.workKind !== "operation" || !r) return null;
@@ -103,7 +127,7 @@ export function goalPeriod(
     PERIOD_MARKS.includes(r.mark) ? r.mark : "unmeasured"
   ) as GoalPeriodMark;
   return {
-    label: GOAL_VIEW_COPY.period,
+    label: goalViewCopy(locale).period,
     mark,
     markLabel: resolveOperationPeriodMarkLabel(mark),
     markView: periodMark(mark),
@@ -120,12 +144,15 @@ export interface GoalDropConditionsView {
 }
 
 export function goalDropConditions(
-  goal: Pick<GoalLike, "dropConditions">
+  goal: Pick<GoalLike, "dropConditions">,
+  locale?: Locale
 ): GoalDropConditionsView | null {
   const items = goal.dropConditions
     .map((text, i) => ({ key: `drop:${i}`, text: text.trim() }))
     .filter((c) => c.text.length > 0);
-  return items.length > 0 ? { label: GOAL_VIEW_COPY.dropIf, items } : null;
+  return items.length > 0
+    ? { label: goalViewCopy(locale).dropIf, items }
+    : null;
 }
 
 /** The empty "Done when" answer for a lasting goal — `null` when it has criteria. */
@@ -191,15 +218,18 @@ export interface GoalViewOptions {
   /** A fallback name for a participant the read did not name — see `GoalNameOf`. */
   nameOf?: GoalNameOf;
   now?: Date;
+  /** The words' language; default the ambient catalog locale. */
+  locale?: Locale;
 }
 
 /** The whole view of one goal for one viewer. */
 export function goalViewFor(
   goal: GoalLike,
-  { viewer, nameOf, now }: GoalViewOptions
+  { viewer, nameOf, now, locale }: GoalViewOptions
 ): GoalView {
+  const copy = goalViewCopy(locale);
   const header = goalHeader(goal, nameOf);
-  const rows = goalCriterionRows(goal, viewer);
+  const rows = goalCriterionRows(goal, viewer, locale);
   const count = goalCriteriaCount(goal);
   const verdicts = goalVerdicts(goal, viewer);
   const mayEdit = viewerMayStaff(goal, viewer);
@@ -209,21 +239,21 @@ export function goalViewFor(
       : mayEdit
         ? {
             tone: "invite",
-            title: GOAL_VIEW_COPY.lastingInvite,
-            action: GOAL_VIEW_COPY.addCriteria,
+            title: copy.lastingInvite,
+            action: copy.addCriteria,
           }
         : {
             tone: "explain",
-            title: GOAL_VIEW_COPY.lastingTitle,
-            description: GOAL_VIEW_COPY.lastingExplain,
+            title: copy.lastingTitle,
+            description: copy.lastingExplain,
           };
   const declare: GoalDeclareDoor | null =
     verdicts.mayClose || verdicts.mayDrop
       ? {
           label:
             goal.workKind === "operation"
-              ? resolveActionLabel("retire", "imperative")
-              : GOAL_VIEW_COPY.declareDone,
+              ? resolveActionLabel("retire", "imperative", locale)
+              : copy.declareDone,
           primary: verdicts.mayClose && goal.inReview === true,
         }
       : null;
@@ -231,17 +261,19 @@ export function goalViewFor(
     header,
     doneWhen: { endState: header.endState, lasting },
     participants: goalParticipantRows(goal, viewer, nameOf, now),
-    dropConditions: goalDropConditions(goal),
+    dropConditions: goalDropConditions(goal, locale),
     moves: goalStatusMoves(goal, viewer),
     verdicts,
     declare,
     mayEdit,
     criteria: rows,
     count,
-    period: goalPeriod(goal),
+    period: goalPeriod(goal, locale),
     // The pod's verb for `startOperationFrom` ("Keep it running").
     keepRunning: goalMayKeepRunning(goal, viewer)
-      ? { label: resolveActionLabel("track.keep_running", "imperative") }
+      ? {
+          label: resolveActionLabel("track.keep_running", "imperative", locale),
+        }
       : null,
   };
 }
