@@ -72,7 +72,14 @@ vi.mock("@synap/database", async (importOriginal) => {
       throw new Error("an agent write must not insert a row");
     }),
   };
-  return { ...actual, db: fakeDb, getDb: vi.fn(async () => fakeDb) };
+  return {
+    ...actual,
+    db: fakeDb,
+    getDb: vi.fn(async () => fakeDb),
+    // The person the agent works for may create here (an editor, as the seat
+    // above says); the role check itself: team-roles tests.
+    teamRoleAllows: async () => ({ allowed: true }),
+  };
 });
 
 vi.mock("../../../utils/split-brain-service.js", () => ({
