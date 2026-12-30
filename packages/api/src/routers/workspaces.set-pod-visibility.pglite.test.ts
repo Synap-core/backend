@@ -50,7 +50,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async () => 0,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   workspaces,
   workspaceMembers,
@@ -58,7 +58,9 @@ import {
   intelligenceServices,
   syncGeneration,
   eventOutbox,
+  users,
 } from "@synap/database/schema";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { workspacesRouter } from "./workspaces.js";
 
 const OWNER = "owner-1";
@@ -67,18 +69,6 @@ const WS = randomUUID();
 const SYSTEM = randomUUID();
 const PRIVATE = randomUUID();
 const LINKED = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const settingsOf = async (id = WS) =>
   (
@@ -112,8 +102,9 @@ beforeAll(async () => {
     intelligenceServices,
     syncGeneration,
     eventOutbox,
+    users,
   ])
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   await h.client!.query(
     `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
      values ($1, 'Studio', $2, '{"agentPersonality":"terse"}'::jsonb, now(), now()),

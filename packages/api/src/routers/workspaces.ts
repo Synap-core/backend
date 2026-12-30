@@ -47,6 +47,7 @@ import {
   projectWorkspaceSettings,
   type WorkspaceDefinitionInput,
   holdEchoes,
+  getWorkspaceMembership,
 } from "@synap/database";
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
@@ -1342,13 +1343,11 @@ const coreProcedures = {
           message: "Workspace not found",
         });
       }
-      const membership = await db.query.workspaceMembers.findFirst({
-        where: and(
-          eq(workspaceMembers.workspaceId, input.workspaceId),
-          eq(workspaceMembers.userId, ctx.userId)
-        ),
-        columns: { role: true },
-      });
+      const membership = await getWorkspaceMembership(
+        db,
+        input.workspaceId,
+        ctx.userId
+      );
       const mayChange =
         workspace.ownerId === ctx.userId ||
         membership?.role === "owner" ||
@@ -1400,7 +1399,10 @@ const coreProcedures = {
         return {
           status: "proposed" as const,
           proposalId: perm.proposalId,
-          message: "Opening or closing a space requires approval.",
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Opening or closing a space requires approval."
+          ),
         };
       }
 
