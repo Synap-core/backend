@@ -140,8 +140,15 @@ export const WAIT_EVENT_SUBJECT_TYPE = "wait";
  * `unverified_fact`) before a person is asked about it.
  */
 export const WAIT_ONLY_SUBJECT_TYPES = ["automation", "observation"] as const;
-export type WaitSubjectType =
-  TransitionSubjectType | (typeof WAIT_ONLY_SUBJECT_TYPES)[number];
+export type WaitOnlySubjectType = (typeof WAIT_ONLY_SUBJECT_TYPES)[number];
+export type WaitSubjectType = TransitionSubjectType | WaitOnlySubjectType;
+
+/** Does it only wait? Then it has no status, and is never paused on a hold. */
+export function isWaitOnlySubjectType(
+  subjectType: string
+): subjectType is WaitOnlySubjectType {
+  return (WAIT_ONLY_SUBJECT_TYPES as readonly string[]).includes(subjectType);
+}
 
 /** A Wait as the door reads and returns it (one `waits` row). */
 export interface WaitRecord {
