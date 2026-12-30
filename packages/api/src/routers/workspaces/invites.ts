@@ -71,6 +71,7 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import {
@@ -83,6 +84,7 @@ import { readPersonInviteSubject } from "../../services/sharing/share-service.js
 import {
   findInviteByToken,
   inviteTokenColumns,
+  inviteTokenDigest,
   newInviteToken,
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
@@ -1759,6 +1761,16 @@ export const inviteProcedures = {
   inviteAccountStatus: publicProcedure
     .input(z.object({ token: z.string().min(1).max(512) }))
     .query(async ({ input }) => {
+      // A small budget per invite, keyed on the token's digest (never the
+      // token); over it the answer is the same as any other: no hint.
+      try {
+        checkHubRateLimit(
+          inviteTokenDigest(input.token),
+          "inviteAccountStatus"
+        );
+      } catch {
+        return { hasAccount: null };
+      }
       const invite = await findInviteByToken(input.token);
       const live =
         invite !== undefined &&

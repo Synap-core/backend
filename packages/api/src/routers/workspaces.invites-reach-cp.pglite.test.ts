@@ -293,4 +293,23 @@ describe("inviteAccountStatus (the invite page's server-side question)", () => {
       ).toEqual({ hasAccount: null });
     }
   });
+
+  it("one invite's budget is 6 a minute; over it is no hint, not an error, and no CP call", async () => {
+    const created = await invite("ivy@example.com");
+    cp.answers["/internal/invites/account-status"] = {
+      status: 200,
+      body: { hasAccount: true },
+    };
+    const results = [];
+    for (let i = 0; i < 8; i++)
+      results.push(
+        await anonymous().inviteAccountStatus({ token: created.token })
+      );
+    expect(results.slice(0, 6).every((r) => r.hasAccount === true)).toBe(true);
+    expect(results.slice(6)).toEqual([
+      { hasAccount: null },
+      { hasAccount: null },
+    ]);
+    expect(callsTo("/internal/invites/account-status")).toHaveLength(6);
+  });
 });
