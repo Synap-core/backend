@@ -541,6 +541,10 @@ export const widgetDefinitionsRouter = router({
         throw err;
       }
 
+      // Another site on the pod's domain shares the person's sign-in.
+      const fromPodAdmin =
+        !!ctx.req &&
+        isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url);
       try {
         const stored = await readStoredCellContent({
           name: input.name,
@@ -557,14 +561,12 @@ export const widgetDefinitionsRouter = router({
           deps: input.deps,
           // A key, an agent and a hub call fail the first; a Synap app's
           // device token, a session of its own kind, fails the second. A list
-          // is taken from pod admin only: another site on the pod's domain
-          // shares the sign-in and would say yes with nothing shown.
+          // is taken from pod admin only: from elsewhere on the pod's domain
+          // it would be a yes with nothing shown.
           isPerson:
             isSignedInPerson(ctx) &&
             isBrowserPersonSession() &&
-            (input.externalHosts === undefined ||
-              (!!ctx.req &&
-                isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url))),
+            (input.externalHosts === undefined || fromPodAdmin),
         });
         await defineCell({
           typeKey: input.typeKey,
@@ -584,6 +586,7 @@ export const widgetDefinitionsRouter = router({
           // Undefined leaves the stored list as it is; the row returned below
           // says what the cell may reach now.
           externalHosts,
+          ...(fromPodAdmin ? {} : { listUnseen: true as const }),
           // `undefined` here is SILENCE, not "clear": `defineCell` leaves a
           // stored affinity untouched, and normalises `[]` → null, so the two
           // encodings this router used to maintain its own copy of are now
