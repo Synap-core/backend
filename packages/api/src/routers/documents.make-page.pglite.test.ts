@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   blobs: new Map<string, string>(),
+  /** Somebody saves while a text is read: once. */
+  onRead: null as null | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -67,8 +69,13 @@ vi.mock("@synap/storage", () => ({
       const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
       return { url: key, path: key, size: text.length, checksum };
     },
-    downloadBuffer: async (key: string) =>
-      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    downloadBuffer: async (key: string) => {
+      const read = Buffer.from(h.blobs.get(key) ?? "", "utf-8");
+      const then = h.onRead;
+      h.onRead = null;
+      await then?.();
+      return read;
+    },
     delete: async (key: string) => {
       h.blobs.delete(key);
     },
@@ -213,6 +220,7 @@ describe("documents.makePage", () => {
     expect(page.metadata.madeFrom).toEqual({
       documentId: src.id,
       revision: 1,
+      bases: [{ page: 1, document: expect.any(String) }],
       recipe: {
         type: "page",
         template: "blank",
@@ -280,6 +288,68 @@ describe("documents.makePage", () => {
           v.storage_key && h.blobs.get(v.storage_key)?.includes("First words.")
       )
     ).toBe(true);
+  });
+
+  const versionsOf = (id: string) =>
+    q<{ id: string; storage_key: string | null; message: string | null }>(
+      `select id, storage_key, message from document_versions where document_id = $1 order by version`,
+      [id]
+    );
+  const basesOf = async (pageId: string) =>
+    (
+      (await pageRow(pageId)).metadata.madeFrom as {
+        bases: { page: number; document: string }[];
+      }
+    ).bases;
+  /** The document's text a page was last drawn from. */
+  const baseText = async (srcId: string, pageId: string) => {
+    const last = (await basesOf(pageId)).at(-1)!;
+    const kept = (await versionsOf(srcId)).find((v) => v.id === last.document)!;
+    return h.blobs.get(kept.storage_key!);
+  };
+
+  it.each([
+    [BLANK, "en", "Before a page was made"],
+    [BLANK, "fr", "Avant la création d’une page"],
+    [{ type: "slides", template: "blank" }, "en", "Before slides were made"],
+  ] as const)(
+    "keeps the text it was made from, whatever is saved after (%j, %s)",
+    async (recipe, lang, said) => {
+      const src = await seedDocument({ title: "Plan", body: "seed" });
+      const make = () =>
+        caller().makePage({ documentId: src.id, ...recipe, lang });
+      // A person's own save keeps no version of what it replaces.
+      await editSource(src, "# Plan\n\nv2\n");
+      const { pageId } = await make();
+      expect((await versionsOf(src.id)).at(-1)!.message).toBe(said);
+      const { length } = await versionsOf(src.id);
+      // Made again from the same text: nothing more in its history.
+      await make();
+      await make();
+      expect(await versionsOf(src.id)).toHaveLength(length);
+      expect(await basesOf(pageId)).toHaveLength(1);
+
+      await editSource(src, "# Plan\n\nv3\n");
+      expect(await baseText(src.id, pageId)).toBe("# Plan\n\nv2\n");
+      await make();
+      expect(await baseText(src.id, pageId)).toBe("# Plan\n\nv3\n");
+      // The text before is still named, and the document itself never moved.
+      expect(await basesOf(pageId)).toHaveLength(2);
+      expect((await pageRow(src.id)).content_revision).toBe(3);
+    }
+  );
+
+  it("a document saved while it is read is read again: the page and its base say the same", async () => {
+    const src = await seedDocument({ title: "Plan", body: "# Plan\n\nold\n" });
+    h.onRead = () => editSource(src, "# Plan\n\nnewer\n");
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...BLANK,
+    });
+    expect(await baseText(src.id, pageId)).toBe("# Plan\n\nnewer\n");
+    const page = await pageRow(pageId);
+    expect(h.blobs.get(page.storage_key)).toContain("newer");
+    expect(page.metadata.madeFrom).toMatchObject({ revision: 2 });
   });
 
   it("another type or template is another page", async () => {

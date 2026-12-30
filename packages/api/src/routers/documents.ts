@@ -51,7 +51,9 @@ import {
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
+import { checkpointDraftBase } from "../services/document-patch/draft-merge.js";
 import {
+  PAGE_BASE_MESSAGE,
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
@@ -509,20 +511,38 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: source.workspaceId,
-        ownerId: userId,
-      });
-      const body = await readCurrentDocumentBody(source);
-      if (body.omitted || !readsAsMarkdown(source, body.content)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+      const readSource = async () => {
+        const source = await loadReadableDocument(userId, input.documentId);
+        // The page lands where its document lives; writing there is checked on
+        // that space, never on a request-supplied id.
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: source.workspaceId,
+          ownerId: userId,
         });
-      }
+        const body = await readCurrentDocumentBody(source);
+        if (body.omitted || !readsAsMarkdown(source, body.content)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+          });
+        }
+        // The very text the page is drawn from, kept as a version (none for a
+        // text that is stored elsewhere).
+        const base = source.storageKey
+          ? await checkpointDraftBase(
+              source,
+              source.contentRevision,
+              PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
+            )
+          : null;
+        return { source, body, base };
+      };
+      let read = await readSource();
+      // Undefined: it was saved meanwhile. Read again; a document that never
+      // rests still makes its page.
+      for (let i = 0; i < 3 && read.base === undefined; i += 1)
+        read = await readSource();
+      const { source, body, base } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
@@ -533,6 +553,7 @@ export const documentsRouter = router({
           contentRevision: source.contentRevision,
           variables: await pageVariables(source),
         },
+        baseVersionId: base ?? null,
         markdown: readableMarkdown(body.content),
         recipe: parsed.recipe,
         lang: input.lang,

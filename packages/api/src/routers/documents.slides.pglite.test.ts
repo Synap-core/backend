@@ -94,19 +94,25 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import {
+  deckFromMade,
   moveObjects,
   moveSlide,
+  setLines,
   type Deck,
 } from "@synap-core/markdown-core/slides";
 import {
   addBlock,
   blocksOf,
   moveBlock,
+  pageFromMade,
   setWords,
   updateBlocks,
   type PageLayout,
 } from "@synap-core/markdown-core/page-layout";
-import { defaultRecipe } from "@synap-core/markdown-core/made-page";
+import {
+  defaultRecipe,
+  type PageRecipe,
+} from "@synap-core/markdown-core/made-page";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { STRUCTURE_WRITES_BODY } from "@synap/database";
@@ -798,5 +804,168 @@ describe("documents.pageLayout and documents.savePageLayout", () => {
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
     expect((await row(pageId)).structure).toBeNull();
+  });
+});
+
+describe("what a page was made from", () => {
+  type Said = {
+    id: string;
+    source?: unknown;
+    lines?: { runs: { text: string }[] }[];
+  };
+  const wordsOf = (b: Said) =>
+    b.lines!.flatMap((l) => l.runs.map((r) => r.text));
+  const typed = (id: string) => [
+    { kind: "p" as const, runs: [{ text: `Mine, ${id}` }] },
+  ];
+  type PageVersion = {
+    id: string;
+    version: number;
+    storage_key: string;
+    checksum: string;
+  };
+  const versionsOf = (id: string) =>
+    q<PageVersion>(
+      `select id, version, storage_key, checksum from document_versions where document_id = $1 order by version`,
+      [id]
+    );
+  const madeFromOf = async (pageId: string) =>
+    (
+      await q<{
+        made: {
+          recipe: PageRecipe;
+          bases: { page: number; document: string }[];
+        };
+      }>(`select metadata->'madeFrom' as made from documents where id = $1`, [
+        pageId,
+      ])
+    )[0]!.made;
+  /**
+   * The document's text behind the page as it stands. A restored page is an
+   * older version again, so the first version with this very body says when it
+   * was made.
+   */
+  const baseTextOf = async (sourceId: string, pageId: string) => {
+    const pages = await versionsOf(pageId);
+    const now = pages.at(-1)!;
+    const first = pages.find((v) => v.checksum === now.checksum)!;
+    const { bases } = await madeFromOf(pageId);
+    const base = bases.filter((b) => b.page <= first.version).at(-1)!;
+    const kept = (await versionsOf(sourceId)).find(
+      (v) => v.id === base.document
+    )!;
+    return h.blobs.get(kept.storage_key)!;
+  };
+  const moveOn = async (sourceId: string, body: string) => {
+    h.blobs.set(`${USER}/document/${sourceId}.md`, body);
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [sourceId]
+    );
+  };
+  /** Every text typed in, by its id, against the page as it was made. */
+  const traces = async (
+    sourceId: string,
+    pageId: string,
+    now: Said[],
+    made: Said[]
+  ) => {
+    const base = await baseTextOf(sourceId, pageId);
+    expect(base).toBe(PLAN);
+    expect(now.length).toBeGreaterThan(3);
+    for (const text of now) {
+      expect(wordsOf(text)).toEqual([`Mine, ${text.id}`]);
+      const first = made.find((b) => b.id === text.id)!;
+      expect(first.source).toBeDefined();
+      for (const words of wordsOf(first)) expect(base).toContain(words);
+    }
+  };
+  const input = async (pageId: string) => ({
+    html: h.blobs.get((await versionsOf(pageId))[0]!.storage_key)!,
+    recipe: (await madeFromOf(pageId)).recipe,
+    title: "Plan",
+    lang: "en" as const,
+  });
+
+  it("every text of a page typed in, the document rewritten: each still finds its words", async () => {
+    const { sourceId, pageId } = await makeFrom({
+      type: "page",
+      template: "report",
+    });
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    const texts = blocksOf(read.page as PageLayout).filter(
+      (b) => "source" in b && b.source && "lines" in b
+    );
+    const page = texts.reduce(
+      (p, b) => setWords(p, b.id, { field: "lines", lines: typed(b.id) }),
+      read.page as PageLayout
+    );
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: read.revision,
+      page,
+    });
+    await moveOn(sourceId, "# Plan\n\nAnother text.\n");
+    const saved = await caller().pageLayout({ documentId: pageId });
+    if (saved.state !== "ready") throw new Error(saved.state);
+    const ids = new Set(texts.map((b) => b.id));
+    await traces(
+      sourceId,
+      pageId,
+      blocksOf(saved.page as PageLayout).filter((b) => ids.has(b.id)) as Said[],
+      blocksOf(pageFromMade(await input(pageId))!) as Said[]
+    );
+  });
+
+  it("and of slides", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    // An object's id is its slide's own: the two together name it.
+    const objects = (d: Deck) =>
+      d.slides.flatMap((s) =>
+        s.objects.map((o) => ({ ...o, id: `${s.id} ${o.id}` }))
+      );
+    let next = deck;
+    for (const s of deck.slides)
+      for (const o of s.objects)
+        if (o.kind === "text" && o.source)
+          next = setLines(next, s.id, o.id, typed(`${s.id} ${o.id}`));
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: next,
+    });
+    await moveOn(sourceId, "# Plan\n\nAnother text.\n");
+    const saved = await caller().slides({ documentId: pageId });
+    if (saved.state !== "ready") throw new Error(saved.state);
+    const made = objects(deckFromMade(await input(pageId))!) as Said[];
+    const ids = new Set(made.filter((o) => o.source).map((o) => o.id));
+    await traces(
+      sourceId,
+      pageId,
+      objects(saved.deck as Deck).filter(
+        (o) => ids.has(o.id) && o.kind === "text"
+      ) as Said[],
+      made
+    );
+  });
+
+  it("made again, then the older one restored: it finds its own text", async () => {
+    const { sourceId, pageId } = await makeFrom(SLIDES);
+    const newer = "# Plan\n\n## Later\n\nAnother text.\n";
+    await moveOn(sourceId, newer);
+    await caller().makePage({ documentId: sourceId, ...SLIDES });
+    expect(await baseTextOf(sourceId, pageId)).toBe(newer);
+    await handleDocumentRestore({
+      id: randomUUID(),
+      name: "document-restore",
+      data: {
+        documentId: pageId,
+        versionId: (await versionsOf(pageId))[0]!.id,
+        userId: USER,
+      },
+    } as never);
+    expect(await html(pageId)).toContain("The terrace is ready.");
+    expect(await baseTextOf(sourceId, pageId)).toBe(PLAN);
   });
 });

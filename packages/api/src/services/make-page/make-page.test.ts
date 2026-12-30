@@ -49,6 +49,12 @@ describe("the stored link", () => {
         madeFrom: {
           documentId: "d",
           revision: 3,
+          bases: [
+            { page: 1, document: "v1" },
+            { page: 4, document: 7 },
+            { document: "v2" },
+            null,
+          ],
           recipe,
           lang: "fr",
           pageRevision: 2,
@@ -57,6 +63,10 @@ describe("the stored link", () => {
     ).toEqual({
       documentId: "d",
       revision: 3,
+      bases: [
+        { page: 1, document: "v1" },
+        { page: 4, document: null },
+      ],
       recipe,
       lang: "fr",
       pageRevision: 2,
@@ -85,6 +95,7 @@ describe("the stored link", () => {
     ).toEqual({
       documentId: "d",
       revision: 3,
+      bases: [],
       recipe: recipeOfLook("report"),
       lang: "en",
       pageRevision: null,

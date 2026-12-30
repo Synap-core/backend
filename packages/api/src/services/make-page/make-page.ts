@@ -6,12 +6,18 @@
  * sized and stored like every other page. What makes it "made from" a
  * document is `documents.metadata.madeFrom` (no new column, no new table):
  *
- *   madeFrom: { documentId, revision, recipe, lang, pageRevision }
+ *   madeFrom: { documentId, revision, bases, recipe, lang, pageRevision }
  *   (recipe: { type, template, settings })
  *
  * `revision` is the source's `contentRevision` the page was drawn from. The
  * page is out of date ("source changed") exactly when the source's current
  * `contentRevision` is greater than it (`isSourceChanged`).
+ *
+ * An ordinary save keeps no version, so the document's text at that revision
+ * would be gone with the next one: it is kept before the page is drawn, and
+ * `bases` names it. With the page's own version as it was made, whose texts
+ * have an id and a place in that text, a text changed by hand since can still
+ * be traced to the words it was made from.
  *
  * (A page made before recipes stored one `look`; it reads as its recipe.)
  *
@@ -58,12 +64,55 @@ import { createDocumentOwingFact } from "../entity-body/create-document-fact.js"
 
 /** `documents.content_revision` of a row just written. */
 const FIRST_REVISION = 1;
+/** And its version: the create door cuts it. */
+const FIRST_VERSION = 1;
+
+/**
+ * From the page's version `page` on, until the next one here, what stands on
+ * the page was drawn from the document's version `document` (null: it was not
+ * kept). Ids only. A page restored to an older version is that version again.
+ */
+export interface PageBase {
+  page: number;
+  document: string | null;
+}
+
+/** What the document's history says of the text kept for a page. */
+export const PAGE_BASE_MESSAGE = {
+  page: { en: "Before a page was made", fr: "Avant la création d’une page" },
+  slides: {
+    en: "Before slides were made",
+    fr: "Avant la création d’un diaporama",
+  },
+} as const;
+
+/** The same text again is the same base: made ten times from it, it is named once. */
+const withBase = (bases: PageBase[], next: PageBase): PageBase[] => {
+  const last = bases[bases.length - 1];
+  return last && (last.page === next.page || last.document === next.document)
+    ? bases
+    : [...bases, next];
+};
+
+const readBases = (raw: unknown): PageBase[] =>
+  (Array.isArray(raw) ? raw : []).flatMap((b: Partial<PageBase> | null) =>
+    typeof b?.page === "number"
+      ? [
+          {
+            page: b.page,
+            document: typeof b.document === "string" ? b.document : null,
+          },
+        ]
+      : []
+  );
 
 /** What a made page remembers of its source (`documents.metadata.madeFrom`). */
 export interface MadeFrom {
   documentId: string;
   /** The source's `contentRevision` the page was drawn from. */
   revision: number;
+  /** The document's text behind each version of the page; empty on a page made before it was kept. */
+  bases: PageBase[];
   recipe: PageRecipe;
   /** The language of the template's own words. */
   lang: PageLanguage;
@@ -89,8 +138,16 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
   if (typeof metadata !== "object" || metadata === null) return null;
   const raw = (metadata as Record<string, unknown>).madeFrom;
   if (typeof raw !== "object" || raw === null) return null;
-  const { documentId, revision, recipe, look, lang, pageRevision, paper } =
-    raw as Record<string, unknown>;
+  const {
+    documentId,
+    revision,
+    bases,
+    recipe,
+    look,
+    lang,
+    pageRevision,
+    paper,
+  } = raw as Record<string, unknown>;
   if (typeof documentId !== "string" || typeof revision !== "number") {
     return null;
   }
@@ -102,6 +159,7 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
     read && {
       documentId,
       revision,
+      bases: readBases(bases),
       recipe: read,
       lang: isPageLanguage(lang) ? lang : "en",
       pageRevision: typeof pageRevision === "number" ? pageRevision : null,
@@ -185,6 +243,8 @@ export async function makePageFromDocument(input: {
   userId: string;
   sessionId?: string | null;
   source: MakePageSource;
+  /** The document's version that holds this very text; null when it is not kept. */
+  baseVersionId: string | null;
   /** READABLE markdown of the source (embeds already replaced). */
   markdown: string;
   recipe: PageRecipe;
@@ -207,9 +267,10 @@ export async function makePageFromDocument(input: {
   });
   // The size cap and the door's refusals, BEFORE anything is written.
   assertHtmlPage({ content });
-  const madeAt = (pageRevision: number): MadeFrom => ({
+  const madeAt = (pageRevision: number, bases: PageBase[]): MadeFrom => ({
     documentId: source.id,
     revision: source.contentRevision,
+    bases,
     recipe,
     lang,
     pageRevision,
@@ -261,7 +322,11 @@ export async function makePageFromDocument(input: {
           workspaceId: source.workspaceId,
           title: source.title,
           content,
-          metadata: { madeFrom: madeAt(FIRST_REVISION) },
+          metadata: {
+            madeFrom: madeAt(FIRST_REVISION, [
+              { page: FIRST_VERSION, document: input.baseVersionId },
+            ]),
+          },
           provenance: { createdByKind: "human" },
         }),
       (doc) => doc.id
@@ -315,11 +380,15 @@ export async function makePageFromDocument(input: {
         },
       }
     );
+    const bases = withBase(before?.bases ?? [], {
+      page: claimed.currentVersion,
+      document: input.baseVersionId,
+    });
     await tx
       .update(documents)
       .set({
         updatedAt: new Date(),
-        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
+        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision, bases), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
       })
       .where(eq(documents.id, existing.id));
     return { owed: owedUpdate };
