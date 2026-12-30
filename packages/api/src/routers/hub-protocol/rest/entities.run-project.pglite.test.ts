@@ -46,6 +46,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db,
     getDb: async () => db,
+    // Its default executor is the package's own pool, not the one above.
+    deriveProposalProjectId: (input: never) =>
+      (actual.deriveProposalProjectId as (i: never, e: unknown) => unknown)(
+        input,
+        db
+      ),
     eventRepository: h.noopEvents(),
     EventRepository: class {
       constructor() {
