@@ -273,7 +273,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // recorded 69 hash); the devbox run checks it.
   70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
   // 71: printed by this test in backend#3187's draft run.
-  71: "pending",
+  71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
 };
 
 describe("the frame contract's version", () => {
