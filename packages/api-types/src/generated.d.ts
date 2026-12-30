@@ -88329,6 +88329,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: McpServerConfig[];
 		}>;
+		inviteAccountStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				token: string;
+			};
+			meta: object;
+			output: {
+				hasAccount: boolean | null;
+			};
+		}>;
 		isPodMember: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
