@@ -75,6 +75,7 @@ import { DECIDED_PROPOSAL_STATUSES } from "./session-changes.js";
 import { relayedByAgent } from "./list-session-answers.js";
 import { addressedToSessionWhere } from "./session-inbox.js";
 import { firedSessionWakeWhere } from "./fired-session-wakes.js";
+import { heldRoomIds } from "./object-hold.js";
 
 /** The change-feed kinds that restart a finished run (see the header). */
 export const RESTART_SIGNAL_KINDS = [
@@ -140,8 +141,12 @@ export async function readSessionSignalAt(p: {
   const withRoom = p.sessions.filter(
     (s): s is SignalSession & { channelId: string } => !!s.channelId
   );
-  const channelIds = [...new Set(withRoom.map((s) => s.channelId))];
   const sessionIds = p.sessions.map((s) => s.id);
+  // The owner also writes in the room of the object a session is in charge of.
+  const held = await heldRoomIds(sessionIds);
+  const channelIds = [
+    ...new Set([...withRoom.map((s) => s.channelId), ...held.values()]),
+  ];
 
   // 2. The rooms: the owner's own words, and room questions the owner answered.
   const answer = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
@@ -249,6 +254,7 @@ export async function readSessionSignalAt(p: {
     byChannel.set(r.channelId, newer(r.ownerAt, answered));
   }
   for (const s of withRoom) bump(s.id, byChannel.get(s.channelId));
+  for (const [sessionId, room] of held) bump(sessionId, byChannel.get(room));
   for (const r of posts) bump(r.sessionId, r.at);
   for (const r of decided) if (r.sessionId) bump(r.sessionId, r.at);
   for (const r of woken) bump(r.sessionId, r.at);

@@ -45,6 +45,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { postChannelMessage } from "../../messaging/post-message.js";
 import {
   conversationHolder,
+  holderSessionOf,
   readGoalConversation,
   setSessionHold,
 } from "../object-hold.js";
@@ -184,5 +185,40 @@ describe("taking charge of a goal", () => {
     expect(
       await setSessionHold({ sessionId: theirs, userId: STRANGER, holds: g })
     ).toMatchObject({ status: "refused" });
+  });
+
+  it("the person's words in a held room are news for the session in charge only", async () => {
+    const g = await goal();
+    const a = await session();
+    const b = await session();
+    await take(a.id, g);
+    const roomId = (await read(g.id)).conversationId!;
+    await postChannelMessage({
+      channelId: roomId,
+      content: "where are we?",
+      userId: OWNER,
+    });
+    const { readSessionSignalAt } = await import("../session-signal-at.js");
+    const signal = await readSessionSignalAt({
+      ownerId: OWNER,
+      agentUserId: randomUUID(),
+      sessions: [a, b].map((s) => ({
+        id: s.id,
+        channelId: s.channelId,
+        expectedOutputs: [],
+      })),
+    });
+    expect([...signal.keys()]).toEqual([a.id]);
+    expect(await holderSessionOf(roomId)).toEqual({ id: a.id, userId: OWNER });
+  });
+
+  it("a holder named on a channel that is no object's room is nobody", async () => {
+    const a = await session();
+    await q(
+      `update channels set metadata = jsonb_build_object('holder', jsonb_build_object('sessionId', $2::text)) where id = $1`,
+      [a.channelId, a.id]
+    );
+    expect(await conversationHolder(db, a.channelId)).toBeNull();
+    expect(await holderSessionOf(a.channelId)).toBeNull();
   });
 });

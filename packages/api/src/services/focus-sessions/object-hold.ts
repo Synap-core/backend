@@ -14,8 +14,10 @@ import {
   and,
   desc,
   eq,
+  inArray,
   ne,
   drizzleSql,
+  uuidFromTextSql,
   channels,
   ChannelStatus,
   ChannelType,
@@ -28,6 +30,7 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   channelVisibilityWhere,
   isObjectRoomType,
+  OBJECT_ROOM_CONTEXT_TYPES,
 } from "../../utils/channel-visibility.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -66,11 +69,16 @@ export async function conversationHolder(
     .from(channels)
     .innerJoin(
       focusSessions,
-      drizzleSql`${focusSessions.id}::text = ${holderSessionId}`
+      // The text is cast, never the key: the join walks the primary key.
+      eq(focusSessions.id, uuidFromTextSql(holderSessionId))
     )
     .where(
       and(
         eq(channels.id, channelId),
+        // Only an object's room has a holder: the same key on any other channel
+        // (an imported conversation's own metadata) names nobody.
+        eq(channels.channelType, ChannelType.GROUP),
+        inArray(channels.contextObjectType, [...OBJECT_ROOM_CONTEXT_TYPES]),
         eq(channels.status, ChannelStatus.ACTIVE),
         eq(focusSessions.status, "active")
       )
@@ -84,6 +92,20 @@ export async function conversationHolder(
     .orderBy(desc(sessionRunners.lastSeenAt))
     .limit(1);
   return { ...row, lastSeenAt: runner?.lastSeenAt?.toISOString() ?? null };
+}
+
+/** The session in charge of an object's room, with its person. FACTS ONLY. */
+export async function holderSessionOf(
+  channelId: string
+): Promise<{ id: string; userId: string } | null> {
+  const holder = await conversationHolder(db, channelId);
+  if (!holder) return null;
+  const [session] = await db
+    .select({ id: focusSessions.id, userId: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, holder.sessionId))
+    .limit(1);
+  return session ?? null;
 }
 
 /** The object rooms `sessionId` is named on that `userId` may still read. */
@@ -108,6 +130,31 @@ export async function heldRooms(sessionId: string, userId: string) {
     isObjectRoomType(r.type) && r.id
       ? [{ channelId: r.channelId, type: r.type, id: r.id }]
       : []
+  );
+}
+
+/**
+ * The object room each of `sessionIds` holds (session id → room id), for a
+ * caller that already reads those sessions. FACTS ONLY, no reader check.
+ */
+export async function heldRoomIds(
+  sessionIds: readonly string[]
+): Promise<Map<string, string>> {
+  if (sessionIds.length === 0) return new Map();
+  const rows = await db
+    .select({ sessionId: holderSessionId, channelId: channels.id })
+    .from(channels)
+    .where(
+      and(
+        isHeld,
+        inArray(holderSessionId, [...sessionIds]),
+        eq(channels.channelType, ChannelType.GROUP),
+        inArray(channels.contextObjectType, [...OBJECT_ROOM_CONTEXT_TYPES]),
+        eq(channels.status, ChannelStatus.ACTIVE)
+      )
+    );
+  return new Map(
+    rows.flatMap((r) => (r.sessionId ? [[r.sessionId, r.channelId]] : []))
   );
 }
 
