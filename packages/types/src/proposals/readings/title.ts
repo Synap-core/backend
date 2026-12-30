@@ -335,6 +335,7 @@ export function proposalHeading(
     buildObjectActionTitle({
       action,
       objectKind: kind,
+      ofRecord: p.targetType === "entity",
       objectName: name ?? undefined,
     });
   return {

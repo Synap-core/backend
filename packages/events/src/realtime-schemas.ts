@@ -260,7 +260,26 @@ const statusSignalRaisedSchema = z.strictObject({
 });
 
 const uiFocusSurfaceSchema = z.object({
-  kind: z.enum(["cell", "view", "entity", "document", "channel", "app"]),
+  kind: z.enum([
+    "cell",
+    "view",
+    "entity",
+    "document",
+    "channel",
+    "app",
+    "session",
+    "proposal",
+    "playbook",
+    "project",
+    "marketplace",
+    "place",
+  ]),
+  sessionId: z.string().optional(),
+  proposalId: z.string().optional(),
+  playbookId: z.string().optional(),
+  projectId: z.string().optional(),
+  slug: z.string().optional(),
+  place: z.string().optional(),
   cellKey: z.string().optional(),
   props: z.record(z.string(), z.unknown()).optional(),
   viewId: z.string().optional(),

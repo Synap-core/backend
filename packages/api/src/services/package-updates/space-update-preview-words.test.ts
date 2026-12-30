@@ -72,4 +72,32 @@ describe("a space update's lines", () => {
       rows.find((r) => r.path === "updatePreview.alsoChanged")!.after
     ).toEqual(['Home block "Pipeline"']);
   });
+
+  it("a page the template brings to its new version is named by its title", () => {
+    const rows = spaceUpdatePreviewRows({
+      installedVersion: "h-1",
+      targetVersion: "h-2",
+      changes: {
+        kindsAdded: [],
+        fieldsAdded: [],
+        fieldsLeft: [],
+        viewsAdded: [],
+        linksAdded: [],
+        documentsAdded: [],
+        documentsUpdated: ["Money"],
+        automationsAdded: [],
+        automationsReplaced: [],
+        capabilitiesRemoved: [],
+        playbooksAdded: [],
+        playbooksUpdated: [],
+        playbooksKept: [],
+      },
+    })!;
+    expect(
+      rows.find((r) => r.path === "updatePreview.documentsUpdated")
+    ).toMatchObject({
+      label: "Pages updated (nobody changed them here)",
+      after: ["Money"],
+    });
+  });
 });

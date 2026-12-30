@@ -19,7 +19,7 @@
  * an entity's preview, a skill's or rule's description. Everything else shows
  * the kind alone.
  */
-import { resolveObjectNoun } from "./index.js";
+import { resolveObjectNoun, resolveRecordKind } from "./index.js";
 
 /** The wire's `FoundObjectKind` (`find-objects.ts`) that this module words. */
 export interface FoundObjectLike {
@@ -51,7 +51,7 @@ export function foundObjectProse(o: FoundObjectLike): string | null {
  */
 export function foundObjectNoun(o: FoundObjectLike): string {
   if (o.kind === "entity") {
-    return o.profileSlug ? resolveObjectNoun(o.profileSlug) : "";
+    return o.profileSlug ? resolveRecordKind(o.profileSlug) : "";
   }
   return resolveObjectNoun(foundKindToken(o.kind));
 }

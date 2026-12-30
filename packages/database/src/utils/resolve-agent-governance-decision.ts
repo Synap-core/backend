@@ -167,6 +167,8 @@ export interface ResolveAgentGovernanceInput {
    * payload carried no profile slug.
    */
   subjectEntityId?: string | null;
+  /** The kinds of a write over many records (`packKinds`): rung 1 asks for each. */
+  subjectKinds?: readonly (string | null)[] | null;
   /** `uo_validated` of a user_observation subject (chat door). Automation omits. */
   subjectUoValidated?: boolean | null;
   /** Force a proposal even on an otherwise auto-approved write (chat door). Automation omits. */
@@ -3138,6 +3140,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     // capabilities only where `readAgentLimit` says so.
     agentCapabilities: limit.permissions,
     subjectKind,
+    subjectKinds: input.subjectKinds,
     writesRequireProposal: agentMetadata?.writesRequireProposal === true,
     isAgentOwnedWorkspace,
     channelCapabilities: input.channelCapabilities,

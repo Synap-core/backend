@@ -17,6 +17,9 @@
  *     entity's columns for a kind, the role's facet when `profileSlug` names
  *     a role (no property lookup, so a role list can filter by its stage).
  *
+ *   - a `relation` clause counts only links whose other end the reader may
+ *     read and that are listed (`relationFilterFloor`).
+ *
  * The compiled condition is ANDed with the list's other conditions, the read
  * floor (`accessScopeWhere`, which ANDs the key's grant) among them, so a
  * filter can only NARROW what the caller already reads.
@@ -33,6 +36,7 @@ import {
 import type { SQL } from "drizzle-orm";
 import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
 import { assertKnownProfileSlug } from "./assert-known-profile-slug.js";
+import { relationFilterFloor } from "../access/entity-read-floor.js";
 
 export {
   ENTITY_LIST_MAX_FILTERS,
@@ -136,9 +140,20 @@ export async function entityListFiltersWhere(args: {
   kindProfileIds: readonly string[] | undefined;
   workspaceId: string | null | undefined;
   statusSubject?: StatusFilterSubject;
+  /**
+   * Who reads the list: a `relation` clause counts only links whose other
+   * end this reader may read (`relationFilterFloor`).
+   */
+  readerUserId: string;
 }): Promise<SQL | null> {
-  const { filters, profileSlug, kindProfileIds, workspaceId, statusSubject } =
-    args;
+  const {
+    filters,
+    profileSlug,
+    kindProfileIds,
+    workspaceId,
+    statusSubject,
+    readerUserId,
+  } = args;
   if (filters.length === 0) return null;
   if (filters.length > ENTITY_LIST_MAX_FILTERS) {
     throw badRequest(
@@ -186,7 +201,8 @@ export async function entityListFiltersWhere(args: {
       // The lens the checks above read: `undefined` (a goal's project across
       // spaces) sees every space's fields, as they do.
       workspaceId,
-      statusSubject
+      statusSubject,
+      relationFilterFloor(readerUserId)
     );
   } catch (error) {
     throw new TRPCError({
@@ -211,7 +227,8 @@ async function kindRowsOf(profileSlug: string): Promise<string[]> {
  */
 export async function kindFiltersWhere(
   filters: readonly ViewFilter[] | undefined,
-  profileSlug: string
+  profileSlug: string,
+  readerUserId: string
 ): Promise<SQL | null> {
   if (!filters || filters.length === 0) return null;
   return entityListFiltersWhere({
@@ -219,6 +236,7 @@ export async function kindFiltersWhere(
     profileSlug,
     kindProfileIds: await kindRowsOf(profileSlug),
     workspaceId: undefined,
+    readerUserId,
   });
 }
 

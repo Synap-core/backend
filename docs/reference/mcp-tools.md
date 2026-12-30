@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 147 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 148 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -59,6 +59,7 @@ The pod's MCP server lists 147 tools. A new agent key lists the `entry` tools; t
 | [`synap_read_board`](#synap_read_board)                                   | Read a whiteboard                 | read         | yes       |
 | [`synap_find_surfaces`](#synap_find_surfaces)                             | Find an object's surfaces         | build        | yes       |
 | [`synap_inspect_surface`](#synap_inspect_surface)                         | Inspect a surface                 | build        | yes       |
+| [`synap_show_surface`](#synap_show_surface)                               | Show it on screen                 | build        | no        |
 | [`synap_list_sessions`](#synap_list_sessions)                             | List focus sessions               | sessions     | yes       |
 | [`synap_get_work_graph`](#synap_get_work_graph)                           | Get the work graph                | sessions     | yes       |
 | [`synap_get_work_release`](#synap_get_work_release)                       | Get the release state             | sessions     | yes       |
@@ -1045,6 +1046,18 @@ Inspect a framed surface before you hand it over: a cell ({kind: cell, typeKey} 
 | `typeKey`     | string | no       | For a cell type: its key (a row's cellKey from synap_find_surfaces).                                             |
 | `workspaceId` | string | no       | Optional: the space a cell type is installed in (default: the pod-wide one).                                     |
 | `days`        | number | no       | How many days of reads to show (1 to 30, default 30).                                                            |
+
+## synap_show_surface
+
+**Show it on screen** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Open something on the person's own screen, now: their Synap desktop app opens it in a window, without taking their keyboard. Use it for a question, a plan or a result they must see now; one thing at a time, never on every turn, and still say the answer in your reply. It shows only what you can read, at most 5 a minute. Returns shown: sent_to_screen (not proof they saw it), no_screen (give them the link instead) or unknown.
+
+| Parameter   | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ----------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`      | enum   | yes      | What it is. marketplace = a package; place = a page of the pod. One of: `document`, `view`, `entity`, `cell`, `session`, `proposal`, `playbook`, `channel`, `project`, `marketplace`, `place`.                                                                                                                                                            |
+| `id`        | string | yes      | Its id; for cell its type key, for marketplace its slug, for place one of home, approvals, notifications, sessions, projects, documents, automations, marketplace, keys, connections, settings.                                                                                                                                                           |
+| `sessionId` | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_list_sessions
 
