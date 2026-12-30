@@ -254,7 +254,7 @@ export function proposalHeading(
   // the import of a process's app (`playbook_app`) keeps the generic title.
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
-  const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  const saves = capture ? captureTitle(capture) : null;
   // An import says how many files it brings in ("Import 239 files"), never
   // the capture's word it shares a type with (`./import.ts`).
   const imported =

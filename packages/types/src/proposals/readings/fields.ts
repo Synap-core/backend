@@ -47,6 +47,7 @@ import { isCompositeProposalData, type StoredProposalData } from "../index.js";
 import { isItemRejected, readUpdatePackItems } from "../item-pack.js";
 import { readPackItems } from "../../pod-hygiene/cleanup-pack.js";
 import { changeT } from "./change-copy.js";
+import { holdsLeftOut } from "./cut-row.js";
 
 /**
  * `added` a new value; `changed` both sides recorded; `was_empty` recorded
@@ -200,6 +201,7 @@ function dayOrTime(value: string): string {
 function say(key: string, value: unknown, refs: Refs): Said | null {
   if (isEmpty(value)) return null;
   const t = changeT();
+  if (holdsLeftOut(value)) return said(t("field.leftOut"));
   if (key === "profileSlug" && typeof value === "string")
     return said(resolveRecordKind(value), OPTION.test(value));
   if (typeof value === "boolean")
@@ -259,8 +261,9 @@ function labelOf(
     : formatFieldLabel(key);
 }
 
+/** Two texts a list left out are not known to be the same. */
 const sameValue = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  !holdsLeftOut(a) && JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 function stateOf(change: Change): FieldState {
   if (change.operation === "delete") return "removed";

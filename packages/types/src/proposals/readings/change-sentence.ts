@@ -18,6 +18,8 @@
  *   - what goes is said first, and never folded into "other changes";
  *   - a value is said only when it is a choice, a date, a yes or no
  *     (`FieldRow.sayable`): a free text or a number is never quoted;
+ *   - a row a list cut short (`listOmitted`) is said to be large, with the
+ *     pod's own count, never by the part of it that is here;
  *   - "can't be undone" only when the pod measured it (`review.removal`).
  */
 
@@ -31,8 +33,13 @@ import {
   resolveNoun,
   resolveRecordNoun,
 } from "../../vocabulary/index.js";
-import { isItemRejected, readDeletePack } from "../item-pack.js";
+import {
+  isItemRejected,
+  readDeletePack,
+  readItemDispositions,
+} from "../item-pack.js";
 import { changeT } from "./change-copy.js";
+import { withLeftOut } from "./cut-row.js";
 import {
   fieldsView,
   isOtherChange,
@@ -54,6 +61,8 @@ export interface ChangeSentenceRow extends FieldsRow {
   agentActorName?: string | null;
   request?: { data?: unknown; summary?: string | null } | null;
   statusMove?: unknown;
+  /** What a list left out of the row (`proposals.list`). */
+  listOmitted?: unknown;
 }
 
 /** One field a change writes, as the sentence needs it. */
@@ -282,8 +291,16 @@ function actsOf(row: ChangeSentenceRow, payload: unknown): Act[] | null {
   if (pack) {
     const word = (kind: string | null) =>
       recordNoun(kind, pack.kinds.find((k) => k.kind === kind)?.name);
+    // A list row leaves the records out and keeps their counts: those the
+    // reviewer kept come off the total, their kind is not known.
+    const kept = Object.keys(readItemDispositions(row.data)).filter((ref) =>
+      isItemRejected(row.data, ref)
+    ).length;
+    if (pack.items.length === 0 && kept > 0) {
+      const only = pack.kinds.length === 1 ? pack.kinds[0]!.kind : null;
+      return [act("delete", word(only), { count: pack.total - kept })];
+    }
     return [
-      // A list row leaves the records out and keeps their counts.
       ...(pack.items.length === 0
         ? pack.kinds.map((k) => act("delete", word(k.kind), { count: k.count }))
         : pack.items
@@ -484,9 +501,14 @@ const capitalised = (text: string): string =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 /** The general form: its title, then the fields it holds when that says little. */
-function general(row: ChangeSentenceRow): string {
+function general(asListed: ChangeSentenceRow): string {
+  const { row, whole, parts } = withLeftOut(asListed);
   const payload = payloadOf(row);
   const { heading, generic } = proposalHeading(row, payload);
+  if (!whole)
+    return parts === null
+      ? changeT()("rest.cut", { what: heading })
+      : changeT()("rest.large", { what: heading, n: parts });
   const view = generic ? fieldsView(row, payload) : null;
   const sets = view ? setsOf(view) : [];
   return sets.length > 0
@@ -502,10 +524,11 @@ export function changeSentence(rows: readonly ChangeSentenceRow[]): string {
   const t = changeT();
   const acts: Act[] = [];
   const unsaid: ChangeSentenceRow[] = [];
-  for (const row of rows) {
-    const does = actsOf(row, payloadOf(row));
+  for (const asListed of rows) {
+    const { row, whole } = withLeftOut(asListed);
+    const does = whole ? actsOf(row, payloadOf(row)) : null;
     if (does) acts.push(...does);
-    else unsaid.push(row);
+    else unsaid.push(asListed);
   }
   if (rows.length === 1 && unsaid.length === 1) return general(rows[0]!);
 

@@ -16,6 +16,7 @@ const en = {
   "field.hidden": "{label}: changes, its value is hidden",
   "field.empty": "empty",
   "field.notRecorded": "not recorded",
+  "field.leftOut": "a long text, not shown here",
   "field.yes": "Yes",
   "field.no": "No",
   "field.unnamed": "a record that can’t be named here",
@@ -57,6 +58,8 @@ const en = {
     "holds {n, plural, one {# change} other {# changes}} that can’t be read",
   "rest.requests": "{n, plural, one {# request} other {# requests}}: {what}",
   "rest.general": "{what}: {fields}",
+  "rest.large": "{what}, a large request of {n} parts",
+  "rest.cut": "{what}, with parts too long to show here",
   "rest.nothing": "changes nothing",
 } as const;
 
@@ -73,6 +76,7 @@ const fr: Catalog<typeof en> = {
   "field.hidden": "{label}\u00a0: change, sa valeur est masquée",
   "field.empty": "vide",
   "field.notRecorded": "non enregistré",
+  "field.leftOut": "un long texte, non affiché ici",
   "field.yes": "Oui",
   "field.no": "Non",
   "field.unnamed": "une fiche qui ne peut pas être nommée ici",
@@ -114,6 +118,8 @@ const fr: Catalog<typeof en> = {
   "rest.requests":
     "{n, plural, one {# demande} many {# de demandes} other {# demandes}}\u00a0: {what}",
   "rest.general": "{what}\u00a0: {fields}",
+  "rest.large": "{what}, une grande demande de {n} parties",
+  "rest.cut": "{what}, avec des parties trop longues pour être affichées ici",
   "rest.nothing": "ne change rien",
 };
 
