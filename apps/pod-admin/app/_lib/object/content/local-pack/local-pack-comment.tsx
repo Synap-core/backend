@@ -98,7 +98,10 @@ type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
 function CommentPanel({ target }: { target: CommentTarget }) {
   const t = useT(CATALOGS);
-  const attachT = useT(COMMAND_BAR_CATALOGS);
+  const say = useT(COMMAND_BAR_CATALOGS) as (
+    key: string,
+    vars?: Record<string, string>
+  ) => string;
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
@@ -153,7 +156,7 @@ function CommentPanel({ target }: { target: CommentTarget }) {
           }),
       });
       if (!kept.ok) {
-        fail(attachT(kept.words.key, kept.words.vars));
+        fail(say(kept.words.key, kept.words.vars));
         return null;
       }
       stored.current = { file, fileId: kept.fileId };
@@ -218,7 +221,7 @@ function CommentPanel({ target }: { target: CommentTarget }) {
       />
       {attach.problem ? (
         <span role="alert" className="type-meta text-danger">
-          {attachT(attach.problem.key, attach.problem.vars)}
+          {say(attach.problem.key, attach.problem.vars)}
         </span>
       ) : null}
       {outcome ? (
