@@ -34,6 +34,7 @@ const SIGNALS = fileURLToPath(
 /** Called in `requestReadFacts()`: part of the key. */
 const KEYED = [
   "getRequestGrant",
+  "getRequestPersonGrant",
   "getActingAgentUserId",
   "getRequestApiKeyId",
   "isProbeWriteContext",
@@ -44,6 +45,10 @@ const KEYED = [
 
 /** Read only where a write is made, filed, approved or reported. */
 const NOT_A_READ_INPUT: Record<string, string> = {
+  personGrantBuiltFor:
+    "which person the grant was built for: only avoids a second build (the grant itself is keyed)",
+  getRequestViewerMask:
+    "hidden fields leave at the answer's exit (maskAnswer), never inside the shared read; the mask follows the person's roles, whose grant is keyed",
   isInsideAutomationRun: "whether a write may stand for a person's approval",
   approvesNoDefinition: "whether a write may stand for a person's approval",
   isApprovedAct: "whether a write is what a person already approved",

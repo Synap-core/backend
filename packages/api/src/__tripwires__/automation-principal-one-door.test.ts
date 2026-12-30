@@ -240,8 +240,10 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
     expect(executor.src).toMatch(/resolveAutomationPrincipal\(db,/);
     // ...and runs the flow as an automation run: no step inside it can stand
     // for a person's approval (`approvesNoDefinition`, security review A).
+    // The owner's team roles narrow what it reads (0597): the person grant
+    // is entered inside the run (`withPersonGrantOf`), around the flow.
     expect(executor.src).toMatch(
-      /runInsideAutomationRun\(\(\) =>\s*executeAutomationFlow\(/
+      /runInsideAutomationRun\(\(\) =>\s*(?:\/\/[^\n]*\s*)*(?:withPersonGrantOf\(db, automation\.createdBy, \(\) =>\s*)?executeAutomationFlow\(/
     );
   });
 

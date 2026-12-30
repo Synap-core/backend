@@ -35,6 +35,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   EntityBodyService: class {
     setBody = h.setBody;
   },
+  // Team roles (0597) are not under test here: no person grant is built on
+  // this stubbed database (pinned: person-grant-reads.pglite.test.ts).
+  withPersonGrantOf: (_db: unknown, _person: unknown, fn: () => unknown) =>
+    fn(),
 }));
 
 vi.mock("@synap/storage", async (importOriginal) => ({

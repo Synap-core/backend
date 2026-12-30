@@ -73,6 +73,7 @@ import {
   getDelegatedTurnAgent,
   getRequestApiKeyId,
   getRequestGrant,
+  getRequestPersonGrant,
   getTurnCallerAgentUserId,
   getTurnChannelId,
   isProbeWriteContext,
@@ -482,7 +483,7 @@ async function readStatusBanner(ctx: SignalsCtx, input: SignalScopeInput) {
 
 /**
  * The request-store facts the read floors below read beside ctx: the key's
- * grant (every floor), the acting agent (the proposal and repository doors),
+ * grant and the person's (every floor), the acting agent (the proposal and repository doors),
  * the calling key, probe (listings leave probe rows out) and the identity of
  * an IS turn (`grant-read` reads channels by its turn). Part of the
  * needs-you key (`attentionReadKey`). Every getter of the request store is
@@ -492,6 +493,9 @@ async function readStatusBanner(ctx: SignalsCtx, input: SignalScopeInput) {
 function requestReadFacts(): Record<string, unknown> {
   return {
     grant: getRequestGrant(),
+    // The person's team-role grant narrows every scoped read: two readers of
+    // one person whose roles differ never share an answer.
+    personGrant: getRequestPersonGrant(),
     actingAgentUserId: getActingAgentUserId(),
     apiKeyId: getRequestApiKeyId(),
     probe: isProbeWriteContext(),

@@ -437,6 +437,12 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
     guards: ["rule"],
     note: "its maker's own capture only",
   },
+  "packages/jobs/src/workers/closed-files-in-search.ts": {
+    writes: 1,
+    acts: [],
+    guards: ["pod"],
+    note: "marks a closed file as out of the space's search (system data, updatedAt kept): not an edit of the record",
+  },
 };
 
 /**

@@ -104,6 +104,8 @@ describe("a list of people hands out only what its page shows", () => {
       "invitedBy",
       "joinedAt",
       "role",
+      // The team role the seat holds (0597): the page shows it.
+      "teamRoleId",
       "user",
       "userId",
       "workspaceId",
