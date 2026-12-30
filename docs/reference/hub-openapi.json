@@ -9578,6 +9578,16 @@
         "properties": { "success": { "type": "boolean" } },
         "required": ["success"]
       },
+      "DisconnectProposed": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["proposed"] },
+          "proposalId": { "type": "string" },
+          "reviewUrl": { "type": "string" },
+          "message": { "type": "string" }
+        },
+        "required": ["status", "proposalId"]
+      },
       "DisconnectResult": {
         "type": "object",
         "properties": { "success": { "type": "boolean" } },
@@ -44804,7 +44814,7 @@
       "delete": {
         "tags": ["Vault"],
         "summary": "Soft-delete a credential",
-        "description": "Soft-deletes a vault secret (sets deletedAt/deletedBy). Write-gated on the secret's own workspace (editor+) or its owner for a pod-wide secret. Never hard-deletes — grants and audit rows reference it. Requires hub-protocol.write.",
+        "description": "Soft-deletes a vault secret (sets deletedAt/deletedBy). Write-gated on the secret's own workspace (editor+) or its owner for a pod-wide secret. Never hard-deletes — grants and audit rows reference it. Requires hub-protocol.write. The person's own session or key deletes at once; any other call (an agent's, an app's, a service's) is filed as a proposal (202, `status: 'proposed'`) and the secret is deleted when the person approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -44823,6 +44833,23 @@
                   "type": "object",
                   "properties": { "success": { "type": "boolean" } },
                   "required": ["success"]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
@@ -45900,7 +45927,7 @@
       "get": {
         "tags": ["Terminal"],
         "summary": "Read pod service logs",
-        "description": "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Auto-approved.",
+        "description": "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Pod admins only (their own assistant included): the logs can mention other people's activity.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -45960,7 +45987,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Not a pod admin",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -48729,6 +48756,14 @@
               }
             }
           },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DisconnectProposed" }
+              }
+            }
+          },
           "400": {
             "description": "Bad request — the wrapped door refused the input",
             "content": {
@@ -48805,6 +48840,14 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/DisconnectResult" }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DisconnectProposed" }
               }
             }
           },
