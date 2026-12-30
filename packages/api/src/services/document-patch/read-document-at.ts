@@ -161,14 +161,18 @@ async function resolveVersionRow(
   }
 }
 
-/** The document's current release: its row id and its content's checksum. NO_RELEASE when it has none. */
+/**
+ * The document's current release: its row id, its content's checksum and where
+ * its bytes are stored (null: kept inline). NO_RELEASE when it has none.
+ */
 export async function currentReleaseOf(
   document: Pick<DocumentRow, "id" | "releasedVersionId">
-): Promise<{ id: string; checksum: string | null }> {
-  const { id, checksum } = await resolveVersionRow(document, {
-    kind: "released",
-  });
-  return { id, checksum };
+): Promise<Pick<VersionAtRow, "id" | "checksum" | "storageKey" | "mimeType">> {
+  const { id, checksum, storageKey, mimeType } = await resolveVersionRow(
+    document,
+    { kind: "released" }
+  );
+  return { id, checksum, storageKey, mimeType };
 }
 
 /**

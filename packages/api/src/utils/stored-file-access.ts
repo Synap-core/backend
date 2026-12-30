@@ -26,6 +26,9 @@
  * a hint the door falls back to a reverse lookup over `entities.document_id`
  * (indexed) and `systemData.media` (not indexed — a scan; callers should pass
  * the hint).
+ *
+ * WHICH version (one rule with `documents.get`): both legs sign the version
+ * this reader gets (`readerVersionOf`), never the stored body by default.
  */
 import { TRPCError } from "@trpc/server";
 import {
@@ -49,8 +52,13 @@ import {
   readEntityMediaCopies,
 } from "@synap-core/types/presentation";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { loadReadableDocument } from "./document-edit-access.js";
+import {
+  isReleasedOnlyReader,
+  loadReadableDocument,
+  type DocumentRow,
+} from "./document-edit-access.js";
 import { resolveFacetVisibilityScope } from "./workspace-membership.js";
+import { isNoReleaseMiss } from "../services/document-patch/document-at.js";
 
 export interface SignableDocument {
   id: string;
@@ -59,42 +67,70 @@ export interface SignableDocument {
   mimeType: string | null;
 }
 
+type StoredVersion = Pick<DocumentRow, "storageKey" | "mimeType">;
+
+/**
+ * The stored bytes of the version `userId` reads: the document's own, or, for
+ * a reader of released versions only, its current release (`NO_RELEASE` when
+ * it has none, exactly as `documents.get` answers). An uploaded file follows
+ * it too: its bytes are its body, and it can be released like any other.
+ */
+async function readerVersionOf(
+  userId: string,
+  doc: DocumentRow
+): Promise<StoredVersion> {
+  if (!(await isReleasedOnlyReader(userId, doc))) return doc;
+  // Loaded on use: the version reader pulls in the document write layer.
+  const { currentReleaseOf } =
+    await import("../services/document-patch/read-document-at.js");
+  const release = await currentReleaseOf(doc);
+  return {
+    storageKey: release.storageKey,
+    mimeType: release.mimeType ?? doc.mimeType,
+  };
+}
+
 /**
  * The document when `userId` may read its blob, else `undefined` (the route
  * tells unknown from forbidden). Never swallows a failed read: only the read
- * floor's NOT_FOUND means "not readable".
+ * floor's NOT_FOUND means "not readable". A document this reader gets only as
+ * released, and that has no release, throws the version read's own typed miss
+ * (`cause.reasonCode: "NO_RELEASE"`).
  */
 export async function loadSignableDocument(
   userId: string,
   documentId: string,
   opts: { viaEntityId?: string } = {}
 ): Promise<SignableDocument | undefined> {
-  try {
-    const doc = await loadReadableDocument(userId, documentId);
+  const signableOf = async (doc: DocumentRow): Promise<SignableDocument> => {
+    const { storageKey, mimeType } = await readerVersionOf(userId, doc);
     return {
       id: doc.id,
-      storageKey: doc.storageKey ?? null,
-      mimeType: doc.mimeType ?? null,
+      storageKey: storageKey ?? null,
+      mimeType: mimeType ?? null,
     };
+  };
+
+  let readable: DocumentRow | undefined;
+  try {
+    readable = await loadReadableDocument(userId, documentId);
   } catch (err) {
     if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) throw err;
   }
+  // Outside the `try`: a missing release is a NOT_FOUND too, and must not read
+  // as "not on the floor" and fall to the entity leg below.
+  if (readable) return signableOf(readable);
 
   const doc = await db.query.documents.findFirst({
     // A deleted document serves no bytes (its blobs stay for the undo window).
     where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
-    columns: { id: true, userId: true, storageKey: true, mimeType: true },
+    columns: { workingState: false, structure: false },
   });
   if (!doc) return undefined;
-  const signable: SignableDocument = {
-    id: doc.id,
-    storageKey: doc.storageKey ?? null,
-    mimeType: doc.mimeType ?? null,
-  };
 
   if (opts.viaEntityId) {
     return (await hintedEntityHoldsDocument(userId, opts.viaEntityId, doc))
-      ? signable
+      ? signableOf(doc)
       : undefined;
   }
 
@@ -113,7 +149,7 @@ export async function loadSignableDocument(
       )
     ),
   });
-  return referencing ? signable : undefined;
+  return referencing ? signableOf(doc) : undefined;
 }
 
 /**
@@ -220,6 +256,11 @@ export interface SignableFileEntity {
  * entities) is never signed: properties are writable by anyone who may edit
  * the entity, so a co-editor could aim it at any key — even under the owner's
  * own storage namespace, where the owner's private document snapshots live.
+ *
+ * A record whose body is a written document (not an uploaded file) carries the
+ * version this reader gets (`readerVersionOf`); with none to give them, it has
+ * no key to sign. An uploaded file is the record itself: whoever reads the
+ * record reads its file.
  */
 export async function loadSignableFileEntity(
   userId: string,
@@ -249,18 +290,43 @@ export async function loadSignableFileEntity(
           eq(documents.id, entity.documentId),
           eq(documents.userId, entity.userId)
         ),
-        columns: { id: true, storageKey: true, mimeType: true, size: true },
+        columns: { workingState: false, structure: false },
       })
     : undefined;
+  const version = doc ? await recordFileOf(userId, doc) : undefined;
   return {
     id: entity.id,
     documentId: doc?.id ?? undefined,
-    storageKey: doc?.storageKey ?? undefined,
-    mimeType: doc?.mimeType ?? null,
+    storageKey: version?.storageKey ?? undefined,
+    mimeType: version?.mimeType ?? null,
     title: entity.title ?? null,
-    size: doc?.size ?? null,
+    size: version?.size ?? null,
     deletedAt: entity.deletedAt ?? null,
   };
+}
+
+/** The document types a person or an agent writes in the pod (never an upload). */
+const WRITTEN_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+  "markdown",
+  "text",
+  "code",
+  "html",
+]);
+
+/** A record's own file, at the version `userId` reads. */
+async function recordFileOf(
+  userId: string,
+  doc: DocumentRow
+): Promise<StoredVersion & { size: number | null }> {
+  if (!WRITTEN_DOCUMENT_TYPES.has(doc.type)) return doc;
+  try {
+    const version = await readerVersionOf(userId, doc);
+    // A release's row keeps no size of its own here: unknown, never the draft's.
+    return version === doc ? doc : { ...version, size: null };
+  } catch (err) {
+    if (!isNoReleaseMiss(err)) throw err;
+    return { storageKey: null, mimeType: doc.mimeType, size: null };
+  }
 }
 
 /** Most linked files one listed row carries (`GET /entities?includeMedia=true`). */
