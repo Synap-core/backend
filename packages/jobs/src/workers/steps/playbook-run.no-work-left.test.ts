@@ -46,6 +46,10 @@ const h = vi.hoisted(() => ({
 vi.mock("../entity-query-scope.js", () => ({
   runEntityVisibilityWhere: () => undefined,
 }));
+// No run in flight on (playbook, subject): not this suite's subject.
+vi.mock("../../utils/run-in-flight.js", () => ({
+  findInFlightRunSession: async () => null,
+}));
 vi.mock("../../utils/subject-profile.js", () => ({
   readSubjectLifecycleDeclaration: async () => {
     h.reads.lifecycle++;
