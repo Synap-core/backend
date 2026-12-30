@@ -596,6 +596,14 @@ describe("a failed read", () => {
     expect(html).toContain(`href="${href}"`);
   });
 
+  it("a person's own assistant, stored with no name, is Synap AI", async () => {
+    pod.reads = atRest();
+    pod.reads["agentUsers.roster"] = {
+      data: { agents: [rosterAgent(1, { name: null })], computers: [] },
+    };
+    expect(await drawHome("member")).toContain(en["agents.synapAi"]);
+  });
+
   it("failed agents are not 'No agent is connected yet'", async () => {
     pod.reads["agentUsers.roster"] = { isError: true };
     const html = await drawHome();

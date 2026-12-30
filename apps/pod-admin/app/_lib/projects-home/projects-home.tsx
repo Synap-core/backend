@@ -565,7 +565,8 @@ function AgentRowView({ row, href }: { row: AgentRow; href: string }) {
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5 type-caption">
           <span className="truncate font-medium text-foreground">
-            {row.name}
+            {/* A person's own assistant is stored with no name. */}
+            {row.name?.trim() || t("agents.synapAi")}
           </span>
           <span className="truncate text-foreground/65">
             {[row.duty ?? t("agents.noDuty"), where]

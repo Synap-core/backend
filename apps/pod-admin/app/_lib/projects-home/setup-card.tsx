@@ -231,34 +231,39 @@ function StepRow({
           <span className="type-meta text-foreground/65">{line}</span>
         )}
       </span>
-      {state === "done" ? (
-        <span className="type-meta text-foreground/65">{t("setup.done")}</span>
-      ) : state === "failed" ? (
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          isLoading={setup.retrying}
-          aria-label={`${t("setup.retry")}: ${title}`}
-          onPress={setup.retry}
-        >
-          {t("setup.retry")}
-        </Button>
-      ) : state === "checking" ? null : (
-        <StepButton id={id} title={title} lead={current} setup={setup} />
-      )}
-      {canLater && (
-        <Button
-          size="sm"
-          variant="light"
-          radius="md"
-          isDisabled={setup.saving}
-          aria-label={`${t("setup.later")}: ${title}`}
-          onPress={onLater}
-        >
-          {t("setup.later")}
-        </Button>
-      )}
+      {/* One group: on a phone the buttons go to the next line together. */}
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        {state === "done" ? (
+          <span className="type-meta text-foreground/65">
+            {t("setup.done")}
+          </span>
+        ) : state === "failed" ? (
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            isLoading={setup.retrying}
+            aria-label={`${t("setup.retry")}: ${title}`}
+            onPress={setup.retry}
+          >
+            {t("setup.retry")}
+          </Button>
+        ) : state === "checking" ? null : (
+          <StepButton id={id} title={title} lead={current} setup={setup} />
+        )}
+        {canLater && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            isDisabled={setup.saving}
+            aria-label={`${t("setup.later")}: ${title}`}
+            onPress={onLater}
+          >
+            {t("setup.later")}
+          </Button>
+        )}
+      </span>
     </li>
   );
 }
