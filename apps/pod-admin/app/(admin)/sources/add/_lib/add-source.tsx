@@ -1557,8 +1557,11 @@ export function ConnectStep({
     answerFor: link.ask,
     add: flow.add,
     replaces: link.replaces,
+    appReturn: Boolean(link.appReturn),
   });
   const connected = connect?.view.kind === "connected";
+  // Connected at the broker, its install waiting on an admin's yes.
+  const pendingInstall = connect?.view.kind === "pending_install";
   // Adding or replacing an account: already connected is where it starts.
   const fresh = Boolean(flow.add || link.replaces);
   // What the Control Plane said on the way back (GitHub's sign-in is a
@@ -1567,7 +1570,14 @@ export function ConnectStep({
   // is gone). Read once: the mark is cleared when the step moves on.
   const result = readCodeHostResult(search);
   const [pressed] = useState(() => codeHostPressed());
-  const advance = connectAdvance({ connected, fresh, result, pressed });
+  const advance = connectAdvance({
+    connected,
+    fresh,
+    result,
+    pressed,
+    pendingInstall,
+    appReturn: Boolean(link.appReturn),
+  });
   useEffect(() => {
     if (advance) next();
     // `next` only reads the router and the link.

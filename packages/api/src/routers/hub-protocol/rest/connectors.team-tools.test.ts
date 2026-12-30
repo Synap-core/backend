@@ -38,6 +38,7 @@ const h = vi.hoisted(() => ({
   readTeamTools: vi.fn(),
   isPodAdmin: vi.fn(),
   appReturnFor: vi.fn(),
+  awaiting: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -85,6 +86,7 @@ vi.mock("../../../connectors/index.js", async (importOriginal) => ({
 }));
 vi.mock("../../../connectors/materialize-tools.js", () => ({
   materializeConnectorTools: async () => ({ unlocked: [], synced: 0 }),
+  providersAwaitingInstall: (...a: unknown[]) => h.awaiting(...a),
 }));
 vi.mock("../../../services/capabilities/capability-nango-sync.js", () => ({
   disconnectOwnedConnection: vi.fn(),
@@ -205,6 +207,7 @@ beforeEach(() => {
   h.refusal.mockResolvedValue(null);
   h.isPodAdmin.mockResolvedValue(false);
   h.appReturnFor.mockResolvedValue(null);
+  h.awaiting.mockResolvedValue(new Set<string>());
   h.readTeamTools.mockResolvedValue({
     restricted: false,
     offered: [],
@@ -457,6 +460,43 @@ describe("GET /connectors/providers for an app's token", () => {
       slack: "expired",
       notion: "not_connected",
     });
+  });
+
+  it("says a connected account waits for an admin with an extra optional field, state stays connected", async () => {
+    h.listConnections.mockResolvedValue({
+      ok: true,
+      connections: [conn("google-mail"), conn("slack")],
+    });
+    h.awaiting.mockResolvedValue(new Set(["google-mail"]));
+    asKey(APP_TOKEN, "human");
+    const r = await get("/connectors/providers");
+    const rows = r.body.providers as Array<Record<string, unknown>>;
+    const gmail = rows.find((t) => t.id === "google-mail")!;
+    const slack = rows.find((t) => t.id === "slack")!;
+    // Same three-valued state an older app already reads.
+    expect(gmail.state).toBe("connected");
+    expect(gmail.awaitingAdmin).toBe(true);
+    expect("awaitingAdmin" in slack).toBe(false);
+    // Only the account is named: nothing of the proposal leaks.
+    expect(JSON.stringify(gmail)).not.toMatch(/proposal/i);
+  });
+
+  it("never says waiting for a tool that is not connected, and a failed read adds nothing", async () => {
+    h.awaiting.mockResolvedValueOnce(new Set(["notion"]));
+    asKey(APP_TOKEN, "human");
+    let rows = (await get("/connectors/providers")).body
+      .providers as Array<Record<string, unknown>>;
+    expect("awaitingAdmin" in rows.find((t) => t.id === "notion")!).toBe(false);
+    h.listConnections.mockResolvedValue({
+      ok: true,
+      connections: [conn("slack")],
+    });
+    h.awaiting.mockRejectedValueOnce(new Error("catalog down"));
+    const r = await get("/connectors/providers");
+    expect(r.status).toBe(200);
+    rows = r.body.providers as Array<Record<string, unknown>>;
+    expect(rows.find((t) => t.id === "slack")!.state).toBe("connected");
+    expect("awaitingAdmin" in rows.find((t) => t.id === "slack")!).toBe(false);
   });
 
   it("a pod that never chose lists every tool", async () => {

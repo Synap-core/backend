@@ -70,6 +70,29 @@ describe("connectAdvance", () => {
     // The press alone proves nothing without a connected read.
     expect(connectAdvance({ ...base, fresh: true, pressed: true })).toBe(false);
   });
+  it("a person from an app moves on once connected at the broker, whatever still waits", () => {
+    const fromApp = { ...base, appReturn: true, pendingInstall: true };
+    expect(connectAdvance(fromApp)).toBe(true);
+    // Without an app waiting, a pending install keeps the person here.
+    expect(connectAdvance({ ...fromApp, appReturn: false })).toBe(false);
+    // Nothing connected and nothing pending: stays.
+    expect(connectAdvance({ ...fromApp, pendingInstall: false })).toBe(false);
+  });
+  it("an add or a reconnect from an app needs the press, as a connected read does", () => {
+    const fresh = { ...base, appReturn: true, pendingInstall: true, fresh: true };
+    expect(connectAdvance(fresh)).toBe(false);
+    expect(connectAdvance({ ...fresh, pressed: true })).toBe(true);
+  });
+  it("the Control Plane's error still wins over a pending app return", () => {
+    expect(
+      connectAdvance({
+        ...base,
+        appReturn: true,
+        pendingInstall: true,
+        result: { kind: "error", code: null },
+      })
+    ).toBe(false);
+  });
   it("the Control Plane's connected moves on at once, even before the read", () => {
     expect(
       connectAdvance({ ...base, fresh: true, result: { kind: "connected" } })

@@ -52,3 +52,23 @@ export function pointSignInTab(
   if (!blocked) tab.location.href = link;
   return { ok: true, link, blocked };
 }
+
+/**
+ * The sign-in of a person who came from an app, in the window they are in.
+ * An app's secure sign-in window (an iPhone's ASWebAuthenticationSession) has
+ * no tabs: a blank tab opened by the press never shows, and the person is left
+ * on a page that waits for it. So the broker's page takes THIS window, and the
+ * press leaves its mark (`markCodeHostPressed`) first, so the connect page the
+ * person comes back to knows it is the return. The desktop flow keeps its tab.
+ */
+export function followSignInLink(
+  assign: (url: string) => void,
+  connectLink: unknown,
+  markPressed: () => void
+): PointedSignIn {
+  const link = safeConnectLink(connectLink);
+  if (!link) return { ok: false };
+  markPressed();
+  assign(link);
+  return { ok: true, link, blocked: false };
+}

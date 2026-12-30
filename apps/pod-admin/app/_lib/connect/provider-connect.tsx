@@ -37,7 +37,12 @@ import {
   type StatusKind,
 } from "../../(admin)/components/status-pill";
 import { CONNECT_POLL_MS } from "../../(admin)/review/_lib/provide-connect";
-import { openSignInTab, pointSignInTab, type SignInTab } from "./sign-in";
+import {
+  followSignInLink,
+  openSignInTab,
+  pointSignInTab,
+  type SignInTab,
+} from "./sign-in";
 import {
   CONNECT_WAIT_IDLE,
   connectActionOf,
@@ -122,6 +127,11 @@ export function useStartSignIn() {
       answerFor?: ConnectAnswerFor;
       /** A reconnect: the broker connection this sign-in replaces. */
       replaces?: string;
+      /**
+       * An app is waiting for the person (they came from one): the sign-in
+       * takes THIS window, for a secure sign-in window that has no tabs.
+       */
+      sameWindow?: boolean;
     },
     on: {
       /** `tab`: the sign-in tab, for the wait to notice it closed. */
@@ -136,9 +146,10 @@ export function useStartSignIn() {
       refused: (err: SignInRefusal) => void;
     }
   ) {
-    const tab: SignInTab | null = openSignInTab((url, target) =>
-      window.open(url, target)
-    );
+    const sameWindow = input.sameWindow === true;
+    const tab: SignInTab | null = sameWindow
+      ? null
+      : openSignInTab((url, target) => window.open(url, target));
     session.mutate(
       {
         providerId: input.providerId,
@@ -147,7 +158,13 @@ export function useStartSignIn() {
       },
       {
         onSuccess: (data) => {
-          const pointed = pointSignInTab(tab, data.connectLink);
+          const pointed = sameWindow
+            ? followSignInLink(
+                (url) => window.location.assign(url),
+                data.connectLink,
+                markCodeHostPressed
+              )
+            : pointSignInTab(tab, data.connectLink);
           if (pointed.ok) on.opened({ ...pointed, tab });
           else on.noLink();
         },
@@ -181,6 +198,8 @@ export function useProviderConnect(
     add?: boolean;
     /** Reconnect this broker connection alone; done the same way. */
     replaces?: string | null;
+    /** An app waits for the person: sign in in this window, not a tab. */
+    appReturn?: boolean;
   } = {}
 ): ProviderConnect | null {
   const t = connectT();
@@ -361,6 +380,7 @@ export function useProviderConnect(
         providerId: rowId,
         ...(options.answerFor ? { answerFor: options.answerFor } : {}),
         ...(options.replaces ? { replaces: options.replaces } : {}),
+        ...(options.appReturn ? { sameWindow: true } : {}),
       },
       {
         opened: ({ link, blocked, tab }) => {

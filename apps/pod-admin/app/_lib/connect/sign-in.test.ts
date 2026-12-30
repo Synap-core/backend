@@ -4,7 +4,12 @@
  * blocked tab hands the link to the page.
  */
 import { describe, expect, it } from "vitest";
-import { openSignInTab, pointSignInTab, type SignInTab } from "./sign-in";
+import {
+  followSignInLink,
+  openSignInTab,
+  pointSignInTab,
+  type SignInTab,
+} from "./sign-in";
 
 function fakeTab(): SignInTab & { closedBy: number } {
   const tab = {
@@ -69,5 +74,43 @@ describe("pointSignInTab", () => {
       blocked: true,
     });
     expect(closed.location.href).toBe("");
+  });
+});
+
+describe("followSignInLink", () => {
+  it("leaves the mark, then takes this window to the pod's https sign-in", () => {
+    const order: string[] = [];
+    const r = followSignInLink(
+      (url) => order.push(`assign ${url}`),
+      "https://connect.example/s/abc",
+      () => order.push("mark")
+    );
+    expect(r).toEqual({
+      ok: true,
+      link: "https://connect.example/s/abc",
+      blocked: false,
+    });
+    // The mark first: the page is gone the moment it navigates.
+    expect(order).toEqual(["mark", "assign https://connect.example/s/abc"]);
+  });
+
+  it("never navigates to a link that is not a web address", () => {
+    for (const bad of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "//evil.example/x",
+      "",
+      null,
+      42,
+    ]) {
+      const order: string[] = [];
+      const r = followSignInLink(
+        (url) => order.push(url),
+        bad,
+        () => order.push("mark")
+      );
+      expect(r).toEqual({ ok: false });
+      expect(order).toEqual([]);
+    }
   });
 });
