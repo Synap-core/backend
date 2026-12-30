@@ -38,6 +38,7 @@ const h = vi.hoisted(() => ({
   /** The chosen page cannot be drawn: it draws the fallback it was handed. */
   pageFails: false,
   identity: undefined as unknown,
+  place: undefined as unknown,
   /** The page's address query. */
   search: "",
 }));
@@ -100,9 +101,11 @@ vi.mock("../content/rendered-object", async (importOriginal) => {
     CellByKey: (p: {
       cellKey: string;
       identity: unknown;
+      page?: unknown;
       fallback: ReactNode;
     }) => {
       h.identity = p.identity;
+      h.place = p.page;
       return h.pageFails ? (
         <>{p.fallback}</>
       ) : (
@@ -251,6 +254,7 @@ beforeEach(() => {
   h.asked = {};
   h.pageFails = false;
   h.identity = undefined;
+  h.place = undefined;
   h.search = "";
   h.answers = {
     "playbooks.process": playbookRead(),
@@ -352,11 +356,52 @@ describe("a playbook a page was chosen for", () => {
 });
 
 describe("a frame that is not the object's full page (beside, a card)", () => {
+  const CARD: ObjectFrame = { ...FRAME, full: undefined };
+  const BESIDE: ObjectFrame = {
+    ...CARD,
+    page: ({ kind, id, title, cell }) => (
+      <main data-page-of={`${kind}:${id}`} aria-label={title}>
+        {cell({ placement: "side", hostInset: { start: 0, end: 72 } })}
+      </main>
+    ),
+  };
+  const PAGE_CELL = "widgetDefinitions.get";
+
   it("draws it as before: one version, the chosen look in its body", async () => {
     h.answers[LOOKS] = looks(null, KIND_CELL);
-    await open({ ...FRAME, full: undefined });
-    expect(body()?.dataset.normalBody).toBe(KIND_CELL);
+    for (const frame of [CARD, BESIDE]) {
+      await open(frame);
+      expect(body()?.dataset.normalBody).toBe(KIND_CELL);
+      expect(host.querySelector("[data-page-of]")).toBeNull();
+      expect(link()).toBeNull();
+    }
+  });
+
+  it("a chosen cell made to be a page takes the panel, told its place, with no switch", async () => {
+    h.answers[PAGE_CELL] = { defaultConfig: { presentation: "page" } };
+    await open(BESIDE);
+    const panel = host.querySelector(`[data-page-of="playbook:${PLAYBOOK}"]`);
+    expect(panel?.contains(page())).toBe(true);
+    expect(h.place).toEqual({
+      placement: "side",
+      hostInset: { start: 0, end: 72 },
+    });
+    expect(words()).toBe("");
     expect(link()).toBeNull();
+  });
+
+  it("the same cell on the full page keeps its window controls, and has the switch", async () => {
+    h.answers[PAGE_CELL] = { defaultConfig: { presentation: "page" } };
+    await open({ ...BESIDE, full: "window" });
+    expect(host.querySelector("[data-page-of]")?.contains(page())).toBe(true);
+    expect(link()?.getAttribute("href")).toBe("/processes/x?version=normal");
+  });
+
+  it("the address of the page it sits beside never opens its normal version", async () => {
+    h.answers[PAGE_CELL] = { defaultConfig: { presentation: "page" } };
+    h.search = "tab=runs";
+    await open(BESIDE);
+    expect(page()).not.toBeNull();
   });
 });
 

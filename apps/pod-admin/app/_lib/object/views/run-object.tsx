@@ -18,8 +18,9 @@
  * says so instead of guessing the automation reader.
  *
  * The object page's body is drawn through the one renderer resolution (wave
- * eb60e1fd, subject `engine` / `run`, `RenderedObject`): a cell bound to this
- * run, else the bundle's `defaults.run` cell, else `RunDetailBody`. The cell
+ * eb60e1fd, subject `engine` / `run`, `RenderedObject`): the bundle's
+ * `defaults.run` cell, else `RunDetailBody`; a page chosen for the run takes
+ * the whole view (`ObjectVersions`). The cell
  * is anchored to the run by the table it lives in (`runFrameAnchor`:
  * `playbook_run` or `automation_run`). The header and its acts stay the
  * host's, ordered as every engine page orders them (the act, then "Open in

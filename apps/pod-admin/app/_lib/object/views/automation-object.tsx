@@ -19,9 +19,9 @@
  *             doing (`automation/runs-column.tsx`); a phone stacks them.
  *   Map       its flow, full size, drawn through the one renderer resolution
  *             (wave eb60e1fd, subject `engine` / `automation`,
- *             `RenderedObject`): a cell bound to this automation, else the
- *             bundle's `defaults.automation` cell, else the hand-drawn
- *             description and conditions. The cell is anchored to the
+ *             `RenderedObject`): the bundle's `defaults.automation` cell,
+ *             else the hand-drawn description and conditions. (A page chosen
+ *             for the automation takes the whole view: `ObjectVersions`.) The cell is anchored to the
  *             automation (its `synap:init` `anchor`). The step panel opens
  *             only here.
  *   Runs      its runs, each opening the console's run drawer.

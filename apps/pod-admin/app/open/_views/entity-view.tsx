@@ -23,15 +23,6 @@
  * WHERE it draws is its `frame` (`ObjectFrame`): the receiver card on
  * `/open` (`ENTITY_OPEN_FRAME`), or the beside panel (`BESIDE_FRAME`).
  *
- * A record drawn by a cell that IS its page (frame contract 37: the cell its
- * page slot resolves to declares `presentation: page`, read through
- * `cellPresentation`; founder, 16 Dec 2026) is placed by `frame.page`: no
- * object page around it (no header, history line, renderer switch, body
- * sections or Advanced), the cell draws the record's page and the frame
- * keeps only its window controls. Until the renderer is resolved the record
- * draws as always (its own content is complete without a renderer); a cell
- * that declares anything else is drawn inside the page, as before.
- *
  * A page CHOSEN for the record or its kind takes the whole view, and all of
  * the above is its normal version, one button away (`ObjectVersions`).
  */
@@ -50,20 +41,8 @@ import {
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { objectPage } from "../../_lib/object/content/markdown-model";
-import { useDrawnRenderer } from "../../_lib/object/content/renderer-pick";
-import { framePackOf } from "../../_lib/object/content/use-object-renderer";
-import {
-  BasicLookDoor,
-  CellByKey,
-} from "../../_lib/object/content/rendered-object";
-import {
-  WithCellPresentation,
-  drawnCellKeyOf,
-  isPageCell,
-} from "../../_lib/object/content/page-cell-read";
 import {
   EntityBody,
-  EntityOwnLook,
   entityBodyDocumentId,
   entityDetailSubject,
   entityHeaderStatus,
@@ -115,8 +94,6 @@ export function EntityView({
     next,
     proposed,
   };
-  // Only a frame that can place a page cell asks which cell draws it.
-  if (!frame.page) return entityObjectView(loaded);
   const { title, profileSlug } = entityPageOf(data.entity, data);
   return (
     <ObjectVersions
@@ -131,7 +108,7 @@ export function EntityView({
         nextStepOf({ kind: "entity", id }, next, "itsPage")?.pill?.label ?? null
       }
     >
-      <EntityPageOrObject {...loaded} />
+      {entityObjectView(loaded)}
     </ObjectVersions>
   );
 }
@@ -222,55 +199,4 @@ function entityObjectView({
       </ProposedChangesDoor>
     ),
   });
-}
-
-/**
- * The record in a frame that can place a page cell: the cell its page slot
- * resolves to, when that cell declares `page`; else its object page.
- */
-function EntityPageOrObject(props: LoadedEntityProps) {
-  const { id, frame, entity, data } = props;
-  const { title, profileSlug } = entityPageOf(entity, data);
-  const subject = entityDetailSubject(id, profileSlug, entity);
-  const workspaceId = entity.workspaceId ?? null;
-  // The cell that draws its page slot (the same reads `RenderedObject` makes).
-  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
-  const cellKey = drawnCellKeyOf(state, drawn);
-  const page = frame.page;
-  const objectView = () => entityObjectView(props);
-
-  if (!page || !cellKey || state.state !== "resolved") return objectView();
-  const bundleSlug = framePackOf(state.status, cellKey);
-  return (
-    <WithCellPresentation cellKey={cellKey}>
-      {(read) =>
-        isPageCell(read)
-          ? page({
-              kind: "entity",
-              id,
-              title,
-              cell: (place) => (
-                <CellByKey
-                  key={cellKey}
-                  cellKey={cellKey}
-                  identity={{ entityId: id, profileSlug }}
-                  workspaceId={workspaceId}
-                  title={title}
-                  fill
-                  page={place}
-                  subject="entity"
-                  basicDoor={<BasicLookDoor subject={subject} />}
-                  fallback={
-                    <div className="flex flex-col gap-4 px-4 pb-4 pt-12">
-                      <EntityOwnLook entity={entity} data={data} />
-                    </div>
-                  }
-                  {...(bundleSlug ? { bundleSlug } : {})}
-                />
-              ),
-            })
-          : objectView()
-      }
-    </WithCellPresentation>
-  );
 }

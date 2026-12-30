@@ -22,7 +22,11 @@
  * A page that cannot be drawn gives way to the normal version, with one line.
  *
  * Only a frame that is the object's full page (`ObjectFrame.full`) has two
- * versions: beside a page, in a card or a list, an object draws as before.
+ * versions. Beside a page an object draws its normal version, but a chosen
+ * cell made to be a page (`presentation: page`) still takes the whole panel
+ * (`ObjectFrame.page`); a frame with neither draws `children`, always.
+ *
+ * No other file decides this (`__tripwires__/object-versions-one-rule.test.ts`).
  */
 
 import Link from "next/link";
@@ -84,7 +88,7 @@ interface ObjectVersionsProps {
 }
 
 export function ObjectVersions(props: ObjectVersionsProps) {
-  if (!props.frame.full) return <>{props.children}</>;
+  if (!props.frame.full && !props.frame.page) return <>{props.children}</>;
   return <Versions key={pickKeyOf(props.subject)} {...props} />;
 }
 
@@ -124,7 +128,10 @@ function Versions({
     if (chosen.state !== "loading") setKnown(true);
   }, [chosen.state]);
 
-  const normal = opensNormal(params?.keys() ?? [], hash);
+  const { full } = frame;
+  // Beside a page, the address is that page's.
+  const normal = !!full && opensNormal(params?.keys() ?? [], hash);
+  if (!full && !failed && chosen.state !== "cell") return <>{children}</>;
   if (chosen.state === "loading" && !normal && !known)
     return frame.loading(loading);
 
@@ -178,7 +185,7 @@ function Versions({
     );
   }
 
-  const button = (
+  const button = full && (
     <VersionLink
       href={versionHref(pathname, params, "normal")}
       label={mark ? t("switch.toNormalMark", { mark }) : t("switch.toNormal")}
@@ -191,7 +198,7 @@ function Versions({
   if (chosen.state === "surface") {
     const { surface } = chosen;
     return (
-      <WholeView full={frame.full} title={title} button={button}>
+      <WholeView full={full} title={title} button={button}>
         <FillBottomGapContext.Provider value={0}>
           {surface.type === "view" ? (
             <HomeView
@@ -242,16 +249,26 @@ function Versions({
     <WithCellPresentation cellKey={cellKey}>
       {(presentation) =>
         presentation.state === "loading" ? (
-          frame.loading(loading)
+          full ? (
+            frame.loading(loading)
+          ) : (
+            children
+          )
         ) : frame.page && isPageCell(presentation) ? (
           // A cell made to be a page keeps its window controls (Home, Share),
           // as a conversation does.
-          <div className="relative">
-            {button}
-            {frame.page({ kind, id, title, cell })}
-          </div>
+          full ? (
+            <div className="relative">
+              {button}
+              {frame.page({ kind, id, title, cell })}
+            </div>
+          ) : (
+            frame.page({ kind, id, title, cell })
+          )
+        ) : !full ? (
+          children
         ) : (
-          <WholeView full={frame.full} title={title} button={button}>
+          <WholeView full={full} title={title} button={button}>
             <FillRegionContext.Provider value>
               {cell(WHOLE_VIEW)}
             </FillRegionContext.Provider>

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * `/open/view/:id` — a saved view. When a renderer cell draws its type (the
- * view's own bound cell, else the installed bundle's default for its type,
- * picked by the one resolution in `RenderedObject`), the view itself runs in
+ * `/open/view/:id` — a saved view. A renderer chosen for this very view is its
+ * page and takes the whole view, with no bar (`ObjectVersions`). What follows
+ * is its normal version. When the installed bundle draws its type (the one
+ * resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
  * its title, Share and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
