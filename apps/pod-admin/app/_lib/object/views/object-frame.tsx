@@ -76,14 +76,11 @@ export interface ObjectFrame {
 export function consoleWidth(
   props: {
     rail?: ObjectPageProps["rail"];
-    wide?: boolean;
     header?: { kind: string };
   },
   listWidth: PageWidth | undefined
 ): PageWidth | undefined {
-  return props.rail || props.wide || objectReadsWide(props.header?.kind)
-    ? "wide"
-    : listWidth;
+  return props.rail || objectReadsWide(props.header?.kind) ? "wide" : listWidth;
 }
 
 /**

@@ -43,6 +43,27 @@ export function opensNormal(
   return hash.length > 1 || into || (landing === "normal" && !home);
 }
 
+/**
+ * Whether an address (a path or absolute) is just the page of object `id`:
+ * its page on the console or on `/open`, a goal's in its project. One that
+ * points into it (a tab, one of its surfaces) is not, nor one that opens it for
+ * another object (`?subject=`): it opens what it names.
+ */
+export function isOwnPage(href: string, id: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(href, "http://console.invalid");
+  } catch {
+    return false;
+  }
+  if (url.searchParams.has(SUBJECT_PARAM)) return false;
+  if (opensNormal(url.searchParams, url.hash)) return false;
+  const m = /^\/(?:open\/[^/]+|projects\/[^/]+\/goals|[^/]+)\/([^/]+)\/?$/.exec(
+    url.pathname
+  );
+  return m?.[1]?.toLowerCase() === id.toLowerCase();
+}
+
 /** The address of one version, on the same path. */
 export function versionHref(
   pathname: string,

@@ -34,18 +34,22 @@
  */
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, SlidersHorizontal } from "lucide-react";
 import {
   useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { editedHref } from "../../../../lib/use-replace-params";
 import { readerBodyClass } from "../../../open/reader-model";
+import { opensBesideOnClick } from "../../beside/beside-model";
+import { FrameOwnObjectProvider } from "../../lens/frame-own-object";
 import { HomePage, HomeView } from "../../scope-home/scope-home";
 import {
   FillBottomGapContext,
@@ -65,6 +69,7 @@ import type { PageCellPlace } from "./page-window";
 import { en, fr } from "./versions-copy";
 import {
   VERSION_PARAM,
+  isOwnPage,
   opensNormal,
   versionHref,
   type Landing,
@@ -235,9 +240,10 @@ function Versions({
     );
   }
 
+  const toNormal = versionHref(pathname, params, "normal");
   const button = full && (
     <VersionLink
-      href={versionHref(pathname, params, "normal")}
+      href={toNormal}
       label={mark ? t("switch.toNormalMark", { mark }) : t("switch.toNormal")}
       Icon={SlidersHorizontal}
       marked={mark !== null}
@@ -248,31 +254,35 @@ function Versions({
   if (chosen.state === "surface") {
     const { surface } = chosen;
     return (
-      <WholeView full={full} title={title} button={button}>
-        <FillBottomGapContext.Provider value={0}>
-          {surface.type === "view" ? (
-            <HomeView
-              viewId={surface.id}
-              title={chosen.title}
-              scope={{ workspaceId }}
-              failed={giveUp}
-            />
-          ) : (
-            // A page fills the view; a text document keeps its reading frame.
-            <div
-              className={
-                chosen.body === "html" ? undefined : readerBodyClass("document")
-              }
-            >
-              <HomePage
-                documentId={surface.id}
+      <OwnLinks id={id} to={toNormal}>
+        <WholeView full={full} title={title} button={button}>
+          <FillBottomGapContext.Provider value={0}>
+            {surface.type === "view" ? (
+              <HomeView
+                viewId={surface.id}
                 title={chosen.title}
+                scope={{ workspaceId }}
                 failed={giveUp}
               />
-            </div>
-          )}
-        </FillBottomGapContext.Provider>
-      </WholeView>
+            ) : (
+              // A page fills the view; a text document keeps its reading frame.
+              <div
+                className={
+                  chosen.body === "html"
+                    ? undefined
+                    : readerBodyClass("document")
+                }
+              >
+                <HomePage
+                  documentId={surface.id}
+                  title={chosen.title}
+                  failed={giveUp}
+                />
+              </div>
+            )}
+          </FillBottomGapContext.Provider>
+        </WholeView>
+      </OwnLinks>
     );
   }
 
@@ -320,21 +330,25 @@ function Versions({
           // A cell made to be a page keeps its window controls (Home, Share),
           // as a conversation does.
           full ? (
-            <div className="relative flex flex-col">
-              {button}
-              {frame.page({ kind, id, title, cell })}
-            </div>
+            <OwnLinks id={id} to={toNormal}>
+              <div className="relative flex flex-col">
+                {button}
+                {frame.page({ kind, id, title, cell })}
+              </div>
+            </OwnLinks>
           ) : (
             frame.page({ kind, id, title, cell })
           )
         ) : !full ? (
           children
         ) : (
-          <WholeView full={full} title={title} button={button}>
-            <FillRegionContext.Provider value>
-              {cell(WHOLE_VIEW)}
-            </FillRegionContext.Provider>
-          </WholeView>
+          <OwnLinks id={id} to={toNormal}>
+            <WholeView full={full} title={title} button={button}>
+              <FillRegionContext.Provider value>
+                {cell(WHOLE_VIEW)}
+              </FillRegionContext.Provider>
+            </WholeView>
+          </OwnLinks>
         )
       }
     </WithCellPresentation>
@@ -358,6 +372,41 @@ function NamedObject({
   return reading
     ? loading
     : children({ subject: { ...anchor, ...(title ? { title } : {}) } });
+}
+
+/**
+ * A link of the page to its OWN object goes to the normal version (`to`), never
+ * to the same page again: a frame's link or open (`FrameOwnObjectProvider`),
+ * and a link the page draws in the console itself (the click below).
+ */
+function OwnLinks({
+  id,
+  to,
+  children,
+}: {
+  id: string;
+  to: string;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const own = useMemo(
+    () => ({ id, toNormal: () => router.push(to) }),
+    [id, to, router]
+  );
+  const onClickCapture = (event: MouseEvent) => {
+    if (!opensBesideOnClick(event)) return;
+    const link = (event.target as Element | null)?.closest?.("a[href]");
+    const href = link?.getAttribute("href");
+    if (!href || !isOwnPage(href, id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    own.toNormal();
+  };
+  return (
+    <div className="contents" onClickCapture={onClickCapture}>
+      <FrameOwnObjectProvider value={own}>{children}</FrameOwnObjectProvider>
+    </div>
+  );
 }
 
 /** The whole view, edge to edge: the page and the host's one button. */

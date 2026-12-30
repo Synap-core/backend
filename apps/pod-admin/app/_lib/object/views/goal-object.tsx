@@ -63,8 +63,6 @@ import {
   useRef,
   useState,
   type Dispatch,
-  type MouseEvent,
-  type ReactNode,
   type SetStateAction,
 } from "react";
 import {
@@ -116,9 +114,7 @@ import {
   type HomeScope,
 } from "../../scope-home/scope-home";
 import { afterMenu } from "../../after-menu";
-import { opensBesideOnClick } from "../../beside/beside-model";
-import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
-import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import { projectGoalHref } from "../../lens/hrefs";
 import { GOAL_MOVE_CATALOGS } from "../goal-move/copy";
 import { GoalMoveSheet } from "../goal-move/goal-move-sheet";
 import {
@@ -129,7 +125,6 @@ import {
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
 import { homeSubject } from "../../scope-home/model";
 import { ObjectVersions } from "./object-versions";
-import { versionHref } from "./versions-address";
 import { versionsT } from "./versions-copy";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
@@ -567,7 +562,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     layout.primary?.kind === "ask" || layout.primary?.kind === "declare";
 
   return (
-    <OwnGoalLinks goalId={id}>
+    <>
       <ObjectVersions
         frame={frame}
         kind="track"
@@ -586,7 +581,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         }
       >
         {frame.object({
-          wide: true,
           header: {
             kind: "track",
             title: goal.name,
@@ -793,50 +787,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           }}
         />
       )}
-    </OwnGoalLinks>
-  );
-}
-
-// ── Home ────────────────────────────────────────────────────────────────────
-
-/**
- * A link of the goal's Home to its OWN goal goes to the goal's normal version,
- * never to the same Home again: a frame's link or open
- * (`FrameOwnGoalProvider`), and a console link the Home itself draws (the
- * click below).
- */
-function OwnGoalLinks({
-  goalId,
-  children,
-}: {
-  goalId: string;
-  children: ReactNode;
-}) {
-  const router = useRouter();
-  const pathname = usePathname() ?? "";
-  const params = useSearchParams();
-  const own = useMemo(
-    () => ({
-      goalId,
-      toProgress: () => router.push(versionHref(pathname, params, "normal")),
-    }),
-    [goalId, router, pathname, params]
-  );
-  const onClickCapture = (event: MouseEvent) => {
-    if (!opensBesideOnClick(event)) return;
-    const link = (event.target as Element | null)?.closest?.("a[href]");
-    const href = link?.getAttribute("href");
-    // The button between the two versions says which one it opens.
-    if (!href || link?.hasAttribute("data-version-switch")) return;
-    if (!isGoalPage(href, goalId)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    own.toProgress();
-  };
-  return (
-    <div className="contents" onClickCapture={onClickCapture}>
-      <FrameOwnGoalProvider value={own}>{children}</FrameOwnGoalProvider>
-    </div>
+    </>
   );
 }
 

@@ -23,8 +23,9 @@ import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
 import { BESIDE_KINDS, roomOfPath } from "../../beside/beside-model";
 import { handOver } from "../../open-door";
-import type { FrameOwnGoal } from "../../lens/frame-own-goal";
-import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import type { FrameOwnObject } from "../../lens/frame-own-object";
+import { projectGoalHref } from "../../lens/hrefs";
+import { isOwnPage, versionHref } from "../views/versions-address";
 import {
   flowHref,
   withReturn,
@@ -103,10 +104,10 @@ export interface FrameLinkEnv {
    */
   project?: string | null;
   /**
-   * The goal this frame is the Home of: its own link goes to its Progress
-   * instead of opening the same Home again. Absent for any other frame.
+   * The object this frame is the page of: its own link goes to its normal
+   * version instead of opening the same page again. Absent for any other frame.
    */
-  ownGoal?: FrameOwnGoal | null;
+  ownObject?: FrameOwnObject | null;
 }
 
 /** An open the console answered by showing the object beside the page. */
@@ -135,22 +136,24 @@ export function handleFrameLink(
     ownOrigins: env.ownOrigins(),
     activated: env.activated(),
   });
-  const own = env.ownGoal;
+  const own = env.ownObject;
   if (
     own &&
     (action.action === "here" || action.action === "newTab") &&
-    isGoalPage(action.href, own.goalId)
+    isOwnPage(action.href, own.id)
   ) {
     if (!nav.newTab) {
-      own.toProgress();
+      own.toNormal();
       return action;
     }
-    // On the console's own address: the pod's `/open` keeps no `?tab=`.
+    // On the console's own address: the pod's `/open` keeps no query.
     const to = new URL(action.href);
-    const progress = new URL(to.pathname, env.ownOrigins()[0] ?? to.origin);
-    progress.searchParams.set("tab", "progress");
-    env.newTab(progress.toString());
-    return { ...action, href: progress.toString() };
+    const normal = new URL(
+      versionHref(to.pathname, to.searchParams, "normal"),
+      env.ownOrigins()[0] ?? to.origin
+    ).toString();
+    env.newTab(normal);
+    return { ...action, href: normal };
   }
   if (action.action === "here") {
     // A room's page (a conversation) opens beside first, as every console
@@ -199,12 +202,8 @@ export function handleFrameOpen(
     return { action: "ignore", reason: "not-activated" };
   }
   const { objectKind, objectId, placement } = open.surface;
-  if (
-    env.ownGoal &&
-    objectKind === "track" &&
-    objectId.toLowerCase() === env.ownGoal.goalId.toLowerCase()
-  ) {
-    env.ownGoal.toProgress();
+  if (env.ownObject && isOwnPage(href, env.ownObject.id)) {
+    env.ownObject.toNormal();
     return { action: "here", href };
   }
   if (env.beside?.(objectKind, objectId, placement === "side")) {
