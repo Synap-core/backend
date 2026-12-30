@@ -425,7 +425,11 @@ describe("what the pod API composes, in French", () => {
 
   it("every fact of what an app acts as moves its French note", () => {
     setAmbientCatalogLocale("fr");
-    const person = MENTEO.actsAs;
+    type Person = Extract<
+      ComponentProps<typeof AppConsent>["app"]["actsAs"],
+      { kind: "person" }
+    >;
+    const person = MENTEO.actsAs as unknown as Person;
     const note = (facts: typeof person.facts) =>
       actsAsNote({ ...person, facts }, "Menteo");
     const base = { trusted: false, canApprove: false, canDelete: false };

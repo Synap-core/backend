@@ -724,6 +724,8 @@ export function setPodKindNames(
   podKindNames = names ?? {};
 }
 
+export const kindNamesNow = () => podKindNames;
+
 /**
  * A kind's words on this screen: the vocabulary's noun, or, for a kind a
  * person defined (no vocabulary noun), the name the pod gives it, quoted as
