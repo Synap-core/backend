@@ -13,6 +13,9 @@
  * object as its `PROPOSE_REASON` — one declaration, so a sentence edited here
  * is the sentence the engine stamps.
  */
+import type { Locale } from "../i18n/index.js";
+import { proposalsT } from "./copy.js";
+
 export const GOVERNANCE_POLICY_SENTENCES = {
   ADMIN: "This changes how your pod is run, so it waits for you.",
   WRITES_REQUIRE_PROPOSAL: "This agent asks before every change.",
@@ -157,14 +160,37 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
  * "toString" is not a reason.
  */
 export function governanceReasonMark(
-  code: string | null | undefined
+  code: string | null | undefined,
+  request: ReasonedRequest = {}
 ): { code: GovernanceReasonCode; label: string; sentence: string } | null {
   if (!code || !Object.hasOwn(GOVERNANCE_POLICY_SENTENCES, code)) return null;
   const key = code as GovernanceReasonCode;
   const label = GOVERNANCE_REASON_SHORT_LABELS[key];
   if (!label) return null;
+  if (asksToShare(key, request)) {
+    const words = proposalsT(request.locale);
+    return {
+      code: key,
+      label: words("proposals.reason.share.label"),
+      sentence: words("proposals.reason.share.sentence"),
+    };
+  }
   return { code: key, label, sentence: GOVERNANCE_POLICY_SENTENCES[key] };
 }
+
+/** What a reason's words depend on beside its code. */
+export interface ReasonedRequest {
+  /** What the request writes (`proposals.target_type`). */
+  targetType?: string | null;
+  locale?: Locale;
+}
+
+/**
+ * The admin floor covers a share too, and "changes how your pod is run" is not
+ * what a share does.
+ */
+const asksToShare = (code: string, { targetType }: ReasonedRequest) =>
+  code === "ADMIN" && targetType === "share";
 
 /**
  * The engine's sentences as they read until 2026-10-21. Proposals written

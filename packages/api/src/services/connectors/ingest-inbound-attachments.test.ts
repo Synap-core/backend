@@ -102,6 +102,8 @@ function deps(urls: Att[]): HoldExternalMediaDeps {
       return make();
     },
     sleep: async () => undefined,
+    // The channel's own answer is the door's test (hold-external-media).
+    keepsToWhoHasIt: async () => false,
     store: {
       findHeldFile: async () => null,
       uploadStream: async (key, body) => {

@@ -570,7 +570,11 @@ describe("what still waits for the person", () => {
 
   it("another person's session, and another person's approval", async () => {
     await open();
-    await expectWaits(await file({ sessionId: BOBS_SESSION }), /not this/);
+    // Another person's session takes no filing at all: a write is filed in a
+    // session of the caller's own (`createDevApprovalProposal`).
+    await expect(file({ sessionId: BOBS_SESSION })).rejects.toThrow(
+      /not found/
+    );
     await expectWaits(await file({ sessionId: BOBS_SESSION }, BOB));
   });
 

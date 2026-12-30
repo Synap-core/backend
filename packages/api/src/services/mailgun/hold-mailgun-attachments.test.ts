@@ -62,6 +62,8 @@ function deps(): HoldExternalMediaDeps {
       throw new Error(`unexpected fetch ${url}`);
     },
     sleep: async () => undefined,
+    // The channel's own answer is the door's test (hold-external-media).
+    keepsToWhoHasIt: async () => false,
     store: {
       findHeldFile: async () => null,
       uploadStream: async () => ({

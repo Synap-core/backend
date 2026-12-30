@@ -6,6 +6,7 @@
  */
 
 // Direct re-exports from schema definition (pure types)
+export * from "./shown-columns.js";
 export type { View, NewView } from "./schema.js";
 
 // =============================================================================

@@ -972,6 +972,45 @@ export function registerFocusSessionExecutors(): void {
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
 
+      // Taking charge of an object, or releasing it: its own proposal, its own
+      // door, checked again as the session's person.
+      if (innerData.holds !== undefined) {
+        const [owner] = await db
+          .select({ userId: focusSessions.userId })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, sessionId));
+        const { setSessionHold } =
+          await import("../../../services/focus-sessions/object-hold.js");
+        const result = await setSessionHold({
+          sessionId,
+          userId: owner?.userId ?? userId,
+          holds: innerData.holds as Parameters<
+            typeof setSessionHold
+          >[0]["holds"],
+          approvedProposalId: input.proposalId,
+        });
+        if (result.status === "refused") {
+          throw new TRPCError({ code: "CONFLICT", message: result.error });
+        }
+        await transitionProposal(db, {
+          to: ProposalStatus.APPROVED,
+          set: {
+            reviewedBy: userId,
+            reviewedAt: new Date(),
+            updatedAt: new Date(),
+          },
+          where: eq(proposals.id, input.proposalId),
+        });
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true };
+      }
+
       // Parts of the approved patch the pod DECLINED to apply. Reported on the
       // result rather than thrown: the rest of the update legitimately landed,
       // and failing the whole approval would leave the proposal pending after a

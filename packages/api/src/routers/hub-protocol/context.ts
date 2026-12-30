@@ -33,6 +33,12 @@ import { assertChannelWrite } from "../../utils/assert-channel-write.js";
 import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 
+/** A message's `metadata.answers` (`post_message`), absent when it has none. */
+function answersOf(metadata: unknown): { answers?: string[] } {
+  const answers = (metadata as { answers?: unknown } | null)?.answers;
+  return Array.isArray(answers) ? { answers: answers as string[] } : {};
+}
+
 export const contextRouter = router({
   /**
    * Get thread context (messages + metadata + linked entities/documents)
@@ -263,6 +269,8 @@ export const contextRouter = router({
           // is neither, e.g. an in-pod chat turn).
           direction: m.direction ?? null,
           externalMessageId: m.externalMessageId ?? null,
+          // The room messages this reply answers (`post_message` `answers`).
+          ...answersOf(m.metadata),
         })),
         // Older messages exist: read them with `cursor: nextCursor`.
         hasMore: messagesResult.hasMore,

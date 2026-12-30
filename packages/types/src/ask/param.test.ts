@@ -28,6 +28,7 @@ describe("playbookParamAsk — a missing param as the ask it is owed through", (
   it("boolean → confirm", () => {
     expect(playbookParamAsk({ name: "dryRun", type: "boolean" })).toEqual({
       mode: "confirm",
+      allowOther: false,
     });
   });
 

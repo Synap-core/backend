@@ -43,6 +43,7 @@ import {
 } from "../schema/pod-settings.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { setPodRole } from "../utils/pod-role.js";
+import { seatNamedOwner } from "../utils/space-owner.js";
 import { podVisibleWorkspaceWhere } from "../utils/user-visible-where.js";
 
 export type PodOwnershipHandoverRefusal =
@@ -170,6 +171,8 @@ export async function handOverPodOwnership(
       );
     const spaceIds = podVisible.map((w) => w.id);
     for (const id of spaceIds) {
+      // Somebody else's own space stays theirs; the old owner's moves below.
+      await seatNamedOwner(tx, id);
       await demote(id);
       await seatOwner(id);
       // A pod admin is an admin of every pod-visible space (materialization).

@@ -478,6 +478,25 @@ describe("accepting it: the pod changes hands at once", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("somebody else's own space open to the pod stays theirs, with no seat of theirs before", async () => {
+    await rowsOf(`update workspaces set owner_id = $2 where id = $1`, [
+      STUDIO,
+      STAFF,
+    ]);
+    await rowsOf(`delete from workspace_members where workspace_id = $1`, [
+      STUDIO,
+    ]);
+    const { token } = await as(OPERATOR).changeOwner({
+      email: "client@acme.test",
+    });
+    await as(CLIENT).acceptInvite({ token });
+    expect(new Set(await ownersOf(STUDIO))).toEqual(new Set([STAFF, CLIENT]));
+    expect(await roleIn(STUDIO, OPERATOR)).toBe("admin");
+    expect(
+      await rowsOf(`select owner_id from workspaces where id = $1`, [STUDIO])
+    ).toEqual([{ owner_id: STAFF }]);
+  });
+
   it("a person new to the pod joins as its owner", async () => {
     const { token } = await as(OPERATOR).changeOwner({
       email: "stranger@else.test",

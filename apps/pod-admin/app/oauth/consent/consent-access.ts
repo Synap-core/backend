@@ -22,9 +22,7 @@ import type { AppRouter } from "@synap-core/api-types";
 import {
   APP_ACCESS_VERSION,
   expandAppAccess,
-  FULL_ACCESS_LABEL,
   candidateAccess,
-  grantKindLabel,
   isPodWideReadPermission,
   isReadPermission,
   liftApprovedRequests,
@@ -45,7 +43,6 @@ import {
   isDecisionPermission,
   isReadOnlyPermission,
   levelWords,
-  permissionLabel,
   PRESELECT_DECISIONS,
   type AccessLevel,
   type ActsAs,
@@ -53,7 +50,11 @@ import {
   type OfferedPermission,
   type OfferedSpace,
 } from "./consent-model";
-import { consentT } from "./copy";
+import { permissionLabelNamed } from "@synap-core/types/grants";
+import { consentT, kindNamesNow, kindWordsOf } from "./copy";
+/** A permission in words, with the pod's own names for the kinds it defined. */
+const labelOfPermission = (permission: string) =>
+  permissionLabelNamed(permission, kindNamesNow());
 
 // ─── The offer ───────────────────────────────────────────────────────────────
 
@@ -688,7 +689,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
     const permissions = asOffered(grouped);
     out.push({
       key: KINDS_ROW,
-      label: "Records",
+      label: consentT()("object.records"),
       kind: null,
       decisions: false,
       levels: [
@@ -704,7 +705,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
       members: [],
       kinds: [...kinds.entries()].map(([kind, perms]) => ({
         kind,
-        label: grantKindLabel(kind),
+        label: kindWordsOf(kind),
         permissions: perms,
       })),
     });
@@ -1084,7 +1085,7 @@ function permissionNoun(rows: readonly CanRow[], p: string): string {
   const row = rows
     .flatMap((r): ConsentObject[] => [r, ...r.members])
     .find((r) => r.key !== ALSO_SEE && rowPermissions(r).includes(p));
-  return row ? midSentence(row.label) : permissionLabel(p);
+  return row ? midSentence(row.label) : labelOfPermission(p);
 }
 
 /**
@@ -1315,7 +1316,7 @@ export function cantGive(
   for (const s of ignoredScopes) {
     out.push({
       permission: s,
-      label: s === "*" ? FULL_ACCESS_LABEL : s,
+      label: s === "*" ? t("object.fullAccess") : s,
       reason: t("cant.ignored"),
       why: "never",
     });
@@ -1324,7 +1325,7 @@ export function cantGive(
     if (givable(i)) continue;
     out.push({
       permission: i.permission,
-      label: permissionLabel(i.permission),
+      label: labelOfPermission(i.permission),
       reason: isWriteTier(i.permission)
         ? t("cant.noWriteSpace")
         : t("cant.noReadSpace"),
@@ -1472,7 +1473,7 @@ export function reconsentChanges(
           r.key !== KINDS_ROW &&
           rowPermissions(r).includes(permission)
       );
-    return midSentence(row ? row.label : permissionLabel(permission));
+    return midSentence(row ? row.label : labelOfPermission(permission));
   };
   const out: ReconsentChange[] = [];
   if (held.kind === "reconsent") {
@@ -1487,7 +1488,7 @@ export function reconsentChanges(
       out.push({
         key: `wider:${permission}`,
         mark: "wider",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: phraseOf(now),
         was: wasOf(permission) ?? t("reconsent.nowhere"),
         permission,
@@ -1507,7 +1508,7 @@ export function reconsentChanges(
       out.push({
         key: `narrower:${permission}`,
         mark: "narrower",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: t("reconsent.noLonger", { where: phraseOf(lost) }),
         was: phraseOf(lost),
         permission,
@@ -1523,7 +1524,7 @@ export function reconsentChanges(
       out.push({
         key: `new:${i.permission}`,
         mark: "new",
-        what: permissionLabel(i.permission),
+        what: labelOfPermission(i.permission),
         now: "",
         was: null,
         permission: i.permission,

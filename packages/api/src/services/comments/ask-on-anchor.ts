@@ -29,6 +29,7 @@ import {
   buildAskSlot,
   fileAskSlots,
   readAskSession,
+  type AskSlotSpec,
 } from "../document-patch/ask-slots.js";
 
 /** What the thread root carries (`messages.metadata`). */
@@ -131,10 +132,19 @@ export async function fileAskForComment(p: {
   anchor: ObjectCommentAnchor;
   content: string;
   ask?: Ask;
+  /**
+   * The slot's own words, when the caller already has them (`synap_ask_person`
+   * with `about`): they replace what is derived from the comment text, so a
+   * question filed here reads as it would filed there.
+   */
+  slot?: Pick<
+    AskSlotSpec,
+    "label" | "why" | "unblocks" | "blockedReason" | "subjectKey"
+  >;
   namedSessionId?: string;
   verifiedSessionId?: string | null;
 }): Promise<CommentAskResult> {
-  const { label, why } = questionOf(p.content);
+  const { label, why } = p.slot ?? questionOf(p.content);
   if (!label) {
     return { status: "refused", message: "The question has no words." };
   }
@@ -189,6 +199,9 @@ export async function fileAskForComment(p: {
       label,
       ...(p.ask ? { ask: p.ask } : {}),
       ...(why ? { why } : {}),
+      ...(p.slot?.unblocks ? { unblocks: p.slot.unblocks } : {}),
+      ...(p.slot?.blockedReason ? { blockedReason: p.slot.blockedReason } : {}),
+      ...(p.slot?.subjectKey ? { subjectKey: p.slot.subjectKey } : {}),
     });
   } catch (err) {
     return {

@@ -47,8 +47,11 @@ describe("pod-wide opt-in — the `null` lens returns pod-wide rows", () => {
     );
     expect(q.sql).not.toContain('"entities"."workspace_id" =');
     expect(q.sql).not.toContain('"entities"."workspace_id" in');
-    // Every bound value is the caller or the `guest` role literal.
-    expect(new Set(q.params)).toEqual(new Set([A, "guest"]));
+    // Every bound value is the caller or a role the two gates ask for: never a
+    // guest, and for the open spaces an owner or admin of the pod.
+    expect(new Set(q.params)).toEqual(
+      new Set([A, "guest", "owner", "admin", "pod-admin"])
+    );
   });
 
   it("the entities predicate under the `null` lens forces workspace_id IS NULL + owner", () => {

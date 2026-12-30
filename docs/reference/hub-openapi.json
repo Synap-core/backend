@@ -934,6 +934,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -7897,6 +7898,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8775,6 +8777,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -22165,6 +22168,7 @@
                                               }
                                             }
                                           },
+                                          "allowOther": { "type": "boolean" },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -23259,6 +23263,9 @@
                                                       "type": "boolean"
                                                     }
                                                   }
+                                                },
+                                                "allowOther": {
+                                                  "type": "boolean"
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -24757,6 +24764,9 @@
                                                     "type": "boolean"
                                                   }
                                                 }
+                                              },
+                                              "allowOther": {
+                                                "type": "boolean"
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -28425,6 +28435,7 @@
                                               }
                                             }
                                           },
+                                          "allowOther": { "type": "boolean" },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -29519,6 +29530,9 @@
                                                       "type": "boolean"
                                                     }
                                                   }
+                                                },
+                                                "allowOther": {
+                                                  "type": "boolean"
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -31017,6 +31031,9 @@
                                                     "type": "boolean"
                                                   }
                                                 }
+                                              },
+                                              "allowOther": {
+                                                "type": "boolean"
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -37996,6 +38013,7 @@
                                           "recommended": { "type": "boolean" }
                                         }
                                       },
+                                      "allowOther": { "type": "boolean" },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -39375,6 +39393,7 @@
                                         "recommended": { "type": "boolean" }
                                       }
                                     },
+                                    "allowOther": { "type": "boolean" },
                                     "lookedAt": {
                                       "type": "array",
                                       "items": {
@@ -50839,6 +50858,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -53523,6 +53543,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -56005,6 +56026,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -58689,6 +58711,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -60574,6 +60597,7 @@
                               "recommended": { "type": "boolean" }
                             }
                           },
+                          "allowOther": { "type": "boolean" },
                           "lookedAt": {
                             "type": "array",
                             "items": {
@@ -67081,7 +67105,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["document", "entity", "session"]
+              "enum": ["document", "entity", "track", "session"]
             },
             "required": true,
             "name": "objectType",

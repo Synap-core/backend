@@ -266,3 +266,23 @@ export async function resolveVerifiedSessionId(
   );
   return undefined;
 }
+
+/**
+ * The session a write is filed in: the one its BODY names, when it is the
+ * caller's, else the request's own (the verified header). A route reads a
+ * body's session id through here or `resolveVerifiedSessionId`
+ * (`body-session-id-is-checked.test.ts`).
+ */
+export async function sessionOfWrite(
+  c: { get: (key: string) => unknown },
+  bodyHandle: string | null | undefined
+): Promise<string | undefined> {
+  const header = c.get("sessionId") as string | undefined;
+  if (!bodyHandle || bodyHandle === header) return header;
+  const named = await resolveVerifiedSessionId(
+    c.get("userId") as string,
+    null,
+    bodyHandle
+  );
+  return named ?? header;
+}

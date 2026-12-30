@@ -178,6 +178,7 @@ import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
 // imports this one, so a runtime import here would be a cycle).
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
+import { isPersonalTarget } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
@@ -4439,6 +4440,7 @@ export async function notifyProposalCreated(
             `${input.proposalType} ${input.targetType}`,
           agentUserId: input.agentUserId ?? undefined,
           sessionId: proposal.sessionId,
+          onlyFor: isPersonalTarget(input.targetType) ? input.userId : null,
         },
     proposalId: proposal.id,
   });

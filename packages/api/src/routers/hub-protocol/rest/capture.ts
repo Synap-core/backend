@@ -1318,7 +1318,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.analyze({
@@ -1436,7 +1438,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.apply({

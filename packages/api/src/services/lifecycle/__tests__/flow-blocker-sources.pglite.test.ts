@@ -145,8 +145,8 @@ async function sendDraft(o: {
   const id = randomUUID();
   const channelId = randomUUID();
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, session_id, created_at, updated_at)
-     values ($1,$2,'messaging',$3,'messaging.external.send',$4::jsonb,'pending',$5,$6,now(),now())`,
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, session_id, created_at, updated_at)
+     values ($1,$2,'messaging',$3,'messaging.external.send',$4::jsonb,'pending',$5,$5,$6,now(),now())`,
     [
       id,
       o.workspaceId ?? WS,
