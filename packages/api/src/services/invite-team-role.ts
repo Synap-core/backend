@@ -132,7 +132,7 @@ export async function giveInviteTeamRole(
   seat: TeamRoleSeat,
   role: InviteRole
 ): Promise<void> {
-  if (seat.kind === "pod" && role.base === "admin") return;
+  return;
   try {
     await new GrantRoleRepository(db).assignToSeat(seat, role);
   } catch (err) {
