@@ -625,4 +625,47 @@ describe("the pod raises a stage's ask at the stage's end; runs never ask", () =
     expect(again.json).toEqual({ status: "waiting_on_you" });
     expect(await owed(sessionId)).toHaveLength(1);
   });
+
+  it.each([
+    {
+      said: "the go value",
+      advanceOn: "recommended",
+      pick: "recommended",
+      stage: "plan",
+    },
+    {
+      said: "another value",
+      advanceOn: "recommended",
+      pick: "none",
+      stage: "collect",
+    },
+    {
+      said: "an ask with no advanceOn",
+      advanceOn: undefined,
+      pick: "recommended",
+      stage: "collect",
+    },
+  ])("$said: the run stands on $stage", async ({ advanceOn, pick, stage }) => {
+    const { sessionId } = await seedRun(
+      WEEKLY_STAGES.map((s) =>
+        s.endAsk
+          ? {
+              ...s,
+              endAsk: { ...s.endAsk, ...(advanceOn ? { advanceOn } : {}) },
+            }
+          : s
+      )
+    );
+    await completeRun(sessionId, COMPLETED(`adv-${sessionId}`));
+
+    const answered = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      value: { type: "chip", chip: { label: pick, value: pick } },
+    });
+
+    expect(answered.status).toBe("answered");
+    expect((await sessionRow(sessionId)).current_stage).toBe(stage);
+  });
 });

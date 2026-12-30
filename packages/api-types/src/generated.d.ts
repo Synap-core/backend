@@ -64534,6 +64534,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					uses?: unknown;
 					requires?: string[] | undefined;
 					endAsk?: {
+						advanceOn?: string | undefined;
 						ask: {
 							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
@@ -73170,6 +73171,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					uses?: unknown;
 					requires?: string[] | undefined;
 					endAsk?: {
+						advanceOn?: string | undefined;
 						ask: {
 							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
@@ -74727,6 +74729,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					uses?: unknown;
 					requires?: string[] | undefined;
 					endAsk?: {
+						advanceOn?: string | undefined;
 						ask: {
 							allowOther?: boolean | undefined;
 							answerBy?: string | undefined;
@@ -87716,6 +87719,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							uses?: unknown;
 							requires?: string[] | undefined;
 							endAsk?: {
+								advanceOn?: string | undefined;
 								ask: {
 									allowOther?: boolean | undefined;
 									answerBy?: string | undefined;
