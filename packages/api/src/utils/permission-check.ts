@@ -2003,8 +2003,10 @@ async function evaluatePermission(
   // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
   // so `cell/define` asks `manage` of a person. An editor then lands on the
   // "member with an insufficient role" branch below and PROPOSES. An agent
-  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
-  // owner/admin only (`review-authority.ts`).
+  // keeps `write`: it proposes a cell (rung 2.09) unless the pod's settings
+  // yield that rung, and then only for a person who could make the cell live
+  // themselves (`personMakesCellLive` below). Its approval is owner/admin only
+  // (`review-authority.ts`).
   const cellLiveWrite = makesCellLive(subjectType, action);
   const requiredPermission =
     cellLiveWrite && !agentUserId
@@ -2678,7 +2680,7 @@ async function evaluatePermission(
       // An OUTSIDE AI's Synap AI turn (decision 4): the ladder above judged
       // Synap AI; the outside AI's own write mode applies too, the stricter
       // of the two. Tighten only: a write that would apply proposes instead.
-      const gov: typeof ladder =
+      const judgedGov: typeof ladder =
         ladder.decision === "execute" &&
         !ladder.labPod &&
         (await outsideAgentWriteModeAsks({
@@ -2692,6 +2694,30 @@ async function evaluatePermission(
               reasonCode: "GOVERNANCE_RULE",
             }
           : ladder;
+      // The settings let the agent define the cell, but never past its person:
+      // an editor's agent proposes, as the editor does (`cell-live-rule.ts`).
+      // Tighten only. A pod-wide cell already asked for a pod admin at the door
+      // (`cellDefineScopeRefusal`).
+      const personMakesCellLive =
+        judgedGov.decision === "execute" && cellLiveWrite && workspaceId
+          ? await verifyWorkspaceAccess({
+              userId,
+              workspaceId,
+              requiredPermission: "manage",
+            })
+          : null;
+      const gov: typeof ladder =
+        personMakesCellLive && !personMakesCellLive.allowed
+          ? {
+              decision: "propose",
+              reason: roleExceedSentence({
+                action,
+                subjectType,
+                role: personMakesCellLive.role ?? "member",
+                proposer: "agent",
+              }),
+            }
+          : judgedGov;
 
       if (gov.decision === "deny") {
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's

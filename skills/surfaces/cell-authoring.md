@@ -32,7 +32,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - The only bare imports that resolve are the ones the host provides: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime` and `@synap/kit` (see "What the frame provides" below). Any other bare import (`recharts`, `d3`, `three`, …) fails in the frame.
 - **No `import` of local files and no `import` from a URL.** A third-party library must be bundled into the source before you define the cell (`synap cell build <entry> --bundle-deps`), never fetched at runtime.
 - Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, or loads code or a stylesheet from the network is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
-- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, your new source keeps them and the review says which.
+- When a cell is proposed, a person approves **exactly the content** the proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them needs a new approval: define the cell again, or revise the pending proposal. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, a reviewed change keeps them (the review says which); a change made at once loses them.
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
@@ -54,11 +54,11 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 
    `scope`: `workspace` (default, needs `workspaceId`) = in that space only; `pod` = everywhere (for one object: its own page, the usual choice); `user` = only you (not for a capability). The cell must exist (yours from `synap_create_cell` may still be pending: bind the `typeKey` its reply returns, in the same breath; an accented name is folded, `Page cédant` -> `generated:page-cedant`). `clear: true` (no `cellKey`) unbinds the slot. An applied bind replies `nowBound`, what the page shows now; an agent's bind is a proposal.
 
-5. An agent's define lands as a proposal: `status: "proposed"` is success; pass on `reviewUrl`, never retry.
+5. An agent's define is made at once or proposed, as this pod's settings say: read `status`. `"proposed"` is success too: pass on `reviewUrl`, never retry. With `placeOn`, `placement` says when the cell is made and only its tile waits.
 
 ### The same door over REST: `POST /api/hub/cells/define`
 
-It is idempotent (upserts on typeKey) and pod-global by default (no workspaceId needed). **It IS governed for agent callers** — `POST /cells/define` runs `checkPermissionOrPropose({ resource: "cell", action: "define", trustLevel: "generated" })`; a `status: "proposed"` response is the normal outcome for AI-generated renderer source, not an error — surface `reviewUrl` and keep going. Only an operator-initiated define auto-applies.
+It is idempotent (upserts on typeKey) and pod-global by default (no workspaceId needed). **The permission check (`cell.define`) decides an agent's call**: the cell is made at once (201, `success`) or proposed (202, `status: "proposed"`), as this pod's settings say. Proposed is a normal outcome, not an error: surface `reviewUrl` and keep going. An editor's agent always proposes, as the editor does: only an owner or admin of the space makes a cell live.
 
 ```
 POST /api/hub/cells/define
@@ -174,7 +174,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 70. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 71. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -237,6 +237,7 @@ Frame contract 70. Every op a frame may declare in `reads` and ask with `window.
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
 - `relations.types`: no params
+- `relations.members`: `id`, `limit`, `offset`
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
 - `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
 - `chat.channel`: `channelId`, `includeContext`, `includePlace`, `includeBranches`

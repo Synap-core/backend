@@ -9,7 +9,6 @@ import {
   assertCellSourceMounts,
   CellDefinitionError,
   defineCell,
-  AgentCellRequiresProposalError,
   validateDeps,
 } from "../../../services/cells/define-cell.js";
 import {
@@ -33,6 +32,7 @@ import {
   NamespacedTypeKeyError,
 } from "../../../services/cells/namespaced-type-key.js";
 import {
+  getCaller,
   hasScope,
   logger,
   verifyWorkspaceReadAccess,
@@ -47,8 +47,10 @@ import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { grantReadPredicate } from "../../../access/grant-read.js";
 import {
+  agentMayPlace,
   CellPlacementSchema,
   checkCellPlacement,
+  requestCellPlacement,
 } from "../../../services/cells/place-cell-on-view.js";
 
 // deps validation now lives INSIDE the defineCell door (security review
@@ -327,9 +329,6 @@ export function registerCellsRoutes(app: HubHono): void {
       if (!result.ok) return c.json({ error: result.error }, result.status);
       return c.json({ success: true, typeKey: result.typeKey });
     } catch (err) {
-      if (err instanceof AgentCellRequiresProposalError) {
-        return c.json({ error: err.message, code: err.code }, 403);
-      }
       logger.error({ err }, "cells.install failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
@@ -351,7 +350,8 @@ export function registerCellsRoutes(app: HubHono): void {
    * Defining a cell writes AI-generated renderer SOURCE (arbitrary JS executed in
    * the cell-runtime sandbox) into `widget_definitions` with
    * `trustLevel: "generated"`, so `cell.define` is deliberately NOT in
-   * DEFAULT_AUTO_APPROVE and an agent gets a proposal. On propose the source
+   * DEFAULT_AUTO_APPROVE and an agent gets a proposal, unless the pod's
+   * settings let agents build by themselves. On propose the source
    * rides in the gate `data` so the existing `cell/define` approve-executor
    * materializes through THIS same `defineCell` door on approval.
    */
@@ -532,8 +532,8 @@ export function registerCellsRoutes(app: HubHono): void {
 
       // Governance membrane — EVERY caller (founder, 7 Dec 2026: only an
       // owner or admin of the space makes a cell version live). An agent
-      // always proposes. A person's own key (CLI `synap cell push` /
-      // `synap artifact`, no agentUserId) is branded `api`, not
+      // proposes unless the pod's settings grant it. A person's own key (CLI
+      // `synap cell push` / `synap artifact`, no agentUserId) is branded `api`, not
       // `intelligence`, so an owner's or admin's push stays a DIRECT write;
       // the gate asks `manage` of a person for `cell/define`, so an editor's
       // push is filed as a proposal an owner or admin approves (or refused
@@ -611,7 +611,11 @@ export function registerCellsRoutes(app: HubHono): void {
         }
       }
 
-      const { typeKey, placed } = await defineCell({
+      // The tile changes a view: for an agent, the settings on that decide.
+      const placeNow = placeOn
+        ? await agentMayPlace(placeOn, { userId: userId ?? "", agentUserId })
+        : false;
+      const { id, typeKey, placed } = await defineCell({
         name,
         rendererSource,
         workspaceId: workspaceId ?? null,
@@ -621,16 +625,32 @@ export function registerCellsRoutes(app: HubHono): void {
         deps,
         viewTypes,
         contentKind,
-        placeOn,
+        placeOn: placeNow ? placeOn : undefined,
         ...declaredFields,
         userId: userId ?? "",
       });
+      const placement =
+        placeOn && !placeNow
+          ? await requestCellPlacement({
+              viewId: placeOn.viewId,
+              cellId: id,
+              typeKey,
+              userId: userId ?? "",
+              updateView: async (change) =>
+                (await getCaller(c)).views.updateView({
+                  ...change,
+                  agentUserId,
+                  reasoning,
+                }),
+            })
+          : undefined;
 
       return c.json(
         {
           success: true,
           typeKey,
           ...(placed ? { placed } : {}),
+          ...(placement ? { placement } : {}),
           ...(advice.length > 0 ? { advice } : {}),
         },
         201

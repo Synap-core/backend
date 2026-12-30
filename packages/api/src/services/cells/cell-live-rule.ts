@@ -8,8 +8,10 @@
  * Founder decisions (6 Dec 2026, confirmed 7 Dec 2026, cell page plan
  * 98b7dd37): an OWNER or ADMIN of the cell's space makes a version live (a pod
  * admin for a pod-wide cell), any version including their own. An agent
- * always proposes. A space editor proposes too: their write is filed as a
- * `cell/define` proposal, and only an owner or admin approves it.
+ * proposes, unless the pod's settings let agents define cells by themselves
+ * and its person could make the cell live (30 Dec 2026). A space editor
+ * proposes too: their write is filed as a `cell/define` proposal, and only an
+ * owner or admin approves it.
  *
  * Not covered by this rule, on purpose: an install a person approves (the
  * install doors stamp `trustLevel: "installed"`: `market.install`,
@@ -56,6 +58,6 @@ export function cellLiveRuleMessage(scope: "space" | "pod"): string {
     : "Only an owner or admin of this space can make a cell version live. " +
         "Nothing was made live. Save your change as a draft and send it for review " +
         "(tRPC cells.versions.saveDraft, then cells.versions.sendForReview): " +
-        "an owner or admin of the space approves it. An agent proposes with " +
+        "an owner or admin of the space approves it. An agent uses " +
         "synap_create_cell (REST: POST /api/hub/cells/define).";
 }

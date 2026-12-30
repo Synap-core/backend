@@ -47,6 +47,7 @@ import {
   projectWorkspaceSettings,
   type WorkspaceDefinitionInput,
   holdEchoes,
+  getWorkspaceMembership,
 } from "@synap/database";
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
@@ -65,7 +66,10 @@ import {
   previewPermissionDecision,
   proposedMessageFor,
 } from "../utils/permission-check.js";
-import { materializePodAdminsIntoWorkspace } from "../utils/workspace-role.js";
+import {
+  isPodAdmin,
+  materializePodAdminsIntoWorkspace,
+} from "../utils/workspace-role.js";
 import { findUnsafeAutoApproveEntries } from "@synap/governance-policy";
 import {
   assertUnchangedSinceBase,
@@ -1319,6 +1323,132 @@ const coreProcedures = {
     }),
 
   /**
+   * Open a space to everyone on the pod, or close it again (its owner or
+   * admin, or a pod owner or admin). Open = `settings.workspaceVisibility`
+   * "pod_visible": every pod member reads the space and a pod invite seats
+   * the people it brings in it. Closed = "members". Closing removes nobody:
+   * member rows are not touched. Only that one key is written (never a
+   * settings replace), and the pod's own spaces are refused.
+   */
+  setPodVisibility: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid(), open: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      const workspace = await db.query.workspaces.findFirst({
+        where: eq(workspaces.id, input.workspaceId),
+        columns: { id: true, ownerId: true, settings: true, systemSlug: true },
+      });
+      if (!workspace) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Workspace not found",
+        });
+      }
+      const membership = await getWorkspaceMembership(
+        db,
+        input.workspaceId,
+        ctx.userId
+      );
+      const mayChange =
+        workspace.ownerId === ctx.userId ||
+        membership?.role === "owner" ||
+        membership?.role === "admin" ||
+        (await isPodAdmin(ctx.userId));
+      if (!mayChange) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the space's owner or admin can open or close it",
+        });
+      }
+      const stored = (workspace.settings ?? {}) as Record<string, unknown>;
+      if (stored.systemSlug || workspace.systemSlug) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "The pod's own spaces cannot be opened to the pod.",
+        });
+      }
+
+      // A private or link-shared space keeps that value: opening would
+      // overwrite it and closing would write "members" over it.
+      if (
+        stored.workspaceVisibility === "private" ||
+        stored.workspaceVisibility === "public_link"
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A private or link-shared space cannot be opened to the pod.",
+        });
+      }
+
+      const workspaceVisibility = input.open ? "pod_visible" : "members";
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        subjectType: "workspaces",
+        action: "update",
+        data: {
+          id: input.workspaceId,
+          operation: "set_pod_visibility",
+          open: input.open,
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Opening or closing a space requires approval."
+          ),
+        };
+      }
+
+      // Already open (pod_joinable stays as it is): nothing to write.
+      const now = stored.workspaceVisibility;
+      const alreadyOpen = now === "pod_visible" || now === "pod_joinable";
+      if (alreadyOpen === input.open) {
+        return { status: "updated" as const, message: "No change." };
+      }
+
+      const dbConn = await getDb();
+      const echoes = holdEchoes(eventRepository);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).mergeSettings(
+          input.workspaceId,
+          { workspaceVisibility },
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.workspaceId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data: { id: input.workspaceId, workspaceVisibility },
+      });
+      await dispatchOwed(owed);
+      return {
+        status: "updated" as const,
+        message: input.open ? "Space opened to the pod." : "Space closed.",
+      };
+    }),
+
+  /**
    * Delete workspace
    */
   delete: protectedProcedure
@@ -1811,6 +1941,7 @@ export const workspacesRouter = router({
   defaultHome: coreProcedures.defaultHome,
   setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
+  setPodVisibility: coreProcedures.setPodVisibility,
   updateBrief: briefProcedures.updateBrief,
   delete: coreProcedures.delete,
   archive: coreProcedures.archive,
@@ -1841,6 +1972,7 @@ export const workspacesRouter = router({
   createFromDefinition: definitionEngineProcedures.createFromDefinition,
   reconcileFromDefinition: definitionEngineProcedures.reconcileFromDefinition,
   previewInvite: inviteProcedures.previewInvite,
+  inviteAccountStatus: inviteProcedures.inviteAccountStatus,
   rejectInvite: inviteProcedures.rejectInvite,
   getMcpServers: mcpServersProcedures.getMcpServers,
   updateMcpServers: mcpServersProcedures.updateMcpServers,

@@ -4,7 +4,7 @@
  * only as an owner or admin of its space.
  *
  *  - `cell/define` asks `manage` of a person (owner, admin), `write` of an
- *    agent (it always proposes: rung 2.09) and of every other write;
+ *    agent (rung 2.09 or the pod's settings decide it) and of every other write;
  *  - an editor's own `cell/define` is FILED as their proposal, and the
  *    "someone else can approve it" probe counts only owners and admins, even
  *    under `any_editor`;

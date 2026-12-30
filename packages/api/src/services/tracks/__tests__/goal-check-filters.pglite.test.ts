@@ -545,3 +545,139 @@ describe("a filter never reads more than the reader may", () => {
     expect(g.rationale).toContain("may not read");
   });
 });
+
+/**
+ * A ROLE's field: a member's tier lives on the member facet, never in the
+ * person's own properties. A goal's board and the list read it there.
+ * Rows rule out a filter that reads the RECORD's bag (`TRAP`: the person's
+ * own `tier` says gold, its member facet says silver).
+ */
+describe("a filter on a role's field reads the role's facet", () => {
+  const PERSON = randomUUID();
+  const MEMBER = randomUUID();
+
+  beforeAll(async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, entity_scope, workspace_id) values ($1, 'gc-person', 'Person', 'kind', 'workspace', $3), ($2, 'gc-member', 'Member', 'role', 'workspace', $3)`,
+      [PERSON, MEMBER, B]
+    );
+    const { buildStoredConstraints } = await import("@synap/database");
+    const stage = await field(
+      "memberStage",
+      "string",
+      buildStoredConstraints({
+        enumOptions: [
+          { key: "invited", category: "open" },
+          { key: "joined", category: "done" },
+        ],
+      })
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+      [MEMBER, stage]
+    );
+    for (const [slug, type] of [
+      ["tier", "string"],
+      ["badge", "secret"],
+    ] as const)
+      await q(
+        `insert into profile_properties (profile_id, property_def_id) values ($1, $2)`,
+        [MEMBER, await field(slug, type)]
+      );
+  });
+
+  /** A person filed in the project, wearing the member role in `tier`. */
+  async function member(projectId: string, tier: string, own?: string) {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties, created_at, updated_at)
+       values ($1, $2, $3, 'gc-person', $4, 'Someone', $5::jsonb, now(), now())`,
+      [id, OWNER, B, PERSON, JSON.stringify(own ? { tier: own } : {})]
+    );
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, status, status_category, properties, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'joined', 'done', $6::jsonb, '{}'::jsonb, now(), now())`,
+      [
+        randomUUID(),
+        id,
+        MEMBER,
+        OWNER,
+        B,
+        JSON.stringify({ tier, memberStage: "joined" }),
+      ]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values ($1, $2, $3, $4, $5, 'belongs_to_project')`,
+      [randomUUID(), OWNER, B, id, projectId]
+    );
+  }
+
+  const tierIs = (tier: string) => [
+    { field: "properties.tier", operator: "equals", value: tier },
+  ];
+  const onBoard = (trackId: string, filters: unknown[]) => ({
+    op: "lifecycle.board",
+    params: { profileSlug: "gc-member", column: "joined", trackId },
+    ...(filters.length ? { filters } : {}),
+    threshold: 1,
+  });
+
+  it("a goal's board counts the members whose facet says gold, never a record's own field", async () => {
+    const w = await work(() => []);
+    // Unique: the list below reads the whole space, every case's members.
+    const gold = `gold-${randomUUID().slice(0, 8)}`;
+    // Two members whose facet says gold, and one whose RECORD says gold: a
+    // filter that read the record's bag would count 1, never 2.
+    await member(w.projectId, gold);
+    await member(w.projectId, gold);
+    await member(w.projectId, "silver", gold); // TRAP
+    await member(w.projectId, "bronze");
+    await expect(
+      runMeasureCheck(onBoard(w.trackId, tierIs(gold)), {
+        userId: OWNER,
+        workspaceId: null,
+      })
+    ).resolves.toMatchObject({ detail: { value: 2 } });
+    // CONTROL: unfiltered, every member.
+    await expect(
+      runMeasureCheck(onBoard(w.trackId, []), {
+        userId: OWNER,
+        workspaceId: null,
+      })
+    ).resolves.toMatchObject({ detail: { value: 4 } });
+    // The list reads it the same way: the TRAP's own field is not its tier.
+    await expect(
+      runMeasureCheck(
+        {
+          op: "entities.list",
+          params: { profileSlug: "gc-member" },
+          filters: tierIs(gold),
+          threshold: 1,
+        },
+        { userId: OWNER, workspaceId: B }
+      )
+    ).resolves.toMatchObject({ detail: { value: 2 } });
+  });
+
+  it("a role's secret field is refused, and an unknown one, never a filter that matches nothing", async () => {
+    const w = await work(() => []);
+    await member(w.projectId, "gold");
+    await expect(
+      runMeasureCheck(
+        onBoard(w.trackId, [
+          { field: "properties.badge", operator: "equals", value: "x" },
+        ]),
+        { userId: OWNER, workspaceId: null }
+      )
+    ).rejects.toThrow(/"badge" is a secret/);
+    await expect(
+      runMeasureCheck(
+        onBoard(w.trackId, [
+          { field: "properties.nope", operator: "equals", value: "x" },
+        ]),
+        { userId: OWNER, workspaceId: null }
+      )
+    ).rejects.toThrow(/Unknown property "nope" on role "gc-member"/);
+  });
+});
