@@ -231,6 +231,7 @@ export async function changedStorybookComponents(
     SELECT count(*)::int FROM relations r
     WHERE r.target_entity_id = ${entities.id}
       AND r.type = ${RELATION_COMPOSED_OF}
+      AND r.state = 'active' AND r.replaced_by_link_id IS NULL
   )`;
   const rows = await db
     .select({

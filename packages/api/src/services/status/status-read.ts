@@ -65,6 +65,7 @@ import {
   statusSignalRaised,
   type CurrentHold,
   type SessionStageHistoryEntry,
+  liveRelationWhere,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import {
@@ -683,6 +684,7 @@ export async function readStatusOf(
           eq(relations.type, "works_at"),
           inArray(relations.sourceEntityId, thingIds),
           access.predicate(relations),
+          liveRelationWhere(),
           thingStatusFloor(userId)
         )
       )

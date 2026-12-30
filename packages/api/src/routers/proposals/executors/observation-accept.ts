@@ -1,12 +1,23 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   acceptableFactOf,
   ACCEPT_FACT_KEY,
 } from "../../../services/observations/accept-unverified-fact.js";
+import {
+  listedFactsOf,
+  readFactListNow,
+  type ListedFact,
+} from "../../../services/observations/accept-fact-list.js";
 import { observationFactKey } from "../../../services/observations/fact-key.js";
 import { recordObservation } from "../../../services/observations/record-observation.js";
+import {
+  applyItemPack,
+  markItemPackApproved,
+  withProposalApplyLock,
+} from "../../../services/proposals/item-pack.js";
 import {
   registerProposalExecutor,
   type ProposalExecutorArgs,
@@ -33,6 +44,12 @@ import { reportApproved } from "./shared.js";
  * refused, before anything is recorded. The row carries an explicit null
  * grant, never the approver's request grant.
  *
+ * ── A LIST OF FACTS (`accept-fact-list.ts`) ─────────────────────────────────
+ * The facts of one repository the pod could not check: each is recorded the
+ * same way, one by one (`applyItemPack`), except those the person left out.
+ * Only what they saw is recorded: a fact that joined since makes the approval
+ * a CONFLICT, before anything is written.
+ *
  * ── THE RECEIPT ─────────────────────────────────────────────────────────────
  * The effect names the event the writer returned. A copy the pod already held
  * as verified (a keyed fact beat the approval) records nothing and says so.
@@ -54,11 +71,116 @@ function occurredAtForKey(
     : undefined;
 }
 
+/**
+ * ONLY the person whose fact it is may vouch for it. A co-member who can see
+ * the request (a shared workspace) must not turn a forged claim into a verified
+ * one, nor re-enter the owner's identity with their own grant.
+ */
+function assertOwner(args: ProposalExecutorArgs): string {
+  const owner = args.proposal.subjectUserId ?? args.userId;
+  if (args.userId !== owner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the person this fact is about can accept it as verified. Ask them to review it.",
+    });
+  }
+  return owner;
+}
+
+const revisionsOf = (history: unknown): number =>
+  Array.isArray(history) ? history.length : 0;
+
+async function applyAcceptList(
+  args: ProposalExecutorArgs
+): Promise<ProposalExecutorResult> {
+  const { proposal, input, deps } = args;
+  const owner = assertOwner(args);
+  const recorded: string[] = [];
+  const record = async ({ observation: fact, key }: ListedFact) => {
+    const occurredAt = occurredAtForKey(fact, key);
+    const { id } = await recordObservation({
+      type: fact.type,
+      subjectRef: fact.subjectRef,
+      subjectType: fact.subjectType,
+      data: fact.data,
+      userId: owner,
+      ...(fact.workspaceId ? { workspaceId: fact.workspaceId } : {}),
+      ...(occurredAt ? { occurredAt } : {}),
+      trust: "keyed",
+      acceptedProposalId: input.proposalId,
+      grant: null,
+    });
+    recorded.push(id);
+  };
+  const already = await withProposalApplyLock(input.proposalId, async () => {
+    const now = await readFactListNow(input.proposalId);
+    if (now?.status === ProposalStatus.APPROVED) return true;
+    if (!now || !isProposalUndecided(now.status)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This request was decided or ended meanwhile.",
+      });
+    }
+    if (now.revisions !== revisionsOf(proposal.revisionHistory)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Another one joined this list since you opened it. Read it again.",
+      });
+    }
+    const results = await applyItemPack({
+      packId: input.proposalId,
+      data: now.data,
+      items: now.facts,
+      apply: record,
+    });
+    const refused = results.filter((r) => r.outcome.outcome === "refused");
+    if (refused.length > 0) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: `${refused.length} of ${results.length} could not be recorded. Approve again to retry them.`,
+      });
+    }
+    await markItemPackApproved(input.proposalId, args.userId);
+    return false;
+  });
+  if (already) {
+    return {
+      success: true,
+      alreadyApproved: true,
+      effect: { applied: "none", reason: "Already approved." },
+    };
+  }
+  reportApproved(deps, proposal, input.proposalId);
+  deps.emitProposalReviewed(
+    input.proposalId,
+    proposal.workspaceId,
+    "approved",
+    args.userId
+  );
+  return {
+    success: true,
+    primaryId: recorded[0],
+    primaryKind: null,
+    effect:
+      recorded.length > 0
+        ? {
+            applied: "verified",
+            rows: recorded.length,
+            ids: recorded,
+            subject: "observation",
+          }
+        : { applied: "none", reason: "Every line was left out." },
+  };
+}
+
 async function applyAcceptFact(
   args: ProposalExecutorArgs
 ): Promise<ProposalExecutorResult> {
   const { proposal, userId, input, deps } = args;
   const stored = (proposal.data ?? {}) as Record<string, unknown>;
+  if (listedFactsOf(stored)) return applyAcceptList(args);
   const fact = acceptableFactOf(stored);
   if (!fact) {
     throw new TRPCError({
@@ -70,17 +192,7 @@ async function applyAcceptFact(
     typeof stored[ACCEPT_FACT_KEY] === "string"
       ? (stored[ACCEPT_FACT_KEY] as string)
       : null;
-  // ONLY the person whose fact it is may vouch for it. A co-member who can
-  // see the request (a shared workspace) must not turn a forged claim into a
-  // verified one, nor re-enter the owner's identity with their own grant.
-  const owner = proposal.subjectUserId ?? userId;
-  if (userId !== owner) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "Only the person this fact is about can accept it as verified. Ask them to review it.",
-    });
-  }
+  const owner = assertOwner(args);
   const occurredAt = occurredAtForKey(fact, dedupeKey);
   const recorded = await recordObservation({
     type: fact.type,

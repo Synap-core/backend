@@ -331,6 +331,7 @@ export const ruleHandlers = {
       personUserId: userId,
       workspaceId,
       knownVersion: args.standingVersion,
+      author: args.author === "me" ? "me" : undefined,
     });
     if (!standing) {
       return ok({
@@ -340,7 +341,9 @@ export const ruleHandlers = {
           : "This key acts for a person, not an agent: standing rules are served to agents.",
       });
     }
-    if (standing.status === "served" && agentUserId) {
+    // The stamp says which version of ALL its rules an agent holds: a part of
+    // them (`author`) is not one.
+    if (standing.status === "served" && agentUserId && !standing.author) {
       await stampStandingServed({
         agentUserId,
         channel: standingChannelOf(getRequestClientName()),
@@ -351,6 +354,17 @@ export const ruleHandlers = {
         rules: standing.rules,
         // The caller's own: an unknown id returned above.
         sessionId: args.sessionId as string | undefined,
+      });
+    } else if (standing.status === "served" && agentUserId) {
+      const { recordStandingDelivery } =
+        await import("../../../services/knowhow/delivery-record.js");
+      recordStandingDelivery({
+        agentUserId,
+        channel: standingChannelOf(getRequestClientName()),
+        version: standing.version!,
+        personUserId: userId,
+        sessionId: args.sessionId as string | undefined,
+        ruleIds: standing.rules.map((r) => r.id),
       });
     }
     return ok({ standing });

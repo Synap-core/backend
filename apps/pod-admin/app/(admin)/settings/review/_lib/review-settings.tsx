@@ -92,6 +92,7 @@ export function ReviewSettings() {
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
         <LanguageSetting />
+        {isAdmin && <PodContentLanguageSetting />}
         <AppearanceSetting />
 
         <SectionCard
@@ -198,6 +199,52 @@ function LanguageSetting() {
           if (next !== locale) setLocale.mutate({ locale: next });
         }}
       />
+    </SectionCard>
+  );
+}
+
+/**
+ * The language the pod's names are written in (`podContentLanguage.set`): a
+ * pod admin's choice, apart from the person's own screen language above.
+ */
+function PodContentLanguageSetting() {
+  const t = useT(CATALOGS);
+  const utils = trpc.useUtils();
+  const state = trpc.podContentLanguage.get.useQuery();
+  const set = trpc.podContentLanguage.set.useMutation({
+    onSuccess: () => void utils.podContentLanguage.get.invalidate(),
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({ title: t("podLanguage.failed"), color: "danger" });
+    },
+  });
+  return (
+    <SectionCard title={t("podLanguage.title")} hint={t("podLanguage.hint")}>
+      {state.isLoading ? (
+        <ResourceRowSkeleton count={1} />
+      ) : state.isError || !state.data ? (
+        <ResourceRowError
+          message={t("podLanguage.unread")}
+          onRetry={() => void state.refetch()}
+        />
+      ) : (
+        <SegmentedChoice
+          ariaLabel={t("podLanguage.title")}
+          className=""
+          active={
+            set.isPending && set.variables
+              ? set.variables.language
+              : state.data.language
+          }
+          options={SUPPORTED_LOCALES.map((l) => ({
+            key: l,
+            label: t(`language.${l}`),
+          }))}
+          onSelect={(next) => {
+            if (next !== state.data.language) set.mutate({ language: next });
+          }}
+        />
+      )}
     </SectionCard>
   );
 }

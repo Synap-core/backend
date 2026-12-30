@@ -75,7 +75,8 @@ const DDL = `
   create table relations (
     id uuid primary key, user_id text not null, workspace_id uuid,
     source_entity_id uuid, target_entity_id uuid, type text not null,
-    source_proposal_id uuid, created_at timestamptz not null default now()
+    source_proposal_id uuid, created_at timestamptz not null default now(),
+    state text not null default 'active', replaced_by_link_id uuid
   );
   create table entity_facets (
     id uuid primary key, entity_id uuid not null, user_id text not null,

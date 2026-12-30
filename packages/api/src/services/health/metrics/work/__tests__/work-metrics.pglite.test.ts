@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -51,7 +52,7 @@ vi.mock("../../../../focus-sessions/close-not-done.js", async (orig) => ({
 }));
 
 import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   CLOSE_CHECK_BATCH,
@@ -64,22 +65,6 @@ import { readTimeInStage } from "../time-in-stage.js";
 import { readLinkUse } from "../link-use.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = unknown>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -153,7 +138,13 @@ const receipt = { kind: "agent-proposal-package" };
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
+    if (is(value, PgTable))
+      await h.client!.exec(
+        pgliteTableDdl(value as PgTable).replace(
+          "create table",
+          "create table if not exists"
+        )
+      );
   }
 }, 120_000);
 

@@ -29,6 +29,7 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
 // Only the two sibling imports this route file pulls in beyond the dispatcher.
 vi.mock("../../../connectors/materialize-tools.js", () => ({
   materializeConnectorTools: async () => ({}),
+  providersAwaitingInstall: async () => new Set<string>(),
 }));
 vi.mock(
   "../../../services/capabilities/capability-nango-sync.js",

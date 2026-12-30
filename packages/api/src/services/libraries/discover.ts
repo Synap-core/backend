@@ -25,6 +25,7 @@ import {
   relations,
   LIBRARY_ITEM_RELATION,
   type LibraryStorage,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   queryTerms,
@@ -299,7 +300,8 @@ export async function suggestLibrariesForAsk(input: {
           and(
             eq(relations.type, LIBRARY_ITEM_RELATION),
             inArray(relations.sourceEntityId, hitIds),
-            inArray(relations.targetEntityId, [...libIds])
+            inArray(relations.targetEntityId, [...libIds]),
+            liveRelationWhere()
           )
         );
       for (const p of parents) {

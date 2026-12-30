@@ -30,6 +30,8 @@ export interface ConnectorsDoubleState {
   sessionRefusal?: DoubleRefusal;
   disconnectRefusal?: DoubleRefusal;
   connectionsFor?: unknown;
+  /** `connectors.connections`' answer (an add or a reconnect reads it). */
+  connections?: Array<{ provider: string; connectionId: string }>;
 }
 
 /** A tRPC refusal as a page's `onError` receives it. */
@@ -87,9 +89,9 @@ export function connectorsTrpcDouble(
     // Read only for another account or a reconnect (`add` / `replaces`).
     connections: {
       useQuery: () => ({
-        data: undefined,
+        data: read().connections,
         error: null,
-        refetch: async () => ({ data: undefined, error: null }),
+        refetch: async () => ({ data: read().connections, error: null }),
       }),
     },
     connectionsFor: {
