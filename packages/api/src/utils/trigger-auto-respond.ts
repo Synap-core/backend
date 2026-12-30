@@ -279,7 +279,7 @@ function ruleRank(rule: StrictestSessionRule): number {
  * (`readStrictestSessionRule`). Exported for its test.
  */
 export async function stricterTurnSession(
-  posted: string | undefined,
+  posted: string | null | undefined,
   room: string | undefined
 ): Promise<string | undefined> {
   if (!posted || !room || posted === room) return posted ?? room;

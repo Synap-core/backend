@@ -74,6 +74,10 @@ export function registerMemoryRoutes(app: HubHono): void {
         description: "Forbidden",
         content: { "application/json": { schema: ErrorSchema } },
       },
+      409: {
+        description: "Conflict — a refusal the caller can act on",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
       500: {
         description: "Internal error",
         content: { "application/json": { schema: ErrorSchema } },
