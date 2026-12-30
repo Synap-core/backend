@@ -67,6 +67,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { markCloudLinked } from "../../services/preferences/cloud-link.js";
 import { addProjectMemberOwing } from "../../services/project-member-fact.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
 import {
@@ -95,6 +96,12 @@ export type InviteAccepted =
       spaces?: Array<{ id: string; name: string }>;
       /** An ownership invite: the person now owns the pod. */
       becameOwner?: true;
+      /**
+       * The Control Plane recorded the person's access itself (they signed in
+       * through Synap Cloud), so "Link Synap Cloud" is already done. Absent
+       * when it did not: the person keeps that step.
+       */
+      cloudLinked?: true;
     }
   | {
       status: "accepted";
@@ -258,16 +265,55 @@ export async function acceptInviteFor(
   await db.delete(invites).where(eq(invites.id, invite.id));
   // A project invite is pod-local: the CP holds no record of it.
   if (invite.type === "project") return accepted;
-  void notifyCpInviteLifecycle({
-    inviteToken: invite.token,
-    event: "accepted",
-    actorEmail: user.email ?? undefined,
-    actorUserId: user.id,
-  });
+  if (invite.type === "pod" && accepted.type === "pod") {
+    // The CP records the person's Synap Cloud access itself when it is certain
+    // who they are (never on this pod's word alone). A failed read or notice
+    // only leaves the "Link Synap Cloud" step where it was.
+    let access: Awaited<ReturnType<typeof readPodUserAccess>> | undefined;
+    try {
+      access = await readPodUserAccess(user.id, db);
+      // empty-ok: without it the CP links nothing, and the person keeps the "Link Synap Cloud" step
+    } catch (err) {
+      logger.warn(
+        { err, inviteId: invite.id },
+        "The accepted person's access could not be read for the control plane"
+      );
+    }
+    const { cloudLinked } = await notifyCpInviteLifecycle({
+      inviteToken: invite.token,
+      event: "accepted",
+      actorEmail: user.email ?? undefined,
+      actorUserId: user.id,
+      // Only a plain member is ever sent on this path.
+      access: access?.podRole === "member" ? access : undefined,
+      awaitCloudLink: access?.podRole === "member",
+    });
+    if (cloudLinked) {
+      accepted.cloudLinked = true;
+      await rememberCloudLink(user.id);
+    }
+  } else {
+    void notifyCpInviteLifecycle({
+      inviteToken: invite.token,
+      event: "accepted",
+      actorEmail: user.email ?? undefined,
+      actorUserId: user.id,
+    });
+  }
   // Joining the POD (not one more space): a person already here may have
   // taken their AI's access away, and one more space never gives it back.
   if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
+}
+
+/** Best-effort: unknown keeps the "Link Synap Cloud" step on the Done screen. */
+async function rememberCloudLink(userId: string): Promise<void> {
+  try {
+    await markCloudLinked(userId);
+    // empty-ok: the join stands; the person only keeps the "Link Synap Cloud" step
+  } catch (err) {
+    logger.warn({ err, userId }, "Could not keep that Synap Cloud is linked");
+  }
 }
 
 /**
