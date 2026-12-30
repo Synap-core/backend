@@ -61,6 +61,7 @@ import {
 import { readRunsDigest } from "../../../services/playbooks/runs-digest.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { assertKeyMayWrite } from "../../../utils/assert-key-may-write.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { skillAuthoringProblem } from "../../../services/skills/skill-authoring.js";
 import {
@@ -1838,6 +1839,7 @@ export const buildHandlers = {
           status: "asked",
           sessionId,
           slotKey,
+          ...sessionReviewUrlField(sessionId),
           next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}).`,
         });
       }
@@ -1853,7 +1855,13 @@ export const buildHandlers = {
         content: args.content,
         idempotencyKey: args.idempotencyKey,
       });
-      return ok({ success: true, ...posted });
+      return ok({
+        success: true,
+        ...posted,
+        ...(args.answers
+          ? { warnings: ["answers goes with channelId: not recorded."] }
+          : {}),
+      });
     }
     // A COORDINATION POST — a typed message to ANOTHER session's agent
     // (`intent` / `toSessionId`). The pod derives the sender, the target room
@@ -1894,6 +1902,7 @@ export const buildHandlers = {
         ...(agentUserId ? { agentUserId } : {}),
         sessionPost: resolved.meta,
         settleSessionPost: resolved.settle,
+        ...(args.answers ? { answers: args.answers } : {}),
       });
       // The wake was decided in the insert's transaction (`settle`).
       const { meta } = resolved;
@@ -1994,6 +2003,7 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(args.answers ? { answers: args.answers } : {}),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       // With no slotLabel the post service vets it on the ask it files.
       ...(!args.slotLabel && args.resolvesWhen !== undefined
@@ -2005,12 +2015,25 @@ export const buildHandlers = {
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
+    // A question for the person: the one link to the session that holds it.
+    const askedOnSession =
+      args.kind === "question"
+        ? (result.slot?.sessionId ??
+          (
+            await (
+              await import("../../../services/messaging/room-session.js")
+            ).resolveRoomSession(args.channelId)
+          )?.id)
+        : undefined;
     return ok({
       ...result,
+      ...sessionReviewUrlField(askedOnSession),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
       // A derived proposal already decided: posted anyway, the asker warned.
-      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
+      ...(lifeWarning
+        ? { warnings: [...(result.warnings ?? []), lifeWarning] }
+        : {}),
     });
   },
   synap_revise_proposal: async (ctx) => {

@@ -134,6 +134,8 @@ import { askCardSlotOf, askCardView } from "@synap-core/types/ask";
 // `update-session` FIRST (as `ask-person.pglite.test.ts`).
 await import("../focus-sessions/update-session.js");
 const { buildHandlers } = await import("../../routers/mcp/handlers/build.js");
+const { askPersonHandlers } =
+  await import("../../routers/mcp/handlers/ask-person.js");
 const { postComment, listObjectComments } = await import("./comments.js");
 const { projectRoomAsks } = await import("../focus-sessions/room-projector.js");
 const {
@@ -390,6 +392,23 @@ describe("one ask, two renderings", () => {
     });
   });
 
+  it("a yes typed in the thread stands for the Yes tap, as in the room", async () => {
+    const s = await seed();
+    const res = await askInDocument(s, "Keep logs 30 days?", {
+      ask: { mode: "confirm", prompt: "Keep logs 30 days?" },
+    });
+    await projectRoomAsks(s.sessionId);
+    const reply = await postComment({
+      userId: OWNER,
+      parentId: res.rootId,
+      content: "Yes",
+    });
+    expect(reply.answered).toBe("answered");
+    expect((await slotsOf(s.sessionId))[0]!.answer).toMatchObject({
+      value: { type: "confirm", confirmed: true },
+    });
+  });
+
   it("an agent's reply answers nothing; withdrawn, the thread says so (no session room needed)", async () => {
     const s = await seed();
     await q(`update focus_sessions set channel_id = null where id = $1`, [
@@ -534,5 +553,132 @@ describe("a :::synap-ask block carries the same anchor", () => {
         blockRef: { kind: "heading", text: "Database", occurrence: 0 },
       },
     });
+  });
+});
+
+describe("synap_ask_person `about`: the same ask, filed from the person-asking door", () => {
+  const CONFIRM = {
+    mode: "confirm",
+    prompt: "Keep 30 days?",
+    yes: { label: "Keep it", recommended: true },
+  };
+  async function askPerson(
+    s: { sessionId: string },
+    args: Record<string, unknown>
+  ) {
+    // Named, as an agent in that session names it: the adapter has resolved
+    // it to `ctx.sessionId` (else the ask goes to the conversation's or the
+    // standing session, which this test does not seed).
+    const res = (await askPersonHandlers.synap_ask_person!({
+      toolName: "synap_ask_person",
+      args: { sessionId: s.sessionId, ...args },
+      userId: OWNER,
+      agentUserId: BOT,
+      sessionId: s.sessionId,
+      apiKeyScopes: ["mcp.write"],
+    } as never)) as { content: Array<{ text: string }> };
+    return JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+  }
+  const threadRoots = async (channelId: string) =>
+    (await messagesIn(channelId)).filter((m) => m.metadata?.askRef);
+
+  it("with `about`: ONE slot carrying the server-stamped anchor, plus ONE thread at the passage that the comments read returns as an ask", async () => {
+    const s = await seed();
+    const out = await askPerson(s, {
+      question: "Keep 30 days?",
+      ask: CONFIRM,
+      why: "Retention drives the cost",
+      about: anchorOf(s.documentId),
+    });
+    expect(out).toMatchObject({ status: "asked", sessionId: s.sessionId });
+    const slots = await slotsOf(s.sessionId);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      label: "Keep 30 days?",
+      owner: "human",
+      why: "Retention drives the cost",
+      askedBy: BOT,
+      anchor: anchorOf(s.documentId),
+      ask: { mode: "confirm" },
+    });
+    const listing = await listObjectComments({
+      userId: OWNER,
+      object: { type: "document", id: s.documentId },
+      state: "open",
+    });
+    expect(listing.threads).toHaveLength(1);
+    expect(listing.threads[0]!.ask).toMatchObject({
+      sessionId: s.sessionId,
+      slotKey: out.slotKey,
+      canAnswer: true,
+    });
+  });
+
+  it("a document the caller cannot read refuses the WHOLE ask: no slot, no thread", async () => {
+    const s = await seed();
+    const STRANGER = "55555555-5555-4555-8555-555555555555";
+    const hidden = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 's@x.test', 'Stranger', 'human')`,
+      [STRANGER]
+    );
+    await q(
+      `insert into documents (id, user_id, title, type, current_version, content_revision) values ($1, $2, 'Private', 'markdown', 1, 1)`,
+      [hidden, STRANGER]
+    );
+    const out = await askPerson(s, {
+      question: "Keep 30 days?",
+      ask: CONFIRM,
+      about: anchorOf(hidden),
+    });
+    expect(String(out.error)).toContain("NOTHING WAS FILED");
+    expect(await slotsOf(s.sessionId)).toHaveLength(0);
+    expect(await threadRoots(s.channelId)).toHaveLength(0);
+  });
+
+  it("the same dedupeKey twice: ONE ask and ONE thread", async () => {
+    const s = await seed();
+    const args = {
+      question: "Keep 30 days?",
+      ask: CONFIRM,
+      dedupeKey: "retention-30",
+      about: anchorOf(s.documentId),
+    };
+    const first = await askPerson(s, args);
+    const second = await askPerson(s, args);
+    expect(first.status).toBe("asked");
+    expect(second).toMatchObject({ status: "asked", slotKey: first.slotKey });
+    expect(await slotsOf(s.sessionId)).toHaveLength(1);
+    const listing = await listObjectComments({
+      userId: OWNER,
+      object: { type: "document", id: s.documentId },
+      state: "open",
+    });
+    expect(listing.threads).toHaveLength(1);
+  });
+
+  it("`about` with `ref` is refused: nothing filed", async () => {
+    const s = await seed();
+    const out = await askPerson(s, {
+      question: "Keep 30 days?",
+      ask: CONFIRM,
+      about: anchorOf(s.documentId),
+      ref: { kind: "document", id: s.documentId },
+    });
+    expect(String(out.error)).toContain("NOTHING WAS FILED");
+    expect(await slotsOf(s.sessionId)).toHaveLength(0);
+  });
+
+  it("without `about`: unchanged. One slot, no anchor, no thread", async () => {
+    const s = await seed();
+    const out = await askPerson(s, {
+      question: "Keep 30 days?",
+      ask: CONFIRM,
+    });
+    expect(out.status).toBe("asked");
+    const slots = await slotsOf(s.sessionId);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]!.anchor).toBeUndefined();
+    expect(await threadRoots(s.channelId)).toHaveLength(0);
   });
 });

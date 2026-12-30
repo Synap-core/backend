@@ -358,13 +358,13 @@ export const heldFileHashExpr = drizzleSql<
  * a call in space B: B's members could not read it, a key confined to B
  * would get an id outside its confinement (and could probe which bytes the
  * person holds), and `media_for` would join a file in A to a subject in B.
- * An un-homed file (owner-only) is never reused.
+ * An un-homed file (owner-only) is handed back only to a call in no space.
  */
 export async function findHeldFileBySha256(input: {
   database: typeof DbType;
   userId: string;
-  /** The space the call stores into: the reused file's own space. */
-  workspaceId: string;
+  /** The space the call stores into (null = none): the reused file's own. */
+  workspaceId: string | null;
   fileSha256: string;
   mimeType: string;
 }): Promise<{ fileEntityId: string; documentId: string; size: number } | null> {
@@ -386,7 +386,12 @@ export async function findHeldFileBySha256(input: {
         eq(entitiesTable.userId, input.userId),
         eq(entitiesTable.type, "file"),
         isNull(entitiesTable.deletedAt),
-        drizzleSql`coalesce(${entitiesTable.workspaceId}, ${entitiesTable.homeWorkspaceId}) = ${input.workspaceId}`
+        input.workspaceId === null
+          ? and(
+              isNull(entitiesTable.workspaceId),
+              isNull(entitiesTable.homeWorkspaceId)
+            )
+          : drizzleSql`coalesce(${entitiesTable.workspaceId}, ${entitiesTable.homeWorkspaceId}) = ${input.workspaceId}`
       )
     )
     .orderBy(desc(documentsTable.createdAt))

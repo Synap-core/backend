@@ -44,6 +44,10 @@ import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_code
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 import {
+  isSharingRequest,
+  SHARING_REQUEST_PINNED,
+} from "./sharing-requests.js";
+import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
@@ -780,6 +784,23 @@ const PROTECTED_FIELD_REASON: Record<
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
 
+/** Does this revision change the stored request in any way? */
+function revisesAnything(
+  params: MergeProposalRevisionParams,
+  stored: unknown
+): boolean {
+  const { patch, summary, reasoning, workspaceId, projectId } = params;
+  return (
+    summary !== undefined ||
+    reasoning !== undefined ||
+    workspaceId !== undefined ||
+    projectId !== undefined ||
+    !!patch?.textEdits?.length ||
+    (!!patch &&
+      patchChangesOther(patch, patchedLevel(stored, patch), []) !== null)
+  );
+}
+
 export interface ComputeRevisedEnvelopeParams {
   /**
    * The row's `proposal_type`, when the caller has it: some types pin fields
@@ -1384,6 +1405,16 @@ export async function mergeProposalRevision(
       });
     }
     if (reopening) assertReopenable(existing.data);
+
+    // What shares something is approved as it was filed, whoever asks. Here,
+    // after authority and the status check, so a refusal is no oracle; the
+    // whole payload sent back unchanged ("Save & Approve") changes nothing.
+    if (isSharingRequest(existing) && revisesAnything(params, existing.data)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: SHARING_REQUEST_PINNED,
+      });
+    }
 
     // Stale-content guard, inside the lock (after authority, so an unauthorized
     // caller still reads NOT_FOUND and learns nothing from the version).

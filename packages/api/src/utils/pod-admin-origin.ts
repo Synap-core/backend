@@ -101,6 +101,27 @@ export function podAdminUrl(path: string): string | null {
   }
 }
 
+/**
+ * ONE link to the pod-admin Review page narrowed to a session
+ * (`/review?session=<id>`): where the person answers the questions that session
+ * holds. Every door that files a question for the person returns it as
+ * `reviewUrl`. Null when the pod has no public URL or the id is empty.
+ */
+export function sessionReviewUrl(
+  sessionId: string | null | undefined
+): string | null {
+  if (!sessionId) return null;
+  return podAdminUrl(`/review?session=${encodeURIComponent(sessionId)}`);
+}
+
+/** `{ reviewUrl }` for a spread into a reply, or nothing when there is no link. */
+export function sessionReviewUrlField(
+  sessionId: string | null | undefined
+): { reviewUrl: string } | Record<string, never> {
+  const url = sessionReviewUrl(sessionId);
+  return url ? { reviewUrl: url } : {};
+}
+
 /** An owed provide-a-connection ask the connect page may answer when it connects. */
 export interface SourcesConnectAsk {
   readonly sessionId: string;

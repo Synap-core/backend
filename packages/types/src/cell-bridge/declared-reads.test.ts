@@ -95,6 +95,15 @@ describe("parseDeclaredWrites", () => {
     expect(parseDeclaredWrites([{ op: "delete_everything" }]).ok).toBe(false);
   });
 
+  it("capture_text and keep_link are declared by any module cell (governed by the view's trust, not person-gesture ops)", () => {
+    expect(
+      parseDeclaredWrites([{ op: "capture_text" }, { op: "keep_link" }])
+    ).toEqual({
+      ok: true,
+      value: [{ op: "capture_text" }, { op: "keep_link" }],
+    });
+  });
+
   it("act (a block's action, as the person) is declared only where the install allows it: a bundle from Synap", () => {
     // A cell, a page, a package's cell: refused, so no other frame ever acts.
     expect(parseDeclaredWrites([{ op: "act" }])).toEqual({

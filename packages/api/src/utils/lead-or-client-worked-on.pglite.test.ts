@@ -9,7 +9,7 @@
  * home; an archived space; a space the calling key does not reach; anybody who
  * cannot read the record.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, afterAll, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -115,6 +115,7 @@ import { entities } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { entitiesRouter } from "../routers/entities.js";
+import { workspacesRouter } from "../routers/workspaces.js";
 import { dispatchProposalApproval } from "../routers/proposals/execution-registry.js";
 import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
 import { auditLog } from "./audit-log.js";
@@ -157,6 +158,7 @@ const PERSON = randomUUID();
 const STAGE = randomUUID();
 const PROJECT = randomUUID();
 const AGENT = randomUUID(); // the colleague's
+const PROJECT_AGENT = randomUUID(); // of an editor of the project
 const CLIENT = randomUUID(); // shared: Clients', granted to Client work, Old and Studio
 const LEAD = randomUUID(); // Client work's own
 const PARTNER = randomUUID(); // shared: Clients'
@@ -263,11 +265,15 @@ beforeAll(async () => {
       [CLIENT, space]
     );
   await q(`update users set name = 'Ada Lovelace' where id = $1`, [AUTHOR]);
-  await q(
-    `insert into users (id, email, user_type, created_by_user_id, agent_type)
-     values ($1, 'agent@x.test', 'agent', $2, 'claude-code')`,
-    [AGENT, COLLEAGUE]
-  );
+  for (const [agent, person] of [
+    [AGENT, COLLEAGUE],
+    [PROJECT_AGENT, ELSEWHERE],
+  ])
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type)
+       values ($1, $2, 'agent', $3, 'claude-code')`,
+      [agent, `${agent}@x.test`, person]
+    );
   await q(
     `insert into property_defs (id, slug, value_type, constraints) values ($1, 'stage', 'enum', $2::jsonb)`,
     [
@@ -771,12 +777,115 @@ describe("at the doors", () => {
     expect((await whole(own)).roles).toHaveLength(1);
   });
 
+  describe("somebody invited only to Clients", () => {
+    const INVITER = randomUUID();
+    const spaces = async (userId: string, workspaceId: string | null) =>
+      workspacesRouter.createCaller({
+        db: await h.init(),
+        authenticated: true,
+        userId,
+        workspaceId,
+        workspaceRole: "owner",
+      } as never);
+    /** Through the real doors: an invite to the one space, accepted. */
+    const invited = async (role: "editor" | "viewer") => {
+      const who = randomUUID();
+      await q(
+        `insert into users (id, email, name, user_type) values ($1, $2, 'New', 'human')`,
+        [who, `${who}@x.test`]
+      );
+      const { token } = await (
+        await spaces(INVITER, CLIENTS)
+      ).createInvite({
+        type: "workspace",
+        workspaceId: CLIENTS,
+        email: `${who}@x.test`,
+        role,
+      });
+      await (await spaces(who, null)).acceptInvite({ token });
+      expect(
+        (
+          await q(
+            `select workspace_id, role from workspace_members where user_id = $1`,
+            [who]
+          )
+        ).rows
+      ).toEqual([{ workspace_id: CLIENTS, role }]);
+      SPACE_OF[who] = CLIENTS;
+      return who;
+    };
+    const readsIt = async (who: string, id: string) => {
+      const db = (await h.init()) as typeof import("@synap/database").db;
+      const rows = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, id), entityReadVisibleWhere(who)));
+      return rows.length === 1;
+    };
+
+    beforeAll(async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response('{"ok":true,"sent":true}'))
+      );
+      await h.client!.exec(
+        `create unique index if not exists one_acceptance on invite_acceptances (invite_id);
+         create unique index if not exists one_place on pod_members (user_id);`
+      );
+      await q(
+        `insert into users (id, email, name, user_type) values ($1, 'inviter@x.test', 'Ines', 'human')`,
+        [INVITER]
+      );
+      await q(
+        `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+        [randomUUID(), INVITER]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+        [randomUUID(), CLIENTS, INVITER]
+      );
+    });
+
+    afterAll(() => vi.unstubAllGlobals());
+
+    it("sees a client and corrects its phone; as a viewer only sees it", async () => {
+      const id = await client();
+      const viewer = await invited("viewer");
+      expect(await readsIt(viewer, id)).toBe(true);
+      await expect(WAYS["one at a time"](viewer, id)).rejects.toThrow(theirs);
+      expect((await whole(id)).record.properties.phone).toBe("1");
+
+      const editor = await invited("editor");
+      expect(await readsIt(editor, id)).toBe(true);
+      await WAYS["one at a time"](editor, id);
+      expect((await whole(id)).record.properties.phone).toBe("2");
+    });
+
+    it("somebody removed from the pod neither sees nor changes it", async () => {
+      const id = await client();
+      const who = await invited("editor");
+      expect(await readsIt(who, id)).toBe(true);
+      await q(`delete from pod_members where user_id = $1`, [who]);
+      await q(
+        `insert into pod_members (id, user_id, pod_role, removed_at) values ($1, $2, 'member', now())`,
+        [randomUUID(), who]
+      );
+      const before = await whole(id);
+      expect(await readsIt(who, id)).toBe(false);
+      await expect(WAYS["one at a time"](who, id)).rejects.toThrow();
+      expect(await whole(id)).toEqual(before);
+    });
+  });
+
   describe("an AI asks its person", () => {
     const asked = async (id: string) => {
       const caller = await as(COLLEAGUE, AGENT);
       const out = await runWithActingAgent(AGENT, () =>
         caller.update({ id, ...phone, agentUserId: AGENT, source: "agent" })
       );
+      return filed(out);
+    };
+    const filed = async (out: unknown) => {
       expect(out).toMatchObject({ status: "proposed" });
       const db = (await h.init()) as typeof import("@synap/database").db;
       const [proposal] = await db
@@ -785,15 +894,18 @@ describe("at the doors", () => {
         .where(eq(proposals.id, (out as { proposalId: string }).proposalId));
       return proposal!;
     };
-    const approve = async (proposal: typeof proposals.$inferSelect) => {
+    const approve = async (
+      proposal: typeof proposals.$inferSelect,
+      userId = COLLEAGUE
+    ) => {
       const db = (await h.init()) as typeof import("@synap/database").db;
       return dispatchProposalApproval(
         {
           proposal,
           payload: proposal.data,
-          userId: COLLEAGUE,
+          userId,
           input: { proposalId: proposal.id },
-          ctx: { db, authenticated: true, userId: COLLEAGUE },
+          ctx: { db, authenticated: true, userId },
           deps: {
             db,
             emitProposalReviewed: () => undefined,
@@ -852,6 +964,51 @@ describe("at the doors", () => {
       expect(await whole(id)).toEqual(before);
     });
 
+    /** An AI asks to move the record's status for `who`. */
+    const move = async (id: string, who: string, agentUserId: string) => {
+      const caller = await as(who, agentUserId);
+      return filed(
+        await runWithActingAgent(agentUserId, () =>
+          caller.update({
+            id,
+            properties: { stage: "qualified" },
+            agentUserId,
+            source: "agent",
+            forcePropose: true,
+          })
+        )
+      );
+    };
+
+    it("a status: the yes moves it, and not once the role was taken off", async () => {
+      const kept = await client();
+      await approve(await move(kept, COLLEAGUE, AGENT));
+      expect((await whole(kept)).record.status).toBe("qualified");
+
+      const id = await client({ home: CLIENTS });
+      const proposal = await move(id, COLLEAGUE, AGENT);
+      await q(
+        `update entity_facets set deleted_at = now() where entity_id = $1`,
+        [id]
+      );
+      const before = await whole(id);
+      await expect(approve(proposal)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await whole(id)).toEqual(before);
+    });
+
+    it("a status asked for a project's editor moves on the yes of somebody who could not move it", async () => {
+      const id = await client({ off: true });
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
+         values ($1, $2, $3, $4, 'belongs_to_project')`,
+        [randomUUID(), AUTHOR, id, PROJECT]
+      );
+      await approve(await move(id, ELSEWHERE, PROJECT_AGENT), NOBODY);
+      expect((await whole(id)).record.status).toBe("qualified");
+    });
+
     it("also where a rule lets it move statuses by itself", async () => {
       const rule = randomUUID();
       await q(
@@ -884,6 +1041,93 @@ describe("at the doors", () => {
       } finally {
         await q(`delete from governance_rules where id = $1`, [rule]);
       }
+    });
+
+    describe("the record's owner, with no seat in that space, decides it", () => {
+      it("a correction somebody's AI asked for there", async () => {
+        const id = await client();
+        const proposal = await asked(id);
+        expect(proposal.workspaceId).toBe(CLIENTS);
+        await approve(proposal, AUTHOR);
+        expect((await whole(id)).record.properties.phone).toBe("2");
+      });
+
+      it("a correction and a status their own AI asked for there", async () => {
+        const own = randomUUID();
+        await q(
+          `insert into users (id, email, user_type, created_by_user_id, agent_type)
+           values ($1, $2, 'agent', $3, 'claude-code')`,
+          [own, `${own}@x.test`, AUTHOR]
+        );
+        const id = await client();
+        const caller = await as(AUTHOR, own);
+        const correction = await filed(
+          await runWithActingAgent(own, () =>
+            caller.update({
+              id,
+              ...phone,
+              agentUserId: own,
+              source: "agent",
+              forcePropose: true,
+            })
+          )
+        );
+        const status = await move(id, AUTHOR, own);
+        // Filed where the work ran: a space they hold no seat in.
+        for (const proposal of [correction, status]) {
+          await q(`update proposals set workspace_id = $1 where id = $2`, [
+            CLIENTS,
+            proposal.id,
+          ]);
+          await approve({ ...proposal, workspaceId: CLIENTS }, AUTHOR);
+        }
+        const { record } = await whole(id);
+        expect(record.properties.phone).toBe("2");
+        expect(record.status).toBe("qualified");
+      });
+
+      it("not a status whose asker lost the role meanwhile", async () => {
+        const id = await client();
+        const proposal = await move(id, COLLEAGUE, AGENT);
+        await q(
+          `update entity_facets set deleted_at = now() where entity_id = $1`,
+          [id]
+        );
+        const before = await whole(id);
+        await expect(approve(proposal, AUTHOR)).rejects.toThrow(
+          /asked for this may no longer/
+        );
+        expect(await whole(id)).toEqual(before);
+      });
+
+      it("not a request about their record that would change another's", async () => {
+        const id = await client();
+        const another = await client();
+        await q(`update entities set user_id = $1 where id = $2`, [
+          EVERYWHERE,
+          another,
+        ]);
+        const proposal = await asked(id);
+        const payload = proposal.data as { data: Record<string, unknown> };
+        const data = { ...payload, data: { ...payload.data, id: another } };
+        await q(`update proposals set data = $1::jsonb where id = $2`, [
+          JSON.stringify(data),
+          proposal.id,
+        ]);
+        const before = [await whole(id), await whole(another)];
+        await expect(approve({ ...proposal, data }, AUTHOR)).rejects.toThrow(
+          /No workspace access/
+        );
+        expect([await whole(id), await whole(another)]).toEqual(before);
+      });
+
+      it("and nobody else without a seat there", async () => {
+        const id = await client();
+        const proposal = await asked(id);
+        const before = await whole(id);
+        await expect(approve(proposal, NOBODY)).rejects.toThrow();
+        expect(await whole(id)).toEqual(before);
+      });
     });
 
     it("a viewer's is refused as they are", async () => {

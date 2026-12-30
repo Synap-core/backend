@@ -142,3 +142,13 @@ describe("the write door validates a stage's endAsk", () => {
     expect(parsed.success && parsed.data[1]!.endAsk?.label).toBe("Decision");
   });
 });
+
+describe("endAsk.advanceOn", () => {
+  const parse = (advanceOn: string) =>
+    stageEndAskSchema.safeParse({ ...choose("Go?"), advanceOn }).success;
+
+  it("names a declared option, or the write door refuses it", () => {
+    expect(parse("Pursue")).toBe(true);
+    expect(parse("maybe")).toBe(false);
+  });
+});

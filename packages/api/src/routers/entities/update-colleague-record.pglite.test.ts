@@ -382,6 +382,10 @@ describe("a record in a shared space", () => {
   });
 
   it("somebody who may only read a space open to the pod is refused in words", async () => {
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), OUTSIDER]
+    );
     const id = await invoice(OPEN);
     // They do read it: the refusal is about writing.
     expect(await (await as(OUTSIDER)).get({ id })).toBeTruthy();

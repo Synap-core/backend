@@ -44,6 +44,7 @@ import {
   eq,
   entities,
   getWorkspaceMembership,
+  keepsToWhoHasIt,
   channelContextItems,
   ChannelContextObjectType,
   ChannelContextRelationshipType,
@@ -115,6 +116,11 @@ export const DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
  * the person's default space. A tagged object on purpose: a bare `null`
  * cannot say "owner-only" here, because `actor.workspaceId: null` has always
  * meant "use the default space".
+ *
+ * A file that arrived in a conversation with somebody outside belongs to the
+ * conversation (`keepsToWhoHasIt`, founder decision eff3f76e): with no `home`
+ * named it is stored owner-only too, keeps its link to the channel, and the
+ * same bytes arriving again are the same file.
  */
 export type MediaHome =
   { kind: "owner-only" } | { kind: "space"; workspaceId: string };
@@ -263,6 +269,8 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
     workspaceId: string | null;
   }) => Promise<void>;
   defaultWorkspace?: (userId: string) => Promise<string | null>;
+  /** Does the channel the media arrived in keep to whoever has it? */
+  keepsToWhoHasIt?: (channelId: string) => Promise<boolean>;
   /** May this person write in the space? (asked for an explicit `home` only) */
   canWriteSpace?: (userId: string, workspaceId: string) => Promise<boolean>;
   rateLimit?: (key: string) => void;
@@ -476,6 +484,9 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
       deps.defaultWorkspace ??
       ((userId: string) =>
         findUserDefaultWorkspaceId(deps.database ?? db, userId)),
+    keepsToWhoHasIt:
+      deps.keepsToWhoHasIt ??
+      ((channelId: string) => keepsToWhoHasIt(deps.database ?? db, channelId)),
     rateLimit:
       deps.rateLimit ?? ((key: string) => checkHubRateLimit(key, "files")),
     discardStored:
@@ -561,11 +572,16 @@ export async function holdExternalMedia(
   };
 
   // The home: named by the caller (owner-only = no space, never defaulted),
+  // else the conversation's own (none, for one that keeps to whoever has it),
   // else the actor's space, else the person's default space.
   const ownerOnlyFile = input.home?.kind === "owner-only" && as.kind === "file";
+  let ofConversation = false;
   let workspaceId: string | null;
   try {
-    if (input.home?.kind === "owner-only") {
+    if (!input.home && as.kind === "file" && input.links?.channel) {
+      ofConversation = await d.keepsToWhoHasIt(input.links.channel.channelId);
+    }
+    if (ofConversation || input.home?.kind === "owner-only") {
       workspaceId = null;
     } else if (input.home?.kind === "space") {
       workspaceId = input.home.workspaceId;
@@ -589,9 +605,9 @@ export async function holdExternalMedia(
     failRest(0, "store_failed");
     return finish(input, items);
   }
-  // No space is a refusal unless the caller asked for owner-only; a source
-  // blob always needs a space.
-  if (!workspaceId && !ownerOnlyFile) {
+  // No space is a refusal unless the file is owner-only; a source blob always
+  // needs a space.
+  if (!workspaceId && !ownerOnlyFile && !ofConversation) {
     failRest(0, "no_workspace");
     return finish(input, items);
   }
@@ -715,9 +731,10 @@ export async function holdExternalMedia(
                 // Reuse is floored on the call's space (the ledger lookup);
                 // a key confined to ANOTHER space reuses nothing (its create
                 // is refused anyway, never answered with a file it cannot see).
-                // An owner-only file is never reused (no space to floor on).
+                // An owner-only file is never reused (no space to floor on),
+                // but a conversation's is, among the person's own un-homed.
                 reuse:
-                  actor.workspaceId !== null &&
+                  (actor.workspaceId !== null || ofConversation) &&
                   (actor.keyWorkspaceId == null ||
                     actor.keyWorkspaceId === actor.workspaceId),
                 ...(as.title ? { title: as.title } : {}),
