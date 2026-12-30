@@ -79,7 +79,7 @@ export function LinkPicture({ links }: { links: readonly LinkPictureInput[] }) {
                 y={n.y}
                 textAnchor="end"
                 dominantBaseline="central"
-                fontSize={11}
+                className="type-label"
                 fill="currentColor"
                 fillOpacity={0.8}
               >
@@ -95,7 +95,7 @@ export function LinkPicture({ links }: { links: readonly LinkPictureInput[] }) {
                 y={n.y}
                 textAnchor="start"
                 dominantBaseline="central"
-                fontSize={11}
+                className="type-label"
                 fill="currentColor"
                 fillOpacity={0.8}
               >
