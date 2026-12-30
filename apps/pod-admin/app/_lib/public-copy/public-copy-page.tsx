@@ -14,6 +14,9 @@
  * what the pod took when it was published. A file (a PDF) has no text to
  * draw: the page says what it is.
  *
+ * A web page fills the window under one slim bar: it brings its own title and
+ * layout, and a frame inside a card would scroll within a page that scrolls.
+ *
  * States, one at a time: opening (a skeleton the shape of the text), the
  * copy, a missing copy (every kind of miss: ONE state, the pod's one 404),
  * public pages switched off, and a failed read with Try again.
@@ -50,6 +53,13 @@ export function PublicCopyView({
   onRetry: () => void;
 }) {
   const t = publicCopyT(ambientCatalogLocale());
+  if (
+    read.state === "ready" &&
+    read.copy.body?.page &&
+    read.copy.properties.length === 0
+  ) {
+    return <PageCopy copy={read.copy} page={read.copy.body.page} />;
+  }
   return (
     <div className="min-h-dvh">
       <header className="flex h-12 items-center border-b border-foreground/[0.06] px-4">
@@ -135,6 +145,33 @@ function Notice({
       </p>
       {children}
     </section>
+  );
+}
+
+/** A published web page, full window: the bar says whose, when and what it is. */
+function PageCopy({ copy, page }: { copy: PublicCopy; page: string }) {
+  const locale = ambientCatalogLocale();
+  const t = publicCopyT(locale);
+  const title = copy.title ?? t("page.untitled");
+  const day = formatAbsoluteDate(publishedDay(copy.publishedOn), Date.now(), {
+    locale,
+  });
+  return (
+    <div className="flex h-dvh flex-col">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-foreground/[0.06] px-4">
+        <SynapLockup />
+        <p className="type-meta text-foreground/65">
+          <time dateTime={copy.publishedOn}>
+            {t("page.publishedOn", { date: day })}
+          </time>
+          <span className="sr-only"> {t("page.readOnly")}</span>
+        </p>
+      </header>
+      <main className="min-h-0 flex-1" data-public-copy="ready">
+        <h1 className="sr-only">{title}</h1>
+        <PublishedPageFrame page={page} title={title} fill />
+      </main>
+    </div>
   );
 }
 
