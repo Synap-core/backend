@@ -24,6 +24,10 @@ import {
   playbookRuns,
   proposals,
 } from "@synap/database";
+import type {
+  NeedsYouProjectionJob,
+  NeedsYouTarget,
+} from "@synap/jobs/workers/needs-you-projection.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
@@ -33,7 +37,7 @@ import { listSessionsWaitingOnYouToRun } from "../permission-sessions.js";
 import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
 import { targetsOfFact } from "./fact-types.js";
 import { peopleOfFact, projectPerson } from "./person-projector.js";
-import { SESSION_KINDS } from "./kinds.js";
+import { isPersonFamily, SESSION_KINDS } from "./kinds.js";
 import { applyAttentionDiff, placeSignals } from "./rows.js";
 
 export interface AttentionFact {
@@ -126,14 +130,29 @@ export async function projectSession(
   await applyAttentionDiff(diffAttentionRows(open, rows), factId);
 }
 
-/** One fact → its subjects' rows. */
-export async function projectFact(fact: AttentionFact): Promise<void> {
+/** Whose rows this fact may have changed: its session, and people by family. */
+export async function targetsMovedBy(
+  fact: Omit<AttentionFact, "factId">
+): Promise<NeedsYouTarget[]> {
   const sessionId = await sessionOfFact(fact);
-  if (sessionId) await projectSession(sessionId, fact.factId);
-  for (const target of targetsOfFact(fact.factType)) {
-    if (target === "session") continue;
-    for (const userId of await peopleOfFact(target, fact.userId)) {
-      await projectPerson(userId, target, fact.factId);
-    }
+  const targets: NeedsYouTarget[] = sessionId ? [{ sessionId }] : [];
+  for (const family of targetsOfFact(fact.factType)) {
+    if (family === "session") continue;
+    for (const userId of await peopleOfFact(family, fact.userId))
+      targets.push({ userId, family });
   }
+  return targets;
+}
+
+/** One queued job → its rows. */
+export async function projectTarget(job: NeedsYouProjectionJob): Promise<void> {
+  if ("sessionId" in job) await projectSession(job.sessionId, job.factId);
+  else if (isPersonFamily(job.family))
+    await projectPerson(job.userId, job.family, job.factId);
+}
+
+/** One fact → its rows, at once. */
+export async function projectFact(fact: AttentionFact): Promise<void> {
+  for (const target of await targetsMovedBy(fact))
+    await projectTarget({ ...target, factId: fact.factId });
 }

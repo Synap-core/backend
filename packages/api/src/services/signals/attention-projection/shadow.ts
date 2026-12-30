@@ -8,6 +8,7 @@
  *      events alone did not keep right: a row they missed, a row they left
  *      open, a row in the wrong fold. A few differences have no event to miss
  *      (an agent goes quiet, seven days pass): they count too, by kind.
+ *      A row whose event is still queued is late, not missed: counted apart.
  *   3. REPAIR the table with that same read.
  *
  * So a missed event is reported although it is repaired in the same tick.
@@ -41,6 +42,7 @@ import {
   writePodSettingsKey,
 } from "../../media-copy/backfill-media-copy.js";
 import { diffReadRows } from "./diff.js";
+import { PERSON_FAMILIES } from "./kinds.js";
 import { readPersonRows } from "./person-projector.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
 import { applyAttentionDiff } from "./rows.js";
@@ -67,6 +69,8 @@ export interface ShadowCounts {
   extra: number;
   /** In both, in another fold: the badge would count it otherwise. */
   moved: number;
+  /** Would be one of the three, but its event is still queued. */
+  late: number;
   /** In both, same fold, other words, place or priority. No difference. */
   changed: number;
 }
@@ -92,11 +96,6 @@ export interface ShadowResult extends ShadowCounts {
   wrongBadges: number;
   byKind: Record<string, ShadowCounts>;
   capped: string[];
-  /**
-   * Events still queued when a difference was found (null = not read): theirs
-   * may be among the differences, late and not missed. 0 = none is.
-   */
-  eventsWaiting?: number | null;
   /** The people that differ, at most {@link KEPT_PEOPLE}. */
   differing: Array<
     Pick<PersonShadow, "userId" | "badge" | "sessionIds"> & {
@@ -111,6 +110,7 @@ const noCounts = (): ShadowCounts => ({
   missing: 0,
   extra: 0,
   moved: 0,
+  late: 0,
   changed: 0,
 });
 
@@ -120,6 +120,41 @@ const addCounts = (to: ShadowCounts, n: ShadowCounts) => {
 };
 
 const differencesOf = (n: ShadowCounts) => n.missing + n.extra + n.moved;
+
+const FAMILY_OF_KIND = new Map<string, string>(
+  Object.entries(PERSON_FAMILIES).map(([family, kind]) => [kind, family])
+);
+
+/** The queued job that would bring this row right, as `queuedTargets` names it. */
+const targetOf = (
+  userId: string,
+  row: { kind: string; sessionId: string | null }
+) => {
+  const family = FAMILY_OF_KIND.get(row.kind);
+  return family ? `${family}:${userId}` : `session:${row.sessionId}`;
+};
+
+/**
+ * What the event jobs not yet run will recompute. Unreadable = none: a late
+ * row then counts as missed, never the other way round.
+ */
+async function queuedTargets(): Promise<Set<string>> {
+  try {
+    const rows: unknown = await db.execute(drizzleSql`
+      SELECT DISTINCT coalesce('session:' || (data->>'sessionId'),
+                      (data->>'family') || ':' || (data->>'userId')) AS target
+      FROM pgboss.job
+      WHERE name = ${NEEDS_YOU_PROJECTION_QUEUE} AND state < 'active'
+    `);
+    const list = (
+      Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows
+    ) as Array<{ target: string | null }>;
+    return new Set(list.flatMap((r) => (r.target ? [r.target] : [])));
+  } catch (err) {
+    logger.warn({ err }, "needs-you event queue unreadable");
+    return new Set();
+  }
+}
 
 /** One person: read once, compare, then bring the table to what was read. */
 export async function checkPerson(userId: string): Promise<PersonShadow> {
@@ -145,14 +180,18 @@ export async function checkPerson(userId: string): Promise<PersonShadow> {
     sessionIds: [],
   };
   const sessions = new Set<string>();
+  const found = diff.insert.length + diff.update.length + diff.settle.length;
+  const queued = found > 0 ? await queuedTargets() : new Set<string>();
   const count = (
     key: keyof ShadowCounts,
     row: { kind: string; sessionId: string | null }
   ) => {
-    (out.byKind[row.kind] ??= noCounts())[key]++;
-    out[key]++;
     const differs = key === "missing" || key === "extra" || key === "moved";
-    if (differs && row.sessionId) sessions.add(row.sessionId);
+    const late = differs && queued.has(targetOf(userId, row));
+    const as = late ? "late" : key;
+    (out.byKind[row.kind] ??= noCounts())[as]++;
+    out[as]++;
+    if (differs && !late && row.sessionId) sessions.add(row.sessionId);
   };
   // One row per key, as the table holds it.
   for (const row of new Map(read.rows.map((r) => [r.attentionKey, r])).values())
@@ -183,21 +222,6 @@ async function needsYouPeople(): Promise<string[]> {
   return [
     ...new Set([...people, ...owners, ...holders].map((r) => r.id)),
   ].sort();
-}
-
-/** Event jobs not yet run; null when the queue cannot be read. */
-async function eventsWaiting(): Promise<number | null> {
-  try {
-    const result = (await db.execute(drizzleSql`
-      SELECT count(*)::int AS waiting FROM pgboss.job
-      WHERE name = ${NEEDS_YOU_PROJECTION_QUEUE}
-        AND state < 'active' AND data ? 'factType'
-    `)) as unknown as Array<{ waiting: number }>;
-    return result[0]?.waiting ?? null;
-  } catch (err) {
-    logger.warn({ err }, "needs-you event queue unreadable");
-    return null;
-  }
 }
 
 /** The people after `after`, within the tick's bound. */
@@ -295,7 +319,6 @@ async function tick(): Promise<NeedsYouShadowState | null> {
   const { result, after } = await walk(state.after ?? null);
   let next: NeedsYouShadowState;
   if (state.filledAt) {
-    if (result.differences > 0) result.eventsWaiting = await eventsWaiting();
     const past = state.history;
     next = {
       filledAt: state.filledAt,

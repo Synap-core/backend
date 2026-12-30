@@ -23,6 +23,9 @@ export const PERSON_FAMILIES = {
 
 export type PersonFamily = keyof typeof PERSON_FAMILIES;
 
+export const isPersonFamily = (family: string): family is PersonFamily =>
+  Object.hasOwn(PERSON_FAMILIES, family);
+
 export const PERSON_KINDS: readonly SignalKind[] =
   Object.values(PERSON_FAMILIES);
 
