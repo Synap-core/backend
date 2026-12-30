@@ -136,6 +136,10 @@ const pageOf = async (ws: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The real table's key: the cell upsert conflicts on it.
+  await h.client!.exec(
+    `create unique index if not exists widget_definitions_key on widget_definitions (type_key, workspace_id)`
+  );
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
 }, 120_000);
 
