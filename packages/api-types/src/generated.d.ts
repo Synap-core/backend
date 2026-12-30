@@ -554,7 +554,12 @@ declare const ROLE_ACTS: readonly [
 	"record.merge",
 	"role.add",
 	"role.change",
-	"role.remove"
+	"role.remove",
+	"message.post",
+	"comment.create",
+	"session.start",
+	"ask.answer",
+	"proposal.approve"
 ];
 export type RoleAct = (typeof ROLE_ACTS)[number];
 /** A role's answers, by act. An act it does not name takes its base's. */
