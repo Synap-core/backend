@@ -10,6 +10,7 @@ import {
   WAIT_COVERAGE,
   undeclaredOpenThings,
 } from "./coverage.js";
+import { WAIT_ONLY_SUBJECT_TYPES, isWaitOnlySubjectType } from "./model.js";
 
 describe("wait coverage", () => {
   it("declares every transition subject type", () => {
@@ -27,6 +28,11 @@ describe("wait coverage", () => {
       expect(c, k).toBeDefined();
       if (!c.waits) expect(c.reason.length).toBeGreaterThan(10);
     }
+  });
+
+  it("what only waits is never read as something that can be held", () => {
+    expect(WAIT_ONLY_SUBJECT_TYPES.every(isWaitOnlySubjectType)).toBe(true);
+    expect(TRANSITION_SUBJECT_TYPES.filter(isWaitOnlySubjectType)).toEqual([]);
   });
 
   it("fails for a fake subject type, a fake class and a missing entry", () => {

@@ -169,7 +169,7 @@ describe("content is drawn, never injected", () => {
     expect(modelBody).toContain("flowchart: { htmlLabels: false }");
   });
 
-  it("runs code only in exactly two frames, never same-origin", () => {
+  it("runs code only in exactly two frames, never same-origin; the connect frame is the one remote page", () => {
     // A third <iframe> (or a srcdoc anywhere else) would be a frame whose
     // sandbox nobody tests. `allow-same-origin` anywhere in app code would
     // hand a page the console's origin. Comments are stripped before the
@@ -203,13 +203,24 @@ describe("content is drawn, never injected", () => {
       "public-copy",
       "published-page-frame.tsx"
     );
+    // The broker's Connect UI (`/sources/add`, a person who came from an app):
+    // a REMOTE page at one trusted origin, never stored content. It keeps its
+    // own origin (the broker's host, set by the operator), so its sandbox may
+    // say `allow-same-origin`, and only that one file may. The address, the
+    // origin and the CSP are pinned by `lib/connect-frame.test.ts` and
+    // `lib/frame-csp.test.ts`; here: an address, never a srcdoc.
+    const connectFrame = join("app", "_lib", "connect", "connect-frame.tsx");
     const code = FILES.filter((f) => !f.test);
     const frames = code.filter((f) =>
       /<iframe\b|\bsrcDoc\b|createElement\(\s*["']iframe["']/i.test(f.body)
     );
     expect(frames.map((f) => f.path).sort()).toEqual(
-      [door, moduleDoor, commandBar, publishedPage].sort()
+      [door, moduleDoor, commandBar, publishedPage, connectFrame].sort()
     );
+    const connectBody = code.find((f) => f.path === connectFrame)?.body ?? "";
+    expect(connectBody).toContain("sandbox={CONNECT_FRAME_SANDBOX}");
+    expect(connectBody).toContain("src={src}");
+    expect(connectBody).not.toMatch(/srcDoc|dangerouslySetInnerHTML/i);
     const publishedBody =
       code.find((f) => f.path === publishedPage)?.body ?? "";
     expect(publishedBody).toContain("<SandboxedFrame");
@@ -234,7 +245,9 @@ describe("content is drawn, never injected", () => {
     // srcdoc only: the module frame never takes a `src` address.
     expect(moduleBody).not.toMatch(/<iframe\b[^>]*\ssrc=/);
     const sameOrigin = code.filter((f) => /allow-same-origin/.test(f.body));
-    expect(sameOrigin.map((f) => f.path)).toEqual([]);
+    expect(sameOrigin.map((f) => f.path)).toEqual([
+      join("lib", "connect-frame.ts"),
+    ]);
   });
 
   it("mounts the frame only on a page, in a cell embed and in a proposal's preview", () => {
