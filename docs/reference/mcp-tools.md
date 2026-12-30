@@ -2549,6 +2549,7 @@ The pod's STANDING RULES for you: the rules its people set, which the pod's own 
 | `sessionId`       | string | no       | Optional: the rules of this session's space. |
 | `workspaceId`     | string | no       | Optional: the rules of this space.           |
 | `standingVersion` | string | no       |                                              |
+| `author`          | string | no       | Only rules your person wrote.                |
 
 ## synap_call_tool
 

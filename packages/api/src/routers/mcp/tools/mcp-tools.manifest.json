@@ -10961,6 +10961,11 @@
           },
           "standingVersion": {
             "type": "string"
+          },
+          "author": {
+            "description": "Only rules your person wrote.",
+            "type": "string",
+            "const": "me"
           }
         }
       }

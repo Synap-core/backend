@@ -8995,6 +8995,10 @@ export function toolDefinitions() {
           .optional()
           .describe("Optional: the rules of this space."),
         standingVersion: STANDING_VERSION_INPUT,
+        author: z
+          .literal("me")
+          .optional()
+          .describe("Only rules your person wrote."),
       }),
     }),
     defineTool({
