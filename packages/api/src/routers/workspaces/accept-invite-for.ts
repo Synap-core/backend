@@ -60,8 +60,6 @@ import {
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
-  userPreferences,
-  sqlDrizzle,
   readPodUserAccess,
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
@@ -69,6 +67,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { markCloudLinked } from "../../services/preferences/cloud-link.js";
 import { addProjectMemberOwing } from "../../services/project-member-fact.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
 import {
@@ -306,26 +305,10 @@ export async function acceptInviteFor(
   return accepted;
 }
 
-/**
- * Keep that the CP linked this person to Synap Cloud, where the invite's Done
- * screen reads it back (a Synap Cloud join returns to the page after the
- * accept, so it never sees the accept result). Best-effort: unknown keeps the
- * "Link Synap Cloud" step.
- */
+/** Best-effort: unknown keeps the "Link Synap Cloud" step on the Done screen. */
 async function rememberCloudLink(userId: string): Promise<void> {
   try {
-    const at = JSON.stringify({
-      cloudLinkRecordedAt: new Date().toISOString(),
-    });
-    await db
-      .insert(userPreferences)
-      .values({ userId, uiPreferences: JSON.parse(at) })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: {
-          uiPreferences: sqlDrizzle`coalesce(${userPreferences.uiPreferences}, '{}'::jsonb) || ${at}::jsonb`,
-        },
-      });
+    await markCloudLinked(userId);
   } catch (err) {
     logger.warn({ err, userId }, "Could not keep that Synap Cloud is linked");
   }
