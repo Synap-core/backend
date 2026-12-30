@@ -164,14 +164,17 @@ export const RUN_TOOL_NAMES = [
   "list_views",
   "inbox_list_threads",
   "inbox_get_thread",
-  // Making a surface (a view, a cell, a kind's or a playbook's look): the two
-  // reads that come first, then the writes ({@link RUN_TOOLS_MAKING_UI}).
+  // Making a surface (a page, a view, a cell, a kind's or a playbook's look):
+  // the reads around it, then the writes ({@link RUN_TOOLS_MAKING_UI}).
   "find_surfaces",
   "list_cells",
+  "inspect_surface",
+  "create_surface",
   "create_view",
   "update_view",
   "create_cell",
   "promote_cell_to_renderer",
+  "place_on_whiteboard",
 ] as const;
 
 const RUN_TOOL_NAME_SET: ReadonlySet<string> = new Set(RUN_TOOL_NAMES);
@@ -190,14 +193,17 @@ export const RUN_TOOLS_OUTSIDE_POD = [
 
 /**
  * The run tools that make or change UI: the screens people read, and the code a
- * cell runs. A run that declares one never starts on an agent's word alone: a
- * person starts it, or accepts its draft ({@link isPodDataRunTool}).
+ * page, a cell or a board's html runs. A run that declares one never starts on
+ * an agent's word alone: a person starts it, or accepts its draft
+ * ({@link isPodDataRunTool}).
  */
 export const RUN_TOOLS_MAKING_UI = [
+  "create_surface",
   "create_view",
   "update_view",
   "create_cell",
   "promote_cell_to_renderer",
+  "place_on_whiteboard",
 ] as const;
 
 const RUN_TOOLS_A_PERSON_STARTS: ReadonlySet<string> = new Set([
