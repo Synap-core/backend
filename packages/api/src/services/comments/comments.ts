@@ -227,6 +227,8 @@ export interface AskInCommentParams {
   anchor: ObjectCommentAnchor;
   content: string;
   ask?: Ask;
+  /** The slot's own words (see `fileAskForComment`). */
+  slot?: Parameters<typeof fileAskForComment>[0]["slot"];
   idempotencyKey?: string;
   /** A session the call names, and the one the request verifiably runs in. */
   namedSessionId?: string;
