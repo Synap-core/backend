@@ -204,7 +204,6 @@ describe("Share on a view: shots", () => {
           state: "read",
           data: {
             people: [
-              ...HOLDERS,
               {
                 shareId: "s3",
                 email: "zoe@example.com",
@@ -212,6 +211,7 @@ describe("Share on a view: shots", () => {
                 status: "invited",
                 sharedAt: new Date("2026-12-30T10:00:00Z"),
               },
+              ...HOLDERS,
             ],
             truncated: false,
           },
@@ -337,6 +337,13 @@ describe("a copy of a view waiting for approval, shot", () => {
       ],
     });
     expect(html).not.toContain("Always approve…");
+    // Why it waits, in the badge and under the buttons: a share, no setting.
+    expect(html).toContain("Sends it outside");
+    expect(html).toContain(
+      "This sends something outside, so it waits for you."
+    );
+    expect(html).not.toContain("Pod setting");
+    expect(html).not.toContain("how your pod is run");
     // The raw payload is not on the card.
     expect(html).not.toContain("share_view");
     expect(html).not.toContain(data.resourceId);

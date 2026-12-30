@@ -126,6 +126,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
+import { exportT } from "../export/copy";
 import { ASK_AFTER_MS } from "./person-section";
 import { ShareLiveRegion, ShareMenuView, WithShare } from "./share-menu";
 
@@ -293,6 +294,18 @@ describe("before anything is sent", () => {
     await type(ANA);
     await settle();
     expect(text()).toContain("Couldn’t check what ana@x.test would see.");
+    expect(button("Send a copy")).toBeUndefined();
+    await enter();
+    expect(h.calls).toEqual([]);
+  });
+
+  it("asked too often says to wait: no Try again, no button, and Enter sends nothing", async () => {
+    h.standing = { error: { data: { code: "TOO_MANY_REQUESTS" } } };
+    await mount();
+    await type(ANA);
+    await settle();
+    expect(text()).toContain(exportT()("share.view.failed.often"));
+    expect(text()).not.toContain("Couldn’t check");
     expect(button("Send a copy")).toBeUndefined();
     await enter();
     expect(h.calls).toEqual([]);

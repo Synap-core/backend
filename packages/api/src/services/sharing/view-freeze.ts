@@ -224,7 +224,10 @@ export function shownColumns(
   }));
 }
 
-/** The value types a cell can be made of; any other is not copied. */
+/**
+ * The value types a cell can be made of. The ONE check that keeps a secret, an
+ * object, a link to a record and a type nobody knows out of a copy.
+ */
 const COPYABLE_TYPES: ReadonlySet<string> = new Set([
   "string",
   "number",
@@ -232,11 +235,10 @@ const COPYABLE_TYPES: ReadonlySet<string> = new Set([
   "date",
   "array",
 ]);
+/** A copyable type whose words point at another record. */
 const POINTS_ELSEWHERE: ReadonlySet<PropertyKind> = new Set([
-  "secret",
   "entity-link",
   "reference",
-  "object",
 ]);
 const kindOf = (field: Field) => classifyBuiltinProperty({ ...field, id: "" });
 

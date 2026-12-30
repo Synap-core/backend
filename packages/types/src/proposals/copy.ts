@@ -186,6 +186,10 @@ export const en = {
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
+  // Why an agent's share waits (the ADMIN floor, `governanceReasonMark`).
+  "proposals.reason.share.label": "Sends it outside",
+  "proposals.reason.share.sentence":
+    "This sends something outside, so it waits for you.",
   "proposals.rule.auto.agent": "{agent} may {verb} {things}",
   "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
   "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
@@ -358,6 +362,9 @@ export const fr: Catalog<typeof en> = {
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",
   "proposals.always.thisAI": "cette IA",
+  "proposals.reason.share.label": "Envoi à l’extérieur",
+  "proposals.reason.share.sentence":
+    "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire.",
   "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
   "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
   "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",
