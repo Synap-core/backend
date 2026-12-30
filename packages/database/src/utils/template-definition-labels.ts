@@ -33,6 +33,8 @@ import {
 } from "./template-labels.js";
 import { templateNameKey } from "./template-item-name.js";
 import { readTemplateState } from "./template-state.js";
+import { templateItemKey } from "./template-given.js";
+import type { WorkspaceSettings } from "../schema/workspaces.js";
 
 // Either the pod's client or a transaction of it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
@@ -49,15 +51,26 @@ export interface TemplateLabelsHere {
   labelOf: (...keys: string[]) => string | null;
   /** Every word any layer gives `key`, in any language. */
   wordsOf: (key: string) => string[];
+  /**
+   * What this space's record says the template last gave under a record key
+   * (`template-given.ts`); undefined: not recorded.
+   */
+  gave: (recordKey: string) => string | undefined;
 }
 
 /** Labels from layers already read (pure). */
 export function labelsHere(
   layers: readonly LabelLayer[],
-  language: string
+  language: string,
+  /** The space's record for the applied package (`templateGiven[slug].given`). */
+  given: Readonly<Record<string, string>> = {}
 ): TemplateLabelsHere {
   return {
     language,
+    gave: (recordKey) =>
+      Object.prototype.hasOwnProperty.call(given, recordKey)
+        ? given[recordKey]
+        : undefined,
     labelOf: (...keys) => {
       for (const key of keys) {
         const label = resolveLabel(layers, language, key);
@@ -122,7 +135,11 @@ export async function readTemplateLabelsHere(
   // No package: the definition's own labels are the most specific layer.
   if (!slug && input.labels !== undefined)
     layers.unshift({ slug: null, labels: readLabels(input.labels) });
-  return labelsHere(layers, language);
+  const record = slug
+    ? (space?.settings as WorkspaceSettings | null | undefined)
+        ?.templateGiven?.[slug]?.given
+    : undefined;
+  return labelsHere(layers, language, record ?? {});
 }
 
 /** A field's key in the contract. */
@@ -138,21 +155,28 @@ export const optionLabelKey = (
 
 /**
  * The word an item takes in the pod's language: its label there, else its own
- * word. An item the template labels in SOME language but gives no word of its
- * own takes its humanized key: so switching back moves it off the other
- * language's word (a merge never takes away a label the template stops
- * giving, `mergeTemplateStates`).
+ * word. An item with no word of its own stays as it is (no label), EXCEPT
+ * where this space's record says the template last gave it one of its labels
+ * (`recordKey`): then it takes its humanized key, so switching back moves it
+ * off the other language's word (a merge never takes away a label the
+ * template stops giving, `mergeTemplateStates`). A pod that never had the
+ * label gets nothing new: a template that ships labels changes no English
+ * pod's unlabelled option.
  */
 function wordHere(
   here: TemplateLabelsHere,
   key: string,
   token: string,
-  ownWord: unknown
+  ownWord: unknown,
+  recordKey: string
 ): string | null {
   const label = here.labelOf(key);
   if (label) return label;
   if (typeof ownWord === "string" && ownWord.trim()) return null;
-  return here.wordsOf(key).length > 0 ? humanizeToken(token) : null;
+  const gave = here.gave(recordKey)?.trim();
+  if (!gave) return null;
+  const words = here.wordsOf(key).map(templateNameKey);
+  return words.includes(templateNameKey(gave)) ? humanizeToken(token) : null;
 }
 
 /** An option list with each option's label in the pod's language. */
@@ -216,12 +240,19 @@ export function definitionInLanguage<D extends LabelledSource>(
           here,
           fieldLabelKey(kind, field),
           field,
-          p.label
+          p.label,
+          templateItemKey.fieldLabel(kind, field)
         );
         words(kind, field, p.label);
         const next: Bag = { ...p, ...(label ? { label } : {}) };
         const option = (o: string, own: unknown) =>
-          wordHere(here, optionLabelKey(kind, field, o), o, own);
+          wordHere(
+            here,
+            optionLabelKey(kind, field, o),
+            o,
+            own,
+            templateItemKey.state(kind, field, o)
+          );
         if (p.enumOptions !== undefined) {
           next.enumOptions = labelOptions(p.enumOptions, option).options;
         } else if (Array.isArray(p.enumValues)) {
@@ -240,7 +271,8 @@ export function definitionInLanguage<D extends LabelledSource>(
           here,
           fieldLabelKey(kind, pd.slug),
           pd.slug,
-          hints.label
+          hints.label,
+          templateItemKey.fieldLabel(kind, pd.slug)
         );
         words(kind, pd.slug, hints.label);
         return label ? { ...pd, uiHints: { ...hints, label } } : pd;
@@ -252,7 +284,13 @@ export function definitionInLanguage<D extends LabelledSource>(
       out.lifecycle = {
         ...raw.lifecycle,
         options: labelOptions(raw.lifecycle.options, (o, own) =>
-          wordHere(here, optionLabelKey(kind, field, o), o, own)
+          wordHere(
+            here,
+            optionLabelKey(kind, field, o),
+            o,
+            own,
+            templateItemKey.state(kind, field, o)
+          )
         ).options,
       };
     }

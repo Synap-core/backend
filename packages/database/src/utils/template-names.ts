@@ -1253,19 +1253,21 @@ export async function rememberDeclinedItems(
 
 /**
  * Record the space's own template's labels on its state (`TemplateState.
- * labels`), so an extension's pass knows the words the base gives. Only
- * labels a template declares are written; nothing when they are already so.
+ * labels`), so an extension's pass knows the words the base gives. A
+ * version that labels nothing clears them: the words of an older version
+ * never outlive it. Nothing is written when they are already so.
  */
 export async function recordTemplateLabels(
   db: Executor,
   workspaceId: string,
   labels: unknown
 ): Promise<void> {
-  const next = readLabels(labels);
-  if (!next) return;
-  await writeTemplateState(db, workspaceId, (current) =>
-    !current || sameLabels(current.labels, next) ? null : { labels: next }
-  );
+  const next = readLabels(labels) ?? null;
+  await writeTemplateState(db, workspaceId, (current) => {
+    if (!current) return null;
+    if (!next) return current.labels ? { labels: null } : null;
+    return sameLabels(current.labels, next) ? null : { labels: next };
+  });
 }
 
 /** Record the template's name on rows that hold it. Changes no name. */

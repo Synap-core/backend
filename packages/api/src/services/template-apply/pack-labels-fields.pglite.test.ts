@@ -101,7 +101,7 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 
-import { writeTemplateState } from "@synap/database";
+import { readTemplateState, writeTemplateState } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { applyPackagePostWorkspace } from "../package-apply-post-workspace.js";
 import { reconcileWorkspacePlaybooksToTemplate } from "../playbooks/reconcile-installed-playbooks.js";
@@ -150,7 +150,7 @@ const FR = {
 };
 
 /** One base per test (a template is installed once per pod). */
-function scenario(n: number) {
+function scenario(n: number, opts: { wait?: boolean } = {}) {
   const base = `site-work-${n}`;
   const kind = `site${n}`;
   const space = `Site work ${n}`;
@@ -164,9 +164,13 @@ function scenario(n: number) {
       [`${field("stage")}.options.done`]: FR.done,
       "playbooks.deliver.criteria.quote-sent": FR.quote,
       "playbooks.invoice.criteria.paid": FR.paid,
+      // A state with no word of its own, labelled only in French.
+      ...(opts.wait
+        ? { [`${field("stage")}.options.wait`]: "En attente" }
+        : {}),
     },
   };
-  const definition = {
+  const definition: { labels?: unknown; [k: string]: unknown } = {
     workspaceName: space,
     profiles: [
       {
@@ -185,6 +189,7 @@ function scenario(n: number) {
             { key: "open", label: "Open", category: "open" },
             { key: "hold", label: EN.hold, category: "active" },
             { key: "done", label: EN.done, category: "done" },
+            ...(opts.wait ? [{ key: "wait", category: "paused" }] : []),
           ],
         },
       },
@@ -251,7 +256,11 @@ function scenario(n: number) {
       const post = await applyPackagePostWorkspace({
         workspaceId,
         userId: OWNER,
-        body: { _meta: { slug: base, version }, labels, playbooks } as never,
+        body: {
+          _meta: { slug: base, version },
+          labels: definition.labels,
+          playbooks,
+        } as never,
       });
       expect(
         (post.playbooks as Array<{ status?: string }>).map((p) => p.status),
@@ -265,6 +274,22 @@ function scenario(n: number) {
           template: { ...definition, playbooks } as never,
         });
       return done;
+    },
+    /** The next version ships no labels at all. */
+    dropLabels() {
+      delete definition.labels;
+    },
+    /** The labels the space recorded for its own template. */
+    async recordedLabels() {
+      const [row] = await q<{ settings: unknown }>(
+        `select settings from workspaces where id = $1`,
+        [workspaceId]
+      );
+      return readTemplateState(row!.settings as never)?.labels;
+    },
+    /** The state field's stored option list, as JSON. */
+    async optionsJson() {
+      return JSON.stringify((await fieldRow("stage")).constraints?.enumOptions);
     },
     /** A pod start's pass over the template's playbooks, as declared. */
     async startUp() {
@@ -489,5 +514,44 @@ describe("a goal already started (control 7, E5)", () => {
       [trackId]
     );
     expect(goal!.criteria[0].statement).toBe(FR.paid);
+  });
+});
+
+describe("an English pod and a template that ships labels", () => {
+  it("a state with no word of its own is left as it is: no label appears on an English pod", async () => {
+    // Mutation: `wordHere` humanizes whenever any layer labels the key (the
+    // record check removed) → "wait" gains the label "Wait" on this English
+    // pod, a change its people never asked for.
+    await podLanguage(null);
+    const s = scenario(6, { wait: true });
+    await s.apply("v-1");
+    const before = await s.optionsJson();
+    expect((await s.options()).wait).toBeUndefined();
+    await s.apply("v-2");
+    expect(await s.optionsJson()).toBe(before);
+  });
+
+  it("the same state, given its French label, goes back to its key's word on a switch to English", async () => {
+    // Mutation: `wordHere` never humanizes (returns null with no own word) →
+    // "En attente" stays on the English pod for good.
+    await podLanguage("fr");
+    const s = scenario(7, { wait: true });
+    await s.apply("v-1");
+    expect((await s.options()).wait).toBe("En attente");
+    await podLanguage("en");
+    await s.apply("v-2");
+    expect((await s.options()).wait).toBe("Wait");
+  });
+
+  it("a version that ships no labels clears the ones the space recorded", async () => {
+    // Mutation: `recordTemplateLabels` returns early on no labels → the
+    // space keeps the older version's words, which an extension still reads.
+    await podLanguage("fr");
+    const s = scenario(8);
+    await s.apply("v-1");
+    expect(await s.recordedLabels()).toMatchObject({ fr: expect.any(Object) });
+    s.dropLabels();
+    await s.apply("v-2");
+    expect(await s.recordedLabels()).toBeUndefined();
   });
 });
