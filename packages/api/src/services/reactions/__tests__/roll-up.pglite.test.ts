@@ -143,10 +143,8 @@ import {
 } from "@synap/jobs/utils/reaction-effects.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { moveStatus } from "../../lifecycle/move-status.js";
-import {
-  REACTION_PROPOSAL_AUTHOR,
-  rollUpReactionEffect,
-} from "../roll-up-effect.js";
+import { rollUpReactionEffect } from "../roll-up-effect.js";
+import { REACTION_PROPOSAL_AUTHOR } from "../proposal-author.js";
 import {
   relationReactionSource,
   relationRollupId,

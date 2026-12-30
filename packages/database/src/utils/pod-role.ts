@@ -26,7 +26,15 @@
  * archived Pod Admin space grants nothing.
  */
 
-import { type SQL, and, eq, exists, inArray, isNull } from "drizzle-orm";
+import {
+  type AnyColumn,
+  type SQL,
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+} from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
   POD_ADMIN_ROLES,
@@ -181,7 +189,7 @@ const livePodAdminSpace = () =>
   );
 
 /** Their own seat, by their own id: an agent holds none, so it is never a pod admin. */
-const adminSeatOf = (userId: string) =>
+const adminSeatOf = (userId: string | AnyColumn) =>
   and(
     eq(workspaceMembers.userId, userId),
     inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
@@ -191,7 +199,7 @@ const adminSeatOf = (userId: string) =>
  * "Is `userId` the pod's owner or an admin" as a predicate, for a query that
  * cannot ask {@link podRoleOf} first. Answers from the space, as the readers.
  */
-export function podAdminWhere(userId: string): SQL {
+export function podAdminWhere(userId: string | AnyColumn): SQL {
   return exists(
     db
       .select({ id: workspaceMembers.id })

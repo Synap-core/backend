@@ -63,8 +63,8 @@ interface AuditEvent {
   workspaceId: string | null;
   source: string;
   correlationId: string | null;
+  /** A fixed list of fields; empty for what people write. */
   data: Record<string, unknown>;
-  metadata?: Record<string, unknown> | null;
 }
 
 /** Rows shown before "Show all". */
@@ -336,7 +336,7 @@ function EventDrawer({
             ]}
           />
 
-          {/* The row as the log holds it: ids, type and payload. */}
+          {/* Ids, type, and the fields the log shows of this event. */}
           <AdvancedPanel
             ids={[
               { label: t("event.type"), value: event.eventType },
@@ -355,7 +355,10 @@ function EventDrawer({
                   ]
                 : []),
             ]}
-            raw={{ data: event.data, metadata: event.metadata }}
+            raw={Object.keys(event.data).length > 0 ? event.data : undefined}
+            explanation={
+              Object.keys(event.data).length > 0 ? undefined : t("event.noData")
+            }
           />
         </div>
       ) : null}

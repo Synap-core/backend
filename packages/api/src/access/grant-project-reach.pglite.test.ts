@@ -184,10 +184,13 @@ beforeAll(async () => {
     `insert into documents (id, title, user_id, workspace_id) values ($1,'p',$3,$4),($2,'n',$3,$4)`,
     [DOC.p, DOC.n, ALICE, W]
   );
+  // `state` as the schema defaults it (`active`, NOT NULL): this file's
+  // tables carry no defaults, and a record's projects are read through live
+  // links only (`liveRelationWhere`).
   const rel = (id: string, s: string, t: string, type: string) =>
     q(
-      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind)
-       values ($1,$2,$3,$4,$5,$6,'entity','entity')`,
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind, state)
+       values ($1,$2,$3,$4,$5,$6,'entity','entity','active')`,
       [id, ALICE, W, s, t, type]
     );
   await rel(REL.bpP, E.p, P, "belongs_to_project");

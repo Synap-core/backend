@@ -349,7 +349,10 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   [
     channels,
     spec("channel", channels, {
-      // A channel bound to a person FOLLOWS the person (channels wave,
+      // Which of its PERSON'S channels a key reads. The person's own floor
+      // (`channelVisibilityWhere`: an outside conversation is private to
+      // whoever has it) is ANDed with this, which only ever narrows it.
+      // A channel bound to a person FOLLOWS the person here (channels wave,
       // founder decision 3, 2026-11-02): a key granted `channel.read` in a
       // space reads the channel of every record that SAME scope reads there,
       // as a document follows its entity. The channel's own stamp is not

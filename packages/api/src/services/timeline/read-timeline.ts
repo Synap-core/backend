@@ -131,6 +131,7 @@ import { personGrantReadPredicate } from "../../access/grant-read.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
 import {
   sessionDevFactWhere,
@@ -894,7 +895,13 @@ export async function readSessionTimelines(
       ).as("rank"),
     })
     .from(proposals)
-    .where(and(inArray(proposals.sessionId, readable), decisionRowsWhere))
+    .where(
+      and(
+        inArray(proposals.sessionId, readable),
+        decisionRowsWhere,
+        ownLibraryProposalWhere(actor.userId)
+      )
+    )
     .as("decisions_ranked");
 
   // The slots' history: the rows the ask doors write on the session.

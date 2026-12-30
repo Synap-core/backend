@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  /** Runs once, between a door's read of a view and its write. */
+  between: null as null | (() => Promise<unknown>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,11 +52,15 @@ vi.mock("@synap/database", async (importOriginal) => {
       emitCompleted: async () => undefined,
     },
     // The REAL ladder, on this PGlite.
-    verifyPermission: (args: Record<string, unknown>) =>
-      (actual.verifyPermission as (a: unknown) => Promise<unknown>)({
-        ...args,
-        db,
-      }),
+    verifyPermission: async (args: Record<string, unknown>) => {
+      const answer = await (
+        actual.verifyPermission as (a: unknown) => Promise<unknown>
+      )({ ...args, db });
+      const between = h.between;
+      h.between = null;
+      await between?.();
+      return answer;
+    },
   };
 });
 vi.mock("../utils/permission-check.js", () => ({
@@ -341,7 +347,7 @@ describe("a view in no space", () => {
   });
 });
 
-describe("what a guest gets today", () => {
+describe("what somebody whose ONLY seat is guest gets today", () => {
   it("of a view in a space: nothing, even a record shared with them", async () => {
     expect(await rows(G, await sharedView(W))).toEqual(new Set());
   });
@@ -393,4 +399,37 @@ describe("no client door sets or drops the mark", () => {
       [SHARE_PIN_KEY]: true,
     });
   });
+
+  it.each([
+    [
+      "update",
+      (id: string) => views(A).update({ id, metadata: { note: "y" } }),
+    ],
+    [
+      "save",
+      (id: string) =>
+        views(A).save({
+          id,
+          content: { version: 1, category: "structured", query: {} },
+          metadata: { note: "y" },
+        }),
+    ],
+    [
+      "reorderEntity",
+      (id: string) => views(A).reorderEntity({ viewId: id, entityId: IN }),
+    ],
+  ])(
+    "views.%s keeps the mark of a share made after it read the view",
+    async (_door, write) => {
+      const id = await insertView(W, null, false);
+      h.between = () =>
+        q(
+          `update views set project_id=$2, exposed_at=now(), metadata = metadata || $3::jsonb where id=$1`,
+          [id, P, JSON.stringify({ [SHARE_PIN_KEY]: true })]
+        );
+      await write(id);
+      expect(h.between).toBeNull(); // non-vacuity: the share landed in between
+      expect((await row(id)).metadata).toHaveProperty(SHARE_PIN_KEY, true);
+    }
+  );
 });

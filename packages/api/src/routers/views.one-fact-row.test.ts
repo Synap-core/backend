@@ -70,6 +70,10 @@ vi.mock("@synap/database", async (importOriginal) => {
         return { returning: async () => [v] };
       },
     }),
+    // A deleted view's copies are stopped with it: none here.
+    update: () => ({
+      set: () => ({ where: () => ({ returning: async () => [] }) }),
+    }),
   };
   return {
     ...actual,

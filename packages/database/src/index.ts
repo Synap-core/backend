@@ -987,6 +987,9 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/team-roles.js";
 export * from "./utils/seat-role-write.js";
+export * from "./utils/outside-conversations.js";
+export * from "./utils/personal-proposal-targets.js";
+export * from "./utils/space-owner.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
 export {

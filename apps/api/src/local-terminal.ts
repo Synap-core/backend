@@ -36,7 +36,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
-import { db, eq, and } from "@synap/database";
+import { db, eq, isNamedOwner } from "@synap/database";
 import { workspaces } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
@@ -64,16 +64,15 @@ function sendJson(ws: WebSocket, payload: object): void {
   }
 }
 
-/** The workspace the shell is scoped to must be the caller's own. */
+/**
+ * The workspace the shell is scoped to must be the caller's own: the person it
+ * is named after, never a second owner.
+ */
 export async function ownsWorkspace(
   workspaceId: string,
   userId: string
 ): Promise<boolean> {
-  const workspace = await db.query.workspaces.findFirst({
-    where: and(eq(workspaces.id, workspaceId), eq(workspaces.ownerId, userId)),
-    columns: { id: true },
-  });
-  return workspace !== undefined;
+  return isNamedOwner(db, workspaceId, userId);
 }
 
 /** Refuse the upgrade with a plain HTTP status: no socket is ever opened. */

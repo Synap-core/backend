@@ -392,6 +392,23 @@ describe("one ask, two renderings", () => {
     });
   });
 
+  it("a yes typed in the thread stands for the Yes tap, as in the room", async () => {
+    const s = await seed();
+    const res = await askInDocument(s, "Keep logs 30 days?", {
+      ask: { mode: "confirm", prompt: "Keep logs 30 days?" },
+    });
+    await projectRoomAsks(s.sessionId);
+    const reply = await postComment({
+      userId: OWNER,
+      parentId: res.rootId,
+      content: "Yes",
+    });
+    expect(reply.answered).toBe("answered");
+    expect((await slotsOf(s.sessionId))[0]!.answer).toMatchObject({
+      value: { type: "confirm", confirmed: true },
+    });
+  });
+
   it("an agent's reply answers nothing; withdrawn, the thread says so (no session room needed)", async () => {
     const s = await seed();
     await q(`update focus_sessions set channel_id = null where id = $1`, [

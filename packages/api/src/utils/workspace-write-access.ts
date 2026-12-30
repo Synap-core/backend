@@ -9,7 +9,7 @@
  * different workspace's row (matched by id).
  *
  *   - workspace row  → caller must be an editor+ member of THAT workspace.
- *     With NO member row at all, its owner (`workspaces.owner_id`) writes: a
+ *     With NO member row at all, its owner (`ownsSpace`) writes: a
  *     missing member row is a data repair, not a permission (founder Q-A1,
  *     2026-10-26). A member row is the authority when there is one: an owner
  *     demoted to viewer does not write.
@@ -37,12 +37,10 @@
 
 import { TRPCError } from "@trpc/server";
 import {
-  eq,
   getWorkspaceMembership,
+  ownsSpace,
   personOfOwner,
-  workspaces,
 } from "@synap/database";
-import type { SQL } from "drizzle-orm";
 import { assertTeamRoleMayWrite } from "./team-role-write-check.js";
 // The write floor's role set is SHARED with the clients' space pickers
 // (`@synap-core/types/workspaces`) — one rule, never a mirror (FX-F3).
@@ -88,7 +86,7 @@ async function assertFloor(
     );
     const allowed = membership
       ? isSpaceWriteRole(membership.role)
-      : await ownsWorkspace(db, row.workspaceId, userId);
+      : await ownsSpace(db, row.workspaceId, userId);
     if (!allowed) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -118,28 +116,4 @@ async function assertFloor(
     code: "FORBIDDEN",
     message: "This resource is system-managed and not editable here.",
   });
-}
-
-/** Read through the caller's `db` (a transaction stays one), as `getWorkspaceMembership`. */
-interface WorkspaceOwnerReader {
-  query: {
-    workspaces: {
-      findFirst(q: {
-        where: SQL;
-        columns: { ownerId: true };
-      }): Promise<{ ownerId: string | null } | undefined>;
-    };
-  };
-}
-
-async function ownsWorkspace(
-  db: unknown,
-  workspaceId: string,
-  userId: string
-): Promise<boolean> {
-  const ws = await (db as WorkspaceOwnerReader).query.workspaces.findFirst({
-    where: eq(workspaces.id, workspaceId),
-    columns: { ownerId: true },
-  });
-  return ws?.ownerId === userId;
 }

@@ -231,3 +231,32 @@ describe("listAuditLogs — the went-through-without-a-proof lens", () => {
     expect(ids(inRange)).toEqual([]);
   });
 });
+
+describe("listAuditLogs — what it says of an event", () => {
+  it("the fields of a key's change, none of a record's", async () => {
+    const at = "2026-09-05T12:00:00.000Z";
+    for (const [id, subject, data] of [
+      ["k9", "api_keys", { keyName: "Laptop", keyHash: "kept-here" }],
+      ["e9", "entity", { title: "kept-here", workspaceId: POD_ADMIN_WS }],
+    ] as const)
+      await h.client!.query(
+        `insert into events (id, type, subject_type, subject_id, user_id, data, metadata, source, timestamp)
+         values ($1, $2, $3, $1, $4, $5::jsonb, '{"note":"kept-here"}'::jsonb, 'api', $6)`,
+        [id, `${subject}.update.completed`, subject, ADMIN, data, at]
+      );
+    const { events } = await admin().listAuditLogs({
+      fromDate: "2026-09-05T00:00:00.000Z",
+      toDate: "2026-09-06T00:00:00.000Z",
+    });
+    const byId = new Map(events.map((e) => [e.id, e]));
+    expect(byId.get("k9")?.data).toEqual({ keyName: "Laptop" });
+    // The record's row still says who, what, when and in which space.
+    expect(byId.get("e9")).toMatchObject({
+      data: {},
+      userId: ADMIN,
+      subjectType: "entity",
+      workspaceId: POD_ADMIN_WS,
+    });
+    expect(JSON.stringify(events)).not.toContain("kept-here");
+  });
+});

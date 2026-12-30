@@ -10,7 +10,7 @@
  *   - `isFacetVisibleForLens` + `resolveViewerSharedRoleIds` (proposal review).
  *
  * The rule: a pod-wide entity wearing a LIVE pod-wide facet is readable by a
- * POD MEMBER only when the facet's ROLE is granted to a space that member
+ * person only when the facet's ROLE is granted to a space that person
  * belongs to (a `space_access` row, or the role's own owning
  * workspace). Never by every pod member. The owner floor is unchanged, so a
  * solo pod reads exactly what it read before.
@@ -19,7 +19,9 @@
  *   OWNER    — pod owner, authored everything.
  *   GRANTED  — pod member, member of WS_A (client is granted to WS_A).
  *   OUTSIDER — pod member, member of WS_B only (owns-role grant for ROLE_B).
- *   NONPOD   — member of WS_A but NO pod_members row → nothing shared.
+ *   SEATED   — member of WS_A with NO pod_members row (invited to that one
+ *              space) → reads what GRANTED reads. Who else reads and who does
+ *              not: `seat-sees-shared-roles.pglite.test.ts`.
  *
  * What this CANNOT see: production Postgres constraints (tables are generated
  * from the Drizzle definitions without FKs/NOT NULL/enums).
@@ -66,7 +68,7 @@ import { loadReadableDocument } from "../utils/document-edit-access.js";
 const OWNER = "vis-b-owner";
 const GRANTED = "vis-b-granted";
 const OUTSIDER = "vis-b-outsider";
-const NONPOD = "vis-b-nonpod";
+const SEATED = "vis-b-seated";
 
 const WS_A = randomUUID();
 const WS_B = randomUUID();
@@ -157,7 +159,7 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
 
-  for (const u of [OWNER, GRANTED, OUTSIDER, NONPOD]) {
+  for (const u of [OWNER, GRANTED, OUTSIDER, SEATED]) {
     await q(`insert into users (id, email) values ($1, $2)`, [
       u,
       `${u}@x.test`,
@@ -181,7 +183,7 @@ beforeAll(async () => {
       WS_B,
       OUTSIDER,
       randomUUID(),
-      NONPOD,
+      SEATED,
     ]
   );
   await q(
@@ -273,10 +275,13 @@ describe("decision B — a shared role shares its entity only with the spaces it
     expect(await readable(OUTSIDER, D_B)).toBe(true);
   });
 
-  it("member of a granted space who is NOT a pod member: nothing shared (pod_members conjunct)", async () => {
-    expect(await seen(NONPOD, entities)).toEqual([]);
-    expect(await seen(NONPOD, entityFacets)).toEqual([]);
-    expect(await readable(NONPOD, D_CLIENT)).toBe(false);
+  it("member of a granted space with no pod_members row: the seat is enough", async () => {
+    expect(await seen(SEATED, entities)).toEqual([E_CLIENT]);
+    expect(await seen(SEATED, entityFacets)).toEqual(
+      sorted(F_CLIENT, F_DETACHED)
+    );
+    expect(await readable(SEATED, D_CLIENT)).toBe(true);
+    expect(await readable(SEATED, D_B)).toBe(false);
   });
 
   it("in-memory twin (proposal review) agrees with the SQL floor", async () => {
@@ -290,7 +295,7 @@ describe("decision B — a shared role shares its entity only with the spaces it
       { id: F_SYS, workspaceId: null, userId: OWNER, profileId: ROLE_SYS },
       { id: F_B, workspaceId: null, userId: OWNER, profileId: ROLE_B },
     ];
-    for (const u of [OWNER, GRANTED, OUTSIDER, NONPOD]) {
+    for (const u of [OWNER, GRANTED, OUTSIDER, SEATED]) {
       const shared = await resolveViewerSharedRoleIds(db, u);
       const inMemory = facets
         .filter((f) => isFacetVisibleForLens(f, null, u, shared))

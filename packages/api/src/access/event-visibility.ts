@@ -22,6 +22,11 @@
  *     both projects: it is visible only to a reader who can see each one that
  *     still exists ({@link eventProjectLinkFloor}), its own author included.
  *
+ *  4. CONVERSATION floor. An event about a message (it can carry the message)
+ *     is visible only to a reader of its channel
+ *     ({@link eventConversationFloor}): the space it is stamped with does not
+ *     open somebody's correspondence.
+ *
  * There is no admin branch. Owning a workspace grants that workspace's events,
  * never the pod's. A pod admin's audit of apps and computers is its own narrow
  * rule (`adminAuditEventWhere`), read only by a pod-admin door.
@@ -46,6 +51,7 @@ import {
 } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
+  channels,
   events,
   focusSessions,
   projects,
@@ -55,6 +61,9 @@ import {
 import { uuidFromTextSql } from "@synap/database";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import { channelVisibilityWhere } from "../utils/channel-visibility.js";
+import { AI_DECISION } from "../lib/ai-events.js";
+import { CAPABILITY_RUN_EVENT_KIND } from "../services/runs/capability-run-where.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { AccessContext } from "./context.js";
@@ -123,7 +132,8 @@ export function eventVisibleWhere(
     notInArray(events.type, [...OWN_READER_EVENT_TYPES]),
     workspaceFloor,
     eventSessionFloor(reader, narrowing),
-    eventProjectLinkFloor(userId)
+    eventProjectLinkFloor(userId),
+    eventConversationFloor(userId)
   )!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
@@ -161,6 +171,45 @@ function eventProjectLinkFloor(userId: string): SQL {
         hiddenEnd(sql`${events.data}->>'fromId'`),
         hiddenEnd(sql`${events.data}->>'toId'`)
       )!
+    )
+  )!;
+}
+
+/** Subject types whose events are about one message. */
+const MESSAGE_FACT_SUBJECTS = ["external_message", "channel_message"] as const;
+
+/** Event types about one message whose subject is the channel. */
+const MESSAGE_FACT_TYPES = ["message.received", "message.sent"] as const;
+
+/**
+ * The CONVERSATION floor: an event about a message (`external_message.*`,
+ * `channel_message.*`, `message.received`, `message.sent`), only when it is the
+ * reader's own or they read the channel it names, by the one channel floor. One
+ * that names no channel is its owner's alone (fails closed), and so is a direct
+ * capability run, which keeps what it answered (a chat it read, for one). Every
+ * other event passes on its own columns, with no probe.
+ */
+function eventConversationFloor(userId: string): SQL {
+  return or(
+    eq(events.userId, userId),
+    and(
+      sql`coalesce(${events.subjectType}, '') NOT IN (${sql.join(
+        MESSAGE_FACT_SUBJECTS.map((s) => sql`${s}`),
+        sql`, `
+      )})`,
+      notInArray(events.type, [...MESSAGE_FACT_TYPES]),
+      sql`NOT (coalesce(${events.subjectType}, '') = ${AI_DECISION} AND coalesce(${events.data}->>'kind', '') = ${CAPABILITY_RUN_EVENT_KIND})`
+    ),
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(channels)
+        .where(
+          and(
+            eq(channels.id, uuidFromTextSql(sql`${events.data}->>'channelId'`)),
+            channelVisibilityWhere(userId)
+          )
+        )
     )
   )!;
 }
