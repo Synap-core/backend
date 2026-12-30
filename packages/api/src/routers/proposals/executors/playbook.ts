@@ -23,6 +23,7 @@ import {
   movedOnSentence,
   subjectsMovedOn,
 } from "../../../services/playbooks/start-moved-on.js";
+import { discardProposalSourceBlob } from "../../../utils/store-entity-source-blob.js";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
 // @synap/database — the database package's `ensure-external-channel.ts` says so
@@ -820,7 +821,7 @@ export function registerPlaybookExecutors(): void {
           });
       if (movedOn.length > 0 && movedOn.length === asked.length) {
         // The bell is cleared by the move itself (`settle_proposal`).
-        await transitionProposal(db, {
+        const [ended] = await transitionProposal(db, {
           to: ProposalStatus.EXPIRED,
           from: UNDECIDED_PROPOSAL_STATUSES,
           ended: { reason: "lifecycle_move" },
@@ -829,7 +830,16 @@ export function registerPlaybookExecutors(): void {
             eq(proposals.id, input.proposalId),
             isNull(proposals.externalDispatchedAt)
           ),
-        });
+        }).returning({ data: proposals.data });
+        // The move is committed (`db`, no transaction). A rule's run request
+        // stages no file today; every door that ends a request discards.
+        if (ended) {
+          await discardProposalSourceBlob({
+            database: db,
+            userId: alreadyDone?.createdBy ?? null,
+            proposalData: ended.data,
+          });
+        }
         return {
           success: false,
           effect: {
