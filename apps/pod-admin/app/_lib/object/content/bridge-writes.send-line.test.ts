@@ -170,6 +170,13 @@ describe("send_line → sendLine.send", () => {
         "BAD_REQUEST",
       ],
       ["NOT_FOUND", null, "That conversation was not found.", "NOT_FOUND"],
+      // Decided before anything is stored: it proves nothing was sent.
+      [
+        "PRECONDITION_FAILED",
+        "SEND_LINE_NO_ROOM",
+        "No room. Nothing was sent.",
+        "BAD_REQUEST",
+      ],
       [
         "CONFLICT",
         "SEND_LINE_QUESTION_NOT_OPEN",
@@ -207,11 +214,6 @@ describe("send_line → sendLine.send", () => {
         throw new TypeError("Failed to fetch");
       },
       refusal("INTERNAL_SERVER_ERROR", null, "Something broke"),
-      refusal(
-        "PRECONDITION_FAILED",
-        "SEND_LINE_NO_ROOM",
-        "No room. Nothing was sent."
-      ),
       refusal("TIMEOUT", null, "Timed out"),
     ]) {
       const { client } = recording(fail);

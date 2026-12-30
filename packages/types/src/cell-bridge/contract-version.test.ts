@@ -267,9 +267,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
-  // 70: TODO(frame contract 70): record the sha256 this test's failure message
-  // prints ("the contract changed: bump ... and record <hash>") from CI's run;
-  // the Mac runs no tests. Until then the shape test below is red on purpose.
+  // 70: printed by this test in backend#3158's draft run.
+  70: "2287d44e884f802bd23d5a8f1fc8cb08244a9292346d7e9e961b764c797607a0",
 };
 
 describe("the frame contract's version", () => {
