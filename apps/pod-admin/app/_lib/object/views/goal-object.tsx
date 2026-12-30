@@ -844,6 +844,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   lead={goal.lead}
                   closed={closed}
                   quietSend={layout.primary !== null}
+                  viewerId={viewerId}
+                  inNeedsYou={ready?.work.asks.map((a) => a.sessionId) ?? []}
                   sessions={
                     ready
                       ? ready.rows.map((r) => ({

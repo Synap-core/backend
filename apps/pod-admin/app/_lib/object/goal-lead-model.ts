@@ -14,6 +14,8 @@ export interface LeadMessage {
   id: string;
   role: string;
   authorType?: string | null;
+  /** Who wrote it, as an id (a person's own, compared with the reader's). */
+  userId?: string | null;
   metadata?: unknown;
   content: string;
   timestamp: Date | string;
@@ -33,10 +35,7 @@ export function isPersonMessage(m: LeadMessage): boolean {
 export interface LeadWord {
   /** The newest message an agent wrote, or null when none is in the read. */
   agent: LeadMessage | null;
-  /**
-   * That message is an open question: the page's Needs you draws it, so it is
-   * never drawn twice here.
-   */
+  /** That message is a question still open. */
   asking: boolean;
   /** The person's newest message sent after `agent`: not answered yet. */
   waiting: LeadMessage | null;
@@ -52,6 +51,20 @@ export function leadWord(newestFirst: readonly LeadMessage[]): LeadWord {
     asking: agent !== null && openRoomQuestion(newestFirst)?.id === agent.id,
     waiting: newer.find(isPersonMessage) ?? null,
   };
+}
+
+/**
+ * The question a line may answer from here: the pod's own open question (it
+ * says which kind a line may answer), when it is the word drawn right above.
+ */
+export function answerableHere(
+  word: LeadWord,
+  question: { id: string; kind: string } | null | undefined
+): string | null {
+  if (!word.asking || !word.agent) return null;
+  return question?.kind === "question" && question.id === word.agent.id
+    ? question.id
+    : null;
 }
 
 /** A word longer than this is clamped, with a way to read it whole. */
@@ -161,21 +174,25 @@ export function deliveryKey(delivery: string): (typeof DELIVERY_KEY)[Delivery] {
 /** The id of the attempt in flight: the text it carries, and the id it was sent under. */
 export interface Attempt {
   text: string;
+  /** The question it answers, or null: sent beside. */
+  answering: string | null;
   id: string;
 }
 
 /**
  * The id a send of `text` goes out under: the previous attempt's when it was
- * the same words (a retry of a send that may have landed), else a new one.
+ * the same words to the same end (a retry of a send that may have landed),
+ * else a new one: the same words as an answer are another message.
  * The server keeps ONE message per id, so a retry never says it twice.
  */
 export function attemptFor(
   previous: Attempt | null,
   text: string,
+  answering: string | null,
   mint: () => string
 ): Attempt {
   const words = text.trim();
-  return previous && previous.text === words
+  return previous?.text === words && previous.answering === answering
     ? previous
-    : { text: words, id: mint() };
+    : { text: words, answering, id: mint() };
 }

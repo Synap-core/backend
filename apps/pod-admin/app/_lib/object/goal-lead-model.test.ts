@@ -184,18 +184,27 @@ describe("attemptFor — a retry of the same words reuses its id", () => {
   let n = 0;
   const mint = () => `id-${++n}`;
   it("mints for the first send", () => {
-    expect(attemptFor(null, "hello", mint)).toEqual({
+    expect(attemptFor(null, "hello", null, mint)).toEqual({
+      answering: null,
       text: "hello",
       id: "id-1",
     });
   });
+  it("the same words sent as an answer are another message", () => {
+    const beside = attemptFor(null, "EU", null, mint);
+    const answer = attemptFor(beside, "EU", "q", mint);
+    expect(answer).not.toBe(beside);
+    expect(answer.answering).toBe("q");
+    expect(attemptFor(answer, "EU", "q", mint)).toBe(answer);
+  });
+
   it("keeps the id for the same text, even with stray spaces", () => {
-    const first = attemptFor(null, "hello", mint);
-    expect(attemptFor(first, "  hello \n", mint)).toBe(first);
+    const first = attemptFor(null, "hello", null, mint);
+    expect(attemptFor(first, "  hello \n", null, mint)).toBe(first);
   });
   it("mints a new id for other words", () => {
-    const first = attemptFor(null, "hello", mint);
-    const second = attemptFor(first, "hello again", mint);
+    const first = attemptFor(null, "hello", null, mint);
+    const second = attemptFor(first, "hello again", null, mint);
     expect(second.id).not.toBe(first.id);
     expect(second.text).toBe("hello again");
   });

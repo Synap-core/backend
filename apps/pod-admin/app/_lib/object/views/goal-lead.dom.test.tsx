@@ -6,7 +6,8 @@
  * room nobody wrote in, a failed read, a closed goal, a long word, an open
  * question drawn once), the one composer (the line says who gets it, the same
  * clientRequestId on a retry of the same words, the text kept on failure, a
- * sentence for each of the five deliveries, `answering` always null, Send not
+ * sentence for each of the five deliveries, a question answered only by the
+ * Answer button, Send not
  * filled when another primary shows), and who leads (a menu of the goal's
  * ACTIVE sessions only, none when there are none).
  *
@@ -154,10 +155,18 @@ const agent = (id: string, content: string, extra: object = {}) => ({
   timestamp: NOW,
   ...extra,
 });
-const person = (id: string, content: string) => ({
+const ME = "me";
+const LEAD = {
+  sessionId: "s-lead",
+  title: "The lead",
+  channelId: null,
+  status: "active",
+};
+const person = (id: string, content: string, userId = ME) => ({
   id,
   role: "user",
   authorType: "human",
+  userId,
   content,
   timestamp: NOW,
 });
@@ -173,6 +182,8 @@ function Harness(props: Props) {
       lead={null}
       closed={false}
       quietSend={false}
+      viewerId={ME}
+      inNeedsYou={[]}
       sessions={[]}
       control={control as LeadControl}
       {...props}
@@ -272,10 +283,49 @@ describe("the lead's latest word", () => {
     h.messages = [
       agent("q", "EU or US?", { metadata: { roomPost: { kind: "question" } } }),
     ];
-    await mount();
+    await mount({ lead: LEAD, inNeedsYou: [LEAD.sessionId] });
     expect(text()).toContain(en["goal.lead.asking"]);
     expect(text()).not.toContain("EU or US?");
     expect(host.querySelector('[data-testid="goal-lead-word"]')).toBeNull();
+  });
+
+  it("a question Needs you does not show is drawn here, and only Answer answers it", async () => {
+    h.messages = [
+      agent("q", "EU or US?", { metadata: { roomPost: { kind: "question" } } }),
+    ];
+    h.preview = { holder: null, question: { id: "q", kind: "question" } };
+    await mount({ lead: LEAD, inNeedsYou: ["another-session"] });
+    expect(text()).toContain("EU or US?");
+    expect(text()).toContain(en["goal.lead.question"]);
+    expect(text()).not.toContain(en["goal.lead.asking"]);
+    expect(button(en["goal.lead.send"])).toBeUndefined();
+
+    await type("Tell me more");
+    await press(button(en["goal.lead.beside"])!);
+    await type("EU");
+    await press(button(en["goal.lead.answer"])!);
+    expect(h.sent.map((s) => s["answering"])).toEqual([null, "q"]);
+  });
+
+  it("a question a line may not answer has no Answer button", async () => {
+    h.messages = [
+      agent("q", "Approve it?", {
+        metadata: { roomPost: { kind: "question" } },
+      }),
+    ];
+    h.preview = { holder: null, question: { id: "q", kind: "commitment" } };
+    await mount();
+    expect(text()).toContain("Approve it?");
+    expect(button(en["goal.lead.answer"])).toBeUndefined();
+    expect(button(en["goal.lead.send"])).toBeDefined();
+  });
+
+  it("another person's words are never signed You", async () => {
+    h.messages = [person("p", "Where are we?", "somebody-else")];
+    await mount();
+    const line = host.querySelector('[data-testid="goal-lead-mine"]')!;
+    expect(line.textContent).toContain(en["goal.lead.byPerson"]);
+    expect(line.textContent).not.toContain(en["goal.lead.byYou"]);
   });
 
   it("the person's own line waits, marked, until the lead answers", async () => {

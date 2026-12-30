@@ -9,8 +9,9 @@
  * the goal's room read through `chat.getMessages` and drawn by the console's
  * one content renderer (`ContentBody`); the line goes through `sendLine`
  * (`preview` says who gets it, `send` stores it and says what became of it,
- * `answering` always null: an open question is answered in Needs you, where it
- * is drawn, never here); who leads is `tracks.get`'s `lead`, changed through
+ * `answering` is null unless the person presses "Answer" on the open question
+ * drawn right above; a question of the lead that Needs you shows is answered
+ * there, and only named here); who leads is `tracks.get`'s `lead`, changed through
  * `tracks.setLead` (the one door, `setSessionHold`). The decisions (which
  * message is the word, which sentence, whether the composer shows) are
  * `goal-lead-model.ts`'s.
@@ -49,6 +50,7 @@ import { BesideFirstLink } from "../../beside/beside-door";
 import { ContentBody } from "../content/content-block";
 import { objectPage, prepareContent } from "../content/markdown-model";
 import {
+  answerableHere,
   attemptFor,
   chargeChoices,
   composerShows,
@@ -103,7 +105,12 @@ export function useLeadControl(goalId: string): LeadControl {
       } else if (result.status === "proposed") {
         addToast({ title: t("goal.lead.charge.proposed"), color: "default" });
       } else {
-        addToast({ title: t("goal.lead.charge.refused"), color: "danger" });
+        addToast({
+          title: t(
+            lead ? "goal.lead.charge.refused" : "goal.lead.release.refused"
+          ),
+          color: "danger",
+        });
       }
     } catch (err) {
       if (redirectToLoginIfUnauthorized(err as never)) return;
@@ -144,6 +151,8 @@ export function GoalLeadBlock({
   lead,
   closed,
   quietSend,
+  viewerId,
+  inNeedsYou,
   sessions,
   control,
 }: {
@@ -154,6 +163,10 @@ export function GoalLeadBlock({
   closed: boolean;
   /** Another primary button shows on the page: Send is not filled. */
   quietSend: boolean;
+  /** Who is looking, so that only their own words are theirs. */
+  viewerId: string | null;
+  /** Sessions whose asks the page's Needs you draws. */
+  inNeedsYou: readonly string[];
   /** The goal's sessions as the page read them; null while unread or failed. */
   sessions: ReadonlyArray<{ id: string; status: string; title: string }> | null;
   control: LeadControl;
@@ -167,6 +180,10 @@ export function GoalLeadBlock({
     { enabled: reading, retry: false }
   );
   useReauthOnUnauthorized(messages.error);
+  const preview = trpc.sendLine.preview.useQuery(
+    { target: { kind: "track", id: goalId } },
+    { enabled: composerShows(block), retry: false, staleTime: 15_000 }
+  );
   /** The line just sent, drawn until the read shows it. */
   const [echo, setEcho] = useState<{ id: string; text: string } | null>(null);
   if (block === "hidden") return null;
@@ -201,11 +218,16 @@ export function GoalLeadBlock({
       ? ({
           id: echo.id,
           role: "user",
+          userId: viewerId,
           content: echo.text,
           timestamp: new Date().toISOString(),
         } satisfies LeadMessage)
       : null);
   const nobodySpoke = !word.agent && !waiting;
+  /** Drawn once: in Needs you when that section has the lead's ask, else here. */
+  const askedAbove = Boolean(
+    word.asking && lead && inNeedsYou.includes(lead.sessionId)
+  );
 
   return (
     <SectionCard
@@ -231,7 +253,7 @@ export function GoalLeadBlock({
           />
         ) : (
           <>
-            {word.asking ? (
+            {askedAbove ? (
               <p
                 className="type-meta text-foreground/75"
                 data-testid="goal-lead-asking"
@@ -242,13 +264,18 @@ export function GoalLeadBlock({
               <Word
                 message={word.agent}
                 byline={t("goal.lead.byAgent")}
+                note={word.asking ? t("goal.lead.question") : undefined}
                 data-testid="goal-lead-word"
               />
             ) : null}
             {waiting && (
               <Word
                 message={waiting}
-                byline={t("goal.lead.byYou")}
+                byline={t(
+                  viewerId !== null && waiting.userId === viewerId
+                    ? "goal.lead.byYou"
+                    : "goal.lead.byPerson"
+                )}
                 note={t("goal.lead.waiting")}
                 data-testid="goal-lead-mine"
               />
@@ -268,6 +295,10 @@ export function GoalLeadBlock({
           <Composer
             goalId={goalId}
             quietSend={quietSend}
+            to={preview.data ? previewLine(preview.data) : null}
+            question={
+              askedAbove ? null : answerableHere(word, preview.data?.question)
+            }
             onSent={async (sent) => {
               setEcho(sent);
               await Promise.all([
@@ -401,10 +432,16 @@ function Word({
 function Composer({
   goalId,
   quietSend,
+  to,
+  question,
   onSent,
 }: {
   goalId: string;
   quietSend: boolean;
+  /** Who gets the line; null while unread or when the read failed. */
+  to: ReturnType<typeof previewLine> | null;
+  /** The open question drawn above that a line may answer. */
+  question: string | null;
   onSent: (sent: { id: string; text: string }) => Promise<void>;
 }) {
   const t = useT(GOAL_LEAD_CATALOGS);
@@ -414,17 +451,12 @@ function Composer({
   >(null);
   /** The attempt in flight: a retry of the same words goes out under its id. */
   const attempt = useRef<Attempt | null>(null);
-  const preview = trpc.sendLine.preview.useQuery(
-    { target: { kind: "track", id: goalId } },
-    { retry: false, staleTime: 15_000 }
-  );
   const send = trpc.sendLine.send.useMutation();
-  const to = preview.data ? previewLine(preview.data) : null;
 
-  const submit = async () => {
+  const submit = async (answering: string | null) => {
     const words = text.trim();
     if (!words || send.isPending) return;
-    const current = attemptFor(attempt.current, words, () =>
+    const current = attemptFor(attempt.current, words, answering, () =>
       globalThis.crypto.randomUUID()
     );
     attempt.current = current;
@@ -434,8 +466,8 @@ function Composer({
         target: { kind: "track", id: goalId },
         text: current.text,
         clientRequestId: current.id,
-        // An open question is answered in Needs you, never by accident here.
-        answering: null,
+        // A question is answered only by the "Answer" button, never by accident.
+        answering: current.answering,
       });
       attempt.current = null;
       setText("");
@@ -478,10 +510,21 @@ function Composer({
           variant={quietSend ? "flat" : "solid"}
           isLoading={send.isPending}
           isDisabled={text.trim().length === 0}
-          onPress={() => void submit()}
+          onPress={() => void submit(question)}
         >
-          {t("goal.lead.send")}
+          {t(question ? "goal.lead.answer" : "goal.lead.send")}
         </Button>
+        {question && (
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            isDisabled={text.trim().length === 0 || send.isPending}
+            onPress={() => void submit(null)}
+          >
+            {t("goal.lead.beside")}
+          </Button>
+        )}
         {receipt && (
           <p
             role={receipt === "failed" ? "alert" : "status"}
