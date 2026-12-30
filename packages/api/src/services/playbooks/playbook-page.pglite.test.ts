@@ -70,6 +70,7 @@ import {
   pgliteSchemaDdl,
 } from "../../__tests__/pglite-ddl.js";
 import { PackageApplySchema } from "../../routers/hub-protocol/rest/packages.js";
+import { findHomePlaybook } from "../focus-sessions/import-run-made.js";
 import { applyPackagePostWorkspace } from "../package-apply-post-workspace.js";
 import { replaceDetailCellLook } from "../surfaces/attach.js";
 import { workspaceToPackageDefinition } from "../workspace-to-package-definition.js";
@@ -280,6 +281,23 @@ describe("a playbook's page travels", () => {
       expect.objectContaining({ status: "left" }),
     ]);
     expect(await pagesOf(id)).toEqual([`cell:${SLUG}:start`]);
+  });
+
+  it("the import page invites to the playbook with the key, else to one made by hand", async () => {
+    const { db } = await import("@synap/database");
+    const byHand = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor) values ($1,$2,$3,'Make a surface','Mine','active','is-agent')`,
+      [byHand, await newSpace(), PERSON]
+    );
+    expect(await findHomePlaybook(db, PERSON)).toBe(byHand);
+    const ws = await newSpace();
+    await install(ws, {
+      playbooks: [
+        { name: "Make a page", key: "make-a-surface", goalTemplate: "g" },
+      ],
+    });
+    expect(await findHomePlaybook(db, PERSON)).toBe(await playbookIn(ws));
   });
 
   it("a page whose cell the package does not ship is refused, by name", () => {
