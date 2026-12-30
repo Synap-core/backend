@@ -16,6 +16,9 @@ import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   spaceNames: [] as string[],
+  // One object per mount, as the query client gives: a new one at each render
+  // would re-run the form's read effect for ever.
+  preview: null as unknown,
   apps: { data: [] as unknown[], isError: false },
 }));
 
@@ -33,15 +36,7 @@ vi.mock("../../../lib/trpc", () => ({
     workspaces: {
       previewInvite: {
         useQuery: () => ({
-          data: {
-            expired: false,
-            type: "pod",
-            inviterName: "Ada Owner",
-            role: "member",
-            email: "grace@example.test",
-            expiresAt: new Date(Date.now() + 86_400_000),
-            spaceNames: h.spaceNames,
-          },
+          data: h.preview,
           isLoading: false,
           isError: false,
           refetch: async () => undefined,
@@ -102,6 +97,15 @@ const tick = () =>
   });
 
 async function joined() {
+  h.preview = {
+    expired: false,
+    type: "pod",
+    inviterName: "Ada Owner",
+    role: "member",
+    email: "grace@example.test",
+    expiresAt: new Date(Date.now() + 86_400_000),
+    spaceNames: h.spaceNames,
+  };
   await act(async () => {
     root.render(createElement(AcceptForm, { token: "t", cloudSignIn: false }));
   });
