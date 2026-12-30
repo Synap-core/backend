@@ -6,16 +6,12 @@
  * sized and stored like every other page. What makes it "made from" a
  * document is `documents.metadata.madeFrom` (no new column, no new table):
  *
- *   madeFrom: { documentId, revision, versionId, recipe, lang, pageRevision }
+ *   madeFrom: { documentId, revision, recipe, lang, pageRevision }
  *   (recipe: { type, template, settings })
  *
  * `revision` is the source's `contentRevision` the page was drawn from. The
  * page is out of date ("source changed") exactly when the source's current
  * `contentRevision` is greater than it (`isSourceChanged`).
- *
- * An ordinary save keeps no version, so the source's text at that revision
- * would be gone with the next one: it is kept as a version when the page is
- * made (`keepSource`), and `versionId` names it.
  *
  * (A page made before recipes stored one `look`; it reads as its recipe.)
  *
@@ -29,9 +25,6 @@
  */
 
 import {
-  DocumentRevisionConflictError,
-  DocumentWriteTargetError,
-  INHERIT_LAST_AUTHOR,
   and,
   claimDocumentRevision,
   createHtmlPage,
@@ -71,11 +64,6 @@ export interface MadeFrom {
   documentId: string;
   /** The source's `contentRevision` the page was drawn from. */
   revision: number;
-  /**
-   * The source's version that holds the text the page was drawn from. Null
-   * for a page made before this was kept, or when the source moved meanwhile.
-   */
-  versionId: string | null;
   recipe: PageRecipe;
   /** The language of the template's own words. */
   lang: PageLanguage;
@@ -101,16 +89,8 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
   if (typeof metadata !== "object" || metadata === null) return null;
   const raw = (metadata as Record<string, unknown>).madeFrom;
   if (typeof raw !== "object" || raw === null) return null;
-  const {
-    documentId,
-    revision,
-    versionId,
-    recipe,
-    look,
-    lang,
-    pageRevision,
-    paper,
-  } = raw as Record<string, unknown>;
+  const { documentId, revision, recipe, look, lang, pageRevision, paper } =
+    raw as Record<string, unknown>;
   if (typeof documentId !== "string" || typeof revision !== "number") {
     return null;
   }
@@ -122,7 +102,6 @@ export function readMadeFrom(metadata: unknown): MadeFrom | null {
     read && {
       documentId,
       revision,
-      versionId: typeof versionId === "string" ? versionId : null,
       recipe: read,
       lang: isPageLanguage(lang) ? lang : "en",
       pageRevision: typeof pageRevision === "number" ? pageRevision : null,
@@ -184,39 +163,6 @@ export interface MakePageResult {
   outcome: "created" | "regenerated";
 }
 
-/** What the source's history says of a version kept for a page. */
-const SOURCE_KEPT_MESSAGE = "Kept when a page was made from it";
-
-/**
- * The source's text as the page is drawn from it, kept in its history: the
- * last version when nothing was saved since, else a new one, under the name of
- * who wrote it. No content is written and the revision does not move. Null
- * when it cannot be (the source moved meanwhile, or its text is stored
- * elsewhere): the page is made all the same.
- */
-async function keepSource(
-  tx: Parameters<typeof claimDocumentRevision>[0],
-  source: Pick<MakePageSource, "id" | "contentRevision">
-): Promise<string | null> {
-  try {
-    const kept = await claimDocumentRevision(
-      tx,
-      source.id,
-      source.contentRevision,
-      INHERIT_LAST_AUTHOR,
-      { checkpoint: { message: SOURCE_KEPT_MESSAGE }, skipIfUnchanged: true }
-    );
-    return kept.contentVersionId;
-  } catch (error) {
-    if (
-      error instanceof DocumentRevisionConflictError ||
-      error instanceof DocumentWriteTargetError
-    )
-      return null;
-    throw error;
-  }
-}
-
 /** The page was changed by hand, and the caller did not say to replace that. */
 export class PageEditedError extends Error {
   constructor() {
@@ -261,13 +207,9 @@ export async function makePageFromDocument(input: {
   });
   // The size cap and the door's refusals, BEFORE anything is written.
   assertHtmlPage({ content });
-  const madeAt = (
-    pageRevision: number,
-    versionId: string | null
-  ): MadeFrom => ({
+  const madeAt = (pageRevision: number): MadeFrom => ({
     documentId: source.id,
     revision: source.contentRevision,
-    versionId,
     recipe,
     lang,
     pageRevision,
@@ -306,7 +248,6 @@ export async function makePageFromDocument(input: {
 
   if (!existing && input.pageId) throw new PageNotFoundError();
   if (!existing) {
-    const versionId = await db.transaction((tx) => keepSource(tx, source));
     const page = await createDocumentOwingFact(
       db,
       {
@@ -320,7 +261,7 @@ export async function makePageFromDocument(input: {
           workspaceId: source.workspaceId,
           title: source.title,
           content,
-          metadata: { madeFrom: madeAt(FIRST_REVISION, versionId) },
+          metadata: { madeFrom: madeAt(FIRST_REVISION) },
           provenance: { createdByKind: "human" },
         }),
       (doc) => doc.id
@@ -349,7 +290,6 @@ export async function makePageFromDocument(input: {
     ) {
       throw new PageEditedError();
     }
-    const versionId = await keepSource(tx, source);
     const owedUpdate = await oweEvent(tx, {
       subjectType: "document",
       action: "update",
@@ -379,7 +319,7 @@ export async function makePageFromDocument(input: {
       .update(documents)
       .set({
         updatedAt: new Date(),
-        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision, versionId), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
+        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
       })
       .where(eq(documents.id, existing.id));
     return { owed: owedUpdate };

@@ -413,7 +413,7 @@ describe("a text and its document", () => {
   const src = (q: PageLayout, id = "a") =>
     (placeOf(q, id)?.block as TextBlock | undefined)?.source;
 
-  it("moving and sizing keep the link; typing marks it", () => {
+  it("moving and sizing keep the link; typing ends it", () => {
     const moved = updateBlocks(
       moveBlock(p, "a", beside("b", "right")),
       ["a"],
@@ -425,17 +425,8 @@ describe("a text and its document", () => {
       field: "lines",
       lines: [{ kind: "p", runs: [{ text: "Mine" }] }],
     });
-    expect(src(mine)).toEqual({ ...source, edited: true });
-    // As it is saved and read back.
+    expect(src(mine)).toBeUndefined();
     saves(mine);
-    // Words that never came from the document have nothing to remember.
-    const theirs = setWords(p, "b", {
-      field: "lines",
-      lines: [{ kind: "p", runs: [{ text: "Mine" }] }],
-    });
-    expect(src(theirs, "b")).toBeUndefined();
-    const { page: twice, id } = duplicateBlock(mine, "a")!;
-    expect(src(twice, id)).toBeUndefined();
   });
 
   it("a copy is the person's own: two texts never follow one place", () => {

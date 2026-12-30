@@ -258,7 +258,7 @@ describe("a text and its document", () => {
   const src = (x: Deck, i = 0) =>
     (x.slides[0]!.objects[i] as TextObject).source;
 
-  it("moving, turning and reordering keep the link; typing marks it", () => {
+  it("moving, turning and reordering keep the link; typing ends it", () => {
     let next = moveObjects(d, "s1", ["a"], 40, 0);
     next = rotateObject(next, "s1", "a", 30);
     next = moveSlide(addSlide(next, "s1")!.deck, 0, 1);
@@ -266,19 +266,7 @@ describe("a text and its document", () => {
     const mine = setLines(d, "s1", "a", [
       { kind: "p", runs: [{ text: "Mine" }] },
     ]);
-    expect(src(mine)).toEqual({ ...source, edited: true });
-    // Kept as it is saved and read back; no other mark passes.
-    expect(readDeck(JSON.parse(JSON.stringify(mine)))).toEqual({
-      ok: true,
-      deck: mine,
-    });
-    const said = structuredClone(mine) as unknown as {
-      slides: { objects: { source: object }[] }[];
-    };
-    Object.assign(said.slides[0]!.objects[0]!.source, { by: "me" });
-    expect(readDeck(said).ok).toBe(false);
-    const own = pasteObjects(mine, "s1", mine.slides[0]!.objects).deck;
-    expect(src(own, 1)).toBeUndefined();
+    expect(src(mine)).toBeUndefined();
   });
 
   it("a copy is the person's own: two texts never follow one place", () => {

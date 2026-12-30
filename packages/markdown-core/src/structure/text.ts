@@ -46,8 +46,6 @@ export interface TextSource {
   part: "title" | "body";
   /** Which text of that part, when a table splits it. */
   index: number;
-  /** A person typed in it since: it says something else than that place now. */
-  edited?: true;
 }
 
 /** A table's words: its first row is its head. */

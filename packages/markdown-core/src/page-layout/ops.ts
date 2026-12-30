@@ -206,7 +206,7 @@ export type WrittenWords =
   | { field: "lines"; lines: TextLine[] }
   | { field: "words" | "title" | "by" | "caption"; words: string };
 
-/** New words. Typed by a person, they keep where they came from, and that they were changed. */
+/** New words. Typed by a person, they stop following the document. */
 export const setWords = (
   page: PageLayout,
   id: string,
@@ -219,8 +219,9 @@ export const setWords = (
         : b;
     if (!("lines" in b)) return b;
     const next = withFields(b, { lines: said.lines } as Partial<typeof b>);
-    if (next === b || next.kind === "card" || !next.source) return next;
-    return { ...next, source: { ...next.source, edited: true as const } };
+    if (next === b || !("source" in next)) return next;
+    const { source: _source, ...own } = next;
+    return own as PageBlock;
   });
 
 // ---------------------------------------------------------------------------
