@@ -79,6 +79,7 @@ import {
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
   paletteRouteAnswer,
+  SEND_LINE_TARGET_KINDS,
   spaceHealthAnswer,
   RECENT_OPENED_KINDS,
   RECENT_OPENED_MAX,
@@ -1316,6 +1317,26 @@ export async function runFrameReadOp(
           p
         )
       );
+    }
+    // WHO RUNS the conversation a typed line would go to (frame contract 70):
+    // the viewer's own `sendLine.preview`, answered as the pod gives it. The
+    // target is the frame's, but it is checked as one here (a kind of the
+    // pod's own list, an id) and read on the VIEWER'S floor by the procedure:
+    // a target they may not read is its NOT_FOUND. Unlensed like
+    // `sessions.get`: the id names the object. Read only by Synap's own cells
+    // (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`, judged by the door).
+    case "sendLine.preview": {
+      const kind = required(op, "a targetKind", str(p.targetKind));
+      if (!(SEND_LINE_TARGET_KINDS as readonly string[]).includes(kind))
+        throw badRequest(
+          `"${op}" targetKind is none of ${SEND_LINE_TARGET_KINDS.join(", ")}.`
+        );
+      const id = required(op, "a targetId", str(p.targetId));
+      if (!isUuid(id)) throw badRequest(`"${op}" targetId is not an id.`);
+      const { sendLineRouter } = await import("../../routers/send-line.js");
+      return sendLineRouter.createCaller(ctx).preview({
+        target: { kind: kind as (typeof SEND_LINE_TARGET_KINDS)[number], id },
+      });
     }
     case "entities.recent": {
       // What changed last on the viewer's floor in the lens: `entities.list`

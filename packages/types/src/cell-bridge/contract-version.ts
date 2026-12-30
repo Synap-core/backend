@@ -591,5 +591,32 @@
  *
  *      A bundle that reads `palette.route` or declares either write needs 69:
  *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
+ *      `track`, `entity`, `document` or `session`; `targetId`): who runs that
+ *      conversation and the question waiting in it, answered as the pod gives
+ *      it (`SendLinePreview`: `name`, `conversationId` (null while nobody has
+ *      spoken there), `holder`, `audience`, `question`). It reads on the
+ *      viewer's own floor, a target the viewer may not read is not found, it
+ *      writes nothing and makes no room, and it is read only by Synap's own
+ *      cells (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). The write `send_line`
+ *      (`targetKind`, `targetId`, `text` up to the `text!` limit,
+ *      `clientRequestId` one id per send, `answering` the id of the open
+ *      question the line answers, absent = beside it) speaks in the person's
+ *      name: a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`), declared
+ *      only by a renderer bundle from Synap and sent only from a frame its
+ *      host lets act, and the pod still refuses an untrusted view before it
+ *      stores anything. It answers `approved` `{ conversationId, messageId,
+ *      delivery }` (`SendLineAnswerData`; the line is stored in each
+ *      delivery) or `denied` with the pod's sentence, a `code` (`FORBIDDEN`,
+ *      `BAD_REQUEST` or `NOT_FOUND`: nothing was stored; a CONFLICT is read as
+ *      `BAD_REQUEST`) and `data.reason`, the pod's reason (for example
+ *      `SEND_LINE_QUESTION_NOT_OPEN`, `SEND_LINE_ANSWER_ON_CARD`); any other
+ *      failure reaches the frame with no code, and it is not known whether the
+ *      line was stored. The host's wait for it is 30 s
+ *      (`CELL_BRIDGE_WRITE_WAIT_MS`). A host lets a frame act (`acts`) when its
+ *      installed row declares any person-gesture op, not `act` alone.
+ *
+ *      A bundle that reads `sendLine.preview` or declares `send_line` needs
+ *      70: a pod on 69 refuses the op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 69;
+export const CELL_BRIDGE_CONTRACT_VERSION = 70;

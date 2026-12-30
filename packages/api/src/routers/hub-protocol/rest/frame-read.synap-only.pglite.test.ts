@@ -153,6 +153,9 @@ const ROOM_DOOR_READS = [
   "chat.slashables",
   "users.me",
   "files.image",
+  // Frame contract 70: who runs a conversation, which the bar reads before it
+  // sends a line there: a third-party cell is refused it like the rest.
+  "sendLine.preview",
 ] as const;
 const CHAT_READS = [...CELL_BRIDGE_SYNAP_ONLY_READ_OPS]
   .filter(
@@ -197,7 +200,7 @@ beforeAll(async () => {
 });
 
 describe("a conversation is read only by Synap's own renderers", () => {
-  it("the set names the room's reads, the channel's page ones (frame contract 37), its session's cards (49) and the room's doors (50) included", () => {
+  it("the set names the room's reads, the channel's page ones (frame contract 37), its session's cards (49) the room's doors (50) and, from 70, who runs the conversation a line goes to included", () => {
     expect(CHAT_READS).toEqual([
       "chat.branches",
       "chat.channel",
@@ -211,6 +214,7 @@ describe("a conversation is read only by Synap's own renderers", () => {
       "chat.search",
       "chat.slashables",
       "files.image",
+      "sendLine.preview",
       "sessions.outputs",
       "sessions.room",
       "users.me",

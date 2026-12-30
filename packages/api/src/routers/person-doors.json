@@ -114,7 +114,6 @@
     "secretsVault.revokeShare",
     "secretsVault.setupVault",
     "secretsVault.share",
-    "sendLine.send",
     "shares.publishChartsToSite",
     "shares.publishToSite",
     "shares.redeemLink",

@@ -35,6 +35,7 @@ import {
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_WAIT_MS,
+  SEND_LINE_TARGET_KINDS,
   isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
@@ -178,6 +179,8 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
+ * 70 adds the line the bar sends into a conversation (`sendLine.preview`,
+ * `send_line`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -264,6 +267,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
+  // 70: TODO(frame contract 70): record the sha256 this test's failure message
+  // prints ("the contract changed: bump ... and record <hash>") from CI's run;
+  // the Mac runs no tests. Until then the shape test below is red on purpose.
 };
 
 describe("the frame contract's version", () => {
@@ -640,7 +646,42 @@ describe("the frame contract at 69 (keeps)", () => {
     expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
       capture_text: 90_000,
       keep_link: 30_000,
+      send_line: 30_000,
     });
+  });
+});
+
+describe("the frame contract at 70 (the bar sends a line)", () => {
+  it("is at least 70 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["sendLine.preview"]).toEqual([
+      "targetKind",
+      "targetId",
+    ]);
+    expect(isCellBridgeSynapOnlyReadOp("sendLine.preview")).toBe(true);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["sendLine.preview"]).toBe(
+      "unaffected"
+    );
+    // Not a pod-wide read: the target is named by its id.
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("sendLine.preview")).toBe(false);
+  });
+
+  it("is at least 70 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_WRITE_OPS.send_line).toEqual({
+      targetKind: "string!",
+      targetId: "uuid!",
+      text: "text!",
+      clientRequestId: "uuid!",
+      answering: "uuid",
+    });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS.send_line).toBe(30_000);
+    expect(SEND_LINE_TARGET_KINDS).toEqual([
+      "track",
+      "entity",
+      "document",
+      "session",
+    ]);
   });
 });
 

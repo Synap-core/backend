@@ -10356,6 +10356,13 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly deck: "structure!";
 		readonly documentId: "uuid!";
 	};
+	readonly send_line: {
+		readonly answering: "uuid";
+		readonly clientRequestId: "uuid!";
+		readonly targetId: "uuid!";
+		readonly targetKind: "string!";
+		readonly text: "text!";
+	};
 	readonly start_session: {
 		readonly goal: "text!";
 	};
