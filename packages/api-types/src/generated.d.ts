@@ -33390,6 +33390,23 @@ export interface LiveRunner extends SessionRunner {
 		title: string | null;
 	}>;
 }
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+	agentUserId: string;
+	/** The agent's type, as a harness slug; null = it states none. */
+	harness: string | null;
+	computer: string | null;
+	machineUserId: string;
+	lastSeenAt: string;
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
 /** The agent on a session, named in the one attribution order (S10). */
 export interface HolderAgent {
 	agentUserId: string;
@@ -63182,6 +63199,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				runners: LiveRunner[];
+				seen: SeenWriting[];
 			};
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
