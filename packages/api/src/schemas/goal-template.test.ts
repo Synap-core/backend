@@ -241,4 +241,81 @@ describe("a goal template in a package", () => {
       ).toContain(at);
     });
   });
+  describe("a period or a reduce as a param", () => {
+    const per = {
+      name: "per",
+      type: "choice",
+      options: ["week", "month", "year"],
+      default: "month",
+    };
+    const choosing = (
+      measure: Record<string, unknown>,
+      params: Array<Record<string, unknown>> = [...base.params, per]
+    ) => ({
+      params,
+      criteria: [
+        human("aim"),
+        {
+          ...counted,
+          check: {
+            ...counted.check,
+            params: { ...counted.check.params, ...measure },
+          },
+        },
+      ],
+    });
+
+    it("is accepted when it names a declared choice param whose options the check takes, and a literal still is", () => {
+      expect(problems(choosing({ period: { param: "per" } }))).toEqual([]);
+      expect(problems(choosing({ period: "quarter" }))).toEqual([]);
+      expect(
+        problems({
+          ...choosing({
+            op: "lifecycle.throughput",
+            params: { profileSlug: "post", bucket: "week", count: 4 },
+            reduce: { param: "how" },
+          }),
+          params: [
+            ...base.params,
+            { name: "how", type: "choice", options: ["sum", "min"] },
+          ],
+        })
+      ).toEqual([]);
+    });
+
+    it("is refused when the param is not declared, not a choice, or offers a value the check does not take", () => {
+      const at = "criteria.1.check.params.period";
+      expect(
+        problems(choosing({ period: { param: "per" } }, base.params))
+      ).toContain(at);
+      expect(
+        problems(
+          choosing({ period: { param: "per" } }, [
+            ...base.params,
+            { name: "per", type: "text" },
+          ])
+        )
+      ).toContain(at);
+      expect(
+        problems(
+          choosing({ period: { param: "per" } }, [
+            ...base.params,
+            { ...per, options: ["month", "fortnight"] },
+          ])
+        )
+      ).toContain(at);
+    });
+
+    it("is refused in a playbook that is no goal template: nothing would fill it", () => {
+      const r = packagePlaybookDefinitionSchema.safeParse({
+        ...base,
+        ...choosing({ period: { param: "per" } }),
+        metadata: {},
+        scope: undefined,
+      });
+      expect(
+        r.success ? [] : r.error.issues.map((i) => i.path.join("."))
+      ).toContain("criteria.1.check.params.period");
+    });
+  });
 });

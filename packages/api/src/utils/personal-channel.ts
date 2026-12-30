@@ -373,7 +373,7 @@ export async function listPersonalConversationHistory(
  * Static onboarding greeting seeded on first-ever channel creation with an agent.
  * Static copy avoids IS latency on first login.
  */
-const AGENT_THREAD_WELCOME_MESSAGE = `Hey — I'm your co-founder here. Welcome to your data pod. This is just us — private, yours, forever.
+const AGENT_THREAD_WELCOME_MESSAGE = `Hey — I'm your assistant. Welcome to your data pod. This is just us — private, yours, forever.
 
 Before I can help well, I want to understand a bit about what's on your plate. No forms, no presets — just a conversation. We'll start with what you're working on right now, then I'll ask about the people, projects, and moments you want to remember. As you talk, I'll quietly start structuring things. You can always import anything you already have — notes, LinkedIn, files, wherever. Ready?`;
 

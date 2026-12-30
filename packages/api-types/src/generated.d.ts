@@ -14925,6 +14925,17 @@ export interface DroppedViewFilter {
 export interface EntityFilter {
 	field: string;
 	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
 	value?: unknown;
 }
 /**
@@ -20157,11 +20168,15 @@ export interface ReconcileReport {
 	 * Template documents (`utils/template-documents.ts`, the installer the create
 	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
 	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * space has it (live, or deleted by the person) → not created again.
+	 * `updated` = the titles of the live ones whose body nobody changed, which
+	 * this pass brings to the template's (a dry run: would); a body a person
+	 * changed is kept, and offered in `items.left` (`templateItemKey.body`).
 	 */
 	documents: {
 		added: string[];
 		skipped: string[];
+		updated?: string[];
 	};
 	/**
 	 * Schema-level links between entity types (relation_defs + profile_relations).
@@ -26848,6 +26863,20 @@ export interface Context {
 	 */
 	freshAttention?: true;
 }
+/**
+ * What a client is told when a cell save needs a person's yes: the websites to
+ * ask about (`cell-sites.ts` decides). Its own file, importing nothing, because
+ * the tRPC error formatter reads it.
+ */
+/** What to ask the person (`error.data.cellSites`). */
+export interface CellSitesAsk {
+	/** Every site the cell would reach once saved. */
+	sites: string[];
+	/** Those of them it may not reach today. */
+	added: string[];
+	/** Sent back as `approvedContentSha256` with the yes. Null: this caller cannot say yes. */
+	contentSha256: string | null;
+}
 /** A value the capture sent that the record does not hold. */
 export interface RefusedProperty {
 	key: string;
@@ -29922,7 +29951,8 @@ export interface ProposalSetup {
  * VISIBILITY. Every batch is AND-ed with the viewer's canonical read predicate
  * (the same floors `enrichProposalsForDisplay`'s name batches use), and an
  * entity resolves only under the proposal's own lens (pod-wide, or its own
- * workspace). An id the viewer may not read gets NO entry — absent means
+ * workspace), but for the records of a publish into a site, which may come from
+ * several spaces. An id the viewer may not read gets NO entry — absent means
  * unknown, never a guess; an object with no name of its own gets `name: null`.
  *
  * Kinds are vocabulary object kinds (`entity`, `session`, `project`,
@@ -33470,6 +33500,30 @@ export interface SessionRunner {
 	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
+}
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+	agentUserId: string;
+	/** The agent's type, as a harness slug; null = it states none. */
+	harness: string | null;
+	computer: string | null;
+	machineUserId: string;
+	lastSeenAt: string;
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
 }
 /** The agent on a session, named in the one attribution order (S10). */
 export interface HolderAgent {
@@ -45798,6 +45852,11 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
+	/**
+	 * The params a counted check's calendar period reads (`period: { param }`):
+	 * the form offers their options as periods, in the person's words.
+	 */
+	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -47968,6 +48027,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			}[] | undefined;
 			captureQuestionStatus?: string | undefined;
 			causeUrl?: string | undefined;
+			cellSites?: CellSitesAsk | undefined;
 			code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 			currentStatus?: string | null;
 			errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -47998,6 +48058,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48125,6 +48186,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48238,6 +48300,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48323,6 +48386,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48519,6 +48583,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48586,6 +48651,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -48984,6 +49050,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -49141,6 +49208,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -49182,6 +49250,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -49296,6 +49365,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -49452,6 +49522,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -50463,6 +50534,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -50715,6 +50787,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -51621,6 +51694,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -51766,6 +51840,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -51827,6 +51902,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -52430,6 +52506,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -52557,6 +52634,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -52596,6 +52674,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -52703,6 +52782,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -52867,6 +52947,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -53269,6 +53350,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -53616,6 +53698,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55261,6 +55344,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55337,6 +55421,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55515,6 +55600,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55575,6 +55661,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55741,6 +55828,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -55806,6 +55894,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -57370,6 +57459,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -57535,6 +57625,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -57587,6 +57678,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -58396,6 +58488,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -58454,6 +58547,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -58509,6 +58603,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -58675,6 +58770,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -58763,6 +58859,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -59252,6 +59349,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -59343,6 +59441,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -59460,9 +59559,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field: string;
+				field?: string | undefined;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
@@ -60671,6 +60770,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -60869,6 +60969,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -60995,6 +61096,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -61042,6 +61144,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -61297,6 +61400,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -63206,6 +63310,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -63352,6 +63457,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
 			} & Partial<SessionWorkedBy>)[];
+		}>;
+		liveRunners: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				runners: LiveRunner[];
+				seen: SeenWriting[];
+			};
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -64798,6 +64911,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -64882,6 +64996,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -65050,6 +65165,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -65177,6 +65293,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -65897,6 +66014,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66123,6 +66241,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66406,6 +66525,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66620,6 +66740,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66764,6 +66885,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66874,6 +66996,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -66963,6 +67086,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -67182,6 +67306,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -67381,6 +67506,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -67753,6 +67879,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -68386,6 +68513,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -68780,6 +68908,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -68831,6 +68960,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -68908,6 +69038,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -69075,6 +69206,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -69182,7 +69314,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "property";
 							label?: string | undefined;
 							owner?: "agent" | "you" | undefined;
-							property: string;
+							property: string | string[];
 						})[] | undefined;
 						stuckAfterDays?: number | undefined;
 						tone: string;
@@ -69256,7 +69388,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "property";
 						label?: string | undefined;
 						owner?: "agent" | "you" | undefined;
-						property: string;
+						property: string | string[];
 					})[] | undefined;
 					stuckAfterDays?: number | undefined;
 					tone: string;
@@ -69447,6 +69579,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -69986,6 +70119,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70108,6 +70242,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70251,6 +70386,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70502,6 +70638,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70658,6 +70795,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70739,6 +70877,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -70805,6 +70944,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -71080,6 +71220,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -71196,6 +71337,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -71284,6 +71426,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -71943,6 +72086,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -71996,6 +72140,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72041,6 +72186,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72191,6 +72337,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72316,6 +72463,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72354,6 +72502,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72425,6 +72574,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72475,6 +72625,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72559,6 +72710,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -72606,6 +72758,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -73469,6 +73622,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -73599,6 +73753,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -75058,6 +75213,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -75226,6 +75382,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -75281,6 +75438,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -75773,6 +75931,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -75898,6 +76057,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76016,6 +76176,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76157,6 +76318,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76302,6 +76464,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					captureQuestionStatus?: string | undefined;
 					causeUrl?: string | undefined;
+					cellSites?: CellSitesAsk | undefined;
 					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 					currentStatus?: string | null;
 					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76401,6 +76564,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76544,6 +76708,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76638,6 +76803,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -76730,6 +76896,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -77716,6 +77883,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -78100,6 +78268,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -78224,6 +78393,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -79475,6 +79645,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -79531,6 +79702,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -79645,6 +79817,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -79956,6 +80129,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80035,6 +80209,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80155,6 +80330,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80271,6 +80447,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80369,6 +80546,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80720,6 +80898,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -80759,6 +80938,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -81200,6 +81380,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -81368,6 +81549,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -81673,6 +81855,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82301,6 +82484,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82469,6 +82653,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82691,6 +82876,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82732,6 +82918,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82817,6 +83004,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -82847,6 +83035,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -83045,6 +83234,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -83086,6 +83276,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -83244,6 +83435,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -83766,6 +83958,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -84097,6 +84290,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -84497,6 +84691,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85010,6 +85205,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85066,6 +85262,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85242,6 +85439,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85344,6 +85542,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85459,6 +85658,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -85984,6 +86184,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -86105,6 +86306,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -86140,6 +86342,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				externalOrigins: string[];
 				language: "module" | "react";
 				source: string;
 			};
@@ -86283,6 +86486,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				approvedContentSha256?: string | undefined;
 				category?: string | undefined;
 				configSchema?: Record<string, unknown> | undefined;
 				contentKind?: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
@@ -86293,6 +86497,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				deps?: Record<string, string> | undefined;
 				description?: string | undefined;
+				externalHosts?: string[] | undefined;
 				icon?: string | undefined;
 				minSize?: {
 					h: number;
@@ -86360,6 +86565,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -86396,6 +86602,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -86530,6 +86737,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
@@ -86579,6 +86787,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;

@@ -546,7 +546,7 @@ describe("the read allowlist", () => {
         "relations.from",
         // Frame contract 61.
         "relations.types",
-        // Frame contract 70.
+        // Frame contract 71.
         "relations.members",
         "events.window",
         "entities.window",

@@ -61,6 +61,7 @@ import {
   FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  ENTITY_AGGREGATE_FNS,
   FRAME_CONNECT_SOURCE_KIND,
   parseFrameOpen,
 } from "./index.js";
@@ -178,7 +179,9 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
- * 70 adds the ordered members of a record (`relations.members`).
+ * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
+ * fns (`aggregateFns`).
+ * 71 adds the ordered members of a record (`relations.members`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -265,8 +268,12 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
-  // 70: printed by this test in backend#3187's draft run.
-  70: "755741486a9149a9a99f72054b118a0c048b7e5d62b6bd33308d9c6769e05c92",
+  // 70 adds the aggregate's fns (`count`): this test's own shape code run with
+  // node on the devbox over the built types (the same script reproduces the
+  // recorded 69 hash); the devbox run checks it.
+  70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
+  // 71: printed by this test in backend#3187's draft run.
+  71: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -339,6 +346,7 @@ describe("the frame contract's version", () => {
             ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
             FRAME_CONNECT_SOURCE_KIND,
           ],
+          aggregateFns: ENTITY_AGGREGATE_FNS,
         })
       )
       .digest("hex");

@@ -49,6 +49,31 @@ const INVOICE = {
     { key: "paid", label: "Paid", category: "done" },
   ],
 };
+const PROOF_P = "00000000-0000-4000-8000-00000000000c";
+/** A step met by EITHER of two fields: a file or a link (L-anyof). */
+const PROOF = {
+  propertySlug: "status",
+  propertyDefId: "proof-lifecycle",
+  declaredOnProfileId: PROOF_P,
+  unclassified: [],
+  initialStatus: null,
+  options: [
+    {
+      key: "delivered",
+      label: "Delivered",
+      category: "active",
+      requires: [
+        {
+          kind: "property",
+          blockerKey: "no_proof",
+          label: "A file or a link",
+          property: ["proofFile", "proofLink"],
+        },
+      ],
+    },
+    { key: "accepted", label: "Accepted", category: "done" },
+  ],
+};
 const LEAD = {
   propertySlug: "leadStage",
   propertyDefId: "lead-lifecycle",
@@ -91,7 +116,13 @@ const holder = vi.hoisted(() => ({ db: undefined as unknown }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const byProfile = (id: string) =>
-    id === INVOICE_P ? INVOICE : id === LEAD_P ? LEAD : null;
+    id === INVOICE_P
+      ? INVOICE
+      : id === LEAD_P
+        ? LEAD
+        : id === PROOF_P
+          ? PROOF
+          : null;
   const mocked = {
     ...actual,
     getDb: async () => holder.db,
@@ -142,6 +173,9 @@ const ADA = randomUUID(); // lead person, no LinkedIn → blocked (agent)
 const BOB = randomUUID(); // lead person, LinkedIn → not blocked
 const CARL = randomUUID(); // works at Globex
 const DORA = randomUUID(); // works at Initech, deleted
+const PROOF_LINK = randomUUID(); // only the second field → met
+const PROOF_FILE = randomUUID(); // only the first field → met
+const PROOF_NONE = randomUUID(); // neither (one blank) → one blocker
 const facetOf = new Map<string, string>();
 
 let client: PGlite;
@@ -207,6 +241,7 @@ beforeAll(async () => {
   );
   for (const [id, slug, kind] of [
     [INVOICE_P, "invoice", "kind"],
+    [PROOF_P, "proof", "kind"],
     [LEAD_P, "lead", "role"],
     [PERSON_P, "person", "kind"],
     [COMPANY_P, "company", "kind"],
@@ -219,6 +254,15 @@ beforeAll(async () => {
   await thing(INV_UNPAID, INVOICE_P, "Invoice 1", "sent");
   await thing(INV_OK, INVOICE_P, "Invoice 2", "sent", { amount: 1200 });
   await thing(INV_DRAFT, INVOICE_P, "Invoice 3", "draft");
+  await thing(PROOF_LINK, PROOF_P, "Proof by link", "delivered", {
+    proofLink: "https://example.test/delivery",
+  });
+  await thing(PROOF_FILE, PROOF_P, "Proof by file", "delivered", {
+    proofFile: "file-1",
+  });
+  await thing(PROOF_NONE, PROOF_P, "No proof", "delivered", {
+    proofFile: " ",
+  });
   for (const [id, name] of [
     [ACME, "Acme"],
     [GLOBEX, "Globex"],
@@ -306,6 +350,29 @@ describe("a kind: the step's required property", () => {
       why: { blockerKey: "no_amount" },
     });
     expect(of(INV_OK).blocker).toMatchObject({ blocked: false });
+  });
+});
+
+describe("a requirement met by either of two fields", () => {
+  it("is met by the second field alone, or the first; with neither it waits on one blocker", async () => {
+    const ask = (id: string) => ({
+      id,
+      status: "delivered",
+      lifecycle: PROOF as never,
+    });
+    const out = await readThingBlockers({ userId: ME }, [
+      ask(PROOF_LINK),
+      ask(PROOF_FILE),
+      ask(PROOF_NONE),
+    ]);
+    expect(out.get(PROOF_LINK)?.blocked).toBe(false);
+    expect(out.get(PROOF_FILE)?.blocked).toBe(false);
+    expect(out.get(PROOF_NONE)).toMatchObject({
+      blocked: true,
+      count: 1,
+      why: { blockerKey: "no_proof" },
+      ref: { kind: "thing", label: "A file or a link" },
+    });
   });
 });
 

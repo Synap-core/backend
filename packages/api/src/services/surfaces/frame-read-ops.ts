@@ -343,7 +343,11 @@ function entitiesCountParams(op: string, p: Params) {
 function entitiesAggregateParams(op: string, p: Params) {
   return {
     profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-    field: required(op, "a field", str(p.field)),
+    // `count` reads no number field; the procedure asks for one otherwise.
+    field:
+      str(p.fn) === "count"
+        ? str(p.field)
+        : required(op, "a field", str(p.field)),
     // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
     fn: required(op, "a fn", str(p.fn)) as EntityAggregateFn,
     statuses: listOfKnown(p.statuses),
@@ -1133,7 +1137,7 @@ export async function runFrameReadOp(
       return relationsRouter.createCaller(ctx).listTypes();
     }
     case "relations.members": {
-      // One record's members in the service's order (frame contract 70):
+      // One record's members in the service's order (frame contract 71):
       // `relations.members`, the one read (`readMembers`) the record's own page
       // makes, with its floors: an edge or a record the viewer may not read is
       // neither returned nor counted. A page at a time; a refused or failed

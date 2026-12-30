@@ -177,7 +177,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - The only bare imports that resolve are the ones the host provides: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime` and `@synap/kit` (see "What the frame provides" below). Any other bare import (`recharts`, `d3`, `three`, …) fails in the frame.
 - **No `import` of local files and no `import` from a URL.** A third-party library must be bundled into the source before you define the cell (`synap cell build <entry> --bundle-deps`), never fetched at runtime.
 - Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, or loads code or a stylesheet from the network is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
-- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds.
+- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, your new source keeps them and the review says which.
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
@@ -319,7 +319,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 70. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 71. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -717,7 +717,7 @@ Loading, empty and failed are three different states: show the failed one when a
 - **Check `result.status` on mutations** — `"proposed"` is governance, not an error; surface `reviewUrl`.
 - **The host owns the frame, you own the content: never hard-code a background.** Leave `html` alone and keep `body` `background: transparent`; write `color: var(--synap-color)` on `body`. When your source draws with the tokens, the host paints the reader's surface, text colour and body font behind it (at zero specificity, so any rule you write still wins), in the light and the dark theme alike. A page that paints its own `body` is drawn as it asked, in one theme only.
 - **Use only token names the host declares.** A name no host declares has no value in any theme, and the define reply and `synap_inspect_surface` warn about it with the nearest real one. Never `--synap-bg`, `--synap-fg`, `--synap-foreground`, `--synap-text`, `--synap-surface-2`, `--synap-card`, `--synap-font-sans` or `--synap-primary-foreground`.
-- **No external fetch, no CDN** — the sandbox has no network for code or data; all data must go through `SynapWidget`.
+- **No external fetch, no CDN**: the sandbox loads no code from the network, and all pod data goes through `SynapWidget`. A public website is the one exception, and it is never yours to allow: a person allows the sites a cell reads (https only), when they save the cell themselves in their browser or install its package. A cell you define that fetches a website is refused, with the line; tell the person which site it needs and why.
 - **Import only what the host provides** — React and `@synap/kit`, in an ES-module cell (a page imports nothing). Bundle anything else into the source; never declare it in `deps`, never load it from a CDN.
 
 ---

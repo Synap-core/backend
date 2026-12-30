@@ -124,10 +124,10 @@ describe("draft-process offer", () => {
     });
     expect(draft.signals).toEqual([]);
     const process = resolveObjectNoun("playbook").toLowerCase();
-    expect(draft.reason).toBe(`No ${process} is set up for goals yet`);
-    // The same words as the web/relay offer: the plural kind noun (`track`
-    // reads "Goals" since the goal words, W5).
-    expect(draft.candidate.name).toBe(`Draft a ${process} for goals`);
+    expect(draft.reason).toBe(`No ${process} is set up for tracks yet`);
+    // The RECORD kind's own noun: the pod's own `track` is a goal, this kind
+    // (a profile with a lifecycle) is not.
+    expect(draft.candidate.name).toBe(`Draft a ${process} for tracks`);
   });
 
   it("is NOT offered when a playbook is built for the kind", async () => {

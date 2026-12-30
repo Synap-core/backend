@@ -28,7 +28,7 @@ import {
 } from "@synap-core/types/proposals/item-pack";
 import {
   humanizeToken,
-  resolveObjectNounPlural,
+  resolveRecordKindPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { objectPage } from "../../_lib/object/content/markdown-model";
@@ -134,7 +134,7 @@ export function deriveUpdatePackReview(proposal: {
         ? [
             {
               action: "update_entities",
-              heading: resolveObjectNounPlural(groupKind),
+              heading: resolveRecordKindPlural(groupKind),
               rows,
             },
           ]
