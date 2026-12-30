@@ -87,6 +87,7 @@ vi.mock("../../../services/cells/define-cell.js", async () => {
     // The REAL define-time check: it runs before the gate, and reads nothing
     // for a source that mounts.
     assertCellSourceMounts: actual.assertCellSourceMounts,
+    resolveCellTypeKey: actual.resolveCellTypeKey,
     CellDefinitionError: actual.CellDefinitionError,
     defineCell: async (input: Record<string, unknown>) => {
       h.defineCalls.push(input);
@@ -194,6 +195,8 @@ describe("POST /cells/define — agent caller is governed", () => {
       status: "proposed",
       proposalId: "proposal-1",
       reviewPath: "/open/proposal-1",
+      // The key approval will write.
+      typeKey: "generated:my-cell",
     });
     // The renderer source never reached widget_definitions.
     expect(h.defineCalls).toHaveLength(0);

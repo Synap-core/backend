@@ -10,6 +10,7 @@ import {
   CellDefinitionError,
   defineCell,
   AgentCellRequiresProposalError,
+  resolveCellTypeKey,
   validateDeps,
 } from "../../../services/cells/define-cell.js";
 import {
@@ -599,6 +600,12 @@ export function registerCellsRoutes(app: HubHono): void {
             reasoning: perm.reasoning,
             reviewPath: perm.reviewPath,
             reviewUrl: perm.reviewUrl,
+            // The key approval will write, so the author can bind or embed it.
+            typeKey: await resolveCellTypeKey(
+              { name, typeKey: parsed.data.typeKey },
+              workspaceId ?? null,
+              await getDb()
+            ),
             ...(perm.deduped ? { deduped: true } : {}),
             message: proposedMessageFor(
               perm.proposalType,

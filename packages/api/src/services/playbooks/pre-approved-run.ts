@@ -10,7 +10,8 @@
  * (B6, `runPlaybook`) unless that rule decided, still names the version the
  * run starts, AND the playbook is eligible ({@link preApprovalEligibility}):
  *  - every `tools` entry (the playbook's and each step's) is a run tool on the
- *    pod's own data, and no `grants` link names a capability (a capability or
+ *    pod's own data (never one that makes UI: a view, a cell, a look), and no
+ *    `grants` link names a capability (a capability or
  *    a web read can reach outside the pod; links do not bump the version the
  *    rule is pinned to);
  *  - the run is not handed to an agent or a computer, the playbook does not
@@ -48,7 +49,7 @@ export const PRE_APPROVAL_HELD_LINE: Record<PreApprovalHeldReason, string> = {
   version_changed:
     "The person let agents run an earlier version of this playbook; it changed since, so it asks again.",
   declares_tools:
-    "The person let agents run this playbook, but it uses tools beyond the pod's own data, so it still asks.",
+    "The person let agents run this playbook, but it uses tools that reach outside the pod or make new screens, so it still asks.",
   runs_elsewhere:
     "The person let agents run this playbook, but this run goes to another agent or computer, so it still asks.",
   runs_other_playbook:

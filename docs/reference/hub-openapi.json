@@ -66047,6 +66047,7 @@
                     }
                   },
                   "slot": { "type": "string", "maxLength": 40 },
+                  "replaceSlot": { "type": "boolean" },
                   "label": { "type": "string", "maxLength": 120 },
                   "userId": { "type": "string" },
                   "agentUserId": { "type": "string", "format": "uuid" },
