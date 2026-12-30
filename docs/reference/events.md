@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 209 event types its doors emit or log. 114 reach reactions and webhooks, 106 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 211 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -14,6 +14,7 @@ The pod's fact catalog: the 209 event types its doors emit or log. 114 reach rea
 | `entity.update.completed`       | Entity updated        | Fires after any entity field or property is updated.                                                                           | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `changedKeys`, `changed.<fieldName>`, `previous.<fieldName>`, `<fieldName>`                              |
 | `entity.transition.completed`   | Status changed        | Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.                    | `entity`: the entity (a role's move: the entity that holds the role) | fan-out | yes      | `lifecycleProfile`, `profileSlug`, `role`, `property`, `from`, `to`, `fromCategory`, `category`, `actorKind`            |
 | `entity.signal.completed`       | Needs a look          | Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.     | `entity`: the entity                                                 | fan-out | yes      | `signal`, `lifecycleProfile`, `profileSlug`, `role`, `status`, `category`, `ownerId`, `projectId`, `trackId`            |
+| `entity.date_reached.completed` | Date arrived          | Runs once when a record's own date arrives, such as an event's start or end.                                                   | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `field`, `role`, `date`                                                                                  |
 | `entity.delete.completed`       | Entity deleted        | Fires after an entity is permanently deleted.                                                                                  | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`                                                                                                           |
 | `entity.restore.completed`      | Entity restored       | Fires when a deleted entity comes back (restored from the bin, or an unmerge).                                                 | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `reason`, `winnerId`                                                                                     |
 | `entity_facet.attach.completed` | Role attached         | A role was attached to a thing (a person became a lead…).                                                                      | `entity_facet`: the role (facet row)                                 | fan-out | yes      | `batchId`, `changedKeys`, `contextEntityTitle`, `entityId`, `entityTitle`, `facetId`, `profileSlug`, `reason`, `status` |
@@ -202,11 +203,12 @@ The pod's fact catalog: the 209 event types its doors emit or log. 114 reach rea
 
 ### Automations
 
-| Event type                                 | Name                             | Description                                                                               | Subject                                | Reach   | Waitable | Filter keys              |
-| ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------- | ------- | -------- | ------------------------ |
-| `automation.turned_off.completed`          | Automation turned off by the pod | The pod turned an automation off: it kept failing, or its schedule cannot be read.        | `automation`: the automation           | fan-out | yes      | `errorMessage`           |
-| `automation_run.subject_refused.completed` | Run not started for its record   | An automation's run started nothing: the record it was about cannot be used in its space. | `automation_run`: the automation's run | fan-out | yes      | `automationId`, `reason` |
-| `automation.update.completed`              | Automation put back              | An undo restored an automation's settings, or archived one it had made.                   | `automation`: the automation           | fan-out | no       |                          |
+| Event type                                   | Name                             | Description                                                                                         | Subject                                | Reach               | Waitable | Filter keys              |
+| -------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------- | -------- | ------------------------ |
+| `automation.conversation_left_out.completed` | Conversation left out            | An automation left out a conversation of its person that not everybody who reads its work may read. | `automation`: the automation           | fan-out, no trigger | no       | `inSpace`, `what`        |
+| `automation.turned_off.completed`            | Automation turned off by the pod | The pod turned an automation off: it kept failing, or its schedule cannot be read.                  | `automation`: the automation           | fan-out             | yes      | `errorMessage`           |
+| `automation_run.subject_refused.completed`   | Run not started for its record   | An automation's run started nothing: the record it was about cannot be used in its space.           | `automation_run`: the automation's run | fan-out             | yes      | `automationId`, `reason` |
+| `automation.update.completed`                | Automation put back              | An undo restored an automation's settings, or archived one it had made.                             | `automation`: the automation           | fan-out             | no       |                          |
 
 ### Webhooks
 
@@ -426,7 +428,7 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects (record changes): `entity`, `document`, `workspace`, `view`, `relation`, `link`, `tag`, `project`, `proposal`, `message`, `user`, `role`, `apiKey`, `skill`, `agent`, `agentRun`, `chatThread`, `template`, `inboxItem`, `sharing`, `workspaceMember`, `projectMember`
 - Actions: `create`, `update`, `delete`, `archive`, `restore`
 - Phases: `requested`, `validated`, `completed`, `denied`
-- Subjects whose action is a domain verb: `access_request`, `automation_run`, `automation`, `playbook`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`, `profile`, `relation_def`, `cell`
+- Subjects whose action is a domain verb: `automation`, `access_request`, `automation_run`, `automation`, `playbook`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`, `profile`, `relation_def`, `cell`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
 - Observation namespaces: `dev`, `ci`

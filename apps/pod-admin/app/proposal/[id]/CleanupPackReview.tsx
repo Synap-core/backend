@@ -26,6 +26,7 @@
  * A pack with no readable item is a failed read, never an empty one.
  */
 
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import { useState } from "react";
 import {
   Button,
@@ -80,13 +81,19 @@ const REMOVAL_WORDS = {
   },
 } as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
 
+/** What the row's subject is: a record by its kind's own name, else the object. */
+const subjectWord = (row: CleanupPackRow): string =>
+  row.action === "update_entities" || row.action === "delete_entities"
+    ? resolveRecordKind(row.subject.kind)
+    : kindLabel(row.subject.kind);
+
 function Subject({ row }: { row: CleanupPackRow }) {
   const Icon = kindIcon(row.subject.kind);
-  const name = row.subject.name || kindLabel(row.subject.kind);
+  const name = row.subject.name || subjectWord(row);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Icon
-        aria-label={kindLabel(row.subject.kind)}
+        aria-label={subjectWord(row)}
         className="h-3.5 w-3.5 shrink-0 text-foreground/55"
       />
       {row.href ? (
@@ -216,7 +223,7 @@ function DecisionMenu({
       );
     }
   };
-  const name = row.subject.name || kindLabel(row.subject.kind);
+  const name = row.subject.name || subjectWord(row);
   const words = review.removal ? REMOVAL_WORDS : DECISION_WORDS;
   return (
     <span className="flex shrink-0 items-center gap-2">

@@ -11,9 +11,7 @@
  *    to their bridge), so no account row is demanded there.
  *  - the linked EXTERNAL channel must be visible to the caller (the same
  *    channel floor as every channel write door) — otherwise an
- *    account-less connector would still send into any thread by id. NB a
- *    NULL-workspace external channel is pod-wide-shared BY DESIGN (branch 4
- *    of the floor), so this bounds workspace-mirrored threads only.
+ *    account-less connector would still send into any thread by id.
  *  - the door dropped `agentUserId`, so an agent key's send skipped the
  *    dispatcher's messaging gate (`gateMessagingSend` runs only for an agent)
  *    and went out as an owner send. It is now attributed, and a `proposed`
@@ -125,9 +123,7 @@ beforeAll(async () => {
     `insert into messaging_accounts (id, user_id, provider, external_id) values ($1, $2, 'linkedin', $3)`,
     [randomUUID(), ALICE, ALICE_ACCOUNT]
   );
-  // Mirrored into Alice's workspace: a SHARED-type channel is visible to that
-  // workspace's members (and a NULL-workspace one to the whole pod, by design
-  // — channel-visibility branch 4), never to a non-member.
+  // Mirrored into Alice's workspace: an outside conversation is hers alone.
   await q(
     `insert into workspaces (id, owner_id, name, settings) values ($1, $2, 'A', '{}'::jsonb)`,
     [ALICE_WS, ALICE]

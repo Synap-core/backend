@@ -20,7 +20,7 @@ import {
 } from "@synap-core/types/proposals/item-pack";
 import {
   nounParams,
-  resolveNoun,
+  resolveRecordNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import { resolveServiceName } from "@synap-core/types/service-marks";
@@ -133,9 +133,12 @@ export function deriveDeletePackReview(proposal: {
   const lines: string[] = [];
   const done = Object.values(outcomes);
   if (done.length === 0) {
-    const kinds = (pack?.kinds ?? []).map(({ kind, count }) =>
+    const kinds = (pack?.kinds ?? []).map(({ kind, count, name }) =>
       kind
-        ? t("removalPack.kind", { n: count, ...nounParams(resolveNoun(kind)) })
+        ? t("removalPack.kind", {
+            n: count,
+            ...nounParams(resolveRecordNoun(kind, { name })),
+          })
         : t("removalPack.records", { n: count })
     );
     if (kinds.length > 0) lines.push(kinds.join(" · "));
@@ -184,9 +187,12 @@ export function deriveDeletePackReview(proposal: {
         ? [
             {
               action: "delete_entities",
-              heading: resolveObjectNounPlural(
-                kinds.length === 1 ? (kinds[0]!.kind ?? "entity") : "entity"
-              ),
+              heading:
+                kinds.length === 1 && kinds[0]!.kind
+                  ? resolveRecordNoun(kinds[0]!.kind, {
+                      name: kinds[0]!.name,
+                    }).other
+                  : resolveObjectNounPlural("entity"),
               rows,
             },
           ]

@@ -19,6 +19,8 @@ import {
 import { agents } from "../schema/agents.js";
 import { documents } from "../schema/documents.js";
 import { entities } from "../schema/entities.js";
+import { projectTracks } from "../schema/project-tracks.js";
+import { projects } from "../schema/projects.js";
 import {
   OBJECT_ROOM_LENS_KEY,
   type ObjectRoomType,
@@ -613,6 +615,21 @@ export class ChannelRepository {
     workspaceId: string | null;
     title: string | null;
   } | null> {
+    if (ref.type === "track") {
+      // A goal's room is its PROJECT's: `project_tracks.user_id` is who
+      // started it, not a floor, and the room's owner always reads it.
+      const [goal] = await this.db
+        .select({
+          userId: projects.userId,
+          workspaceId: projects.workspaceId,
+          title: projectTracks.name,
+        })
+        .from(projectTracks)
+        .innerJoin(projects, eq(projects.id, projectTracks.projectId))
+        .where(eq(projectTracks.id, ref.id))
+        .limit(1);
+      return goal ?? null;
+    }
     if (ref.type === "document") {
       const [doc] = await this.db
         .select({

@@ -280,7 +280,6 @@ const app = new Hono();
 // credentialless public doors get their own policy, mounted OUTSIDE it
 // (`public-door-transport.ts`).
 import { hasConfiguredOrigins, isAllowedOrigin } from "./cors-origin.js";
-import { mountAdminEventStream } from "./admin-event-stream.js";
 import {
   httpCacheHeadersMiddleware,
   podEdgeCorsMiddleware,
@@ -1114,10 +1113,6 @@ if (config.server.localMode) {
     "Ory Kratos routes enabled at /.ory/kratos/public/* and /self-service/*"
   );
 }
-
-// Raw pod-wide event fanout (admin dashboard) — pod-admin only; see
-// admin-event-stream.ts.
-mountAdminEventStream(app);
 
 // tRPC routes — session auth on every call except the public procedures
 // (health.*, setup.*, invite preview/accept). See trpc-session-gate.ts. The

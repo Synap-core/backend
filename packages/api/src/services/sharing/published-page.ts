@@ -33,6 +33,8 @@
  * public body.
  */
 
+import { createHash } from "node:crypto";
+import type { TRPCError } from "@trpc/server";
 import { and, eq, GrantRepository, runWithGrant } from "@synap/database";
 import type { getDb, KeyGrant } from "@synap/database";
 import { apiKeys, documents, links, proposals } from "@synap/database/schema";
@@ -45,6 +47,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { isUuid } from "@synap-core/types/property-render";
 import type { Context } from "../../types/context.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import { frameRead } from "../surfaces/frame-read.js";
 import {
   resolveSurfaceContext,
@@ -139,7 +142,7 @@ async function publishAgentOf(
  * (revoked, inactive): then nothing is read for it, never the owner's whole
  * floor.
  */
-async function agentKeyReach(
+export async function agentKeyReach(
   database: Db,
   apiKeyId: string | null
 ): Promise<{ grant: KeyGrant; keyWorkspaceId: string | null } | null> {
@@ -158,6 +161,30 @@ async function agentKeyReach(
     grant: await new GrantRepository(database as never).resolveForKey(apiKeyId),
     keyWorkspaceId: key.workspaceId ?? null,
   };
+}
+
+const declaredReadsOf = (metadata: unknown) =>
+  storedDeclaredReads((metadata as Record<string, unknown> | null)?.reads);
+
+/**
+ * What decides what a copy of a page says, beside its pinned version: its name,
+ * the reads it declares and the space they run in, as one value. A request keeps it, and its approval
+ * is refused when it moved. What the reads ANSWER is not in it: they run at
+ * approval on purpose.
+ */
+function pageFingerprint(
+  title: string | null,
+  page: { workspaceId: string | null; metadata: unknown } | undefined
+): string {
+  return createHash("sha256")
+    .update(
+      stableStringify({
+        title,
+        space: page?.workspaceId ?? null,
+        reads: declaredReadsOf(page?.metadata),
+      })
+    )
+    .digest("hex");
 }
 
 /**
@@ -182,11 +209,22 @@ export async function buildPublishedPage(
     documentId: string;
     /** The agent that proposed this publish, with its proposal's key. */
     proposedBy?: PublishAgent | null;
+    /**
+     * An approved request: the page as it was asked. Compared with the very row
+     * whose reads would run, and refused with `changed` before any does.
+     * `title`: the one about to be sent, when the caller sends it.
+     */
+    asked?: {
+      fingerprint: string;
+      title?: string | null;
+      changed: () => TRPCError;
+    };
   }
 ): Promise<PublishedPagePayload> {
   const [doc] = await database
     .select({
       id: documents.id,
+      title: documents.title,
       workspaceId: documents.workspaceId,
       metadata: documents.metadata,
       agentUserId: documents.agentUserId,
@@ -195,11 +233,11 @@ export async function buildPublishedPage(
     .from(documents)
     .where(eq(documents.id, args.documentId))
     .limit(1);
-  const declared = doc
-    ? storedDeclaredReads(
-        (doc.metadata as Record<string, unknown> | null)?.reads
-      )
-    : null;
+  if (args.asked) {
+    const { title = doc?.title ?? null, fingerprint, changed } = args.asked;
+    if (pageFingerprint(title, doc) !== fingerprint) throw changed();
+  }
+  const declared = doc ? declaredReadsOf(doc.metadata) : null;
 
   const agent =
     doc && (declared ?? []).length > 0
@@ -331,18 +369,34 @@ export interface PageReadsForReview {
   undeclared: boolean;
 }
 
-export async function pageReadsForReview(
+/** What a request to share or publish a page shows and is held to, from ONE read of it. */
+export async function pageAsAsked(
   database: Db,
   documentId: string
-): Promise<PageReadsForReview> {
+): Promise<{
+  pageTitle: string | null;
+  pageReads: PageReadsForReview;
+  pageFingerprint: string;
+}> {
   const [doc] = await database
-    .select({ metadata: documents.metadata })
+    .select({
+      title: documents.title,
+      workspaceId: documents.workspaceId,
+      metadata: documents.metadata,
+    })
     .from(documents)
     .where(eq(documents.id, documentId))
     .limit(1);
-  const declared = storedDeclaredReads(
-    (doc?.metadata as Record<string, unknown> | null)?.reads
-  );
+  const pageTitle = doc?.title ?? null;
+  return {
+    pageTitle,
+    pageReads: readsForReview(doc?.metadata),
+    pageFingerprint: pageFingerprint(pageTitle, doc),
+  };
+}
+
+function readsForReview(metadata: unknown): PageReadsForReview {
+  const declared = declaredReadsOf(metadata);
   const out: PageReadsForReview = {
     public: [],
     withheld: [],

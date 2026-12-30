@@ -137,6 +137,26 @@ describe("its effect", () => {
     );
   });
 
+  it.each(["messaging", "library"])(
+    "a %s request is told to its person alone, never to the admins",
+    async (targetType) => {
+      mockProposalFindFirst.mockResolvedValue(
+        podWideRow({ targetType, subjectUserId: "person-7", data: {} })
+      );
+      await hear();
+      expect(
+        mockFromPodWideProposal.mock.calls.map((c) => c[0].recipientUserIds)
+      ).toEqual([["person-7"]]);
+
+      mockFromPodWideProposal.mockClear();
+      mockProposalFindFirst.mockResolvedValue(
+        podWideRow({ targetType, subjectUserId: null, data: {} })
+      );
+      await hear();
+      expect(mockFromPodWideProposal).not.toHaveBeenCalled();
+    }
+  );
+
   it("does NOT fan out for a workspace-scoped proposal", async () => {
     mockProposalFindFirst.mockResolvedValue(
       podWideRow({ workspaceId: "ws-1" })

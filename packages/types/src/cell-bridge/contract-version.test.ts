@@ -34,6 +34,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  CELL_BRIDGE_WRITE_WAIT_MS,
   isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
@@ -60,6 +61,7 @@ import {
   FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  ENTITY_AGGREGATE_FNS,
   FRAME_CONNECT_SOURCE_KIND,
   parseFrameOpen,
 } from "./index.js";
@@ -174,6 +176,11 @@ import {
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  * 67 adds the picture of an HTML page (`documents.picture`).
+ * 68 adds a document's comment threads (`comments.threads`).
+ * 69 adds where a typed line could be sent and what the command bar keeps
+ * (`palette.route`, `capture_text`, `keep_link`).
+ * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
+ * fns (`aggregateFns`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -256,6 +263,14 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 67: this test's own shape code run in Node (the same script reproduces the
   // recorded 66 hash); CI checks it.
   67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
+  // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
+  68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
+  // 69: printed by this test in backend#3136's draft run.
+  69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
+  // 70 adds the aggregate's fns (`count`): this test's own shape code run with
+  // node on the devbox over the built types (the same script reproduces the
+  // recorded 69 hash); the devbox run checks it.
+  70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
 };
 
 describe("the frame contract's version", () => {
@@ -328,6 +343,7 @@ describe("the frame contract's version", () => {
             ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
             FRAME_CONNECT_SOURCE_KIND,
           ],
+          aggregateFns: ENTITY_AGGREGATE_FNS,
         })
       )
       .digest("hex");
@@ -492,9 +508,10 @@ describe("the frame contract's version", () => {
       expect.arrayContaining(["channel", "project"])
     );
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
-    // 39's two searches; 51 adds `palette.search`.
+    // 39's two searches; 51 adds `palette.search`; 69 `palette.route`.
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.route",
       "palette.search",
       "search.records",
     ]);
@@ -611,6 +628,30 @@ describe("the frame contract at 51", () => {
   });
 });
 
+describe("the frame contract at 69 (routes)", () => {
+  it("is at least 69 from where a line could be sent on (palette.route: the line, the page's anchor; pod-wide for the bar)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
+    expect(CELL_BRIDGE_READ_OPS["palette.route"]).toEqual([
+      "query",
+      "anchorKind",
+      "anchorId",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.route"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 69 (keeps)", () => {
+  it("is at least 69 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
+    expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
+    expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
+      capture_text: 90_000,
+      keep_link: 30_000,
+    });
+  });
+});
+
 describe("the frame contract at 55", () => {
   it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
@@ -721,5 +762,13 @@ describe("the frame contract at 67", () => {
       "documentId",
       "theme",
     ]);
+  });
+});
+
+describe("the frame contract at 68", () => {
+  it("is at least 68 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+    expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
+    expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });
 });

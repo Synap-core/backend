@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 209,
+  "eventCount": 211,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -289,6 +289,31 @@
           "detail": { "type": "string" }
         },
         "required": ["signal", "subjectType", "subjectId"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "ENTITY_DATE_REACHED",
+      "type": "entity.date_reached.completed",
+      "label": "Date arrived",
+      "domain": "Entity",
+      "description": "Runs once when a record's own date arrives, such as an event's start or end.",
+      "subject": { "type": "entity", "id": "the entity" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["profileSlug", "field", "role", "date"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "profileSlug": { "type": "string" },
+          "field": { "type": "string" },
+          "role": { "type": "string" },
+          "date": { "type": "string" }
+        },
+        "required": ["profileSlug", "field", "role", "date"],
         "additionalProperties": {}
       }
     },
@@ -2872,6 +2897,29 @@
           "decidedByUserId": { "type": "string" }
         },
         "required": ["requestId", "status", "decidedByUserId"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "AUTOMATION_CONVERSATION_LEFT_OUT",
+      "type": "automation.conversation_left_out.completed",
+      "label": "Conversation left out",
+      "domain": "Automations",
+      "description": "An automation left out a conversation of its person that not everybody who reads its work may read.",
+      "subject": { "type": "automation", "id": "the automation" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["inSpace", "what"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "what": { "type": "string", "enum": ["read", "start", "unnamed"] },
+          "inSpace": { "type": "boolean" }
+        },
+        "required": ["what", "inSpace"],
         "additionalProperties": {}
       }
     },
@@ -6209,6 +6257,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "automation",
       "access_request",
       "automation_run",
       "automation",

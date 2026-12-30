@@ -989,6 +989,56 @@ export async function moveProfileHome(
  * template named it). The type itself was not modified: its date does not move
  * and nobody is told.
  */
+/** The most words a kind keeps as synonyms (`profiles.synonyms`). */
+export const PROFILE_SYNONYMS_MAX = 20;
+
+/**
+ * `current` with `words` added: trimmed, no repeat (case ignored), never the
+ * kind's own name, capped at {@link PROFILE_SYNONYMS_MAX} (the words a person
+ * or a template gave first stay). The same array when nothing is added. Pure.
+ */
+export function synonymsWith(
+  current: readonly string[] | null | undefined,
+  words: readonly string[],
+  ownName: string
+): string[] {
+  const out = [...(current ?? [])];
+  const seen = new Set([...out, ownName].map((w) => w.trim().toLowerCase()));
+  for (const raw of words) {
+    const word = raw.trim();
+    if (!word || seen.has(word.toLowerCase())) continue;
+    if (out.length >= PROFILE_SYNONYMS_MAX) break;
+    seen.add(word.toLowerCase());
+    out.push(word);
+  }
+  return out;
+}
+
+/**
+ * Keep `words` as synonyms of a kind, so search, classify and capture still
+ * find it by a name it no longer shows (a kind a template renamed: "Estimate"
+ * after it became "Devis"). Writes only when a word is new; the type's date
+ * does not move (it is vocabulary, not a change of the type).
+ */
+export async function addProfileSynonyms(
+  db: Pick<PostgresJsDatabase<typeof schema>, "select" | "update">,
+  profileId: string,
+  words: readonly string[]
+): Promise<void> {
+  const [row] = await db
+    .select({ synonyms: profiles.synonyms, name: profiles.displayName })
+    .from(profiles)
+    .where(eq(profiles.id, profileId))
+    .limit(1);
+  if (!row) return;
+  const next = synonymsWith(row.synonyms, words, row.name);
+  if (next.length === (row.synonyms ?? []).length) return;
+  await db
+    .update(profiles)
+    .set({ synonyms: next })
+    .where(eq(profiles.id, profileId));
+}
+
 export async function markProfile(
   db: Pick<PostgresJsDatabase<typeof schema>, "update">,
   profileId: string,

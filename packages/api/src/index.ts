@@ -709,6 +709,11 @@ export {
   coverEventEndWaits,
   eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
+export { askAboutFactWaitEffect } from "./services/dev-loop/ask-after-wait.js";
+export {
+  coverDateReachedWaits,
+  dateReachedWaitEffect,
+} from "./services/date-reached/run-date-reached.js";
 // The external-agent status poll (services/agent-dispatch) — apps/api fills
 // the @synap/jobs `registerExternalAgentPoller` slot with it at boot.
 export { pollExternalAgentRuns } from "./services/agent-dispatch/poll-external-agents.js";

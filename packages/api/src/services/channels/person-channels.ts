@@ -7,8 +7,10 @@
  * Every row is read through the caller's floor AND the calling key's grant:
  *   - the record: `entityReadVisibleWhere` (a record the caller cannot read is
  *     `not_found`, never an empty list that would read "no conversation");
- *   - its channels: `channelVisibilityWhere` (a channel bound to a person
- *     follows the person, access/grant-read.ts `channelFollowsEntityWhere`);
+ *   - its channels: `channelVisibilityWhere` (a conversation is private to
+ *     whoever has it: a colleague who reads the record gets none of its
+ *     channels) and, for a key, access/grant-read.ts
+ *     `channelFollowsEntityWhere`;
  *   - their messages: the one history door (`queryChannelMessages`), on a
  *     channel the floor above already admitted;
  *   - the proposed messages: `proposalUserFloor` (floor + `proposal` grant).

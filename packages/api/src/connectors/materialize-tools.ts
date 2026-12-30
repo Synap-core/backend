@@ -32,6 +32,11 @@ import {
   fetchCPCapabilityTemplates,
 } from "../services/capabilities/cp-template-client.js";
 import { pickProviderTemplate } from "./provider-template.js";
+import {
+  enableInstalledActions,
+  installEnableMode,
+} from "../services/capabilities/enable-on-install.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import { capabilityContainersRouter } from "../routers/capability-containers.js";
 import type { Context } from "../types/context.js";
 
@@ -257,6 +262,74 @@ async function findPendingTemplateInstall(
 }
 
 /**
+ * Of these connected providers, the ones whose family-template install waits
+ * on an approval (a pending `capability.create` at the template's address).
+ * READ-ONLY: files and applies nothing, so a door that only reports (an app's
+ * provider list) can say "connected, waiting for an admin" without the side
+ * effects of {@link materializeConnectorTools}. A provider with no catalog
+ * template installs nothing, so it never waits.
+ */
+export async function providersAwaitingInstall(
+  providers: string[]
+): Promise<Set<string>> {
+  const waiting = new Set<string>();
+  const wanted = providers.filter((p) => !isCodeHostProvider(p));
+  if (wanted.length === 0) return waiting;
+  const catalog = await fetchCPCapabilityTemplates();
+  for (const provider of wanted) {
+    const resolved = pickProviderTemplate(provider, catalog);
+    if (resolved.status !== "found") continue;
+    if ((await findPendingTemplateInstall(resolved.key)).length > 0) {
+      waiting.add(provider);
+    }
+  }
+  return waiting;
+}
+
+/**
+ * Does the person who just connected a tool turn on what they connected?
+ * Only a pod owner or admin, signed in as themselves (a person's session: no
+ * key, no acting agent, not a Hub caller). A member never turns on something
+ * the whole pod then uses, and an agent or an app's key never gains anything.
+ * Turning on changes no per-use rule: a verb that sends, deletes or pays still
+ * asks before each run.
+ */
+async function connectEnables(ctx: Context, userId: string): Promise<boolean> {
+  if (installEnableMode(ctx) !== "all") return false;
+  return isPodAdmin(userId);
+}
+
+/**
+ * Turn on the provider tool the owner or admin just connected, and the verbs
+ * its apply seeded. Its own failure is logged as itself: the install DID land,
+ * only turning it on did not, and the person can still turn it on in Tools.
+ */
+async function turnOnWhatWasConnected(
+  ctx: Context,
+  userId: string,
+  toolId: string,
+  created: Parameters<typeof enableInstalledActions>[0]["created"]
+): Promise<void> {
+  try {
+    if (!(await connectEnables(ctx, userId))) return;
+    await enableInstalledActions({
+      userId,
+      mode: "all",
+      created: {
+        ...created,
+        tools: (created.tools ?? []).filter((t) => t.toolId === toolId),
+      },
+      door: "connectProvider",
+    });
+  } catch (err) {
+    logger.warn(
+      { toolId, err: String(err) },
+      "connect: installed, but turning on what was connected failed; it stays off"
+    );
+  }
+}
+
+/**
  * Materialize the acting user's connected providers into pod-wide tool rows and
  * apply each provider's family template. `ctx` must be a tRPC-compatible caller
  * context (carries `userId`; used to drive the GOVERNED toolsRouter caller).
@@ -317,6 +390,7 @@ export async function materializeConnectorTools(
         id: tools.id,
         capabilities: tools.capabilities,
         methodOf: tools.methodOf,
+        approved: tools.approved,
       })
       .from(tools)
       .where(
@@ -328,8 +402,13 @@ export async function materializeConnectorTools(
     // Whether the resolved tool already carries a verb catalog — gates the
     // connect↔apply family-template application so re-syncs don't re-run it.
     let hasVerbs = false;
+    // Was the provider tool ON before this apply? A row this run inserts is
+    // born approved; an existing one counts only when it is approved. A tool a
+    // person turned off is never turned back on here.
+    let wasOn = false;
 
     if (existing[0]) {
+      wasOn = existing[0].approved === true;
       toolId = existing[0].id;
       hasVerbs = await carriesVerbs(existing[0]);
     } else {
@@ -355,6 +434,7 @@ export async function materializeConnectorTools(
 
       if (inserted[0]) {
         toolId = inserted[0].id;
+        wasOn = true;
       } else {
         // Lost the race — the row exists now; pick it up so the caller still
         // gets its id (and the next sync/refetch surfaces it).
@@ -445,6 +525,13 @@ export async function materializeConnectorTools(
         continue;
       }
       applied.push(provider);
+      // The owner or an admin connected this tool for themselves: what they
+      // just connected goes on, with no second approval to file and wait for.
+      // Only a tool that was on before the apply (see `wasOn`) and only the
+      // tool this connection owns, never a row someone turned off.
+      if (wasOn) {
+        await turnOnWhatWasConnected(ctx, userId, toolId, result.created);
+      }
     } catch (err) {
       // Graceful degrade — keep the bare tool; the connection still works, it
       // just lacks the structured verb catalog until applied explicitly.

@@ -286,6 +286,9 @@ export type EventPattern =
  * was made to pass. Check the emit sites.
  */
 export const DOMAIN_SUBJECT_TYPES = [
+  // An automation left out a conversation (`utils/left-out-conversations.ts`,
+  // @synap/jobs): `automation.conversation_left_out`.
+  "automation",
   // A person's decision on an access request
   // (`services/access-requests/requests.ts`): `access_request.decided`.
   "access_request",
@@ -359,8 +362,9 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // A thing's lifecycle status moved — the ONE event of the moveStatus door
   // (work model L2), `entity.transition.completed`; and the status watcher
   // noticed it is late, close to its date, stuck or due for review
-  // (status-flow W6), `entity.signal.completed`.
-  entity: ["transition", "signal"],
+  // (status-flow W6), `entity.signal.completed`; a record's declared date
+  // came (its Wait, `record_date`), `entity.date_reached.completed`.
+  entity: ["transition", "signal", "date_reached"],
   // A link let go (`releaseLinks`, the link door, links plan L2): released,
   // or voided as a mistake. The row stays; `link.delete` is only for a link
   // that is taken back whole.

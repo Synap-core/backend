@@ -141,6 +141,7 @@ import {
   consentedDocumentHolds,
   currentDocumentSha256,
   describeAppSignIn,
+  kindNamesOf,
   describePodAppActsAs,
   podAppTrusted,
   grantsDecision,
@@ -184,6 +185,9 @@ export type AuthorizeRefusal =
   | "no_pod_access"
   | "nothing_to_give"
   | "grant_changed"
+  | "approval_changed"
+  | "connection_ended"
+  | "nothing_declared"
   | "login_required"
   | "pod_credential_required";
 
@@ -768,6 +772,12 @@ export interface OAuthAppConsent {
    * change for review.
    */
   actsAs: PodAppActsAsDescription;
+  /**
+   * The pod's own names for the kinds it asks about (`kind` → display
+   * name), for the kinds a person defined: the screen names them as the pod
+   * does, never humanized from a slug. Additive.
+   */
+  kindNames: Record<string, string>;
   /** The document's `client_uri` (same origin as the client_id), or null. */
   homepage: string | null;
   /**
@@ -1279,7 +1289,11 @@ async function connectionPublicId(
 async function appSignInFor(
   client: StoredClient,
   viewerUserId: string
-): Promise<{ grant: AppGrantRequest[]; registeredBy: string }> {
+): Promise<{
+  grant: AppGrantRequest[];
+  registeredBy: string;
+  registeredByName: string | null;
+}> {
   const app = await loadLiveApp(client.clientId);
   if (!app) {
     throw new AuthorizeUserError(APP_CANNOT_SIGN_IN, "app_cannot_sign_in");
@@ -1291,6 +1305,8 @@ async function appSignInFor(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appNotForYou(client.clientName),
+      // The screen words it in the reader's language from this code.
+      cause: { reasonCode: "app_not_for_you" },
     });
   }
   if (reach.length === 0) {
@@ -1307,6 +1323,9 @@ async function appSignInFor(
     grant: reach,
     // Never their address: any member who signs in to the app reads this.
     registeredBy: owner?.name?.trim() || "a member of this pod",
+    // The name alone (null = unknown), so the screen can say "a member of
+    // this pod" in its own language.
+    registeredByName: owner?.name?.trim() || null,
   };
 }
 
@@ -1535,7 +1554,9 @@ export async function getOAuthConsentContext(
     appSignIn = await describeAppSignIn(
       req.client.clientName,
       signIn.registeredBy,
-      signIn.grant
+      signIn.grant,
+      signIn.registeredByName,
+      callerUserId
     );
   }
   const base = {
@@ -1610,6 +1631,11 @@ export async function getOAuthConsentContext(
         req.client.clientName,
         permissions,
         await podAppTrusted(req.client.clientId)
+      ),
+      kindNames: await kindNamesOf(
+        permissions,
+        callerUserId,
+        offer.flatMap((o) => o.workspaces.map((w) => w.workspaceId))
       ),
       homepage: req.client.clientUri ?? null,
       permissions: offer.map((item) => ({
@@ -1788,7 +1814,7 @@ export async function decideOAuthAuthorization(
   if (input.podApproved === true && !silent) {
     throw new AuthorizeUserError(
       `${req.client.clientName}'s approval for this pod changed since this page was shown — review it again.`,
-      "grant_changed"
+      "approval_changed"
     );
   }
 
@@ -1833,7 +1859,7 @@ export async function decideOAuthAuthorization(
     if (permissions.length === 0) {
       throw new AuthorizeUserError(
         "This app asks for nothing a pod app can be given (it declared no permission it requested).",
-        "nothing_to_give"
+        "nothing_declared"
       );
     }
     if (silent) {
@@ -2034,7 +2060,7 @@ export async function decideOAuthAuthorization(
       await deleteAuthorizationCode(code);
       throw new AuthorizeUserError(
         `${req.client.clientName}'s connection ended while you signed in — connect it again.`,
-        "grant_changed"
+        "connection_ended"
       );
     }
     await recordRememberedConsent({

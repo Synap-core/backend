@@ -54,6 +54,7 @@ import {
 import type { SQL } from "drizzle-orm";
 import {
   DUPLICATE_CHECK_MAX_CANDIDATES,
+  isImportLeftOutDrop,
   readDuplicateCheck,
   type DuplicateCandidate,
   type DuplicateCheck,
@@ -220,6 +221,7 @@ export async function loadOwnPendingCreates(
       for (const op of ops) {
         // An op that LINKS an existing record proposes nothing new.
         if (op.op !== "create_entity" || op.existingEntityId) continue;
+        if (op.ref && isImportLeftOutDrop(data, op.ref)) continue;
         const create = entityCreate(
           row,
           op.profileSlug,

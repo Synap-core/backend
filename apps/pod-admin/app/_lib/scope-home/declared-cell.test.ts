@@ -41,6 +41,7 @@ describe("preselectedCandidate with a declared cell", () => {
     of: "workspace" as const,
     declared: cell("cell:acme:cockpit"),
     viewIds: [],
+    pageIds: [],
     mapCellKey: "cell:m",
     declaredCellKey: "cell:acme:cockpit",
   };

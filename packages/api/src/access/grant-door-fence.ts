@@ -1877,7 +1877,7 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   ],
   // A person's channels (`listPersonChannels`, services/channels/
   // person-channels.ts): the record through `entityReadVisibleWhere`, its
-  // channels through `channelVisibilityWhere` (a channel follows its person,
+  // channels through `channelVisibilityWhere` (the person's own, narrowed by
   // grant-read.ts), their last messages through the one history door, the
   // pending proposed-message counts through `proposalUserFloor`: each read
   // carries the key's grant, so the answer is what the grant reaches. An app
@@ -2322,14 +2322,17 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
  *    row is the owner's for EVERY workspace (`workspaceId: null`); a pod-wide
  *    one needs pod admin but no grant check.
  *  - `DELETE /vault/secrets/:id`: any secret the person can write, in any
- *    workspace (`assertWorkspaceWrite`, no grant). `POST /vault/secrets` is
+ *    workspace. It passes the gate since 29 Dec 2026 (an agent's call is a
+ *    `secret/delete` proposal, the grant judged in the secret's space); kept
+ *    here so a limited key does not even ask. `POST /vault/secrets` is
  *    NOT here — agents store credentials they hold, bounded by the key's
  *    grant (`secret.create` in the row's workspace, S4; the AI preset holds
  *    it). `/vault/secrets/:id/grant` is gated (`checkPermissionOrPropose` →
  *    `grantWriteDenial`).
  *  - `DELETE /connectors/connections/:id`, `POST /connectors/disconnect`:
  *    revokes the account at the provider and detaches it from every
- *    capability (`detachNangoConnectionRegistry`).
+ *    capability (`detachNangoConnectionRegistry`). They pass the gate since
+ *    30 Dec 2026 (`connection/delete_account`: an agent's call is a proposal).
  *  - `POST /connectors/connect`, `POST /connectors/session` (2026-10-26, task
  *    d890410b): start an OAuth session that connects an account to the
  *    PERSON, usable in every space; `onBehalfOfUserId` binds it to another

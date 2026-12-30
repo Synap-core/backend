@@ -86,11 +86,19 @@ export async function notifyPodWideProposal(opts: {
   agentUserId?: string;
   /** The session the proposal was filed in: its notice's fact carries it. */
   sessionId?: string | null;
+  /**
+   * The one person a personal request is for (`isPersonalTarget`: a message
+   * waiting to go out, a Library's): they are told, and no admin is. Its notice
+   * names who the message is for, and nobody else can open it.
+   */
+  onlyFor?: string | null;
   /** Throw when someone could not be told, so a retrying caller retries. */
   rethrowFailure?: boolean;
 }): Promise<number> {
   try {
-    const recipients = await resolvePodAdminUserIds();
+    const recipients = opts.onlyFor
+      ? [opts.onlyFor]
+      : await resolvePodAdminUserIds();
     if (recipients.length === 0) return 0;
     const alreadyNotified = await alreadyNotifiedUserIds(opts.proposalId);
     const pending = recipients.filter((id) => !alreadyNotified.has(id));

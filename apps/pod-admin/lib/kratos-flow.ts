@@ -14,6 +14,7 @@
 
 import { podUrl } from "./pod-address";
 import { libT } from "./copy";
+import { signInT } from "./sign-in-copy";
 import { clearPersistedQueryCache } from "./query-persist";
 
 /** The pod's public Kratos door; throws by name while the console has no pod address. */
@@ -390,10 +391,10 @@ export function existingSessionAction(
  * What /login says instead of looping (`explain_cookie_scope`). Not an error
  * the reader caused, so it reads as a calm note with one act: reload.
  */
-export const COOKIE_SCOPE_COPY = {
-  title: "You're signed in, but this page can't tell yet.",
-  body: "Reload the page. If you land here again, this pod's sign-in isn't shared with the address you opened it at — open the console from the pod's own address, or ask whoever runs the pod.",
-} as const;
+export function cookieScopeCopy(): { title: string; body: string } {
+  const t = signInT();
+  return { title: t("cookieScope.title"), body: t("cookieScope.body") };
+}
 
 /** The seconds /login waits before it lets a rate-limited person continue. */
 export function pauseSeconds(failure: WhoamiFailure): number {
@@ -419,30 +420,31 @@ export function unconfirmedSessionCopy(
   actionLabel: string;
   action: "sign_in" | "continue" | "retry";
 } {
+  const t = signInT();
   if (failure.kind === "signed_out") {
     return {
-      title: "Sign in again",
-      body: "This browser's sign-in to the console has ended.",
-      actionLabel: "Sign in",
+      title: t("unconfirmed.signedOut.title"),
+      body: t("unconfirmed.signedOut.body"),
+      actionLabel: t("unconfirmed.signedOut.action"),
       action: "sign_in",
     };
   }
   if (failure.kind === "rate_limited") {
     const n = Math.max(0, Math.ceil(secondsLeft));
     return {
-      title: "You're still signed in",
+      title: t("unconfirmed.limited.title"),
       body:
         n > 0
           ? libT()("rateLimited.wait", { n })
-          : "Synap asked for a short pause. You can continue now.",
-      actionLabel: "Continue",
+          : t("unconfirmed.limited.now"),
+      actionLabel: t("unconfirmed.limited.action"),
       action: "continue",
     };
   }
   return {
-    title: "Your pod didn't answer just now",
-    body: "The pod is busy or restarting, so the console couldn't check your sign-in. Nothing was signed out. Try again in a few seconds.",
-    actionLabel: "Try again",
+    title: t("unconfirmed.down.title"),
+    body: t("unconfirmed.down.body"),
+    actionLabel: t("unconfirmed.down.action"),
     action: "retry",
   };
 }
@@ -869,18 +871,21 @@ export async function submitLoginFlow(
 /**
  * Error texts to show as a banner. `exclude` drops messages the caller renders
  * as an explicit state instead (see `isStateMessage` in `sign-in-state.ts`).
+ * `text` words a message (its own text by default): a page that speaks the
+ * reader's language swaps the ones it has a catalog for.
  */
 export function collectErrorMessages(
   flow: KratosFlow,
-  exclude?: (m: KratosMessage) => boolean
+  exclude?: (m: KratosMessage) => boolean,
+  text: (m: KratosMessage) => string = (m) => m.text
 ): string[] {
   const keep = (m: KratosMessage) =>
     m.type === "error" && !(exclude && exclude(m));
-  const ui = (flow.ui.messages ?? []).filter(keep).map((m) => m.text);
+  const ui = (flow.ui.messages ?? []).filter(keep).map(text);
   const node = flow.ui.nodes
     .flatMap((n) => n.messages ?? [])
     .filter(keep)
-    .map((m) => m.text);
+    .map(text);
   return [...ui, ...node];
 }
 

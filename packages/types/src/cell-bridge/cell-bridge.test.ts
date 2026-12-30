@@ -498,6 +498,8 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
@@ -564,6 +566,8 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 69: where a typed line could be sent.
+        "palette.route",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",

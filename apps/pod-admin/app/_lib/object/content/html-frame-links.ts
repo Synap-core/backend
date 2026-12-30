@@ -22,6 +22,7 @@ import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
 import { BESIDE_KINDS, roomOfPath } from "../../beside/beside-model";
+import { handOver } from "../../open-door";
 import type { FrameOwnGoal } from "../../lens/frame-own-goal";
 import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
 import {
@@ -242,6 +243,27 @@ export function handleFrameConnectSource(
   return { action: "here", href };
 }
 
+/** The origins this console serves: its own and the pod's. */
+function consoleOrigins(): string[] {
+  const origins = [window.location.origin];
+  try {
+    // Unset or malformed in a console with no pod address: only its own
+    // origin is then ours, which is the safe reading.
+    origins.push(new URL(podUrl()).origin);
+  } catch {
+    /* the console's own origin alone */
+  }
+  return origins;
+}
+
+/** Whether a frame's message is a link to another site, which the reader is asked about first. */
+export function asksForAnotherSite(data: unknown): boolean {
+  const nav = parseFrameNavigate(data);
+  if (!nav) return false;
+  const env = { ownOrigins: consoleOrigins(), activated: true };
+  return resolveFrameLink(nav, env).action === "external";
+}
+
 type UserActivation = { isActive: boolean };
 
 /**
@@ -254,17 +276,7 @@ export function browserFrameLinkEnv(
 ): FrameLinkEnv {
   return {
     confirmExternal,
-    ownOrigins: () => {
-      const origins = [window.location.origin];
-      try {
-        // Unset or malformed in a console with no pod address: only its own
-        // origin is then ours, which is the safe reading.
-        origins.push(new URL(podUrl()).origin);
-      } catch {
-        /* the console's own origin alone */
-      }
-      return origins;
-    },
+    ownOrigins: consoleOrigins,
     activated: () => {
       const activation = (
         navigator as Navigator & { userActivation?: UserActivation }
@@ -272,9 +284,11 @@ export function browserFrameLinkEnv(
       return activation ? activation.isActive : null;
     },
     currentPath: () => `${window.location.pathname}${window.location.search}`,
-    here: (href) => window.location.assign(href),
+    here: (href) => {
+      if (!handOver(href)) window.location.assign(href);
+    },
     newTab: (href) => {
-      window.open(href, "_blank", "noopener,noreferrer");
+      if (!handOver(href)) window.open(href, "_blank", "noopener,noreferrer");
     },
   };
 }

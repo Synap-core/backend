@@ -51,7 +51,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 | write or read mostly text: spec, memo, brief, research, notes, a status read-out, a report's source | Document                   | `synap_create_document` (markdown; live embeds `:::synap-view`, `:::synap-entity`, `:::synap-cell`)                                        | HTML                                |
 | monitor or operate something living: health, pipeline numbers, KPIs, a project cockpit, a radar     | Bento                      | `synap_create_view` with `type: "bento"` and catalog cells; for one object, `attachTo` it (or `synap_create_surface` with `body: "bento"`) | a document full of embeds           |
 | present, explain, pitch, announce, or share outside the pod with a custom design                    | HTML artifact              | `synap_create_document` with `type: "html"`                                                                                                | a bento screenshot                  |
-| think, brainstorm, map ideas, work together live                                                    | Whiteboard                 | `synap_create_view` with `type: "whiteboard"`, then `synap_update_view_content`                                                            | a document                          |
+| think, brainstorm, map ideas, work together live                                                    | Whiteboard                 | `synap_create_view` with `type: "whiteboard"`, then `synap_place_on_board`                                                                 | a document                          |
 | make a kind look different everywhere                                                               | renderer binding (renders) | `synap_promote_cell_to_renderer` with `profileSlug` and `slot`                                                                             | a per-object frame                  |
 | give ONE object an extra screen                                                                     | attached surface           | `synap_create_surface` with the object as `anchor`, or `synap_attach_surface` for one that exists                                          | a kind default                      |
 | show a visual unit the catalog does not have                                                        | new Cell type              | `synap_create_cell`, then place, embed or attach it                                                                                        | one-off HTML                        |
@@ -177,7 +177,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - The only bare imports that resolve are the ones the host provides: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime` and `@synap/kit` (see "What the frame provides" below). Any other bare import (`recharts`, `d3`, `three`, …) fails in the frame.
 - **No `import` of local files and no `import` from a URL.** A third-party library must be bundled into the source before you define the cell (`synap cell build <entry> --bundle-deps`), never fetched at runtime.
 - Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, or loads code or a stylesheet from the network is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
-- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds.
+- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, your new source keeps them and the review says which.
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
@@ -319,7 +319,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 67. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 70. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -336,6 +336,7 @@ Frame contract 67. Every op a frame may declare in `reads` and ask with `window.
 - `lifecycle.home`: no params
 - `lifecycle.moving`: `limit`
 - `documents.get`: `documentId`, `format`
+- `comments.threads`: `state`
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
@@ -376,6 +377,7 @@ Frame contract 67. Every op a frame may declare in `reads` and ask with `window.
 - `commands.list`: `limit`
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
+- `palette.route`: `query`, `anchorKind`, `anchorId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
@@ -714,7 +716,7 @@ Loading, empty and failed are three different states: show the failed one when a
 - **Check `result.status` on mutations** — `"proposed"` is governance, not an error; surface `reviewUrl`.
 - **The host owns the frame, you own the content: never hard-code a background.** Leave `html` alone and keep `body` `background: transparent`; write `color: var(--synap-color)` on `body`. When your source draws with the tokens, the host paints the reader's surface, text colour and body font behind it (at zero specificity, so any rule you write still wins), in the light and the dark theme alike. A page that paints its own `body` is drawn as it asked, in one theme only.
 - **Use only token names the host declares.** A name no host declares has no value in any theme, and the define reply and `synap_inspect_surface` warn about it with the nearest real one. Never `--synap-bg`, `--synap-fg`, `--synap-foreground`, `--synap-text`, `--synap-surface-2`, `--synap-card`, `--synap-font-sans` or `--synap-primary-foreground`.
-- **No external fetch, no CDN** — the sandbox has no network for code or data; all data must go through `SynapWidget`.
+- **No external fetch, no CDN**: the sandbox loads no code from the network, and all pod data goes through `SynapWidget`. A public website is the one exception, and it is never yours to allow: a person allows the sites a cell reads (https only), when they save the cell themselves in their browser or install its package. A cell you define that fetches a website is refused, with the line; tell the person which site it needs and why.
 - **Import only what the host provides** — React and `@synap/kit`, in an ES-module cell (a page imports nothing). Bundle anything else into the source; never declare it in `deps`, never load it from a CDN.
 
 ---
@@ -729,12 +731,14 @@ A whiteboard is a desktop to place things: cards, images, pages, short notes. Ma
 
 1. **Say the message.** One sentence a stranger repeats after ten seconds. One piece carries it, the focal point; everything else is smaller, around it.
 2. **Pick a layout.** Explain a system: the figure in the centre, sources around it. A process: 4 to 7 steps, left to right. Brainstorm: the question on top, notes grouped below. Plan: columns now, next, later. Compare: equal columns, the recommended one marked. Boxes all alike are a list: change the layout.
-3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made.
-4. **Place what draws.** Entity cards, images, text, notes, arrows and sections do. A view draws in pod admin when it is a list, grid, gallery, kanban or pipeline; a table, calendar, gantt, map, timeline, matrix or masonry view shows only a door that opens it, so place a picture or a card of it with its link instead. A cell, HTML, a deck, a document card or a web page may show an empty panel in pod admin: unless you have seen it draw there, place a picture of it with its link.
-5. **Design for the opening.** Start at the top left, and keep the main figure inside about 1320 x 640 so it is seen whole. Leave 24 to 40 between pieces and 80 between groups. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
-6. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
-7. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.
-8. **Look before you hand it over,** dark and light: is the message clear in ten seconds, is anything cut, crossed or covered? If you cannot see it, say "not looked at" and ask the person.
+3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made or kept.
+4. **Place the thing itself, never a copy of it.** A record is its live card, a stored page (`document`) is a picture of the page that opens it, an image shows whole, a document shows its text. A view draws when it is a list, grid, gallery, kanban or pipeline; any other type shows a tile that opens it. A page is a door, not a live frame: say so, and never stand in a hand-made picture for it, which goes stale and has one theme.
+5. **Group, and let the pod do the sums.** Put pieces that belong together in a `section` with a real title (`options.frameId` places inside it): a text or an HTML strip used as a title holds nothing. Leave out `options.x`/`y` and every size: the pod spaces the pieces and gives each kind a readable size. A straight row, if you must place by hand: the same `y` for every piece.
+6. **Design for the opening.** The board opens on its first section, else on all it holds. Keep what must be seen whole within about 1320 x 640. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
+7. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
+8. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.
+9. **Read the reply's `layout` and fix it.** It names what covers what, what is cut, too small, or a title that holds nothing, and says how. Pieces you placed and the person has not kept yet, you correct at once; anything else is a proposal. Read again until it is clean.
+10. **Look before you hand it over,** dark and light: is the message clear in ten seconds, is anything cut, crossed or covered? If you cannot see it, say "not looked at" and ask the person.
 
 ---
 

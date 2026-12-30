@@ -13,6 +13,7 @@ import {
   db,
   focusSessions,
   playbooks,
+  channels,
   eq,
   and,
   drizzleSql,
@@ -921,6 +922,25 @@ export async function createFocusSession(
       code: "NOT_FOUND",
       message: `No channel ${channelId} you can access`,
     });
+  }
+
+  // A goal's conversation is never a session's room: everyone who reads the
+  // goal reads it, and the pod writes a session's private record into its room.
+  if (channelId) {
+    const [goalRoom] = await db
+      .select({ id: channels.id })
+      .from(channels)
+      .where(
+        and(eq(channels.id, channelId), eq(channels.contextObjectType, "track"))
+      )
+      .limit(1);
+    if (goalRoom) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A goal's conversation is not a session's room: start without channelId, then take charge with synap_update_session holds.",
+      });
+    }
   }
 
   // A subject named by an identity (`subject-ref.ts`): one way to name it per
