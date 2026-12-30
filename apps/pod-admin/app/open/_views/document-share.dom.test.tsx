@@ -590,7 +590,7 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
     expect(section.textContent).toContain("Published 30 Dec");
     expect(button("Stop sharing", section)).toBeTruthy();
     expect(button("Update the copy", section)).toBeFalsy();
-    expect(section.textContent).toContain("it can’t be updated");
+    expect(section.textContent).toContain("its copy can’t be updated");
     // Publishing again is refused now: nothing here sends anybody to it.
     expect(section.textContent).not.toMatch(/publish(ing)? again/i);
     await press(button("Stop sharing", section));

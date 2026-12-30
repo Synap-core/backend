@@ -359,7 +359,7 @@ describe("Publish, and the link it hands out", () => {
         ?.getAttribute("data-public-failed")
     ).toBe("refresh");
     expect(said).toContain(
-      "Done, but the section couldn’t check the copy again. Close and reopen Share to see where it stands."
+      "Done, but the public link couldn’t be checked again. Close and reopen Share to see where it stands."
     );
   });
 });
