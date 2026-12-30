@@ -920,9 +920,11 @@ export async function guardAgentOutwardEffect(opts: {
  * SSRF check runs again.
  *
  * FILED IN NO SPACE, for the owner (`sourceId`, `subjectUserId`): a request in
- * no space is read and decided by its person only (`unplacedRequestVisibleWhere`),
- * so the plan's headers and the run data in its body are shown to nobody else.
- * The run's space travels in the plan, for the approval.
+ * no space is read by its person and by a pod admin (`unplacedRequestVisibleWhere`,
+ * pod-wide policy), so a pod admin can read the plan (its non-secret headers and
+ * the run data in its body; never a `vault://` secret). Only the owner decides
+ * it (the review ladder's send rung). The run's space travels in the plan, for
+ * the approval.
  *
  * IT EXPIRES ({@link ASKS_FIRST_SEND_LIFETIME_HOURS}): a send planned from a
  * run's data is a moment that passes; approved days later it would send stale
