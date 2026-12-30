@@ -50,8 +50,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       emitCompleted: async () => undefined,
     },
     // The REAL ladder, on this PGlite.
-    verifyPermission: (args: Record<string, unknown>) =>
-      (actual.verifyPermission as (a: unknown) => Promise<unknown>)({
+    teamRoleAllows: (args: Record<string, unknown>) =>
+      (actual.teamRoleAllows as (a: unknown) => Promise<unknown>)({
         ...args,
         db,
       }),
