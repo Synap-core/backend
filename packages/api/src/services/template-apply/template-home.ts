@@ -87,7 +87,8 @@ function identityOfChoice(choice: NonNullable<ScopeHomeChoice>): string | null {
 }
 
 /**
- * Whose look wins, for a space's Home and for a playbook's own page
+ * Whose look wins, for a space's Home, a kind's page
+ * (`template-kind-pages.ts`) and a playbook's own page
  * (`playbooks/playbook-page.ts`): the one the template gave gives way to its
  * new one; nothing there and nothing ever given is set; anything else is what
  * a person chose, or took off, and stays. Identities; null = none. Asked only

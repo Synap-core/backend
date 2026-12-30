@@ -389,6 +389,17 @@ export type WorkspacePrimarySurfaceDefinition =
   | WorkspacePrimarySurfaceViewReference
   | WorkspacePrimarySurfaceDocumentReference;
 
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+  kind: string;
+  cell: string;
+}
+
 export interface WorkspaceLayoutConfig {
   pinnedApps?: string[]; // App IDs pinned to the top of the activity bar
   defaultView?: string; // Default view when entering workspace (web)
@@ -397,6 +408,8 @@ export interface WorkspaceLayoutConfig {
    * to workspace home, descriptor = replace.
    */
   primarySurface?: WorkspacePrimarySurface | null;
+  /** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+  kindPages?: WorkspaceKindPage[];
   /**
    * Legacy compatibility value. Importers normalize it to a native
    * `primarySurface`; new definitions should not author this field.

@@ -619,6 +619,16 @@ export async function fillTemplateGiven(
 export const START_HOME_KEY = "starthome:space";
 
 /**
+ * The key under which a template's page for one of its kinds is recorded: the
+ * identity (`cell:<typeKey>`) of the page it last GAVE that kind in a space.
+ * Like the Home's, a key none of `templateItemKey`'s prefixes starts: a record
+ * written before it lists none, which reads as "never gave one".
+ */
+export const KIND_PAGE_PREFIX = "kindpage:";
+export const kindPageKey = (kind: string): string =>
+  `${KIND_PAGE_PREFIX}${kind}`;
+
+/**
  * Record one value under one key, leaving the rest of the record as it is
  * (what the record `knows` included). A cleared Home keeps its old value here,
  * which is what says it was cleared.
@@ -638,6 +648,25 @@ export const setTemplateGivenValue = (
     // No pass has read this space yet: of the rest nothing is known.
     ...(before ? (before.knows ? { knows: before.knows } : {}) : { knows: [] }),
   }));
+
+/** Forget one key of the record (a page the template no longer gives). */
+export const removeTemplateGivenValue = (
+  db: any,
+  input: { workspaceId: string; packageSlug: string; key: string }
+): Promise<void> =>
+  changeRecord(db, input, (before) => {
+    const given = { ...before?.given };
+    delete given[input.key];
+    return {
+      given,
+      unsure: before?.unsure ?? [],
+      ...(before
+        ? before.knows
+          ? { knows: before.knows }
+          : {}
+        : { knows: [] }),
+    };
+  });
 
 /** Add items another layer brought (`listed`: all of its kind are known now). */
 export const addTemplateGiven = (

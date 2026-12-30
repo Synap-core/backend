@@ -66,6 +66,7 @@ import {
   getActingAgentUserId,
   inArray,
   setAutomationStatus,
+  setSkillVersionContext,
   withCronTimezone,
 } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
@@ -736,28 +737,32 @@ export async function updateRuleGoverned(
 
   const metadata = nextRuleBlock({ behaviours, routing });
 
-  await db
-    .update(skills)
-    .set({
-      workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
-      scope: input.scope.kind,
-      name: ruleNameFromIntent(intent),
-      description: intent,
-      // The rule's intent IS the fact an agent reads while reasoning — that is
-      // why a rule lives in `skills`. Editing the prose must edit the body.
-      body: intent,
-      // The strength rides beside the blob: absent in the edit keeps the
-      // stored one (the bag is carried), a value replaces it.
-      metadata: withRuleStrength(
-        {
-          ...((row.metadata as Record<string, unknown> | null) ?? {}),
-          [RULE_METADATA_KEY]: metadata,
-        },
-        input.strength ?? readRuleStrength(row.metadata)
-      ),
-      updatedAt: new Date(),
-    })
-    .where(eq(skills.id, input.ruleId));
+  await db.transaction(async (tx) => {
+    // Who wrote these words: the row keeps its owner whoever edits it.
+    await setSkillVersionContext(tx, { authorId: input.userId });
+    await tx
+      .update(skills)
+      .set({
+        workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
+        scope: input.scope.kind,
+        name: ruleNameFromIntent(intent),
+        description: intent,
+        // The rule's intent IS the fact an agent reads while reasoning — that is
+        // why a rule lives in `skills`. Editing the prose must edit the body.
+        body: intent,
+        // The strength rides beside the blob: absent in the edit keeps the
+        // stored one (the bag is carried), a value replaces it.
+        metadata: withRuleStrength(
+          {
+            ...((row.metadata as Record<string, unknown> | null) ?? {}),
+            [RULE_METADATA_KEY]: metadata,
+          },
+          input.strength ?? readRuleStrength(row.metadata)
+        ),
+        updatedAt: new Date(),
+      })
+      .where(eq(skills.id, input.ruleId));
+  });
 
   // Idempotent (the links unique edge absorbs a replay), so re-linking an
   // automation the rule already had is a no-op and a newly compiled one gains

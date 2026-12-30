@@ -235,6 +235,13 @@ export function workerStatuses(
  * hash, and the convergence UPDATES the same rule in place. The pod's
  * `activatorKey` (`schemas/playbook-process.ts`) is this function.
  */
+/** Is this activator key a `created` start's (`workerActivatorKey`)? */
+export function isCreatedActivatorKey(key: string | null | undefined): boolean {
+  return (
+    typeof key === "string" && (key === "created" || key.startsWith("created#"))
+  );
+}
+
 /** Is this activator key a `schedule`'s (`workerActivatorKey`)? */
 export function isScheduleActivatorKey(
   key: string | null | undefined
@@ -423,6 +430,8 @@ export const WORKER_SKIP_REASONS = {
    * {@link LINK_CHAIN_MAX}.
    */
   linkLoop: "link_loop",
+  /** A `created` start met a record the playbook has no work left on (finished, or past its stages): `workLeft`. */
+  noWorkLeft: "no_work_left_on_it",
   /** The thing it fired for cannot be used in the playbook's space. */
   subjectNotUsable: "subject_not_usable",
 } as const;
