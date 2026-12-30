@@ -341,14 +341,11 @@ export async function aggregateEntities(
   // Hidden fields (team roles, step 5): a number read over a field hidden
   // from the reader (a goal's check included) is refused, named.
   const viewerMask = getRequestViewerMask();
-  assertFieldVisible(viewerMask, [rest.profileSlug], field, "add up");
+  // No kind named: a field hidden for ANY kind is refused (null).
+  const maskKinds = rest.profileSlug ? [rest.profileSlug] : null;
+  assertFieldVisible(viewerMask, maskKinds, field, "add up");
   if (dateField)
-    assertFieldVisible(
-      viewerMask,
-      [rest.profileSlug],
-      dateField,
-      "read dates of"
-    );
+    assertFieldVisible(viewerMask, maskKinds, dateField, "read dates of");
   let projectId = rest.projectId;
   let workspaceId = rest.workspaceId;
   if (trackId) {
