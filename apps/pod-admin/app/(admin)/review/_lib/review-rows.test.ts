@@ -735,8 +735,22 @@ describe("batch", () => {
       ])
     ).toEqual({
       approved: 1,
+      notNeeded: 0,
       failures: [{ title: "c2", error: "Target was deleted" }],
     });
+  });
+
+  it("a request no longer needed is neither approved nor failed", () => {
+    const b = batchOf(rows, new Set(["c1", "c2"]));
+    const ended = { success: true, effect: { applied: "none" } };
+    expect(
+      summarizeBatch(b.rows, [
+        { proposalId: "c1-p1", ...ended },
+        { proposalId: "x", ...ended },
+        // One member landed: its row was approved.
+        { proposalId: "y", success: true },
+      ])
+    ).toEqual({ approved: 1, notNeeded: 1, failures: [] });
   });
 
   it("a member the answer does not mention is not approved", () => {
@@ -748,6 +762,7 @@ describe("batch", () => {
       ])
     ).toEqual({
       approved: 1,
+      notNeeded: 0,
       failures: [{ title: "c2", error: "It could not be approved." }],
     });
   });

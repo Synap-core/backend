@@ -9,7 +9,6 @@ import {
   isNull,
   entities,
   entityFacets,
-  playbooks,
   events,
   focusSessions,
   countWorkerPendingApprovals,
@@ -45,11 +44,10 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
-import { workLeft, type SubjectPath } from "@synap/playbooks";
-import { readSubjectLifecycleDeclaration } from "../../utils/subject-profile.js";
 import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
+import { readPlaybookWorkLeft } from "../../utils/playbook-work-left.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
 import { logger } from "../automation-executor-logger.js";
 import { runEntityVisibilityWhere } from "../entity-query-scope.js";
@@ -231,7 +229,7 @@ export async function executePlaybookRun(
      *
      * - `"propose"` — a governed `playbook/run` PROPOSAL and NOTHING else: no
      *   session, no channel, no run row, no kickoff. Approval replays
-     *   `playbooks.run` → `runPlaybook`. One pending proposal per (rule,
+     *   `playbooks.run` → `runPlaybook`. One pending proposal per (playbook,
      *   subject): a repeat returns `{ status: "skipped", reason:
      *   "already_proposed" }`.
      *
@@ -616,6 +614,7 @@ export async function executePlaybookRun(
       subjectId: resolvedSubjectId ?? null,
       pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
       requestedByAgentUserId: automationContext.requestedByAgentUserId,
+      ...(data.worker ? { worker: data.worker } : {}),
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -970,8 +969,8 @@ function batchOf(payload: Record<string, unknown>): {
  * its own column for `entity.create.completed`, the role row's for
  * `entity_facet.attach.completed` (its fact carries the facet id). Any other
  * event, a playbook that is not read, a kind with no declared lifecycle or a
- * record with no status: not judged (true). Reads: the playbook row, the kind's
- * statuses (`readSubjectLifecycleDeclaration`), and for a role the facet row.
+ * record with no status: not judged (true). Reads: what `readPlaybookWorkLeft`
+ * reads, and for a role the facet row.
  */
 async function createdStartHasWork(
   playbookId: string | undefined,
@@ -999,19 +998,7 @@ async function createdStartHasWork(
   } else {
     return true;
   }
-  if (current === null || !playbookId || !isUuid(playbookId)) return true;
-  const playbook = await db.query.playbooks.findFirst({
-    columns: { subjectProfile: true, stages: true },
-    where: eq(playbooks.id, playbookId),
-  });
-  const kind = (playbook?.subjectProfile as { profileSlug?: unknown } | null)
-    ?.profileSlug;
-  if (!playbook || typeof kind !== "string") return true;
-  const { lifecycle } = await readSubjectLifecycleDeclaration(
-    kind,
-    workspaceId
-  );
-  if (!lifecycle) return true;
-  const path: SubjectPath = { current, options: lifecycle.options };
-  return workLeft(playbook, path);
+  if (current === null) return true;
+  const hasWorkAt = await readPlaybookWorkLeft(playbookId, workspaceId);
+  return hasWorkAt?.(current) ?? true;
 }

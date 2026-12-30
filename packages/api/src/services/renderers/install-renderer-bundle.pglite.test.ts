@@ -136,9 +136,16 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 
 import { sql } from "drizzle-orm";
 import {
+  apiKeys,
+  podMembers,
+  projectMembers,
   rendererBindings,
+  resourceShares,
+  users,
   widgetDefinitions,
   widgetDefinitionVersions,
+  workspaceMembers,
+  workspaces,
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import {
@@ -325,6 +332,17 @@ beforeAll(async () => {
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );
   await h.client!.exec(ddlFor(rendererBindings as never));
+  // What says which spaces a person sees (a space's own cells are theirs).
+  for (const table of [
+    workspaces,
+    workspaceMembers,
+    users,
+    podMembers,
+    projectMembers,
+    resourceShares,
+    apiKeys,
+  ])
+    await h.client!.exec(ddlFor(table as never));
 }, 60_000);
 
 beforeEach(async () => {
@@ -1963,7 +1981,11 @@ describe("a cell made for the command bar keeps its kind", () => {
     });
     expect(await kindOf(PERSON_BAR)).toBe("command-bar");
 
-    const status = await readRendererStatus({ workspaceId: SPACE });
+    await h.client!.exec(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), '${SPACE}', 'person-1', 'editor')`
+    );
+    const reader = { workspaceId: SPACE, userId: "person-1" };
+    const status = await readRendererStatus(reader);
     const subject = { kind: "host-slot", slot: "command-bar" } as const;
     const installed = (key: string) =>
       status.installed.find((c) => c.key === key);
@@ -2013,7 +2035,7 @@ describe("a cell made for the command bar keeps its kind", () => {
     await h.client!.exec(
       `update widget_definitions set content_kind = 'widget' where type_key = '${PERSON_BAR}'`
     );
-    const folded = await readRendererStatus({ workspaceId: SPACE });
+    const folded = await readRendererStatus(reader);
     expect(
       resolveObjectRenderer({
         subject,

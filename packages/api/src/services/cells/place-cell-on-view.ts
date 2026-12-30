@@ -17,6 +17,11 @@
  *     BEFORE it files a proposal (`read`) and by `defineCell` before it writes
  *     (`write`, as the approver);
  *   - `appendCellTile`: the write, inside the caller's transaction.
+ *
+ * An AGENT granted its cell by the pod's settings changes a view too, and
+ * nobody read that change: the settings on `view.update` decide it
+ * (`agentMayPlace`). Where they ask, the cell is made without its tile and the
+ * tile is filed through the view's own door (`requestCellPlacement`).
  */
 
 import { randomUUID } from "node:crypto";
@@ -128,9 +133,65 @@ type Db = Awaited<ReturnType<typeof getDb>>;
 export type DbOrTx = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
+ * The view's config with the cell's tile added: below the lowest one, at the
+ * cell's stored `defaultSize`. A view that already shows this cell keeps its
+ * tile (`alreadyPlaced`, the config untouched).
+ */
+async function withCellTile(
+  db: DbOrTx,
+  stored: unknown,
+  cell: { cellId: string; typeKey: string }
+): Promise<{
+  config: Record<string, unknown>;
+  blockId: string;
+  alreadyPlaced: boolean;
+}> {
+  const config = (stored ?? {}) as Record<string, unknown>;
+  const blocks = Array.isArray(config.blocks)
+    ? (config.blocks as Array<Record<string, unknown>>)
+    : [];
+  // Every stored spelling of a cell tile (legacy `widget`, canonical `cell`).
+  const existing = blocks.find((b) => {
+    const block = readLegacyBlock(b);
+    return block !== null && blockCellKey(block) === cell.typeKey;
+  });
+  if (existing) {
+    return { config, blockId: String(existing.id), alreadyPlaced: true };
+  }
+  const [row] = await db
+    .select({ defaultSize: widgetDefinitions.defaultSize })
+    .from(widgetDefinitions)
+    .where(eq(widgetDefinitions.id, cell.cellId));
+  const size = (row?.defaultSize ?? { w: 6, h: 4 }) as {
+    w: number;
+    h: number;
+  };
+  const bottom = blocks.reduce((max, b) => {
+    const pos = b.pos as { y?: number; h?: number } | undefined;
+    return Math.max(max, (pos?.y ?? 0) + (pos?.h ?? 0));
+  }, 0);
+  const blockId = `cell-${randomUUID()}`;
+  return {
+    config: {
+      ...config,
+      blocks: [
+        ...blocks,
+        {
+          id: blockId,
+          kind: "widget",
+          widgetType: cell.typeKey,
+          pos: { x: 0, y: bottom, w: size.w, h: size.h },
+        },
+      ],
+    },
+    blockId,
+    alreadyPlaced: false,
+  };
+}
+
+/**
  * Append the cell's tile to the view, inside the caller's transaction. A view
- * that already shows this cell keeps its tile (no duplicate). The tile sits
- * below the lowest one, at the cell's stored `defaultSize`. The view row is
+ * that already shows this cell keeps its tile (no duplicate). The view row is
  * written as `ViewRepository.update` writes it: by its creator only.
  */
 export async function appendCellTile(
@@ -162,48 +223,19 @@ export async function appendCellTile(
       `view ${input.viewId} is gone or is not yours to change.`
     );
   }
-  const config = (view.config ?? {}) as Record<string, unknown>;
-  const blocks = Array.isArray(config.blocks)
-    ? (config.blocks as Array<Record<string, unknown>>)
-    : [];
-  // Every stored spelling of a cell tile (legacy `widget`, canonical `cell`).
-  const existing = blocks.find((b) => {
-    const block = readLegacyBlock(b);
-    return block !== null && blockCellKey(block) === input.typeKey;
-  });
-  if (existing) {
+  const {
+    config: next,
+    blockId,
+    alreadyPlaced,
+  } = await withCellTile(tx, view.config, input);
+  if (alreadyPlaced) {
     return {
       viewId: input.viewId,
       workspaceId: view.workspaceId,
-      blockId: String(existing.id),
-      alreadyPlaced: true,
+      blockId,
+      alreadyPlaced,
     };
   }
-  const [cell] = await tx
-    .select({ defaultSize: widgetDefinitions.defaultSize })
-    .from(widgetDefinitions)
-    .where(eq(widgetDefinitions.id, input.cellId));
-  const size = (cell?.defaultSize ?? { w: 6, h: 4 }) as {
-    w: number;
-    h: number;
-  };
-  const bottom = blocks.reduce((max, b) => {
-    const pos = b.pos as { y?: number; h?: number } | undefined;
-    return Math.max(max, (pos?.y ?? 0) + (pos?.h ?? 0));
-  }, 0);
-  const blockId = `cell-${randomUUID()}`;
-  const next = {
-    ...config,
-    blocks: [
-      ...blocks,
-      {
-        id: blockId,
-        kind: "widget",
-        widgetType: input.typeKey,
-        pos: { x: 0, y: bottom, w: size.w, h: size.h },
-      },
-    ],
-  };
   const validation = validateViewConfig(view.type, next);
   if (!validation.valid) {
     throw refused(
@@ -223,4 +255,104 @@ export async function appendCellTile(
     blockId,
     alreadyPlaced: false,
   };
+}
+
+/**
+ * May the tile be written in the same act as the cell? A person's own call:
+ * yes, as ever. An agent's: only where the pod's settings let it change THIS
+ * view, asked of the one permission check without filing anything.
+ */
+export async function agentMayPlace(
+  placeOn: CellPlacement,
+  who: { userId: string; agentUserId?: string | null }
+): Promise<boolean> {
+  if (!who.agentUserId) return true;
+  const db = await getDb();
+  const [view] = await db
+    .select({ workspaceId: views.workspaceId })
+    .from(views)
+    .where(eq(views.id, placeOn.viewId))
+    .limit(1);
+  const { previewPermissionDecision } =
+    await import("../../utils/permission-check.js");
+  const { decision } = await previewPermissionDecision({
+    userId: who.userId,
+    agentUserId: who.agentUserId,
+    workspaceId: view?.workspaceId ?? undefined,
+    subjectType: "view",
+    action: "update",
+    source: "intelligence",
+    data: { id: placeOn.viewId },
+  });
+  return decision === "execute";
+}
+
+/** What became of a tile asked for with a cell that is already made. */
+export interface CellPlacementOutcome {
+  status: "placed" | "proposed" | "not_placed";
+  viewId: string;
+  /** Both facts in one sentence: the cell, then its place. */
+  message: string;
+  proposalId?: string;
+  reviewUrl?: string;
+}
+
+/**
+ * Ask for the tile through the door that changes a view (Hub
+ * `views.updateView`, which files the proposal and is applied on approval).
+ * The cell is already made, so a refusal here is an answer, never a throw.
+ */
+export async function requestCellPlacement(input: {
+  viewId: string;
+  cellId: string;
+  typeKey: string;
+  userId: string;
+  updateView: (change: {
+    userId: string;
+    viewId: string;
+    config: Record<string, unknown>;
+  }) => Promise<unknown>;
+}): Promise<CellPlacementOutcome> {
+  const { viewId, userId } = input;
+  try {
+    const db = await getDb();
+    const [view] = await db
+      .select({ name: views.name, config: views.config })
+      .from(views)
+      .where(and(eq(views.id, viewId), eq(views.userId, userId)))
+      .limit(1);
+    if (!view) throw new Error("the view is gone or is not yours to change.");
+    const placed: CellPlacementOutcome = {
+      status: "placed",
+      viewId,
+      message: `The cell is made and is on "${view.name}".`,
+    };
+    const { config, alreadyPlaced } = await withCellTile(
+      db,
+      view.config,
+      input
+    );
+    if (alreadyPlaced) return placed;
+    const answer = (await input.updateView({ userId, viewId, config })) as {
+      status?: string;
+      proposalId?: string;
+      reviewUrl?: string;
+    };
+    if (answer.status !== "proposed") return placed;
+    return {
+      status: "proposed",
+      viewId,
+      message: `The cell is made. Adding it to "${view.name}" waits for the person's approval.`,
+      proposalId: answer.proposalId,
+      reviewUrl: answer.reviewUrl,
+    };
+  } catch (err) {
+    return {
+      status: "not_placed",
+      viewId,
+      message: `The cell is made, but it was not added to the view: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
 }

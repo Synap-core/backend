@@ -66,6 +66,8 @@ export const en = {
   "needs.provider": "Provider for {need}",
   "needs.coverageFailed":
     "Who can fill this space’s needs couldn’t be read, so they show read-only.",
+  "needs.blocked":
+    "{n, plural, one {{need} isn’t connected yet.} other {# things it needs aren’t connected yet.}}",
   "needs.shared":
     "Shared with every process in this space that needs the same thing.",
   "access.title": "Who may run it",
@@ -150,6 +152,8 @@ export const fr: Catalog<typeof en> = {
   "needs.provider": "Fournisseur pour {need}",
   "needs.coverageFailed":
     "Impossible de lire qui peut remplir les besoins de cet espace : ils restent en lecture seule.",
+  "needs.blocked":
+    "{n, plural, one {{need} n’est pas encore connecté.} other {# éléments nécessaires ne sont pas encore connectés.}}",
   "needs.shared":
     "Partagé avec chaque processus de cet espace qui a le même besoin.",
   "access.title": "Qui peut le lancer",

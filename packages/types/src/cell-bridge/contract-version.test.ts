@@ -181,6 +181,7 @@ import {
  * (`palette.route`, `capture_text`, `keep_link`).
  * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
  * fns (`aggregateFns`).
+ * 71 adds the ordered members of a record (`relations.members`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -271,6 +272,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // node on the devbox over the built types (the same script reproduces the
   // recorded 69 hash); the devbox run checks it.
   70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
+  // 71: printed by this test in backend#3187's draft run.
+  71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
 };
 
 describe("the frame contract's version", () => {
@@ -637,6 +640,22 @@ describe("the frame contract at 69 (routes)", () => {
       "anchorId",
     ]);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.route"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 70 (members)", () => {
+  it("is at least 70 from where a record's members could be read on (relations.members: the record and a page; unaffected by a project filter)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.members"]).toBe(
+      "unaffected"
+    );
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.members")).toBe(false);
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("relations.members")).toBe(false);
   });
 });
 

@@ -17,8 +17,9 @@
  * `installed` lists the frame and iframe cells the caller may read, without
  * their source (a cell's source stays on `widgetDefinitions.get`), with the
  * same filter as `GET /api/hub/cells` (`rest/cells.ts`): active rows, the
- * calling key's `widget` grant clause, pod-wide cells plus those of the
- * caller's space when one is in the lens.
+ * calling key's `widget` grant clause, pod-wide cells plus those of ONE space
+ * when the caller names one it may see (its lens, or the space of the object
+ * being drawn: a template's own cell lives in its space).
  */
 
 import { TRPCError } from "@trpc/server";
@@ -31,6 +32,7 @@ import {
   not,
   or,
   like,
+  userVisibleWhere,
 } from "@synap/database";
 import {
   rendererBundles,
@@ -128,9 +130,9 @@ function noPack(bundleSlug?: string): TRPCError {
   });
 }
 
-export async function readRendererStatus(input: {
-  workspaceId: string | null;
-}): Promise<RendererStatus> {
+export async function readRendererStatus(
+  input: { workspaceId: null } | { workspaceId: string | null; userId: string }
+): Promise<RendererStatus> {
   const db = await getDb();
   const cellsRead = db
     .select({
@@ -148,7 +150,10 @@ export async function readRendererStatus(input: {
         input.workspaceId
           ? or(
               isNull(widgetDefinitions.workspaceId),
-              eq(widgetDefinitions.workspaceId, input.workspaceId)
+              and(
+                eq(widgetDefinitions.workspaceId, input.workspaceId),
+                userVisibleWhere(widgetDefinitions.workspaceId, input.userId)
+              )
             )
           : isNull(widgetDefinitions.workspaceId)
       )

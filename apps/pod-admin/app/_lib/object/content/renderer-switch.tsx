@@ -331,7 +331,11 @@ export function RendererSwitch({
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
-  const { state } = useDrawnRenderer(subject, { workspaceId });
+  const { state } = useDrawnRenderer(
+    subject,
+    { workspaceId },
+    { asChosen: true }
+  );
   const pick = useRendererPick(subject);
   const resolved = state.state === "resolved" ? state : null;
   const candidates = resolved

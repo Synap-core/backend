@@ -60,7 +60,16 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   isPodAdmin: async () => h.admin,
 }));
 
-import { widgetDefinitions } from "@synap/database/schema";
+import {
+  apiKeys,
+  podMembers,
+  projectMembers,
+  resourceShares,
+  users,
+  widgetDefinitions,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import { renderersRouter } from "./renderers.js";
 import type { Context } from "../types/context.js";
 
@@ -103,7 +112,18 @@ beforeAll(async () => {
   await h.client!.exec(M0449);
   await h.client!.exec(M0524);
   await h.client!.exec(M0503);
-  await h.client!.exec(ddlFor(widgetDefinitions as never));
+  // The cells, and what says which spaces a person sees.
+  for (const table of [
+    widgetDefinitions,
+    workspaces,
+    workspaceMembers,
+    users,
+    podMembers,
+    projectMembers,
+    resourceShares,
+    apiKeys,
+  ])
+    await h.client!.exec(ddlFor(table as never));
 }, 60_000);
 
 beforeEach(async () => {
@@ -234,6 +254,29 @@ describe("renderers router", () => {
       choices: { default: null, types: {} },
     });
     expect(JSON.stringify(status)).not.toContain("SECRET-SOURCE");
+  });
+
+  it("status names a space's own cells to who may see that space, and to nobody else", async () => {
+    await seedBundle();
+    const keys = async () =>
+      (await caller().status({ workspaceId: OTHER_WS })).installed.map(
+        (c) => c.key
+      );
+    const POD_WIDE = ["cell:synap-renderers:entity-card", "generated:page"];
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Sales', 'user-2', '{}'::jsonb)`,
+      [OTHER_WS]
+    );
+    expect(await keys()).toEqual(POD_WIDE);
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, 'user-1', 'viewer')`,
+      [OTHER_WS]
+    );
+    expect(await keys()).toEqual([...POD_WIDE, "cell:x:other-space"].sort());
+    // Not asked for: pod-wide only, as before.
+    expect((await caller().status()).installed.map((c) => c.key)).toEqual(
+      POD_WIDE
+    );
   });
 
   it("hostModules: the set, then notModified for the set the caller holds", async () => {
