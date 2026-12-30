@@ -11,6 +11,7 @@
  */
 
 import { safeHref } from "../made-page/escape.js";
+import { UUID_SOURCE } from "../object-id-pattern.js";
 import type { PageLanguage } from "../made-page/render.js";
 import {
   MAX_LINES,
@@ -232,8 +233,7 @@ export function isPicture(src: string): boolean {
   return start !== undefined && BASE64.test(src.slice(start.length));
 }
 
-const VIEW_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VIEW_ID = new RegExp(`^${UUID_SOURCE}$`, "i");
 
 /** An address, or none: one that is refused loses the link, never its words. */
 const address = (value: unknown): string =>
