@@ -95,6 +95,7 @@ import {
   type DerivedInput,
 } from "../schema/intelligence-commands.js";
 import { EventRepository } from "../repositories/event-repository.js";
+import { DocumentRevisionConflictError } from "./claim-document-revision.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import {
   ProfileRepository,
@@ -199,6 +200,10 @@ import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
+  documentBodyPrint,
+  readTemplateDocumentBodies,
+  templateDocumentBody,
+  writeTemplateDocumentBody,
   resolveDocumentSidebarItem,
 } from "./template-documents.js";
 import {
@@ -605,9 +610,12 @@ export interface ReconcileReport {
    * Template documents (`utils/template-documents.ts`, the installer the create
    * door shares), keyed on `metadata.templateDocument.slug` in the space.
    * `added` = slug absent → created (a dry run: would be); `skipped` = the
-   * space has it (live, or deleted by the person) → untouched, never rewritten.
+   * space has it (live, or deleted by the person) → not created again.
+   * `updated` = the titles of the live ones whose body nobody changed, which
+   * this pass brings to the template's (a dry run: would); a body a person
+   * changed is kept, and offered in `items.left` (`templateItemKey.body`).
    */
-  documents: { added: string[]; skipped: string[] };
+  documents: { added: string[]; skipped: string[]; updated?: string[] };
   /**
    * Schema-level links between entity types (relation_defs + profile_relations).
    * `added` = a (source, target, type) edge that did not exist and was created.
@@ -1428,7 +1436,7 @@ export async function reconcileWorkspaceFromDefinition(
       targets: { set: [], unresolved: [] },
     },
     views: { added: [], skipped: [], deferred: [] },
-    documents: { added: [], skipped: [] },
+    documents: { added: [], skipped: [], updated: [] },
     entityLinks: { added: [], updated: [], skipped: [], unresolved: [] },
     home: { created: false, blocksAdded: [], skipped: true },
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
@@ -1856,7 +1864,11 @@ export async function reconcileWorkspaceFromDefinition(
     const [of, rest] = [key.slice(0, at), key.slice(at + 1)];
     // A kind of link this pass makes is this space's own, and so is a starting
     // record: `applyDefinitionSeeds` stores it in this space, whatever its type.
-    if (["view", "document", "relation", "home", "menu", "seed"].includes(of))
+    if (
+      ["view", "document", "body", "relation", "home", "menu", "seed"].includes(
+        of
+      )
+    )
       return false;
     // A type is this space's alone only when the template says both.
     if (of === "kind") {
@@ -3316,10 +3328,12 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
-  // ── 3b. Template documents — find-or-create by slug, never rewritten ────────
+  // ── 3b. Template documents — find-or-create by slug; a body follows ───────
   // The create door's installer (`utils/template-documents.ts`). A document
-  // the space already has (or the person deleted) is left alone; the ids it
-  // returns resolve the overlay's document sidebar items below.
+  // the space already has (or the person deleted) is not made again; the ids
+  // it returns resolve the overlay's document sidebar items below. A live
+  // one's body follows the template while it is still what the template gave
+  // (`follow`, key `body:<slug>`): a person's own is kept and offered.
   const templateDocuments = await installTemplateDocuments({
     dbConn,
     eventRepo,
@@ -3341,6 +3355,59 @@ export async function reconcileWorkspaceFromDefinition(
       );
   report.documents.added = accepted ? templateDocuments.added : [];
   report.documents.skipped = templateDocuments.skipped;
+  const declaredDocuments = (definition.documents ?? []).filter(
+    (d) => !!d?.slug
+  );
+  // What a document this pass makes says: the record keeps it as given.
+  if (accepted)
+    for (const doc of declaredDocuments)
+      if (templateDocuments.added.includes(doc.slug))
+        report.items.added[templateItemKey.body(doc.slug)] = documentBodyPrint(
+          templateDocumentBody(doc)
+        );
+  const liveSkipped = declaredDocuments.filter(
+    (d) =>
+      templateDocuments.skipped.includes(d.slug) &&
+      !!templateDocuments.idBySlug[d.slug]
+  );
+  const storedBodies = await readTemplateDocumentBodies(
+    dbConn,
+    liveSkipped.map((d) => templateDocuments.idBySlug[d.slug]!)
+  );
+  for (const doc of liveSkipped) {
+    const key = templateItemKey.body(doc.slug);
+    const documentId = templateDocuments.idBySlug[doc.slug]!;
+    const line = `Page "${doc.title}" updated`;
+    const stored = storedBodies.get(documentId);
+    // Not read: neither the person's nor the template's, so nothing moves and
+    // the record says nothing new of it. Said, never read as empty.
+    if (!stored?.ok) {
+      (report.passedOver ??= []).push(
+        `${line}: its body could not be read (${stored?.error ?? "not found"})`
+      );
+      continue;
+    }
+    const says = documentBodyPrint(templateDocumentBody(doc));
+    if (!follow(key, line, stored.print, says, undefined, true)) continue;
+    report.documents.updated!.push(doc.title);
+    if (dryRun) continue;
+    try {
+      await writeTemplateDocumentBody({
+        dbConn,
+        eventRepo,
+        documentId,
+        baseRevision: stored.revision,
+        userId,
+        doc,
+      });
+    } catch (err) {
+      // Saved by a person while this pass ran: theirs, kept and offered.
+      if (!(err instanceof DocumentRevisionConflictError)) throw err;
+      report.documents.updated!.pop();
+      hold(key);
+      leave(key, "edited", line, undefined, says);
+    }
+  }
 
   // ── 4. Entity links (schema relations) — add-only, `required` converges ─────
   // Each entityLink = a relation_def (find-or-create by slug=type) + a
