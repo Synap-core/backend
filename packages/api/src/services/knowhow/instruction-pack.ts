@@ -64,6 +64,7 @@ import {
   type ReachAgentRow,
   type WornPersonality,
 } from "./agent-reach.js";
+import { ownRulesOf } from "./own-rules.js";
 import {
   isForAgentType,
   isInstructionRow,
@@ -365,6 +366,8 @@ function personalityText(p: WornPersonality): string {
  * @param knownVersion the version the caller holds: `unchanged` when it is
  *   still the one.
  * @param readInputs the reader's inputs, when the caller already reads them.
+ * @param author `me`: only the rules the person wrote (`./own-rules.ts`), and
+ *   nothing else of the pack: no skill, no guide, no personality.
  * @param teaching the shipped guides' catalogue (a test gives its own).
  * @throws when the row read fails for another reason than the grant: with
  *   no rows there is no answer, never an empty one.
@@ -379,6 +382,7 @@ export async function prepareInstructionPack(input: {
   worn?: WornPersonality | null;
   knownVersion?: string;
   readInputs?: () => ReturnType<typeof readTurnInputs>;
+  author?: "me";
   teaching?: typeof SYSTEM_SKILL_TEACHING;
 }): Promise<PackAnswer> {
   const { agent, grant, reader, workspaceId } = input;
@@ -428,6 +432,16 @@ export async function prepareInstructionPack(input: {
       return refused("grant");
     throw err;
   }
+
+  // Before the rules are placed: another person's rule never takes room there.
+  if (input.author === "me")
+    inputs = {
+      ...inputs,
+      rows: await ownRulesOf(personUserId, inputs.rows),
+      spaceAlwaysSlugs: [],
+      personality: null,
+      unavailable: [],
+    };
 
   const { rows, personality } = inputs;
   const namedType =

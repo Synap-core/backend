@@ -146,6 +146,12 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+declare const SUPPORTED_LOCALES: readonly [
+	"en",
+	"fr"
+];
+/** A language Synap's chrome can be shown in. */
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
 /** One of the four verbs a grant UI offers. */
 export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
@@ -6660,6 +6666,16 @@ export type WorkspacePrimarySurface = {
 	title?: string;
 	viewId: string;
 };
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+	kind: string;
+	cell: string;
+}
 export interface WorkspaceLayoutConfig {
 	pinnedApps?: string[];
 	defaultView?: string;
@@ -6668,6 +6684,8 @@ export interface WorkspaceLayoutConfig {
 	 * to workspace home, descriptor = replace.
 	 */
 	primarySurface?: WorkspacePrimarySurface | null;
+	/** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+	kindPages?: WorkspaceKindPage[];
 	/**
 	 * Legacy compatibility value. Importers normalize it to a native
 	 * `primarySurface`; new definitions should not author this field.
@@ -14960,6 +14978,17 @@ export interface DroppedViewFilter {
 export interface EntityFilter {
 	field: string;
 	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
 	value?: unknown;
 }
 /**
@@ -20165,11 +20194,15 @@ export interface ReconcileReport {
 	 * Template documents (`utils/template-documents.ts`, the installer the create
 	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
 	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * space has it (live, or deleted by the person) → not created again.
+	 * `updated` = the titles of the live ones whose body nobody changed, which
+	 * this pass brings to the template's (a dry run: would); a body a person
+	 * changed is kept, and offered in `items.left` (`templateItemKey.body`).
 	 */
 	documents: {
 		added: string[];
 		skipped: string[];
+		updated?: string[];
 	};
 	/**
 	 * Schema-level links between entity types (relation_defs + profile_relations).
@@ -29944,7 +29977,8 @@ export interface ProposalSetup {
  * VISIBILITY. Every batch is AND-ed with the viewer's canonical read predicate
  * (the same floors `enrichProposalsForDisplay`'s name batches use), and an
  * entity resolves only under the proposal's own lens (pod-wide, or its own
- * workspace). An id the viewer may not read gets NO entry — absent means
+ * workspace), but for the records of a publish into a site, which may come from
+ * several spaces. An id the viewer may not read gets NO entry — absent means
  * unknown, never a guess; an object with no name of its own gets `name: null`.
  *
  * Kinds are vocabulary object kinds (`entity`, `session`, `project`,
@@ -42778,6 +42812,12 @@ export interface HoldResumeEvaluationState {
 	reason: string;
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
+}
+export interface PodContentLanguageChange {
+	by: string;
+	at: string;
+	from: Locale;
+	to: Locale;
 }
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
@@ -75279,6 +75319,60 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	podContentLanguage: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				language: "en" | "fr";
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+	}>>;
 	podHealth: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -87124,6 +87218,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						[x: string]: unknown;
 						primarySurface?: unknown;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 					} | undefined;
 					profileEntityBentoTemplates?: Record<string, unknown> | undefined;
 				};
@@ -87417,6 +87515,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						defaultApp?: string | null | undefined;
 						defaultView?: string | null | undefined;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 						pinnedApps?: string[] | undefined;
 						primarySurface?: unknown;
 						sidebarItems?: {

@@ -67,8 +67,8 @@ import {
 } from "../../utils/template-install-failure.js";
 import {
   nounInSentence,
-  resolveObjectNoun,
-  resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 
 /**
@@ -549,8 +549,8 @@ function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
     const first = meta.existing[0]!;
     const noun = nounInSentence(
       meta.existing.length > 1
-        ? resolveObjectNounPlural(first.kind)
-        : resolveObjectNoun(first.kind)
+        ? resolveRecordKindPlural(first.kind)
+        : resolveRecordKind(first.kind)
     );
     const name = first.title ? `"${first.title}"` : "It";
     return `Couldn't create — ${name} already exists. Open the existing ${noun} instead.`;

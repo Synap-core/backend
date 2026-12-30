@@ -88,6 +88,41 @@ describe("proposedRecord — a create", () => {
     expect(r.fields.some((f) => f.key === "properties.ownerId")).toBe(false);
   });
 
+  it("one record of a list is a door by its place in it", () => {
+    const r = proposedRecord({
+      changes: [
+        {
+          path: "entityIds.0",
+          label: "Record 1",
+          operation: "create",
+          after: UUID,
+        },
+      ],
+      action: "create",
+      objectRefs: { "entityIds.0": { id: UUID, kind: "entity", name: "Ada" } },
+    })!;
+    expect(r.fields).toMatchObject([
+      { label: "Record 1", after: { kind: "ref", id: UUID, name: "Ada" } },
+    ]);
+  });
+
+  it("one record of a list this reader may not open is said to be that", () => {
+    const r = proposedRecord({
+      changes: [
+        {
+          path: "entityIds.0",
+          label: "Record 1",
+          operation: "create",
+          after: UUID,
+        },
+      ],
+      action: "create",
+    })!;
+    expect(r.fields).toMatchObject([
+      { label: "Record 1", after: { kind: "unnamed", closed: true } },
+    ]);
+  });
+
   it("a property's DEFINED label wins over its key", () => {
     const r = proposedRecord({
       changes,

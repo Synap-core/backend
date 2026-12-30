@@ -427,6 +427,11 @@ export {
 // or the page it ships (documentSlug → id, from the space's template documents).
 export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
 export { templateDocumentsOfSpace } from "./utils/template-documents.js";
+export {
+  registerTemplateBodyWriter,
+  writeTemplateDocumentBody,
+  type TemplateBodyWrite,
+} from "./utils/template-body-writer.js";
 
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
@@ -459,6 +464,13 @@ export {
   GENERAL_SPACE_VISIBILITY,
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
+export {
+  POD_CONTENT_LANGUAGE_SETTING,
+  claimPodContentLanguage,
+  contentLanguageIsSet,
+  contentLanguageOf,
+  readPodContentLanguage,
+} from "./utils/pod-content-language.js";
 export {
   seedRefAliasIndex,
   seedKindTitleKey,
@@ -522,7 +534,10 @@ export {
   recordTemplateGiven,
   saidNoTo,
   setTemplateGivenValue,
+  removeTemplateGivenValue,
   START_HOME_KEY,
+  KIND_PAGE_PREFIX,
+  kindPageKey,
   saysPrint,
   undatedNos,
   templateItemChoiceId,
@@ -557,6 +572,9 @@ export {
 } from "./utils/resolve-profile-for-apply.js";
 export {
   markProfileRetired,
+  addProfileSynonyms,
+  synonymsWith,
+  PROFILE_SYNONYMS_MAX,
   setProfilePresentation,
   PRESENTATION_FROM_CATALOG_KEY,
   withCatalogPresentationStamp,

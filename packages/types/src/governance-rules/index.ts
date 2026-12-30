@@ -25,6 +25,7 @@ import {
   resolveGovernanceRungLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKindPlural,
 } from "../vocabulary/index.js";
 
 /**
@@ -500,7 +501,7 @@ export function governanceRuleTitle(rule: {
     const head =
       everyKindAction(rule.targetPattern) ??
       writePatternTitle(rule.targetPattern);
-    return `${head} · ${resolveObjectNounPlural(rule.targetProfile)}`;
+    return `${head} · ${resolveRecordKindPlural(rule.targetProfile)}`;
   }
   return writePatternTitle(rule.targetPattern);
 }
