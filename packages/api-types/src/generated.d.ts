@@ -10175,6 +10175,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"prefix"
 	];
+	readonly "sendLine.preview": readonly [
+		"targetKind",
+		"targetId"
+	];
 	readonly "sessions.ask": readonly [
 		"id",
 		"slot"
