@@ -20,6 +20,10 @@
  *  - a playbook with no subject kind, a kind the pod does not know (the
  *    subject guard refuses that), a kind or role that declares no lifecycle:
  *    nothing to judge against, as before;
+ *  - a playbook whose `subjectProfile.statusProperty` names a property other
+ *    than the kind's declared lifecycle: the save door accepts it today (only
+ *    a start's compile and a stage's move refuse it later), so its statuses
+ *    are not judged against the wrong list;
  *  - a status the STORED playbook already carried at the same place (same
  *    stage and field, same activator): an old wrong value never blocks an
  *    edit of anything else, nor a template's update that restates it, and
@@ -177,6 +181,16 @@ export async function assertStatusesAreOptions(input: {
     input.workspaceId ?? null
   );
   if (!known || !lifecycle || lifecycle.options.length === 0) return;
+  // A playbook may still name a status property that is NOT the kind's
+  // declared lifecycle (its starts compile as "undeclared"): its statuses are
+  // that property's values, not this list. Judge only a playbook that names
+  // none, or names the lifecycle's own property.
+  const property =
+    text(asRecord(write.subjectProfile)?.statusProperty) ??
+    (sameKind
+      ? text(asRecord(previous?.subjectProfile)?.statusProperty)
+      : null);
+  if (property && property !== lifecycle.propertySlug) return;
   const bad = undeclaredStatuses(brought, lifecycle.options);
   if (bad.length === 0) return;
   throw new TRPCError({

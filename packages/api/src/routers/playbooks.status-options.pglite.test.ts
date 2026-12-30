@@ -288,6 +288,24 @@ describe("playbooks.create refuses a status its kind does not declare", () => {
     expect(ok.status).toBe("created");
   });
 
+  it("a playbook naming a status property other than the lifecycle's is not judged against the lifecycle", async () => {
+    const other = (await create({
+      subjectProfile: { profileSlug: "finding", statusProperty: "triage" },
+      stages: [stage("a", { subjectStatus: "whatever" })],
+    })) as { status: string };
+    expect(other.status).toBe("created");
+    // Naming the lifecycle's own property is judged as if it named none.
+    await refusal(
+      create({
+        subjectProfile: {
+          profileSlug: "finding",
+          statusProperty: "finding-status",
+        },
+        stages: [stage("a", { subjectStatus: "whatever" })],
+      })
+    );
+  });
+
   it("a playbook with no kind names no status to judge", async () => {
     const ok = (await caller().create({
       workspaceId: WS,
