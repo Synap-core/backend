@@ -27932,6 +27932,12 @@ export interface MaterializedReceiptEntry {
 	reason?: string;
 	/** Set on a `not_run` op that was tried and failed itself. */
 	failed?: true;
+	/**
+	 * On a `landed` or `linked` op: the parts of it that did NOT apply, each a
+	 * safe sentence (a role it carried that did not attach, a stage move that
+	 * did not happen). The op landed; these did not, and the person is told.
+	 */
+	notApplied?: string[];
 }
 declare const ROW_PATCH_KINDS: readonly [
 	"skill",
