@@ -59,6 +59,7 @@ import type {
 } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  isWaitOnlySubjectType,
   repairHoldUntil,
   waitUntilOf,
   type WaitEffect,
@@ -329,8 +330,8 @@ export async function currentHoldOf(
   db: Db | Tx,
   wait: Pick<WaitRecord, "subjectType" | "subjectId" | "subjectPart">
 ): Promise<CurrentHold | null> {
-  // An automation is never paused on a hold (it waits only for its slot).
-  if (wait.subjectType === "automation") return null;
+  // What only waits (an automation, an observation) is never paused on a hold.
+  if (isWaitOnlySubjectType(wait.subjectType)) return null;
   const facetId = wait.subjectPart?.startsWith("facet:")
     ? wait.subjectPart.slice("facet:".length)
     : null;

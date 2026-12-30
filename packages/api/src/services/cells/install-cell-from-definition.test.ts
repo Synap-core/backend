@@ -189,6 +189,30 @@ describe("installCellFromDefinition", () => {
     expect(callArg().minSize).toEqual({ w: 4, h: 3 });
   });
 
+  it("keeps a declared presentation in the cell's config; a declared content resets it", async () => {
+    await installCellFromDefinition({
+      definition: { ...BASE, presentation: "page" },
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    await installCellFromDefinition({
+      definition: { ...BASE, presentation: "content" },
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    await installCellFromDefinition({
+      definition: BASE,
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    expect(callArg(0).defaultConfig).toEqual({ presentation: "page" });
+    expect(callArg(1).defaultConfig).toEqual({});
+    expect(callArg(2).defaultConfig).toBeUndefined();
+  });
+
   it("forwards an EXPLICIT empty externalHosts — revocation must reach the row", async () => {
     // `[]` is the only way a re-published Card can REMOVE an origin it once
     // declared: `defineCell` maps it to null ("reaches no external origin"),

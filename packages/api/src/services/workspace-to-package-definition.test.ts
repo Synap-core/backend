@@ -432,6 +432,36 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
     expect(def.cells?.[0]?.externalHosts).toEqual(["https://api.vendor.com"]);
   });
 
+  it("carries presentation — a kind's whole page must not come back inside the host's chrome", async () => {
+    const row = {
+      category: "app-specific",
+      isActive: true,
+      rendererType: "frame",
+      rendererSource: "export default () => null;",
+    };
+    rowsByTable.set(sentinel.widgetDefinitions, [
+      {
+        ...row,
+        typeKey: "page-cell",
+        name: "Page cell",
+        defaultConfig: { presentation: "page" },
+      },
+      { ...row, typeKey: "plain-cell", name: "Plain cell" },
+    ]);
+
+    const def = await workspaceToPackageDefinition({
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(def.cells?.find((c) => c.key === "page-cell")?.presentation).toBe(
+      "page"
+    );
+    expect(
+      def.cells?.find((c) => c.key === "plain-cell")?.presentation
+    ).toBeUndefined();
+  });
+
   it("carries minSize — a Card without its floor can land in a grid too small", async () => {
     rowsByTable.set(sentinel.widgetDefinitions, [
       {
