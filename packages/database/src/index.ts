@@ -465,6 +465,13 @@ export {
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
 export {
+  POD_CONTENT_LANGUAGE_SETTING,
+  claimPodContentLanguage,
+  contentLanguageIsSet,
+  contentLanguageOf,
+  readPodContentLanguage,
+} from "./utils/pod-content-language.js";
+export {
   seedRefAliasIndex,
   seedKindTitleKey,
   type SeedRefShape,
@@ -565,6 +572,9 @@ export {
 } from "./utils/resolve-profile-for-apply.js";
 export {
   markProfileRetired,
+  addProfileSynonyms,
+  synonymsWith,
+  PROFILE_SYNONYMS_MAX,
   setProfilePresentation,
   PRESENTATION_FROM_CATALOG_KEY,
   withCatalogPresentationStamp,
