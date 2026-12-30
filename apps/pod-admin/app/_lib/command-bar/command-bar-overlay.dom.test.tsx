@@ -202,6 +202,7 @@ import {
 } from "./command-bar";
 import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
+  COMMAND_BAR_BARE_OVERLAY_CLASS,
   COMMAND_BAR_BOX_CLASS,
   COMMAND_BAR_OVERLAY_CLASS,
   CommandBarFrame,
@@ -209,6 +210,8 @@ import {
   type CommandBarFrameState,
 } from "./command-bar-frame";
 import { FRAME_START_TIMEOUT_MS } from "../object/content/module-frame";
+import type { DesktopApp } from "../../../lib/desktop-app";
+import { CommandBarHostProvider } from "./command-bar-host";
 import type { CommandBarSlot } from "./command-bar-slot";
 import { hostItems, runHostItem } from "./host-items";
 
@@ -928,6 +931,77 @@ describe("the bar runs pod admin's items (frame contract 59)", () => {
     expect(doors.setTheme).toHaveBeenCalledWith("dark");
     expect(doors.push).not.toHaveBeenCalled();
     expect(doors.openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bar alone in the desktop app's window (`/desktop/palette`)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const drive = () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    const size = vi.fn();
+    const onClose = vi.fn();
+    const app = { size } as unknown as DesktopApp;
+    mount(
+      <CommandBarHostProvider value={{ app, items: [], away: false }}>
+        <CommandBarFrame
+          cellKey={KEY}
+          open
+          context={CONTEXT}
+          onClose={onClose}
+          onState={() => undefined}
+        />
+      </CommandBarHostProvider>
+    );
+    const say = (data: unknown) => {
+      const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+      const event = new MessageEvent("message", { data, origin: "null" });
+      Object.defineProperty(event, "source", { value: win });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+    };
+    say({ type: "synap:mounted" });
+    return { size, onClose, say };
+  };
+
+  it("has no scrim and no top offset", () => {
+    drive();
+    const classes = q("[data-command-bar-frame]")!.className;
+    expect(classes).toBe(COMMAND_BAR_BARE_OVERLAY_CLASS);
+    expect(classes).not.toMatch(/bg-|backdrop|pt-/);
+  });
+
+  it("the window follows the height the cell asks, and never shrinks with itself", () => {
+    vi.stubGlobal("screen", { availHeight: 1000 });
+    const { size, say } = drive();
+    say({ type: "synap:resize", height: 560 });
+    expect(size).toHaveBeenLastCalledWith(560);
+    // The app made the window that high, and the cell asks again.
+    vi.stubGlobal("innerHeight", 560);
+    say({ type: "synap:resize", height: 561 });
+    expect(size).toHaveBeenLastCalledWith(561);
+  });
+
+  it("closes on a pick, and stays under the question another site asks first", () => {
+    const { onClose, say } = drive();
+    const go = (href: string) =>
+      say({ type: "synap:navigate", href, newTab: false });
+    go("https://another.test/page");
+    expect(onClose).not.toHaveBeenCalled();
+    go(`${window.location.origin}/open/entity/e1`);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

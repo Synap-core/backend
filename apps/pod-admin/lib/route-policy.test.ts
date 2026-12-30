@@ -155,6 +155,8 @@ describe("member console", () => {
     "/marketplace/crm-pack",
     // The invited member's setup.
     "/welcome",
+    // The desktop app's palette: the bar every signed-in page has.
+    "/desktop/palette",
     // One space's update, for its owner: its doors refuse anyone else.
     "/workspaces/1/updates/crm",
     // One package's update: its doors answer a member for their own items.
@@ -199,6 +201,9 @@ describe("member console", () => {
     // Exact: nothing under Welcome opens until its reads are audited.
     "/welcome/x",
     "/welcomex",
+    // Nothing else under it opens until its reads are audited.
+    "/desktop",
+    "/desktop/palette/x",
     "/display",
     // The old Display's two parts stay admin (pod admin reads).
     "/views",

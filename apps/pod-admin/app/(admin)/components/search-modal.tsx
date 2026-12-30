@@ -73,6 +73,8 @@ import {
 import { useRouter } from "next/navigation";
 import { useOpenHref } from "../../_lib/beside/beside-door";
 import type { DoorClick } from "../../_lib/beside/beside-model";
+import { useCommandBarHost } from "../../_lib/command-bar/command-bar-host";
+import { handOver } from "../../_lib/open-door";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -700,6 +702,8 @@ export function SearchModal({
 }: SearchModalProps) {
   const router = useRouter();
   const role = useConsoleRole();
+  // Alone on its page: no backdrop, no top offset.
+  const bare = useCommandBarHost() !== null;
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
@@ -794,7 +798,8 @@ export function SearchModal({
       openHref(row.result.href, click);
       onClose();
     } else if (row.kind === "process" && row.how.act === "page") {
-      router.push(processHref(role, row.process.id));
+      const href = processHref(role, row.process.id);
+      if (!handOver(href)) router.push(href);
       onClose();
     } else routes.take(row);
   }
@@ -863,8 +868,9 @@ export function SearchModal({
       placement="top"
       size="xl"
       hideCloseButton
+      backdrop={bare ? "transparent" : "opaque"}
       classNames={{
-        base: "mt-[10vh]",
+        base: bare ? "m-0 sm:m-0" : "mt-[10vh]",
         wrapper: "items-start",
       }}
     >

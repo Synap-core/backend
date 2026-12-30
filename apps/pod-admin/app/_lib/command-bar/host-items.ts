@@ -11,6 +11,8 @@
  *     their pins first, at most `COMMAND_BAR_HOST_REST_MAX`. A person with
  *     none gets no section: nothing is made up for them.
  *   - Making a cell (`/make`), and the cells kept on the pod, by name.
+ *   - On `/desktop/palette`, what the computer offers (its open windows, tile,
+ *     settings), first, and at rest in part of the same room.
  */
 
 import {
@@ -32,7 +34,9 @@ const THEME_ICONS: Record<ThemeMode, string> = {
 export type HostItemTarget =
   | { kind: "theme"; theme: ThemeMode }
   | { kind: "page"; href: string }
-  | { kind: "external"; url: string };
+  | { kind: "external"; url: string }
+  /** An act of the desktop app, by the app's own id. */
+  | { kind: "desktop"; id: string };
 
 export interface HostItemsWords {
   theme: Record<ThemeMode, string>;
@@ -72,6 +76,9 @@ export interface HostItems {
   targets: ReadonlyMap<string, HostItemTarget>;
 }
 
+/** Most of the at-rest rows the computer's own items take. */
+const DESKTOP_REST_MAX = 4;
+
 const L = COMMAND_BAR_HOST_ITEM_LIMITS;
 const cut = (text: string, max: number) => text.slice(0, max);
 
@@ -99,12 +106,15 @@ function pinnedHref(row: PinnedRow): { href: string; icon: string } | null {
 }
 
 export function hostItems({
+  desktop = [],
   theme,
   pinned,
   external,
   cells = [],
   words,
 }: {
+  /** What the desktop app offers (`lib/desktop-app.ts`); none in a browser. */
+  desktop?: readonly CommandBarHostItem[];
   /** The person's saved choice (next-themes); unknown: the device's own. */
   theme: string | undefined;
   pinned: readonly PinnedRow[];
@@ -122,6 +132,21 @@ export function hostItems({
     items.push(item);
     targets.set(item.id, target);
   };
+
+  let atRest = 0;
+  for (const { atRest: resting, ...item } of desktop) {
+    const rests = resting === true && atRest < DESKTOP_REST_MAX;
+    if (rests) atRest++;
+    // Its ids are the app's: apart from the pod's, whatever it calls them.
+    add(
+      {
+        ...item,
+        id: `desktop:${item.id}`,
+        ...(rests ? { atRest: true } : {}),
+      },
+      { kind: "desktop", id: item.id }
+    );
+  }
 
   const current = THEME_MODES.find((m) => m === theme) ?? "system";
   for (const mode of THEME_MODES) {
@@ -152,7 +177,6 @@ export function hostItems({
     { kind: "page", href: "/make" }
   );
 
-  let atRest = 0;
   const rest = () =>
     atRest++ < COMMAND_BAR_HOST_REST_MAX
       ? { atRest: true, section: cut(words.apps, L.section) }
@@ -213,6 +237,8 @@ export interface HostItemDoors {
   setTheme: (theme: ThemeMode) => void;
   push: (href: string) => void;
   openExternal: (url: string) => void;
+  /** Absent where there is no desktop app to run it. */
+  desktop?: (id: string) => void;
 }
 
 /** Runs what an id stands for; an id that stands for nothing does nothing. */
@@ -225,5 +251,6 @@ export function runHostItem(
   if (!target) return;
   if (target.kind === "theme") doors.setTheme(target.theme);
   else if (target.kind === "page") doors.push(target.href);
+  else if (target.kind === "desktop") doors.desktop?.(target.id);
   else doors.openExternal(target.url);
 }
