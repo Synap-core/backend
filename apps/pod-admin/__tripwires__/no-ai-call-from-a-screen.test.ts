@@ -2,9 +2,9 @@
  * TRIPWIRE: a screen never asks an AI by itself (founder, 30 Dec 2026: a flow
  * is a playbook with its own page, never a page of the product).
  *
- * Why: a page `/make` was built here that sent the person's words to the
- * pod's cell writer (`widgetDefinitions.generateSource`), beside the playbook
- * "Make a surface" that already did the work. Nothing refused it.
+ * Why: a page here once sent the person's words to the pod's cell writer
+ * (`widgetDefinitions.generateSource`), beside the playbook that already did
+ * the work. Nothing refused it.
  *
  * What it refuses, in every source of `app` and `lib`:
  *   1. a call to a procedure that runs a model. The procedures are DERIVED:
