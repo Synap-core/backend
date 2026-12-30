@@ -45,6 +45,7 @@ const SurfaceSchema = z.object({
   channelId: z.string().optional(),
   appId: z.string().optional(),
   placement: z.enum(["main", "side"]).optional(),
+  /** Accepted and dropped: the pod titles the window from the object. */
   title: z.string().optional(),
   workspaceId: uuidQueryParam.optional(),
 });

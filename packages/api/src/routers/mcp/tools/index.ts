@@ -4399,11 +4399,6 @@ export function toolDefinitions() {
           .describe(
             `Its id; for cell its type key, for marketplace its slug, for place one of ${SHOW_PLACES.join(", ")}.`
           ),
-        title: z
-          .string()
-          .max(120)
-          .optional()
-          .describe("A few words for the window's title."),
       }),
     }),
     defineTool({

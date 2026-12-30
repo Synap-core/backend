@@ -874,7 +874,7 @@ export const buildHandlers = {
       await import("../../../services/surfaces/show.js");
     const result = await showSurface(
       { userId, agentUserId: agentUserId ?? null, keyType: ctx.keyType },
-      surfaceOf(args.kind, args.id.trim(), args.title?.trim())
+      surfaceOf(args.kind, args.id.trim())
     );
     if (!result.ok) return toolError(`Tool '${toolName}': ${result.message}`);
     return ok({

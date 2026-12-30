@@ -5,6 +5,8 @@
  *
  * Nothing is shown unless the caller may read the object (the person's floor AND
  * the key's grant), the caller is not an app, and the key is under its limit.
+ * The title is the object's own name, read here: a window's title and a
+ * notification speak for the app, so a caller's words never go there.
  * The receipt says whether a desktop app is connected, never that anyone saw it.
  */
 import {
@@ -89,13 +91,11 @@ const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const CELL_KEY = /^(?:(?:cell|generated):)?[a-z0-9][a-z0-9._-]{0,199}$/i;
 
 /** The tool's `{kind, id}` as the surface the screen receives. */
-export function surfaceOf(kind: ShowKind, id: string, title?: string): Surface {
-  return {
-    kind,
-    [ID_FIELD[kind]]: id,
-    ...(title ? { title } : {}),
-  } as Surface;
+export function surfaceOf(kind: ShowKind, id: string): Surface {
+  return { kind, [ID_FIELD[kind]]: id } as Surface;
 }
+
+const TITLE_MAX = 80;
 
 export type Shown = "sent_to_screen" | "no_screen" | "unknown";
 
@@ -123,51 +123,66 @@ function isAppCaller(caller: ShowCaller): boolean {
   return caller.keyType === "service" && !caller.agentUserId;
 }
 
-/** May this caller read the object? Through `scopedDb`: floor AND key grant. */
-async function canRead(
+/**
+ * The object as this caller may read it (`scopedDb`: floor AND key grant), with
+ * its name when it has one. `null`: there is nothing to show them.
+ */
+async function readObject(
   caller: ShowCaller,
   kind: Exclude<ShowKind, "marketplace" | "place">,
   id: string
-): Promise<boolean> {
+): Promise<{ name?: string } | null> {
   const scoped = scopedDb(AccessContext.agent(caller));
-  const one = async (table: object, where: ReturnType<typeof and>) =>
-    Boolean(await scoped.findFirst(table, { where, columns: { id: true } }));
+  const one = async (
+    table: object,
+    where: ReturnType<typeof and>,
+    nameColumn?: "title" | "name"
+  ) => {
+    const row = (await scoped.findFirst(table, {
+      where,
+      columns: { id: true, ...(nameColumn ? { [nameColumn]: true } : {}) },
+    })) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const name = nameColumn ? row[nameColumn] : null;
+    return typeof name === "string" && name ? { name } : {};
+  };
 
   switch (kind) {
     case "document":
       return one(
         documents,
-        and(eq(documents.id, id), isNull(documents.deletedAt))
+        and(eq(documents.id, id), isNull(documents.deletedAt)),
+        "title"
       );
     case "entity":
       return one(
         entities,
-        and(eq(entities.id, id), isNull(entities.deletedAt))
+        and(eq(entities.id, id), isNull(entities.deletedAt)),
+        "title"
       );
     case "view":
-      return one(views, eq(views.id, id));
+      return one(views, eq(views.id, id), "name");
     case "session":
-      return one(focusSessions, eq(focusSessions.id, id));
+      return one(focusSessions, eq(focusSessions.id, id), "title");
     case "playbook":
-      return one(playbooks, eq(playbooks.id, id));
+      return one(playbooks, eq(playbooks.id, id), "name");
     case "channel":
-      return one(channels, eq(channels.id, id));
+      return one(channels, eq(channels.id, id), "title");
     case "project":
-      return one(projects, eq(projects.id, id));
+      return one(projects, eq(projects.id, id), "name");
     case "cell":
       // A built-in cell ships with the pod: there is no row to read.
-      return (
-        isBuiltinRenderableKey(id) ||
-        one(widgetDefinitions, eq(widgetDefinitions.typeKey, id))
-      );
+      return isBuiltinRenderableKey(id)
+        ? {}
+        : one(widgetDefinitions, eq(widgetDefinitions.typeKey, id), "name");
     case "proposal": {
-      if (!(await one(proposals, eq(proposals.id, id)))) return false;
+      if (!(await one(proposals, eq(proposals.id, id)))) return null;
       // The person's own proposal rule, stricter than the space floor.
       try {
         await assertProposalVisibleTo(id, caller.userId);
-        return true;
+        return {};
       } catch (err) {
-        if (err instanceof TRPCError && err.code === "NOT_FOUND") return false;
+        if (err instanceof TRPCError && err.code === "NOT_FOUND") return null;
         throw err;
       }
     }
@@ -208,7 +223,18 @@ export async function showSurface(
     };
   }
 
-  if (surface.kind !== "app") {
+  let name: string | undefined;
+  if (surface.kind === "app") {
+    // Only a page the desktop app opens: an unknown one opens nothing, and a
+    // receipt for it would only say whether the app is connected.
+    if (!(SHOW_PLACES as readonly string[]).includes(surface.appId ?? "")) {
+      return {
+        ok: false,
+        status: 400,
+        message: `Nothing was shown: an app is one of ${SHOW_PLACES.join(", ")}.`,
+      };
+    }
+  } else {
     const kind = surface.kind;
     const id = surface[ID_FIELD[kind]];
     const shaped =
@@ -232,16 +258,16 @@ export async function showSurface(
               : `Nothing was shown: pass the ${kind}'s full id.`,
       };
     }
-    if (
-      kind !== "place" &&
-      kind !== "marketplace" &&
-      !(await canRead(caller, kind, id))
-    ) {
-      return {
-        ok: false,
-        status: 404,
-        message: `Nothing was shown: there is no such ${kind} that you can read.`,
-      };
+    if (kind !== "place" && kind !== "marketplace") {
+      const found = await readObject(caller, kind, id);
+      if (!found) {
+        return {
+          ok: false,
+          status: 404,
+          message: `Nothing was shown: there is no such ${kind} that you can read.`,
+        };
+      }
+      name = found.name;
     }
   }
 
@@ -262,6 +288,13 @@ export async function showSurface(
 
   const shown = await screenState(caller.userId);
   // Sent whatever the answer: a screen that does not say what it is still listens.
-  await emitTyped("ui:focus", { surface }, { userId: caller.userId });
+  const { title: _callers, ...target } = surface;
+  await emitTyped(
+    "ui:focus",
+    {
+      surface: name ? { ...target, title: name.slice(0, TITLE_MAX) } : target,
+    },
+    { userId: caller.userId }
+  );
   return { ok: true, shown };
 }
