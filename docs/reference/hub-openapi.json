@@ -934,6 +934,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -7897,6 +7898,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8775,6 +8777,7 @@
                       "recommended": { "type": "boolean" }
                     }
                   },
+                  "allowOther": { "type": "boolean" },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -22170,6 +22173,7 @@
                                               }
                                             }
                                           },
+                                          "allowOther": { "type": "boolean" },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -23264,6 +23268,9 @@
                                                       "type": "boolean"
                                                     }
                                                   }
+                                                },
+                                                "allowOther": {
+                                                  "type": "boolean"
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -24763,6 +24770,9 @@
                                                   }
                                                 }
                                               },
+                                              "allowOther": {
+                                                "type": "boolean"
+                                              },
                                               "lookedAt": {
                                                 "type": "array",
                                                 "items": {
@@ -25756,6 +25766,11 @@
                                         },
                                         "required": ["relation"],
                                         "additionalProperties": false
+                                      },
+                                      "advanceOn": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
                                       }
                                     },
                                     "required": ["label", "ask"],
@@ -28430,6 +28445,7 @@
                                               }
                                             }
                                           },
+                                          "allowOther": { "type": "boolean" },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -29524,6 +29540,9 @@
                                                       "type": "boolean"
                                                     }
                                                   }
+                                                },
+                                                "allowOther": {
+                                                  "type": "boolean"
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -31023,6 +31042,9 @@
                                                   }
                                                 }
                                               },
+                                              "allowOther": {
+                                                "type": "boolean"
+                                              },
                                               "lookedAt": {
                                                 "type": "array",
                                                 "items": {
@@ -32016,6 +32038,11 @@
                                         },
                                         "required": ["relation"],
                                         "additionalProperties": false
+                                      },
+                                      "advanceOn": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
                                       }
                                     },
                                     "required": ["label", "ask"],
@@ -38001,6 +38028,7 @@
                                           "recommended": { "type": "boolean" }
                                         }
                                       },
+                                      "allowOther": { "type": "boolean" },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -39380,6 +39408,7 @@
                                         "recommended": { "type": "boolean" }
                                       }
                                     },
+                                    "allowOther": { "type": "boolean" },
                                     "lookedAt": {
                                       "type": "array",
                                       "items": {
@@ -40275,6 +40304,11 @@
                               },
                               "required": ["relation"],
                               "additionalProperties": false
+                            },
+                            "advanceOn": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
                             }
                           },
                           "required": ["label", "ask"],
@@ -50844,6 +50878,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -53528,6 +53563,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -56010,6 +56046,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -58694,6 +58731,7 @@
                                     "recommended": { "type": "boolean" }
                                   }
                                 },
+                                "allowOther": { "type": "boolean" },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -60579,6 +60617,7 @@
                               "recommended": { "type": "boolean" }
                             }
                           },
+                          "allowOther": { "type": "boolean" },
                           "lookedAt": {
                             "type": "array",
                             "items": {
@@ -67086,7 +67125,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["document", "entity", "session"]
+              "enum": ["document", "entity", "track", "session"]
             },
             "required": true,
             "name": "objectType",
@@ -69013,8 +69052,8 @@
     "/ui/focus": {
       "post": {
         "tags": ["UI"],
-        "summary": "Open a surface in the user's browser",
-        "description": "Emits a ui:focus event to the authenticated user's browser, instructing it to open the specified surface (entity, view, cell, document, channel, or app).",
+        "summary": "Show something on the person's screen",
+        "description": "Emits a ui:focus event to the caller's own person, to open an object they can read or a named place. Refused for apps, and above 5 a minute per key. `shown` says whether their desktop app is connected, not that they saw it.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -69033,9 +69072,21 @@
                           "entity",
                           "document",
                           "channel",
-                          "app"
+                          "app",
+                          "session",
+                          "proposal",
+                          "playbook",
+                          "project",
+                          "marketplace",
+                          "place"
                         ]
                       },
+                      "sessionId": { "type": "string" },
+                      "proposalId": { "type": "string" },
+                      "playbookId": { "type": "string" },
+                      "projectId": { "type": "string" },
+                      "slug": { "type": "string" },
+                      "place": { "type": "string" },
                       "cellKey": { "type": "string" },
                       "props": { "type": "object", "additionalProperties": {} },
                       "viewId": { "type": "string" },
@@ -69065,8 +69116,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "ok": { "type": "boolean", "enum": [true] } },
-                  "required": ["ok"]
+                  "properties": {
+                    "ok": { "type": "boolean", "enum": [true] },
+                    "shown": {
+                      "type": "string",
+                      "enum": ["sent_to_screen", "no_screen", "unknown"]
+                    }
+                  },
+                  "required": ["ok", "shown"]
                 }
               }
             }
@@ -69081,6 +69138,22 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing readable to show",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many in a minute",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

@@ -51,6 +51,7 @@ import {
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
 import { resolveWorkspaceTemplate } from "../services/capabilities/resolve-workspace-template.js";
+import { adminSpaceRow } from "../services/workspace-admin-row.js";
 import { declaredHomeOf } from "../services/workspace-declared-home.js";
 import { officialCatalogCondition } from "../services/capabilities/catalog-cache-query.js";
 import {
@@ -1566,11 +1567,7 @@ const coreProcedures = {
       ]);
 
       return {
-        // podAdminProcedure: settings intentionally NOT projected through
-        // Client-safe settings allowlist — a pod admin already has direct DB access,
-        // so projecting buys no confidentiality and would hide config from the
-        // admin UI. The projection guards the USER-facing doors (list/get).
-        ...workspace,
+        ...adminSpaceRow(workspace),
         memberCount: memberCount[0]?.count ?? 0,
         declaredHome,
         // Admins have no role in the workspace (they're managing it externally)
@@ -1596,9 +1593,8 @@ const coreProcedures = {
 
     const countMap = new Map(counts.map((c) => [c.workspaceId, c.count]));
 
-    // podAdminProcedure: settings intentionally NOT projected — see adminGet.
     return allWorkspaces.map((ws) => ({
-      ...ws,
+      ...adminSpaceRow(ws),
       memberCount: countMap.get(ws.id) ?? 0,
     }));
   }),

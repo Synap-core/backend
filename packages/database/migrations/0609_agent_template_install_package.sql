@@ -1,4 +1,4 @@
--- 0603: which tool package installs an agent's program.
+-- 0609: which tool package installs an agent's program.
 --
 --   agent_templates.install_package — the slug of the catalog capability that
 --     installs the program on a computer (`definition.agent.installPackage`);

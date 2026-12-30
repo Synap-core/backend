@@ -41,6 +41,7 @@ import {
   personTimeZone,
 } from "@synap/database";
 import { proposedMessageFor } from "../../../utils/permission-check.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import {
   withParentSessionId,
   attachParentSessionIds,
@@ -276,6 +277,7 @@ const NOT_A_FIELD_UPDATE = new Set([
   "removeBlockedByTrackIds",
   "removeBlockedByReason",
   "alsoServesTrackIds",
+  "holds",
 ]);
 
 /**
@@ -899,6 +901,15 @@ export const sessionHandlers = {
     // where to read it, instead of the agent concluding nothing exists.
     return ok({
       ...result,
+      // A question for the person declared at the start: the one link to it.
+      ...(result.status === "created" &&
+      handsToPerson([
+        ...(outcomes.list ?? []),
+        ...(slots.expectedOutputs ?? []),
+        ...(slots.addOutput ? [slots.addOutput] : []),
+      ])
+        ? sessionReviewUrlField(result.session.id)
+        : {}),
       // A key inside an `ask` the wire parse stripped: named, never silent.
       ...(outcomes.askKeyWarnings?.length
         ? {
@@ -1310,6 +1321,11 @@ export const sessionHandlers = {
           import("../../../services/focus-sessions/hand-role.js").then((m) =>
             m.readSessionRoster(session)
           );
+        // The object this session is in charge of, with that object's room.
+        const holdsOf = () =>
+          import("../../../services/focus-sessions/object-hold.js").then((m) =>
+            m.readSessionHold(session, userId)
+          );
         if (detail === "lean") {
           const [lean, roster] = await Promise.all([
             readLeanSession(session, { userId }),
@@ -1318,9 +1334,11 @@ export const sessionHandlers = {
           // The session's own header, never its whole row (stages' goals,
           // metadata.prompt and runTurns made a lean read 18,987 characters), and
           // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
+          const holds = await holdsOf();
           return ok(
             fitReply({
               session: {
+                holds,
                 ...projectLeanSessionHeader(await withParentSessionId(session)),
                 ...(await sessionDueAt(session)),
                 work: await work(),
@@ -1353,6 +1371,7 @@ export const sessionHandlers = {
             ...(await withParentSessionId(session)),
             ...(await sessionDueAt(session)),
             work: await work(),
+            holds: await holdsOf(),
           },
           ...(goalNext ? { goalNext } : {}),
           roster: await rosterOf(),
@@ -1875,8 +1894,12 @@ export const sessionHandlers = {
     // Blockers and served goals are both EDGES on the session, each through
     // the dependency door with its own governance: applied together, after
     // the owner floor, and reported per id.
+    // What the session takes charge of (`object-hold.ts`): its own door and
+    // governance, applied beside the edges.
     const editsLinks =
-      hasBlockerEdits(blockerEdits) || servesEdits.add.length > 0;
+      hasBlockerEdits(blockerEdits) ||
+      servesEdits.add.length > 0 ||
+      args.holds !== undefined;
 
     /**
      * BLOCKERS ON A RUNNING SESSION — "this session now waits on that one",
@@ -1946,7 +1969,21 @@ export const sessionHandlers = {
               door: "mcp:synap_update_session",
             })
           : undefined;
+      let hold;
+      if (args.holds !== undefined) {
+        const { setSessionHold } =
+          await import("../../../services/focus-sessions/object-hold.js");
+        hold = await setSessionHold({
+          sessionId,
+          userId,
+          agentUserId,
+          holds: args.holds
+            ? { type: args.holds.kind, id: args.holds.id }
+            : null,
+        });
+      }
       return {
+        ...(hold ? { hold } : {}),
         ...(blockerLinks ? { blockerLinks } : {}),
         ...(blockerRemovals ? { blockerRemovals } : {}),
         ...(servesLinks ? { servesLinks } : {}),
@@ -1985,7 +2022,7 @@ export const sessionHandlers = {
           sessionId,
           ...(await applyBlockerEdits()),
           message:
-            "Only this session's blockers or served goals were changed — read each id's outcome: linked / exists / removed / absent applied now; proposed was filed for review (success — do not retry); failed says why.",
+            "Only this session's blockers, served goals or held object were addressed — read each outcome (`hold` for the object): linked / exists / removed / absent / held / released applied now; proposed was filed for review (success — do not retry); failed or refused says why.",
         });
       }
     }
@@ -2359,6 +2396,14 @@ export const sessionHandlers = {
         return reply({
           ...(await applyBlockerEdits()),
           status: honesty.kind === "partial" ? "partial" : "updated",
+          // A question for the person declared by this call: the one link.
+          ...(handsToPerson([
+            ...(outcomes.list ?? []),
+            ...(slots.expectedOutputs ?? []),
+            ...(slots.addOutput ? [slots.addOutput] : []),
+          ])
+            ? sessionReviewUrlField(result.session.id)
+            : {}),
           ...(goalNext ? { goalNext } : {}),
           ...(honesty.kind === "partial"
             ? { completeOutputNudge: honesty.nudge }
@@ -2487,6 +2532,11 @@ export const sessionHandlers = {
     // FocusSessionUpdateResult status is handled above (exhaustive switch).
   },
 } satisfies McpHandlerMap;
+
+/** Does a declaration hand something to the person (an outcome owned by 'human')? */
+function handsToPerson(list: readonly unknown[]): boolean {
+  return list.some((o) => (o as { owner?: string } | null)?.owner === "human");
+}
 
 /** Test-only export of the wire coercion above. */
 export { readTemplateIdArg as __readTemplateIdArgForTest };

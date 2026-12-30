@@ -16,7 +16,10 @@
 
 import { useEffect, useRef } from "react";
 import { frameT } from "../object/content/frame-copy";
+import { useCommandBarHost } from "./command-bar-host";
 import {
+  COMMAND_BAR_BARE_BOX_CLASS,
+  COMMAND_BAR_BARE_OVERLAY_CLASS,
   COMMAND_BAR_BOX_CLASS,
   COMMAND_BAR_OVERLAY_CLASS,
 } from "./command-bar-frame";
@@ -32,6 +35,7 @@ export function CommandBarStarting({
   onClose: () => void;
 }) {
   const t = frameT();
+  const bare = useCommandBarHost() !== null;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -54,7 +58,9 @@ export function CommandBarStarting({
   return (
     <div
       data-command-bar-starting
-      className={COMMAND_BAR_OVERLAY_CLASS}
+      className={
+        bare ? COMMAND_BAR_BARE_OVERLAY_CLASS : COMMAND_BAR_OVERLAY_CLASS
+      }
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -64,7 +70,7 @@ export function CommandBarStarting({
         aria-modal
         aria-label={t("commandBar.label")}
         aria-busy
-        className={COMMAND_BAR_BOX_CLASS}
+        className={bare ? COMMAND_BAR_BARE_BOX_CLASS : COMMAND_BAR_BOX_CLASS}
         style={{
           background: "var(--synap-background-surface)",
           color: "var(--synap-color)",

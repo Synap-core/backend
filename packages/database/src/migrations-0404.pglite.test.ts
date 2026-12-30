@@ -26,13 +26,13 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const FILE = "0404_agent_templates.sql";
 const M0404 = read(FILE);
-// The later columns of the same table (0407, 0496, 0512, 0526, 0575, 0603): the chain a pod runs.
+// The later columns of the same table (0407, 0496, 0512, 0526, 0575, 0609): the chain a pod runs.
 const M0407 = read("0407_agent_template_tool_surface.sql");
 const M0496 = read("0496_agent_template_run_fields.sql");
 const M0512 = read("0512_agent_template_home.sql");
 const M0526 = read("0526_agent_templates_official.sql");
 const M0575 = read("0575_agent_templates_mark_connect.sql");
-const M0603 = read("0603_agent_template_install_package.sql");
+const M0609 = read("0609_agent_template_install_package.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const PRE_0404 = `CREATE TABLE users (id text PRIMARY KEY, agent_type text);`;
@@ -52,8 +52,8 @@ beforeAll(async () => {
   await pg.exec(M0526);
   await pg.exec(M0575);
   await pg.exec(M0575);
-  await pg.exec(M0603);
-  await pg.exec(M0603);
+  await pg.exec(M0609);
+  await pg.exec(M0609);
 }, 60_000);
 afterAll(async () => {
   await pg.close();

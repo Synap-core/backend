@@ -110,7 +110,7 @@ export const agentTemplates = pgTable(
      * null = the template's slug (0575).
      */
     mark: text("mark"),
-    /** The tool package that installs the program; null = none (0603). */
+    /** The tool package that installs the program; null = none (0609). */
     installPackage: text("install_package"),
     /**
      * How a person connects it: copy text, never run by the pod; null = not

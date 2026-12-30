@@ -19,6 +19,7 @@ import {
   planPageShare,
   type PagePersonInvite,
 } from "./page-share.js";
+import { applyViewCopy, planViewCopy } from "./view-copy.js";
 import {
   applyConfigureSite,
   applySitePublish,
@@ -26,6 +27,8 @@ import {
   planSitePublish,
   SITE_PUBLISH_MAX_RECORDS,
 } from "./site-service.js";
+import { readHeldRecords } from "./site-records-held.js";
+import { readHeldCharts } from "./site-charts-held.js";
 import {
   applyChartsPublish,
   CHART_MODES,
@@ -147,6 +150,12 @@ export function registerShareExecutors(): void {
         if (!valid) {
           throw refuse("the stored chart publish request is malformed.");
         }
+        const held = readHeldCharts(charts as unknown[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each chart was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -162,6 +171,7 @@ export function registerShareExecutors(): void {
           })),
         });
         const applied = await applyChartsPublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -202,6 +212,12 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site publish request is malformed.");
         }
+        const held = readHeldRecords(inner.records, entityIds as string[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each record was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -213,6 +229,7 @@ export function registerShareExecutors(): void {
           entityIds: entityIds as string[],
         });
         const applied = await applySitePublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -258,6 +275,11 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site request is malformed.");
         }
+        if (typeof inner.metadataFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the public would see of the project. Reject it and ask for the site again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -270,6 +292,7 @@ export function registerShareExecutors(): void {
           config: inner.config,
         });
         const site = await applyConfigureSite(database, plan, {
+          held: inner.metadataFingerprint,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -305,6 +328,12 @@ export function registerShareExecutors(): void {
             (typeof expiresAt === "string" &&
               !Number.isNaN(Date.parse(expiresAt))));
         if (!valid) throw refuse("the stored page share request is malformed.");
+        const { pageFingerprint } = inner;
+        if (typeof pageFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the page was when it was asked. Reject it and ask to share the page again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose page this is cannot be established."
@@ -320,6 +349,7 @@ export function registerShareExecutors(): void {
             typeof expiresAt === "string" ? new Date(expiresAt) : expiresAt,
         });
         const shared = await applyPageShare(database, plan, {
+          askedFingerprint: pageFingerprint,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           agentApiKeyId:
@@ -346,6 +376,52 @@ export function registerShareExecutors(): void {
                 },
         };
       }
+      // A COPY OF A VIEW FOR ONE PERSON (`view-copy.ts`): planned again on the
+      // proposal's SUBJECT and frozen NOW, never with a column the reviewer was
+      // not shown.
+      if (inner.op === "share_view") {
+        const { resourceId, inviteEmail, columns, viewFingerprint } = inner;
+        const valid =
+          audience === "person" &&
+          resourceType === "view" &&
+          typeof resourceId === "string" &&
+          typeof inviteEmail === "string" &&
+          typeof viewFingerprint === "string" &&
+          Array.isArray(columns) &&
+          columns.every((c): c is string => typeof c === "string");
+        if (!valid) throw refuse("the stored view copy request is malformed.");
+        if (!ownerUserId) {
+          throw refuse(
+            "the proposal records no owner (subject_user_id), so whose view this is cannot be established."
+          );
+        }
+        const database = await getDb();
+        const plan = await planViewCopy(database, ownerUserId, {
+          viewId: resourceId,
+          email: inviteEmail,
+          columns,
+        });
+        const asked = { ...plan, fingerprint: viewFingerprint };
+        const shared = await applyViewCopy(database, asked, {
+          userId: ownerUserId,
+          agentUserId: proposal.agentUserId ?? null,
+          agentApiKeyId:
+            (proposal as { apiKeyId?: string | null }).apiKeyId ?? null,
+          sourceProposalId: input.proposalId,
+          mintToken: false,
+        });
+        await markApproved();
+        return {
+          success: true,
+          primaryId: shared.shareId,
+          ...invitationOf("page", shared.person),
+          effect: {
+            applied: "verified" as const,
+            rows: shared.rowsWritten,
+            subject: "share",
+          },
+        };
+      }
       // Any other `person` payload is not one of the shares below.
       if (audience === "person") {
         throw refuse("the stored share request is malformed.");
@@ -362,6 +438,15 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored publish request is malformed.");
         }
+        const { versionId, publicationFingerprint } = inner;
+        if (
+          typeof publicationFingerprint !== "string" ||
+          (versionId !== null && typeof versionId !== "string")
+        ) {
+          throw refuse(
+            "it does not say what was to be published. Reject it and ask to publish it again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose publication this is cannot be established."
@@ -373,6 +458,14 @@ export function registerShareExecutors(): void {
           resourceId: inner.resourceId,
         });
         const published = await applyPublish(database, plan, {
+          held: {
+            versionId,
+            fingerprint: publicationFingerprint,
+            pageFingerprint:
+              typeof inner.pageFingerprint === "string"
+                ? inner.pageFingerprint
+                : null,
+          },
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           // The key the agent filed it with: its grant bounds the page's

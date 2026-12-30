@@ -525,6 +525,10 @@ describe("workspaces.defaultHome", () => {
       `update workspaces set settings = settings || '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
       [WS]
     );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), STRANGER]
+    );
     const [grants] = (await read(STRANGER)).extensions;
     expect(grants!.types.map((t) => [t.slug, t.count])).toEqual([
       ["grant", 4],

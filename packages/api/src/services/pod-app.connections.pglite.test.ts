@@ -1806,6 +1806,21 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect(trusted.note).toContain(
       "Trusted App acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve."
     );
+    // Asked: the app itself can approve everyday changes if the person turns
+    // it on; the sentence no longer says "never".
+    const asks = describePodAppActsAs(
+      TRUSTED,
+      "Trusted App",
+      [READ, "proposal.approve_ordinary"],
+      true
+    );
+    expect(asks.note).not.toContain("can never approve");
+    expect(asks.note).toContain(
+      "If you turn it on, you can approve everyday changes with a tap in Trusted App. Sending, deleting, sharing or paying always goes through Synap's own page."
+    );
+    expect(asks.kind === "person" && asks.facts.asksOrdinaryApproval).toBe(
+      true
+    );
     const plain = describePodAppActsAs(TRUSTED, "Trusted App", [READ]);
     expect(plain.note).not.toContain("with a tap");
     const context = await getOAuthConsentContext(

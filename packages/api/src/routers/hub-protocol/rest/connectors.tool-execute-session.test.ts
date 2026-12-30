@@ -38,6 +38,15 @@ vi.mock(
   })
 );
 
+// Whose session it is has its own test (`body-session-id.pglite.test.ts`).
+vi.mock("../_middleware/session.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionOfWrite: async (
+    c: { get: (key: string) => unknown },
+    named?: string
+  ) => named ?? c.get("sessionId"),
+}));
+
 const { registerConnectorsRoutes } = await import("./connectors.js");
 
 function buildApp(ctxSessionId?: string) {

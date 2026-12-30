@@ -109,6 +109,7 @@ import type {
   DuplicateCheck,
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
+import { packKinds } from "@synap-core/types/proposals/item-pack";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
@@ -116,6 +117,7 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
   resolvePackageNoun,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
@@ -174,6 +176,7 @@ import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
 // imports this one, so a runtime import here would be a cycle).
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
+import { isPersonalTarget } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
@@ -1784,6 +1787,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // table above for why the corresponding rung no-ops.
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
+    subjectKinds: undefined, // rung 1 — the same, for a write over many records
     isAgentOwnedWorkspace: undefined, // rung 3
     writesRequireProposal: undefined, // rung 5 — no reachable source
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
@@ -2555,6 +2559,7 @@ async function evaluatePermission(
         ...(judged.alsoRuledAs ? { alsoRuledAs: judged.alsoRuledAs } : {}),
         channelCapabilities,
         subjectProfileSlug,
+        subjectKinds: packKinds(judged.action, data),
         subjectEntityId:
           judged.subjectEntityId ??
           (typeof data?.id === "string"
@@ -3485,7 +3490,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
 
   // Kind-level (the `profile` subject): slot + profileSlug are both present.
   if (typeof data.slot === "string" && typeof data.profileSlug === "string") {
-    const noun = resolveObjectNoun(data.profileSlug);
+    const noun = resolveRecordKind(data.profileSlug);
     const slotWord = humanizeToken(data.slot).toLowerCase();
     // The per-object exception binds the renderer for ONE entity, not for the
     // kind. Saying "the Task detail renderer" there would tell the reviewer
@@ -3502,7 +3507,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
       typeof data.entityTitle === "string" && data.entityTitle.trim()
         ? `"${data.entityTitle.trim()}"`
         : typeof data.profileSlug === "string"
-          ? `one ${resolveObjectNoun(data.profileSlug)}`
+          ? `one ${resolveRecordKind(data.profileSlug)}`
           : "one object";
     return `${verb} the detail renderer for ${subject} to "${cellName}"`;
   }
@@ -4433,6 +4438,7 @@ export async function notifyProposalCreated(
             `${input.proposalType} ${input.targetType}`,
           agentUserId: input.agentUserId ?? undefined,
           sessionId: proposal.sessionId,
+          onlyFor: isPersonalTarget(input.targetType) ? input.userId : null,
         },
     proposalId: proposal.id,
   });

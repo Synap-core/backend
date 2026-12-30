@@ -17,6 +17,7 @@ import {
   drizzleSql,
   messagingAccounts,
   workspaces,
+  ownsSpaceWhere,
 } from "@synap/database";
 
 export async function accountHomeWorkspace(account: {
@@ -29,7 +30,7 @@ export async function accountHomeWorkspace(account: {
   const ws = await db.query.workspaces.findFirst({
     where: or(
       and(
-        eq(workspaces.ownerId, account.userId),
+        ownsSpaceWhere(account.userId),
         ne(workspaces.workspaceType, "agent")
       ),
       and(

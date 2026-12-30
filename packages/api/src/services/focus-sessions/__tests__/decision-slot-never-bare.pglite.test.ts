@@ -190,17 +190,23 @@ describe("a decision slot is never closed by a bare 'I did this' (#12)", () => {
     }
   });
 
-  it("a free-text answer is refused like on any confirm; a Yes closes it and files a decision", async () => {
+  it("the person's own words answer it (Other…): the words are the decision", async () => {
     const id = await seedDecision();
     const words = await answerSessionSlot({
       sessionId: id,
       userId: OWNER,
       expectedLabel: LABEL,
-      text: "done",
+      text: "Only in the EU first",
     });
-    expect(words.status).toBe("ask_invalid");
-    expect((await stored(id))[0]!.answer).toBeUndefined();
+    expect(words.status).toBe("answered");
+    expect((await stored(id))[0]!.answer).toMatchObject({
+      text: "Only in the EU first",
+      value: { type: "text" },
+    });
+  });
 
+  it("a Yes closes it and files a decision", async () => {
+    const id = await seedDecision();
     const yes = await answerSessionSlot({
       sessionId: id,
       userId: OWNER,

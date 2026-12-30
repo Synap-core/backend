@@ -9,9 +9,9 @@ import type { MultiSearchRequestSchema } from "../types/index.js";
 import { POD_WIDE_WORKSPACE_SCOPE } from "../utils/workspace-scope.js";
 import {
   getDb,
-  eq,
   inArray,
   membershipHolderIds,
+  ownsSpaceWhere,
   podVisibleWorkspaceWhere,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
@@ -452,7 +452,7 @@ export class SearchService {
         columns: { id: true },
       }),
       db.query.workspaces.findMany({
-        where: eq(schema.workspaces.ownerId, userId),
+        where: ownsSpaceWhere(userId),
         columns: { id: true },
       }),
     ]);

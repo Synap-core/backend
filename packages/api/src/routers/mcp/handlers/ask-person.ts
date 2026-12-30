@@ -37,6 +37,8 @@ import {
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
 import { needsYouPriority } from "@synap-core/types/needs-you";
+import { TRPCError } from "@trpc/server";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 import { openStandingAskSession } from "../../../services/focus-sessions/standing-sessions.js";
 import {
@@ -135,6 +137,66 @@ export const askPersonHandlers = {
       ...parsed.data,
       blockedReason: parsed.data.blockedReason ?? blockedReasonForAsk(ask),
     };
+
+    // ── About a passage: the SAME filing as a question asked in a comment ────
+    // One session ask (anchor stamped by the server after the read check) plus
+    // the thread at that passage, through `askInComment`: never a second path.
+    if (args.about !== undefined) {
+      if (args.ref !== undefined || (args.resolvesWhen ?? null) !== null) {
+        return ok({
+          error: `A question \`about\` a passage takes neither \`ref\` (the passage is its link) nor \`resolvesWhen\`. Drop them, or ask without \`about\`. NOTHING WAS FILED.`,
+        });
+      }
+      if (!agentUserId) {
+        return ok({
+          error: `A question \`about\` a passage needs an agent key (the thread is posted by the agent). NOTHING WAS FILED.`,
+        });
+      }
+      const named = text(args.sessionId);
+      if (named && (!isUuid(named) || ctx.sessionId !== named)) {
+        return ok({
+          error: `Focus session ${named} is not one of yours — NOTHING WAS FILED. Omit sessionId to file it on your conversation's session or your standing asks session.`,
+        });
+      }
+      const { askInComment } =
+        await import("../../../services/comments/comments.js");
+      try {
+        const { ask: filed, posted } = await askInComment({
+          userId,
+          agentUserId,
+          anchor: args.about as never,
+          content: slot.why ? `${question}\n\n${slot.why}` : question,
+          ask,
+          slot: {
+            label: question,
+            ...(slot.why ? { why: slot.why } : {}),
+            ...(slot.unblocks ? { unblocks: slot.unblocks } : {}),
+            blockedReason: slot.blockedReason,
+            ...(slot.subjectKey ? { subjectKey: slot.subjectKey } : {}),
+          },
+          ...(named ? { namedSessionId: named } : {}),
+          verifiedSessionId: ctx.sessionId,
+        });
+        if (filed.status !== "asked" || !posted) {
+          return ok({ success: false, ...filed, question });
+        }
+        const { sessionId: askedOn, slotKey } = filed.askRef;
+        return ok({
+          status: "asked",
+          sessionId: askedOn,
+          slotKey,
+          question,
+          ...sessionReviewUrlField(askedOn),
+          thread: { rootId: posted.rootId, channelId: posted.channelId },
+          next: `It shows on the document at that passage and in the person's Needs you. Wait for the answer with synap_wait_for_answer({sessionId: "${askedOn}"}).`,
+        });
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        return ok({
+          error: `Cannot ask about that document or passage — NOTHING WAS FILED: ${err.message}. \`about\` takes {kind:'document', documentId, quote? | blockRef?} or {kind:'entity', entityId, ...} that your key can read and comment on; fix it, or ask without \`about\`.`,
+        });
+      }
+    }
 
     // ── What answers it without the person (A7), checked before anything is
     // opened or filed: given, or implied by the ONE proposal its `ref` names
@@ -386,6 +448,7 @@ export const askPersonHandlers = {
         filedOn,
         question,
         under: head?.label ?? stored.foldedInto.key,
+        ...sessionReviewUrlField(sessionId),
         ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
         next: `Folded under "${head?.label ?? stored.foldedInto.key}": you are past a soft cap of questions. The person sees it once that one is answered or closed; it keeps its own lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) returns its answer when it lands.`,
@@ -428,6 +491,7 @@ export const askPersonHandlers = {
       sessionId,
       filedOn,
       question,
+      ...sessionReviewUrlField(sessionId),
       expectedPriority,
       ...(personCheck ? { personCheck } : {}),
       ...cost,

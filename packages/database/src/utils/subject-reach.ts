@@ -31,6 +31,7 @@ import { profiles } from "../schema/profiles.js";
 import { users } from "../schema/users.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { podSharedFacetForSpacesWhere } from "./facet-visibility.js";
+import { namedOwnerStandsWhere, ownsSpaceWhere } from "./space-owner.js";
 import { usableInSpace } from "./usable-in-space.js";
 import { memberWorkspaceIds, userVisibleWhere } from "./user-visible-where.js";
 
@@ -61,7 +62,7 @@ async function peopleOf(
     database
       .select({ id: workspaces.ownerId })
       .from(workspaces)
-      .where(eq(workspaces.id, workspaceId)),
+      .where(and(eq(workspaces.id, workspaceId), namedOwnerStandsWhere())),
   ]);
   return new Set([...members, ...owners].flatMap((r) => (r.id ? [r.id] : [])));
 }
@@ -82,7 +83,7 @@ async function seatIn(
     ).length > 0;
   if (await is(inArray(workspaces.id, memberWorkspaceIds(userId))))
     return "member";
-  return (await is(eq(workspaces.ownerId, userId))) ? "owner" : null;
+  return (await is(ownsSpaceWhere(userId))) ? "owner" : null;
 }
 
 export async function subjectReachInSpace(

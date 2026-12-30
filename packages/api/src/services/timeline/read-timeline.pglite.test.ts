@@ -1043,6 +1043,31 @@ describe("an automatic receipt's failure: answered by its agent, never by the pe
   });
 });
 
+describe("a message waiting to go out, in a session", () => {
+  it("is its person's: another one's draft says nothing here", async () => {
+    const sessionId = randomUUID();
+    await session(sessionId, USER);
+    const draft = (id: string, person: string) =>
+      q(
+        `insert into proposals (id, session_id, status, target_type, created_by, subject_user_id, data, created_at)
+         values ($1, $2, 'pending', 'messaging', $3, $3, '{"summary":"Send a LinkedIn message to Dana"}'::jsonb, $4)`,
+        [id, sessionId, person, at(-3)]
+      );
+    const own = randomUUID();
+    await draft(own, USER);
+    await draft(randomUUID(), "a-colleague");
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    expect(
+      t!.events
+        .filter((e) => e.kind === "decision_asked")
+        .map((e) => (e.refs as { proposalId?: string }).proposalId)
+    ).toEqual([own]);
+  });
+});
+
 describe("a link let go joins the session's timeline (round 2: released links are visible)", () => {
   // Rows sit where a looser read would lie: a LIVE link (never "released"),
   // a released link in a space the reader is not in, and a blocker that is

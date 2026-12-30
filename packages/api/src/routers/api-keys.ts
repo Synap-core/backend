@@ -266,7 +266,13 @@ function toConsentTrpcError(err: unknown, clientId: string): unknown {
       reason: err.reason,
       detail: err.message,
     });
-    return new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    // `reasonCode` names the refusal (`AuthorizeRefusal`), so the screen can
+    // say it in the reader's language; `message` stays as the fallback.
+    return new TRPCError({
+      code: "BAD_REQUEST",
+      message: err.message,
+      cause: { reasonCode: err.reason },
+    });
   }
   if (err instanceof OAuthError) {
     logOAuthRefusal({
