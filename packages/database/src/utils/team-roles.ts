@@ -675,11 +675,16 @@ async function editedDefaults(
     })
     .from(grantRoles)
     .where(
-      and(isNotNull(grantRoles.systemKey), isNotNull(grantRoles.editedAt))
+      isNotNull(grantRoles.systemKey)
     );
   return new Map(
     rows
-      .filter(isEditedDefault)
+      .filter(
+        (r) =>
+          r.systemKey !== "owner" &&
+          isTeamRoleSystemKey(r.systemKey!) &&
+          systemRolePermissions(r.systemKey).join() !== r.permissions.join()
+      )
       .map((r) => [r.systemKey as TeamRoleSystemKey, r.permissions] as const)
   );
 }
