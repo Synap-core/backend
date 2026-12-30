@@ -256,9 +256,12 @@ describe("the page on the real queue", () => {
     button("Approve 14", first);
     const small = $$("[data-job]").at(-1)!;
     expect(small.textContent).toContain("9 smaller jobs");
-    // What can't be undone is named on its line.
-    expect(small.querySelector("[data-job-forever]")!.textContent).toContain(
-      "Item 98"
+    // The sentence names the one deletion; the warning counts it, once each.
+    const says = small.querySelector("[data-job-says]")!.textContent!;
+    expect(says).toContain("Item 98");
+    expect(says).not.toContain("undone");
+    expect(small.querySelector("[data-job-forever]")!.textContent).toBe(
+      "1 can’t be undone."
     );
     button("Approve all 99");
     expect($("[data-can-wait]")!.textContent).toContain("135 more can wait");
@@ -293,6 +296,10 @@ describe("the page on the real queue", () => {
     await press(button("Read the 14", first));
     expect(says()).not.toContain("line-clamp");
     expect(first.querySelectorAll("[data-job-requests] > *")).toHaveLength(14);
+    // All the same change, said by that line: each is only its name.
+    const lines = first.querySelector("[data-job-requests]")!.textContent!;
+    expect(lines).toContain("Item 13");
+    expect(lines).not.toMatch(/Create|Adds/);
     // Their job is the line above them: no row names it again.
     expect(
       first.querySelector("[data-job-requests] [data-row-door=source]")
@@ -328,7 +335,6 @@ describe("the page on the real queue", () => {
           sessionGoal: "Clean up",
           proposalType: "delete",
           targetProfileSlug: kind,
-          // The sentence says it too: said twice, never cut away.
           review: { removal: { kind, recoverable: false } },
         })
       )
@@ -337,11 +343,11 @@ describe("the page on the real queue", () => {
     const job = $("[data-job]")!;
     const says = job.querySelector("[data-job-says]")!;
     expect(says.className).toContain("line-clamp");
-    expect(says.textContent).toContain("can’t be undone");
+    expect(says.textContent).not.toContain("undone");
     const warning = job.querySelector("[data-job-forever]")!;
     expect(says.contains(warning)).toBe(false);
     expect(warning.className).not.toContain("line-clamp");
-    expect(warning.textContent).toContain("4 can’t be undone");
+    expect(warning.textContent).toBe("4 can’t be undone.");
   });
 
   it("cancel sends nothing and gives the job its line back", async () => {
@@ -456,13 +462,15 @@ describe("the page's states", () => {
   });
 
   it("the requests failed, the questions loaded: said once, in their place, with no number", () => {
-    serve([], [question(1)]);
+    serve([], realQuestions());
     h.pending = { isError: true } satisfies Read;
     draw();
     expect(host.textContent).not.toContain("Some requests couldn’t be loaded");
     expect(host.textContent).toContain("The requests couldn’t be read.");
     expect($("[data-column=ready] h2")!.textContent).toBe("Ready for your yes");
-    expect($$("[data-answer-first] li")).toHaveLength(1);
+    // Everything that was read is still shown.
+    expect($("[data-column=you] h2")!.textContent).toBe("Answer first 9");
+    expect($("[data-can-wait]")!.textContent).toContain("135 more can wait");
     expect($("[data-approve-all]")).toBeNull();
   });
 

@@ -322,7 +322,10 @@ export const en = {
     "{n, plural, one {# thing stays for you} other {# things stay for you}}",
   "sweep.confirm.nothingStays": "Nothing is left out.",
   "sweep.confirm.questions":
-    "{n, plural, one {# question} other {# questions}}",
+    "{n, plural, one {# question stops a job} other {# questions stop a job}}",
+  "sweep.confirm.canWait":
+    "{n, plural, one {# question can wait} other {# questions can wait}}",
+  "sweep.confirm.canWaitWhy": "Those jobs went on without an answer.",
   "sweep.confirm.onlyYou": "Only you can answer.",
   "sweep.confirm.news":
     "{n, plural, one {# other thing} other {# other things}}",
@@ -720,7 +723,10 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément reste pour vous} other {# éléments restent pour vous}}",
   "sweep.confirm.nothingStays": "Rien n’est laissé de côté.",
   "sweep.confirm.questions":
-    "{n, plural, one {# question} other {# questions}}",
+    "{n, plural, one {# question arrête un travail} other {# questions arrêtent un travail}}",
+  "sweep.confirm.canWait":
+    "{n, plural, one {# question peut attendre} other {# questions peuvent attendre}}",
+  "sweep.confirm.canWaitWhy": "Ces travaux ont continué sans réponse.",
   "sweep.confirm.onlyYou": "Votre réponse est nécessaire.",
   "sweep.confirm.news":
     "{n, plural, one {# autre élément} other {# autres éléments}}",

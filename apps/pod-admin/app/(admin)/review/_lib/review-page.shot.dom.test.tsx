@@ -361,7 +361,7 @@ const STATES: Array<{
       ASKED[0][0],
       NOTES_JOB,
       "Adds 14 notes.",
-      "4 can’t be undone",
+      "4 can’t be undone.",
       "135 more can wait",
       "Approve all 98",
     ],
@@ -380,6 +380,9 @@ const STATES: Array<{
     shows: [
       "Approve 98 requests at once?",
       "What your yes does",
+      "Deletes the event “Old newsletter event”",
+      "9 questions stop a job",
+      "135 questions can wait",
       "Spring catalogue, full text",
       "Can’t be undone:",
       "It gives access, so you decide it alone.",
@@ -409,8 +412,9 @@ const STATES: Array<{
   {
     state: "half-loaded",
     reads: () =>
-      answered([], pictureQuestions().slice(0, 9)).failed("proposals.list"),
-    shows: ["The requests couldn’t be read.", ASKED[0][0]],
+      // The signals still name the requests, as the pod's do.
+      answered(pictureRequests(), pictureQuestions()).failed("proposals.list"),
+    shows: ["The requests couldn’t be read.", "135 more can wait", ASKED[0][0]],
   },
 ];
 

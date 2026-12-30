@@ -52,7 +52,11 @@ export {
   type ReadingKind,
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
-export { changeSentence, type ChangeSentenceRow } from "./change-sentence.js";
+export {
+  changeSentence,
+  sameChange,
+  type ChangeSentenceRow,
+} from "./change-sentence.js";
 export {
   fieldLine,
   fieldsView,

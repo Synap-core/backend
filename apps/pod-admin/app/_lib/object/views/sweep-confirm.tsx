@@ -249,6 +249,11 @@ function Stays({ confirm }: { confirm: SweepConfirm }) {
             {t("sweep.confirm.onlyYou")}
           </StayLine>
         )}
+        {confirm.canWait > 0 && (
+          <StayLine title={t("sweep.confirm.canWait", { n: confirm.canWait })}>
+            {t("sweep.confirm.canWaitWhy")}
+          </StayLine>
+        )}
         {confirm.others > 0 && (
           <StayLine title={t("sweep.confirm.news", { n: confirm.others })}>
             {t("sweep.confirm.newsWhy")}

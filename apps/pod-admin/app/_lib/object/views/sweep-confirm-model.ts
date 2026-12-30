@@ -11,6 +11,7 @@ import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
 import {
   changeSentence,
   proposalSubjectKind,
+  sameChange,
 } from "@synap-core/types/proposals/readings";
 import { DEV_DEPLOY_APPROVAL_TYPE } from "@synap-core/types/proposals/dev-deploy";
 import {
@@ -78,8 +79,62 @@ export function changeGroups(rows: readonly SweepRow[]): ChangeGroup[] {
  * stop: the shared reading every page says it with (`changeSentence`), never
  * the asking agent's own summary. THE one place these pages ask for it.
  */
-export function whatChanges(rows: readonly SweepRow[]): string {
-  return rows.length === 0 ? "" : changeSentence(rows);
+export function whatChanges(
+  rows: readonly SweepRow[],
+  options?: { undoneSaid?: boolean }
+): string {
+  return rows.length === 0 ? "" : changeSentence(rows, options);
+}
+
+/** What a removal takes, or what the request is about, by name. */
+function nameOf(row: SweepRow): string | null {
+  const removal = (row.review as { removal?: { name?: unknown } } | null)
+    ?.removal;
+  const name =
+    typeof removal?.name === "string" ? removal.name : row.targetName;
+  return name?.trim() || null;
+}
+
+/** Long names are cut in a sentence: their start is enough to know them by. */
+const says = (sentence: string, name: string) =>
+  sentence.includes(name.slice(0, 40));
+
+/**
+ * One request that cannot be undone, under words that already say so: the
+ * shared sentence, else its title when the sentence would lose its name.
+ */
+export function irreversibleLine(row: SweepRow): string {
+  const title = requestReading(row).heading;
+  if (row.listOmitted !== undefined) return title;
+  const said = whatChanges([row], { undoneSaid: true });
+  const name = nameOf(row);
+  return name && !says(said, name) ? title : said;
+}
+
+/**
+ * What a job's line says of what cannot be undone: how many, and by name only
+ * those its sentence does not make plain. The number alone is plain when each
+ * is one named record and either the whole job is, or every removal in it is
+ * and the sentence names them all.
+ */
+export function foreverOf(rows: readonly SweepRow[]): {
+  n: number;
+  names: string[];
+} {
+  const forever = rows.filter((r) => sweepMarkOf(r) === "irreversible");
+  const sentence = whatChanges(rows, { undoneSaid: true });
+  const plain =
+    forever.every((r) => sameChange([r]) !== null) &&
+    (forever.length === rows.length ||
+      (rows.filter(isRemoval).length === forever.length &&
+        forever.every((r) => {
+          const name = nameOf(r);
+          return isRemoval(r) && name !== null && says(sentence, name);
+        })));
+  return {
+    n: forever.length,
+    names: plain ? [] : forever.map(irreversibleLine),
+  };
 }
 
 /**
@@ -127,8 +182,10 @@ export interface SweepConfirm<R extends SweepRow = SweepRow> {
   releases: number;
   /** In scope and not taken, each with why. */
   stays: SweepStay[];
-  /** In scope and never approvable: questions the person answers. */
+  /** In scope and never approvable: questions that stop a job. */
   questions: number;
+  /** The same, of a job that went on without the answer. */
+  canWait: number;
   /** In scope, neither a request nor a question (a notice, a review). */
   others: number;
   /** In scope and not taken: the page could not read them. */
@@ -147,6 +204,7 @@ export interface SweepScopeInput<R extends SweepRow = SweepRow> {
   /** Access asked outside a request (an app, an issuer, a key): decided alone. */
   access?: ReadonlyArray<{ id: string; title: string }>;
   questions?: number;
+  canWait?: number;
   others?: number;
   unread?: number;
 }
@@ -160,8 +218,7 @@ export function sweepConfirmOf<R extends SweepRow>(
   let highRisk = 0;
   for (const row of plan.sweep) {
     const mark = sweepMarkOf(row);
-    if (mark === "irreversible")
-      irreversible.push(requestLine(row, requestReading(row).heading));
+    if (mark === "irreversible") irreversible.push(irreversibleLine(row));
     else if (mark === "high_risk") highRisk += 1;
   }
   return {
@@ -191,6 +248,7 @@ export function sweepConfirmOf<R extends SweepRow>(
       })),
     ],
     questions: scope.questions ?? 0,
+    canWait: scope.canWait ?? 0,
     others: scope.others ?? 0,
     unread: scope.unread ?? 0,
     plan,
@@ -199,5 +257,5 @@ export function sweepConfirmOf<R extends SweepRow>(
 
 /** How many things a press leaves for the person, whatever the reason. */
 export function staysCount(c: SweepConfirm): number {
-  return c.stays.length + c.questions + c.others + c.unread;
+  return c.stays.length + c.questions + c.canWait + c.others + c.unread;
 }

@@ -76,6 +76,7 @@ describe("SweepConfirmPanel", () => {
           row("key", { class: "access" }),
         ],
         questions: 1,
+        canWait: 3,
       },
       "Clean up the supplier list"
     );
@@ -91,9 +92,10 @@ describe("SweepConfirmPanel", () => {
       host.querySelector("[data-sweep-irreversible]")!.textContent
     ).toContain("Doc old");
     const stays = host.querySelector("[data-sweep-stays]")!.textContent!;
-    expect(stays).toContain("2 things stay for you");
+    expect(stays).toContain("5 things stay for you");
     expect(stays).toContain("It gives access, so you decide it alone.");
-    expect(stays).toContain("1 question");
+    expect(stays).toContain("1 question stops a job");
+    expect(stays).toContain("3 questions can wait");
     act(() => button("Approve 3")!.click());
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });

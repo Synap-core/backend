@@ -843,12 +843,12 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               }
               onCancel={() => setAsking(null)}
               onRead={readRequest}
-              renderRow={(row, inJob) => {
+              renderRow={(row, inJob, name) => {
                 const request = requestById.get(row.batchIds?.[0] ?? "");
                 return drawRow(
                   row,
                   true,
-                  request && requestLine(request, row.title),
+                  name ?? (request && requestLine(request, row.title)),
                   inJob
                 );
               }}

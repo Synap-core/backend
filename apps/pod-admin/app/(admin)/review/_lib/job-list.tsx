@@ -19,12 +19,10 @@ import {
 import { openIn } from "../../../../lib/open-in";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { objectViewsT } from "../../../_lib/object/views/copy";
+import type { SweepRow } from "../../../_lib/object/views/proposed-sweep";
+import { sameChange } from "@synap-core/types/proposals/readings";
 import {
-  requestReading,
-  sweepMarkOf,
-  type SweepRow,
-} from "../../../_lib/object/views/proposed-sweep";
-import {
+  foreverOf,
   whatChanges,
   type SweepConfirm,
 } from "../../../_lib/object/views/sweep-confirm-model";
@@ -100,8 +98,11 @@ export function JobList({
   onCancel: () => void;
   /** Read a long request before saying yes to it. */
   onRead: (id: string, title: string) => void;
-  /** `inJob`: every row under this line is of the one job it names. */
-  renderRow: (row: ReviewRow, inJob: boolean) => ReactNode;
+  /**
+   * `inJob`: every row under this line is of the one job it names. `name`:
+   * they all make the change the line says, so a row is only its name.
+   */
+  renderRow: (row: ReviewRow, inJob: boolean, name?: string) => ReactNode;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
@@ -136,8 +137,8 @@ export function JobList({
                   setOpenKey(openKey === group.key ? null : group.key)
                 }
                 onAsk={() => onAsk(group)}
-                renderRow={(row) =>
-                  renderRow(row, group.name.kind === "session")
+                renderRow={(row, name) =>
+                  renderRow(row, group.name.kind === "session", name)
                 }
               />
             )}
@@ -167,14 +168,13 @@ function JobLine({
   busy: boolean;
   onToggle: () => void;
   onAsk: () => void;
-  renderRow: (row: ReviewRow) => ReactNode;
+  renderRow: (row: ReviewRow, name?: string) => ReactNode;
 }) {
   const t = useT(CATALOGS);
   const tv = objectViewsT();
   const n = group.rows.length;
-  const forever = requests
-    .filter((r) => sweepMarkOf(r) === "irreversible")
-    .map((r) => requestReading(r).heading);
+  const forever = foreverOf(requests);
+  const foreverSaid = t("job.forever", { n: forever.n });
   const href = group.door
     ? openIn({
         kind: "object",
@@ -206,21 +206,23 @@ function JobLine({
               open ? "" : "line-clamp-3 sm:line-clamp-2"
             }`}
           >
-            {`${whatChanges(requests)}.`}
+            {`${whatChanges(requests, { undoneSaid: forever.n > 0 })}.`}
           </p>
-          {/* Always, on its own line, even when the sentence says it too: a
-              warning never depends on where a sentence is cut. */}
-          {forever.length > 0 && (
+          {/* Always here, on its own line, and never in the sentence: a warning
+              does not depend on where a sentence is cut. */}
+          {forever.n > 0 && (
             <p
               data-job-forever=""
               className="break-words type-caption text-status-down"
             >
-              {t("job.forever", {
-                n: forever.length,
-                names:
-                  forever.slice(0, FOREVER_NAMED).join(", ") +
-                  (forever.length > FOREVER_NAMED ? "…" : "."),
-              })}
+              {forever.names.length === 0
+                ? `${foreverSaid}.`
+                : t("job.foreverNamed", {
+                    what: foreverSaid,
+                    names:
+                      forever.names.slice(0, FOREVER_NAMED).join(", ") +
+                      (forever.names.length > FOREVER_NAMED ? "…" : "."),
+                  })}
             </p>
           )}
         </div>
@@ -254,7 +256,13 @@ function JobLine({
       >
         {open ? t("job.hide") : t("job.read", { n })}
       </Button>
-      {open && <JobRequests rows={group.rows} renderRow={renderRow} />}
+      {open && (
+        <JobRequests
+          rows={group.rows}
+          requests={requests}
+          renderRow={renderRow}
+        />
+      )}
     </>
   );
 }
@@ -262,12 +270,17 @@ function JobLine({
 /** The requests of an open job, a page at a time. */
 function JobRequests({
   rows,
+  requests,
   renderRow,
 }: {
   rows: readonly ReviewRow[];
-  renderRow: (row: ReviewRow) => ReactNode;
+  requests: readonly SweepRow[];
+  renderRow: (row: ReviewRow, name?: string) => ReactNode;
 }) {
   const t = useT(CATALOGS);
+  // The line above already says the one change they all make.
+  const names = requests.length > 1 ? sameChange(requests) : null;
+  const nameById = new Map(names?.map((name, i) => [requests[i]!.id, name]));
   const [shown, setShown] = useState(PAGE);
   const more = Math.min(PAGE, rows.length - shown);
   return (
@@ -275,7 +288,9 @@ function JobRequests({
       data-job-requests=""
       className="mt-1 flex flex-col divide-y divide-foreground/10 rounded-lg ring-1 ring-inset ring-foreground/10"
     >
-      {rows.slice(0, shown).map(renderRow)}
+      {rows
+        .slice(0, shown)
+        .map((row) => renderRow(row, nameById.get(row.batchIds?.[0] ?? "")))}
       {more > 0 && (
         <Button
           size="sm"

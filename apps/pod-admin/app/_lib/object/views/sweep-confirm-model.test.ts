@@ -12,6 +12,7 @@ import {
   type SweepRow,
 } from "./proposed-sweep";
 import {
+  foreverOf,
   requestActOf,
   requestLine,
   staysCount,
@@ -84,6 +85,7 @@ describe("sweepConfirmOf", () => {
       ],
       access: [{ id: "issuer-1", title: "Connect “auth.example.com”" }],
       questions: 9,
+      canWait: 135,
       others: 1,
       unread: 2,
     },
@@ -105,7 +107,23 @@ describe("sweepConfirmOf", () => {
   });
 
   it("names what cannot be undone", () => {
-    expect(confirm.irreversible).toEqual([expect.stringContaining("Doc gone")]);
+    expect(confirm.irreversible).toEqual(["Deletes the document “Doc gone”"]);
+  });
+
+  it("a job's line names what its sentence does not make plain", () => {
+    const gone = (id: string) =>
+      row(id, { proposalType: "delete", revertable: false });
+    expect(foreverOf([gone("a"), gone("b")])).toEqual({ n: 2, names: [] });
+    expect(foreverOf([gone("a"), row("b")])).toEqual({ n: 1, names: [] });
+    // Two removals and only one for good: which one is said.
+    expect(
+      foreverOf([gone("a"), row("b", { proposalType: "delete" })])
+    ).toEqual({ n: 1, names: ["Deletes the document “Doc a”"] });
+    // Not a removal: its sentence alone would not show which it is.
+    expect(
+      foreverOf([row("a", { revertable: false }), row("b")]).names
+    ).toHaveLength(1);
+    expect(foreverOf([row("a")]).n).toBe(0);
   });
 
   it("gives every one left out its own reason, and counts them all", () => {
@@ -115,7 +133,7 @@ describe("sweepConfirmOf", () => {
       ["theirs", "undecidable"],
       ["issuer-1", "access"],
     ]);
-    expect(staysCount(confirm)).toBe(4 + 9 + 1 + 2);
+    expect(staysCount(confirm)).toBe(4 + 9 + 135 + 1 + 2);
   });
 
   it("every reason has its words, in both languages", () => {

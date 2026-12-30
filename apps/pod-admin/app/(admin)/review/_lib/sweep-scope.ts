@@ -17,6 +17,7 @@ export function sweepScopeOf(
   const taken: SweepRow[] = [];
   const access: Array<{ id: string; title: string }> = [];
   let questions = 0;
+  let canWait = 0;
   let others = 0;
   let unread = 0;
   for (const row of rows) {
@@ -26,8 +27,10 @@ export function sweepScopeOf(
       else unread += row.count;
     } else if (row.group === "access")
       access.push({ id: row.key, title: row.title });
-    else if (row.detail?.kind === "ask") questions += 1;
-    else others += itemCount([row]);
+    else if (row.detail?.kind === "ask") {
+      if (row.reviewLater) canWait += 1;
+      else questions += 1;
+    } else others += itemCount([row]);
   }
-  return { requests: taken, access, questions, others, unread };
+  return { requests: taken, access, questions, canWait, others, unread };
 }
