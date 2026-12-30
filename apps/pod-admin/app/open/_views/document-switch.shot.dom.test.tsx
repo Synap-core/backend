@@ -115,18 +115,23 @@ const answers = (on: On, pages: typeof PAGES) =>
       canEdit: true,
     } as never)
     .ok("documents.madePages", { pages, truncated: false } as never)
-    .ok("documents.pageSource", {
-      madeFrom: {
-        documentId: DOC,
-        revision: 2,
-        recipe: defaultRecipe(on === "page" ? "page" : "slides"),
-        lang: "en",
-        paper: null,
-      },
-      source: { id: DOC, title: "Harbour repair", revision: 2 },
-      mine: true,
-      changed: false,
-    } as never)
+    .ok(
+      "documents.pageSource",
+      (on === "document"
+        ? { madeFrom: null }
+        : {
+            madeFrom: {
+              documentId: DOC,
+              revision: 2,
+              recipe: defaultRecipe(on === "page" ? "page" : "slides"),
+              lang: "en",
+              paper: null,
+            },
+            source: { id: DOC, title: "Harbour repair", revision: 2 },
+            mine: true,
+            changed: false,
+          }) as never
+    )
     .ok("proposals.list", {
       items: [],
       pagination: { hasMore: false },

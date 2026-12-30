@@ -260,12 +260,14 @@ function ReaderFrame({
             variant="flat"
             color="primary"
             radius="md"
-            className="shrink-0 max-sm:min-w-0"
+            // Its words in the text's own colour: the tint's on itself reads at
+            // about 3:1 in the light theme.
+            className="shrink-0 text-foreground max-sm:min-w-0"
             startContent={
               editing ? (
-                <Check aria-hidden className="h-4 w-4" />
+                <Check aria-hidden className="h-4 w-4 text-primary" />
               ) : (
-                <Pencil aria-hidden className="h-4 w-4" />
+                <Pencil aria-hidden className="h-4 w-4 text-primary" />
               )
             }
             onPress={() => modes.onSelect(editing ? "read" : "edit")}
