@@ -65,6 +65,7 @@ import {
   actsOnTrust,
   retireAcceptFactProposals,
 } from "./accept-unverified-fact.js";
+import { cancelWaitsToAsk } from "./wait-before-asking.js";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
   isReactionFact,
@@ -653,9 +654,11 @@ export async function recordObservation(
   // reactors hear THIS event once, as they hear any: a superseded claim's
   // event is not delivered again.
   await dispatchOwed(owed);
-  // A verified copy settled the fact: a pending "accept it?" proposal of it is
-  // stale (never throws: it cannot cost the fact).
+  // A verified copy settled the fact: nobody is asked about it any more, and a
+  // pending "accept it?" proposal of it is stale (neither throws: it cannot
+  // cost the fact).
   if (actsOnTrust(trust) && recorded.factKey) {
+    await cancelWaitsToAsk({ userId, factKey: recorded.factKey });
     await retireAcceptFactProposals({
       userId,
       factKey: recorded.factKey,
@@ -806,7 +809,8 @@ function followedFact(t: ReactionTrigger) {
  *
  * Which of the two runs is the engine's choice, never this effect's: a fact
  * from an unverified source is only ever PROPOSED (`decideDispatch`, decision
- * bc17d17f). An act: each is safe on a second delivery (a settled outcome is
+ * bc17d17f), and only once a verified copy had its time to come
+ * (`wait-before-asking.ts`): here it opens that Wait. An act: each is safe on a second delivery (a settled outcome is
  * skipped, a fact files one question), and a failure throws so the job retries.
  */
 export const followOutsideFactReactionEffect: ReactionEffect = {
@@ -847,14 +851,10 @@ export const followOutsideFactReactionEffect: ReactionEffect = {
       : { status: "unchanged" };
   },
   async propose(_write, ctx) {
-    const { askAboutUnverifiedFact } =
+    const { waitThenAskAboutUnverifiedFact } =
       await import("../dev-loop/run-observation.js");
-    const { proposal } = await askAboutUnverifiedFact(
-      followedFact(ctx.transition)
-    );
-    return proposal?.created
-      ? { status: "proposed", proposalId: proposal.id }
-      : { status: "unchanged" };
+    await waitThenAskAboutUnverifiedFact(followedFact(ctx.transition));
+    return { status: "unchanged" };
   },
 };
 

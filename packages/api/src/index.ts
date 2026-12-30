@@ -709,6 +709,7 @@ export {
   coverEventEndWaits,
   eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
+export { askAboutFactWaitEffect } from "./services/observations/wait-before-asking.js";
 export {
   coverDateReachedWaits,
   dateReachedWaitEffect,
