@@ -61,6 +61,7 @@
  */
 
 import { isUuid } from "@synap-core/types/property-render";
+import { packKinds } from "@synap-core/types/proposals/item-pack";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   and,
@@ -404,8 +405,9 @@ export function writeFilesIntoProject(input: GrantWriteInput): boolean {
 }
 
 /**
- * Every server-derived request a grant must permit for this write: one, or
- * two for a kind convert (the stored kind it leaves AND the kind it becomes).
+ * Every server-derived request a grant must permit for this write: one, two
+ * for a kind convert (the stored kind it leaves AND the kind it becomes), or
+ * one per kind for a request over many records.
  */
 export async function grantRequestsForWrite(
   input: GrantWriteInput,
@@ -498,6 +500,9 @@ export async function grantRequestsForWrite(
     entityId: entityId ?? null,
     projectIds,
   };
+  // Many records in one request: each of their kinds must be permitted.
+  const kinds = subject === "entity" ? packKinds(input.action, data) : null;
+  if (kinds) return kinds.map((kind) => ({ ...req, qualifier: kind }));
   return convertsTo ? [req, { ...req, qualifier: convertsTo }] : [req];
 }
 
