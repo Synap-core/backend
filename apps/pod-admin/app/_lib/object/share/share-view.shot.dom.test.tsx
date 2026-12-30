@@ -200,21 +200,42 @@ describe("Share on a view: shots", () => {
     await draw(
       "sent",
       person({
+        copies: {
+          state: "read",
+          data: {
+            people: [
+              ...HOLDERS,
+              {
+                shareId: "s3",
+                email: "zoe@example.com",
+                name: null,
+                status: "invited",
+                sharedAt: new Date("2026-12-30T10:00:00Z"),
+              },
+            ],
+            truncated: false,
+          },
+        },
         outcome: {
           words: "Invitation sent to zoe@example.com. The copy holds 42 rows.",
           link: "https://example.com/invite/fixture",
         },
       }),
-      ["The copy holds 42 rows.", "Copy invite link"]
+      ["The copy holds 42 rows.", "Copy invite link"],
+      { height: 720 }
     );
   });
 });
 
-const drawn = join(process.env.SHOTS_OUT ?? "", "shared-copy.source.html");
-const page =
-  process.env.SHOTS_OUT && existsSync(drawn)
+const pageIn = (locale: "en" | "fr") => {
+  const drawn = join(
+    process.env.SHOTS_OUT ?? "",
+    `shared-copy.${locale}.source.html`
+  );
+  return process.env.SHOTS_OUT && existsSync(drawn)
     ? readFileSync(drawn, "utf8")
     : "<!doctype html><p>stand-in</p>";
+};
 
 describe("a copy of a view, as its reader opens it: shots", () => {
   for (const { state, locale, width, shows } of [
@@ -240,7 +261,7 @@ describe("a copy of a view, as its reader opens it: shots", () => {
         locale,
         reads: reads().ok("shares.openPage", {
           title: "Open deals",
-          page,
+          page: pageIn(locale),
           sharedBy: "Ada",
           sharedAt: new Date("2026-12-29T10:00:00Z"),
           copy: { rows: 3, more: false },

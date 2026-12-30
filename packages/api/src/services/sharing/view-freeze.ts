@@ -630,6 +630,7 @@ const WORDS = {
     no: "No",
     untitled: "Untitled",
     empty: "This view had no rows.",
+    colon: ": ",
   },
   fr: {
     title: "Titre",
@@ -639,6 +640,7 @@ const WORDS = {
     no: "Non",
     untitled: "Sans titre",
     empty: "Cette vue ne contenait aucune ligne.",
+    colon: "\u00a0: ",
   },
 } as const satisfies Record<Locale, Record<string, string>>;
 
@@ -663,12 +665,21 @@ li p{margin:0;font-weight:var(--synap-weight-semibold,600);overflow-wrap:anywher
 dl{display:flex;flex-wrap:wrap;gap:0 var(--synap-space-200,1rem);margin:0}
 dl div{display:flex;gap:var(--synap-space-050,.25rem);min-width:0}
 dt{color:var(--synap-muted)}
-dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}`;
+dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:500px){
+.stack,.stack tbody,.stack tr,.stack td{display:block}
+.stack thead,.stack td:empty{display:none}
+.stack tr{border-bottom:${RULE};padding:var(--synap-space-100,.75rem) 0}
+.stack td{border:0;padding:0}
+.stack td[data-label]::before{content:attr(data-label);color:var(--synap-muted)}
+.stack .name{font-weight:var(--synap-weight-semibold,600)}
+}`;
 
 /**
  * The copy as one page: static, every word escaped, no link and no id, in the
  * same frame policy as a published page. Titles and dates follow `locale`, the
- * reader's.
+ * reader's. On a phone a table of more than two columns is one block per row
+ * (its name, then "Column: value"): no column is ever out of sight.
  */
 export function drawFrozenView(frozen: FrozenView, locale: Locale): string {
   const words = WORDS[locale];
@@ -694,9 +705,13 @@ export function drawFrozenView(frozen: FrozenView, locale: Locale): string {
   if (rows.length === 0) {
     body = `<p>${words.empty}</p>`;
   } else if (frozen.type === "table") {
+    const cell = (text: string, i: number) =>
+      frozen.columns[i]!.core === "title"
+        ? `<td class="name">${text || words.untitled}</td>`
+        : `<td data-label="${labels[i]}${words.colon}">${text}</td>`;
     body =
-      `<div class="scroll"><table><thead><tr>${labels.map((l) => `<th scope="col">${l}</th>`).join("")}</tr></thead>` +
-      `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      `<div class="scroll"><table${labels.length > 2 ? ' class="stack"' : ""}><thead><tr>${labels.map((l) => `<th scope="col">${l}</th>`).join("")}</tr></thead>` +
+      `<tbody>${rows.map((r) => `<tr>${r.map(cell).join("")}</tr>`).join("")}</tbody></table></div>`;
   } else {
     const nameAt = frozen.columns.findIndex((c) => c.core === "title");
     body = `<ul>${rows

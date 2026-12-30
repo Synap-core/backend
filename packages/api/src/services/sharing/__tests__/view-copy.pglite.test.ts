@@ -1490,38 +1490,71 @@ describe("the columns and cells a view shows", () => {
     expect(list([])).toContain("This view had no rows.");
   });
 
+  const TABLE_COPY: Parameters<typeof drawFrozenView>[0] = {
+    v: 1,
+    type: "table",
+    columns: [
+      { label: "Title", core: "title" },
+      { label: "Stage", core: null },
+      { label: "Budget", core: null },
+      { label: "Due", core: null },
+    ],
+    rows: [
+      ["Atelier <Nord>", "In talks", 1200, { at: "2027-01-15" }],
+      ["Maison Leroy", "Won", 48000, { at: "2027-02-03" }],
+      ["Studio Ondes", "In talks", 7500.5, null],
+    ],
+    more: false,
+    brandCss: null,
+    takenAt: "2026-12-29T00:00:00.000Z",
+  };
+
   it("a table is one static page, every name escaped", () => {
-    const page = drawFrozenView(
-      {
-        v: 1,
-        type: "table",
-        columns: [
-          { label: "Title", core: "title" },
-          { label: "Stage", core: null },
-          { label: "Budget", core: null },
-          { label: "Due", core: null },
-        ],
-        rows: [
-          ["Atelier <Nord>", "In talks", 1200, { at: "2027-01-15" }],
-          ["Maison Leroy", "Won", 48000, { at: "2027-02-03" }],
-          ["Studio Ondes", "In talks", 7500.5, null],
-        ],
-        more: false,
-        brandCss: null,
-        takenAt: "2026-12-29T00:00:00.000Z",
-      },
-      "en"
-    );
-    expect(page).toContain("<td>Atelier &lt;Nord&gt;</td>");
-    expect(page).toContain("<td>7,500.5</td>");
-    expect(page).toContain("<td>15 Jan 2027</td>");
-    // The console's picture of an outsider's page is drawn from this one.
+    const page = drawFrozenView(TABLE_COPY, "en");
+    expect(page).toContain('<td class="name">Atelier &lt;Nord&gt;</td>');
+    expect(page).toContain('<td data-label="Budget: ">7,500.5</td>');
+    expect(page).toContain('<td data-label="Due: ">15 Jan 2027</td>');
+    const french = drawFrozenView(TABLE_COPY, "fr");
+    expect(french).toContain('<td data-label="Budget\u00a0: ">');
+    expect(french).toContain(">Titre</th>");
+    // The console's pictures of an outsider's page are drawn from these.
     if (process.env.SHOTS_OUT) {
       mkdirSync(process.env.SHOTS_OUT, { recursive: true });
-      writeFileSync(
-        path.join(process.env.SHOTS_OUT, "shared-copy.source.html"),
-        page
-      );
+      for (const [locale, drawn] of [
+        ["en", page],
+        ["fr", french],
+      ] as const) {
+        writeFileSync(
+          path.join(process.env.SHOTS_OUT, `shared-copy.${locale}.source.html`),
+          drawn
+        );
+      }
     }
+  });
+
+  it("on a phone a table of more than two columns is one block per row", () => {
+    const page = drawFrozenView(TABLE_COPY, "en");
+    expect(page).toContain('<table class="stack">');
+    expect(page).toMatch(/@media \(max-width:500px\)\{\s*\.stack,/);
+    // Every cell says its column, but the name; a row with none says so.
+    const cells = page.match(/<td[^>]*>/g)!;
+    expect(cells).toHaveLength(12);
+    expect(cells.every((c) => /class="name"|data-label="\w+: "/.test(c))).toBe(
+      true
+    );
+    const two = {
+      ...TABLE_COPY,
+      columns: TABLE_COPY.columns.slice(0, 2),
+      rows: [[null, 'a "b"']],
+    };
+    const small = drawFrozenView(two, "en");
+    expect(small).toContain("<table><thead>");
+    expect(small).toContain('<td class="name">Untitled</td>');
+    // A column's own name can't leave its attribute.
+    const quoted = drawFrozenView(
+      { ...two, columns: [two.columns[0]!, { label: '"><b>x', core: null }] },
+      "en"
+    );
+    expect(quoted).toContain('data-label="&quot;&gt;&lt;b&gt;x: "');
   });
 });
