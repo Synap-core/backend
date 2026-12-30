@@ -1557,7 +1557,29 @@ export function ConnectStep({
     answerFor: link.ask,
     add: flow.add,
     replaces: link.replaces,
+    // A person who came from an app signs in in a frame on this page (when
+    // the pod trusts the broker's host), so the sign-in ends here and `next`
+    // sends them back; the wait and its proofs are the same as for a tab.
+    frame: Boolean(link.appReturn),
   });
+  // Back to the app without connecting (a sign-in that failed or was closed):
+  // the pod names the address, only one the app registered.
+  const [backFailed, setBackFailed] = useState(false);
+  const backToApp = link.appReturn
+    ? {
+        failed: backFailed,
+        go: () => {
+          setBackFailed(false);
+          void utils.connectors.appReturn
+            .fetch({ app: link.appReturn!.app, return: link.appReturn!.url })
+            .then(
+              ({ href }) =>
+                href ? window.location.assign(href) : setBackFailed(true),
+              () => setBackFailed(true)
+            );
+        },
+      }
+    : undefined;
   const connected = connect?.view.kind === "connected";
   // Connected at the broker, its install waiting on an admin's yes.
   const pendingInstall = connect?.view.kind === "pending_install";
@@ -1656,6 +1678,7 @@ export function ConnectStep({
           withHeading={false}
           actionSize="md"
           viewerIsPodAdmin={isAdmin}
+          backToApp={backToApp}
         />
       )}
       <BackButton flow={flow} />

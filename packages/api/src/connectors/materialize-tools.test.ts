@@ -56,7 +56,11 @@ const { toolsTable, capabilitiesTable, proposalsTable } = vi.hoisted(() => ({
   proposalsTable: { __table: "proposals" },
 }));
 
-vi.mock("@synap/database/schema", () => ({
+// The real schema with these three tables swapped: the real enable-on-install
+// (below) reaches modules that import other tables (`presenceChallenges`), and
+// a wholesale factory would hide them.
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
   tools: toolsTable,
   capabilities: capabilitiesTable,
   proposals: proposalsTable,
@@ -158,7 +162,11 @@ vi.mock("../services/capabilities/create-from-definition.js", () => ({
   createCapabilityFromDefinition: async (...args: unknown[]) => {
     h.createCapabilityFromDefinitionCalls.push(args);
     return {
-      created: { container: null, tools: [{ toolId: "tool-new-1" }], skills: [] },
+      created: {
+        container: null,
+        tools: [{ toolId: "tool-new-1" }],
+        skills: [],
+      },
       proposals: h.applyProposals,
     };
   },
@@ -170,15 +178,18 @@ vi.mock("../utils/workspace-role.js", () => ({
 
 // The REAL person-session rule (`installEnableMode`); only the writes it leads
 // to are spied, so the refusals below are the real rule's.
-vi.mock("../services/capabilities/enable-on-install.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../services/capabilities/enable-on-install.js")
-  >()),
-  enableInstalledActions: async (input: Record<string, unknown>) => {
-    h.enableCalls.push(input);
-    return [];
-  },
-}));
+vi.mock(
+  "../services/capabilities/enable-on-install.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../services/capabilities/enable-on-install.js")
+    >()),
+    enableInstalledActions: async (input: Record<string, unknown>) => {
+      h.enableCalls.push(input);
+      return [];
+    },
+  })
+);
 
 import { materializeConnectorTools } from "./materialize-tools.js";
 import type { MaterializableConnector } from "./materialize-tools.js";
@@ -535,7 +546,6 @@ describe("pendingInstall reaches the client's providers rows", () => {
   });
 });
 
-
 describe("materializeConnectorTools — what an owner or admin just connected goes on", () => {
   const person = {
     userId: "user-1",
@@ -577,7 +587,11 @@ describe("materializeConnectorTools — what an owner or admin just connected go
   it("REFUSED: an app's or a person's key (no session, or a key type) gains nothing", async () => {
     h.podAdmin = true;
     await materializeConnectorTools(
-      { userId: "user-1", authenticated: true, keyType: "hub_inbound" } as unknown as Context,
+      {
+        userId: "user-1",
+        authenticated: true,
+        keyType: "hub_inbound",
+      } as unknown as Context,
       google()
     );
     await materializeConnectorTools(

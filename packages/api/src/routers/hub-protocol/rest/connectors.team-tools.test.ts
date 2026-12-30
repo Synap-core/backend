@@ -484,8 +484,9 @@ describe("GET /connectors/providers for an app's token", () => {
   it("never says waiting for a tool that is not connected, and a failed read adds nothing", async () => {
     h.awaiting.mockResolvedValueOnce(new Set(["notion"]));
     asKey(APP_TOKEN, "human");
-    let rows = (await get("/connectors/providers")).body
-      .providers as Array<Record<string, unknown>>;
+    let rows = (await get("/connectors/providers")).body.providers as Array<
+      Record<string, unknown>
+    >;
     expect("awaitingAdmin" in rows.find((t) => t.id === "notion")!).toBe(false);
     h.listConnections.mockResolvedValue({
       ok: true,

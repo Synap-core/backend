@@ -79,7 +79,12 @@ describe("connectAdvance", () => {
     expect(connectAdvance({ ...fromApp, pendingInstall: false })).toBe(false);
   });
   it("an add or a reconnect from an app needs the press, as a connected read does", () => {
-    const fresh = { ...base, appReturn: true, pendingInstall: true, fresh: true };
+    const fresh = {
+      ...base,
+      appReturn: true,
+      pendingInstall: true,
+      fresh: true,
+    };
     expect(connectAdvance(fresh)).toBe(false);
     expect(connectAdvance({ ...fresh, pressed: true })).toBe(true);
   });
