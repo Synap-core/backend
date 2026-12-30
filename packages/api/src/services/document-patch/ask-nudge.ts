@@ -1,23 +1,23 @@
 /**
- * WRITE-TIME ASK NUDGE: an agent that writes a question for the person in
- * prose (a line ending in `?` under an "Open questions" or "Decisions" heading)
- * and files no `:::synap-ask` block is told, once, in one line, that an ask
- * block lets the person answer on a card. A NUDGE, never a refusal: it rides
- * on the write's receipt as `nudge` and changes nothing about the write.
+ * WRITE-TIME ASK REFUSAL (was a nudge until 30 Dec 2026): an agent that writes
+ * a question for the person BURIED in a document is refused, before anything
+ * is written, with the exact fix. Two shapes are refused, and only when the
+ * document holds no `:::synap-ask` block at all (a definition or a reference):
+ *   (a) the text sends the reader ELSEWHERE for its questions ("See the
+ *       questions on the session page."): the person reads the document, so its
+ *       questions belong in it (founder, 27 Dec 2026);
+ *   (b) a prose question (a line ending in `?`) under a heading that names a
+ *       question or a decision.
+ * Founder's decision, 30 Dec 2026: "refusals and one link". A person's write is
+ * never refused. Fenced code never counts.
  *
- * Quiet by design: only an agent's write, only a question under a heading that
- * names a question or a decision, only when the document holds no ask block at
- * all (a definition or a reference), fenced code never counts, and one line per
- * call however many questions there are. The teaching lives in the pod skill
- * `reports/rich-documents` and in the `synap_create_document` description.
- *
- * A document that sends its reader ELSEWHERE for its questions ("See the
- * questions on the session page.") gets the sharper line: the person reads
- * the document, so its questions belong in it, as a reference to the
- * session's own question (founder, 27 Dec 2026, on a proposal that ended
- * that way).
+ * `askRefusalFor` judges; `assertNoBuriedAsk` is the ONE function every door
+ * that writes document markdown for an agent calls (create, patch, the hub
+ * documents router). `ASK_NUDGE` / `askNudgeFor` stay for the evals and the
+ * tripwire that pins the teaching; no door uses the advisory line any more.
  */
 
+import { TRPCError } from "@trpc/server";
 import type { DocumentPatchOp } from "./patch-ops.js";
 
 /** The one line (kept equal to the tool descriptions' teaching by a tripwire). */
@@ -122,6 +122,50 @@ export function askNudgeFor(
   if (written.some((t) => findDeferredQuestions(t) !== null))
     return ASK_DEFERRAL_NUDGE;
   return written.some((t) => findProseQuestion(t) !== null) ? ASK_NUDGE : null;
+}
+
+const clip = (line: string, max = 120): string =>
+  line.length > max ? `${line.slice(0, max - 1)}…` : line;
+
+const REFUSAL_FIX =
+  'Put the question in the document as an ask block. A new one: `:::synap-ask` with a fenced json `{"ask":{"mode":"confirm","prompt":"…"}}`, then the question text, then `:::`. One already on a session: `:::synap-ask{sessionId="…" slot="…"}` then `:::`. (synap_load_skill("reports/rich-documents"))';
+
+/**
+ * Why a write must be refused, or null. `written` is the markdown the write
+ * adds; `whole` is the document as it will stand (a document that already
+ * holds an ask block is never refused).
+ */
+export function askRefusalFor(
+  written: readonly string[],
+  whole: string = written.join("\n")
+): string | null {
+  if (ASK_DIRECTIVE.test(whole) || written.some((t) => ASK_DIRECTIVE.test(t)))
+    return null;
+  for (const t of written) {
+    const deferred = findDeferredQuestions(t);
+    if (deferred !== null)
+      return `NOTHING WAS WRITTEN. This sends the reader elsewhere for its questions: "${clip(deferred)}". The person reads the document, so each question goes in it. ${REFUSAL_FIX}`;
+  }
+  for (const t of written) {
+    const prose = findProseQuestion(t);
+    if (prose !== null)
+      return `NOTHING WAS WRITTEN. This asks the person in prose, where they cannot answer it: "${clip(prose)}". ${REFUSAL_FIX}`;
+  }
+  return null;
+}
+
+/**
+ * Throws BAD_REQUEST (nothing written) when an AGENT's write buries a
+ * question. A no-op for a person's write (`isAgent` false).
+ */
+export function assertNoBuriedAsk(
+  isAgent: boolean,
+  written: readonly string[],
+  whole?: string
+): void {
+  if (!isAgent) return;
+  const refusal = askRefusalFor(written, whole);
+  if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
 }
 
 /** The markdown a patch op adds (a section op counts its title as a heading). */
