@@ -122,7 +122,7 @@ describe("fix-names: the source files", () => {
         "packages/api-types/src/generated.d.ts",
         "packages/database/src/utils/builtin-fields-v1.2.13.gen.mjs",
         "packages/api/src/contracts/generated/x.schema.json",
-        "docs/reference/mcp-tools.md",
+        "docs/some-guide.md",
         "pnpm-lock.yaml",
         "docs/x.md",
         "package.json",
