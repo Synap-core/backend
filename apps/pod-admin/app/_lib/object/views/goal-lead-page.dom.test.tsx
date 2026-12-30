@@ -8,7 +8,15 @@
  *
  * NOT covered: the block's own states (`goal-lead.dom.test.tsx`), a real pod.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -149,6 +157,13 @@ const FRAME: ObjectFrame = {
   object: (props) => <ObjectPage {...props} />,
 };
 
+// jsdom has no `CSS.escape`; a menu that takes the keyboard asks for it.
+globalThis.CSS ??= { escape: (v: string) => v } as typeof CSS;
+// The renderer is loaded on demand: loaded once here, so a draw finds it ready.
+beforeAll(async () => {
+  await import("../content/markdown-view");
+}, 60_000);
+
 let root: Root | null = null;
 let host: HTMLElement;
 const settle = (ms: number) =>
@@ -263,6 +278,10 @@ describe("the goal page with the lead's word", () => {
   });
 
   it("Send is filled when it is the page's only primary, quiet when an ask holds it", async () => {
+    // Work under way that asks nothing: the page has no other primary.
+    h.sessions = [
+      { id: "s0", status: "active", title: "Writing", unitFacts: {} },
+    ];
     await open();
     const send = () =>
       [...host.querySelectorAll<HTMLButtonElement>("button")].find(

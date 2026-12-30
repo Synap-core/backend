@@ -15,7 +15,15 @@
  * link; a plain click opening beside is `beside-door`'s), a real tRPC
  * round trip, the phone-width layout (classes only), and French.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -138,6 +146,13 @@ vi.mock("../../../../lib/trpc", async () => {
 import { en as ROW_EN } from "../../../(admin)/components/copy";
 import { GoalLeadBlock, useLeadControl, type LeadControl } from "./goal-lead";
 import { en } from "./goal-lead-copy";
+
+// jsdom has no `CSS.escape`; a menu that takes the keyboard asks for it.
+globalThis.CSS ??= { escape: (v: string) => v } as typeof CSS;
+// The renderer is loaded on demand: loaded once here, so a draw finds it ready.
+beforeAll(async () => {
+  await import("../content/markdown-view");
+}, 60_000);
 
 let root: Root | null = null;
 let host: HTMLElement;
