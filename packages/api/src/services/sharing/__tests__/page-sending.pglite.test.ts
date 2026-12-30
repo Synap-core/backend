@@ -301,6 +301,32 @@ describe("what is a page to send", () => {
     expect(await partOf(p.id)).toBe("cell");
   });
 
+  it.each(["person", "public"])(
+    "one already out (%s) keeps its Share, so it can be stopped; once stopped, no longer",
+    async (audience) => {
+      const p = await page(["<p>x</p>"]);
+      await attach(p.id, { position: 0, slot: "detail" });
+      const share = randomUUID();
+      await q(
+        `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, created_by, grantee_email, published_at, published_document_version_id, published_properties) values ($1,'document',$2,$3,$4,'published',$5,$6,now(),$7,'{}'::jsonb)`,
+        [
+          share,
+          p.id,
+          W,
+          audience,
+          A,
+          audience === "person" ? "a@example.test" : null,
+          p.versions[0],
+        ]
+      );
+      expect(await partOf(p.id)).toBeNull();
+      await q(`update resource_shares set revoked_at=now() where id=$1`, [
+        share,
+      ]);
+      expect(await partOf(p.id)).toBe("look");
+    }
+  );
+
   it("not a text document", async () => {
     const p = await page(["# x"], { type: "markdown" });
     await expect(as(A).pageSending({ documentId: p.id })).rejects.toMatchObject(
