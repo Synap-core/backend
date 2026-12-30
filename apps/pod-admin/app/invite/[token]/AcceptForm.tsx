@@ -1405,6 +1405,14 @@ function GivenLine({ subject }: { subject: InviteSubject }) {
  */
 function LinkCloudStep() {
   const cloud = resolveSignInWayLabel("synap_cloud");
+  // The pod keeps it when the CP linked the person at the accept
+  // (`uiPreferences.cloudLinkRecordedAt`). Unknown (no answer, an error) keeps
+  // the button; while it loads the place stays quiet, never shown then removed.
+  const prefs = trpc.preferences.get.useQuery(undefined, { retry: false });
+  if (prefs.isLoading) return <div aria-hidden className="min-h-24" />;
+  const ui = prefs.data?.uiPreferences as
+    { cloudLinkRecordedAt?: string } | undefined;
+  if (ui?.cloudLinkRecordedAt) return null;
   return (
     <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-primary/30">
       <p className="flex items-start gap-2 type-caption leading-relaxed text-foreground/75">

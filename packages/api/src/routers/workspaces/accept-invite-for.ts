@@ -60,6 +60,8 @@ import {
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
+  userPreferences,
+  sqlDrizzle,
   readPodUserAccess,
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
@@ -286,7 +288,10 @@ export async function acceptInviteFor(
       access: access?.podRole === "member" ? access : undefined,
       awaitCloudLink: access?.podRole === "member",
     });
-    if (cloudLinked) accepted.cloudLinked = true;
+    if (cloudLinked) {
+      accepted.cloudLinked = true;
+      await rememberCloudLink(user.id);
+    }
   } else {
     void notifyCpInviteLifecycle({
       inviteToken: invite.token,
@@ -299,6 +304,31 @@ export async function acceptInviteFor(
   // taken their AI's access away, and one more space never gives it back.
   if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
+}
+
+/**
+ * Keep that the CP linked this person to Synap Cloud, where the invite's Done
+ * screen reads it back (a Synap Cloud join returns to the page after the
+ * accept, so it never sees the accept result). Best-effort: unknown keeps the
+ * "Link Synap Cloud" step.
+ */
+async function rememberCloudLink(userId: string): Promise<void> {
+  try {
+    const at = JSON.stringify({
+      cloudLinkRecordedAt: new Date().toISOString(),
+    });
+    await db
+      .insert(userPreferences)
+      .values({ userId, uiPreferences: JSON.parse(at) })
+      .onConflictDoUpdate({
+        target: userPreferences.userId,
+        set: {
+          uiPreferences: sqlDrizzle`coalesce(${userPreferences.uiPreferences}, '{}'::jsonb) || ${at}::jsonb`,
+        },
+      });
+  } catch (err) {
+    logger.warn({ err, userId }, "Could not keep that Synap Cloud is linked");
+  }
 }
 
 /**
