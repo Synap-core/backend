@@ -27,6 +27,8 @@
  *     agent that holds the lead's run (the lead closing its own lane) is no
  *     news to it, unless that agent also held the lane's run (one agent
  *     working both: the close may be the lane's own, so it wakes).
+ *     THE GOAL'S LEAD hears the same news: the session in charge of the
+ *     child's goal (`conversationHolder`), when it is not already the parent.
  *  3. THE ANSWER TO A BLOCKED RUN (D4a, the backend half). A run ending
  *     `blocked` while the session owes its person an ask (`personAskOpen`)
  *     binds one Wait per owed slot: `until answer:<session>/<slot>`, so the
@@ -229,6 +231,7 @@ async function sessionOf(
   workspaceId: string | null;
   status: string;
   closedAt: Date | null;
+  trackId: string | null;
 } | null> {
   if (!isUuid(sessionId)) return null;
   const [row] = await (executor as typeof db)
@@ -237,6 +240,7 @@ async function sessionOf(
       workspaceId: focusSessions.workspaceId,
       status: focusSessions.status,
       closedAt: focusSessions.closedAt,
+      trackId: focusSessions.trackId,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
@@ -351,25 +355,69 @@ async function leadClosedItsLane(
   return (await runAgentOf(laneId, false)) !== closer;
 }
 
-/** Wake the lead of `childId` (its `spawned_from` parent) for one piece of news. */
+/** The session in charge of the goal `childId` is filed in, itself excepted. */
+async function goalLeadOf(
+  childId: string,
+  trackId: string | null
+): Promise<string | null> {
+  if (!trackId) return null;
+  const [{ conversationHolder }, { findObjectChannel }] = await Promise.all([
+    import("./object-hold.js"),
+    import("../comments/object-channel.js"),
+  ]);
+  const room = await findObjectChannel({ type: "track", id: trackId });
+  const holder = room ? await conversationHolder(db, room.id) : null;
+  return holder && holder.sessionId !== childId ? holder.sessionId : null;
+}
+
+/**
+ * Wake the leads of `childId` for one piece of news: its `spawned_from`
+ * parent, and the session in charge of its goal. One that is both is woken
+ * once. Answers how many Waits it made.
+ */
+async function bindLaneWakes(
+  childId: string,
+  child: { userId: string; trackId: string | null },
+  news: Omit<LaneNews, "reason"> & { reason: (from: string) => string },
+  now: Date
+): Promise<number> {
+  const parentId = await getParentSessionId(childId);
+  const goalLeadId = await goalLeadOf(childId, child.trackId);
+  let made = 0;
+  const wake = async (leadId: string, from: string) => {
+    const reason = news.reason(from);
+    if (await bindLaneWake(leadId, childId, child, { ...news, reason }, now)) {
+      made++;
+    }
+  };
+  if (parentId) await wake(parentId, "started from this one");
+  if (goalLeadId && goalLeadId !== parentId) {
+    await wake(goalLeadId, "under the goal you are in charge of");
+  }
+  return made;
+}
+
+interface LaneNews {
+  factId: string;
+  at: Date;
+  reason: string;
+  cause: TransitionCause | null;
+  /** A close: the agent that closed the lane, when an agent did. */
+  closer?: string | null;
+}
+
+/** Wake ONE lead of `childId` for one piece of news. */
 async function bindLaneWake(
+  parentId: string,
   childId: string,
   child: { userId: string },
-  news: {
-    factId: string;
-    at: Date;
-    reason: string;
-    cause: TransitionCause | null;
-    /** A close: the agent that closed the lane, when an agent did. */
-    closer?: string | null;
-  },
+  news: LaneNews,
   now: Date
 ): Promise<boolean> {
-  const parentId = await getParentSessionId(childId);
-  if (!parentId) return false;
   const parent = await sessionOf(db, parentId);
   // The producers of `spawned_from` floor it on the child's owner; this
-  // floors it again, so another person's session is never woken here.
+  // floors it again, so another person's session is never woken here. A goal's
+  // lead may be another person's: their sessions are not each other's news.
   if (!parent || parent.userId !== child.userId) return false;
   if (parent.status !== "active") return false;
   if (
@@ -582,7 +630,7 @@ export async function bindSessionNewsWakes(
 
   if (fact.action === FOCUS_SESSION_CLOSE_ACTION) {
     const status = text(d.status) ?? "closed";
-    const woke = await bindLaneWake(
+    return bindLaneWakes(
       sessionId,
       session,
       {
@@ -590,13 +638,13 @@ export async function bindSessionNewsWakes(
         // The close's own time: the same fact delivered again names the
         // same instant, so it makes no second waiting Wait.
         at: happenedAt(session.closedAt, now),
-        reason: `A session started from this one ended (${status}): ${text(d.summary) ?? "read its outcome and take the next step"}.`,
+        reason: (from) =>
+          `A session ${from} ended (${status}): ${text(d.summary) ?? "read its outcome and take the next step"}.`,
         cause,
         closer: fact.agentUserId ?? null,
       },
       now
     );
-    return woke ? 1 : 0;
   }
 
   const verdict = text(d.verdict);
@@ -623,18 +671,18 @@ export async function bindSessionNewsWakes(
     }
   }
   if (LANE_NEWS_VERDICTS.has(verdict)) {
-    const woke = await bindLaneWake(
+    made += await bindLaneWakes(
       sessionId,
       session,
       {
         factId,
         at: happenedAt(d.endedAt, now),
-        reason: `A run of a session started from this one ended ${verdict}${text(d.reason) ? `: ${text(d.reason)}` : ""}.`,
+        reason: (from) =>
+          `A run of a session ${from} ended ${verdict}${text(d.reason) ? `: ${text(d.reason)}` : ""}.`,
         cause,
       },
       now
     );
-    if (woke) made++;
   }
   return made;
 }
