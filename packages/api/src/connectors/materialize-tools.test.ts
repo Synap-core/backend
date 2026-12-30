@@ -99,7 +99,11 @@ vi.mock("@synap/database", (importOriginal) =>
     eq: vi.fn((a, b) => ({ op: "eq", a, b })),
     and: vi.fn((...c) => ({ op: "and", c })),
     isNull: vi.fn((a) => ({ op: "isNull", a })),
-    drizzleSql: vi.fn(() => ({ op: "sql" })),
+    // Real modules loaded below call `.raw` and `.join` at import time.
+    drizzleSql: Object.assign(
+      vi.fn(() => ({ op: "sql" })),
+      { raw: () => ({ op: "sql" }), join: () => ({ op: "sql" }) }
+    ),
   })
 );
 

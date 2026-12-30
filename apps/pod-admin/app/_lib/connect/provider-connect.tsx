@@ -268,7 +268,7 @@ export function useProviderConnect(
   const [frameReady, setFrameReady] = useState(false);
   const [frameNote, setFrameNote] = useState<FrameNote | null>(null);
   /** A `connect` message is being confirmed by the pod's own read. */
-  const confirming = useRef(false);
+  const frameConfirming = useRef(false);
   /**
    * The frame said `connect` in this attempt. Nango sends `close` right after
    * it, maybe before the pod has mirrored the connection: that close ends
@@ -409,7 +409,7 @@ export function useProviderConnect(
     setFrame(null);
     setFrameReady(false);
     setFrameNote(null);
-    confirming.current = false;
+    frameConfirming.current = false;
     connectSeen.current = false;
     const reconnect = view.kind === "reconnect";
     const baseline = reconnect ? view.connectionId : null;
@@ -508,8 +508,8 @@ export function useProviderConnect(
    * page says so and the wait keeps reading.
    */
   async function confirmFrameConnect() {
-    if (confirming.current) return;
-    confirming.current = true;
+    if (frameConfirming.current) return;
+    frameConfirming.current = true;
     try {
       const event = await check.current();
       if (!event) return;
@@ -520,7 +520,7 @@ export function useProviderConnect(
         setFrameNote("unconfirmed");
       }
     } finally {
-      confirming.current = false;
+      frameConfirming.current = false;
     }
   }
 
@@ -535,7 +535,7 @@ export function useProviderConnect(
       void confirmFrameConnect();
     } else if (event.type === "close" && connectSeen.current) {
       // After a `connect`, a close is the broker's own goodbye, not a refusal.
-    } else if (!confirming.current) {
+    } else if (!frameConfirming.current) {
       // `error` and `close`: the sign-in did not finish. Back to the start,
       // with a word and the Connect button to try again.
       dispatch({ type: "cancel" });
