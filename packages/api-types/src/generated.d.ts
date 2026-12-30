@@ -80980,6 +80980,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				captureQuestionStatus?: string | undefined;
 				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
 				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
 				currentStatus?: string | null;
 				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
