@@ -885,16 +885,19 @@ function customPermissionsOf(
 ): string[] | null {
   const row = seat.teamRoleId ? rolesById.get(seat.teamRoleId) : undefined;
   const base = row?.base as MemberRole | null | undefined;
-  if (
-    row &&
+  const honoured =
+    !!row &&
     row.forPeople &&
-    !row.systemKey &&
-    base &&
-    seatRoleOfBase(base, seat.kind) === seat.role
-  )
-    return row.permissions;
-  // No honoured pointer: the seat holds the default row of its role.
-  return edited.get(systemKeyOfSeatRole(seat.role, seat.kind)) ?? null;
+    !!base &&
+    seatRoleOfBase(base, seat.kind) === seat.role;
+  if (honoured && !row!.systemKey) return row!.permissions;
+  // A default row: the one it points to (Member on a space's viewer seat),
+  // else the one of its role; it narrows only once edited.
+  const key =
+    honoured && row!.systemKey && isTeamRoleSystemKey(row!.systemKey)
+      ? row!.systemKey
+      : systemKeyOfSeatRole(seat.role, seat.kind);
+  return edited.get(key) ?? null;
 }
 
 /**

@@ -82,6 +82,7 @@ import {
   apiKeys,
   users,
   invites,
+  grantRoles,
   inviteAcceptances,
   podMembers,
   syncGeneration,
@@ -150,6 +151,8 @@ beforeAll(async () => {
     apiKeys,
     users,
     invites,
+    // An invite reads the team role it gives (0608).
+    grantRoles,
     inviteAcceptances,
     podMembers,
     syncGeneration,

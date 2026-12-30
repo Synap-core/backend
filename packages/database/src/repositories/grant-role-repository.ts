@@ -196,6 +196,11 @@ export class GrantRoleRepository {
     this.db = dbInstance;
   }
 
+  /** A row read elsewhere, as this door answers it (`heldPermissions`). */
+  asRead(row: GrantRoleRecord): GrantRoleRecord {
+    return asHeld(row);
+  }
+
   /** The active roles a person sees: the pod's, plus any of their own, by name. */
   async listVisible(userId: string): Promise<GrantRoleRecord[]> {
     const rows: GrantRoleRecord[] = await this.db
@@ -407,8 +412,9 @@ export class GrantRoleRepository {
   /**
    * Give a team role on a seat the person already holds: the seat points to
    * the live row and its `role` becomes the role's base in the words of the
-   * place. A SYSTEM row is given as the seat's role with no pointer (the seat
-   * then holds that row). Returns the seat's new role, or null when the
+   * place. A SYSTEM row the seat's role names is given as that role with no
+   * pointer (the seat then holds that row); Member in a space or a project
+   * points to its row. Returns the seat's new role, or null when the
    * person holds no such seat. WHO may is the caller's check.
    */
   async assignToSeat(
@@ -448,16 +454,17 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         "This would make or unmake a pod admin. Only the pod's owner does that, in Members."
       );
-    // A system row is given as the seat's role with no pointer, so it can only
-    // be the row that seat role reads as: Editor or Viewer given at the pod
-    // would silently give Member.
+    // A system row the seat's role names (Editor on an editor seat) is held
+    // with no pointer. In a space or a project, one it does not name points to
+    // it: Member, on a viewer's seat, is a viewer who interacts. At the pod a
+    // seat is Member or an admin: Editor or Viewer there is refused.
     const reads = systemKeyOfSeatRole(seatRole, seat.kind);
-    if (role.systemKey && role.systemKey !== reads)
+    if (role.systemKey && role.systemKey !== reads && seat.kind === "pod")
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `Given at the ${seat.kind}, the ${role.systemKey} role would read as ${reads}. Give the ${reads} role, or a role made for this place.`
       );
-    const teamRoleId = role.systemKey ? null : role.id;
+    const teamRoleId = role.systemKey === reads ? null : role.id;
     const rows = await writeSeat(this.db, seat, seatRole, teamRoleId);
     return rows > 0 ? { seatRole } : null;
   }

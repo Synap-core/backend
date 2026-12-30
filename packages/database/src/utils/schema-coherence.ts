@@ -3713,6 +3713,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "resource_id",
     addedBy: "0529_invites_project.sql",
   },
+  // The team role an invite gives (0608): the accept door reads it.
+  {
+    table: "invites",
+    column: "team_role_id",
+    addedBy: "0608_invite_team_role.sql",
+  },
   // Tracks (0272) — a METHOD running inside a project. `project_tracks` is NOT
   // in the baseline (it references `projects`, which 0151 creates), so this is
   // the table's ONLY startup guard. `focus_sessions.track_id` is selected by

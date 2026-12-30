@@ -297,6 +297,12 @@ export const invites = pgTable("invites", {
   // Invite details
   email: text("email").notNull(),
   role: text("role").notNull(), // 'admin' | 'editor' | 'viewer'
+  // The TEAM ROLE the invite gives (0608): a role for people, the inviter's
+  // pick (default Member), never wider than their own. The accept door gives
+  // it on the seats it makes; `role` is then its base in a space's words.
+  // NULL on an invite from before 0608: its `role` alone, as before. No FK:
+  // a role is archived, never deleted, and the accept door re-reads it.
+  teamRoleId: uuid("team_role_id"),
   // Plaintext link token: EXPAND phase only (0353), written for the previous
   // release's rollback; never read except as the fallback for a digest-less row.
   token: text("token").notNull().unique(),

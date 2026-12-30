@@ -184,6 +184,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("toke
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "project_id" uuid;
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_type" text;
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_id" uuid;
+-- 0608: the team role an invite gives (NULL: its `role` alone).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "team_role_id" uuid;
 CREATE INDEX IF NOT EXISTS "invites_project_id_idx"
   ON "invites" ("project_id") WHERE "project_id" IS NOT NULL;
 

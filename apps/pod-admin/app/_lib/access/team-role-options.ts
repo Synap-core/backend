@@ -65,3 +65,27 @@ export function pickerOptions<R extends PickerRole>(
     ...[...rest, ...custom].map((role) => ({ role, asSeat: false })),
   ];
 }
+
+/** The default rows an invite offers, in this order: Member first (the default). */
+const INVITE_DEFAULT_ORDER = ["member", "viewer", "editor", "admin"] as const;
+
+/**
+ * The roles an INVITE offers (0608): every active role for people but Owner,
+ * Member first (an invite's default), then Viewer, Editor, Admin, then the
+ * pod's own roles by name. The pod refuses one wider than the inviter's own
+ * (`createInvite`); this keeps only the roles an invite can give at all.
+ */
+export function inviteRoleOptions<R extends PickerRole>(
+  rows: readonly R[]
+): R[] {
+  const forPeople = rows.filter(
+    (r) => r.forPeople && !!r.base && r.systemKey !== "owner"
+  );
+  const system = INVITE_DEFAULT_ORDER.flatMap((key) =>
+    forPeople.filter((r) => r.systemKey === key)
+  );
+  const custom = forPeople
+    .filter((r) => r.systemKey === null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...system, ...custom];
+}

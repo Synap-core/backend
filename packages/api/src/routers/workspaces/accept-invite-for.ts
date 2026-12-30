@@ -16,6 +16,10 @@
  * as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role.
  *
+ * Every seat the accept makes holds the invite's TEAM ROLE (0608: the
+ * inviter's pick, default Member, `services/invite-team-role.ts`), through
+ * the one write door; the pod seat never becomes an admin by it.
+ *
  * A PROJECT invite (0529: a record shared with a person by email, written only
  * by the share door) seats the person as a GUEST of its project and nothing
  * else: no `workspace_members` row, no `pod_members` row, so guest containment
@@ -80,6 +84,11 @@ import {
 } from "./helpers.js";
 import { unknownInviteTypeError } from "./invite-type.js";
 import { acceptPageInvite } from "../../services/sharing/page-share-rows.js";
+import {
+  giveInviteTeamRole,
+  inviteSpaceSeatRole,
+  inviteTeamRoleOf,
+} from "../../services/invite-team-role.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -157,7 +166,13 @@ export async function acceptInviteFor(
   // its emitCompleted() append would silently never reach the
   // realtime/materialization/sync hooks.
   const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepository);
-  const role = invite.role as MemberRole;
+  // The team role the invite gives (0608), as it is now: every seat this
+  // accept makes holds it (`invite-team-role.ts`). None (an older invite, or
+  // its role archived since): the invite's `role` alone, as before.
+  const teamRole = await inviteTeamRoleOf(invite);
+  const role = (
+    teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
+  ) as MemberRole;
 
   /**
    * One space joined: the member event, the person bridge, the audit line.
@@ -177,6 +192,11 @@ export async function acceptInviteFor(
       { workspaceId, userId: user.id, role },
       user.id
     );
+    if (teamRole)
+      await giveInviteTeamRole(
+        { kind: "space", workspaceId, userId: user.id },
+        teamRole
+      );
     // Team roster → person bridge (best-effort; never blocks membership)
     void ensureTeamPersonForMember(dbConn, {
       memberUserId: user.id,
@@ -224,14 +244,19 @@ export async function acceptInviteFor(
     // never become pod admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
-    await db
+    const podSeat = await db
       .insert(podMembers)
       .values({
         userId: user.id,
         podRole: "member",
         invitedBy: invite.invitedBy ?? null,
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ id: podMembers.id });
+    // A pod seat this accept made holds the invite's role (never an admin:
+    // `giveInviteTeamRole`); a seat the person already had is kept as it is.
+    if (teamRole && podSeat.length > 0)
+      await giveInviteTeamRole({ kind: "pod", userId: user.id }, teamRole);
     await db
       .update(podMembers)
       .set({ removedAt: null })

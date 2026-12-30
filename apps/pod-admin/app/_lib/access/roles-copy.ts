@@ -149,6 +149,10 @@ export const en = {
 
   // The role picker on a person.
   "pick.aria": "Role in {place}",
+  "invite.role.label": "Role",
+  "invite.role.hint":
+    "What they may do in the spaces they join. Never more than your own role.",
+  "invite.role.failed": "Couldn’t read the roles.",
   "pick.asSeat": "{role} (default)",
   "pick.placeholder": "Give a role",
   "pick.pod": "the pod",
@@ -287,6 +291,10 @@ export const fr: Catalog<typeof en> = {
   "team.saveFailed": "Impossible d’enregistrer le rôle.",
 
   "pick.aria": "Rôle dans {place}",
+  "invite.role.label": "Rôle",
+  "invite.role.hint":
+    "Ce qu’ils peuvent faire dans les espaces qu’ils rejoignent. Jamais plus que votre propre rôle.",
+  "invite.role.failed": "Impossible de lire les rôles.",
   "pick.asSeat": "{role} (par défaut)",
   "pick.placeholder": "Donner un rôle",
   "pick.pod": "le pod",

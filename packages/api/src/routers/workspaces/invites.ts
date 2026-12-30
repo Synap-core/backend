@@ -67,6 +67,10 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import {
+  chooseInviteTeamRole,
+  inviteSpaceSeatRole,
+} from "../../services/invite-team-role.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import {
@@ -714,12 +718,16 @@ export const inviteProcedures = {
           type: z.literal("workspace"),
           workspaceId: z.string().uuid(),
           email: z.string().email(),
-          role: z.enum(["admin", "editor", "viewer"]),
+          /** The team role it gives; none: Member (`invite-team-role.ts`). */
+          teamRoleId: z.string().uuid().optional(),
+          /** An older client's pick: that default row. */
+          role: z.enum(["admin", "editor", "viewer"]).optional(),
         }),
         z.object({
           type: z.literal("pod"),
           email: z.string().email(),
-          role: z.enum(["admin", "editor", "viewer"]).default("viewer"),
+          teamRoleId: z.string().uuid().optional(),
+          role: z.enum(["admin", "editor", "viewer"]).optional(),
         }),
       ])
     )
@@ -756,6 +764,22 @@ export const inviteProcedures = {
       // accept instead (`/setup/accept-invite` answers 409 for an existing
       // identity).
 
+      // The team role it gives: the inviter's pick, never wider than their
+      // own where it lands; `role` is then its base in a space's words. A pod
+      // without team roles gives `role` alone, as before.
+      const teamRole = await chooseInviteTeamRole({
+        actorId: ctx.userId,
+        at:
+          input.type === "workspace"
+            ? { kind: "space", workspaceId: input.workspaceId }
+            : { kind: "pod" },
+        teamRoleId: input.teamRoleId,
+        role: input.role,
+      });
+      const role = teamRole
+        ? inviteSpaceSeatRole(teamRole)
+        : (input.role ?? "viewer");
+
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
@@ -765,7 +789,8 @@ export const inviteProcedures = {
           type: input.type,
           workspaceId: input.type === "workspace" ? input.workspaceId : null,
           email: input.email,
-          role: input.role,
+          role,
+          teamRoleId: teamRole?.id ?? null,
           ...inviteTokenColumns(token),
           invitedBy: ctx.userId,
           expiresAt,
@@ -784,7 +809,7 @@ export const inviteProcedures = {
       const email = await deliverInvite({
         type: input.type,
         email: input.email,
-        role: input.role,
+        role,
         token: invite.token,
         workspaceId: input.type === "workspace" ? input.workspaceId : null,
         workspaceName: workspaceNameForSync,
