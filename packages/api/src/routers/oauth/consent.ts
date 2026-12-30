@@ -31,12 +31,17 @@ import {
   db,
   and,
   eq,
+  inArray,
   isNull,
   getActingAgentUserId,
   getRequestGrant,
   users,
 } from "@synap/database";
-import { apps, type AppApprovedRequest } from "@synap/database/schema";
+import {
+  apps,
+  profiles,
+  type AppApprovedRequest,
+} from "@synap/database/schema";
 import {
   AppAccessAskSyntaxError,
   formatAppAccessAskPair,
@@ -46,6 +51,7 @@ import {
   withoutDormantPermissions,
   pairsOfAccess,
   parseSynapAsk,
+  permissionParts,
   type AppAccess,
   type NamedAppAccess,
   type ReconsentView,
@@ -768,6 +774,12 @@ export interface OAuthAppConsent {
    * change for review.
    */
   actsAs: PodAppActsAsDescription;
+  /**
+   * The pod's own names for the kinds it asks about (`kind` → display
+   * name), for the kinds a person defined: the screen names them as the pod
+   * does, never humanized from a slug. Additive.
+   */
+  kindNames: Record<string, string>;
   /** The document's `client_uri` (same origin as the client_id), or null. */
   homepage: string | null;
   /**
@@ -1272,6 +1284,33 @@ async function connectionPublicId(
 }
 
 /**
+ * The pod's own display names of the kinds some permissions name
+ * (`entity.<kind>.<action>`): what a person defined (an estimate, a quote)
+ * is named as the pod names it. A kind the pod does not hold is absent.
+ */
+async function kindNamesOf(
+  permissions: readonly string[]
+): Promise<Record<string, string>> {
+  const kinds = [
+    ...new Set(
+      permissions
+        .map((p) => permissionParts(p).kind)
+        .filter((k): k is string => !!k && k !== "*")
+    ),
+  ];
+  if (kinds.length === 0) return {};
+  const rows = await db
+    .select({ slug: profiles.slug, displayName: profiles.displayName })
+    .from(profiles)
+    .where(inArray(profiles.slug, kinds));
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    if (!(r.slug in out) && r.displayName.trim()) out[r.slug] = r.displayName;
+  }
+  return out;
+}
+
+/**
  * The grant a person would receive signing in to an app, and who registered
  * it — through THE reach rule (`appSignInReach`: who may, and what). A
  * refusal is an `AuthorizeUserError`: shown to the person, never redirected.
@@ -1279,7 +1318,11 @@ async function connectionPublicId(
 async function appSignInFor(
   client: StoredClient,
   viewerUserId: string
-): Promise<{ grant: AppGrantRequest[]; registeredBy: string }> {
+): Promise<{
+  grant: AppGrantRequest[];
+  registeredBy: string;
+  registeredByName: string | null;
+}> {
   const app = await loadLiveApp(client.clientId);
   if (!app) {
     throw new AuthorizeUserError(APP_CANNOT_SIGN_IN, "app_cannot_sign_in");
@@ -1291,6 +1334,8 @@ async function appSignInFor(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appNotForYou(client.clientName),
+      // The screen words it in the reader's language from this code.
+      cause: { reasonCode: "app_not_for_you" },
     });
   }
   if (reach.length === 0) {
@@ -1307,6 +1352,9 @@ async function appSignInFor(
     grant: reach,
     // Never their address: any member who signs in to the app reads this.
     registeredBy: owner?.name?.trim() || "a member of this pod",
+    // The name alone (null = unknown), so the screen can say "a member of
+    // this pod" in its own language.
+    registeredByName: owner?.name?.trim() || null,
   };
 }
 
@@ -1535,7 +1583,8 @@ export async function getOAuthConsentContext(
     appSignIn = await describeAppSignIn(
       req.client.clientName,
       signIn.registeredBy,
-      signIn.grant
+      signIn.grant,
+      signIn.registeredByName
     );
   }
   const base = {
@@ -1611,6 +1660,7 @@ export async function getOAuthConsentContext(
         permissions,
         await podAppTrusted(req.client.clientId)
       ),
+      kindNames: await kindNamesOf(permissions),
       homepage: req.client.clientUri ?? null,
       permissions: offer.map((item) => ({
         ...item,

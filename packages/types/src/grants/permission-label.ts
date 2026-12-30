@@ -12,6 +12,7 @@
 
 import { intentRunLabel } from "../capability-intents/index.js";
 import { resolveGrantPermissionSentence } from "../vocabulary/index.js";
+import { catalogLocaleOf } from "../vocabulary/translate.js";
 import {
   grantActionLabel,
   grantKindLabel,
@@ -140,7 +141,13 @@ const midSentence = (noun: string) =>
  * posts with your tools", `*` → "Full access". The raw permission is
  * shown beside it, so an unusual one is never hidden behind a friendly word.
  */
-export function permissionLabel(permission: string): string {
+export function permissionLabel(
+  permission: string,
+  /** The pod's own names for kinds the vocabulary has no noun for (`kind` → name). */
+  kindNames?: Readonly<Record<string, string>>
+): string {
+  if (catalogLocaleOf(undefined) === "fr")
+    return permissionLabelFr(permission, kindNames);
   const { subject, kind, action } = permissionParts(permission);
   if (subject === "*") return FULL_ACCESS_LABEL;
   // The narrow in-app right (founder, 29 Dec 2026): a trusted app lets the
@@ -182,6 +189,59 @@ export function permissionLabel(permission: string): string {
   // "Delete everything" never reads as a purge (permission model B.2).
   const undo = subject === "entity" && action === "delete" ? ", with Undo" : "";
   if (kind === "*") return `${verb} everything in it${undo}`;
-  const noun = kind ? grantKindLabel(kind) : grantSubjectLabel(subject);
+  const noun = kind
+    ? grantKindLabel(kind, kindNames?.[kind])
+    : grantSubjectLabel(subject);
   return `${verb} ${midSentence(noun)}${undo}`;
+}
+
+/** The plain verbs in French (the vocabulary's own words for gate verbs). */
+const FR_ACTION_WORDS: Record<string, string> = {
+  read: "Lire",
+  create: "Créer",
+  update: "Modifier",
+  delete: "Supprimer",
+};
+
+/** A permission in French: the same reading as {@link permissionLabel}. */
+function permissionLabelFr(
+  permission: string,
+  kindNames?: Readonly<Record<string, string>>
+): string {
+  const { subject, kind, action } = permissionParts(permission);
+  if (subject === "*") return "Accès complet";
+  if (subject === "proposal" && action === "approve_ordinary") {
+    return "Approuver les modifications courantes et lancer des processus d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)";
+  }
+  if (subject === "proposal" && action && isDecisionPermission(permission)) {
+    return `${grantActionLabel(action)} les modifications en attente de votre validation`;
+  }
+  if (subject === "proposal" && action === "read") {
+    return "Lire les modifications en attente de votre validation";
+  }
+  if (subject === "chat" && action === "stream") {
+    return "Discuter avec l’IA dans la conversation";
+  }
+  if (subject === "library" && action === "create") {
+    const said = resolveGrantPermissionSentence(permission);
+    if (said) return said;
+  }
+  if (subject === "facet" && action === "create") {
+    return "Ajouter des rôles aux fiches";
+  }
+  if (subject === "facet" && action === "delete") {
+    return "Retirer des rôles des fiches";
+  }
+  const verb =
+    action === null
+      ? "Lire, créer, modifier et supprimer"
+      : (FR_ACTION_WORDS[action] ?? grantActionLabel(action));
+  const undo =
+    subject === "entity" && action === "delete" ? ", avec Annuler" : "";
+  if (kind === "*") return `${verb} tout${undo}`;
+  const noun = midSentence(
+    kind ? grantKindLabel(kind, kindNames?.[kind]) : grantSubjectLabel(subject)
+  );
+  // "Créer des notes", "Lire les notes": a plural noun, every time.
+  return `${verb} ${action === "create" ? "des" : "les"} ${noun}${undo}`;
 }

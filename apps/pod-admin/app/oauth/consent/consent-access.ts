@@ -52,7 +52,10 @@ import {
   type OfferedPermission,
   type OfferedSpace,
 } from "./consent-model";
-import { consentT } from "./copy";
+import { consentT, kindNamesNow } from "./copy";
+/** A permission in words, with the pod's own names for the kinds it defined. */
+const labelOfPermission = (permission: string) =>
+  permissionLabel(permission, kindNamesNow());
 
 // ─── The offer ───────────────────────────────────────────────────────────────
 
@@ -703,7 +706,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
       members: [],
       kinds: [...kinds.entries()].map(([kind, perms]) => ({
         kind,
-        label: grantKindLabel(kind),
+        label: grantKindLabel(kind, kindNamesNow()[kind]),
         permissions: perms,
       })),
     });
@@ -1083,7 +1086,7 @@ function permissionNoun(rows: readonly CanRow[], p: string): string {
   const row = rows
     .flatMap((r): ConsentObject[] => [r, ...r.members])
     .find((r) => r.key !== ALSO_SEE && rowPermissions(r).includes(p));
-  return row ? midSentence(row.label) : permissionLabel(p);
+  return row ? midSentence(row.label) : labelOfPermission(p);
 }
 
 /**
@@ -1323,7 +1326,7 @@ export function cantGive(
     if (givable(i)) continue;
     out.push({
       permission: i.permission,
-      label: permissionLabel(i.permission),
+      label: labelOfPermission(i.permission),
       reason: isWriteTier(i.permission)
         ? t("cant.noWriteSpace")
         : t("cant.noReadSpace"),
@@ -1471,7 +1474,7 @@ export function reconsentChanges(
           r.key !== KINDS_ROW &&
           rowPermissions(r).includes(permission)
       );
-    return midSentence(row ? row.label : permissionLabel(permission));
+    return midSentence(row ? row.label : labelOfPermission(permission));
   };
   const out: ReconsentChange[] = [];
   if (held.kind === "reconsent") {
@@ -1486,7 +1489,7 @@ export function reconsentChanges(
       out.push({
         key: `wider:${permission}`,
         mark: "wider",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: phraseOf(now),
         was: wasOf(permission) ?? t("reconsent.nowhere"),
         permission,
@@ -1506,7 +1509,7 @@ export function reconsentChanges(
       out.push({
         key: `narrower:${permission}`,
         mark: "narrower",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: t("reconsent.noLonger", { where: phraseOf(lost) }),
         was: phraseOf(lost),
         permission,
@@ -1522,7 +1525,7 @@ export function reconsentChanges(
       out.push({
         key: `new:${i.permission}`,
         mark: "new",
-        what: permissionLabel(i.permission),
+        what: labelOfPermission(i.permission),
         now: "",
         was: null,
         permission: i.permission,

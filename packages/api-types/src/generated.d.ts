@@ -31083,6 +31083,8 @@ export interface AppSignInSpace {
 	name: string;
 	/** What it may do there, from the grant ("Create People; Approve Proposals"). */
 	can: string;
+	/** The permissions behind `can`, for a screen that words them itself. */
+	permissions: string[];
 }
 /** What the consent screen says, every word derived from the grant. */
 export interface AppSignInDescription {
@@ -31108,6 +31110,27 @@ export interface AppSignInDescription {
 	/** How a write through it lands, and how long the sign-in lasts. */
 	note: string;
 	expiresInDays: number;
+	/**
+	 * The facts behind the sentences above, so a screen can say them in the
+	 * reader's language (`headline`, `cannot` and `note` stay as the fallback
+	 * for a screen that does not). Additive.
+	 */
+	facts: {
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: {
+			permission: string;
+			workspaceId: string | null;
+			scope?: "space" | "pod" | "podPlace";
+		}[];
+		/** Space names by id, for the places those requests name. */
+		names: Record<string, string>;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		canDelete: boolean;
+		canApprove: boolean;
+		/** It reads somewhere outside any one space (a pod-wide read). */
+		podWide: boolean;
+	};
 }
 /**
  * What a POD APP's consent screen says about who its token acts as
@@ -31123,6 +31146,15 @@ export interface AppSignInDescription {
 export type PodAppActsAsDescription = {
 	kind: "person";
 	note: string;
+	/**
+	 * The facts behind `note`, so a screen can say it in the reader's
+	 * language (`note` stays as the fallback). Additive.
+	 */
+	facts: {
+		trusted: boolean;
+		canApprove: boolean;
+		canDelete: boolean;
+	};
 } | {
 	kind: "agent";
 	note: string;
@@ -31142,6 +31174,12 @@ export interface OAuthAppConsent {
 	 * change for review.
 	 */
 	actsAs: PodAppActsAsDescription;
+	/**
+	 * The pod's own names for the kinds it asks about (`kind` → display
+	 * name), for the kinds a person defined: the screen names them as the pod
+	 * does, never humanized from a slug. Additive.
+	 */
+	kindNames: Record<string, string>;
 	/** The document's `client_uri` (same origin as the client_id), or null. */
 	homepage: string | null;
 	/**

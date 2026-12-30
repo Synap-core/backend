@@ -51,7 +51,7 @@ import {
 } from "@synap-core/types/vocabulary";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { isAppPublicId } from "@synap-core/types/membrane";
-import { consentT } from "./copy";
+import { consentT, kindNamesNow } from "./copy";
 import { FIRST_PARTY_CLIENT_NAMES } from "@synap-core/types/vocabulary";
 import { patternMatches } from "@synap/governance-policy/grants";
 import type { ReceiverWidth } from "../../_lib/receiver-shell";
@@ -713,7 +713,7 @@ function objectRows(
                 : p.kind === "*"
                   ? consentT()("object.everything")
                   : p.kind
-                    ? grantKindLabel(p.kind)
+                    ? grantKindLabel(p.kind, kindNamesNow()[p.kind])
                     : grantSubjectLabel(p.subject),
         kind: decision || p.kind === "*" ? null : p.kind,
         decisions: decision,
@@ -930,11 +930,6 @@ export function levelControlLabel(
   if (row.key === FULL_ACCESS) return t("object.fullAccess");
   if (row.key !== "decisions") return t("kinds.access", { kind: row.label });
   return t(actsAs === "person" ? "decide.levelPerson" : "decide.levelAgent");
-}
-
-/** A row's space tick's accessible name: the object AND the space. */
-export function objectSpaceLabel(row: ConsentObject, space: string): string {
-  return `${row.label} in ${space}`;
 }
 
 /** "A", "A or B", "A, B or C", in the reader's language. */

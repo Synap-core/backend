@@ -292,22 +292,69 @@ export const en = {
   "scope.mcp.read": "Read your entities, documents, and relations",
   "scope.mcp.write":
     "Create and update things in your pod — every write still goes through your workspace's AI governance as a proposal you review",
+  "signIn.registeredByMember": "a member of this pod",
+  "signIn.cannot": "It cannot {list}.",
+  "signIn.cannot.delete": "delete",
+  "signIn.cannot.keys": "manage keys",
+  "signIn.cannot.approve": "approve changes",
+  "signIn.cannot.approveOutside": "approve outside these spaces",
+  "signIn.cannot.see":
+    "see anything outside what a member of these spaces sees",
+  "signIn.cannot.seeMore":
+    "see anything else outside what a member of these spaces sees",
+  "signIn.note":
+    "What you do in {name} is saved as you, right away — not sent for review. You stay signed in for {days, plural, one {# day} other {# days}}, and you can sign it out any time from Connected.",
+  "actsAs.cannot": "It cannot {list}.",
+  "actsAs.cannot.approve": "approve changes",
+  "actsAs.cannot.delete": "delete",
+  "actsAs.cannot.keys": "create keys",
+  "actsAs.note":
+    "What you do in {name} is saved as you, right away — not sent for review{approving}. {cannot} You can sign it out any time from Connected.",
+  "actsAs.approving": ", approving changes included",
+  "actsAs.noteTrusted":
+    "{name} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. {cannot} You can sign it out any time from Connected.",
+  "refusal.pod_unconfigured":
+    "This pod is not configured with a canonical PUBLIC_URL",
+  "refusal.client_id_missing": "client_id is required",
+  "refusal.unknown_client": "Unknown client_id",
+  "refusal.app_cannot_sign_in":
+    "This app cannot sign anyone in on this pod: it is not approved here, or its owner has not registered where to send you back.",
+  "refusal.unverified_apps_off":
+    "This pod's admin has turned off apps that are not Synap apps, so {app} cannot connect. Ask your pod admin to allow unverified apps.",
+  "refusal.app_not_approved":
+    "This pod's admin allows only the apps they approved, so {app} cannot connect. Ask your pod admin to approve it.",
+  "refusal.app_description_unreadable":
+    "This app's description could not be read.",
+  "refusal.redirect_uri_missing": "redirect_uri is required",
+  "refusal.redirect_uri_mismatch":
+    "redirect_uri does not match a registered redirect URI for this client",
+  "refusal.no_shared_space":
+    "You are not in any space {app} was approved for, so it cannot act as you here.",
+  "refusal.no_pod_access":
+    "You're in no open space on this pod, so {app} can't connect for you. Ask a pod admin to add you first.",
+  "refusal.nothing_to_give":
+    "This app asks for something you cannot give it: none of your spaces can hold it.",
+  "refusal.grant_changed":
+    "What {app} may do changed since this page was shown — review it again.",
+  "refusal.app_not_for_you":
+    "{app} was registered by a member of this pod who is not an administrator, so only that member can sign in to it.",
+  "refusal.thisApp": "this app",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "eyebrow.connection": "Demande de connexion",
   "eyebrow.access": "Demande d’accès",
-  "tier.verified": "App Synap",
-  "tier.unverified": "App non vérifiée",
+  "tier.verified": "Application Synap",
+  "tier.unverified": "Application non vérifiée",
   "who.callsItself": "Se présente comme « {name} ».",
   "who.podAs": "Vers votre espace {host}, en tant que {identity}.",
   "who.pod": "Vers votre espace {host}.",
   "who.yourPod": "Vers votre compte.",
   "title.connect": "Connecter {name} à votre compte ?",
   "title.confirm": "Confirmer l’accès de {name}",
-  "line.can": "Il peut",
+  "line.can": "Elle peut",
   "line.in": "Dans",
-  "line.write": "Il modifie dans",
+  "line.write": "Elle modifie dans",
   "door.review": "Vérifier",
   "door.change": "Changer",
   "door.pick": "Choisir",
@@ -321,7 +368,7 @@ export const fr: Catalog<typeof en> = {
   "can.more": "{n, plural, one {# autre} other {# autres}}",
   "can.notDecide": "{what} : désactivé (demandé)",
   "can.onlyPicked":
-    "Pas inclus avec tous les espaces : {names}. L’app n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
+    "Pas inclus avec tous les espaces : {names}. L’application n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
   "list.and": " et ",
   "list.or": ", ou ",
   "place.in": "dans {name}",
@@ -340,11 +387,11 @@ export const fr: Catalog<typeof en> = {
   "headline.nothing": "Rien n’est encore accordé.",
   "write.pickWhere": "Choisir où",
   "write.undeclared": "{name} n’a déclaré aucun espace pour ses modifications.",
-  "sheet.can": "Ce qu’il peut faire",
+  "sheet.can": "Ce qu’elle peut faire",
   "sheet.canHint":
-    "Désactivez ce que vous ne voulez pas. Il devra vous le redemander pour le récupérer.",
-  "sheet.in": "Où il peut regarder",
-  "sheet.write": "Où il peut faire des modifications",
+    "Désactivez ce que vous ne voulez pas. Elle devra vous le redemander pour le récupérer.",
+  "sheet.in": "Où elle peut regarder",
+  "sheet.write": "Où elle peut faire des modifications",
   "sheet.done": "Terminé",
   "sheet.cancel": "Annuler",
   "sheet.save": "Enregistrer",
@@ -366,22 +413,22 @@ export const fr: Catalog<typeof en> = {
     "Chaque projet est inclus : « Tous les espaces » atteint déjà les fiches classées dans un projet, et celles hors de tout espace.",
   "in.everyProject": "chaque projet, y compris les nouveaux",
   "in.notEverywhere":
-    "Avec tous les espaces, il ne voit toujours pas {names} : l’app n’a nommé aucun de vos espaces pour eux, ils ne valent donc que dans les espaces que vous choisissez.",
+    "Avec tous les espaces, elle ne voit toujours pas {names} : l’application n’a nommé aucun de vos espaces pour eux, ils ne valent donc que dans les espaces que vous choisissez.",
   "in.pinnedAcross": "Dans tous vos espaces : {reads}.",
   "in.pinnedOnly": "Seulement dans {spaces} : {reads}.",
   "in.nowhere": "Nulle part pour l’instant",
   "in.every": "Chaque espace et chaque projet, y compris ceux que vous créerez",
   "in.union":
-    "Il atteint une fiche lorsqu’elle est dans un espace choisi, ou classée dans un projet choisi. Les fiches d’un projet hors de vos espaces choisis sont incluses.",
-  "write.spaces": "Espaces où il peut modifier",
-  "write.projects": "Projets où il peut modifier",
+    "Elle atteint une fiche lorsqu’elle est dans un espace choisi, ou classée dans un projet choisi. Les fiches d’un projet hors de vos espaces choisis sont incluses.",
+  "write.spaces": "Espaces où elle peut modifier",
+  "write.projects": "Projets où elle peut modifier",
   "write.asked": "Demandé",
   "write.viewOnly":
     "{names} {n, plural, one {n’apparaît pas : vous pouvez seulement le consulter.} other {n’apparaissent pas : vous pouvez seulement les consulter.}}",
   "write.noEverywhere":
     "Choisissez chaque lieu. Il n’y a pas de « partout » pour les modifications.",
   "write.noPlace":
-    "Vous n’avez aucun espace où il pourrait faire des modifications.",
+    "Vous n’avez aucun espace où elle pourrait faire des modifications.",
   "kinds.count": "{n, plural, one {# type} other {# types}}",
   "kinds.all":
     "{n, plural, one {Le # type demandé} other {Les # types demandés}}",
@@ -389,7 +436,7 @@ export const fr: Catalog<typeof en> = {
   "kinds.label": "Types de fiches",
   "kinds.access": "{kind} : accès",
   "kinds.podWide":
-    "{names} : gardés dans tout votre compte, pas dans un espace. Dans les espaces choisis, il ne les atteint que par un rôle dans l’espace, ou s’ils y ont été classés.",
+    "{names} : gardés dans tout votre compte, pas dans un espace. Dans les espaces choisis, elle ne les atteint que par un rôle dans l’espace, ou s’ils y ont été classés.",
   "reason.prefix": "Sa raison :",
   "dev.toggle": "Détails pour les développeurs",
   "reconsent.title":
@@ -411,18 +458,18 @@ export const fr: Catalog<typeof en> = {
   "reconsent.noLonger": "ne vaut plus {where}",
   "reconsent.nowhere": "nulle part",
   "cant.title":
-    "{n, plural, one {Il a aussi demandé # chose que vous ne pouvez pas donner} other {Il a aussi demandé # choses que vous ne pouvez pas donner}}",
+    "{n, plural, one {Elle a aussi demandé # chose que vous ne pouvez pas donner} other {Elle a aussi demandé # choses que vous ne pouvez pas donner}}",
   "cant.notGiven": "Non accordé",
   "cant.rest":
-    "Il se connecte quand même avec le reste. S’il en a besoin, il vous le dira.",
-  "cant.ignored": "Les apps ne reçoivent jamais cela.",
+    "Elle se connecte quand même avec le reste. Si elle en a besoin, elle vous le dira.",
+  "cant.ignored": "Les applications ne reçoivent jamais cela.",
   "cant.noWriteSpace":
-    "Vous n’avez aucun espace où vous pouvez le laisser faire cette modification.",
+    "Vous n’avez aucun espace où vous pouvez la laisser faire cette modification.",
   "cant.noReadSpace":
-    "Vous n’avez aucun espace où vous pouvez le laisser voir cela.",
+    "Vous n’avez aucun espace où vous pouvez la laisser voir cela.",
   "create.none":
     "Créez un espace dans Synap (ou demandez des droits de modification sur un espace), puis rechargez cette page.",
-  "create.offer": "Créez un espace où il peut travailler :",
+  "create.offer": "Créez un espace où elle peut travailler :",
   "create.from": "Créer un espace à partir de « {name} »",
   "create.proposed":
     "La création de l’espace a été envoyée pour vérification. Approuvez-la, puis rechargez cette page.",
@@ -437,51 +484,51 @@ export const fr: Catalog<typeof en> = {
   "allowFailed.title": "Impossible de connecter {name}",
   "allowFailed.hint": "Rien n’a été accordé. Vos choix sont gardés.",
   "revoke.before":
-    "Vous pouvez le modifier ou le révoquer à tout moment depuis",
+    "Vous pouvez la modifier ou la révoquer à tout moment depuis",
   "revoke.link": "Connectés",
   "revoke.after":
-    ". Le révoquer là-bas l’arrête dans tous les navigateurs, pas seulement celui-ci.",
-  "loading.label": "Chargement de ce que cette app demande",
-  "readFailed.title": "Impossible de lire ce que cette app demande",
+    ". La révoquer là-bas l’arrête dans tous les navigateurs, pas seulement celui-ci.",
+  "loading.label": "Chargement de ce que cette application demande",
+  "readFailed.title": "Impossible de lire ce que cette application demande",
   "readFailed.hint": "Votre espace n’a pas répondu. Rien n’a été accordé.",
   "readFailed.decline": "Refuser et revenir",
   "blocked.noSpace": "Vous n’avez pas encore d’espace à lui donner.",
-  "blocked.nothing": "Activez au moins une chose qu’il demande.",
+  "blocked.nothing": "Activez au moins une chose qu’elle demande.",
   "blocked.onlyPicked":
     "{names} ne peuvent être donnés que dans les espaces choisis : choisissez des espaces sous Dans, ou activez autre chose.",
   "blocked.writeOrView":
-    "Choisissez où il peut faire des modifications, ou réglez {names} sur {level}.",
-  "blocked.write": "Choisissez où il peut faire des modifications.",
+    "Choisissez où elle peut faire des modifications, ou réglez {names} sur {level}.",
+  "blocked.write": "Choisissez où elle peut faire des modifications.",
   "blocked.read":
-    "Choisissez au moins un espace ou un projet où il peut travailler.",
+    "Choisissez au moins un espace ou un projet où elle peut travailler.",
   "ask.title":
     "{name} demande {n, plural, one {une chose de plus} other {# choses de plus}}",
   "ask.line": "{what} {where}",
   "ask.stays":
-    "Demander plus ne change jamais où il travaille. Pour changer cela, ouvrez",
+    "Demander plus ne change jamais où elle travaille. Pour changer cela, ouvrez",
   "ask.page": "sa page",
-  "ask.pickFor": "Choisissez où il peut faire cette modification",
+  "ask.pickFor": "Choisissez où elle peut faire cette modification",
   "ask.newChoice":
-    "Il ne modifie rien pour l’instant, c’est donc un nouveau choix.",
-  "ask.withinIn": "Seuls les lieux où il peut déjà regarder sont proposés.",
+    "Elle ne modifie rien pour l’instant, c’est donc un nouveau choix.",
+  "ask.withinIn": "Seuls les lieux où elle peut déjà regarder sont proposés.",
   "ask.blocked": "Choisissez au moins un lieu.",
   "ask.unavailableBlocked":
-    "Une partie de cette demande vise un lieu où il ne travaille pas encore : reconnectez-le pour choisir ses lieux.",
+    "Une partie de cette demande vise un lieu où elle ne travaille pas encore : reconnectez-la pour choisir ses lieux.",
   "ask.unavailable":
-    "Il a aussi demandé quelque chose qu’aucun de vos espaces ne peut accueillir ; cette partie est laissée de côté.",
-  "ask.keeps": "Ce qu’il a déjà reste tel quel.",
+    "Elle a aussi demandé quelque chose qu’aucun de vos espaces ne peut accueillir ; cette partie est laissée de côté.",
+  "ask.keeps": "Ce qu’elle a déjà reste tel quel.",
   "connected.needsReview": "À vérifier",
   "page.heading": "Accès",
   "page.applies":
-    "Une modification s’applique tout de suite : son accès actuel s’arrête, et le suivant contient ce que vous avez enregistré. Il ne peut jamais obtenir plus que ce qu’il a demandé ; pour donner plus, il redemande.",
+    "Une modification s’applique tout de suite : son accès actuel s’arrête, et le suivant contient ce que vous avez enregistré. Elle ne peut jamais obtenir plus que ce qu’elle a demandé ; pour donner plus, elle redemande.",
   "page.offerFailed":
-    "Impossible de lire ce qu’il a demandé. Rien n’a été modifié.",
-  "page.nothing": "Il n’a encore aucun accès.",
+    "Impossible de lire ce qu’elle a demandé. Rien n’a été modifié.",
+  "page.nothing": "Elle n’a encore aucun accès.",
   "page.confirmHere":
-    "Synap garde désormais un seul « où » par app. Voici son accès sous cette forme ; rien ne change avant votre confirmation ici, ou à sa prochaine connexion.",
+    "Synap garde désormais un seul « où » par application. Voici son accès sous cette forme ; rien ne change avant votre confirmation ici, ou à sa prochaine connexion.",
   "page.saved": "Accès modifié",
   "page.saveFailed": "Impossible de modifier son accès",
-  "page.undoChanged": "Il a changé depuis, rien n’a donc été annulé.",
+  "page.undoChanged": "Elle a changé depuis, rien n’a donc été annulé.",
   "page.undone": "Modification annulée",
   "page.unsaved": "Vous avez des modifications non enregistrées.",
   "page.discard": "Abandonner",
@@ -494,7 +541,7 @@ export const fr: Catalog<typeof en> = {
   "podApproved.remembered":
     "Vous l’avez déjà autorisée. Se connecter suffit, avec le même accès qu’avant.",
   "podApproved.lapsed":
-    "L’administrateur de votre espace a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
+    "L’administrateur de votre espace a approuvé cette application, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
   "firstParty.eyebrow": "Demande de connexion",
   "firstParty.confirm": "Confirmez que c’est vous",
   "firstParty.title": "Connexion à {name}",
@@ -502,16 +549,16 @@ export const fr: Catalog<typeof en> = {
   "firstParty.phone": "Sur votre téléphone",
   "firstParty.to": ", vers {host}",
   "firstParty.as": ", en tant que {identity}",
-  "firstParty.signedIn": "{name} est déjà connecté.",
+  "firstParty.signedIn": "{name} est déjà connectée.",
   "firstParty.willAct": "{name} agira comme vous.",
   "firstParty.noteConfirm":
-    "Il demande avant de modifier une clé, une connexion ou un secret. Continuez seulement si vous venez de le demander dans {name}.",
+    "Elle demande avant de modifier une clé, une connexion ou un secret. Continuez seulement si vous venez de le demander à {name}.",
   "firstParty.noteSignIn":
-    "Il peut faire tout ce que vous faites dans Synap. Continuez seulement si vous venez d’ouvrir {name} pour vous connecter.",
+    "Elle peut faire tout ce que vous faites dans Synap. Continuez seulement si vous venez d’ouvrir {name} pour vous connecter.",
   "firstParty.publishedBy": "Publiée par",
   "firstParty.thisComputer": "Cet ordinateur",
   "firstParty.signIn": "Se connecter",
-  "firstParty.signOutBefore": "Vous pouvez le déconnecter à tout moment depuis",
+  "firstParty.signOutBefore": "Vous pouvez la déconnecter à tout moment depuis",
   "firstParty.signOutLink": "Apps connectées",
   "generic.signIn": "Connexion à {name}",
   "generic.connect": "Connecter {name}",
@@ -524,18 +571,18 @@ export const fr: Catalog<typeof en> = {
   "row.willBeAbleTo": "Elle pourra",
   "revoke.generic": "Vous pouvez révoquer cette connexion à tout moment depuis",
   "invalid.title": "Cette demande n’est pas valide",
-  "invalid.requester": "l’app qui vous a envoyé ici",
+  "invalid.requester": "l’application qui vous a envoyé ici",
   "invalid.hint.podApp":
-    "Fermez cet onglet, retournez sur le site de l’app et reconnectez-la. Une nouvelle demande sera valide.",
+    "Fermez cet onglet, retournez sur le site de l’application et reconnectez-la. Une nouvelle demande sera valide.",
   "invalid.hint.signIn":
-    "Fermez cet onglet, retournez dans l’app et reconnectez-vous. Une nouvelle demande sera valide.",
+    "Fermez cet onglet, retournez dans l’application et reconnectez-vous. Une nouvelle demande sera valide.",
   "invalid.hint.firstParty":
     "Fermez cet onglet et reconnectez-vous depuis {name}. Une nouvelle demande sera valide.",
   "invalid.hint.mcp":
     "Fermez cet onglet et relancez la connexion depuis Claude. Une nouvelle demande sera valide.",
   "denied.title": "Refusée",
   "denied.kept":
-    "Rien n’a été ajouté ; ce qu’il avait déjà reste. Vous pouvez fermer cet onglet.",
+    "Rien n’a été ajouté ; ce qu’elle avait déjà reste. Vous pouvez fermer cet onglet.",
   "denied.none": "Rien n’a été connecté. Vous pouvez fermer cet onglet.",
   "failed.title": "L’autorisation n’a pas abouti",
   "reconfirm.title": "Vérification de votre identité…",
@@ -547,25 +594,25 @@ export const fr: Catalog<typeof en> = {
     "Vous n’utilisez que Synap Cloud ? Faites ce changement depuis cette console, dans votre navigateur.",
   "podCred.button": "Utiliser mon mot de passe ou ma clé d’accès",
   "reach.spaces":
-    "Il voit ce que voit un membre de ces espaces : ce qui y est rangé, et les personnes, entreprises et autres fiches de votre compte qui y ont un rôle ou y sont classées.",
+    "Elle voit ce que voit un membre de ces espaces : ce qui y est rangé, et les personnes, entreprises et autres fiches de votre compte qui y ont un rôle ou y sont classées.",
   "reach.pod":
-    "Il les lit dans tous les espaces et hors de tout espace, comme vous. Il ne peut pas les modifier.",
+    "Elle les lit dans tous les espaces et hors de tout espace, comme vous. Elle ne peut pas les modifier.",
   "reach.podPlace":
-    "Il modifie ce qui, dans votre compte, n’est dans aucun espace, comme vous.",
+    "Elle modifie ce qui, dans votre compte, n’est dans aucun espace, comme vous.",
   "reach.unbounded":
-    "Il atteint tout ce que vous atteignez dans votre compte, comme vous.",
+    "Elle atteint tout ce que vous atteignez dans votre compte, comme vous.",
   "reach.projects":
-    "Il voit ce qui est classé dans ces projets, dans n’importe quel espace, comme vous.",
+    "Elle voit ce qui est classé dans ces projets, dans n’importe quel espace, comme vous.",
   "decide.labelPerson": "Décider à votre place",
   "decide.labelAgent": "Agir, après votre validation",
-  "decide.levelPerson": "Le laisser décider à votre place",
-  "decide.levelAgent": "Le laisser demander d’agir, après votre validation",
+  "decide.levelPerson": "La laisser décider à votre place",
+  "decide.levelAgent": "La laisser demander d’agir, après votre validation",
   "decide.fullPerson":
     "Tout ce que vous pouvez faire dans ces espaces, approbations comprises, comme vous",
   "decide.fullAgent":
-    "Tout ce que vous pouvez faire dans ces espaces, chaque modification vous étant d’abord soumise. Il n’approuve ni ne refuse jamais à votre place",
+    "Tout ce que vous pouvez faire dans ces espaces, chaque modification vous étant d’abord soumise. Elle n’approuve ni ne refuse jamais à votre place",
   "decide.asks": "{actions}, chaque fois après votre validation",
-  "decide.never": "Il n’approuve ni ne refuse jamais à votre place",
+  "decide.never": "Elle n’approuve ni ne refuse jamais à votre place",
   "decide.onReview":
     "{actions} une modification en attente de votre validation, comme vous",
   "decide.asYou": "{actions}, comme vous",
@@ -575,10 +622,58 @@ export const fr: Catalog<typeof en> = {
   "object.fullAccess": "Accès complet",
   "object.records": "Fiches",
   "podWide.note":
-    "{label} : rangé dans tout votre compte et non dans un espace. L’app n’y accède que par un rôle dans un espace donné, ou si l’élément y est classé.",
+    "{label} : rangé dans tout votre compte et non dans un espace. L’application n’y accède que par un rôle dans un espace donné, ou si l’élément y est classé.",
   "scope.mcp.read": "Lire vos fiches, documents et liens",
   "scope.mcp.write":
     "Créer et modifier des éléments dans votre compte : chaque modification vous est soumise pour validation",
+  "signIn.registeredByMember": "un membre de cet espace",
+  "signIn.cannot": "Elle ne peut pas {list}.",
+  "signIn.cannot.delete": "supprimer",
+  "signIn.cannot.keys": "gérer les clés",
+  "signIn.cannot.approve": "approuver des modifications",
+  "signIn.cannot.approveOutside": "approuver en dehors de ces espaces",
+  "signIn.cannot.see":
+    "voir autre chose que ce que voit un membre de ces espaces",
+  "signIn.cannot.seeMore":
+    "voir quoi que ce soit d’autre en dehors de ce que voit un membre de ces espaces",
+  "signIn.note":
+    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation. Vous restez connecté {days, plural, one {# jour} other {# jours}} ; vous pouvez la déconnecter à tout moment depuis Connectés.",
+  "actsAs.cannot": "Elle ne peut pas {list}.",
+  "actsAs.cannot.approve": "approuver des modifications",
+  "actsAs.cannot.delete": "supprimer",
+  "actsAs.cannot.keys": "créer des clés",
+  "actsAs.note":
+    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation{approving}. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
+  "actsAs.approving": ", approbations comprises",
+  "actsAs.noteTrusted":
+    "{name} agit comme vous. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste dans Synap ; l’application elle-même ne peut jamais approuver. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
+  "refusal.pod_unconfigured":
+    "Cet espace n’a pas d’adresse publique configurée. Prévenez son administrateur.",
+  "refusal.client_id_missing":
+    "La demande ne dit pas quelle application se connecte.",
+  "refusal.unknown_client": "Cette application est inconnue ici.",
+  "refusal.app_cannot_sign_in":
+    "Cette application ne peut connecter personne ici : elle n’est pas approuvée, ou son propriétaire n’a pas indiqué où vous renvoyer.",
+  "refusal.unverified_apps_off":
+    "L’administrateur de votre espace a désactivé les applications qui ne sont pas des applications Synap : {app} ne peut pas se connecter. Demandez-lui d’autoriser les applications non vérifiées.",
+  "refusal.app_not_approved":
+    "L’administrateur de votre espace n’autorise que les applications qu’il a approuvées : {app} ne peut pas se connecter. Demandez-lui d’approuver celle-ci.",
+  "refusal.app_description_unreadable":
+    "La description de cette application n’a pas pu être lue.",
+  "refusal.redirect_uri_missing": "La demande ne dit pas où vous renvoyer.",
+  "refusal.redirect_uri_mismatch":
+    "L’adresse de retour ne correspond à aucune de celles enregistrées pour cette application.",
+  "refusal.no_shared_space":
+    "Vous n’êtes dans aucun espace pour lequel {app} a été approuvée : elle ne peut pas agir comme vous ici.",
+  "refusal.no_pod_access":
+    "Vous n’êtes dans aucun espace ouvert ici : {app} ne peut pas se connecter pour vous. Demandez d’abord à un administrateur de vous ajouter.",
+  "refusal.nothing_to_give":
+    "Cette application demande quelque chose que vous ne pouvez pas lui donner : aucun de vos espaces ne peut l’accueillir.",
+  "refusal.grant_changed":
+    "Ce que {app} peut faire a changé depuis l’affichage de cette page : relisez-le.",
+  "refusal.app_not_for_you":
+    "{app} a été enregistrée par un membre de cet espace qui n’est pas administrateur : seul ce membre peut s’y connecter.",
+  "refusal.thisApp": "cette application",
 };
 
 /**
@@ -591,6 +686,20 @@ export function scopeWords(scope: string): string {
     ? consentT()(key)
     : resolveOAuthScopeLabel(scope);
 }
+
+/**
+ * The pod's own names for the kinds the app asks about (`app.kindNames`),
+ * set where the page draws, read where a kind is named: a kind a person
+ * defined reads as the pod names it, never humanized from its slug. Ambient
+ * like the catalog locale.
+ */
+let podKindNames: Readonly<Record<string, string>> = {};
+export function setPodKindNames(
+  names: Readonly<Record<string, string>> | undefined
+) {
+  podKindNames = names ?? {};
+}
+export const kindNamesNow = () => podKindNames;
 
 /** The consent's translator, in the ambient catalog locale. */
 export function consentT() {

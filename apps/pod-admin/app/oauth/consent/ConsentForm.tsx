@@ -84,7 +84,8 @@ import {
   type ReconsentChange,
 } from "./consent-access";
 import { AccessLines } from "./AccessLines";
-import { consentT, scopeWords } from "./copy";
+import { consentT, scopeWords, setPodKindNames } from "./copy";
+import { actsAsNote, refusalWords, signInWords } from "./server-words";
 import { AskConsent, askCurrentOf, askHeading, askViewOf } from "./AskConsent";
 import {
   allowPayload,
@@ -281,6 +282,7 @@ export function ConsentForm({
       ? (context.data?.clientName ?? app.domain)
       : app.domain
     : "";
+  setPodKindNames(app?.kindNames);
   const t = consentT();
   // The short ask: the contract's (v1.1: only when the connection names a
   // project) when the pod sends it, else today's pairs.
@@ -375,7 +377,15 @@ export function ConsentForm({
               setStep({ kind: "denied" });
               return;
             }
-            setStep({ kind: "error", message: personError(err) });
+            setStep({
+              kind: "error",
+              message:
+                refusalWords(
+                  err,
+                  clientDomain(params.clientId),
+                  personError(err)
+                ) ?? personError(err),
+            });
           },
         }
       );
@@ -408,6 +418,7 @@ export function ConsentForm({
   // "Sign in with Synap": every sentence below comes from the server, derived
   // from the grant the person would receive — never written here.
   const appSignIn = context.data?.appSignIn ?? null;
+  const signInSaid = appSignIn ? signInWords(appSignIn) : null;
   // A Synap app (desktop, Relay) signing the person in on this device. Its
   // name comes from the server (the vocabulary door); a loopback redirect is
   // this computer, anything else the app's own link on a phone.
@@ -502,7 +513,7 @@ export function ConsentForm({
                 })}
               </h1>
               <p className="text-sm leading-relaxed text-foreground/65">
-                {appSignIn ? appSignIn.headline : t("generic.asks")}
+                {signInSaid ? signInSaid.headline : t("generic.asks")}
               </p>
             </>
           )}
@@ -547,7 +558,11 @@ export function ConsentForm({
               ) : (
                 <Problem
                   title={t("invalid.title")}
-                  message={readableError(context.error.message)}
+                  message={refusalWords(
+                    context.error,
+                    clientDomain(params.clientId),
+                    readableError(context.error.message)
+                  )}
                   hint={invalidRequestHint(params.clientId)}
                 />
               ))}
@@ -638,7 +653,7 @@ export function ConsentForm({
                     {appSignIn ? (
                       <Row
                         label={t("row.registeredBy")}
-                        value={appSignIn.registeredBy}
+                        value={signInSaid?.registeredBy ?? ""}
                       />
                     ) : null}
                     {/* The host the authorization code is actually delivered to —
@@ -666,7 +681,7 @@ export function ConsentForm({
                           {t("row.actsAsYou")}
                         </p>
                         <ul className="flex flex-col gap-2">
-                          {appSignIn.spaces.map((space) => (
+                          {signInSaid?.spaces.map((space) => (
                             <li
                               key={space.workspaceId}
                               className="flex items-start gap-2"
@@ -686,10 +701,10 @@ export function ConsentForm({
                           ))}
                         </ul>
                         <p className="text-xs leading-relaxed text-foreground/75">
-                          {appSignIn.cannot}
+                          {signInSaid?.cannot}
                         </p>
                         <p className="text-xs leading-relaxed text-foreground/65">
-                          {appSignIn.note}
+                          {signInSaid?.note}
                         </p>
                       </div>
                     ) : (
@@ -1236,7 +1251,7 @@ export function AppConsent({
       <div className="flex flex-col gap-1">
         {/* Who its token acts as, in the server's words (`actsAs`). */}
         <p className="text-xs leading-relaxed text-foreground/65">
-          {app.actsAs.note}
+          {actsAsNote(app.actsAs, appName)}
         </p>
         <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-foreground/65">
           <span>{t("facts.sendsBack")}</span>

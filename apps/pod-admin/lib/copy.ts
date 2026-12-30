@@ -50,7 +50,8 @@ export const fr: Catalog<typeof en> = {
     "Il est occupé ou redémarre : la console n’a pas pu vérifier votre connexion. Vous n’avez pas été déconnecté. Réessayez dans quelques secondes.",
   "unconfirmed.down.action": "Réessayer",
   "signInAgain.app": "{name} vous demande de confirmer que c’est bien vous.",
-  "signInAgain.anApp": "Une app vous demande de confirmer que c’est bien vous.",
+  "signInAgain.anApp":
+    "Une application vous demande de confirmer que c’est bien vous.",
   "signInAgain.settings": "Reconnectez-vous pour modifier votre sécurité.",
   "rateLimited.wait":
     "Synap a demandé une courte pause. Vous pourrez continuer dans {n, plural, one {# seconde} other {# secondes}}.",

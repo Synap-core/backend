@@ -733,6 +733,8 @@ export interface AppSignInSpace {
   name: string;
   /** What it may do there, from the grant ("Create People; Approve Proposals"). */
   can: string;
+  /** The permissions behind `can`, for a screen that words them itself. */
+  permissions: string[];
 }
 
 /** What the consent screen says, every word derived from the grant. */
@@ -759,6 +761,23 @@ export interface AppSignInDescription {
   /** How a write through it lands, and how long the sign-in lasts. */
   note: string;
   expiresInDays: number;
+  /**
+   * The facts behind the sentences above, so a screen can say them in the
+   * reader's language (`headline`, `cannot` and `note` stay as the fallback
+   * for a screen that does not). Additive.
+   */
+  facts: {
+    /** The grant this describes: `describeAccess` over it is `headline`. */
+    requests: AppGrantRequest[];
+    /** Space names by id, for the places those requests name. */
+    names: Record<string, string>;
+    /** The person who registered the app; null = unknown (`registeredBy` then says so). */
+    registeredByName: string | null;
+    canDelete: boolean;
+    canApprove: boolean;
+    /** It reads somewhere outside any one space (a pod-wide read). */
+    podWide: boolean;
+  };
 }
 
 /**
@@ -768,7 +787,8 @@ export interface AppSignInDescription {
 export async function describeAppSignIn(
   appName: string,
   registeredBy: string,
-  requests: readonly AppGrantRequest[]
+  requests: readonly AppGrantRequest[],
+  registeredByName: string | null = null
 ): Promise<AppSignInDescription> {
   // Spaces by name; a pod-wide read (the owner's own, `appSignInReach`) has
   // no space: the headline says it as its own place.
@@ -793,6 +813,7 @@ export async function describeAppSignIn(
       workspaceId: id,
       name: nameOf.get(id) ?? "a space",
       can: summarizeGrant({ permissions, workspaceIds: [id] }).what,
+      permissions,
     };
   });
   const podWide = requests.some(
@@ -822,6 +843,14 @@ export async function describeAppSignIn(
     cannot: `It cannot ${orList(cannot)}.`,
     note: `What you do in ${appName} is saved as you, right away — not sent for review. You stay signed in for ${APP_PERSON_TOKEN_TTL_DAYS} days, and you can sign it out any time from Connected.`,
     expiresInDays: APP_PERSON_TOKEN_TTL_DAYS,
+    facts: {
+      requests: [...requests],
+      names: Object.fromEntries(nameOf),
+      registeredByName,
+      canDelete,
+      canApprove,
+      podWide,
+    },
   };
 }
 
@@ -837,7 +866,16 @@ export async function describeAppSignIn(
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription =
-  { kind: "person"; note: string } | { kind: "agent"; note: string };
+  | {
+      kind: "person";
+      note: string;
+      /**
+       * The facts behind `note`, so a screen can say it in the reader's
+       * language (`note` stays as the fallback). Additive.
+       */
+      facts: { trusted: boolean; canApprove: boolean; canDelete: boolean };
+    }
+  | { kind: "agent"; note: string };
 
 export function describePodAppActsAs(
   clientId: string,
@@ -861,11 +899,13 @@ export function describePodAppActsAs(
   if (trusted && !isSynapApp(clientId)) {
     return {
       kind: "person",
+      facts: { trusted: true, canApprove: false, canDelete },
       note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
     };
   }
   return {
     kind: "person",
+    facts: { trusted: false, canApprove, canDelete },
     note: `What you do in ${appName} is saved as you, right away — not sent for review${
       canApprove ? ", approving changes included" : ""
     }. It cannot ${orList(cannot)}. You can sign it out any time from Connected.`,

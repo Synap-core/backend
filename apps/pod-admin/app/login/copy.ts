@@ -78,7 +78,7 @@ export const fr: Catalog<typeof en> = {
   "field.email": "E-mail",
   "field.password": "Mot de passe",
   "submit.working": "Connexion…",
-  "submit.link": "Lier et se connecter",
+  "submit.link": "Associer et se connecter",
   "submit.signIn": "Se connecter",
   "kratos.invalidCredentials":
     "L’e-mail ou le mot de passe n’est pas correct. Vérifiez et réessayez.",
