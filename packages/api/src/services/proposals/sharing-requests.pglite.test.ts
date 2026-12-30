@@ -4,8 +4,8 @@
  *
  * SEAM: the REAL doors on PGlite (MCP `synap_revise_proposal`, the Hub REST
  * `PATCH /proposals/:id` over the real `updateProposal`, tRPC
- * `proposals.revise`), the real authority ladder, the one revise core. Only the
- * API-key check is stood in. The approval half, that what was filed is what is
+ * `proposals.revise`), the real authority ladder, the one revise core. Stood in:
+ * the API-key check, and the row lock (PGlite has one connection). The approval half, that what was filed is what is
  * done, is `page-share.pglite.test.ts`.
  *
  * Each row rules something out: the words (`summary`, `reasoning`) are held as
@@ -34,6 +34,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  // PGlite has one connection: the authority ladder reads through the pool
+  // while the revise core holds its transaction, which would wait for itself.
+  Object.assign(db, {
+    transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+  });
   return { ...actual, db, getDb: async () => db };
 });
 vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
