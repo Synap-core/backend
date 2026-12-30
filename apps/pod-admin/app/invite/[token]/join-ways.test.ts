@@ -177,6 +177,25 @@ describe("joinWithSynapCloud", () => {
     });
   });
 
+  it("passes the invited email as the provider's login_hint, only when clean", async () => {
+    const d = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: " ada@example.com " },
+      d
+    );
+    expect(vi.mocked(d.submit).mock.calls[0]![1]).toMatchObject({
+      upstream_parameters: { login_hint: "ada@example.com" },
+    });
+    const d2 = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: "a@b.c\nx" },
+      d2
+    );
+    expect(vi.mocked(d2.submit).mock.calls[0]![1]).not.toHaveProperty(
+      "upstream_parameters"
+    );
+  });
+
   it("a failed submit is a refusal with a way out", async () => {
     const d = withCloud({
       submit: vi.fn(async () => ({

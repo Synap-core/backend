@@ -749,7 +749,11 @@ function CloudPanel({
     rememberCloudJoin(token, preview);
     try {
       const outcome = await joinWithSynapCloud(
-        { token, returnTo: joinReturnTo(token, "synap_cloud") },
+        {
+          token,
+          returnTo: joinReturnTo(token, "synap_cloud"),
+          email: preview.email,
+        },
         JOIN_DEPS
       );
       await settle(outcome, {
