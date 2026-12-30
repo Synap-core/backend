@@ -30,6 +30,7 @@ import {
 } from "@synap/database/schema";
 import { holderOfGrant } from "@synap-core/types/grants";
 import { isBuiltinRenderableKey } from "@synap-core/types/renderables";
+import { OLD_DESKTOP_APP_IDS } from "@synap-core/types/surfaces";
 import type { UiFocusEvent } from "@synap-core/types/events";
 import { TRPCError } from "@trpc/server";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -70,7 +71,10 @@ export const SHOW_PLACES = [
 
 export type Surface = UiFocusEvent["surface"];
 
-/** Which field of a surface names its object. `app` (a browser app) has none to read. */
+/** The `app` ids the desktop app has a page for (`review` is its own alias). */
+const DESKTOP_APP_IDS: readonly string[] = [...SHOW_PLACES, "review"];
+
+/** Which field of a surface names its object. `app` (an app's page) has none to read. */
 const ID_FIELD = {
   document: "documentId",
   view: "viewId",
@@ -224,14 +228,18 @@ export async function showSurface(
   }
 
   let name: string | undefined;
+  // Whether a connected desktop app can open what is sent.
+  let desktopOpens = true;
   if (surface.kind === "app") {
-    // Only a page the desktop app opens: an unknown one opens nothing, and a
-    // receipt for it would only say whether the app is connected.
-    if (!(SHOW_PLACES as readonly string[]).includes(surface.appId ?? "")) {
+    const appId = surface.appId ?? "";
+    desktopOpens = DESKTOP_APP_IDS.includes(appId);
+    // An id nobody knows opens nothing, and a receipt for it would only say
+    // whether the app is connected.
+    if (!desktopOpens && !OLD_DESKTOP_APP_IDS.includes(appId)) {
       return {
         ok: false,
         status: 400,
-        message: `Nothing was shown: an app is one of ${SHOW_PLACES.join(", ")}.`,
+        message: `Nothing was shown: there is no app page by that id. For a page of the pod, use one of ${SHOW_PLACES.join(", ")}.`,
       };
     }
   } else {
@@ -286,7 +294,9 @@ export async function showSurface(
     };
   }
 
-  const shown = await screenState(caller.userId);
+  // A page only the old desktop app has: the pod cannot ask whether that one
+  // is connected, so it claims nothing about a screen.
+  const shown = desktopOpens ? await screenState(caller.userId) : "unknown";
   // Sent whatever the answer: a screen that does not say what it is still listens.
   const { title: _callers, ...target } = surface;
   await emitTyped(
