@@ -201,7 +201,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // up to `PENDING_READ_MAX`: what "Approve all" takes is what waits, never
   // the first page of it.
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: PENDING_READ_MAX, detail: "summary", ...scope },
+    {
+      status: "pending",
+      limit: PENDING_READ_MAX,
+      detail: "summary",
+      // The badge's own rule: nothing of a session nobody accepted yet.
+      excludeDraftSessions: true,
+      ...scope,
+    },
     { staleTime: 15_000 }
   );
   const pendingItems = useMemo(() => pending.data?.items ?? [], [pending.data]);
@@ -273,6 +280,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         revertable: p.revertable,
         createdAt: p.createdAt,
         lifetimeHours: p.lifetimeHours,
+        cut: p.listOmitted !== undefined,
         // When it ends if nobody decides ("Ends <date>"), told on the row.
         fate: p.fate ?? null,
       });
@@ -286,15 +294,12 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     () =>
       reviewRows(
         // One row per request, past the signals' samples and their page.
-        requestSignals(blocking?.rows ?? [], pendingItems, {
-          // The signals failed: every waiting request is listed on its own.
-          cut: blocking ? blocking.hasMore : signals.isError,
-        }),
+        requestSignals(blocking?.rows ?? [], pendingItems),
         facts,
         Date.now(),
         viewerUserId
       ),
-    [blocking, signals.isError, pendingItems, facts, viewerUserId]
+    [blocking, pendingItems, facts, viewerUserId]
   );
   // A request the list read does not hold has no verdict: it is still being
   // read, could not be (said on the page), or was decided a moment ago.

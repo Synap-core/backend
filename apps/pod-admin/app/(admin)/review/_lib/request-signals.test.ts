@@ -31,6 +31,7 @@ const request = (
   class: "objectWork",
   revertable: true,
   sessionId: "s1",
+  sessionGoal: "Notes from the Monday call",
   ...over,
 });
 
@@ -76,7 +77,7 @@ describe("requestSignals", () => {
     // The folded signal alone: one row nobody can approve.
     expect(reviewRows([signal], factsOf(requests))[0]!.sweep).toBe(false);
 
-    const out = requestSignals([signal], requests, { cut: false });
+    const out = requestSignals([signal], requests);
     expect(ids(out)).toEqual(requests.map((r) => r.id));
     const rows = reviewRows(out, factsOf(requests));
     expect(rows).toHaveLength(25);
@@ -87,21 +88,7 @@ describe("requestSignals", () => {
     expect(rows.every((r) => r.sessionId === "s1")).toBe(true);
   });
 
-  it("gives the members past the sample to their own group, by session and change", () => {
-    const mine = Array.from({ length: 21 }, (_, i) => request(`a${i}`));
-    const other = request("b", { sessionId: "s2" });
-    const otherChange = request("c", { proposalType: "delete" });
-    const group = cluster(
-      "a",
-      mine.map((r) => r.id)
-    );
-    const out = requestSignals([group], [...mine, other, otherChange], {
-      cut: false,
-    });
-    expect(ids(out)).toEqual(mine.map((r) => r.id));
-  });
-
-  it("adds the requests past the signals' page, named and filed as the pod named them", () => {
+  it("lists every request read, whatever the signals name, filed as the pod named it", () => {
     const seen = request("seen");
     const past = request("past", {
       sessionId: "s9",
@@ -110,13 +97,12 @@ describe("requestSignals", () => {
       agentUserId: "agent-1",
       agentActorName: "Claude Code",
     });
-    const hidden = request("hidden", { sessionId: "private" });
-    const signals = [cluster("seen", ["seen"])];
+    const hidden = request("hidden", {
+      sessionId: "private",
+      sessionGoal: null,
+    });
     const all = [seen, past, hidden];
-    // Read whole: what no signal stands for is left out on purpose.
-    expect(ids(requestSignals(signals, all, { cut: false }))).toEqual(["seen"]);
-
-    const out = requestSignals(signals, all, { cut: true });
+    const out = requestSignals([cluster("seen", ["seen"])], all);
     expect(ids(out)).toEqual(["seen", "past", "hidden"]);
     const rows = reviewRows(out, factsOf(all));
     expect(rows[1]).toMatchObject({
@@ -127,6 +113,8 @@ describe("requestSignals", () => {
     });
     // A session the reader may not open is never implied.
     expect(rows[2]).toMatchObject({ sessionId: null, sessionTitle: null });
+    // No signal at all (their read failed): the requests are still listed.
+    expect(ids(requestSignals([], all))).toEqual(["seen", "past", "hidden"]);
   });
 
   it("keeps a signal that stands for one request, and everything that is not one", () => {
@@ -138,15 +126,11 @@ describe("requestSignals", () => {
       proposalIds: undefined,
     } as ReviewSignal;
     const one = cluster("one", ["one"]);
-    expect(
-      requestSignals([ask, one], [request("one")], { cut: false })
-    ).toEqual([ask, one]);
+    expect(requestSignals([ask, one], [request("one")])).toEqual([ask, one]);
   });
 
   it("keeps a member the list read did not carry: unread, never dropped", () => {
-    const out = requestSignals([cluster("a", ["a1", "a2"])], [request("a1")], {
-      cut: false,
-    });
+    const out = requestSignals([cluster("a", ["a1", "a2"])], [request("a1")]);
     expect(ids(out)).toEqual(["a1", "a2"]);
     const rows = reviewRows(out, factsOf([request("a1")]));
     expect(rows.map((r) => r.sweep)).toEqual([true, false]);
@@ -155,11 +139,23 @@ describe("requestSignals", () => {
   it("a link to the group's own signal still lands on it", () => {
     const requests = [request("a1"), request("a2")];
     const rows = reviewRows(
-      requestSignals([cluster("a", ["a1", "a2"])], requests, { cut: false }),
+      requestSignals([cluster("a", ["a1", "a2"])], requests),
       factsOf(requests)
     );
     expect(signalIdOf(rows[1]!.key)).toBe("cluster:a");
     expect(focusedRow(rows, "cluster:a")?.key).toBe(rows[0]!.key);
     expect(focusedRow(rows, "a2")?.key).toBe(rows[1]!.key);
+  });
+
+  it("a request the list left part of out says so, and has no Approve of its own", () => {
+    const whole = request("whole");
+    const long = request("long");
+    const facts = factsOf([whole, long]);
+    facts.set("long", { ...facts.get("long")!, cut: true });
+    const rows = reviewRows(requestSignals([], [whole, long]), facts);
+    expect(rows.map((r) => [r.cut, r.inlineApprove])).toEqual([
+      [false, true],
+      [true, false],
+    ]);
   });
 });

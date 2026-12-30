@@ -38,9 +38,7 @@ function page(requests: WaitingRequest[], others: ReviewSignal[] = []) {
     ])
   );
   const rows = reviewRows(
-    requestSignals([...others, ...signalsOf(requests)], requests, {
-      cut: false,
-    }),
+    requestSignals([...others, ...signalsOf(requests)], requests),
     facts
   );
   return {

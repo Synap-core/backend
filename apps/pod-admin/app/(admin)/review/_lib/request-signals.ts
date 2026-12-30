@@ -6,12 +6,9 @@
  * whose button says "Approve all": a group of 21 was skipped whole, and row
  * 101 was never offered. So Review reads the waiting requests themselves
  * (`proposals.list`, up to `PENDING_READ_MAX`) and this puts each in its
- * place: under the signal that stands for it, or, when the signals stopped at
- * their page, as a signal of its own, last.
- *
- * What no signal stands for while the page was read whole is not listed: the
- * needs-you rule leaves it out on purpose (the changes of a session that is
- * itself still a draft to accept). PURE.
+ * place: under the signal that stands for it, else as a signal of its own,
+ * after them. Every request read belongs here: the pod leaves out the ones of
+ * a session that is still a draft (`excludeDraftSessions`). PURE.
  */
 
 import {
@@ -60,7 +57,7 @@ function memberSignal(
   };
 }
 
-/** A request the signals' page stopped before: a signal of its own. */
+/** A request no signal names (past a sample or their page): its own signal. */
 function ownSignal(r: WaitingRequest): ReviewSignal {
   // Filed under its session only when the pod named that session for this
   // reader: one they may not open is never implied.
@@ -92,54 +89,30 @@ function ownSignal(r: WaitingRequest): ReviewSignal {
 
 export function requestSignals(
   signals: readonly ReviewSignal[],
-  requests: readonly WaitingRequest[],
-  /** The signals' read stopped at its page: requests past it are added. */
-  { cut }: { cut: boolean }
+  requests: readonly WaitingRequest[]
 ): ReviewSignal[] {
   const byId = new Map(requests.map((r) => [r.id, r]));
-  const sampled = new Set<string>();
-  for (const s of signals) {
-    if (s.kind !== "proposal-cluster") continue;
-    for (const id of s.proposalIds ?? []) sampled.add(id);
-  }
-  /** Requests no signal names, in the read's order (newest first). */
-  const loose = new Map(
-    requests.filter((r) => !sampled.has(r.id)).map((r) => [r.id, r])
-  );
+  const named = new Set<string>();
   const out: ReviewSignal[] = [];
   for (const s of signals) {
     if (s.kind !== "proposal-cluster") {
       out.push(s);
       continue;
     }
-    const named = s.proposalIds?.length
+    const members = s.proposalIds?.length
       ? s.proposalIds
       : s.target?.kind === "proposal"
         ? [s.target.id]
         : [];
-    if (s.count <= 1 && named.length === 1) {
-      out.push(s);
-      continue;
+    for (const id of members) {
+      named.add(id);
+      out.push(
+        s.count <= 1 && members.length === 1
+          ? s
+          : memberSignal(s, id, byId.get(id))
+      );
     }
-    const members = [...named];
-    if (s.count > named.length) {
-      // The members past the sample: the same change, asked in the same
-      // session (what the pod groups by), that no other signal names.
-      const like = byId.get(named[0] ?? "");
-      for (const r of loose.values()) {
-        if (
-          like &&
-          r.proposalType === like.proposalType &&
-          r.targetType === like.targetType &&
-          (r.sessionId ?? null) === (like.sessionId ?? null)
-        ) {
-          members.push(r.id);
-          loose.delete(r.id);
-        }
-      }
-    }
-    for (const id of members) out.push(memberSignal(s, id, byId.get(id)));
   }
-  if (cut) for (const r of loose.values()) out.push(ownSignal(r));
+  for (const r of requests) if (!named.has(r.id)) out.push(ownSignal(r));
   return out;
 }

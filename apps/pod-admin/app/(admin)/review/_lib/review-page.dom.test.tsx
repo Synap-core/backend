@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   signals: {} as unknown,
   pending: {} as unknown,
   sent: [] as unknown[],
+  asked: [] as Array<[string, unknown]>,
   refused: new Set<string>(),
   receipts: [] as string[],
   replaced: [] as string[],
@@ -149,15 +150,18 @@ vi.mock("../../../../lib/trpc", () => {
       get(_target, prop) {
         if (typeof prop !== "string") return undefined;
         if (prop === "useQuery")
-          return () => ({
-            isLoading: false,
-            isError: false,
-            isFetching: false,
-            error: null,
-            refetch: () => undefined,
-            data: undefined,
-            ...reads(path.join(".")),
-          });
+          return (input: unknown) => {
+            h.asked.push([path.join("."), input]);
+            return {
+              isLoading: false,
+              isError: false,
+              isFetching: false,
+              error: null,
+              refetch: () => undefined,
+              data: undefined,
+              ...reads(path.join(".")),
+            };
+          };
         if (prop === "useMutation")
           return () => ({ mutate() {}, mutateAsync: async () => ({}) });
         if (prop === "useUtils") return () => node(["utils"]);
@@ -202,6 +206,7 @@ beforeEach(() => {
   h.search = "";
   h.wide = true;
   h.sent = [];
+  h.asked = [];
   h.refused = new Set();
   h.receipts = [];
   h.replaced = [];
@@ -349,6 +354,39 @@ describe("Approve all, 300 waiting", () => {
 });
 
 describe("the page's states", () => {
+  it("asks the pod for every waiting request, and none of a draft session", () => {
+    serve([]);
+    draw();
+    const [, input] = h.asked.find(([path]) => path === "proposals.list")!;
+    expect(input).toMatchObject({
+      status: "pending",
+      limit: 1000,
+      excludeDraftSessions: true,
+    });
+  });
+
+  it("a request the list cut says to open it, and is not approved from its row", async () => {
+    const rows = [1, 2, 3].map((n) =>
+      request(n, { sessionId: sessionId(1), sessionGoal: "Suppliers" })
+    );
+    serve([
+      { ...rows[0]!, listOmitted: { texts: ["content"] } } as WaitingRequest,
+      rows[1]!,
+      rows[2]!,
+    ]);
+    draw();
+    await press(button("Read the 3"));
+    const [cut, whole] = $$("[data-job-requests] > *");
+    expect(cut!.textContent).toContain("Long: open it to read all of it");
+    expect(whole!.textContent).not.toContain("Long: open it");
+    const approves = (row: Element) =>
+      [...row.querySelectorAll("button")].some(
+        (b) => b.textContent === "Approve"
+      );
+    expect(approves(cut!)).toBe(false);
+    expect(approves(whole!)).toBe(true);
+  });
+
   it("nothing waits: all clear, and no approve", () => {
     serve([]);
     draw();

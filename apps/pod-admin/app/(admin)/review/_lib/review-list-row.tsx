@@ -161,7 +161,11 @@ export function ReviewListRow({
                   ) : undefined
                 }
                 trail={
-                  view.repeat || view.hold || view.mark || view.ends ? (
+                  view.repeat ||
+                  view.hold ||
+                  view.mark ||
+                  view.ends ||
+                  row.cut ? (
                     <span
                       data-row-notes=""
                       className="text-[length:var(--synap-text-xs)] text-foreground/70"
@@ -177,6 +181,7 @@ export function ReviewListRow({
                         // Taken, marked as the session page marks it.
                         view.mark ? tv(`sweep.hold.${view.mark}`) : null,
                         view.ends,
+                        row.cut ? t("row.cut") : null,
                       ]
                         .filter(Boolean)
                         .map((note, i) => (

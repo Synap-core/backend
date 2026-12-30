@@ -239,6 +239,8 @@ export interface ProposalFacts {
   /** …and whether approving it can be undone. */
   revertable?: boolean;
   createdAt?: Date | string | null;
+  /** The list left part of it out (`listOmitted`): its review reads it whole. */
+  cut?: boolean;
 }
 
 /** What the row's one verb opens. */
@@ -349,6 +351,11 @@ export interface ReviewRow {
    * takes nothing away.
    */
   inlineApprove: boolean;
+  /**
+   * Its request is long and the list carries only part of it: the row says
+   * so, and offers no Approve of its own.
+   */
+  cut?: boolean;
   /**
    * An "Approve all" over a group takes it: every member is swept by the
    * same rule the session page's Approve all reads (`sweepPlan`).
@@ -589,7 +596,12 @@ function proposalRow(
     // that its own page need not decide, that takes nothing away. "Approve
     // all" takes every member the sweep rule takes (decision d3bf0b7b).
     inlineApprove:
-      pickable && !onItsPage && sample !== undefined && !isRemoval(sample),
+      pickable &&
+      !onItsPage &&
+      sample !== undefined &&
+      !sample.cut &&
+      !isRemoval(sample),
+    cut: sample?.cut === true,
     sweep: pickable,
     hold,
     undecidable: hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
