@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 209 event types its doors emit or log. 114 reach reactions and webhooks, 106 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 210 event types its doors emit or log. 115 reach reactions and webhooks, 106 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -202,11 +202,12 @@ The pod's fact catalog: the 209 event types its doors emit or log. 114 reach rea
 
 ### Automations
 
-| Event type                                 | Name                             | Description                                                                               | Subject                                | Reach   | Waitable | Filter keys              |
-| ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------- | ------- | -------- | ------------------------ |
-| `automation.turned_off.completed`          | Automation turned off by the pod | The pod turned an automation off: it kept failing, or its schedule cannot be read.        | `automation`: the automation           | fan-out | yes      | `errorMessage`           |
-| `automation_run.subject_refused.completed` | Run not started for its record   | An automation's run started nothing: the record it was about cannot be used in its space. | `automation_run`: the automation's run | fan-out | yes      | `automationId`, `reason` |
-| `automation.update.completed`              | Automation put back              | An undo restored an automation's settings, or archived one it had made.                   | `automation`: the automation           | fan-out | no       |                          |
+| Event type                                   | Name                             | Description                                                                                         | Subject                                | Reach               | Waitable | Filter keys              |
+| -------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------- | -------- | ------------------------ |
+| `automation.conversation_left_out.completed` | Conversation left out            | An automation left out a conversation of its person that not everybody who reads its work may read. | `automation`: the automation           | fan-out, no trigger | no       | `inSpace`, `what`        |
+| `automation.turned_off.completed`            | Automation turned off by the pod | The pod turned an automation off: it kept failing, or its schedule cannot be read.                  | `automation`: the automation           | fan-out             | yes      | `errorMessage`           |
+| `automation_run.subject_refused.completed`   | Run not started for its record   | An automation's run started nothing: the record it was about cannot be used in its space.           | `automation_run`: the automation's run | fan-out             | yes      | `automationId`, `reason` |
+| `automation.update.completed`                | Automation put back              | An undo restored an automation's settings, or archived one it had made.                             | `automation`: the automation           | fan-out             | no       |                          |
 
 ### Webhooks
 
@@ -426,7 +427,7 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects (record changes): `entity`, `document`, `workspace`, `view`, `relation`, `link`, `tag`, `project`, `proposal`, `message`, `user`, `role`, `apiKey`, `skill`, `agent`, `agentRun`, `chatThread`, `template`, `inboxItem`, `sharing`, `workspaceMember`, `projectMember`
 - Actions: `create`, `update`, `delete`, `archive`, `restore`
 - Phases: `requested`, `validated`, `completed`, `denied`
-- Subjects whose action is a domain verb: `access_request`, `automation_run`, `automation`, `playbook`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`, `profile`, `relation_def`, `cell`
+- Subjects whose action is a domain verb: `automation`, `access_request`, `automation_run`, `automation`, `playbook`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`, `profile`, `relation_def`, `cell`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
 - Observation namespaces: `dev`, `ci`
