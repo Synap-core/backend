@@ -648,6 +648,7 @@ describe("0575 — the logo and the way to connect", () => {
         tags: ["x"],
         worker: false,
         mark: null,
+        installPackage: null,
         connect: null,
       },
       {
@@ -658,6 +659,7 @@ describe("0575 — the logo and the way to connect", () => {
         tags: ["coding", "cli"],
         worker: true,
         mark: "claude",
+        installPackage: null,
         connect: CONNECT,
       },
     ]);

@@ -75,13 +75,23 @@ export interface HarnessReopen {
 }
 
 /**
+ * A row's type. What a template states is data, so only Claude Code's launch
+ * and reopen are typed as present: a reader takes that row by name and uses
+ * its command (`harness-floor.test.ts` holds that the template states both).
+ * Any other row is read as an {@link AgentHarness}, where both are optional.
+ */
+type FloorRow<R> = R & { label: string } & (R extends { slug: "claude-code" }
+    ? { launch: HarnessLaunch; reopen: HarnessReopen }
+    : unknown);
+
+/**
  * A floor row: what is written here, plus the label, launch and reopen of the
  * official template of the same harness. A row with no template is a mistake
  * in this file, said as soon as it loads.
  */
 function fromTemplate<
   const R extends Omit<AgentHarness, "label" | "launch" | "reopen">,
->(row: R): R & Pick<AgentHarness, "label" | "launch" | "reopen"> {
+>(row: R): FloorRow<R> {
   const t = OFFICIAL_AGENT_TEMPLATES.find((o) => o.spec.harness === row.slug);
   if (!t) throw new Error(`No official agent template for "${row.slug}".`);
   const { launch, reopen } = t.spec;
@@ -92,7 +102,7 @@ function fromTemplate<
     ...(launch && reopen
       ? { reopen: harnessReopen(launch.program, reopen) }
       : {}),
-  };
+  } as unknown as FloorRow<R>;
 }
 
 /**
