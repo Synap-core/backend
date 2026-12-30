@@ -22,7 +22,7 @@
 import type { AgentSpec } from "./index.js";
 
 export const OFFICIAL_AGENT_TEMPLATES_SOURCE =
-  "synap-app@f9519fa21 packages/workspace-templates/agents/*.agent.yaml";
+  "synap-app@73b588132 packages/workspace-templates/agents/*.agent.yaml";
 
 export interface OfficialAgentTemplate {
   /** The catalog package slug (`meta.slug`). */
@@ -206,7 +206,13 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
       },
       wake: {
         program: "codex",
-        args: ["exec", "--skip-git-repo-check", "{prompt}"],
+        args: [
+          "exec",
+          "--skip-git-repo-check",
+          "--sandbox",
+          "workspace-write",
+          "{prompt}",
+        ],
         params: {
           prompt: {
             type: "text",
@@ -237,7 +243,7 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
         checked: "2026-12-23",
         rank: 5,
       },
-      accepts: ["work-folder"],
+      accepts: ["code", "work-folder"],
       run: {
         output: "text",
         verdict: "worker-result-line",
@@ -495,7 +501,7 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
       },
       reopen: {
         idPattern: "^ses_[A-Za-z0-9]+$",
-        args: ["mini", "--session", "{id}"],
+        args: ["--session", "{id}"],
       },
       doors: ["pod"],
     },
