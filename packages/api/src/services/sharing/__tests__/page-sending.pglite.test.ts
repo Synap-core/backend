@@ -62,6 +62,7 @@ vi.mock("../../surfaces/surface-context.js", async (importOriginal) => ({
 import { frameNetworkLoads } from "@synap-core/types/cell-bridge";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { sharesRouter } from "../../../routers/shares.js";
+import { pdfOfDocumentKeep } from "../../pdf/run-pdf-verb.js";
 import { readPinnedBody } from "../public-read.js";
 import { buildPublishedPage, composePublishedPage } from "../published-page.js";
 
@@ -292,13 +293,22 @@ describe("what is a page to send", () => {
     expect(await partOf(p.id)).toBe("look");
   });
 
-  it("not what a cell draws", async () => {
+  it("one put on a board, too: a person, a public copy and a PDF are offered", async () => {
     const p = await page(["<p>x</p>"]);
     await q(
       `insert into cell_instances (id, workspace_id, user_id, cell_type, config, source_document_id) values ($1,$2,$3,'html-embed','{}'::jsonb,$4)`,
       [randomUUID(), W, A, p.id]
     );
-    expect(await partOf(p.id)).toBe("cell");
+    expect(await partOf(p.id)).toBeNull();
+    // And each door answers for it as for any page.
+    expect(await as(A).listPageShares({ documentId: p.id })).toMatchObject({
+      allowed: true,
+      latestVersion: { id: p.versions[0] },
+    });
+    expect(
+      await as(A).publicCopy({ resourceType: "document", resourceId: p.id })
+    ).toMatchObject({ availability: "policy_denies", canAllowInSpace: true });
+    expect(await pdfOfDocumentKeep(A, p.id)).toBe("ok");
   });
 
   it.each(["person", "public"])(
@@ -353,6 +363,65 @@ describe("a page of its own size, with one script", () => {
     expect(copy).toContain(`<script>${script}</script></body></html>`);
     expect(copy).toContain("script-src 'unsafe-inline'");
     expect(frameNetworkLoads(copy)).toEqual({ code: [], assets: [] });
+  });
+});
+
+describe("where a public copy opens", () => {
+  it("a page that runs something, at the pod's own address, which runs it; any other, at the showcase site", async () => {
+    const [ws] = (
+      await q<{ settings: unknown }>(
+        `select settings from workspaces where id=$1`,
+        [W]
+      )
+    ).rows;
+    const policy = await as(A).getPolicy({ workspaceId: W });
+    await as(A).setPolicy({
+      workspaceId: W,
+      policy: {
+        version: 1,
+        kinds: {
+          ...policy,
+          document: {
+            ...policy.document,
+            public: { ...policy.document.public, read: "direct" },
+          },
+        },
+      },
+    });
+    vi.stubEnv("SYNAP_SHARE_PAGE_URL", "https://share.example.com");
+    vi.stubEnv("PUBLIC_URL", "https://pod.acme.io");
+    vi.stubEnv("POD_ADMIN_URL", "https://console.acme.io");
+    try {
+      const opensAt = async (html: string) => {
+        const p = await page([html], { metadata: { reads: [] } });
+        const out = await as(A).publish({
+          resourceType: "document",
+          resourceId: p.id,
+        });
+        if (out.status === "proposed") throw new Error("unreachable");
+        return out.pageUrl!.replace(out.token!, "TOKEN");
+      };
+      expect(await opensAt("<p>x</p><script>draw()</script>")).toBe(
+        "https://console.acme.io/d/TOKEN"
+      );
+      expect(await opensAt(`<button onclick="draw()">x</button>`)).toBe(
+        "https://console.acme.io/d/TOKEN"
+      );
+      expect(await opensAt("<p>only text, on = off</p>")).toBe(
+        "https://share.example.com/d/TOKEN"
+      );
+      // A pod with no address of its own keeps the one there is.
+      vi.stubEnv("POD_ADMIN_URL", "");
+      expect(await opensAt("<script>draw()</script>")).toBe(
+        "https://share.example.com/d/TOKEN"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      await q(`update workspaces set settings=$2::jsonb where id=$1`, [
+        W,
+        JSON.stringify(ws!.settings),
+      ]);
+    }
   });
 });
 

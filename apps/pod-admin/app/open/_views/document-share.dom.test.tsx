@@ -44,6 +44,8 @@ interface Pod {
   published: { versionId: string } | null;
   people: { shareId: string; email: string; versionId: string }[];
   sendingFails: boolean;
+  /** A pod from before `shares.pageSending`. */
+  older: boolean;
 }
 const pod = () => h.pod as unknown as Pod;
 const refusal = (code: string, message = "") =>
@@ -87,6 +89,11 @@ const answers: Record<string, (input: Fields) => unknown> = {
   "renderers.status": () => ({ bundle: null, defaults: {}, installed: [] }),
   "surfaces.context": () => ({ brand: null }),
   "shares.pageSending": () => {
+    if (pod().older)
+      throw refusal(
+        "NOT_FOUND",
+        'No procedure found on path "shares.pageSending"'
+      );
     if (pod().sendingFails) throw refusal("INTERNAL_SERVER_ERROR");
     const released = pod().versions.find((v) => v.release);
     return {
@@ -388,6 +395,7 @@ beforeEach(() => {
     published: null,
     people: [],
     sendingFails: false,
+    older: false,
   };
   h.pod = start as unknown as Record<string, unknown>;
   h.calls.length = 0;
@@ -501,6 +509,25 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
         (a) => a.textContent === "Open it"
       )
     ).toHaveLength(1);
+  });
+
+  it("published while the space's rule is closed again: live, stopped here, and not updated", async () => {
+    pod().published = { versionId: "v1" };
+    await openShare();
+    const section = panel().querySelector("[data-public-section]")!;
+    expect(section.getAttribute("data-public-section")).toBe("live");
+    expect(section.textContent).toContain("Published 30 Dec");
+    expect(button("Stop sharing", section)).toBeTruthy();
+    expect(button("Update the copy", section)).toBeFalsy();
+    expect(section.textContent).toContain("it can’t be updated");
+    // It sends nothing now, so no version is named.
+    expect(section.textContent).not.toContain("Sends version");
+    pod().policy = "allowed";
+    h.rev += 1;
+    await act(async () => root.render(<DocumentView id={PAGE} />));
+    await press(button("Share"));
+    await press(button("Share"));
+    expect(button("Update the copy", panel())).toBeTruthy();
   });
 
   it("who may not allow them is told who can", async () => {
@@ -632,21 +659,15 @@ describe("a page whose copy is not all it is here", () => {
 });
 
 describe("what is not sent", () => {
-  it.each([
-    ["look", "how something else looks here"],
-    ["cell", "shown on a board or in another page"],
-  ])(
-    "a page that is a part of something (%s): why, and only its link",
-    async (part, why) => {
-      pod().partOf = part;
-      await openShare();
-      expect(said()).toContain(why);
-      expect(button("Copy link", panel())).toBeTruthy();
-      for (const words of ["Publish a copy", "PDF"])
-        expect(button(words, panel()), words).toBeFalsy();
-      expect(field("Email address")).toBeNull();
-    }
-  );
+  it("a page that is how something else looks: why, and only its link", async () => {
+    pod().partOf = "look";
+    await openShare();
+    expect(said()).toContain("how something else looks here");
+    expect(button("Copy link", panel())).toBeTruthy();
+    for (const words of ["Publish a copy", "PDF"])
+      expect(button(words, panel()), words).toBeFalsy();
+    expect(field("Email address")).toBeNull();
+  });
 
   it("what goes out could not be read: said, with Try again, and nothing offered", async () => {
     pod().sendingFails = true;
@@ -664,5 +685,38 @@ describe("what is not sent", () => {
     expect(said()).toContain("Only the page’s owner or an admin");
     expect(button("PDF", panel())).toBeTruthy();
     expect(button("Publish a copy", panel())).toBeFalsy();
+  });
+});
+
+describe("an older pod, which cannot say what goes out", () => {
+  beforeEach(() => {
+    pod().older = true;
+    pod().policy = "allowed";
+  });
+
+  it("a page somebody wrote keeps its link and its PDF, and nothing reads as an error", async () => {
+    await openShare();
+    expect(button("Copy link", panel())).toBeTruthy();
+    expect(button("PDF", panel())).toBeTruthy();
+    // Not sent blind: what goes out could not be said first.
+    expect(field("Email address")).toBeNull();
+    expect(button("Publish a copy", panel())).toBeFalsy();
+    expect(button("Try again", panel())).toBeFalsy();
+    expect(said()).not.toContain("Couldn’t check what sharing this page sends");
+  });
+
+  it("a page made from a document is shared as it was before", async () => {
+    pod().madeFrom = {
+      documentId: "d0",
+      revision: 1,
+      recipe: { type: "page", template: "report", settings: {} },
+      paper: null,
+    };
+    await openShare();
+    await invite();
+    expect(did("shares.sharePage")).toMatchObject([{ versionId: "v1" }]);
+    await press(button("Publish a copy", panel()));
+    expect(did("shares.publish")).toHaveLength(1);
+    expect(did("documents.saveVersion")).toEqual([]);
   });
 });
