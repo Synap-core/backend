@@ -39,6 +39,7 @@ import {
 import {
   humanizeToken,
   resolveObjectNoun,
+  resolveRecordKind,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
@@ -352,7 +353,7 @@ export function recordValue(
             kind: "ref",
             objectKind: "entity",
             id: ref.id,
-            name: ref.title ?? resolveObjectNoun(ref.type ?? "entity"),
+            name: ref.title ?? resolveRecordKind(ref.type ?? "entity"),
           }
         : null;
     }
@@ -371,7 +372,7 @@ export function recordValue(
         kind: "ref",
         objectKind: "entity",
         id: shape.ref.id,
-        name: shape.ref.title ?? resolveObjectNoun(shape.ref.type ?? "entity"),
+        name: shape.ref.title ?? resolveRecordKind(shape.ref.type ?? "entity"),
       };
     case "text":
       return textValue(shape.text);
@@ -436,7 +437,7 @@ function sideValue(
   isProperty: boolean
 ): RecordValue | null {
   if (key === "profileSlug" && typeof value === "string" && value.trim()) {
-    return { kind: "text", text: resolveObjectNoun(value), long: false };
+    return { kind: "text", text: resolveRecordKind(value), long: false };
   }
   // The record's own code and instructions (a skill's), never a property that
   // happens to be named so: drawn as written, every line, so the reviewer

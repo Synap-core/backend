@@ -178,6 +178,8 @@ import {
   resolveFormerObjectNouns,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 import { installationTitleOf } from "../../services/installations/installation-title.js";
 import {
@@ -4025,6 +4027,8 @@ export function summaryNamesTheObject(
     if (!kind) continue;
     subtract(resolveObjectNoun(kind));
     subtract(resolveObjectNounPlural(kind));
+    subtract(resolveRecordKind(kind));
+    subtract(resolveRecordKindPlural(kind));
     subtract(humanizeToken(kind));
     subtract(kind);
     // A durable summary filed before a kind was renamed spells its OLD noun
@@ -4139,7 +4143,7 @@ export function buildProposalRemoval(params: {
     hasDocument: !!entity.documentId,
     ...(entity.documentId ? { documentId: entity.documentId } : {}),
     roles: uniqueStrings(roleSlugs ?? []).map((slug) =>
-      resolveObjectNoun(slug)
+      resolveRecordKind(slug)
     ),
   };
 }
