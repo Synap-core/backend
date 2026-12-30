@@ -7718,6 +7718,7 @@
                       },
                       "name": { "type": "string" },
                       "account": { "type": ["string", "null"] },
+                      "brokerConnectionId": { "type": "string" },
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
