@@ -174,7 +174,7 @@ export async function resolveProjectPlacement(
       where: eq(focusSessions.id, input.sessionId),
       columns: { projectId: true },
     });
-    if (session?.projectId) {
+    if (session?.projectId === "never") {
       return {
         projectId: session.projectId,
         rung: 2,
