@@ -349,6 +349,8 @@ export interface DeletePackItem {
 export interface DeletePackKindCount {
   kind: string | null;
   count: number;
+  /** The kind's own display name when the request was filed. */
+  name?: string;
 }
 
 /** The records of one space (`id` null: in no space). Named by the reader. */
@@ -439,6 +441,11 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
   // What is shown is what would go: the stored counts speak only for a copy
   // that left its records out (a list row).
   const counted = Array.isArray(pack.items);
+  const kindRows = Array.isArray(pack.kinds) ? pack.kinds : [];
+  const named = (row: DeletePackKindCount): DeletePackKindCount => {
+    const name = kindRows.find((k) => k?.kind === row.kind)?.name;
+    return typeof name === "string" ? { ...row, name } : row;
+  };
   return {
     filedAt: typeof pack.filedAt === "string" ? pack.filedAt : null,
     total:
@@ -446,12 +453,31 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
     kinds:
       !counted && Array.isArray(pack.kinds)
         ? pack.kinds
-        : countDeletePackKinds(items),
+        : countDeletePackKinds(items).map(named),
     spaces: Array.isArray(pack.spaces) ? pack.spaces : [],
     synced: Array.isArray(pack.synced?.providers) ? pack.synced : null,
     items,
     unreadable: raw.length - items.length,
   };
+}
+
+/**
+ * The kinds of the records a many-record request (`entity/update_pack`,
+ * `entity/delete_pack`) touches, each once; null when `action` is no such
+ * request. Its own id is a batch's, so nothing stored names a kind: a limit by
+ * kind must hold for EACH of these. A record with no kind reads as null.
+ */
+export function packKinds(
+  action: string,
+  data: unknown
+): (string | null)[] | null {
+  const kinds =
+    action === DELETE_PACK_PROPOSAL_TYPE
+      ? readDeletePack(data)?.items.map((item) => item.kind)
+      : action === "update_pack"
+        ? readUpdatePackItems(data).items.map((item) => item.subject.kind)
+        : undefined;
+  return kinds?.length ? [...new Set(kinds)] : null;
 }
 
 /**

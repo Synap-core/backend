@@ -24,11 +24,11 @@
  *   the answer ended, the chosen option's value, and the NEXT stage with its
  *   goal, so the run goes on from there.
  *
- * NOT done here, said so nobody reads it in: the pod does not move
- * `currentStage` on the answer. For a run with a subject the step IS the
- * subject's status, which the run moves from the answer (a lead the person
- * dropped must not enter "Pursue"); a stage per turn is the stage runner's
- * (session 1bab9f23).
+ *   THE STAGE (`stage-end-advance.ts`, called when the answer commits):
+ *   an ask that declares `advanceOn` moves the run to the next stage through
+ *   THE stage-move door when the person answers with that value. Any other
+ *   answer, and an ask without `advanceOn`, leaves `currentStage` as it is
+ *   (a lead the person dropped must not enter "Pursue").
  */
 
 import {
@@ -372,6 +372,30 @@ export async function settleStageEndAsk(p: {
 const cut = (s: string) =>
   s.length > CONTEXT_STRING_MAX ? `${s.slice(0, CONTEXT_STRING_MAX - 1)}…` : s;
 
+/** The stage whose raised ask `slotLabel` answers, with the run's stages. */
+export async function findAnsweredStageAsk(p: {
+  runId: string;
+  sessionStages: unknown;
+  raised: readonly string[];
+  slotLabel: string | null | undefined;
+}): Promise<{
+  stages: StoredStage[];
+  index: number;
+  endAsk: PlaybookStageEndAsk;
+} | null> {
+  const label = p.slotLabel?.trim().toLowerCase();
+  if (!label || p.raised.length === 0) return null;
+  const stages = storedStages(await runStages(p.runId, p.sessionStages));
+  for (const [index, s] of stages.entries()) {
+    if (!p.raised.includes(s.key)) continue;
+    const parsed = stageEndAskSchema.safeParse(s.endAsk);
+    if (parsed.success && parsed.data.label.trim().toLowerCase() === label) {
+      return { stages, index, endAsk: parsed.data as PlaybookStageEndAsk };
+    }
+  }
+  return null;
+}
+
 /**
  * The turn context a person's answer to a stage-end ask adds to the woken
  * run turn: which stage it ended, the chosen option's value (an entity id
@@ -385,15 +409,9 @@ export async function stageAskTurnEntries(p: {
   slotLabel: string | null | undefined;
   value?: SlotAnswerValue;
 }): Promise<Array<{ key: string; value: string }>> {
-  const label = p.slotLabel?.trim().toLowerCase();
-  if (!label || p.raised.length === 0) return [];
-  const stages = storedStages(await runStages(p.runId, p.sessionStages));
-  const i = stages.findIndex((s) => {
-    if (!p.raised.includes(s.key)) return false;
-    const parsed = stageEndAskSchema.safeParse(s.endAsk);
-    return parsed.success && parsed.data.label.trim().toLowerCase() === label;
-  });
-  if (i < 0) return [];
+  const found = await findAnsweredStageAsk(p);
+  if (!found) return [];
+  const { stages, index: i } = found;
   const stage = stages[i]!;
   const next = stages[i + 1];
   const entries: Array<{ key: string; value: string }> = [

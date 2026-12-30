@@ -840,12 +840,27 @@ const GOAL_CHECK_GRAMMAR: Proven = [
   ],
 ];
 
+/** Level 6: the person's go answer to a stage-end question moves the run. */
+const STAGE_GO_ANSWER: Proven = [
+  [
+    "a package's stage may say which answer goes on, and one no answer can give is refused",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.test.ts",
+    ["names a declared option, or the write door refuses it"],
+  ],
+  [
+    "the go answer moves the run through the answer door; any other answer leaves it",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.pglite.test.ts",
+    ["$said: the run stands on $stage"],
+  ],
+];
+
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
   3: GOAL_IS_WORKED,
   4: PAGE_HOME,
   5: GOAL_CHECK_GRAMMAR,
+  6: STAGE_GO_ANSWER,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");

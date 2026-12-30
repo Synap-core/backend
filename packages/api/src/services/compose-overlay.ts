@@ -26,6 +26,7 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import "./template-apply/write-template-document-body.js";
 import {
   planItemMoves,
   withoutItemsElsewhere,

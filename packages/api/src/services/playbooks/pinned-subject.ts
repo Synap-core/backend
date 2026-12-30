@@ -6,7 +6,7 @@
  * which reconcile DOES own. This module is pure: the run spine and the update
  * door supply the rows they already loaded.
  */
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import {
   PIN_LIST_CAP,
   PINNED_ENTITY_IDS_KEY,
@@ -149,7 +149,7 @@ export function explainPinnedIdRejection(
     const row = byId.get(id);
     if (!row) return "That record is not available to pin.";
     if (profileSlug && row.type !== profileSlug) {
-      return `This playbook runs on ${resolveObjectNoun(profileSlug)} records. That one is a ${resolveObjectNoun(row.type)}.`;
+      return `This playbook runs on ${resolveRecordKind(profileSlug)} records. That one is a ${resolveRecordKind(row.type)}.`;
     }
   }
   return null;
