@@ -55,6 +55,7 @@ function memberSignal(
     // The cluster's title is its sample's: another member says its own.
     ...(request && !sample ? { title: requestReading(request).heading } : {}),
     ...(request?.createdAt ? { occurredAt: request.createdAt } : {}),
+    ...(request?.class ? { class: request.class } : {}),
     ...(request?.package ? { package: request.package } : {}),
   };
 }
