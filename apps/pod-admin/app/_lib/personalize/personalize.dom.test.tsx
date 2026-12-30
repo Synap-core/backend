@@ -1463,13 +1463,16 @@ describe("Share, on the page", () => {
     expect(h.published).toEqual([]);
   });
 
-  it("says which titles a reader sees of the page's Synap views, and nothing without any", async () => {
-    await openPageShare();
-    expect(panel().querySelector("[data-shown-views]")).toBeNull();
+  it("says which titles a reader sees of the page's Synap views", async () => {
     await openPageShare(undefined, null, ["Bookings", "Staff"]);
     expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
       "titles only: Bookings, Staff"
     );
+  });
+
+  it("says nothing of views on a page without any", async () => {
+    await openPageShare();
+    expect(panel().querySelector("[data-shown-views]")).toBeNull();
   });
 
   it("everything the panel's Share step did: link, one person, end date, public copy, PDF and the other files", async () => {

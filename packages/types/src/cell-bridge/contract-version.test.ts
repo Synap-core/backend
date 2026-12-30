@@ -525,7 +525,7 @@ describe("the frame contract's version", () => {
     ]);
     expect(CELL_BRIDGE_READ_OPS["chat.slashables"]).toEqual(["limit"]);
     expect(CELL_BRIDGE_READ_OPS["users.me"]).toEqual([]);
-    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toContain("id");
     expect(CELL_BRIDGE_READ_OPS["sessions.outputs"]).toEqual(["id"]);
     expect(CELL_BRIDGE_READ_OPS["chat.memberCandidates"]).toEqual([
       "channelId",
@@ -741,6 +741,7 @@ describe("the frame contract at 69", () => {
   it("is at least 69 from a page edited by hand on (its read, and its save by the person)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
     expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id", "large"]);
     expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
     expect(CELL_BRIDGE_WRITE_OPS.save_page).toEqual({
       documentId: "uuid!",
