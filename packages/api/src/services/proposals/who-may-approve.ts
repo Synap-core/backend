@@ -155,7 +155,6 @@ export function mayApprove(args: {
   if (
     inSpace &&
     role &&
-    args.seat.roleApproves !== false &&
     approverSeatRoles({ rung, policy }).includes(role)
   ) {
     return "seat";
