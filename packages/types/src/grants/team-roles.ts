@@ -310,7 +310,7 @@ export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
     return defaultRoleAnswer(role.base, act);
   if (!isRoleAnswer(said)) return "never";
   const max = maxRoleAnswer(role.base, act);
-  return answerWithin(said, max) ? said : max;
+  return said;
 }
 
 /** The stricter of two answers. */
