@@ -297,7 +297,7 @@ export interface RendererBundleDefaults {
    * 66). Its page keeps its own reader; without this cell it only reads.
    */
   slides?: string;
-  /** The cell a person edits a made page in (`contentKind: "document"`, contract 70). */
+  /** The cell a person edits a made page in (`contentKind: "document"`, contract 71). */
   page?: string;
   /** The cells that draw an engine page (`ENGINE_PAGE_DEFAULT_SLOTS`, contract v16). */
   playbook?: string;

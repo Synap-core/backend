@@ -76,7 +76,7 @@ describe("save_slides", () => {
   });
 });
 
-describe("save_page (frame contract 70)", () => {
+describe("save_page (frame contract 71)", () => {
   const page = { documentId: DECK, baseRevision: 3, page: { kind: "page" } };
   const asPage = {
     ...request,
