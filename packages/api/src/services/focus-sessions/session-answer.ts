@@ -1737,6 +1737,13 @@ export async function answerSessionSlot(p: {
    */
   requireOpenAsk?: boolean;
   /**
+   * A REPLY in a document's comment thread (`answerFromThread`): read as a
+   * room reply is. Under a yes / no, a typed yes or no stands for that tap,
+   * and other words stay conversation (`other_not_allowed`): the person's own
+   * words ("Other…") come from the card.
+   */
+  fromReply?: boolean;
+  /**
    * The `askVersion` of the card the person answered (the card's or slot's;
    * absent there = 1). A revised question refuses (`ask_revised`), here
    * before anything is granted or posted, and again under the lock.
@@ -1817,9 +1824,24 @@ export async function answerSessionSlot(p: {
         }
       : undefined;
 
+  const replyYesNo =
+    p.fromReply && !pending && ask?.mode === "confirm" && p.value === undefined
+      ? typedYesNo(p.text ?? "")
+      : undefined;
+  if (replyYesNo === null) {
+    return {
+      status: "ask_invalid",
+      code: "other_not_allowed",
+      message:
+        "A reply in words under a yes / no stays conversation: answer yes or no, or use the card's Other….",
+    };
+  }
   const resolved = pending
     ? resolveAnswer(ask, pending.value, pending.text)
-    : resolveAnswer(ask, p.value, p.text);
+    : replyYesNo !== undefined
+      ? // The tap it stands for: its summary, never "Yes — yes".
+        resolveAnswer(ask, { type: "confirm", confirmed: replyYesNo }, "")
+      : resolveAnswer(ask, p.value, p.text);
   if ("refused" in resolved) return resolved.refused;
   let summary = pending ? pending.text : resolved.text;
   const value = resolved.value;
