@@ -23,7 +23,6 @@ import {
   WORKER_MAX_PENDING_APPROVALS_CEILING,
   WORKER_SKIP_REASONS,
   isCreatedActivatorKey,
-  isFinishedCategory,
   isLinkActivatorKey,
   isScheduleActivatorKey,
   skippedByOnly,
@@ -45,6 +44,10 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import {
+  isTerminalLifecycleCategory,
+  type LifecycleCategory,
+} from "@synap-core/types/lifecycle";
 import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
@@ -474,21 +477,30 @@ export async function executePlaybookRun(
     };
   }
 
-  // ── BORN FINISHED: a `created` start leaves out a record that came in done. ─
-  // A paid invoice added to the books files no "Bill a client". The `created`
-  // fact carries no field values (`loadCreationJudgingData`), so the category is
-  // read off the record at fire time: its own status column for a record, the
-  // role row's for a role attach (the event carries the facet id). A record with
-  // no lifecycle, or an unknown category, starts as before. `enters_status` is a
-  // different start and is not judged here; a person's manual run never reaches
-  // this step's worker branch.
+  // ── ALREADY FINISHED: a `created` start leaves out a finished record. ─────
+  // A paid invoice added to the books files no "Bill a client"; one moved to a
+  // finished status (`done` / `lost`) before this check is left out too: the work
+  // is done. The STORED `entity.create.completed` event carries `status` and
+  // `statusCategory` (the entity row, `BaseRepository.emitCompleted`), but the
+  // payload DISPATCHED to automations does not: the create door owes it with
+  // `data: { profileSlug, title, source }` (`routers/entities/create.ts`, `oweEvent`)
+  // and `owedSideEffect` (`events/src/owed-events.ts`) hands the matcher that
+  // `data` only. So the category is read off the record here: its own column for a
+  // record, the role row's for a role attach (the fact carries the facet id). No
+  // lifecycle, or an unknown category, starts as before. `enters_status` is a
+  // different start and is not judged here.
   if (
     isCreatedActivatorKey(data.worker?.key) &&
-    isFinishedCategory(await bornStatusCategory(context, subjectStatusCategory))
+    isTerminalLifecycleCategory(
+      (await finishedCheckCategory(
+        context,
+        subjectStatusCategory
+      )) as LifecycleCategory | null
+    )
   ) {
     return {
       status: "skipped",
-      reason: WORKER_SKIP_REASONS.bornFinished,
+      reason: WORKER_SKIP_REASONS.alreadyFinished,
     };
   }
 
@@ -954,12 +966,12 @@ function batchOf(payload: Record<string, unknown>): {
 }
 
 /**
- * The status category a `created` start's record came in with: the record's
+ * The status category a `created` start's record has now: the record's
  * own column for `entity.create.completed`, the role row's for
  * `entity_facet.attach.completed` (its fact carries the facet id, and only the
  * status key, not its category). Anything else: unknown (`null`).
  */
-async function bornStatusCategory(
+async function finishedCheckCategory(
   context: StepContext,
   recordCategory: string | null
 ): Promise<string | null> {

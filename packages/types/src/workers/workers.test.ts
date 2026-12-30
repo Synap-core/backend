@@ -70,8 +70,8 @@ describe("worker skip reasons", () => {
     expect(humanizeToken(WORKER_SKIP_REASONS.approvalsBacklog)).toBe(
       "Approvals backlog"
     );
-    expect(humanizeToken(WORKER_SKIP_REASONS.bornFinished)).toBe(
-      "Born finished"
+    expect(humanizeToken(WORKER_SKIP_REASONS.alreadyFinished)).toBe(
+      "Already finished"
     );
     expect(humanizeToken(WORKER_TARGET_REASONS.movedByPerson)).toBe(
       "Moved by person"

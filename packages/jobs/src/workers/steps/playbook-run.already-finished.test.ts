@@ -1,7 +1,8 @@
 /**
- * A `created` start leaves out a record that came in FINISHED (status category
- * `done` or `lost`): a paid invoice added to the books files no "Bill a
- * client". `enters_status` is a different start and is not judged by it.
+ * A `created` start leaves out a record that is already FINISHED (status
+ * category `done` or `lost`), born so or moved so before the check: a paid
+ * invoice added to the books files no "Bill a client". `enters_status` is a
+ * different start and is not judged by it.
  *
  * SEAM: the real step (`executePlaybookRun`) with the record and the role row
  * read from a stubbed `db.query`, the runner and the propose door recorded, as
@@ -125,9 +126,9 @@ beforeEach(() => {
   h.facet = null;
 });
 
-describe("a created start leaves out a record born finished", () => {
+describe("a created start leaves out a record already finished", () => {
   it.each(["open", "active", "paused"])(
-    "born %s: files its one proposal",
+    "%s: files its one proposal",
     async (category) => {
       h.subject = invoice(category);
       const out = await step(CREATED_WORKER, CREATE_EVENT);
@@ -137,11 +138,11 @@ describe("a created start leaves out a record born finished", () => {
   );
 
   it.each(["done", "lost"])(
-    "born %s: files nothing and starts nothing, skipped by name",
+    "%s: files nothing and starts nothing, skipped by name",
     async (category) => {
       h.subject = invoice(category);
       const out = await step(CREATED_WORKER, CREATE_EVENT);
-      expect(out).toEqual({ status: "skipped", reason: "born_finished" });
+      expect(out).toEqual({ status: "skipped", reason: "already_finished" });
       expect(h.proposals).toBe(0);
       expect(h.runs).toHaveLength(0);
     }
@@ -174,7 +175,10 @@ describe("a created start leaves out a record born finished", () => {
       { ...CREATED_WORKER, key: "created#0a1b2c3d" },
       CREATE_EVENT
     );
-    expect(out).toMatchObject({ status: "skipped", reason: "born_finished" });
+    expect(out).toMatchObject({
+      status: "skipped",
+      reason: "already_finished",
+    });
   });
 
   it("a run that is not a creation (no event) is not judged", async () => {
@@ -189,7 +193,7 @@ describe("a role attached finished reads the role row", () => {
     h.subject = invoice("open");
     h.facet = { statusCategory: "done" };
     const out = await step(CREATED_WORKER, ATTACH_EVENT);
-    expect(out).toEqual({ status: "skipped", reason: "born_finished" });
+    expect(out).toEqual({ status: "skipped", reason: "already_finished" });
     expect(h.proposals).toBe(0);
   });
 
