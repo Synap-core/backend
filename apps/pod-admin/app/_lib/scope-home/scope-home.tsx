@@ -246,8 +246,6 @@ function DrawnHome({
   scope,
   control,
   projectFilter = null,
-  holdForFilter = false,
-  onShowAll,
   unbound,
   mapHref = null,
   read,
@@ -278,10 +276,6 @@ function DrawnHome({
    * page ignores it.
    */
   projectFilter?: string | null;
-  /** The filter is being validated: draw the skeleton, not the unfiltered cell. */
-  holdForFilter?: boolean;
-  /** "Show all": clear the filter. Offered when the pod cannot narrow the cell. */
-  onShowAll?: () => void;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = read;
@@ -305,7 +299,6 @@ function DrawnHome({
       // Plain words, never the renderer's step: the Home could not be read.
       return <HomeReadFailed failure={home.failure} onRetry={home.retry} />;
     case "cell":
-      if (holdForFilter) return <RendererSkeleton fill subject="cell" />;
       if (projectFilter && refusedFor === projectFilter) {
         // The pod will not narrow this cell: say so, never a blank.
         return (
@@ -322,11 +315,6 @@ function DrawnHome({
                 {t("home.filter.refused.body")}
               </p>
             </div>
-            {onShowAll && (
-              <Button size="sm" variant="flat" onPress={onShowAll}>
-                {t("home.filter.showAll")}
-              </Button>
-            )}
           </section>
         );
       }

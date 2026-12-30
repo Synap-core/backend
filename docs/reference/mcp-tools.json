@@ -17062,7 +17062,13 @@
           "required": false,
           "description": "Optional: the rules of this space."
         },
-        { "name": "standingVersion", "type": "string", "required": false }
+        { "name": "standingVersion", "type": "string", "required": false },
+        {
+          "name": "author",
+          "type": "string",
+          "required": false,
+          "description": "Only rules your person wrote."
+        }
       ],
       "inputSchema": {
         "type": "object",
@@ -17075,7 +17081,12 @@
             "description": "Optional: the rules of this space.",
             "type": "string"
           },
-          "standingVersion": { "type": "string" }
+          "standingVersion": { "type": "string" },
+          "author": {
+            "description": "Only rules your person wrote.",
+            "type": "string",
+            "const": "me"
+          }
         }
       }
     },

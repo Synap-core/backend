@@ -30,6 +30,7 @@ const PAGE = "55555555-5555-4555-8555-555555555555";
 const LOOKS = "profiles.getEffectiveRenderers";
 
 const h = vi.hoisted(() => ({
+  /** By door; a function answers by what it is asked. */
   answers: {} as Record<string, unknown>,
   /** Reads that never answer, and reads that fail. */
   held: new Set<string>(),
@@ -60,9 +61,9 @@ vi.mock("../../../../lib/trpc", () => {
             error: null,
           });
         if (key === "useQuery")
-          return (_input: unknown, opts?: { enabled?: boolean }) =>
+          return (input: unknown, opts?: { enabled?: boolean }) =>
             useQuery({
-              queryKey: [path],
+              queryKey: [path, input],
               enabled: opts?.enabled,
               retry: false,
               queryFn: async () => {
@@ -72,7 +73,8 @@ vi.mock("../../../../lib/trpc", () => {
                 await new Promise((r) => setTimeout(r, 2));
                 h.underWay--;
                 if (h.failing.has(path)) throw new Error("sample failure");
-                return h.answers[path] ?? null;
+                const answer = h.answers[path] ?? null;
+                return typeof answer === "function" ? answer(input) : answer;
               },
             });
         return door(path ? `${path}.${String(key)}` : String(key));
@@ -343,6 +345,30 @@ describe("a playbook a page was chosen for", () => {
     h.search = "version=normal";
     await open();
     expect(body()?.dataset.normalBody).toBe(DEFAULT_CELL);
+  });
+
+  it("a page its space's template gave the kind opens the same way: that cell lives in the space", async () => {
+    const TEMPLATE_CELL = "cell:sales:playbook-page";
+    h.answers[LOOKS] = looks(null, TEMPLATE_CELL);
+    h.answers["renderers.status"] = (asked?: { workspaceId?: string }) => ({
+      ...STATUS,
+      installed:
+        asked?.workspaceId === SPACE
+          ? [
+              ...STATUS.installed,
+              { ...STATUS.installed[1]!, key: TEMPLATE_CELL },
+            ]
+          : STATUS.installed,
+    });
+    await open();
+    expect(page()?.dataset.ownCell).toBe(TEMPLATE_CELL);
+    expect(host.querySelector("header")).toBeNull();
+    expect(link()?.getAttribute("href")).toBe("/processes/x?version=normal");
+    // In a pod where that cell is not installed, the kind's page is as before.
+    h.answers["renderers.status"] = STATUS;
+    await open();
+    expect(page()).toBeNull();
+    expect(words()).toContain("Who may run it");
   });
 
   it("the pack's own default cell is no choice, even bound to the kind", async () => {

@@ -16,10 +16,12 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
  * `LEFT` is the ONE list of the pages that do not, each with its reason; an
  * entry whose page goes through the rule fails here.
  *
+ * A console page that draws a Home (`<ScopeHome`) goes through it too, or is
+ * in `OTHER_HOMES` with its reason.
+ *
  * Not seen: a console route that draws an object without any of these files,
  * and a decision made through a helper that uses none of the names in
- * `DECIDES`. One is still to move: a space's own console page,
- * `app/(admin)/workspaces/[id]` (its Home is filtered by project there).
+ * `DECIDES`.
  */
 
 const APP = join(fileURLToPath(new URL(".", import.meta.url)), "..", "app");
@@ -49,6 +51,13 @@ const MAY_DECIDE: Record<string, string> = {
   "map-view.tsx": "its normal version's Home tab: the invitation, Change Home",
   "project-view.tsx":
     "its normal version's Home tab: the invitation, Change Home",
+};
+
+/** Console files that draw a Home which is not the page of one object. */
+const OTHER_HOMES: Record<string, string> = {
+  [join("kinds", "_lib", "kind-page.tsx")]: "a kind's, beside its records",
+  [join("projects", "[id]", "spaces", "[spaceId]", "page.tsx")]:
+    "a space's, narrowed to one project",
 };
 
 const DECIDES =
@@ -83,6 +92,20 @@ describe("an object's page and its normal version: one rule", () => {
   it("every object page goes through it, or is listed as left with a reason", () => {
     const without = PAGES.filter((page) => !usesTheRule(page)).map(nameOf);
     expect(without.sort()).toEqual(Object.keys(LEFT).sort());
+  });
+
+  it("every console page that draws a Home goes through it, or says why not", () => {
+    const admin = join(APP, "(admin)");
+    const drawing = (
+      readdirSync(admin, { recursive: true, encoding: "utf8" }) as string[]
+    )
+      .filter((f) => /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f))
+      .filter((f) => /<ScopeHome\b/.test(read(join(admin, f))));
+    expect(drawing).toContain(join("workspaces", "[id]", "page.tsx"));
+    const without = drawing.filter(
+      (f) => !/<ObjectVersions\b/.test(read(join(admin, f)))
+    );
+    expect(without.sort()).toEqual(Object.keys(OTHER_HOMES).sort());
   });
 
   it("no object view decides beside it", () => {

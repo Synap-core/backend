@@ -123,14 +123,12 @@ export const en = {
   "home.open": "Open {title}",
   "home.untitled": "the page",
   // The project filter of a space's Home (a menu in the page header).
-  "home.filter.all": "All projects",
-  "home.filter.label": "Show this space’s Home for one project",
+  "home.filter.open": "For one project",
+  "home.filter.label": "See this space for one of its projects",
   "home.filter.failed": "The projects couldn’t be loaded.",
   "home.filter.refused.title": "This view can’t be narrowed to a project",
   "home.filter.refused.body":
     "It only shows the whole space. Show all to see it again.",
-  "home.filter.showAll": "Show all",
-  "home.filter.mapNote": "The map below shows the whole space, not {project}.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -240,15 +238,12 @@ export const fr: Catalog<typeof en> = {
   "home.copyDetails": "Copier les détails",
   "home.open": "Ouvrir {title}",
   "home.untitled": "la page",
-  "home.filter.all": "Tous les projets",
-  "home.filter.label": "Afficher l’accueil de cet espace pour un seul projet",
+  "home.filter.open": "Pour un projet",
+  "home.filter.label": "Voir cet espace pour un de ses projets",
   "home.filter.failed": "Les projets n’ont pas pu être chargés.",
   "home.filter.refused.title": "Cette vue ne peut pas être limitée à un projet",
   "home.filter.refused.body":
     "Elle n’affiche que l’espace entier. Affichez tout pour la retrouver.",
-  "home.filter.showAll": "Tout afficher",
-  "home.filter.mapNote":
-    "La carte ci-dessous montre l’espace entier, pas seulement {project}.",
 };
 
 export const SCOPE_HOME_CATALOGS = { en, fr };

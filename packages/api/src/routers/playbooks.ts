@@ -199,6 +199,7 @@ import {
 import { loadVisibleEntitiesById } from "../services/playbooks/pinned-subject-query.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { assertKnownProfileSlug } from "../utils/assert-known-profile-slug.js";
+import { assertStatusesAreOptions } from "../services/playbooks/assert-status-options.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
@@ -916,6 +917,8 @@ export async function assertRevisedPlaybookPayload(
     subjectProfile?: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    activators?: unknown;
   };
   await assertPlaybookDefinitionWritable(
     database,
@@ -925,6 +928,13 @@ export async function assertRevisedPlaybookPayload(
       subjectProfile: data.subjectProfile,
       criteria: data.criteria,
       metadata: data.metadata,
+      stages: data.stages,
+      activators: data.activators,
+      // An update names its row's space; a pending create's payload may carry
+      // it (else the kind is read as the pod sees it, pod-wide first).
+      workspaceId:
+        previous?.workspaceId ??
+        (typeof payload.workspaceId === "string" ? payload.workspaceId : null),
     },
     previous
   );
@@ -1753,6 +1763,10 @@ async function assertSubjectProfileResolves(
  * pending playbook proposal (the shared revise core), so a bad definition is
  * refused with the same message wherever it is written:
  *   - a `subjectProfile` the write carries must name a kind that resolves;
+ *   - a status the write names (a stage's `subjectStatus` / `onApproved`, an
+ *     activator's `status`) must be an option of the kind's declared
+ *     lifecycle, judged over what this write INTRODUCES
+ *     (see {@link assertStatusesAreOptions});
  *   - the goal's placeholders must be declared in `params` — over the MERGED
  *     row (`previous` = the stored row on update), and only for what this
  *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared});
@@ -1772,12 +1786,19 @@ export async function assertPlaybookDefinitionWritable(
     subjectProfile?: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    /** The top-level spelling, when the write is not yet folded (a revision). */
+    activators?: unknown;
+    /** The space it is written in: its own profile of a kind wins. */
+    workspaceId?: string | null;
   },
   previous?: {
     goalTemplate: unknown;
     params: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    subjectProfile?: unknown;
   },
   /** The writer, whose floor a dedicated record is read under. */
   reader?: { userId: string }
@@ -1785,6 +1806,11 @@ export async function assertPlaybookDefinitionWritable(
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
   }
+  await assertStatusesAreOptions({
+    write,
+    previous,
+    workspaceId: write.workspaceId,
+  });
   if (write.criteria !== undefined || write.metadata !== undefined) {
     // An update's `metadata` is a PATCH merged onto the stored bag.
     const stored =
@@ -2541,6 +2567,8 @@ export const playbooksRouter = router({
           subjectProfile: input.subjectProfile,
           criteria: input.criteria,
           metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: ctx.workspaceId,
         },
         undefined,
         { userId: ctx.userId }
@@ -3033,6 +3061,8 @@ export const playbooksRouter = router({
           subjectProfile: input.subjectProfile,
           criteria: input.criteria,
           metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: existing.workspaceId,
         },
         existing,
         { userId: ctx.userId }
