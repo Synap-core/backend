@@ -278,7 +278,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 71: printed by this test in backend#3187's draft run.
   71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
   // 72: printed by this test on the devbox, on top of #3187.
-  72: "PENDING",
+  72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
 };
 
 describe("the frame contract's version", () => {
