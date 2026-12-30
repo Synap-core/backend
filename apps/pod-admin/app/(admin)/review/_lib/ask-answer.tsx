@@ -138,7 +138,7 @@ import {
   type ConnectWait,
 } from "./provide-connect";
 import { useStartSignIn } from "../../../_lib/connect/provider-connect";
-import { AskContext } from "./ask-context";
+import { AskAboutLine, AskContext } from "./ask-context";
 import { AskDrafts } from "./ask-draft";
 import {
   RADIO_CARD,
@@ -507,6 +507,7 @@ function AskAnswerCard({
       {showContext && view.context && (
         <AskContext context={view.context} clamp />
       )}
+      <AskAboutLine about={view.about} />
       {view.claimedDone && (
         <p className="type-caption text-foreground/80">
           {rt("ask.claimedDone")}
@@ -794,11 +795,14 @@ function AskAnswerCard({
             }
             depth={depthBlock}
           >
-            {((showContext && view.context) || view.claimedDone) && (
+            {((showContext && view.context) ||
+              view.about ||
+              view.claimedDone) && (
               <div className="flex flex-col gap-2">
                 {showContext && view.context && (
                   <AskContext context={view.context} clamp />
                 )}
+                <AskAboutLine about={view.about} />
                 {view.claimedDone && (
                   <p className="type-caption text-foreground/80">
                     {rt("ask.claimedDone")}
