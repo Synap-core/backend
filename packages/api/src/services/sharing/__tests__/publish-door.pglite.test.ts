@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   gateCalls: [] as Array<Record<string, unknown>>,
+  /** Called when a page's declared read runs, before it does. */
+  onRead: null as null | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -80,6 +82,17 @@ vi.mock("../../../utils/permission-check.js", async () => {
   };
 });
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+vi.mock("../../surfaces/frame-read.js", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../surfaces/frame-read.js")>();
+  return {
+    ...real,
+    frameRead: async (...args: Parameters<typeof real.frameRead>) => {
+      await h.onRead?.();
+      return real.frameRead(...args);
+    },
+  };
+});
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
@@ -780,6 +793,278 @@ describe("Hub REST doors", () => {
     const [row] = (await publicRow(E_REST)).filter((x) => x.id === pb.shareId);
     expect(row!.revoked_at).toBeTruthy();
   });
+});
+
+describe("an approved publication is the one that was reviewed", () => {
+  const W2 = randomUUID();
+  const OTHER_DOC = randomUUID();
+  /** The agent's key: without one, none of its page's reads would run. */
+  const KEY = randomUUID();
+  /** A policy whose public fields are these. */
+  const showing = (fields: string[]) => ({
+    ...ALLOW_ENTITY_PUBLIC,
+    kinds: {
+      ...ALLOW_ENTITY_PUBLIC.kinds,
+      entity: {
+        ...ALLOW_ENTITY_PUBLIC.kinds.entity,
+        public: { ...ALLOW_ENTITY_PUBLIC.kinds.entity.public, fields },
+      },
+    },
+  });
+  const addVersion = async (doc: string, version: number, body: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id, created_at) values ($1,$2,$3,$4,'human',$5,now())`,
+      [id, doc, version, body, A]
+    );
+    return id;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'W2',$2,'{}'::jsonb)`,
+      [W2, A]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), W2, A]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision) values ($1,$2,$3,'Other','markdown',1,1)`,
+      [OTHER_DOC, A, W]
+    );
+    await addVersion(OTHER_DOC, 1, "another body");
+    await q(
+      `insert into api_keys (id, user_id, key_name, key_prefix, key_hash, key_type, is_active, usage_count) values ($1,$2,'agent','synap_','h1','hub_inbound',true,0)`,
+      [KEY, AG]
+    );
+    await q(
+      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, created_by) values (gen_random_uuid(),$1,$2,$3,ARRAY['entity.read'],$3)`,
+      [KEY, AG, A]
+    );
+    for (const workspaceId of [W, W2]) {
+      await human(A).setPolicy({ workspaceId, policy: ALLOW_ENTITY_PUBLIC });
+    }
+  });
+
+  /** An agent asks to publish a record of its own, with a page as its body. */
+  const asked = async () => {
+    const doc = randomUUID();
+    const entity = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, mime_type, metadata, current_version, content_revision) values ($1,$2,$3,'Page','html','text/html','{"reads":[]}'::jsonb,1,1)`,
+      [doc, A, W]
+    );
+    const version = await addVersion(doc, 1, "<p>seen</p>");
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id, properties) values ($1,$2,$3,'Offer',$4,'{"tagline":"Hi","secretNote":"mine"}'::jsonb)`,
+      [entity, A, W, doc]
+    );
+    const res = await agent.publish({
+      resourceType: "entity",
+      resourceId: entity,
+    });
+    expect(res.status).toBe("proposed");
+    const payload = h.gateCalls.at(-1)!.data as Record<string, unknown>;
+    return { doc, entity, version, payload };
+  };
+  const approve = (payload: unknown) => {
+    const proposalId = randomUUID();
+    return proposalExecRegistry.resolve("share/create", "create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "share",
+        proposalType: "create",
+        data: { data: payload },
+        subjectUserId: A,
+        agentUserId: AG,
+        apiKeyId: KEY,
+        workspaceId: W,
+      },
+      userId: A,
+      input: { proposalId },
+      deps: { emitProposalReviewed: vi.fn(), reportProposalOutcome: vi.fn() },
+    } as never);
+  };
+  const refusedAsChanged = async (payload: unknown, entity: string) => {
+    expect(await errOf(approve(payload))).toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/changed since.*ask to publish it again/),
+    });
+    expect(await publicRow(entity)).toHaveLength(0);
+  };
+
+  it("the request says which version, which name and which fields", async () => {
+    const { version, payload } = await asked();
+    expect(payload).toMatchObject({
+      versionId: version,
+      versionNumber: 1,
+      versionReleased: false,
+      publicTitle: "Offer",
+      publicFields: ["tagline", "title"],
+    });
+    expect(JSON.stringify(payload)).not.toContain("mine");
+  });
+
+  it("text saved, or released, since is not published: the version that was asked is", async () => {
+    const { doc, entity, version, payload } = await asked();
+    const later = await addVersion(doc, 2, "<p>never seen</p>");
+    await q(`update document_versions set kind='release' where id=$1`, [later]);
+    await q(`update documents set released_version_id=$2 where id=$1`, [
+      doc,
+      later,
+    ]);
+    expect(await approve(payload)).toMatchObject({ success: true });
+    const [row] = await publicRow(entity);
+    expect(row).toMatchObject({
+      state: "published",
+      published_document_version_id: version,
+    });
+    // By hand, the owner publishes what is there now, as before.
+    await human(A).publish({ resourceType: "entity", resourceId: entity });
+    expect((await publicRow(entity))[0]).toMatchObject({
+      published_document_version_id: later,
+    });
+  });
+
+  it("a record that had no text when it was asked publishes none", async () => {
+    const entity = randomUUID();
+    const doc = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision) values ($1,$2,$3,'Empty','markdown',1,1)`,
+      [doc, A, W]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id, properties) values ($1,$2,$3,'Bare',$4,'{}'::jsonb)`,
+      [entity, A, W, doc]
+    );
+    await agent.publish({ resourceType: "entity", resourceId: entity });
+    const payload = h.gateCalls.at(-1)!.data;
+    await addVersion(doc, 1, "never seen");
+    await approve(payload);
+    expect((await publicRow(entity))[0]).toMatchObject({
+      published_document_version_id: null,
+    });
+    expect(payload).toMatchObject({ versionId: null });
+  });
+
+  it.each([
+    ["its name", `update entities set title='Salaries' where id=$1`],
+    [
+      "a public field's value",
+      `update entities set properties = properties || '{"tagline":"Other"}'::jsonb where id=$1`,
+    ],
+    [
+      "one more public field",
+      `update entities set properties = properties || '{"price":9}'::jsonb where id=$1`,
+    ],
+    [
+      "one public field fewer",
+      `update entities set properties = properties - 'tagline' where id=$1`,
+    ],
+    ["its space", `update entities set workspace_id='${W2}' where id=$1`],
+    [
+      "its document",
+      `update entities set document_id='${OTHER_DOC}' where id=$1`,
+    ],
+    [
+      "the space its page reads in",
+      `update documents set workspace_id='${W2}' where id=(select document_id from entities where id=$1)`,
+    ],
+    [
+      "what its page reads",
+      `update documents set metadata='{"reads":[{"op":"entities.list","params":{"profileSlug":"deal"}}]}'::jsonb where id=(select document_id from entities where id=$1)`,
+    ],
+    [
+      "its page's reads no longer declared",
+      `update documents set metadata='{}'::jsonb where id=(select document_id from entities where id=$1)`,
+    ],
+  ])("refuses a record that changed since: %s", async (_what, change) => {
+    const { entity, payload } = await asked();
+    await q(change, [entity]);
+    await refusedAsChanged(payload, entity);
+  });
+
+  it("refuses when the space shows another field to the public since", async () => {
+    const { entity, payload } = await asked();
+    await human(A).setPolicy({
+      workspaceId: W,
+      policy: showing(["title", "tagline", "secretNote"]),
+    });
+    try {
+      await refusedAsChanged(payload, entity);
+    } finally {
+      await human(A).setPolicy({ workspaceId: W, policy: ALLOW_ENTITY_PUBLIC });
+    }
+  });
+
+  it("reads changed for the approval and put back while they run: refused, and none runs", async () => {
+    const { doc, entity, payload } = await asked();
+    const declare = (reads: unknown[]) =>
+      q(`update documents set metadata=$2::jsonb where id=$1`, [
+        doc,
+        JSON.stringify({ reads }),
+      ]);
+    await declare([{ op: "entities.list", params: { profileSlug: "deal" } }]);
+    let ran = 0;
+    h.onRead = async () => {
+      ran += 1;
+      await declare([]);
+    };
+    try {
+      await refusedAsChanged(payload, entity);
+      expect(ran).toBe(0);
+      // Not for want of a read: by hand, the same page's read runs.
+      await human(A).publish({ resourceType: "entity", resourceId: entity });
+      expect(ran).toBe(1);
+    } finally {
+      h.onRead = null;
+    }
+  });
+
+  it("refuses a page whose request does not hold what it reads", async () => {
+    const { entity, payload } = await asked();
+    const { pageFingerprint: _gone, ...rest } = payload;
+    await refusedAsChanged(rest, entity);
+  });
+
+  it("refuses when its text became a page, or stopped being one, since", async () => {
+    const { doc, entity, payload } = await asked();
+    await q(
+      `update documents set type='markdown', mime_type='text/markdown' where id=$1`,
+      [doc]
+    );
+    await refusedAsChanged(payload, entity);
+  });
+
+  it("refuses when the version that was asked is gone", async () => {
+    const { entity, version, payload } = await asked();
+    await q(`delete from document_versions where id=$1`, [version]);
+    await refusedAsChanged(payload, entity);
+  });
+
+  it("a field nobody outside sees may change", async () => {
+    const { entity, payload } = await asked();
+    await q(
+      `update entities set properties = properties || '{"secretNote":"new"}'::jsonb where id=$1`,
+      [entity]
+    );
+    expect(await approve(payload)).toMatchObject({ success: true });
+    expect(await publicRow(entity)).toHaveLength(1);
+  });
+
+  it.each(["publicationFingerprint", "versionId"])(
+    "a request without its %s is refused, and says to ask again",
+    async (missing) => {
+      const { entity, payload } = await asked();
+      const { [missing]: _gone, ...rest } = payload;
+      expect(await errOf(approve(rest))).toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: expect.stringMatching(/ask to publish it again/),
+      });
+      expect(await publicRow(entity)).toHaveLength(0);
+    }
+  );
 });
 
 describe("tightening the policy never retracts what is already published", () => {

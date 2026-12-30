@@ -1186,6 +1186,46 @@ describe("rotate + disable", () => {
       await human(A).setEnabled({ formId, enabled: true });
     }
   });
+
+  it("the owner seated in the space switches it off, when the person it names holds no seat", async () => {
+    const seats = async (a: string | null, b: string) => {
+      await q(`delete from workspace_members where workspace_id=$1`, [W]);
+      for (const [user, role] of [
+        [A, a],
+        [B, b],
+      ])
+        if (role)
+          await q(
+            `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+            [randomUUID(), W, user, role]
+          );
+    };
+    const status = async () =>
+      (
+        await q<{ status: string }>(`select status from tools where id=$1`, [
+          formId,
+        ])
+      ).rows[0]!.status;
+    try {
+      // Both seated: the person named decides alone.
+      await seats("owner", "owner");
+      expect(
+        await errOf(human(B).setEnabled({ formId, enabled: false }))
+      ).toMatchObject({ code: "FORBIDDEN" });
+      expect(await status()).toBe("active");
+
+      await seats(null, "owner");
+      expect(
+        await errOf(human(A).setEnabled({ formId, enabled: false }))
+      ).toMatchObject({ code: "FORBIDDEN" });
+      expect(await status()).toBe("active");
+      await human(B).setEnabled({ formId, enabled: false });
+      expect(await status()).toBe("inactive");
+    } finally {
+      await seats("owner", "editor");
+      await human(A).setEnabled({ formId, enabled: true });
+    }
+  });
 });
 
 describe("expiry: the sweeper honours expires_at for GUEST proposals only", () => {

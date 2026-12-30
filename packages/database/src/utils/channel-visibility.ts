@@ -11,32 +11,24 @@
  *
  *   1. they OWN it (`channels.userId = me`), OR
  *   2. they are an explicit member (a `channel_members` row), OR
- *   3. it is a SHARED-type channel (external / agent_collab / group) that lives
- *      in a workspace the caller BELONGS to (member of, or owner of) — so a
- *      client channel mirrored into a workspace is visible to everyone who
- *      actually belongs to that workspace, WITHOUT exposing other users'
- *      private threads / personal channels. A conversation BOUND TO A PERSON
- *      is not a team channel even when it carries a workspace (every creator
- *      stamps one): branch 6 decides it, whatever its workspace, OR
+ *   3. it is a SHARED-type channel (agent_collab / group / an outside channel
+ *      treated as its space's) that lives in a workspace the caller BELONGS to
+ *      (member of, or owner of), OR
  *   4. it is a SHARED-type channel with a NULL workspace — a "pod-wide-shared"
- *      channel (e.g. a Discord bridge inbound not pinned to any single
- *      workspace). A NULL-workspace SHARED channel is a genuine pod-wide global
- *      (team-visible), distinguished from a personal NULL-workspace channel
- *      purely by channelType — personal channels stay branch-1 owner-only.
- *      A PERSON'S CONVERSATION is not pod-wide (founder decision d7,
- *      2026-11-03, channels wave d00cd2ac): see branch 6.
- *   6. it is a PERSON'S CONVERSATION bound to its person (an EXTERNAL channel,
- *      `contextObjectType = 'entity'`), in a workspace or not, whose person the
- *      caller may READ — the channel follows its person, as for an app key
- *      (decision d3, `grant-read.ts` `channelFollowsEntityWhere`) and as an
- *      object room follows its object. It uses the SAME registered entity
- *      floor as branch 5, and it is carved OUT of branches 3 and 4: a member
- *      of the channel's workspace who cannot read the person does not see it.
- *      A space-less conversation bound to no person (a DM whose sender was not
- *      identified yet, `metadata.accountId`) is its owner's and its members'
- *      only. An EXTERNAL channel bound to no person keeps branch 3 (in a
- *      workspace) or 4 (space-less, neither person nor account: a Discord
- *      bridge, a team feed).
+ *      channel, distinguished from a personal NULL-workspace channel purely by
+ *      its type — personal channels stay branch-1 owner-only. The pod's
+ *      members read it (`wholePodReaderWhere`), not whoever has only a seat in
+ *      one space or a project, OR
+ *   5. it is an object room whose object they may read (below), OR
+ *   6. it is an outside channel treated as part of the record it is filed on,
+ *      and they may read that record (by branch 5's registered floors).
+ *
+ * AN OUTSIDE CONVERSATION IS PRIVATE (founder decision eff3f76e, 2026-12-26,
+ * "Only what is shared"). An EXTERNAL channel stays with whoever has it: its owner (1) and its
+ * roster (2). Reading the person it is with, or belonging to the workspace it is
+ * stamped with, opens nothing. What is treated otherwise (a Discord server's
+ * room, a meeting's transcript) is named in ONE place, `outside-conversations.ts`;
+ * this rule asks it and names no source.
  *
  * Branch 3 deliberately does NOT use `userVisibleWhere` — that helper also
  * matches pod-visible workspaces, which would leak shared channels to pod-wide
@@ -106,17 +98,27 @@ import {
 } from "drizzle-orm";
 import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 import { channels, channelMembers, ChannelType } from "../schema/channels.js";
+import { projectMembers } from "../schema/project-members.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
 import { entities } from "../schema/entities.js";
 import { documents } from "../schema/documents.js";
+import { projectTracks } from "../schema/project-tracks.js";
 import type { db as Db } from "../client-pg.js";
-import { podGuestWhere, podSeatWhere } from "./pod-membership.js";
+import { treatedAs } from "./outside-conversations.js";
+import { podGuestWhere, podReaderWhere } from "./pod-membership.js";
 import { membershipHolderIds } from "./owner-person.js";
+import {
+  podVisibleWorkspaceWhere,
+  wholePodReaderWhere,
+} from "./user-visible-where.js";
+import { ownsSpaceWhere } from "./space-owner.js";
 
-/** Shared-type channels that are visible to all members of their workspace. */
+/**
+ * Shared-type channels, visible to all members of their workspace. An EXTERNAL
+ * channel is not one by its type: see `outside-conversations.ts`.
+ */
 const SHARED_CHANNEL_TYPES = [
-  ChannelType.EXTERNAL,
   ChannelType.AGENT_COLLAB,
   ChannelType.GROUP,
 ] as const;
@@ -132,7 +134,12 @@ const qb = new QueryBuilder();
  * partial unique index `channels_object_room_lens_uniq` (migration 0279) — a type
  * added here needs the index widened in the same change.
  */
-export const OBJECT_ROOM_CONTEXT_TYPES = ["document", "entity"] as const;
+export const OBJECT_ROOM_CONTEXT_TYPES = [
+  "document",
+  "entity",
+  // A GOAL (`project_tracks`).
+  "track",
+] as const;
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 
 export function isObjectRoomType(value: unknown): value is ObjectRoomType {
@@ -165,6 +172,12 @@ export function hasObjectRoomFloor(type: ObjectRoomType): boolean {
   return objectRoomFloors.has(type);
 }
 
+const OBJECT_ROOM_TABLES = {
+  document: documents,
+  entity: entities,
+  track: projectTracks,
+} satisfies Record<ObjectRoomType, unknown>;
+
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
  * person's own rule for a reader below the API (an automation run). No floor
@@ -180,8 +193,8 @@ export async function readableObjectIds(
   if (!floor || ids.length === 0) return new Set();
   // Aliased: the floor queries the object's own table, which would otherwise
   // shadow the id it correlates to and admit every row.
-  // Both tables key on a uuid `id`, the only column read here.
-  const table = (type === "entity" ? entities : documents) as typeof entities;
+  // Every table keys on a uuid `id`, the only column read here.
+  const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "asked");
   const rows = await database
     .select({ id: asked.id })
@@ -221,18 +234,29 @@ function notObjectRoom(): SQL {
 }
 
 /**
- * Branch 5: an object room whose object the caller may read. Literal ids only
- * (see the audience note in the docblock); an unregistered type contributes
- * nothing (fail closed).
+ * The row's object, of a type with a registered floor, is one the caller may
+ * read. Literal ids only; nothing registered, or a column, is FALSE (fail
+ * closed: an `undefined` conjunct would be dropped and admit the row).
  */
-function objectRoomBranch(userId: string | AnyColumn): SQL | undefined {
-  if (typeof userId !== "string" || objectRoomFloors.size === 0) return;
+function followsItsObject(userId: string | AnyColumn): SQL {
+  if (typeof userId !== "string") return drizzleSql`false`;
   const arms = [...objectRoomFloors].map(([type, floor]) =>
     and(
       eq(channels.contextObjectType, type),
       floor(userId, channels.contextObjectId)
     )
   );
+  return or(...arms) ?? drizzleSql`false`;
+}
+
+/**
+ * Branches 5 and 6: an object room, or an outside channel treated as part of
+ * its record, whose object the caller may read. Literal ids only (see the
+ * audience note in the docblock); an unregistered type contributes nothing
+ * (fail closed).
+ */
+function followingBranch(userId: string | AnyColumn): SQL | undefined {
+  if (typeof userId !== "string") return;
   // A lens room is read ONLY through its workspace: the object's floor AND
   // membership (or ownership) of the lens workspace. The shared room has none.
   const lensMember = or(
@@ -254,52 +278,22 @@ function objectRoomBranch(userId: string | AnyColumn): SQL | undefined {
         .where(
           and(
             drizzleSql`${workspaces.id}::text = ${lensOf()}`,
-            eq(workspaces.ownerId, userId)
+            ownsSpaceWhere(userId)
           )
         )
     )
   );
+  // One probe of the object for the two of them: the floors are the costly part.
   return and(
-    eq(channels.channelType, ChannelType.GROUP),
-    or(...arms),
-    or(drizzleSql`${lensOf()} IS NULL`, lensMember)
+    or(
+      and(
+        eq(channels.channelType, ChannelType.GROUP),
+        or(drizzleSql`${lensOf()} IS NULL`, lensMember)
+      ),
+      treatedAs("with_the_record")
+    ),
+    followsItsObject(userId)
   );
-}
-
-/**
- * The row is a PERSON'S CONVERSATION (branch 6): an EXTERNAL channel bound to a
- * person or born of a connected messaging account. Never NULL (each arm is
- * coalesced), so `not()` of it is safe in branch 4.
- */
-function personConversationWhere(): SQL {
-  return and(
-    eq(channels.channelType, ChannelType.EXTERNAL),
-    drizzleSql`(coalesce(${channels.contextObjectType} = 'entity', false) or (${channels.metadata} ->> 'accountId') is not null)`
-  )!;
-}
-
-/**
- * A person's conversation BOUND to its person (branch 6's rows), whatever its
- * workspace. Never NULL (coalesced), so `not()` of it is safe in branch 3.
- */
-function personChannelWhere(): SQL {
-  return and(
-    eq(channels.channelType, ChannelType.EXTERNAL),
-    drizzleSql`coalesce(${channels.contextObjectType} = 'entity', false)`
-  )!;
-}
-
-/**
- * Branch 6: a person's conversation whose PERSON the caller may read, through
- * the registered entity floor (branch 5's). Literal ids only, like branch 5
- * (the audience is completed per user); no floor registered → nothing (fail
- * closed: owner and roster only).
- */
-function personConversationBranch(userId: string | AnyColumn): SQL | undefined {
-  if (typeof userId !== "string") return;
-  const floor = objectRoomFloors.get("entity");
-  if (!floor) return;
-  return and(personChannelWhere(), floor(userId, channels.contextObjectId));
 }
 
 /**
@@ -328,10 +322,7 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
     .select({ one: drizzleSql`1` })
     .from(workspaces)
     .where(
-      and(
-        eq(workspaces.id, channels.workspaceId),
-        eq(workspaces.ownerId, userId)
-      )
+      and(eq(workspaces.id, channels.workspaceId), ownsSpaceWhere(userId))
     );
 
   const visible = or(
@@ -352,40 +343,37 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
     // 3. Shared-type channel in a workspace the caller belongs to (member OR
     //    owner — NOT pod-visible, which would leak channels to bystanders).
     and(
-      inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
+      or(
+        inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
+        treatedAs("with_the_space")
+      ),
       isNotNull(channels.workspaceId),
       notSessionRoom(),
       notObjectRoom(),
-      // A person's conversation follows its person, not its space: branch 6.
-      not(personChannelWhere()),
       or(exists(memberOfWs), exists(ownerOfWs))
     ),
-    // 4. Pod-wide-shared: a SHARED-type channel with a NULL workspace. Wave-3
-    //    lets a Discord inbound be created "pod-wide" (workspaceId = NULL); on a
-    //    TEAM pod that must be team-visible, not owner-private. A NULL-workspace
-    //    SHARED channel is a genuine pod-wide global — mirrors how
-    //    `userVisibleWhere` treats a NULL workspace as visible to everyone. The
-    //    channelType gate keeps personal NULL-workspace channels (branch 1)
-    //    owner-only, so no personal thread leaks. Pod-level, so it asks for a
-    //    seat like every pod-level read (`podSeatWhere`).
+    // 4. Pod-wide-shared: a SHARED-type channel with a NULL workspace. The type
+    //    gate keeps personal NULL-workspace channels (branch 1) owner-only.
+    //    Pod-wide is the pod's members, the same people a space open to the pod
+    //    is open to; a seat in one space or a project does not reach it.
     and(
       isNull(channels.workspaceId),
-      podSeatWhere(userId),
-      inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
+      wholePodReaderWhere(userId),
+      or(
+        inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
+        treatedAs("with_the_space")
+      ),
       notSessionRoom(),
-      notObjectRoom(),
-      // A person's conversation is never pod-wide (decision d7): branch 6.
-      not(personConversationWhere())
+      notObjectRoom()
     ),
-    // 5. An object room whose OBJECT the caller may read (see the docblock).
-    objectRoomBranch(userId),
-    // 6. A person's conversation whose PERSON the caller may read.
-    personConversationBranch(userId)
+    // 5 and 6. An object room, or an outside channel treated as part of its
+    //    record, whose OBJECT the caller may read (see the docblock).
+    followingBranch(userId)
   );
   // A GUEST (`podGuestWhere`: a guest project role, no pod participation) reads
   // NO channel through any branch. Guests were let in to read what an owner
-  // shared; branch 4 alone would otherwise hand them every pod-wide Discord /
-  // bridge / group channel, and this one predicate also gates message reads,
+  // shared; branch 4 alone would otherwise hand them every pod-wide Discord
+  // server room and group channel, and this one predicate also gates message reads,
   // `sendMessage` and the realtime `channel:<id>` join.
   return and(visible, not(podGuestWhere(userId)))!;
 }
@@ -417,17 +405,16 @@ export async function listChannelAudienceUserIds(
   channelId: string
 ): Promise<string[]> {
   const base = await correlatedAudience(database, channelId);
-  // An object room's branch 5 needs a literal id, so it is completed per user
-  // through the SAME predicate (`canUserSeeChannel`). Pods are small; this runs
-  // only for object rooms.
-  // Branches 5 and 6 take a literal id only: complete their audience per user.
+  // Branches 5 and 6 need a literal id, so the audience of a channel that
+  // follows its object is completed per user through the SAME predicate
+  // (`canUserSeeChannel`). Pods are small; this runs only for those.
   const [room] = await database
     .select({ id: channels.id })
     .from(channels)
     .where(
       and(
         eq(channels.id, channelId),
-        or(objectRoomWhere(), personChannelWhere())
+        or(objectRoomWhere(), treatedAs("with_the_record"))
       )
     )
     .limit(1);
@@ -439,6 +426,88 @@ export async function listChannelAudienceUserIds(
     if (await canUserSeeChannel(database, channelId, id)) seen.add(id);
   }
   return [...seen];
+}
+
+/**
+ * Of `channelIds`, those EVERYBODY in a space reads: what an automation may
+ * take into what it writes there. Its own person reading a conversation is not
+ * enough once somebody else reads the result (founder decision eff3f76e: a
+ * conversation reaches a space only when it is shared with it).
+ *
+ * Everybody is the people of the space: its members, its owner and, when it is
+ * open to the pod, whoever `podVisibleWorkspaceWhere` opens it to. With no
+ * space, every reader of the pod and everybody in a project, guests too: such a
+ * run may write on a record anybody shares. Agents are not counted, each reads
+ * as its person.
+ *
+ * `knownReader` is the person already known to read them. Alone in the space,
+ * they are everybody: no further read, and nothing is left out.
+ */
+export async function channelsEverybodyReads(
+  database: SelectDb,
+  channelIds: readonly string[],
+  where: { workspaceId: string | null; knownReader: string }
+): Promise<Set<string>> {
+  const others = (await peopleOf(database, where.workspaceId)).filter(
+    (id) => id !== where.knownReader
+  );
+  const ids = [...new Set(channelIds)];
+  if (others.length === 0) return new Set(ids);
+  const read = new Set<string>();
+  for (const id of ids) {
+    const audience = new Set(await listChannelAudienceUserIds(database, id));
+    if (others.every((person) => audience.has(person))) read.add(id);
+  }
+  return read;
+}
+
+/** The people who read what is written in a space, or in none. */
+async function peopleOf(
+  database: SelectDb,
+  workspaceId: string | null
+): Promise<string[]> {
+  const one = { one: drizzleSql`1` };
+  const reads = workspaceId
+    ? or(
+        exists(
+          qb
+            .select(one)
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                inArray(workspaceMembers.userId, membershipHolderIds(users.id))
+              )
+            )
+        ),
+        exists(
+          qb
+            .select(one)
+            .from(workspaces)
+            .where(
+              and(
+                eq(workspaces.id, workspaceId),
+                or(ownsSpaceWhere(users.id), podVisibleWorkspaceWhere(users.id))
+              )
+            )
+        )
+      )
+    : or(
+        podReaderWhere(users.id),
+        exists(
+          qb
+            .select(one)
+            .from(projectMembers)
+            .where(
+              inArray(projectMembers.userId, membershipHolderIds(users.id))
+            )
+        )
+      );
+  const rows = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(and(ne(users.userType, "agent"), reads));
+  return rows.map((r) => r.id);
 }
 
 async function correlatedAudience(

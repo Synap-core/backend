@@ -1,5 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildProposalChanges } from "./changes.js";
+
+const shareView = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/share-view-as-filed.json", import.meta.url),
+    "utf8"
+  )
+) as {
+  data: Record<string, unknown> & { copy: Record<string, unknown> };
+  review: { changes: unknown[] };
+};
 
 /**
  * An HTML page's review card says what the page reads, when approving also
@@ -131,6 +142,62 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
     expect(rows.has("pageReads")).toBe(false);
   });
 
+  it("a publication says what goes public, which version, and who can read it", () => {
+    const filed = {
+      id: "0c000000-0000-4000-8000-000000000001",
+      op: "publish",
+      audience: "public",
+      resourceType: "entity",
+      resourceId: "0c000000-0000-4000-8000-000000000002",
+      resolvedResourceType: "entity",
+      resolvedResourceId: "0c000000-0000-4000-8000-000000000002",
+      workspaceId: "0c000000-0000-4000-8000-000000000003",
+      publicTitle: "Offer",
+      versionId: "0c000000-0000-4000-8000-000000000004",
+      versionNumber: 3,
+      versionReleased: true,
+      publicFields: ["tagline", "title"],
+      publicationFingerprint: "0".repeat(64),
+    };
+    const said = (data: Record<string, unknown>) =>
+      buildProposalChanges(data, "create").map((c) => [c.label, c.after]);
+    expect(said(filed)).toEqual([
+      ["Goes public", "Offer"],
+      ["Who can read it", "Anyone with the link"],
+      ["Version", "Version 3, released"],
+      ["Fields shown", ["tagline", "title"]],
+    ]);
+    expect(said({ ...filed, versionReleased: false })[2]).toEqual([
+      "Version",
+      "Version 3, not released",
+    ]);
+    expect(
+      said({ ...filed, versionId: null, versionNumber: null, publicFields: [] })
+    ).toEqual([
+      ["Goes public", "Offer"],
+      ["Who can read it", "Anyone with the link"],
+      ["Version", "None: it has no saved text"],
+      ["Fields shown", "None"],
+    ]);
+  });
+
+  it("a page for one person: what holds it to the request is not shown raw", () => {
+    const rows = byPath(
+      buildProposalChanges(
+        {
+          op: "share_page",
+          audience: "person",
+          pageTitle: "Quarterly update",
+          pageFingerprint: "0".repeat(64),
+          pageReads: { public: [], withheld: [], undeclared: true },
+        },
+        "create"
+      )
+    );
+    expect(rows.get("pageTitle")?.after).toBe("Quarterly update");
+    expect(rows.has("pageFingerprint")).toBe(false);
+  });
+
   it("an undeclared page: its public copy holds no data", () => {
     const rows = byPath(
       buildProposalChanges(
@@ -145,5 +212,36 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
     expect(String(rows.get("pageReads.public")?.after)).toContain(
       "holds no data"
     );
+  });
+});
+
+describe("buildProposalChanges — a copy of a view for one person", () => {
+  it("who gets it and exactly what goes, each once, and no raw payload", () => {
+    const changes = buildProposalChanges(shareView.data, "create");
+    // The fixture is what the console's picture of this card is drawn from.
+    expect(
+      changes.map(({ path, label, operation, after }) => ({
+        path,
+        label,
+        operation,
+        after,
+      }))
+    ).toEqual(shareView.review.changes);
+  });
+
+  it("more rows than a copy holds is said", () => {
+    const rows = byPath(
+      buildProposalChanges(
+        {
+          ...shareView.data,
+          copy: { ...shareView.data.copy, rows: 500, more: true, leftOut: [] },
+        },
+        "create"
+      )
+    );
+    expect(rows.get("copy.rows")?.after).toBe(
+      "The first 500; the view has more"
+    );
+    expect(rows.has("copy.leftOut")).toBe(false);
   });
 });

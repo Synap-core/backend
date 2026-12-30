@@ -93,6 +93,15 @@ export function endDateToSend(input: {
 }
 
 type PersonInvite = Exclude<Out["sharePage"], { status: "proposed" }>["person"];
+/** What sharing a page, or a copy of a view (which has no end date), answered. */
+type SharedAnswer =
+  | { status: "proposed"; proposalId: string }
+  | {
+      status: "created" | "updated" | "exists";
+      email: string;
+      person: PersonInvite;
+      expiresAt?: Date | string | null;
+    };
 /** What the pod knows of an email it can't say went. */
 export type InviteMailIssue = NonNullable<PersonInvite["emailIssue"]>;
 
@@ -117,10 +126,7 @@ export type PageInvite =
   | { kind: "joined"; email: string }
   | { kind: "proposed"; email: string };
 
-export function pageInviteOf(
-  result: Out["sharePage"],
-  email: string
-): PageInvite {
+export function pageInviteOf(result: SharedAnswer, email: string): PageInvite {
   if (result.status === "proposed") return { kind: "proposed", email };
   const { person } = result;
   switch (person.status) {
@@ -140,7 +146,7 @@ export function pageInviteOf(
             issue: person.emailIssue ?? "not_sent",
             email: result.email,
             token: person.token ?? null,
-            until: earliest(person.expiresAt, result.expiresAt),
+            until: earliest(person.expiresAt, result.expiresAt ?? null),
           };
   }
 }

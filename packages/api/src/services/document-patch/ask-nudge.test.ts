@@ -3,6 +3,8 @@ import {
   ASK_DEFERRAL_NUDGE,
   ASK_NUDGE,
   askNudgeFor,
+  askRefusalFor,
+  assertNoBuriedAsk,
   findDeferredQuestions,
   findProseQuestion,
   patchOpTexts,
@@ -95,5 +97,42 @@ describe("ask nudge", () => {
       } as never,
     ]);
     expect(askNudgeFor(texts)).toBe(ASK_NUDGE);
+  });
+});
+
+describe("ask refusal (agent writes only)", () => {
+  it("refuses an agent's prose question, says nothing was written, quotes the line and gives the fix", () => {
+    const msg = askRefusalFor([Q]);
+    expect(msg).toContain("NOTHING WAS WRITTEN");
+    expect(msg).toContain("Should we ship the change on Friday?");
+    expect(msg).toContain(":::synap-ask");
+    expect(msg).toContain('sessionId="…" slot="…"');
+    expect(() => assertNoBuriedAsk(true, [Q])).toThrow(/NOTHING WAS WRITTEN/);
+    try {
+      assertNoBuriedAsk(true, [Q]);
+    } catch (e) {
+      expect((e as { code?: string }).code).toBe("BAD_REQUEST");
+    }
+  });
+  it("refuses an agent's deferral to the session's questions", () => {
+    const deferred = "See the questions on the session page.\n";
+    expect(askRefusalFor([deferred])).toContain("sends the reader elsewhere");
+    expect(() => assertNoBuriedAsk(true, [deferred])).toThrow(
+      /NOTHING WAS WRITTEN/
+    );
+  });
+  it("clips a long offending line", () => {
+    const long = `## Open questions\n\n- ${"Should we really do this? ".repeat(20)}\n`;
+    expect(askRefusalFor([long])!.length).toBeLessThan(900);
+  });
+  it("never refuses a human's write", () => {
+    expect(() => assertNoBuriedAsk(false, [Q])).not.toThrow();
+  });
+  it("does not refuse a document that holds an ask block", () => {
+    expect(askRefusalFor([Q + ASK])).toBeNull();
+    expect(() => assertNoBuriedAsk(true, [Q + ASK])).not.toThrow();
+    expect(
+      askRefusalFor(patchOpTexts([{ op: "append", body: Q } as never]), ASK + Q)
+    ).toBeNull();
   });
 });

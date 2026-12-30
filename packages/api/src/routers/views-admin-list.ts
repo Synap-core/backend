@@ -5,8 +5,8 @@
  * WHY a pod-admin door: `views.list` is the caller's own floor (the spaces
  * they belong to, their own pod-wide views). A pod admin runs the whole pod
  * and must see every space's views to tidy them, including spaces they hold
- * no seat in. The same rule as `workspaces.adminListAll` and
- * `documents.listGlobal`: `podAdminProcedure`, read-only. Writes stay on
+ * no seat in. The same rule as `workspaces.adminListAll`:
+ * `podAdminProcedure`, read-only. Writes stay on
  * `views.update` / `views.delete`, which keep their own access check.
  *
  * Lean by default (`read-performance`): a row carries the fields the page

@@ -825,6 +825,112 @@ describe("what the preview reads and decides, as the run would", () => {
   });
 });
 
+describe("a loop's body may compute and choose (L-loop)", () => {
+  it("each invoice's balance is computed per item, and only the one still owed gets the reminder", async () => {
+    const a = await automation({
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "each",
+          type: "loop",
+          data: {
+            iteratorExpression: "trigger.payload.data.invoices",
+            itemVariable: "item",
+          },
+        },
+        {
+          id: "balance",
+          type: "compute",
+          data: {
+            operation: "subtract",
+            left: "{{loop.item.amount}}",
+            right: "{{loop.item.received}}",
+          },
+        },
+        {
+          id: "owed",
+          type: "condition",
+          data: { expression: "steps.balance.output.result > 0" },
+        },
+        {
+          id: "who",
+          type: "select",
+          data: {
+            when: "{{loop.item.vip}}",
+            ifTrue: "{{loop.item.contact}}",
+            ifFalse: "{{loop.item.accounts}}",
+          },
+        },
+        {
+          id: "remind",
+          type: "output",
+          data: {
+            outputType: "notification",
+            config: {
+              title: "Still owed",
+              body: "{{steps.balance.output.result}} to {{steps.who.output.value}}",
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: "e1", source: "t", target: "each" },
+        { id: "e2", source: "each", target: "balance" },
+        { id: "e3", source: "balance", target: "owed" },
+        { id: "e4", source: "owed", target: "who" },
+        { id: "e5", source: "who", target: "remind" },
+      ],
+    });
+
+    const report = await previewAutomationRun({
+      automation: await row(a),
+      workspaceId: WS,
+      triggerPayload: {
+        ...PAYLOAD,
+        data: {
+          invoices: [
+            {
+              amount: 1000,
+              received: 1000,
+              vip: false,
+              contact: "c1",
+              accounts: "a1",
+            },
+            {
+              amount: 2500,
+              received: 1000,
+              vip: true,
+              contact: "c2",
+              accounts: "a2",
+            },
+            {
+              amount: 500,
+              received: 600,
+              vip: false,
+              contact: "c3",
+              accounts: "a3",
+            },
+          ],
+        },
+      },
+      subjectEntityId: DEAL,
+      triggeredBy: OWNER,
+    });
+
+    expect(report.steps.some((st) => st.status === "failed")).toBe(false);
+    // The balance is computed for EACH item, inside the loop.
+    expect(
+      report.steps
+        .filter((st) => st.nodeId === "balance")
+        .map((st) => st.iteration)
+    ).toEqual([0, 1, 2]);
+    // Only the second invoice is still owed; its VIP contact is chosen.
+    const reminders = report.steps.filter((st) => st.nodeId === "remind");
+    expect(reminders.map((st) => st.iteration)).toEqual([1]);
+    expect(reminders[0]!.write?.after?.body).toBe("1500 to c2");
+  });
+});
+
 // ── A run in no space, and the one space its automation saves to ─────────────
 
 /** WS is the chosen space; ELSEWHERE is a third one. */

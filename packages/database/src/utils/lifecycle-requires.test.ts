@@ -86,6 +86,17 @@ describe("requires", () => {
       [[{ ...CONTACT, min: 0 }], /min must be a whole number/],
       [[{ ...CONTACT, min: 1.5 }], /min must be a whole number/],
       [[{ ...LINKEDIN, property: "" }], /property must name/],
+      [[{ ...LINKEDIN, property: [] }], /property must name/],
+      [[{ ...LINKEDIN, property: ["file", "a link"] }], /property must name/],
+      [
+        [
+          {
+            ...LINKEDIN,
+            property: Array.from({ length: 11 }, (_, n) => `f${n}`),
+          },
+        ],
+        /a list of at most 10/,
+      ],
       [[{ ...LINKEDIN, in: [] }], /in must be a non-empty list/],
       [[{ ...LINKEDIN, owner: "them" }], /owner must be one of you \| agent/],
       [[{ ...LINKEDIN, clearedBy: { run: "x" } }], /clearedBy must be one of/],
@@ -105,6 +116,28 @@ describe("requires", () => {
       expect(parsed.options.map((o) => o.key)).toEqual(["outreach"]);
       expect(parsed.options[0]!.requires).toBeUndefined();
     }
+  });
+
+  it("a property requirement may name a list: any one is enough, kept as written", () => {
+    const either = {
+      kind: "property",
+      blockerKey: "no_proof",
+      property: ["proofFile", "proofLink", "proofFile"],
+    };
+    const parsed = parseLifecycleOptions([
+      { key: "delivered", category: "active", requires: [either, LINKEDIN] },
+    ]);
+    expect(parsed.errors).toEqual([]);
+    const expected = [
+      { ...either, property: ["proofFile", "proofLink"] },
+      LINKEDIN,
+    ];
+    expect(parsed.options[0]!.requires).toEqual(expected);
+    // Through the stored-option mapper and back, unchanged.
+    const stored = normalizeEnumOptions(parsed.options)!;
+    expect(parseLifecycleOptions(stored).options[0]!.requires).toEqual(
+      expected
+    );
   });
 
   it("a finished option requires nothing", () => {

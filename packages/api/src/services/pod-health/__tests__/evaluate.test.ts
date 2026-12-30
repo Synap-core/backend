@@ -469,6 +469,48 @@ describe("search readiness (finding 31554d20: Typesense wedged 1-3 Dec 2026)", (
   });
 });
 
+describe("files that left their space and that search still shows there", () => {
+  const withFiles = (
+    closedFiles: number | null,
+    previous = emptyAlertState()
+  ) =>
+    evaluateResources({
+      now: at(0),
+      host: host(hostFile(0)),
+      pod: { ...POD, closedFiles },
+      thresholds: DEFAULT_RESOURCE_ALERT_THRESHOLDS,
+      previous,
+    });
+  const KEY = "closedFiles:search";
+
+  it("raise one warning with their number, and it clears when none is left", () => {
+    const first = withFiles(3);
+    expect(reading(first, KEY)).toMatchObject({
+      kind: "closedFiles",
+      mark: "warning",
+      alerting: true,
+      detail: { files: 3 },
+    });
+    const plan = planNotifications(first.state);
+    expect(plan.raise.map((r) => [r.metric, r.level])).toEqual([
+      [KEY, "warning"],
+    ]);
+    expect(planNotifications(withFiles(2, plan.state).state).raise).toEqual([]);
+    expect(planNotifications(withFiles(0, plan.state).state).clear).toEqual([
+      KEY,
+    ]);
+  });
+
+  it("not known (search is down) keeps the alert, and none leaves no trace", () => {
+    const plan = planNotifications(withFiles(3).state);
+    expect(withFiles(null, plan.state).state.metrics[KEY]!.level).toBe(
+      "warning"
+    );
+    for (const none of [0, null])
+      expect(withFiles(none).state.metrics).not.toHaveProperty([KEY]);
+  });
+});
+
 describe("the host file parser never throws and never invents a number", () => {
   it("a record of another version, or no sampledAt, is not a record", () => {
     expect(parseHostResources({ ...hostFile(0), version: 2 })).toBeNull();

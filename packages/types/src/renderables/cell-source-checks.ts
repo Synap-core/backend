@@ -146,7 +146,7 @@ const FIX: Record<CellSourceRefusalCode, string> = {
   network_stylesheet:
     "No CDN stylesheet and no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only; fonts and colours come from the host's tokens (var(--synap-*)).",
   network_request:
-    "The frame reaches no network for data: read through `window.synap.query` (the bridge). An installed package may declare the origin in `externalHosts` for a person to approve.",
+    "The frame reaches no network for data: read through `window.synap.query` (the bridge). A public website is a person's to allow, when they save the cell signed in to their pod or install its package; an agent or a key never can.",
   esm_sh: `The web and desktop frames refuse any source that names esm.sh. ${BUNDLE_FIX}`,
   external_host:
     "Write each host as an origin, its scheme included and nothing after the host: `https://api.vendor.com`. No wildcard, path, query or credentials.",
@@ -247,6 +247,36 @@ function originOf(url: string): string | null {
   }
 }
 
+/** Whether a frame allowed `hosts` may send a request to `origin`. */
+function originReach(hosts: readonly string[]): (origin: string) => boolean {
+  const allowed = new Set(frameExternalOrigins(hosts));
+  // A ws(s) request is also allowed by its http(s) origin (CSP matches
+  // `https://x` for `wss://x`), never the other way round.
+  return (origin) =>
+    allowed.has(origin) ||
+    (/^wss?:/i.test(origin) && allowed.has(origin.replace(/^ws/i, "http")));
+}
+
+/**
+ * The outside origins a frame cell's source sends requests to and `allowed`
+ * does not cover, in source order: what a person is asked about before the
+ * cell may reach them. Read by THE scanner, like {@link checkCellSource}, so it
+ * has the same blind spot: an address put together at run time is not seen
+ * (and the frame's policy blocks it).
+ */
+export function cellOutsideOrigins(
+  source: string,
+  allowed: readonly string[] = []
+): string[] {
+  const reachable = originReach(allowed);
+  const out = new Set<string>();
+  for (const load of frameModuleLoads(source)) {
+    const origin = load.kind === "request" ? originOf(load.value) : null;
+    if (origin && !reachable(origin)) out.add(origin);
+  }
+  return [...out];
+}
+
 /**
  * Check a cell's stored source against what its frame can mount. Pure: the
  * same input always gives the same findings, in source order. Every load is
@@ -298,12 +328,7 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
       );
     }
   }
-  const allowed = new Set(frameExternalOrigins(declared));
-  // A ws(s) request is also allowed by its http(s) origin (CSP matches
-  // `https://x` for `wss://x`), never the other way round.
-  const reachable = (origin: string) =>
-    allowed.has(origin) ||
-    (/^wss?:/i.test(origin) && allowed.has(origin.replace(/^ws/i, "http")));
+  const reachable = originReach(declared);
 
   // ── loads, read by THE scanner: imports, script and stylesheet loads,
   // requests.

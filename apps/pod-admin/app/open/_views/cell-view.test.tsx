@@ -13,13 +13,15 @@ import {
 
 const { reads } = vi.hoisted(() => ({
   reads: {
-    cell: {} as { data?: unknown; error?: unknown },
+    cell: {} as { data?: unknown; error?: unknown; isLoading?: boolean },
     modules: {} as { data?: unknown; error?: unknown },
     usage: {} as { data?: unknown; error?: unknown },
   },
 }));
 vi.mock("../../../lib/trpc", () => {
-  const answered = (pick: () => { data?: unknown; error?: unknown }) => ({
+  const answered = (
+    pick: () => { data?: unknown; error?: unknown; isLoading?: boolean }
+  ) => ({
     useQuery: () => ({
       isLoading: false,
       error: null,
@@ -49,6 +51,7 @@ vi.mock("next/navigation", () => ({
 
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 import { CellView, cellTitle } from "./cell-view";
+import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 
 const KEY = "generated:deal-card";
@@ -211,5 +214,69 @@ describe("/open/cell/<key>", () => {
     const out = draw();
     expect(out).toContain("Couldn’t read where it is used.");
     expect(out).not.toContain("Not used anywhere yet.");
+  });
+});
+
+describe("/open/cell/<key> in a window of the desktop app", () => {
+  const alone = () =>
+    renderToStaticMarkup(
+      <DesktopWindowProvider value>
+        <CellView id={KEY} />
+      </DesktopWindowProvider>
+    );
+  const MODULE = {
+    typeKey: KEY,
+    name: "Deal card",
+    rendererType: "frame",
+    rendererSource: "export default function C() { return null; }",
+  };
+  const PAGE = {
+    typeKey: KEY,
+    name: "Report",
+    rendererType: "iframe",
+    rendererSource: "<!doctype html><p>hi</p>",
+  };
+
+  it.each([
+    ["a module cell", MODULE, CELL_MODULE_FRAME_SANDBOX],
+    ["a page cell", PAGE, CELL_FRAME_SANDBOX],
+  ])(
+    "%s is drawn alone, in the same frame as in a browser",
+    (_w, data, box) => {
+      reads.cell = { data };
+      const out = alone();
+      expect(frames(out)).toHaveLength(1);
+      expect(frames(out)[0]).toContain(`sandbox="${box}"`);
+      // Its whole window: no ring, no page around it.
+      expect(out).toMatch(/^<main[^>]*data-cell-window/);
+      expect(frames(out)[0]).toContain("h-full");
+      expect(out).not.toContain("ring-inset");
+      expect(out).not.toContain("Used in");
+      expect(out).not.toContain("What it can read");
+      // A browser keeps the page.
+      expect(draw()).toContain("Used in");
+      expect(draw()).not.toContain("data-cell-window");
+    }
+  );
+
+  it("while it loads, the window is the loading cell", () => {
+    reads.cell = { isLoading: true };
+    const out = alone();
+    expect(out).toMatch(/^<main[^>]*data-cell-window/);
+    expect(out).toContain('aria-busy="true"');
+  });
+
+  it("a failed read is a failure and a missing cell is not found, never a blank window", () => {
+    reads.cell = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
+    expect(alone()).toContain("couldn’t be loaded");
+    reads.cell = { data: null };
+    expect(alone()).toContain("couldn’t be found");
+  });
+
+  it("a cell that is not drawn here says so", () => {
+    reads.cell = {
+      data: { typeKey: KEY, name: "Deal list", rendererType: "builtin" },
+    };
+    expect(alone()).toContain("This cell is not drawn here yet.");
   });
 });

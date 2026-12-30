@@ -382,8 +382,12 @@ export const channels = pgTable(
         sql`(COALESCE(${table.metadata} ->> 'lensWorkspaceId', ''))`
       )
       .where(
-        sql`${table.channelType} = 'group' AND ${table.status} = 'active' AND ${table.contextObjectType} IN ('document', 'entity')`
+        sql`${table.channelType} = 'group' AND ${table.status} = 'active' AND ${table.contextObjectType} IN ('document', 'entity', 'track')`
       ),
+    /** Which object rooms a session holds (0602, `metadata.holder`). */
+    roomHolderIdx: index("channels_room_holder_idx")
+      .on(sql`(${table.metadata} -> 'holder' ->> 'sessionId')`)
+      .where(sql`(${table.metadata} -> 'holder') IS NOT NULL`),
     /**
      * ONE pending EXTERNAL channel per person, tool and account (migration
      * 0393): a channel with a person exists from the first draft, before the
