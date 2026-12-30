@@ -69,6 +69,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "d",
   "data",
   "device",
+  "desktop",
   "devices",
   "disk",
   "display",

@@ -288,6 +288,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`podAdminProcedure`): its row and its step are absent for a member
   // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
   "/sources/add",
+  // The desktop app's palette: the command bar alone, the one every signed-in
+  // page already carries, so it reads nothing new. The proxy asks the role
+  // here, or an admin would be offered the member's bar. No reach.
+  "/desktop/palette",
   // Welcome: the invited member's setup (connect your accounts, the apps your
   // admin trusts, keep your access). Reads: `tools.list` (`userVisibleWhere`),
   // `connectors.providers` (the caller's own connections), `apps.podApproved`

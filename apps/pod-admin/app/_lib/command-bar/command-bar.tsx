@@ -42,6 +42,11 @@ import {
   type BesideDoor,
 } from "../beside/beside-host";
 import {
+  CommandBarHostProvider,
+  CommandBarHostReport,
+  type CommandBarHost,
+} from "./command-bar-host";
+import {
   commandBarEnabled,
   commandBarRole,
   handedQuery,
@@ -105,6 +110,13 @@ export function CommandBarProvider({
   // The page's beside door (its host reports it): a room the bar opens goes
   // beside the page first, as from any door of the page.
   const [beside, setBeside] = useState<BesideDoor | null>(null);
+  // The page that is nothing but the bar, when there is one.
+  const [host, setHost] = useState<CommandBarHost | null>(null);
+  const hostRef = useRef<CommandBarHost | null>(null);
+  const reportHost = useCallback((next: CommandBarHost | null) => {
+    hostRef.current = next;
+    setHost(next);
+  }, []);
   const [isOpen, setIsOpen] = useState(initialOpen);
   const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
@@ -125,6 +137,7 @@ export function CommandBarProvider({
     if (!openRef.current) return;
     openRef.current = false;
     setIsOpen(false);
+    hostRef.current?.onClosed?.();
     const target = returnTo.current;
     returnTo.current = null;
     // After the modal has let go of focus (its own restore runs on close).
@@ -155,14 +168,18 @@ export function CommandBarProvider({
   return (
     <CommandBarRoleContext.Provider value={setReported}>
       <CommandBarContext.Provider value={enabled ? controls : null}>
-        <BesideReport value={setBeside}>{children}</BesideReport>
+        <CommandBarHostReport value={reportHost}>
+          <BesideReport value={setBeside}>{children}</BesideReport>
+        </CommandBarHostReport>
         {enabled ? (
           <ConsoleRoleProvider
             role={commandBarRole(role, reported?.role ?? null)}
             view={reported?.view}
           >
             <BesideDoorProvider value={beside}>
-              {bar({ isOpen, onClose: close, initialQuery })}
+              <CommandBarHostProvider value={host}>
+                {bar({ isOpen, onClose: close, initialQuery })}
+              </CommandBarHostProvider>
             </BesideDoorProvider>
           </ConsoleRoleProvider>
         ) : null}
