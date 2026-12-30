@@ -120,7 +120,8 @@ export interface SweepStay {
   row: SweepRow | null;
 }
 
-export interface SweepConfirm {
+/** `R`: the caller's own row, kept whole through the plan. */
+export interface SweepConfirm<R extends SweepRow = SweepRow> {
   /** What the press approves: the requests the plan sends. */
   total: number;
   /** The same, by act and kind, most of them first. */
@@ -149,12 +150,12 @@ export interface SweepConfirm {
    * the confirm is open goes out with the revision the person was told about,
    * so the pod refuses it instead of approving a version nobody saw.
    */
-  plan: SweepPlan<SweepRow>;
+  plan: SweepPlan<R>;
 }
 
 /** What an "Approve all" is pressed over. */
-export interface SweepScopeInput {
-  requests: readonly SweepRow[];
+export interface SweepScopeInput<R extends SweepRow = SweepRow> {
+  requests: readonly R[];
   /** Access asked outside a request (an app, an issuer, a key): decided alone. */
   access?: ReadonlyArray<{ id: string; title: string }>;
   questions?: number;
@@ -162,10 +163,10 @@ export interface SweepScopeInput {
   unread?: number;
 }
 
-export function sweepConfirmOf(
-  scope: SweepScopeInput,
+export function sweepConfirmOf<R extends SweepRow>(
+  scope: SweepScopeInput<R>,
   sensitivity: PresenceSensitivityChoice | null
-): SweepConfirm {
+): SweepConfirm<R> {
   const plan = sweepPlan(scope.requests, sensitivity);
   const irreversible: string[] = [];
   let highRisk = 0;
