@@ -205,6 +205,18 @@ function statsForLog<S extends object>(stats: S): S {
 const isVaultSource = (source: string): boolean =>
   source === "markdown" || source === "obsidian";
 
+/** Each file of the run → the ref of the note made of it. */
+const noteRefByFile = (
+  items: ReadonlyArray<ImportItem>,
+  refOfItem: (i: number) => string | undefined
+): Map<string, string> =>
+  new Map(
+    items.flatMap((item, i) => {
+      const ref = refOfItem(i);
+      return ref ? [[item.sourceFile ?? item.title, ref] as const] : [];
+    })
+  );
+
 /** The source its records carry and its lists filter on, else null. */
 const vaultSourceKey = (input: {
   source: string;
@@ -1935,6 +1947,14 @@ export class ImportOrchestrator {
             ? { changedBy: stats.changedBy as ImportChangedBy }
             : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+          leftOut: {
+            folded: stats.extractedFolded as ImportFoldedRecord[] | undefined,
+            noteRefByFile: noteRefByFile(items, (i) => {
+              const ref = itemRefs[i];
+              return ref && (runFolds?.foldedInto.get(ref) ?? ref);
+            }),
+            documentIdByPath: intake?.sourceDocumentIdByPath,
+          },
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
@@ -3205,6 +3225,14 @@ export class ImportOrchestrator {
             ? { changedBy: stats.changedBy as ImportChangedBy }
             : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+          leftOut: {
+            folded: extractedFolded,
+            noteRefByFile: noteRefByFile(items, (i) => {
+              const ref = refOfLargeItem(i);
+              return ids.foldedInto.get(ref) ?? ref;
+            }),
+            documentIdByPath: intake?.sourceDocumentIdByPath,
+          },
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
