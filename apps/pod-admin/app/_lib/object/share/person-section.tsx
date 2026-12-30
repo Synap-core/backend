@@ -225,7 +225,7 @@ export function usePersonShare(
               result.copy.more
                 ? "share.view.sent.rows.more"
                 : "share.view.sent.rows",
-              { rows: result.copy.rows }
+              { rows: 12 }
             )}`;
       const token = "token" in invite ? invite.token : null;
       return {
@@ -309,6 +309,7 @@ export function usePersonShare(
       // Enter before the pod answered does nothing: it was not said yet.
       const copy = now && copyOf(now);
       if (copy) sendCopy(copy.columns.map((c) => c.key));
+      else if (now?.mode === "live_blocked" && now.add) addToSpace(now, now.add.userId);
     },
     onAdd: () => {
       if (now?.mode === "live_blocked" && now.add) {
@@ -437,7 +438,7 @@ function ShareForm({
             onRetry={person.onRetry}
           />
         )}
-        {standing.state === "often" && (
+        {standing.state === "often" && !email && (
           <p className={LINE} role="status">
             {t("share.view.failed.often")}
           </p>
