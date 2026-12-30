@@ -275,7 +275,29 @@ export interface ChatStreamEvent {
  */
 export interface UiFocusEvent {
   surface: {
-    kind: "cell" | "view" | "entity" | "document" | "channel" | "app";
+    // A screen ignores a kind it does not know.
+    kind:
+      | "cell"
+      | "view"
+      | "entity"
+      | "document"
+      | "channel"
+      | "app"
+      | "session"
+      | "proposal"
+      | "playbook"
+      | "project"
+      | "marketplace"
+      | "place";
+    // kind=session | proposal | playbook | project
+    sessionId?: string;
+    proposalId?: string;
+    playbookId?: string;
+    projectId?: string;
+    // kind=marketplace
+    slug?: string;
+    // kind=place
+    place?: string;
     // kind=cell
     cellKey?: string;
     props?: Record<string, unknown>;
