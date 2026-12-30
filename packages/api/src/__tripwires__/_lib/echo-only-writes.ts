@@ -175,6 +175,9 @@ export function echoOnlyWriteLines(
   code: string,
   repos: EchoingRepos
 ): number[] {
+  // Every site is reached from a class NAMED in the file (`new Repo(`, a type):
+  // a source naming none has no site, and parsing all of them took 20 s.
+  if (!Object.keys(repos).some((cls) => code.includes(cls))) return [];
   const sf = parse(code);
   const bound = new Map<string, string>();
   const bind = (name: string, cls: string | null) => {
