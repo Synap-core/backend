@@ -16,6 +16,9 @@ const words: HostItemsWords = {
   themeKeywords: ["theme"],
   apps: "Your apps",
   pinned: "Pinned",
+  makeCell: "Create cell",
+  makeCellKeywords: ["make"],
+  cells: "Cells",
 };
 
 const app = (n: number) => ({
@@ -39,7 +42,9 @@ describe("the theme switch", () => {
       external: [],
       words,
     });
-    expect(items.map((i) => i.id)).toEqual(["theme:light", "theme:system"]);
+    expect(
+      items.filter((i) => i.id.startsWith("theme:")).map((i) => i.id)
+    ).toEqual(["theme:light", "theme:system"]);
     const d = doors();
     runHostItem(targets, "theme:light", d);
     expect(d.setTheme).toHaveBeenCalledWith("light");
@@ -58,6 +63,29 @@ describe("the theme switch", () => {
     expect(d.setTheme).not.toHaveBeenCalled();
     expect(d.push).not.toHaveBeenCalled();
     expect(d.openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe("cells", () => {
+  it("one can be made, and a kept one opens by its name; Synap's own are not rows", () => {
+    const { items, targets } = hostItems({
+      theme: "system",
+      pinned: [],
+      external: [],
+      cells: [
+        { typeKey: "episode-x7k2", name: "Random episode", workspaceId: "s1" },
+        { typeKey: "entity-card", name: "Card", workspaceId: null },
+      ],
+      words,
+    });
+    const cells = items.filter((i) => i.group === "Cells");
+    expect(cells.map((i) => i.label)).toEqual([
+      "Create cell",
+      "Random episode",
+    ]);
+    const d = doors();
+    for (const i of cells) runHostItem(targets, i.id, d);
+    expect(d.push.mock.calls).toEqual([["/make"], ["/open/cell/episode-x7k2"]]);
   });
 });
 

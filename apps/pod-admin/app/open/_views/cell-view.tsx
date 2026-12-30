@@ -67,6 +67,7 @@ type CellRow = {
   name?: unknown;
   description?: unknown;
   typeKey?: unknown;
+  workspaceId?: unknown;
   reads?: unknown;
   writes?: unknown;
 };
@@ -235,7 +236,17 @@ export function CellView({
         title,
         breadcrumb,
         summary: description,
-        secondaryActions: <ManageInBlocks cellKey={typeKey} />,
+        secondaryActions: (
+          <>
+            {typeof row.workspaceId === "string" && (
+              <CellDoor
+                href={`/make?cell=${encodeURIComponent(typeKey)}`}
+                label={t("cell.change")}
+              />
+            )}
+            <ManageInBlocks cellKey={typeKey} />
+          </>
+        ),
       }}
       facts={facts}
       advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
@@ -275,11 +286,20 @@ function ManageInBlocks({ cellKey }: { cellKey: string }) {
   const t = openT();
   if (useConsoleRole() !== "admin") return null;
   return (
-    <Link
+    <CellDoor
       href={consoleItemHref("cells", cellKey)}
+      label={t("cell.manageInBlocks")}
+    />
+  );
+}
+
+function CellDoor({ href, label }: { href: string; label: string }) {
+  return (
+    <Link
+      href={href}
       className="rounded-sm type-meta font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
-      {t("cell.manageInBlocks")}
+      {label}
     </Link>
   );
 }

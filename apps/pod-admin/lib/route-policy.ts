@@ -91,6 +91,11 @@ export function isSelfService(path: string): boolean {
     // caller's `userId` (another person's phone answers NOT_FOUND, pod admins
     // included), so this grants no reach.
     path === "/my-notifications" ||
+    // Making a cell. The page reads the caller's own spaces; the pod decides
+    // who may ask the AI (a member of the space) and who may keep a cell (an
+    // owner or admin of it), so requiring pod_admin would stop the owner of a
+    // space from making one in it.
+    path === "/make" ||
     // Your OWN sign-in methods and recovery codes. Every call behind it is
     // scoped to the caller's account; the one owner-only control (Synap Cloud
     // trust) is re-checked by the pod (`PUT /api/account-recovery/cloud-trust`).

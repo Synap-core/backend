@@ -93,6 +93,7 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
     "/connection-requests/abc",
     "/proposal/p1",
     "/open/entity/e1",
+    "/make",
   ])("%s is self-service", (path) => {
     expect(isSelfService(path)).toBe(true);
   });
@@ -117,6 +118,7 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
     "/access/requests",
     "/proposal",
     "/open",
+    "/make/x",
     "/workspaces",
     "/computers",
     "/devices",

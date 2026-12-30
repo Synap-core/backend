@@ -10,6 +10,7 @@
  *     page of its own (a saved view, a document). Listed with nothing typed,
  *     their pins first, at most `COMMAND_BAR_HOST_REST_MAX`. A person with
  *     none gets no section: nothing is made up for them.
+ *   - Making a cell (`/make`), and the cells kept on the pod, by name.
  */
 
 import {
@@ -39,6 +40,9 @@ export interface HostItemsWords {
   themeKeywords: string[];
   apps: string;
   pinned: string;
+  makeCell: string;
+  makeCellKeywords: string[];
+  cells: string;
 }
 
 /** The fields of a `preferences.yourApps` row read here. */
@@ -54,6 +58,13 @@ export interface ExternalRow {
   kind: "app" | "website";
   name: string;
   url: string;
+}
+
+/** A `widgetDefinitions.listMeta` row; no space: Synap's own. */
+export interface CellMeta {
+  typeKey: string;
+  name: string;
+  workspaceId: string | null;
 }
 
 export interface HostItems {
@@ -91,12 +102,14 @@ export function hostItems({
   theme,
   pinned,
   external,
+  cells = [],
   words,
 }: {
   /** The person's saved choice (next-themes); unknown: the device's own. */
   theme: string | undefined;
   pinned: readonly PinnedRow[];
   external: readonly ExternalRow[];
+  cells?: readonly CellMeta[];
   words: HostItemsWords;
 }): HostItems {
   const items: CommandBarHostItem[] = [];
@@ -125,6 +138,19 @@ export function hostItems({
       { kind: "theme", theme: mode }
     );
   }
+
+  const group = cut(words.cells, L.group);
+  add(
+    {
+      id: "cell:make",
+      kind: "action",
+      label: cut(words.makeCell, L.label),
+      group,
+      icon: "sparkles",
+      keywords: words.makeCellKeywords,
+    },
+    { kind: "page", href: "/make" }
+  );
 
   let atRest = 0;
   const rest = () =>
@@ -160,6 +186,23 @@ export function hostItems({
         ...rest(),
       },
       { kind: "external", url: row.url }
+    );
+  }
+  // Last: what does not fit is the end of this list, never a row above.
+  for (const cell of cells) {
+    if (!cell.workspaceId) continue;
+    add(
+      {
+        id: `cell:${cell.typeKey}`,
+        kind: "place",
+        label: cut(cell.name, L.label),
+        group,
+        icon: "box",
+      },
+      {
+        kind: "page",
+        href: `/open/cell/${encodeURIComponent(cell.typeKey)}`,
+      }
     );
   }
   return { items, targets };
