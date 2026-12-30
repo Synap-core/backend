@@ -775,6 +775,44 @@ describe("the copy", () => {
     await q(`delete from entities where id=$1`, [lead]);
   });
 
+  it("leaves out a field one kind defines twice, once as a secret", async () => {
+    // The parent says secret; the child's own definition, the effective one, text.
+    const [parent, child] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, is_active, parent_profile_id) values ($1,'account','Account','kind','system',true,null),($2,'client-account','Client account','kind','system',true,$1)`,
+      [parent, child]
+    );
+    for (const [kind, slug, valueType] of [
+      [parent, "code", "secret"],
+      [child, "code", "string"],
+      [child, "city", "string"],
+    ]) {
+      const def = randomUUID();
+      await q(
+        `insert into property_defs (id, slug, value_type, constraints, ui_hints) values ($1,$2,$3,'{}'::jsonb,'{}'::jsonb)`,
+        [def, slug, valueType]
+      );
+      await q(
+        `insert into profile_properties (profile_id, property_def_id) values ($1,$2)`,
+        [kind, def]
+      );
+    }
+    const id = randomUUID();
+    await insertView(id, A, W, "table", { visibleColumns: ["code", "city"] });
+    await q(
+      `update views set scope_profile_ids = array[$2]::uuid[] where id=$1`,
+      [id, child]
+    );
+    expect(
+      await shares(A).viewPerson({ viewId: id, email: "ana@x.test" })
+    ).toMatchObject({
+      copy: {
+        columns: [{ key: "title" }, { key: "city" }],
+        leftOut: ["Code"],
+      },
+    });
+  });
+
   it("is ordered as the app orders the table: by its own sort", async () => {
     const id = randomUUID();
     await insertView(id, A, W, "table", {

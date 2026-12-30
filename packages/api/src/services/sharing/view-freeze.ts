@@ -23,12 +23,19 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   eq,
+  inArray,
   ProfileResolutionService,
   runWithGrant,
   type getDb,
 } from "@synap/database";
-import { profiles, views } from "@synap/database/schema";
+import {
+  profileProperties,
+  profiles,
+  propertyDefs,
+  views,
+} from "@synap/database/schema";
 import {
   asRecord,
   classifyBuiltinProperty,
@@ -298,7 +305,12 @@ function inShownOrder(
   );
 }
 
-/** The fields of each kind, through the view's space. */
+/**
+ * The fields of each kind, through the view's space. A kind can hold two
+ * definitions of one field (its own over its parent's, a space's over the
+ * base): the effective one may be plain text where the other says secret. Any
+ * of them saying secret makes it one here.
+ */
 async function fieldsOf(
   database: Db,
   kindIds: Iterable<string>,
@@ -308,7 +320,38 @@ async function fieldsOf(
   const out = new Map<string, Map<string, Field>>();
   for (const id of new Set(kindIds)) {
     const defs = await resolver.getEffectiveProperties(id, workspaceId);
-    out.set(id, new Map(defs.map((d) => [d.slug, d as unknown as Field])));
+    const kinds = (await resolver.getProfileHierarchy(id)).map((k) => k.id);
+    const secret = new Set(
+      kinds.length > 0
+        ? (
+            await database
+              .select({ slug: propertyDefs.slug })
+              .from(profileProperties)
+              .innerJoin(
+                propertyDefs,
+                eq(propertyDefs.id, profileProperties.propertyDefId)
+              )
+              .where(
+                and(
+                  inArray(profileProperties.profileId, kinds),
+                  eq(propertyDefs.valueType, "secret")
+                )
+              )
+          ).map((d) => d.slug)
+        : []
+    );
+    out.set(
+      id,
+      new Map(
+        defs.map((d) => [
+          d.slug,
+          {
+            ...(d as unknown as Field),
+            ...(secret.has(d.slug) ? { valueType: "secret" as const } : {}),
+          },
+        ])
+      )
+    );
   }
   return out;
 }
