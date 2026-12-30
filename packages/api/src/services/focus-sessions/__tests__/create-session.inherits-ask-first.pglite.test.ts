@@ -52,9 +52,7 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { runWithNamedSession } from "@synap/database";
 import { createFocusSession } from "../create-session.js";
 
@@ -62,18 +60,6 @@ const USER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const FORCED = "33333333-3333-4333-8333-333333333333";
 const OPEN = "44444444-4444-4444-8444-444444444444";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const asksFirst = async (r: unknown) => {
   const id =
@@ -95,9 +81,7 @@ const start = (extra: Record<string, unknown>) =>
   } as Parameters<typeof createFocusSession>[0]);
 
 beforeAll(async () => {
-  for (const t of Object.values(schema)) {
-    if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.query(
     `insert into users (id, email, name, user_type) values
       ($1, 'a@x.test', 'Person', 'human'),

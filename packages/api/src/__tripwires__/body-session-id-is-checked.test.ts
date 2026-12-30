@@ -1,6 +1,12 @@
 /**
- * A Hub route reads a body's `sessionId` through `sessionOfWrite` or
- * `resolveVerifiedSessionId`: the person's own, or none.
+ * A Hub route reads a body's `sessionId` through `sessionOfWrite`,
+ * `requireOwnedSessionHandle` or `resolveVerifiedSessionId`: the person's own,
+ * or none (the first two REFUSE one that is not).
+ *
+ * `requireOwnedSessionHandle` is a check, and the stricter one: a session that
+ * asks for approval first can only hold a write if the session a request names
+ * is never dropped, so a handle that is not the caller's, or names no session,
+ * is refused in the same words either way (foreign and missing look alike).
  *
  * Reads the code of every Hub route file, whatever the body is called there,
  * and follows the body field by field. The files where another rule decides
@@ -30,7 +36,11 @@ const AS_SENT: Record<string, [count: number, why: string]> = {
   ],
 };
 
-const CHECKS = new Set(["sessionOfWrite", "resolveVerifiedSessionId"]);
+const CHECKS = new Set([
+  "sessionOfWrite",
+  "requireOwnedSessionHandle",
+  "resolveVerifiedSessionId",
+]);
 
 /** The expression under its casts, awaits and parentheses. */
 function bare(e: ts.Expression): ts.Expression {
@@ -206,7 +216,7 @@ describe("a body's session id is checked before it is used", () => {
 
   it("the doors that file into a session do check it", () => {
     const checked = files.filter((f) =>
-      /(?:sessionOfWrite|resolveVerifiedSessionId)\(/.test(sourceOf(f))
+      /(?:sessionOfWrite|requireOwnedSessionHandle|resolveVerifiedSessionId)\(/.test(sourceOf(f))
     );
     expect(checked).toEqual(
       expect.arrayContaining([
@@ -259,6 +269,10 @@ describe("a body's session id is checked before it is used", () => {
     [
       "checked under another name",
       `const { sessionId: s } = c.req.valid("json"); f(await resolveVerifiedSessionId(u, null, s));`,
+    ],
+    [
+      "checked, refusing one that is not the caller's",
+      `const b = c.req.valid("json"); f(await requireOwnedSessionHandle(u, null, b.sessionId));`,
     ],
     [
       "only asked for",

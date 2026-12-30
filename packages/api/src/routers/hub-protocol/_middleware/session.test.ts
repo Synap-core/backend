@@ -230,11 +230,25 @@ describe("a body-named session at the Hub door", () => {
     expect(await requireOwnedSessionHandle("user-A", null, OWNED)).toBe(OWNED);
   });
 
-  it("the verified header wins without a second read", async () => {
-    expect(await requireOwnedSessionHandle("user-A", OWNED, OTHERS)).toBe(
+  it("a body handle that is the header's needs no second read", async () => {
+    expect(await requireOwnedSessionHandle("user-A", OWNED, OWNED)).toBe(OWNED);
+    expect(eqCalls).toHaveLength(0);
+  });
+
+  it("the body's own session is the more exact of the two", async () => {
+    expect(await requireOwnedSessionHandle("user-A", OTHERS, OWNED)).toBe(
       OWNED
     );
-    expect(eqCalls).toHaveLength(0);
+  });
+
+  it("🔒 a body handle that is not the caller's is refused even with a header", async () => {
+    await expect(
+      requireOwnedSessionHandle("user-A", OWNED, OTHERS)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("the header is the session when the body names none", async () => {
+    expect(await requireOwnedSessionHandle("user-A", OWNED, null)).toBe(OWNED);
   });
 
   it("none named is none", async () => {
@@ -254,5 +268,29 @@ describe("a body-named session at the Hub door", () => {
     await expect(
       requireOwnedSessionHandle("user-A", null, OWNED)
     ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+  });
+});
+
+describe("somebody else's session and a missing one are refused alike", () => {
+  const MISSING = "33333333-3333-4333-8333-333333333333";
+  const refusal = async (handle: string) => {
+    try {
+      await requireOwnedSessionHandle("user-B", null, handle);
+      return null;
+    } catch (err) {
+      const e = err as { code: string; message: string };
+      return JSON.stringify({ code: e.code, message: e.message });
+    }
+  };
+
+  it("the same code and the same words, so a refusal tells nothing about whose it is", async () => {
+    const foreign = await refusal(OWNED); // exists, belongs to user-A
+    const missing = await refusal(MISSING); // exists for nobody
+    expect(foreign).not.toBeNull();
+    expect(foreign).toBe(missing);
+  });
+
+  it("control: a handle that is not a session id is told apart (it is not a session id)", async () => {
+    expect(await refusal("not-a-uuid")).not.toBe(await refusal(MISSING));
   });
 });

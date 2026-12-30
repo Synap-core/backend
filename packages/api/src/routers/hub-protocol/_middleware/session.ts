@@ -207,18 +207,22 @@ export async function sessionMiddleware(
 
 /**
  * The session a Hub route may act in, from the verified header and a handle
- * the request BODY names: the header when there is one, else the body's when
- * it is the caller's own. A body handle that is not is REFUSED (a FORBIDDEN /
- * BAD_REQUEST / INTERNAL `TRPCError`, mapped by `httpStatusForTrpcError`), as
- * the header is: the session's rule must hold or the write must not happen.
+ * the request BODY names: the body's when it is the caller's own (the more
+ * exact of the two), else the header's. A body handle that is not the
+ * caller's, or names no session, is REFUSED (a FORBIDDEN / BAD_REQUEST /
+ * INTERNAL `TRPCError`, mapped by `httpStatusForTrpcError`), as the header is,
+ * and in the SAME words whether the session is somebody else's or does not
+ * exist: the session's rule must hold or the write must not happen. (A handle
+ * dropped to "no session" would let the write skip the rule of the session it
+ * named.)
  */
 export async function requireOwnedSessionHandle(
   userId: string,
   verifiedHandle: string | null | undefined,
   bodyHandle: string | null | undefined
 ): Promise<string | undefined> {
-  if (verifiedHandle) return verifiedHandle;
-  if (!bodyHandle) return undefined;
+  if (!bodyHandle || bodyHandle === verifiedHandle)
+    return verifiedHandle ?? undefined;
   const verdict = await verifySessionHandle(userId, bodyHandle);
   if (verdict.kind === "named") return verdict.sessionId;
   throw new TRPCError({
@@ -269,20 +273,18 @@ export async function resolveVerifiedSessionId(
 
 /**
  * The session a write is filed in: the one its BODY names, when it is the
- * caller's, else the request's own (the verified header). A route reads a
- * body's session id through here or `resolveVerifiedSessionId`
- * (`body-session-id-is-checked.test.ts`).
+ * caller's, else the request's own (the verified header). A body handle that
+ * is not the caller's is refused (`requireOwnedSessionHandle`). A route reads a
+ * body's session id through here, `requireOwnedSessionHandle` or
+ * `resolveVerifiedSessionId` (`body-session-id-is-checked.test.ts`).
  */
 export async function sessionOfWrite(
   c: { get: (key: string) => unknown },
   bodyHandle: string | null | undefined
 ): Promise<string | undefined> {
-  const header = c.get("sessionId") as string | undefined;
-  if (!bodyHandle || bodyHandle === header) return header;
-  const named = await resolveVerifiedSessionId(
+  return requireOwnedSessionHandle(
     c.get("userId") as string,
-    null,
+    c.get("sessionId") as string | undefined,
     bodyHandle
   );
-  return named ?? header;
 }
