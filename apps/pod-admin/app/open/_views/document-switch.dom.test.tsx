@@ -160,15 +160,17 @@ const onDeck = (pages: unknown[], source: object | null = SOURCE) => {
 };
 
 let root: Root;
+let client: QueryClient;
 let host: HTMLElement;
 const settle = () =>
   act(async () => {
     await new Promise((r) => setTimeout(r, 40));
   });
 const show = async (id: string) => {
+  client = new QueryClient();
   act(() =>
     root.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <DocumentView id={id} />
       </QueryClientProvider>
     )
@@ -197,6 +199,11 @@ const switches = () => host.querySelectorAll("[data-document-switch]");
 const text = () => host.querySelector("[data-document-read]")!.textContent;
 const pagesAsked = () =>
   h.asked.filter(([p]) => p === "documents.madePages").map(([, i]) => i);
+/** The parts Tab stops at. */
+const stops = () =>
+  [...host.querySelectorAll<HTMLElement>("[data-part]")]
+    .filter((p) => p.tabIndex === 0)
+    .map((p) => p.dataset.part);
 /** The control's parts as they read, the open side in brackets. */
 const parts = () =>
   [...host.querySelectorAll("[data-document-switch] [data-part]")].map((p) => {
@@ -322,10 +329,6 @@ describe("the switch, on the document", () => {
   it("by keyboard: one tab stop, the arrows move between the parts, Enter opens", async () => {
     onDocument([made("p1", "page", "report"), made(DECK)]);
     await show(DOC);
-    const stops = () =>
-      [...switches()[0]!.querySelectorAll<HTMLElement>("[data-part]")]
-        .filter((p) => p.tabIndex === 0)
-        .map((p) => p.dataset.part);
     expect(stops()).toEqual(["document"]);
     act(() => part("document")!.focus());
     await key(document.activeElement!, "ArrowRight");
@@ -335,7 +338,10 @@ describe("the switch, on the document", () => {
     await key(document.activeElement!, "ArrowRight");
     expect(document.activeElement).toBe(part("list"));
     await key(document.activeElement!, "ArrowLeft");
-    await key(document.activeElement!, "Enter");
+    // A link: Enter on it is the browser's own press.
+    expect(document.activeElement).toBe(part("page"));
+    expect(document.activeElement!.tagName).toBe("A");
+    await press(document.activeElement);
     expect(h.went).toEqual(["/open/document/p1"]);
   });
 
@@ -385,6 +391,38 @@ describe("the switch, on the document", () => {
     await press(item("Try again"));
     expect(parts()).toEqual(["[Document]", "Slides"]);
   });
+
+  it.each([[[made(DECK)]], [[]]])(
+    "Try again finds %j: the chevron goes, and Tab still stops at a part",
+    async (pages) => {
+      onDocument([]);
+      h.failing.add("documents.madePages");
+      await show(DOC);
+      act(() => part("list")!.focus());
+      expect(stops()).toEqual(["list"]);
+      await press(part("list"));
+      h.failing.clear();
+      h.answers["documents.madePages"] = { pages, truncated: false };
+      await press(item("Try again"));
+      expect(part("list")).toBeNull();
+      expect(stops()).toHaveLength(1);
+    }
+  );
+
+  it("a page made after the list was closed is the newest: the older list never wins", async () => {
+    const before = [made("p1", "page", "report"), made(DECK)];
+    onDocument(before);
+    await show(DOC);
+    await press(part("list"));
+    await key(document.activeElement!, "Escape");
+    h.answers["documents.madePages"] = {
+      pages: [made("p9", "slides", "status"), ...before],
+      truncated: false,
+    };
+    await act(() => client.invalidateQueries());
+    await settle();
+    expect(part("page")!.getAttribute("href")).toBe("/open/document/p9");
+  });
 });
 
 describe("the switch, on a page made from it", () => {
@@ -393,12 +431,65 @@ describe("the switch, on a page made from it", () => {
     await show(DECK);
     expect(switches()).toHaveLength(1);
     expect(parts()).toEqual(["Document", "[Slides]"]);
-    expect(host.querySelector(`a[href="/open/document/${DOC}"]`)).toBeNull();
+    expect([
+      ...host.querySelectorAll(`a[href="/open/document/${DOC}"]`),
+    ]).toEqual([part("document")]);
     expect(host.textContent).not.toContain("Made from");
     await press(part("page"));
     expect(h.went).toEqual([]);
     await press(part("document"));
     expect(h.went).toEqual([`/open/document/${DOC}`]);
+  });
+
+  it("the document is called by its own name", async () => {
+    onDeck([made(DECK)], { ...SOURCE, title: "Launch notes" });
+    await show(DECK);
+    expect(part("document")!.title).toBe("Launch notes");
+    expect(part("document")!.getAttribute("aria-label")).toBe(
+      "Document · Launch notes"
+    );
+  });
+
+  it("each is a real link: a new tab is the browser's, and holds nobody", async () => {
+    onDeck([made("p0", "page", "report"), made(DECK)]);
+    const held: (() => void)[] = [];
+    const letGo = addLeaveHold((go) => {
+      held.push(go);
+      return true;
+    });
+    // The browser's own following of a link is not the page's to do here.
+    const left: boolean[] = [];
+    const follow = (e: Event) => {
+      left.push(!e.defaultPrevented);
+      e.preventDefault();
+    };
+    window.addEventListener("click", follow);
+    const inNewTab = (el: Element) =>
+      act(
+        async () =>
+          void el.dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              cancelable: true,
+              metaKey: true,
+            })
+          )
+      );
+    try {
+      await show(DECK);
+      await inNewTab(part("document")!);
+      await press(part("list"));
+      left.length = 1;
+      const row = item("Page · Report")!;
+      expect(row.getAttribute("href")).toBe("/open/document/p0");
+      await inNewTab(row);
+      expect(left).toEqual([true, true]);
+      expect(held).toEqual([]);
+      expect(h.went).toEqual([]);
+    } finally {
+      window.removeEventListener("click", follow);
+      letGo();
+    }
   });
 
   it("the chevron leads to another page, the open one marked wherever it stands", async () => {

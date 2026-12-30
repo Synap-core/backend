@@ -11,12 +11,20 @@
  *   Slides     its kind; its chevron, only when there are several, lists them
  *   no page    "Make a page or slides", in the Page panel (`onMake`)
  *
- * Going is by code, so whoever holds unsaved work is asked (`leaveBy`). One
+ * Each is a link (a new tab, its address); a plain press asks whoever holds
+ * unsaved work first (`leaveBy`). One
  * tab stop: the arrows move between the parts, Enter opens (a toolbar).
  * Which pages can be UPDATED is the Page panel's (`page-panel.tsx`).
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Button,
@@ -65,12 +73,45 @@ function rememberOpened(documentId: string, pageId: string) {
   }
 }
 
+const pathOf = (id: string) => `/open/document/${id}`;
+
+/**
+ * A link to one of them. A plain press goes by code, once nobody holds the
+ * person (`leaveBy`); any other (a new tab, a middle click) is the browser's.
+ * `textValue` is the menu's own word for a row, never an attribute.
+ */
+function SwitchLink({
+  href,
+  onClick,
+  textValue: _textValue,
+  ...props
+}: Omit<ComponentProps<typeof Link>, "href"> & {
+  href: string;
+  textValue?: string;
+}) {
+  const router = useRouter();
+  return (
+    <Link
+      {...props}
+      href={href}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        leaveBy(() => router.push(href));
+      }}
+    />
+  );
+}
+
 interface Row {
   key: string;
   name: string;
   line?: string;
   /** The one that is open. */
   here?: boolean;
+  href?: string;
   go?: () => void;
   /** It acts in the menu, which stays open. */
   stays?: boolean;
@@ -86,7 +127,6 @@ export function DocumentSwitch({
   const t = useT(PERSONALIZE_CATALOGS);
   const locale = useConsoleLocale();
   const lineOf = usePageLine();
-  const router = useRouter();
   const [all, setAll] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<Part>(page ? "page" : "document");
@@ -105,10 +145,12 @@ export function DocumentSwitch({
   useEffect(() => {
     if (pageId) rememberOpened(document.id, pageId);
   }, [document.id, pageId]);
-  const to = (id: string) => () =>
-    leaveBy(() => router.push(`/open/document/${id}`));
 
-  const known = full.data ?? read.data;
+  // The newer answer: the full one is not read again once the list is closed,
+  // and a page may have been made since.
+  const fullIsNewer =
+    full.data !== undefined && !(read.dataUpdatedAt > full.dataUpdatedAt);
+  const known = fullIsNewer ? full.data : read.data;
   const pages = known?.pages ?? [];
   const last = page || pages.length === 0 ? null : lastOpened(document.id);
   /** What the right part leads to, from the document. */
@@ -124,8 +166,8 @@ export function DocumentSwitch({
     key: p.pageId,
     name: pageName(t, p.recipe),
     // Not asked yet is not "not checked": it says nothing until it is known.
-    line: lineOf(full.data || full.isError ? p : { ...p, public: "off" }),
-    ...(p.pageId === page?.id ? { here: true } : { go: to(p.pageId) }),
+    line: lineOf(fullIsNewer || full.isError ? p : { ...p, public: "off" }),
+    ...(p.pageId === page?.id ? { here: true } : { href: pathOf(p.pageId) }),
   }));
   if (failed)
     rows.push(
@@ -165,20 +207,40 @@ export function DocumentSwitch({
     e.stopPropagation();
     parts[(at + step + parts.length) % parts.length]!.focus();
   };
-  const part = (name: Part, here = false) => ({
+  // The one tab stop is always a part that is there: the chevron leaves when
+  // Try again finds one page or none.
+  const here: Part = page ? "page" : "document";
+  const there: Record<Part, boolean> = {
+    document: true,
+    page: Boolean(open || makes),
+    list: several,
+  };
+  const tabStop = there[stop] ? stop : here;
+  const box = "h-7 min-w-0 shrink-0 gap-1 px-2";
+  const button = (name: Part) => ({
     size: "sm" as const,
     variant: "light" as const,
     radius: "sm" as const,
     "data-part": name,
-    excludeFromTabOrder: stop !== name,
+    excludeFromTabOrder: tabStop !== name,
     onFocus: () => setStop(name),
-    className: [
-      "h-7 min-w-0 shrink-0 gap-1 px-2",
-      here
+    className: `${box} ${
+      name === here
         ? "bg-foreground/[0.08] font-medium text-foreground ring-1 ring-inset ring-foreground/15"
-        : "text-foreground/65",
-    ].join(" "),
+        : "text-foreground/65"
+    }`,
   });
+  const link = (name: Part) => ({
+    "data-part": name,
+    tabIndex: tabStop === name ? 0 : -1,
+    onFocus: () => setStop(name),
+    className: `${box} inline-flex items-center rounded-small text-tiny text-foreground/65 transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus motion-reduce:transition-none`,
+  });
+  // Its own name too: beside a page, the bar's title is the page's.
+  const named = {
+    title: document.title,
+    "aria-label": `${t("switch.document")} · ${document.title}`,
+  };
   const mark = <Check aria-hidden className="h-3.5 w-3.5" />;
 
   return (
@@ -190,28 +252,43 @@ export function DocumentSwitch({
       className="flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5"
       data-document-switch=""
     >
-      <Button
-        {...part("document", !page)}
-        aria-current={page ? undefined : "page"}
-        startContent={page ? undefined : mark}
-        onPress={page ? to(document.id) : undefined}
-      >
-        {t("switch.document")}
-      </Button>
-      {open && (
+      {page ? (
+        <SwitchLink {...link("document")} {...named} href={pathOf(document.id)}>
+          {t("switch.document")}
+        </SwitchLink>
+      ) : (
         <Button
-          {...part("page", Boolean(page))}
-          aria-current={page ? "page" : undefined}
-          aria-label={pageName(t, open)}
-          startContent={page ? mark : undefined}
-          onPress={page || !next ? undefined : to(next.pageId)}
+          {...button("document")}
+          {...named}
+          aria-current="page"
+          startContent={mark}
         >
-          {typeWord(t, open.type)}
+          {t("switch.document")}
         </Button>
+      )}
+      {page ? (
+        <Button
+          {...button("page")}
+          aria-current="page"
+          aria-label={pageName(t, page.recipe)}
+          startContent={mark}
+        >
+          {typeWord(t, page.recipe.type)}
+        </Button>
+      ) : (
+        next && (
+          <SwitchLink
+            {...link("page")}
+            aria-label={pageName(t, next.recipe)}
+            href={pathOf(next.pageId)}
+          >
+            {typeWord(t, next.recipe.type)}
+          </SwitchLink>
+        )
       )}
       {makes && (
         <Button
-          {...part("page")}
+          {...button("page")}
           startContent={<Plus aria-hidden className="h-3.5 w-3.5" />}
           onPress={onMake}
         >
@@ -235,14 +312,18 @@ export function DocumentSwitch({
           }}
         >
           <DropdownTrigger>
-            <Button {...part("list")} isIconOnly aria-label={t("switch.list")}>
+            <Button
+              {...button("list")}
+              isIconOnly
+              aria-label={t("switch.list")}
+            >
               <ChevronDown aria-hidden className="h-3.5 w-3.5" />
             </Button>
           </DropdownTrigger>
           <DropdownMenu
             aria-label={t("switch.list")}
             disabledKeys={rows
-              .filter((r) => !r.go && !r.here)
+              .filter((r) => !r.go && !r.href && !r.here)
               .map((r) => r.key)}
             onAction={(key) => rows.find((r) => r.key === key)?.go?.()}
             className="max-h-[70dvh] w-[min(86vw,340px)] overflow-y-auto"
@@ -254,6 +335,7 @@ export function DocumentSwitch({
                 textValue={row.name}
                 description={row.line}
                 closeOnSelect={!row.stays}
+                {...(row.href ? { as: SwitchLink, href: row.href } : {})}
                 startContent={
                   <span
                     aria-hidden

@@ -96,20 +96,22 @@ const MANY = [
   ),
 ];
 
-const answers = (on: "document" | "deck", pages: typeof PAGES) =>
+type On = "document" | "deck" | "page";
+const idOf = { document: DOC, deck: DECK, page: "p2" };
+const answers = (on: On, pages: typeof PAGES) =>
   reads()
     .ok("documents.get", {
       document: {
-        id: on === "deck" ? DECK : DOC,
+        id: idOf[on],
         title: "Harbour repair",
-        type: on === "deck" ? "html" : "markdown",
+        type: on === "document" ? "markdown" : "html",
         size: 10,
         workspaceId: null,
         storageKey: "k",
         storageUrl: null,
         updatedAt: when,
       },
-      content: on === "deck" ? SLIDE : TEXT,
+      content: on === "document" ? TEXT : SLIDE,
       canEdit: true,
     } as never)
     .ok("documents.madePages", { pages, truncated: false } as never)
@@ -117,7 +119,7 @@ const answers = (on: "document" | "deck", pages: typeof PAGES) =>
       madeFrom: {
         documentId: DOC,
         revision: 2,
-        recipe: defaultRecipe("slides"),
+        recipe: defaultRecipe(on === "page" ? "page" : "slides"),
         lang: "en",
         paper: null,
       },
@@ -161,16 +163,44 @@ const answers = (on: "document" | "deck", pages: typeof PAGES) =>
 const STATES: {
   state: string;
   open: boolean;
-  on: "document" | "deck";
+  on: On;
   pages: typeof PAGES;
   shows: string[];
 }[] = [
   {
-    state: "slides-at-rest",
+    state: "document-one",
+    open: false,
+    on: "document",
+    pages: PAGES.slice(0, 1),
+    shows: ["Document", "Slides"],
+  },
+  {
+    state: "document-several",
+    open: false,
+    on: "document",
+    pages: PAGES,
+    shows: ["Document", "Slides"],
+  },
+  {
+    state: "slides-one",
+    open: false,
+    on: "deck",
+    pages: PAGES.slice(0, 1),
+    shows: ["Slides", "Edit", "Share"],
+  },
+  {
+    state: "slides-several",
     open: false,
     on: "deck",
     pages: PAGES,
     shows: ["Slides", "Edit", "Share"],
+  },
+  {
+    state: "page-several",
+    open: false,
+    on: "page",
+    pages: PAGES,
+    shows: ["Document", "Page", "Share"],
   },
   {
     state: "slides-open",
@@ -218,7 +248,7 @@ describe("the document switch, drawn", () => {
 
   it.each(
     STATES.flatMap((state) =>
-      ([1100, 390] as const).flatMap((width) =>
+      ([1300, 390] as const).flatMap((width) =>
         (["light", "dark"] as const).map((theme) => ({
           ...state,
           width,
@@ -239,9 +269,7 @@ describe("the document switch, drawn", () => {
         addEventListener() {},
         removeEventListener() {},
       })) as unknown as typeof window.matchMedia;
-      const element: ReactElement = (
-        <DocumentView id={on === "deck" ? DECK : DOC} />
-      );
+      const element: ReactElement = <DocumentView id={idOf[on]} />;
       await renderShot({
         screen: "document-switch",
         state: `${theme}-${state}`,
