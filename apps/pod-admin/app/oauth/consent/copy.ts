@@ -353,7 +353,7 @@ export const en = {
   "refusal.nothing_declared":
     "This app asks for nothing a pod app can be given (it declared no permission it requested).",
   "signIn.wholeAccount": "The whole pod",
-  "object.assistantWork": "Assistant work",
+  "object.assistantWork": "Jobs",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -502,7 +502,7 @@ export const fr: Catalog<typeof en> = {
   "revoke.before":
     "Vous pouvez changer ou retirer cet accès à tout moment dans",
   "revoke.link": "Apps connectées",
-  "revoke.after": ". Le retrait vaut pour tous vos appareils.",
+  "revoke.after": ". Le retrait vaut pour toutes vos connexions.",
   "loading.label": "Chargement de ce que cette application demande",
   "readFailed.title": "Impossible de lire ce que cette application demande",
   "readFailed.hint": "Le compte n’a pas répondu. Rien n’a été accordé.",
