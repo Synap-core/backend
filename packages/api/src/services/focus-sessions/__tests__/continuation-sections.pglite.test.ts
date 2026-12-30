@@ -874,6 +874,7 @@ describe("continuation packet — runners", () => {
           lastSeenAt: expect.any(String),
           live: true,
           resume: `claude --resume ${CC_CONV}`,
+          reopen: { program: "claude", args: ["--resume", CC_CONV] },
         },
         {
           harness: "codex",

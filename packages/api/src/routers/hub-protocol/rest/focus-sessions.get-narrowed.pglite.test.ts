@@ -121,7 +121,7 @@ async function spawn(child: string, parent: string): Promise<void> {
 /** One runner of `sessionId`, with the local details a person's client needs. */
 async function runner(sessionId: string): Promise<void> {
   await h.client!.query(
-    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, cwd, process_key, process_host, state, model, first_seen_at, last_seen_at) values ($1, 'ck', $2, 'claude-code', 'conv-secret', '/Users/someone/private-repo', 'host:1:2', 'devbox', 'busy', 'opus', now(), now())`,
+    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, cwd, process_key, process_host, state, model, first_seen_at, last_seen_at) values ($1, 'key:k|conv:claude-code:8c34a72b-b1c1-4c37-9c1f-02920b69ccb2', $2, 'claude-code', 'conv-secret', '/Users/someone/private-repo', 'host:1:2', 'devbox', 'busy', 'opus', now(), now())`,
     [sessionId, OWNER]
   );
 }
@@ -251,7 +251,13 @@ describe("GET /focus-sessions/:id — a narrowed key reads the session's shape u
       state: "busy",
       model: "opus",
     });
-    for (const local of ["cwd", "conversationId", "processId", "resume"]) {
+    for (const local of [
+      "cwd",
+      "conversationId",
+      "processId",
+      "resume",
+      "reopen",
+    ]) {
       expect(body.runners.items[0]).not.toHaveProperty(local);
     }
     expect(JSON.stringify(body)).not.toContain("private-repo");

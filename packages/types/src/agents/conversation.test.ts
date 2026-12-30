@@ -26,6 +26,7 @@ describe("resolveAgentConversation", () => {
       conversationId: ID,
       cwd: "/Users/a/code/synap",
       resumeCommand: `claude --resume ${ID}`,
+      reopen: { program: "claude", args: ["--resume", ID] },
     });
   });
 
@@ -156,6 +157,7 @@ describe("installed templates first, the floor second", () => {
       conversationId: "abc123",
       cwd: null,
       resumeCommand: "hermes chat --resume abc123",
+      reopen: { program: "hermes", args: ["chat", "--resume", "abc123"] },
     });
     // Matched whole: a longer id is not this harness's.
     expect(
@@ -163,6 +165,16 @@ describe("installed templates first, the floor second", () => {
         hermes,
       ])
     ).toBeNull();
+  });
+
+  it("the words are served raw, the line quoted: one derivation", () => {
+    const loose = { ...hermes, reopen: { idPattern: ".+", args: ["{id}"] } };
+    expect(
+      resolveAgentConversation(
+        { clientKey: "key:abc|conv:hermes:x;rm -rf ~" },
+        [loose]
+      )?.reopen
+    ).toEqual({ program: "hermes", args: ["x;rm -rf ~"] });
   });
 
   it("a loose template pattern still never reaches the shell unquoted", () => {
