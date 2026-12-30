@@ -181,7 +181,7 @@ import {
  * (`palette.route`, `capture_text`, `keep_link`).
  * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
  * fns (`aggregateFns`).
- * 72 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -272,9 +272,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // node on the devbox over the built types (the same script reproduces the
   // recorded 69 hash); the devbox run checks it.
   70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
-  // 72: this test's own shape code run in Node on top of #3158 (the same script
-  // reproduces its recorded 71 hash); CI checks it.
-  72: "a4b13bb12c80309e02b4b592b3ea28a11de150f3543c8524a4e3d383841234db",
+  // 73: this test's own shape code run in Node on top of #3187 and #3158 (the
+  // same script reproduces the recorded 71 hash); CI checks it.
+  73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
 };
 
 describe("the frame contract's version", () => {
@@ -777,9 +777,9 @@ describe("the frame contract at 68", () => {
   });
 });
 
-describe("the frame contract at 72", () => {
-  it("is at least 72 from a page edited by hand on (its read, and its save by the person)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
+describe("the frame contract at 73", () => {
+  it("is at least 73 from a page edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(73);
     expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
     expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id", "large"]);
     expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
