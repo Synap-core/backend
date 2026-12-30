@@ -150,6 +150,23 @@ describe("showSurface", () => {
     );
   });
 
+  // The old desktop app's own pages: still sent. Only it can open them, and
+  // the pod cannot ask it, so the receipt claims nothing about a screen.
+  it.each(["proposals", "governance", "pod-home", "crm"])(
+    "sends the app page %s without saying it is on a screen",
+    async (appId) => {
+      expect(await show({ kind: "app", appId })).toEqual({
+        ok: true,
+        shown: "unknown",
+      });
+      expect(h.emit).toHaveBeenCalledWith(
+        "ui:focus",
+        { surface: { kind: "app", appId } },
+        { userId: ALICE }
+      );
+    }
+  );
+
   it.each([{ kind: "app", appId: "zzz" }, { kind: "app" }] as const)(
     "gives no receipt for %o, a page it does not know",
     async (surface) => {
