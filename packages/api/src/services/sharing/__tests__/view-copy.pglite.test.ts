@@ -107,6 +107,7 @@ import {
   shownColumns,
 } from "../view-freeze.js";
 import { revokePageSharesOf } from "../page-share-rows.js";
+import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 
 const A = randomUUID(); // owns W and the views
 const AG = randomUUID(); // an agent acting for A
@@ -1173,6 +1174,61 @@ describe("an agent", () => {
     };
     expect(data.columns).toEqual(KEPT);
     expect(data.copy.columns).toHaveLength(KEPT.length);
+  });
+
+  it("is approved as it was filed: neither its columns nor its words are revised", async () => {
+    const email = "as.filed@x.test";
+    await runWithCallingKey(KEY, () =>
+      agent().shareViewCopy({ viewId: TABLE, email, columns: KEPT })
+    );
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, agent_user_id) values ($1,'share',$2,'create','pending',$3::jsonb,$4,$5,$4)`,
+      [
+        id,
+        TABLE,
+        JSON.stringify({
+          targetType: "share",
+          changeType: "create",
+          data: h.gateCalls[0]!.data,
+        }),
+        AG,
+        A,
+      ]
+    );
+    for (const revision of [
+      { columns: ["title"] },
+      { copy: { rows: 1, more: false, columns: ["Title"], leftOut: [] } },
+      { viewName: "Something else" },
+      { resourceId: LIST },
+    ]) {
+      expect(
+        await codeOf(
+          mergeProposalRevision({
+            proposalId: id,
+            actorId: A,
+            actingAgentUserId: AG,
+            patch: { kind: "inner", fields: revision },
+          })
+        ),
+        Object.keys(revision)[0]
+      ).toBe("BAD_REQUEST");
+    }
+    expect(
+      await codeOf(
+        mergeProposalRevision({
+          proposalId: id,
+          actorId: A,
+          actingAgentUserId: AG,
+          summary: "Something else",
+        })
+      )
+    ).toBe("BAD_REQUEST");
+    const { rows } = await q<{ data: { data: unknown } }>(
+      `select data from proposals where id=$1`,
+      [id]
+    );
+    expect(rows[0]!.data.data).toEqual(h.gateCalls[0]!.data);
   });
 
   it("approval refuses a column added since the review", async () => {
