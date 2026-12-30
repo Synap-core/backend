@@ -721,6 +721,8 @@ function Maker({
 
 /** A field stands on the page as a card does: the theme's paper and hairline. */
 const FIELD = {
+  // What is typed wraps as it is typed, not balanced like the words around it.
+  input: "text-wrap",
   inputWrapper:
     "bg-content1 px-5 shadow-none ring-1 ring-inset ring-foreground/10 data-[hover=true]:bg-content1 group-data-[focus=true]:bg-content1 group-data-[focus=true]:ring-foreground/30",
 };
@@ -781,7 +783,7 @@ function Centre({
           />
         </div>
       )}
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-5 text-balance py-10 text-center">
         {children}
       </div>
     </main>
@@ -790,7 +792,7 @@ function Centre({
 
 function Title({ children }: { children: ReactNode }) {
   return (
-    <h1 className="text-balance font-heading type-display font-semibold leading-tight tracking-tight text-foreground">
+    <h1 className="font-heading type-display font-semibold leading-tight tracking-tight text-foreground">
       {children}
     </h1>
   );
@@ -828,7 +830,7 @@ function CellStage({
       <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
         <FillRegionContext.Provider value>{cell}</FillRegionContext.Provider>
       </section>
-      <footer className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-5 pb-4 pt-3">
+      <footer className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 text-balance px-5 pb-4 pt-3">
         {children}
       </footer>
     </main>
