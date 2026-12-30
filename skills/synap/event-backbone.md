@@ -17,6 +17,7 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - `dispatchOwed` delivers it exactly once: it claims the row, appends the one log row, fans out to the reactors. The database announces the owed row at commit (NOTIFY), so delivery is pushed, not waited for. The sweeper re-delivers what a crash lost; it is the net, never the primary path.
 - **The fact says where it happened and who did it**: its space, its session, its acting agent. A fact owed without its space reads as one that belongs to no space, and starts no space's own automation.
 - **One change, one log row.** A repository's own row (its echo) takes the owed fact's id, and delivery adopts it. Never log a second row beside it.
+- **Time is a fact too.** A record's declared date owes `entity.date_reached.completed`, once per record, field and value, from a Wait armed by the waits tick (no timer of its own). Do not poll for dates.
 - A job's arrival is pushed too: a worker wakes when a job is inserted. A slow idle poll is only the floor.
 - **Do NOT** write and emit as two steps, call a "log it after" helper, or poll to see whether something changed. Use the door; the fact follows. Need a new fact type? It must be in the fact catalog first (`load_skill` `event-catalog`).
 

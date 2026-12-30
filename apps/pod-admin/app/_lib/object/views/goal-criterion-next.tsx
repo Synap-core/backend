@@ -18,7 +18,7 @@
 import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { type GoalCriterionRow } from "@synap-core/types/goal";
+import { goalCopy, type GoalCriterionRow } from "@synap-core/types/goal";
 import { readDuplicateCheck } from "@synap-core/types/proposals";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -109,6 +109,7 @@ export function CriterionNext({
   onAsking?: (open: boolean) => void;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
+  const tGoal = useT(goalCopy);
   const read = trpc.tracks.criterionPlaybooks.useQuery(
     { id: goalId, criterionKey: row.key },
     { retry: false, staleTime: 60_000 }
@@ -489,7 +490,7 @@ export function CriterionNext({
       {...look(primary && !lead && !settled)}
       onPress={onAcceptWithSource}
     >
-      {t("goal.row.acceptWithSource")}
+      {tGoal("goal.view.acceptWithSource")}
     </Button>
   );
   const own = onAcceptOwn && (
@@ -499,7 +500,7 @@ export function CriterionNext({
       {...look(primary && !lead && !settled)}
       onPress={onAcceptOwn}
     >
-      {t("goal.row.acceptOwn")}
+      {tGoal("goal.view.acceptOwn")}
     </Button>
   );
   const none = source

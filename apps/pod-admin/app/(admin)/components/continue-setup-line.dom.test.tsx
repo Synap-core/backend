@@ -132,6 +132,7 @@ vi.mock("../../../lib/kratos-flow", () => ({
 }));
 
 import { AdminShell } from "./admin-shell";
+import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { en } from "./copy";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
@@ -175,6 +176,22 @@ const warningMark = () =>
   host.querySelector("header button span[data-keep-access-mark]") !== null;
 
 describe("the console shell's Continue setup line", () => {
+  it("in a desktop app window: the page and the line, no top bar", async () => {
+    h.start = answered({ due: true, next: "start:access" });
+    await act(async () => {
+      root.render(
+        <DesktopWindowProvider value>
+          <AdminShell role="admin" operations={null}>
+            <p data-page>The members page</p>
+          </AdminShell>
+        </DesktopWindowProvider>
+      );
+    });
+    expect(host.querySelector("[data-page]")).not.toBeNull();
+    expect(host.querySelector("header")).toBeNull();
+    expect(line(), "what waits for the person stays").not.toBeNull();
+  });
+
   it("on a deep page, while setup is due, names the step and leads to it; the ⚠ waits", async () => {
     h.start = answered({ due: true, next: "start:access" });
     await mount();

@@ -322,6 +322,14 @@ export const CELL_BRIDGE_READ_OPS = {
   // of the words (`parseKindWords`). Lean (`paletteSearchAnswer`). The lens is
   // the host's: the page's space, a project, or pod-wide (command bar only).
   "palette.search": ["query", "kinds", "viewTypes", "limit"],
+  // WHERE a typed line could be sent (frame contract 69): at most three of
+  // the viewer's live work sessions that line fits, each with a reason a
+  // person can read (`PaletteRouteAnswer`). `anchorKind` / `anchorId` name
+  // what the page shows (its anchor), so a session about it or linked to it
+  // is offered. It only suggests: nothing is sent. The line may run to
+  // `PALETTE_ROUTE_QUERY_MAX_CHARS` (a sentence, not a search word); the lens
+  // is the host's, as `palette.search`'s.
+  "palette.route": ["query", "anchorKind", "anchorId"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -491,6 +499,13 @@ export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
 
 /** The longest `cursor` a `source.live` carries: a service writes its own. */
 export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
+
+/**
+ * The longest `query` a `palette.route` carries (frame contract 69): the line
+ * a person typed, a sentence that may name a session's work, not a search
+ * word. Longer is dropped, as any param over its cap.
+ */
+export const PALETTE_ROUTE_QUERY_MAX_CHARS = 2_000;
 
 /** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
 export interface CellInstanceAnswer {
@@ -730,6 +745,8 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     "find.things",
     "search.records",
     "palette.search",
+    // The sessions a typed line could go to, on a project's page (contract 69).
+    "palette.route",
     "ask.answer",
     // The questions waiting on the viewer in the project's sessions (frame
     // contract 63): read once by the sessions' own project, never per space.
@@ -762,6 +779,7 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
     "find.things",
     "search.records",
     "palette.search",
+    "palette.route",
   ]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
@@ -921,6 +939,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "find.things": "refused",
   "search.records": "refused",
   "palette.search": "refused",
+  // The viewer's live sessions a line could go to: not proven to narrow to a
+  // project inside a space, so refused like the search (contract 69).
+  "palette.route": "refused",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",
@@ -3117,7 +3138,8 @@ export interface CellBridgeBatchAnswer {
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
  * Strings are capped at 200 characters (an id, a slug, a cursor; a
- * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`). A list
+ * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`, a `palette.route`
+ * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
  */
@@ -3146,7 +3168,9 @@ export function pickBridgeParams(
           ? PAGE_READ_PARAMS_MAX_CHARS
           : op === "source.live" && name === "cursor"
             ? SOURCE_LIVE_CURSOR_MAX_CHARS
-            : 200;
+            : op === "palette.route" && name === "query"
+              ? PALETTE_ROUTE_QUERY_MAX_CHARS
+              : 200;
       if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;
