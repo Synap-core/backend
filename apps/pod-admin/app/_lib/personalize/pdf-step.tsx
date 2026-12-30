@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@heroui/react";
+import { pageRunsScripts } from "@synap-core/types/documents";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -19,7 +20,6 @@ import {
   type PageSettings,
   type PageType,
 } from "../object/content/made-page";
-import { runsScripts } from "../object/share/page-sending-model";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { Fields } from "./settings-fields";
 
@@ -100,7 +100,7 @@ export function PdfStep({
           {t(type === "slides" ? "pdf.slides" : "pdf.sheet")}
           {release && ` ${t("pdf.release")}`}
         </p>
-        {written && page.data && runsScripts(page.data.content) && (
+        {written && page.data && pageRunsScripts(page.data.content) && (
           <p className="type-meta text-foreground/65" data-pdf-scripts="">
             {t("pdf.scripts")}
           </p>

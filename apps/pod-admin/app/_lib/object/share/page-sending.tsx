@@ -23,6 +23,7 @@ import { exportT } from "../export/copy";
 import { versionHref } from "../time/version-address";
 import {
   dataSent,
+  isUnknownDoor,
   pageLimits,
   personVersion,
   publicVersion,
@@ -35,6 +36,8 @@ import {
 export type PageSendingRead =
   | { state: "loading" }
   | { state: "failed" }
+  /** An older pod, which cannot say. */
+  | { state: "unknown" }
   | { state: "read"; data: PageSendingAnswer; limits: PageLimit[] };
 
 export interface PageSending {
@@ -80,7 +83,7 @@ export function usePageSending(documentId: string): PageSending {
       data && html !== undefined
         ? { state: "read", data, limits: pageLimits(html, data.reads) }
         : error || page.error
-          ? { state: "failed" }
+          ? { state: isUnknownDoor(error) ? "unknown" : "failed" }
           : { state: "loading" },
     [data, error, html, page.error]
   );
@@ -88,13 +91,14 @@ export function usePageSending(documentId: string): PageSending {
 
   const now = async () => {
     const answer = await query.refetch();
+    if (isUnknownDoor(answer.error)) return null;
     if (answer.error || !answer.data) throw new PageNotRead();
     return answer.data;
   };
   const saveNow = async () => {
     await save.mutateAsync({ documentId });
     for (let i = 0; i < WAIT_TIMES; i++) {
-      if ((await now()).versions?.newest?.isCurrent) return;
+      if ((await now())?.versions?.newest?.isCurrent) return;
       await new Promise((r) => setTimeout(r, WAIT_MS));
     }
     throw new PageNotSaved();
@@ -114,6 +118,7 @@ export function usePageSending(documentId: string): PageSending {
     },
     saveFirst: async (door) => {
       const answer = await now();
+      if (!answer) return;
       const line =
         door === "person" ? personVersion(answer) : publicVersion(answer);
       if (line?.kind !== "now") return;
@@ -252,13 +257,24 @@ export function NotSendable({ sending }: { sending: PageSending }) {
       />
     );
   }
-  return read.data.partOf ? (
+  return read.state === "read" && read.data.partOf ? (
     <p className={LINE} data-part-of={read.data.partOf}>
       {t(`share.sends.partOf.${read.data.partOf}`)}
     </p>
   ) : null;
 }
 
-/** May its person, public copy and PDF be offered? */
-export const isSendable = (sending: PageSending): boolean =>
-  sending.read.state === "read" && sending.read.data.partOf === null;
+/**
+ * What may be offered beside its link. An older pod cannot say what goes out:
+ * a page made from a document is shared as before (it reads nothing); any
+ * other keeps only its PDF, never sent blind.
+ */
+export function offeredFor(
+  sending: PageSending,
+  made: boolean
+): { send: boolean; pdf: boolean } {
+  const { read } = sending;
+  if (read.state === "unknown") return { send: made, pdf: true };
+  const all = read.state === "read" && read.data.partOf === null;
+  return { send: all, pdf: all };
+}

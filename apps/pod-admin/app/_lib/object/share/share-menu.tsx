@@ -69,7 +69,7 @@ import {
 import {
   NotSendable,
   WhatGoesOut,
-  isSendable,
+  offeredFor,
   usePageSending,
   type PageSending,
 } from "./page-sending";
@@ -306,10 +306,12 @@ export function ShareSections({
   const { person, sending } = share;
   // A page is sent only once what goes out is known, and never when it is a
   // part of something else.
-  const offered = !sending || isSendable(sending);
-  const people = offered ? share.people : null;
-  const publicCopy = offered ? share.publicCopy : null;
-  const download = offered ? share.download : null;
+  const offered = sending
+    ? offeredFor(sending, made)
+    : { send: true, pdf: true };
+  const people = offered.send ? share.people : null;
+  const publicCopy = offered.send ? share.publicCopy : null;
+  const download = offered.pdf ? share.download : null;
   // The next move is the one filled action: Copy link, until there is a copy
   // to send or somebody to add.
   const inviteFilled =
@@ -321,7 +323,7 @@ export function ShareSections({
       {people && (
         <PagePeopleSection people={people} sending={sending} made={made} />
       )}
-      {sending && offered && <WhatGoesOut sending={sending} />}
+      {sending && offered.send && <WhatGoesOut sending={sending} />}
       <section
         aria-labelledby={linkHeadingId}
         className={`flex flex-col items-start gap-2 ${sending ? "border-t border-foreground/[0.06] pt-4" : ""}`}

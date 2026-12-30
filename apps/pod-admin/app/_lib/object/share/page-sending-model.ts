@@ -78,9 +78,16 @@ export function pageLimits(
   ];
 }
 
-/** Does the page run anything? A PDF is made before it does. */
-export const runsScripts = (html: string): boolean =>
-  /<script[\s>]/i.test(html);
+/** The pod is older than this read: it answers that there is no such door. */
+export function isUnknownDoor(error: unknown): boolean {
+  const e = error as {
+    message?: string;
+    data?: { code?: string } | null;
+  } | null;
+  return (
+    e?.data?.code === "NOT_FOUND" && /\bprocedure\b/i.test(e.message ?? "")
+  );
+}
 
 /** What a read brings, as a word a member knows. */
 export type ReadWord =

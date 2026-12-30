@@ -67,6 +67,7 @@ import {
   eq,
   isNull,
   desc,
+  readDocumentVersionContent,
 } from "@synap/database";
 import {
   entities,
@@ -89,7 +90,10 @@ import {
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
-import { isPublicCopyDrawn } from "@synap-core/types/documents";
+import {
+  isPublicCopyDrawn,
+  pageRunsScripts,
+} from "@synap-core/types/documents";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   PUBLISHED_PAGE_KEY,
@@ -772,6 +776,7 @@ export async function applyPublish(
   const pageUrl = minted
     ? sharePageUrl(minted, {
         podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
+        runsScripts: page !== null && (await versionRunsScripts(database, pin)),
       })
     : undefined;
   return {
@@ -808,6 +813,26 @@ async function bodyDocument(
     .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   return doc ?? null;
+}
+
+/** Does the web page this version holds run anything (`pageRunsScripts`)? */
+async function versionRunsScripts(
+  database: Db,
+  versionId: string | null
+): Promise<boolean> {
+  if (!versionId) return false;
+  const [version] = await database
+    .select({
+      content: documentVersions.content,
+      storageKey: documentVersions.storageKey,
+      mimeType: documentVersions.mimeType,
+    })
+    .from(documentVersions)
+    .where(eq(documentVersions.id, versionId))
+    .limit(1);
+  return (
+    !!version && pageRunsScripts(await readDocumentVersionContent(version))
+  );
 }
 
 /** Is this document an HTML page (what a published page is made of)? */

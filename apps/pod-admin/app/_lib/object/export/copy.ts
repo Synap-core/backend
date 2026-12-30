@@ -228,8 +228,6 @@ export const en = {
   "share.sends.unread": "Couldn’t check what sharing this page sends.",
   "share.sends.partOf.look":
     "This page is how something else looks here, so it isn’t sent on its own.",
-  "share.sends.partOf.cell":
-    "This page is shown on a board or in another page, so it isn’t sent on its own.",
   "share.sends.version": "Sends version {n} ({when}).",
   "share.sends.release": "Sends release {n} ({when}).",
   "share.sends.release.older": "The changes made since aren’t in it.",
@@ -559,8 +557,6 @@ export const fr: Catalog<typeof en> = {
     "Impossible de vérifier ce que le partage de cette page envoie.",
   "share.sends.partOf.look":
     "Cette page est l’apparence d’un autre élément ici : elle ne s’envoie pas seule.",
-  "share.sends.partOf.cell":
-    "Cette page est affichée sur un tableau ou dans une autre page : elle ne s’envoie pas seule.",
   "share.sends.version": "Envoie la version {n} ({when}).",
   "share.sends.release": "Envoie la version publiée {n} ({when}).",
   "share.sends.release.older": "Les changements faits depuis n’y sont pas.",

@@ -4,11 +4,10 @@
  * decides nothing: who may is each door's own answer (`listPageShares`,
  * `publicCopy`), and what is frozen is `buildPublishedPage`'s.
  *
- *   partOf     the page is a part of something else, so it is not sent on its
- *              own: the look (or Home) an object wears, or what a cell draws.
- *              A page merely attached to an object is a page like any other,
- *              and one already sent or published keeps its Share: that is where
- *              it is stopped.
+ *   partOf     the page is the look (or Home) an object wears, so it is not
+ *              sent on its own. One merely attached to an object, or put on a
+ *              board, is a page like any other; and one already sent or
+ *              published keeps its Share: that is where it is stopped.
  *   reads      the data a copy will hold, and what will be left out of it, by
  *              the rules the copy is made with (`publishedReadsPlan`).
  *   versions   which text each door sends (a person: the newest version; the
@@ -30,13 +29,11 @@ import {
   readDocumentVersionContent,
 } from "@synap/database";
 import {
-  cellInstances,
   documentVersions,
   links,
   resourceShares,
 } from "@synap/database/schema";
 import { checksumMatchesContent } from "@synap/storage/checksum";
-import { HTML_CELL_KEY } from "@synap-core/types/whiteboard";
 import {
   canEditDocument,
   loadReadableDocument,
@@ -62,7 +59,7 @@ export interface PageSendingVersion {
 
 export interface PageSending {
   /** What it is a part of, so it is not sent on its own; null = a page to send. */
-  partOf: "look" | "cell" | null;
+  partOf: "look" | null;
   /** Null: the page never said what it reads, so a copy of it holds no data. */
   reads: PublishedReadPlan[] | null;
   /** Null for whoever may not edit the page. */
@@ -78,7 +75,7 @@ async function partOf(
   database: Db,
   documentId: string
 ): Promise<PageSending["partOf"]> {
-  const [[look], [cell], [out]] = await Promise.all([
+  const [[look], [out]] = await Promise.all([
     database
       .select({ id: links.id })
       .from(links)
@@ -89,16 +86,6 @@ async function partOf(
           eq(links.toId, documentId),
           drizzleSql`${links.metadata}->>'slot' is not null`,
           liveLinkWhere()
-        )
-      )
-      .limit(1),
-    database
-      .select({ id: cellInstances.id })
-      .from(cellInstances)
-      .where(
-        and(
-          eq(cellInstances.sourceDocumentId, documentId),
-          eq(cellInstances.cellType, HTML_CELL_KEY)
         )
       )
       .limit(1),
@@ -116,8 +103,7 @@ async function partOf(
       )
       .limit(1),
   ]);
-  if (out) return null;
-  return look ? "look" : cell ? "cell" : null;
+  return look && !out ? "look" : null;
 }
 
 export async function pageSending(

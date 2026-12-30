@@ -39421,7 +39421,7 @@ export interface PageSendingVersion {
 }
 export interface PageSending {
 	/** What it is a part of, so it is not sent on its own; null = a page to send. */
-	partOf: "cell" | "look" | null;
+	partOf: "look" | null;
 	/** Null: the page never said what it reads, so a copy of it holds no data. */
 	reads: PublishedReadPlan[] | null;
 	/** Null for whoever may not edit the page. */

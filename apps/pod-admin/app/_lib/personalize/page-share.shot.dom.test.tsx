@@ -123,19 +123,27 @@ const Panel = () => (
 );
 
 const OFF = { availability: "policy_denies" as const };
-const LIMITED = `<html><head><link rel="stylesheet" href="https://fonts.example/a.css"></head><body><h1>Deals</h1><script>synap.mutate("entities.update")</script></body></html>`;
+const LIVE = {
+  live: true,
+  publishedAt: new Date(2026, 11, 30, 10),
+  hasToken: true,
+};
+/** Every limit a copy can have, at once. */
+const LIMITED = `<html><head><link rel="stylesheet" href="https://fonts.example/a.css"><script src="https://code.example/a.js"></script></head><body><h1>Deals</h1><script>synap.query("entities.list");synap.mutate("entities.update",{id:"${PAGE}"})</script></body></html>`;
 
 const STATES: {
   state: string;
   answers: Reads;
   element?: ReactElement;
   shows: string[];
-  locale?: "fr";
+  /** Words the French drawing must show; drawn at the phone's width. */
+  fr: string[];
 }[] = [
   {
     state: "at-rest",
     answers: pod({}),
     shows: ["Share with a person", "Sends version 2", "Publish a copy", "PDF"],
+    fr: ["Partager avec une personne", "Envoie la version 2"],
   },
   {
     state: "public-off-owner",
@@ -144,11 +152,27 @@ const STATES: {
       "Public copies are off in Operations.",
       "Allow public copies in this space",
     ],
+    fr: ["Les copies publiques sont désactivées dans Operations."],
   },
   {
     state: "public-off-other",
     answers: pod({ publicCopy: { ...OFF, askWho: "Ines Marin" } }),
     shows: ["Ines Marin can allow them."],
+    fr: ["Ines Marin peut les autoriser."],
+  },
+  {
+    state: "live",
+    answers: pod({ publicCopy: { publication: LIVE } }),
+    shows: ["Published 30 Dec", "Update the copy", "Stop sharing"],
+    fr: ["Mettre à jour la copie", "Arrêter le partage"],
+  },
+  {
+    state: "live-rule-closed",
+    answers: pod({
+      publicCopy: { ...OFF, canAllowInSpace: true, publication: LIVE },
+    }),
+    shows: ["Published 30 Dec", "can’t be updated", "Stop sharing"],
+    fr: ["ne peut plus être mise à jour", "Arrêter le partage"],
   },
   {
     state: "with-data",
@@ -162,11 +186,19 @@ const STATES: {
       },
     }),
     shows: ["records of the kind “deal”, views", "Left out of a copy"],
+    fr: ["les fiches du type « deal », des vues", "Absent de la copie"],
   },
   {
     state: "with-limits",
-    answers: pod({ html: LIMITED }),
-    shows: ["fonts.example", "does nothing in a copy"],
+    answers: pod({ html: LIMITED, sending: { reads: null } }),
+    shows: [
+      "code from code.example",
+      "from fonts.example",
+      "without saying which",
+      "does nothing in a copy",
+      "blanked out",
+    ],
+    fr: ["code venant de code.example", "ne fait rien dans une copie"],
   },
   {
     state: "newer-than-saved",
@@ -179,11 +211,13 @@ const STATES: {
       },
     }),
     shows: ["Sends the page as it is now"],
+    fr: ["Envoie la page dans son état actuel"],
   },
   {
-    state: "part-of-something",
+    state: "a-look",
     answers: pod({ sending: { partOf: "look" } }),
     shows: ["how something else looks here", "Copy link"],
+    fr: ["l’apparence d’un autre élément", "Copier le lien"],
   },
   {
     state: "pdf",
@@ -202,15 +236,7 @@ const STATES: {
       </div>
     ),
     shows: ["Make the PDF", "before anything in it runs"],
-  },
-  {
-    state: "at-rest-fr",
-    locale: "fr",
-    answers: pod({ publicCopy: { ...OFF, canAllowInSpace: true } }),
-    shows: [
-      "Envoie la version 2",
-      "Les copies publiques sont désactivées dans Operations.",
-    ],
+    fr: ["Créer le PDF", "avant que quoi que ce soit"],
   },
 ];
 
@@ -229,11 +255,24 @@ describe("Share on a web page, drawn", () => {
   });
 
   it.each(
-    STATES.flatMap((s) =>
-      ([720, 390] as const).flatMap((width) =>
-        (["light", "dark"] as const).map((theme) => ({ ...s, width, theme }))
-      )
-    )
+    STATES.flatMap((s) => [
+      ...([720, 390] as const).flatMap((width) =>
+        (["light", "dark"] as const).map((theme) => ({
+          ...s,
+          width,
+          theme,
+          locale: "en" as const,
+        }))
+      ),
+      {
+        ...s,
+        state: `${s.state}-fr`,
+        shows: s.fr,
+        width: 390 as const,
+        theme: "light" as const,
+        locale: "fr" as const,
+      },
+    ])
   )(
     "$theme $state $width",
     async ({ state, answers, element, shows, locale, width, theme }) => {
@@ -252,7 +291,7 @@ describe("Share on a web page, drawn", () => {
         width,
         height: width === 390 ? 1000 : 900,
         locale,
-        reads: answers.ok("users.me", { locale: locale ?? "en" }),
+        reads: answers.ok("users.me", { locale }),
         element: (
           <ConsoleLocaleProvider>
             <div className="sm:p-4">{element ?? <Panel />}</div>
