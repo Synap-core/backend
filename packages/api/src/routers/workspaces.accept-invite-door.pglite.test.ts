@@ -84,7 +84,10 @@ import {
   invites,
   inviteAcceptances,
   podMembers,
+  projectMembers,
+  projects,
   syncGeneration,
+  userPreferences,
 } from "@synap/database/schema";
 import { kratosAdmin } from "@synap/auth";
 import { registerSetupRoutes } from "./hub-protocol/rest/setup.js";
@@ -152,13 +155,17 @@ beforeAll(async () => {
     invites,
     inviteAcceptances,
     podMembers,
+    projects,
+    projectMembers,
     syncGeneration,
+    userPreferences,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.exec(
     `create unique index on invite_acceptances (invite_id);`
   );
   await h.client!.exec(`create unique index on pod_members (user_id);`);
+  await h.client!.exec(`create unique index on user_preferences (user_id);`);
   for (const [id, name, slug, visibility] of [
     [STUDIO, "Studio", null, "pod_visible"],
     [PLAZA, "Plaza", null, "pod_visible"],
@@ -322,21 +329,21 @@ describe("Create account and join goes through the one accept door", () => {
       )
     );
     await h.client!.query(
-      `insert into users (id, email, name) values ('eve-1', 'eve@example.com', 'Eve')`
+      `insert into users (id, email, name) values ('gil-1', 'gil@example.com', 'Gil')`
     );
     const created = await owner().createInvite({
       type: "pod",
-      email: "eve@example.com",
+      email: "gil@example.com",
       role: "editor",
     });
-    const eve = workspacesRouter.createCaller({
+    const gil = workspacesRouter.createCaller({
       db: h.db,
       authenticated: true,
-      userId: "eve-1",
+      userId: "gil-1",
       workspaceId: STUDIO,
     } as never);
     await expect(
-      eve.acceptInvite({ token: created.token })
+      gil.acceptInvite({ token: created.token })
     ).resolves.toMatchObject({
       status: "accepted",
       type: "pod",
@@ -348,6 +355,13 @@ describe("Create account and join goes through the one accept door", () => {
         access: expect.objectContaining({ podRole: "member" }),
       }),
     ]);
+    // Kept for the page the person comes back to after Synap Cloud.
+    expect(
+      await rowsOf(
+        `select ui_preferences ? 'cloudLinkRecordedAt' as kept from user_preferences where user_id = $1`,
+        ["gil-1"]
+      )
+    ).toEqual([{ kept: true }]);
   });
 
   it("a CP that fails or does not link leaves the join whole and no cloudLinked", async () => {
