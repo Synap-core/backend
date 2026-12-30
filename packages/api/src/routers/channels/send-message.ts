@@ -793,14 +793,19 @@ export const sendMessageProcedure = protectedProcedure
     // stays here, after the writes above, never ahead of them.
     let agentUserId: string | undefined;
     const agentUserIdRead = resolveTurnAgentUserId({ principalUserId: userId });
-    const resolvedServiceRead = resolveIntelligenceService({
-      userId: userId,
-      workspaceId: ctx.workspaceId || undefined,
-      capability: "chat",
-      personalAgentUserId: agentUserIdRead.catch(() => undefined),
-    });
+    // A line sent through `services/send-line` starts no model turn, so it asks
+    // for no AI service: the words are stored already, and a pod with none
+    // would answer an error for words it kept.
+    const resolvedServiceRead = ctx.sendLine
+      ? null
+      : resolveIntelligenceService({
+          userId: userId,
+          workspaceId: ctx.workspaceId || undefined,
+          capability: "chat",
+          personalAgentUserId: agentUserIdRead.catch(() => undefined),
+        });
     // Awaited below in the old order; a failure that lands first is never "unhandled".
-    resolvedServiceRead.catch(() => undefined);
+    resolvedServiceRead?.catch(() => undefined);
     try {
       agentUserId = await agentUserIdRead;
     } catch (err) {
@@ -1026,6 +1031,13 @@ export const sendMessageProcedure = protectedProcedure
         });
       }
       return { messageId: userMessageId, channelId };
+    }
+    // Null only for a line, and a line always stays silent (returned above).
+    if (!resolvedService) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "No AI service was chosen for this turn",
+      });
     }
 
     // Stream from Intelligence Service

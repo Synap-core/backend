@@ -465,15 +465,31 @@ export async function sendLineWords(p: {
   const sendLine: NonNullable<Context["sendLine"]> = {
     answering: p.answering,
   };
-  const sent = await channelsRouter
-    .createCaller({ ...ctx, sendLine } as unknown as Context)
-    .sendMessage({
-      channelId,
-      content: p.text,
-      clientRequestId: p.clientRequestId,
+  let messageId: string;
+  try {
+    const sent = await channelsRouter
+      .createCaller({ ...ctx, sendLine } as unknown as Context)
+      .sendMessage({
+        channelId,
+        content: p.text,
+        clientRequestId: p.clientRequestId,
+      });
+    messageId =
+      (sent as { userMessageId?: string }).userMessageId ?? sent.messageId;
+  } catch (err) {
+    // A failure after the words were stored is not "not sent": the turn row is
+    // written with them, so it says which. Without it nothing was stored.
+    const stored = await getChatTurnByRequest({
+      userId,
+      requestId: p.clientRequestId,
     });
-  const messageId =
-    (sent as { userMessageId?: string }).userMessageId ?? sent.messageId;
+    if (!stored) throw err;
+    return {
+      conversationId: stored.channelId,
+      messageId: stored.userMessageId,
+      delivery: "unknown",
+    };
+  }
 
   // The words are kept. From here nothing may throw: an error would make the
   // person send again.

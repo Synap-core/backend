@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   modelCalls: 0,
   triggers: [] as Array<Record<string, unknown>>,
   viewTrusted: true,
+  failAfterStore: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -67,7 +68,10 @@ vi.mock(
   "../../../utils/chat-realtime-broadcast.js",
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    emitChatEvent: () => undefined,
+    // The first thing the send path does once the words are stored.
+    emitChatEvent: () => {
+      if (h.failAfterStore) throw new Error("late failure");
+    },
   })
 );
 vi.mock("../../../utils/domain-event-bridge.js", () => ({
@@ -183,13 +187,14 @@ async function question(
   const id = randomUUID();
   await q(
     `insert into messages (id, channel_id, role, author_type, content, metadata, routed_teammate_id, user_id, hash, previous_hash, timestamp)
-     values ($1, $2, 'assistant', 'ai_agent', 'EU or US?', $3::jsonb, $4, $5, $1, '', now())`,
+     values ($1, $2, 'assistant', 'ai_agent', 'EU or US?', $3::jsonb, $4, $5, $6, '', now())`,
     [
       id,
       channelId,
       JSON.stringify({ roomPost: { kind: "question", ...roomPost } }),
       AGENT,
       OWNER,
+      `hash-${id}`,
     ]
   );
   return id;
@@ -428,6 +433,24 @@ describe("send", () => {
     expect(b.messageId).toBe(a.messageId);
     expect(b.conversationId).toBe(a.conversationId);
     expect(await stored()).toEqual(before);
+  });
+
+  it("a failure AFTER the words were stored says they are kept, never an error; the retry stores nothing more", async () => {
+    const { g } = await heldGoal();
+    const clientRequestId = randomUUID();
+    const before = await stored();
+    h.failAfterStore = true;
+    const sent = await send(
+      { kind: "track", id: g.id },
+      { clientRequestId }
+    ).finally(() => {
+      h.failAfterStore = false;
+    });
+    expect(sent.delivery).toBe("unknown");
+    expect((await stored()).messages).toBe(before.messages + 1);
+    const again = await send({ kind: "track", id: g.id }, { clientRequestId });
+    expect(again.messageId).toBe(sent.messageId);
+    expect((await stored()).messages).toBe(before.messages + 1);
   });
 
   it("a retry of an answering send is not refused as stale", async () => {
