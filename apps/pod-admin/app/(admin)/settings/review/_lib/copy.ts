@@ -18,11 +18,11 @@ export const en = {
   "language.fr": "Français",
   "language.failed": "Couldn’t change the language",
   "language.failedHint": "Nothing changed. Try again.",
-  "podLanguage.title": "Language of this pod’s names",
+  "podLanguage.title": "Language of your company’s names",
   "podLanguage.hint":
-    "The language the names of this pod’s spaces, kinds and fields are written in, read by every AI that works here. Your own screen language is separate.",
-  "podLanguage.unread": "Couldn’t read the pod’s language",
-  "podLanguage.failed": "Couldn’t change the pod’s language",
+    "The language the names of your company’s spaces, kinds and fields are written in, read by every AI that works here. Your own screen language is separate.",
+  "podLanguage.unread": "Couldn’t read the company’s language",
+  "podLanguage.failed": "Couldn’t change the company’s language",
   "groupBy.title": "Group requests by",
   "groupBy.unread":
     "Your saved choice couldn’t be read; requests are grouped by kind of decision until it can.",
@@ -148,11 +148,11 @@ export const fr: Catalog<typeof en> = {
   "language.fr": "Français",
   "language.failed": "Impossible de changer la langue",
   "language.failedHint": "Rien n’a changé. Réessayez.",
-  "podLanguage.title": "Langue des noms de ce pod",
+  "podLanguage.title": "Langue des noms de votre entreprise",
   "podLanguage.hint":
-    "La langue dans laquelle sont écrits les noms des espaces, types et champs de ce pod, lue par chaque IA qui y travaille. La langue de votre écran est distincte.",
-  "podLanguage.unread": "Impossible de lire la langue du pod",
-  "podLanguage.failed": "Impossible de changer la langue du pod",
+    "La langue dans laquelle sont écrits les noms des espaces, types et champs de votre entreprise, lue par chaque IA qui y travaille. La langue de votre écran est distincte.",
+  "podLanguage.unread": "Impossible de lire la langue de l’entreprise",
+  "podLanguage.failed": "Impossible de changer la langue de l’entreprise",
   "groupBy.title": "Regrouper les demandes par",
   "groupBy.unread":
     "Votre choix n’a pas pu être lu ; les demandes sont regroupées par type de décision en attendant.",
