@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -183,13 +184,17 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
   });
 
   it("a row whose event is still queued is late, not missed", async () => {
-    await h.client!.exec(
-      `create schema pgboss; create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed');
-       create table pgboss.job (name text, state pgboss.job_state, data jsonb)`
-    );
+    // pg-boss's own tables, as it builds them (as `delivery.pglite.test.ts`).
+    const PgBoss = createRequire(
+      new URL("../../../../../jobs/package.json", import.meta.url)
+    )("pg-boss") as { getConstructionPlans(schema: string): string };
+    await h.client!.exec(PgBoss.getConstructionPlans("pgboss"));
+    await q(`select pgboss.create_queue($1, '{"policy":"standard"}'::json)`, [
+      "needs-you-projection",
+    ]);
     const queue = (state: string) =>
       q(
-        `insert into pgboss.job values ('needs-you-projection', $1::pgboss.job_state, $2::jsonb)`,
+        `insert into pgboss.job (name, state, data) values ('needs-you-projection', $1::pgboss.job_state, $2::jsonb)`,
         [state, JSON.stringify({ sessionId: SESSION, factId: null })]
       );
     // One that already ran explains nothing.
