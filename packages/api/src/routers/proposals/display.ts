@@ -184,7 +184,7 @@ import {
   projectProposalDataForViewer,
   projectProposalRowForViewer,
 } from "./failure-projection.js";
-import { buildProposalChanges } from "./changes.js";
+import { buildProposalChanges, type ReadsAs } from "./changes.js";
 import { resolveObjectRefs, type ProposalObjectRef } from "./object-refs.js";
 import {
   resolveLandedObjects,
@@ -2149,6 +2149,10 @@ export async function enrichProposalsForDisplay(
     // refs, so this row's title and pod admin's page cannot differ.
     const review = buildProposalReviewModel({
       row,
+      readsAs: {
+        you: row.subjectUserId === userId,
+        name: principal?.kind === "delegated" ? (principal.name ?? null) : null,
+      },
       request: {
         ...request,
         data: enrichedData,
@@ -2624,6 +2628,8 @@ function withEntityUpdateReads(
 
 function buildProposalReviewModel(params: {
   row: ProposalRow;
+  /** Whom the request is for, to this reader. */
+  readsAs: ReadsAs;
   request: UpdateRequest;
   authorName?: string;
   targetName?: string;
@@ -2750,7 +2756,11 @@ function buildProposalReviewModel(params: {
             previousData,
             // Drift is a question about a proposal NOT YET applied: once
             // applied, the live row holds the proposed value by construction.
-            { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+            {
+              measureDrift: isLiveProposalStatus(row.status),
+              targetBefore,
+              readsAs: params.readsAs,
+            }
           ),
           row.proposalType,
           installReplaces
