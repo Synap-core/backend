@@ -21,9 +21,13 @@
  *   - names: the one naming rule (`template-item-name.ts`),
  *     read once for the tick boxes, these lines and the apply
  *     (`template-apply/template-items.ts`).
- * Existing records: none. A space update that changes existing records is
- * refused for an agent before anything is filed (`fileSpaceUpdate`,
- * NEEDS_PERSON); the template's documents it adds are listed.
+ * Existing records: none is edited or deleted. A space update that changes
+ * existing records is refused for an agent before anything is filed
+ * (`fileSpaceUpdate`, NEEDS_PERSON); the template's documents it adds are
+ * listed. What a record shows can still change: a step it stands in may gain
+ * a requirement, and the records that lack it then wait on it. They are
+ * counted from the same pass (`requirement-waits.ts`); field names the
+ * template changed are that pass's too (`labelsChanged`).
  *
  * A part that could not be read is said so (`unread`), never shown as "no
  * change": an unread preview and an empty one are different facts.
@@ -64,6 +68,7 @@ import {
   templateHomeLine,
 } from "../template-apply/template-home.js";
 import { readUpdateEnginePass } from "./update-engine-pass.js";
+import { requirementWaits } from "./requirement-waits.js";
 import {
   heldForAdminLines,
   templateWords,
@@ -311,6 +316,18 @@ export async function previewSpaceTemplateUpdate(input: {
         state,
       })),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
+      requirementsAdded: await requirementWaits({
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        fields: report.properties.enumsUpdated,
+        kindName: name.kind,
+      }),
+      labelsChanged: (report.properties.labelsChanged ?? []).map((l) => ({
+        kind: name.kind(l.profile),
+        from: l.from,
+        to: l.to,
+        outcome: l.outcome,
+      })),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),

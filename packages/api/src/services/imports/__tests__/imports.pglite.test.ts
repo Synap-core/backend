@@ -317,6 +317,22 @@ describe("stage", () => {
     expect(ig.card).toEqual({ siteName: "instagram.com" });
   });
 
+  it("refuses a link that is not http(s): nothing is staged for it (stage.ts `loneHttpUrl`; the bar's keep_link relies on it)", async () => {
+    const { outcome } = await openAndStage([
+      { kind: "url", url: "javascript:alert(1)" },
+      { kind: "url", url: "ftp://example.com/file" },
+      { kind: "url", url: "file:///etc/passwd" },
+      { kind: "url", url: "https://example.com/a b" },
+    ]);
+    expect(outcome.staged).toEqual([]);
+    expect(outcome.refused).toEqual([
+      { index: 0, reason: "invalid_url" },
+      { index: 1, reason: "invalid_url" },
+      { index: 2, reason: "invalid_url" },
+      { index: 3, reason: "invalid_url" },
+    ]);
+  });
+
   it("stages links, text and files with a preview card only, and lists them in the run", async () => {
     const pdf = Buffer.from("%PDF-1.4 fake");
     const { sessionId, outcome } = await openAndStage([

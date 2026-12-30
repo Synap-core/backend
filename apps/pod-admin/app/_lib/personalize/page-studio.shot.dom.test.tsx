@@ -113,7 +113,7 @@ describe("the full page, drawn", () => {
         width: 1440,
         shows: ["Slide size"],
       },
-      { state: "pdf", make: "pdf.memo", width: 1440, shows: ["Margins"] },
+      { state: "memo", make: "page.memo", width: 1440, shows: ["Cover"] },
       {
         state: "phone",
         make: "slides.status",
@@ -134,6 +134,15 @@ describe("the full page, drawn", () => {
     )
   )("$theme $state", async ({ state, make, width, press, shows, theme }) => {
     document.documentElement.className = theme;
+    window.matchMedia = ((media: string) => ({
+      matches: width >= 1024,
+      media,
+      // (The animation library's older names for the same.)
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
     search = `make=${make}`;
     const door = (
       <PageMenu
@@ -150,7 +159,7 @@ describe("the full page, drawn", () => {
       height: width < 600 ? 844 : 900,
       reads: answers(),
       element: press ? <Pressed name={press}>{door}</Pressed> : door,
-      shows: ["Harbour repair review", "Share…", ...shows],
+      shows: ["Harbour repair review", "Save", ...shows],
     });
   });
 });

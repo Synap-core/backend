@@ -349,6 +349,15 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "shared",
   },
   {
+    id: "document-purge",
+    name: "Document Purge",
+    description:
+      "Daily at 04:41 UTC: removes documents deleted more than 30 days ago for good, with their versions and stored files. A document with a release, a Library item and the body of a record, view or skill are never removed here.",
+    triggers: ["cron:41 4 * * *"],
+    outputs: ["documents (deleted)"],
+    category: "shared",
+  },
+  {
     id: "webhook-broker",
     name: "Webhook Broker",
     description: "Delivers events to external webhook subscribers",

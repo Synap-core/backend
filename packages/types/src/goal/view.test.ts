@@ -5,6 +5,7 @@ import {
   GOAL_VIEW_COPY,
   goalDropConditions,
   goalPeriod,
+  goalViewCopy,
   goalViewFor,
 } from "./view.js";
 
@@ -192,5 +193,32 @@ describe("goalDropConditions", () => {
       items: [{ key: "drop:0", text: "Funding stops" }],
     });
     expect(goalDropConditions({ dropConditions: [] })).toBeNull();
+  });
+});
+
+describe("the view's words, through the goal catalog", () => {
+  it("speaks French when asked: the lasting invite, the Declare done door, Drop it if", () => {
+    const lasting = goalViewFor(goal({ criteria: [], inReview: false }), {
+      viewer: me,
+      locale: "fr",
+    });
+    expect(lasting.doneWhen.lasting).toEqual({
+      tone: "invite",
+      title:
+        "Pas encore de critères : cet objectif reste ouvert tant qu’il compte.",
+      action: "Ajouter des critères",
+    });
+    expect(
+      goalViewFor(goal(), { viewer: me, locale: "fr" }).declare?.label
+    ).toBe("Déclarer terminé");
+    expect(
+      goalDropConditions({ dropConditions: ["No budget"] }, "fr")?.label
+    ).toBe("L’abandonner si");
+  });
+
+  it("keeps the English words relay reads, equal to the catalog's English", () => {
+    expect(goalViewCopy("en")).toEqual(GOAL_VIEW_COPY);
+    expect(GOAL_VIEW_COPY.declareDone).toBe("Declare done");
+    expect(GOAL_VIEW_COPY.dropIf).toBe("Drop it if");
   });
 });

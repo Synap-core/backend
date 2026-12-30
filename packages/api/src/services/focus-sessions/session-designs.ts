@@ -16,7 +16,7 @@
  * floored for the reader (the work graph's nodes are).
  */
 
-import { documents, inArray, type db } from "@synap/database";
+import { and, documents, inArray, isNull, type db } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   listOutputsForSessions,
@@ -94,7 +94,9 @@ export async function readSessionDesigns(
     ? await database
         .select({ id: documents.id, type: documents.type })
         .from(documents)
-        .where(inArray(documents.id, documentIds))
+        .where(
+          and(inArray(documents.id, documentIds), isNull(documents.deletedAt))
+        )
     : [];
   const html = new Set(
     htmlRows

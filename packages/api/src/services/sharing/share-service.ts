@@ -97,8 +97,10 @@ import {
 import {
   emailInvite,
   INVITE_TTL_MS,
+  type InviteEmailIssue,
 } from "../../routers/workspaces/helpers.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
+import { SHARE_PIN_KEY } from "../../utils/view-share-pin.js";
 import { sharePageBase } from "../../utils/deep-links.js";
 import { isPublicCopyDrawn } from "@synap-core/types/documents";
 import { assertAnchorAdmin } from "./anchor-admin.js";
@@ -602,6 +604,8 @@ export interface PersonInvite {
   emailSent: boolean;
   /** Why the email of a NEW invite did not go; null when it went or none was attempted. */
   emailError: string | null;
+  /** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+  emailIssue: InviteEmailIssue | null;
   /**
    * The invite link's token — present ONCE, on a signed-in person's fresh
    * invite only (never for an agent's approved share or an API key), so the
@@ -754,7 +758,7 @@ export async function applyShare(
             : {
                 metadata: {
                   ...target.metadata,
-                  exposurePinnedProject: true,
+                  [SHARE_PIN_KEY]: true,
                 },
               }),
           updatedAt: new Date(),
@@ -888,6 +892,7 @@ async function invitePerson(
       expiresAt: null,
       emailSent: false,
       emailError: null,
+      emailIssue: null,
     };
   }
   const [open] = await database
@@ -910,6 +915,7 @@ async function invitePerson(
       expiresAt: open.expiresAt,
       emailSent: false,
       emailError: null,
+      emailIssue: null,
     };
   }
 
@@ -948,6 +954,7 @@ async function invitePerson(
     expiresAt: row!.expiresAt,
     emailSent: sent.sent,
     emailError: sent.sent ? null : sent.reason,
+    emailIssue: sent.sent ? null : sent.issue,
     ...(opts.mintToken ? { token } : {}),
   };
 }
@@ -1111,8 +1118,8 @@ export async function unshareResource(
     }
   } else if (target.kind === "view") {
     if (target.projectId === anchor.id && target.exposedAt) {
-      const pinnedByShare = target.metadata.exposurePinnedProject === true;
-      const { exposurePinnedProject: _drop, ...metadata } = target.metadata;
+      const pinnedByShare = target.metadata[SHARE_PIN_KEY] === true;
+      const { [SHARE_PIN_KEY]: _drop, ...metadata } = target.metadata;
       await database
         .update(views)
         .set({

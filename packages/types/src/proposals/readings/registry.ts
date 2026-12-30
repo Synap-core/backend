@@ -19,6 +19,8 @@ export const READING_KINDS = [
   "release",
   "personality",
   "credentialUpdate",
+  "removal",
+  "knowledgeKey",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -61,6 +63,17 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   // whether a person adds a key (`./credential-update.ts`).
   "capability/add_credential": "credentialUpdate",
   "capability/update_credential": "credentialUpdate",
+  // Many records removed with one approval: how many of which kinds.
+  "entity/delete_pack": "removal",
+  // A runbook kept by name: which key, its space, the value it replaces and
+  // the new one (`./knowledge-key.ts`).
+  "knowledgeKey/create": "knowledgeKey",
+  "knowledgeKey/update": "knowledgeKey",
+  "knowledgeKey/archive": "knowledgeKey",
+  // An agent's ask to delete one of the person's secrets: one thing goes.
+  "secret/delete": "removal",
+  // The same, of an account the person connected.
+  "connection/delete_account": "removal",
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

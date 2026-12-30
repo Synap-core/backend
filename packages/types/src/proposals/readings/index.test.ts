@@ -125,6 +125,30 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  // Many records to delete, as a list row carries it: counts, no records.
+  removal: {
+    targetType: "entity",
+    targetId: "00000000-0000-4000-8000-0000000000b1",
+    proposalType: "delete_pack",
+    data: {
+      changeType: "delete_pack",
+      data: {
+        schema: "delete_pack/1",
+        batchId: "00000000-0000-4000-8000-0000000000b1",
+        total: 3,
+        kinds: [{ kind: "note", count: 3 }],
+      },
+    },
+  },
+  // A runbook kept by name, as the pod's one write of a key files it.
+  knowledgeKey: {
+    targetType: "knowledgeKey",
+    proposalType: "create",
+    data: {
+      changeType: "create",
+      data: { key: "deploy:backend", value: "Run the release script." },
+    },
+  },
   credentialUpdate: {
     targetType: "capability",
     targetId: "00000000-0000-4000-8000-0000000000c1",
@@ -158,6 +182,26 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
 
 /** A kind read under several keys: one real-shaped row per extra key. */
 const KEYED: Record<string, ProposalReadingRow> = {
+  "knowledgeKey/update": {
+    targetType: "knowledgeKey",
+    proposalType: "update",
+    data: {
+      changeType: "update",
+      data: {
+        key: "deploy:backend",
+        value: "Run the release script, then the smoke test.",
+        before: "Run the release script.",
+      },
+    },
+  },
+  "knowledgeKey/archive": {
+    targetType: "knowledgeKey",
+    proposalType: "archive",
+    data: {
+      changeType: "archive",
+      data: { key: "deploy:backend", before: "Run the release script." },
+    },
+  },
   // An edit carries what it held when filed; an archive what it takes away.
   "personality/update": {
     ...FIXTURES.personality,
@@ -207,6 +251,28 @@ const KEYED: Record<string, ProposalReadingRow> = {
         writeMode: "ask-first",
         worker: true,
       },
+    },
+  },
+  "secret/delete": {
+    targetType: "secret",
+    targetId: "00000000-0000-4000-8000-0000000000d2",
+    targetName: "Stripe key",
+    proposalType: "delete",
+    data: {
+      targetType: "secret",
+      changeType: "delete",
+      data: { id: "00000000-0000-4000-8000-0000000000d2", name: "Stripe key" },
+    },
+  },
+  "connection/delete_account": {
+    targetType: "connection",
+    targetId: "conn-1",
+    targetName: "Gmail",
+    proposalType: "delete_account",
+    data: {
+      targetType: "connection",
+      changeType: "delete_account",
+      data: { id: "conn-1", name: "Gmail", provider: "google-mail" },
     },
   },
   "capability/add_credential": {
@@ -323,6 +389,22 @@ describe("readProposal", () => {
   it("a credential add names the connection", () => {
     const r = readProposal(KEYED["capability/add_credential"]!);
     expect(r.heading.title).toBe('Add the connection "Work key"');
+  });
+
+  it("a secret's removal names the secret", () => {
+    const r = readProposal(KEYED["secret/delete"]!);
+    expect(r.body).toEqual({
+      kind: "removal",
+      total: 1,
+      kinds: [{ kind: "secret", count: 1 }],
+    });
+    expect(r.heading.title).toBe('Delete "Stripe key"');
+  });
+
+  it("an account's removal says it is disconnected, never deleted", () => {
+    const r = readProposal(KEYED["connection/delete_account"]!);
+    expect(r.body).toMatchObject({ kind: "removal", total: 1 });
+    expect(r.heading.title).toBe('Disconnect "Gmail"');
   });
 
   it("a credential change names the credential and says the key is replaced", () => {

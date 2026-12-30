@@ -97,11 +97,6 @@ import {
 } from "../../utils/channel-visibility.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { ensureSessionChannel } from "../focus-sessions/ensure-session-channel.js";
-import {
-  canEditDocument,
-  loadReadableDocument,
-} from "../../utils/document-edit-access.js";
-import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { extractHumanMentionHandles } from "../../utils/agent-handles.js";
 import { handleCandidatesFor } from "../../routers/channels/helpers.js";
 import {
@@ -115,6 +110,7 @@ import {
 import {
   assertObjectReadable,
   ensureObjectChannelFor,
+  isObjectEditor,
   findObjectChannel,
   type ObjectRef,
 } from "./object-channel.js";
@@ -227,6 +223,8 @@ export interface AskInCommentParams {
   anchor: ObjectCommentAnchor;
   content: string;
   ask?: Ask;
+  /** The slot's own words (see `fileAskForComment`). */
+  slot?: Parameters<typeof fileAskForComment>[0]["slot"];
   idempotencyKey?: string;
   /** A session the call names, and the one the request verifiably runs in. */
   namedSessionId?: string;
@@ -798,25 +796,6 @@ export function broadcastComment(p: {
       channelId: p.channelId,
       userId: p.userId,
     });
-  }
-}
-
-/** May `userId` change the object (the editor floor)? */
-async function isObjectEditor(
-  userId: string,
-  object: ObjectRef
-): Promise<boolean> {
-  if (object.type === "document") {
-    const doc = await loadReadableDocument(userId, object.id);
-    return (await canEditDocument(userId, doc)).allowed;
-  }
-  const { workspaceId, ownerId } = await assertObjectReadable(userId, object);
-  try {
-    await assertWorkspaceWrite(db, userId, { workspaceId, ownerId });
-    return true;
-  } catch (err) {
-    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
-    throw err;
   }
 }
 

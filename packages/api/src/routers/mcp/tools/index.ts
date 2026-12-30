@@ -233,6 +233,14 @@ const FROM_ANSWER_INPUT = z
     "Decision: their answer (message id, else their words). One tap confirms."
   );
 
+/** The doors that make a document as part of something else (`document-siblings/`). */
+const WHY_NEW_INPUT = z
+  .string()
+  .optional()
+  .describe(
+    "Only after a refusal naming a document: why this is ANOTHER one, not its new version."
+  );
+
 const LONG_FORM_BODY_RULE =
   "A long-form body (600+ characters, or 2+ headings, a code fence, 3+ list items or 4+ paragraphs)";
 
@@ -1795,6 +1803,7 @@ export function toolDefinitions() {
           .describe(
             "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
           ),
+        whyNew: WHY_NEW_INPUT,
         fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
@@ -1954,13 +1963,16 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Propose deleting an entity. For you, this is ALWAYS a proposal the person reviews — 'proposed' is success, never retry it. Nothing is removed until they approve; then the entity is hidden (soft delete), its body document is kept, and they can undo it. Use it to clean up what you created by mistake or what the person asked you to remove. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why.",
+        "Propose deleting an entity, or many in ONE request (entityIds). For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Once approved, an entity is hidden (soft delete, its body kept) and they can undo it. To remove only a role, use synap_detach_facet; to change an entity, synap_update_entity. To retire knowledge or a decision that stopped being true, set supersededBy with synap_update_entity (reversible, no review); delete only what was never true. On an error, do not retry the same id: the error says why.",
       input: z.object({
         entityId: z
           .string()
-          .describe(
-            "UUID of the entity to delete (from synap_ask, synap_find or synap_get_entity)."
-          ),
+          .optional()
+          .describe("UUID of the entity to delete."),
+        entityIds: z
+          .array(z.string())
+          .optional()
+          .describe("Instead of entityId: up to 10,000 UUIDs, one approval."),
         reasoning: z
           .string()
           .optional()
@@ -3353,7 +3365,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one, with a `reason` when it was not your own routine question), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
+        "Update a focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one, with a `reason` when it was not your own routine question), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` (what is still owed, `readyToClose`); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
       input: z.object({
         sessionId: z
           .string()
@@ -3618,6 +3630,18 @@ export function toolDefinitions() {
             .describe(
               "Goals this session ALSO serves, beside `trackId` (a `serves` link each). Reported per id on `servesLinks`."
             )
+        ),
+        holds: groupedInput(
+          "sessions",
+          z
+            .strictObject({
+              // `OBJECT_ROOM_CONTEXT_TYPES`, pinned by object-hold.pglite.test.ts.
+              kind: z.enum(["document", "entity", "track"]),
+              id: z.string(),
+            })
+            .nullable()
+            .optional()
+            .describe("Object to take charge of; null releases.")
         ),
       }),
     }),
@@ -4124,6 +4148,10 @@ export function toolDefinitions() {
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
+        about: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("A comment.anchor: shown there too (system/synap/asks)"),
         sessionId: z
           .string()
           .optional()
@@ -4797,6 +4825,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("Optional name shown in the object's Surfaces list."),
+        whyNew: WHY_NEW_INPUT,
         reasoning: z
           .string()
           .optional()
@@ -5773,6 +5802,7 @@ export function toolDefinitions() {
           .describe(
             "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
           ),
+        whyNew: WHY_NEW_INPUT,
         fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
@@ -7573,7 +7603,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). With kind 'question' (+`ask`), a comment asks the person at that passage; their reply answers. To change the document, propose an edit.",
+        "Post a message to a Synap channel or thread. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). With kind 'question' (+`ask`), a comment asks the person at that passage; their reply answers. To change the document, propose an edit.",
       input: z.object({
         idempotencyKey: z
           .string()
@@ -7583,6 +7613,11 @@ export function toolDefinitions() {
           ),
         channelId: z.string().optional().describe("Channel UUID to post into"),
         content: z.string(),
+        answers: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Ids of the room messages this answers."),
         role: z
           .enum(["user", "assistant", "system"])
           .meta({ default: "assistant" })

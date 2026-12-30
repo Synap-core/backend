@@ -42,6 +42,7 @@ import {
   oweMessageEvent,
   and,
   eq,
+  inArray,
   isNull,
   focusSessions,
   drizzleSql,
@@ -212,6 +213,12 @@ export interface PostChannelMessageParams {
   clientMetadata?: Record<string, unknown>;
   /** A repeated slot question posts its own message, never edits the open one. */
   separateCards?: boolean;
+  /**
+   * The messages of THIS channel the post answers, stored at
+   * `messages.metadata.answers`. An id of no live message here is dropped and
+   * named in `warnings`, never a refusal. Not `parent_id` (that is branching).
+   */
+  answers?: string[];
 }
 
 /**
@@ -246,6 +253,8 @@ export interface PostChannelMessageResult {
   updated?: true;
   /** With `triggerAI`: whether an agent turn started, or why not. */
   aiTurn?: PostAiTurn;
+  /** What of `answers` was not recorded, in words. */
+  warnings?: string[];
   /**
    * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
    * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -373,6 +382,32 @@ async function assertCallerMayPostToChannel(
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found" });
   }
   return { workspaceId: row.workspaceId ?? null };
+}
+
+/** The `answers` ids that name a live message of this channel, and the rest. */
+async function readAnsweredIds(
+  channelId: string,
+  asked: readonly string[]
+): Promise<{ kept: string[]; dropped: string[] }> {
+  const ids = [...new Set(asked)];
+  const wellFormed = ids.filter((id) => isLikelyUUID(id));
+  const rows = wellFormed.length
+    ? await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.channelId, channelId),
+            inArray(messages.id, wellFormed),
+            isNull(messages.deletedAt)
+          )
+        )
+    : [];
+  const here = new Set(rows.map((r) => r.id));
+  return {
+    kept: ids.filter((id) => here.has(id)),
+    dropped: ids.filter((id) => !here.has(id)),
+  };
 }
 
 /**
@@ -729,6 +764,15 @@ export async function postChannelMessage(
     params.floorUserId ?? userId
   );
 
+  // After the floor: which ids exist is only said to a caller who may post.
+  const answered = await readAnsweredIds(channelId, params.answers ?? []);
+  const answerWarnings = answered.dropped.length
+    ? [
+        `answers: not a message of this channel, not recorded: ${answered.dropped.join(", ")}`,
+      ]
+    : [];
+  const warned = answerWarnings.length ? { warnings: answerWarnings } : {};
+
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
@@ -809,6 +853,7 @@ export async function postChannelMessage(
   if (plan?.status === "replayed") {
     return {
       ...duplicateReceipt(msgId, channelId),
+      ...warned,
       ...(triggerAI
         ? {
             aiTurn: {
@@ -869,6 +914,14 @@ export async function postChannelMessage(
       ackState: "applied",
       updated: true,
       ...(slot ? { slot } : {}),
+      ...(params.answers?.length
+        ? {
+            warnings: [
+              ...answerWarnings,
+              "answers: not recorded, the open question card was edited instead of posting a new message",
+            ],
+          }
+        : {}),
       ...(triggerAI
         ? {
             aiTurn: {
@@ -947,6 +1000,7 @@ export async function postChannelMessage(
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
         ...(agentUserId ||
+        answered.kept.length ||
         params.clientMetadata ||
         params.slotCopy ||
         params.comment?.anchor ||
@@ -956,6 +1010,7 @@ export async function postChannelMessage(
           ? {
               metadata: {
                 ...params.clientMetadata,
+                ...(answered.kept.length ? { answers: answered.kept } : {}),
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
@@ -1042,6 +1097,7 @@ export async function postChannelMessage(
     const slot = await fileQuestion(msgId);
     return {
       ...duplicateReceipt(msgId, channelId),
+      ...warned,
       ...(slot ? { slot } : {}),
       ...(triggerAI
         ? {
@@ -1151,6 +1207,7 @@ export async function postChannelMessage(
     messageId: msgId,
     channelId,
     ackState: "applied",
+    ...warned,
     ...(slot ? { slot } : {}),
     ...(aiTurn ? { aiTurn } : {}),
   };

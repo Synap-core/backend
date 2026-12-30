@@ -211,7 +211,18 @@ beforeEach(async () => {
   h.rbac = [];
   h.proposals = [];
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from entities;"
+    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from entities; delete from playbooks; delete from playbook_versions;"
+  );
+  // The playbook it starts, written by the person (its kept version 1): the
+  // automation starts it on its own (`automation-playbook-pin.ts`).
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, version)
+     values ($1, $2, $3, 'Weekly review', 'Review the week', 'active', 1)`,
+    [PLAYBOOK, WS, PERSON]
+  );
+  await q(
+    `insert into playbook_versions (playbook_id, version, definition, created_by) values ($1, 1, '{}'::jsonb, $2)`,
+    [PLAYBOOK, PERSON]
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'p@x.test', 'human')`,

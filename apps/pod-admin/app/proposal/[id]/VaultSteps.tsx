@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
 import { Check } from "lucide-react";
+import type { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import {
   humanizeToken,
   resolveObjectNounPlural,
@@ -152,7 +153,11 @@ export function VaultNext({ onNext }: { onNext: () => void }) {
  * The person's presses, written through the per-item doors; held on the
  * page until the request is read again (a failed write lets go and says so).
  */
-function useVaultTicks(proposalId: string) {
+export function useVaultTicks(
+  proposalId: string,
+  /** What an untick is filed with, when it is not the person's denial. */
+  reasonCode?: typeof PROPOSAL_ITEM_FILED_OFF
+) {
   const utils = trpc.useUtils();
   const reject = trpc.proposals.rejectItem.useMutation();
   const restore = trpc.proposals.restoreItem.useMutation();
@@ -174,9 +179,10 @@ function useVaultTicks(proposalId: string) {
     };
     const input = { proposalId, itemRef: ref };
     if (tickDoor(ticked) === "restoreItem") restore.mutate(input, settle);
-    else reject.mutate(input, settle);
+    else reject.mutate(reasonCode ? { ...input, reasonCode } : input, settle);
   };
-  return { ticks, set, failed };
+  const pending = reject.isPending || restore.isPending;
+  return { ticks, set, failed, pending };
 }
 
 /**

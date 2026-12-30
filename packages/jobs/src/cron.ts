@@ -181,6 +181,10 @@ import {
   LIBRARY_KEEP_ALIVE_CRON,
 } from "./workers/library-keep-alive-worker.js";
 import {
+  DOCUMENT_PURGE_QUEUE,
+  DOCUMENT_PURGE_CRON,
+} from "./workers/document-purge-worker.js";
+import {
   MORNING_BRIEF_QUEUE,
   MORNING_BRIEF_CRON,
 } from "./workers/morning-brief-worker.js";
@@ -315,6 +319,10 @@ export async function registerCronSchedules(): Promise<void> {
     {}
   );
   logger.info("Registered cron: library-keep-alive (daily at 4:23 AM UTC)");
+
+  // Document purge (daily at 04:41 UTC: documents deleted over 30 days ago)
+  await scheduleSafe(boss, DOCUMENT_PURGE_QUEUE, DOCUMENT_PURGE_CRON, {});
+  logger.info("Registered cron: document-purge (daily at 4:41 AM UTC)");
 
   // Morning brief (every 15 min — each person is due within the hour after
   // their own brief time, read from their proactive settings)

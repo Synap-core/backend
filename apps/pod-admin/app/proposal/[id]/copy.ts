@@ -199,6 +199,8 @@ export const en = {
   "frame.replace": "Proposed · New version",
   "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
   "frame.drift": "Changed since asked",
+  "doc.movedSince":
+    "The page changed since this draft: review against the current text.",
   // An entity drawn with its proposed change on it (wave 7 slice 2, design
   // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
   "frame.move": "Proposed · Status",
@@ -233,6 +235,39 @@ export const en = {
   "pack.undo": "Undo",
   "pack.undoFailed": "Couldn’t undo it. Try again.",
   "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
+  "pack.showMore":
+    "Show {step} more ({shown, plural, other {#}} of {total, plural, other {#}} shown)",
+  // Many records to delete with one approval (`delete-pack-model.ts`).
+  "removalPack.kind": "{n, plural, one {# {obj}} other {# {objs}}}",
+  "removalPack.records": "{n, plural, one {# record} other {# records}}",
+  "removalPack.leftOut":
+    "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
+  "removalPack.synced":
+    "{n, plural, one {# record came} other {# records came}} from a connected source ({sources}). Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
+  "removalPack.spaces": "{n, plural, one {In # space} other {In # spaces}}",
+  "removalPack.spaces.list": "{head}: {parts}",
+  "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
+  "removalPack.spaces.more":
+    "{spaces, plural, one {# more} other {# more}} ({n, plural, other {#}})",
+  "removalPack.spaces.closed":
+    "{spaces, plural, one {# you can’t open} other {# you can’t open}} ({n, plural, other {#}})",
+  "removalPack.spaces.none": "in no space ({n, plural, other {#}})",
+  "removalPack.stays":
+    "Everything else stays. A record a person changes before you approve is kept too. One Undo puts them all back.",
+  "removalPack.removed": "{n, plural, one {# deleted} other {# deleted}}",
+  "removalPack.back": "{n, plural, one {# put back} other {# put back}}",
+  "removalPack.keptLine":
+    "{n, plural, one {# not deleted} other {# not deleted}}: {why}",
+  "removalPack.kept.gone":
+    "{n, plural, one {it was already gone} other {they were already gone}}",
+  "removalPack.kept.changed":
+    "{n, plural, one {a person changed it after this was asked} other {a person changed them after this was asked}}",
+  "removalPack.kept.notAllowed":
+    "{n, plural, one {you may not delete it} other {you may not delete them}}",
+  "removalPack.decision.delete": "Delete",
+  "removalPack.decision.keep": "Keep",
+  "removalPack.decisionHint.delete": "Deleted when you approve",
+  "removalPack.decisionHint.keep": "Stays as it is",
   "pack.unreadable":
     "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Details.",
   "pack.readFailed": "This pack’s items couldn’t be read",
@@ -388,14 +423,18 @@ export const en = {
   "vault.lists.project": "Lists the project {project}",
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
-  // An import's review: its quality line, the count on Approve, and why a
-  // card was changed.
-  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  // An import's review: what it adds and what to check, the count on Approve,
+  // and why a card was changed.
+  "import.adds": "Adds {list}",
+  "import.quality.check":
+    "{n, plural, one {# thing to check} other {# things to check}}",
   "import.changedBy": "Why the import changed this",
   "import.quality.blocker": "Blocker",
   "import.leftOut.count":
     "{n, plural, one {# passage left out} other {# passages left out}}",
   "import.leftOut.showAll": "Show all {n}",
+  "import.leftOut.make": "Make a record",
+  "import.leftOut.added": "Will be added",
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
@@ -412,6 +451,15 @@ export const en = {
     "The approval didn’t go through. Try again with the button above.",
   "confirmSheet.retry": "Try again",
   "confirmSheet.changed": "This request changed; review it again.",
+  // An ask about a runbook kept by name (a knowledge key).
+  "knowledgeKey.create": "Add the runbook {key}",
+  "knowledgeKey.update": "Change the runbook {key}",
+  "knowledgeKey.archive": "Archive the runbook {key}",
+  "knowledgeKey.space": "In {space}",
+  "knowledgeKey.podWide": "Every space reads it",
+  "knowledgeKey.before": "Now",
+  "knowledgeKey.after": "Becomes",
+  "knowledgeKey.says": "Says",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -612,6 +660,8 @@ export const fr: Catalog<typeof en> = {
   "frame.update":
     "Proposé · {n, plural, one {# changement} other {# changements}}",
   "frame.drift": "Modifié depuis la demande",
+  "doc.movedSince":
+    "La page a changé depuis ce brouillon\u00a0: comparez avec le texte actuel.",
   "frame.move": "Proposé · Statut",
   "frame.delete": "Proposé · Sera supprimé",
   "frame.leftOut": "Laissé de côté",
@@ -648,6 +698,41 @@ export const fr: Catalog<typeof en> = {
   "pack.undoFailed": "Impossible de l’annuler. Réessayez.",
   "pack.showAll":
     "Afficher {n, plural, one {l’élément} other {les # éléments}}",
+  "pack.showMore":
+    "Afficher {step} de plus ({shown, plural, other {#}} sur {total, plural, other {#}} affichés)",
+  "removalPack.kind":
+    "{n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
+  "removalPack.records":
+    "{n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
+  "removalPack.leftOut":
+    "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
+  "removalPack.synced":
+    "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une source connectée ({sources}). Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
+  "removalPack.spaces":
+    "{n, plural, one {Dans # espace} other {Dans # espaces}}",
+  "removalPack.spaces.list": "{head} : {parts}",
+  "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
+  "removalPack.spaces.more":
+    "{spaces, plural, one {# autre} other {# autres}} ({n, plural, other {#}})",
+  "removalPack.spaces.closed":
+    "{spaces, plural, one {# que vous ne pouvez pas ouvrir} other {# que vous ne pouvez pas ouvrir}} ({n, plural, other {#}})",
+  "removalPack.spaces.none": "dans aucun espace ({n, plural, other {#}})",
+  "removalPack.stays":
+    "Tout le reste est conservé. Une fiche modifiée par une personne avant votre approbation est gardée aussi. Un seul Annuler les remet toutes.",
+  "removalPack.removed": "{n, plural, one {# supprimée} other {# supprimées}}",
+  "removalPack.back": "{n, plural, one {# remise} other {# remises}}",
+  "removalPack.keptLine":
+    "{n, plural, one {# non supprimée} other {# non supprimées}} : {why}",
+  "removalPack.kept.gone":
+    "{n, plural, one {elle n’existait déjà plus} other {elles n’existaient déjà plus}}",
+  "removalPack.kept.changed":
+    "{n, plural, one {une personne l’a modifiée après cette demande} other {une personne les a modifiées après cette demande}}",
+  "removalPack.kept.notAllowed":
+    "{n, plural, one {vous ne pouvez pas la supprimer} other {vous ne pouvez pas les supprimer}}",
+  "removalPack.decision.delete": "Supprimer",
+  "removalPack.decision.keep": "Garder",
+  "removalPack.decisionHint.delete": "Supprimée quand vous approuvez",
+  "removalPack.decisionHint.keep": "Reste telle quelle",
   "pack.unreadable":
     "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Détails.",
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
@@ -780,14 +865,26 @@ export const fr: Catalog<typeof en> = {
   "vault.lists.project": "Liste le projet {project}",
   "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
   "vault.projectLeftOut": "Son projet est laissé de côté.",
-  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.adds": "Ajoute {list}",
+  "import.quality.check":
+    "{n, plural, one {# point à vérifier} other {# points à vérifier}}",
   "import.changedBy": "Pourquoi l’import a modifié cette fiche",
   "import.quality.blocker": "Bloquant",
   "import.leftOut.count":
     "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
   "import.leftOut.showAll": "Tout afficher ({n})",
+  "import.leftOut.make": "En faire une fiche",
+  "import.leftOut.added": "Sera ajouté",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
+  "knowledgeKey.create": "Ajouter la procédure {key}",
+  "knowledgeKey.update": "Modifier la procédure {key}",
+  "knowledgeKey.archive": "Archiver la procédure {key}",
+  "knowledgeKey.space": "Dans {space}",
+  "knowledgeKey.podWide": "Tous les espaces la lisent",
+  "knowledgeKey.before": "Actuellement",
+  "knowledgeKey.after": "Devient",
+  "knowledgeKey.says": "Contenu",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

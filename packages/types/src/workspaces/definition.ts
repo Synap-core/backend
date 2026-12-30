@@ -155,6 +155,15 @@ export interface WorkspaceDefinitionInput {
    * space that still has one of them; any other name is the person's and stays.
    */
   formerWorkspaceNames?: string[];
+  /**
+   * What an OVERLAY sets differently from the base beneath it, each with why:
+   * only `workspace.name`, `home` and `profiles.<slug>.displayName`. The overlay
+   * then owns that name (or the Home): it renames what still holds the base's,
+   * the base's own updates leave it, and a name the person gave stays theirs.
+   * Without an entry the base's wins (catalog README "Layers: base, overlays,
+   * packs").
+   */
+  overrides?: Array<{ key: string; reason: string }>;
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
@@ -270,6 +279,11 @@ export interface WorkspaceDefinitionInput {
     properties?: Array<{
       slug: string;
       label?: string;
+      /**
+       * Labels this template gave the field before: an update renames a field
+       * that still holds one of them; any other name is the person's and stays.
+       */
+      formerNames?: string[];
       valueType: string;
       inputType?: string;
       placeholder?: string;
@@ -279,6 +293,12 @@ export interface WorkspaceDefinitionInput {
       constraints?: Record<string, unknown>;
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
+      /**
+       * entity_id properties that link to SEVERAL kinds (an invoice billed to
+       * a company or a person): every kind, first = `targetProfileSlug` when
+       * both are given. An update adds kinds to a field's list, never removes.
+       */
+      targetProfileSlugs?: string[];
       /**
        * entity_id properties: the relation (a relation_def slug) a value of
        * this field creates, e.g. `part_of_campaign`. Written to
@@ -366,6 +386,8 @@ export interface WorkspaceDefinitionInput {
   }>;
   /** Override the default "Home" name for the workspace home bento view */
   bentoViewName?: string;
+  /** Names this template gave the Home bento before (see `formerWorkspaceNames`). */
+  formerBentoNames?: string[];
   suggestedEntities?: Array<{
     profileSlug: string;
     title: string;

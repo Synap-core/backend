@@ -31,6 +31,7 @@ import {
   sourcesOfIntake,
   stepPosition,
   followOutcomeOf,
+  feedFailureOf,
   firstSyncView,
   firstSyncPollMs,
   followAnswer,
@@ -891,17 +892,34 @@ describe("the first sync, as the done step says it", () => {
         read([sub({ status: "error", errorMessage: " Fetch: 404 " })]),
         now
       )
-    ).toEqual({ state: "failed", detail: "Fetch: 404" });
+    ).toEqual({ state: "failed", detail: "Fetch: 404", retrying: false });
     expect(firstSyncView(read([sub({ status: "error" })]), now)).toEqual({
       state: "failed",
       detail: null,
+      retrying: false,
     });
   });
 
   it("a first check that failed for now says why, though it stays active", () => {
     expect(
       firstSyncView(read([sub({ errorMessage: "Fetch: 503" })]), now)
-    ).toEqual({ state: "failed", detail: "Fetch: 503" });
+    ).toEqual({ state: "failed", detail: "Fetch: 503", retrying: true });
+  });
+
+  it("names a feed's failure from the pod's own line, never a guess", () => {
+    const of = feedFailureOf;
+    expect(of("Fetch: The feed answered: 429 Too Many Requests")).toBe(
+      "rateLimited"
+    );
+    expect(of("Fetch: The feed answered: 404 Not Found")).toBe("notFound");
+    expect(of("HTTP 410 Gone")).toBe("notFound");
+    expect(of("status code 403")).toBe("refused");
+    expect(of("Fetch: The feed answered: 502 Bad Gateway")).toBe("serverError");
+    expect(of("getaddrinfo ENOTFOUND feeds.example")).toBe("unreachable");
+    // A number that is not a status is not read as one; words stay words.
+    expect(of("The feed has 404 items")).toBeNull();
+    expect(of("The feed address no longer exists.")).toBeNull();
+    expect(of(null)).toBeNull();
   });
 
   it("a failure outranks an earlier success; paused says no check will run", () => {
@@ -1206,5 +1224,50 @@ describe("adding another account (add=1)", () => {
   it("a reconnect link names the connection it replaces", () => {
     expect(readConnectParams(q("replaces=brk-1")).replaces).toBe("brk-1");
     expect(readConnectParams(q("")).replaces).toBeUndefined();
+  });
+});
+
+describe("an app's way back", () => {
+  const URL_ = "https://menteo.example/after";
+
+  it("`return` (https) + `app` is read as the app's, never as a path", () => {
+    const p = readConnectParams(
+      q(`return=${encodeURIComponent(URL_)}&app=app_1`)
+    );
+    expect(p.appReturn).toEqual({ app: "app_1", url: URL_ });
+    expect(p.returnTo).toBeNull();
+  });
+
+  it("is dropped without an app id, with a bad one, or when not https", () => {
+    const enc = encodeURIComponent(URL_);
+    expect(readConnectParams(q(`return=${enc}`)).appReturn).toBeNull();
+    expect(
+      readConnectParams(q(`return=${enc}&app=a%20b`)).appReturn
+    ).toBeNull();
+    expect(
+      readConnectParams(
+        q(`return=${encodeURIComponent("http://menteo.example/")}&app=app_1`)
+      ).appReturn
+    ).toBeNull();
+    expect(
+      readConnectParams(q(`return=%2F%2Fevil.example&app=app_1`)).appReturn
+    ).toBeNull();
+  });
+
+  it("a same-site path wins: an app address is not read beside it", () => {
+    const p = readConnectParams(q("return=%2Fsources&app=app_1"));
+    expect(p.returnTo).toBe("/sources");
+    expect(p.appReturn).toBeNull();
+  });
+
+  it("withReturn carries the app's address through the steps", () => {
+    const href = withReturn("/sources/add?step=grid", null, {
+      app: "app_1",
+      url: URL_,
+    });
+    const u = new URL(href, "http://x");
+    expect(u.searchParams.get("return")).toBe(URL_);
+    expect(u.searchParams.get("app")).toBe("app_1");
+    expect(withReturn("/sources/add", null, null)).toBe("/sources/add");
   });
 });

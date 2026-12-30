@@ -200,6 +200,12 @@ export type RendererSubject =
       documentId: string;
       /** The document's stored type (`markdown`, `text`, `html`, `pdf`, …). */
       documentType: string;
+      /**
+       * It is slides a person edits by hand (a stored page made as slides):
+       * its own content type, `slides`, whatever `documentType` says. The
+       * host knows it from the page (`madeFrom`), never from its type.
+       */
+      deck?: true;
     }
   | {
       /** An engine object's own page. */
@@ -767,6 +773,9 @@ export function resolveObjectRenderer(
   // that cell is installed here, else the host's fallback (Read, the
   // default editor): a removed or uninstalled look is never an error.
   if (subject.kind === "document") {
+    // Slides are edited only by a cell that says it can: a look attached to
+    // their page draws the page.
+    if (subject.deck) return fromFallback(host.localFallback(subject), false);
     const failed = input.effective?.state === "failed";
     const result =
       input.effective?.state === "ok" ? input.effective.result : undefined;

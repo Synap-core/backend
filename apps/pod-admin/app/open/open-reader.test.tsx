@@ -172,6 +172,13 @@ describe("OpenObject: the card or the reader", () => {
     expect(bar).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Read</);
     expect(bar).toMatch(/role="radio" aria-checked="false"[^>]*>Source</);
     expect(chosen).toBe("");
+    // On a phone the group gives way and scrolls, never under Share.
+    const classes = /role="radiogroup"[^>]*class="([^"]*)"/
+      .exec(bar)![1]!
+      .split(" ");
+    expect(classes).toContain("max-sm:min-w-0");
+    expect(classes).toContain("max-sm:overflow-x-auto");
+    expect(classes).not.toContain("shrink-0");
     // No modes: no group.
     const plain = renderToStaticMarkup(
       <OpenObject reader="fill" header={header}>

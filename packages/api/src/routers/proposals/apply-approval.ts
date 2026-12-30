@@ -60,6 +60,7 @@ import {
   normalizeProposalSource,
   isRequestShapedProposalData,
   opRef,
+  PROPOSAL_ITEM_FILED_OFF,
   buildApprovalComment,
   buildRequestFromProposal,
   type Proposal,
@@ -138,6 +139,7 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
+import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
@@ -735,14 +737,15 @@ export async function applyProposalApproval(args: {
   // approval keeps this one, and nothing else in `data` can pose as it.
   args = await withoutKeptApproval(args);
 
-  // A LARGE graph, or a run of a verb that declares itself async (report
+  // A LARGE graph, a removal of many records, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
   // One being applied right now is joined (background caller) or refused
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
+    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
@@ -1873,6 +1876,8 @@ async function applyProposalApprovalInner(
     if (dispositions) {
       for (const [itemRef, disp] of Object.entries(dispositions)) {
         if (disp.status !== "reject") continue;
+        // Filed off by the producer: nobody denied it.
+        if (disp.reasonCode === PROPOSAL_ITEM_FILED_OFF) continue;
         if (!disp.reason && !disp.reasonCode) continue;
         await emitAiCorrection({
           action: "reject",
@@ -2786,6 +2791,10 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(ordinaryPassHolds(args.ordinary, proposal.id)
+        ? { thisRunOnly: true as const }
+        : {}),
+      ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {
       // Guard against a concurrent winner: if another approval attempt already
@@ -2822,11 +2831,13 @@ async function applyProposalApprovalInner(
       //
       // No receipt here: a graph (the only payload with a plan of ops) returned
       // or threw in the composite branch above and never reaches this dispatch.
+      //
+      // Merged into the row as it is NOW, never the copy this approval read:
+      // an item pack wrote what it applied (`data.outcomes`) while it ran, and
+      // writing the old copy back lost it, so neither a second approval nor an
+      // undo knew what the first had done.
       const nextData = failure
-        ? {
-            ...((proposal.data as Record<string, unknown> | null) ?? {}),
-            failure: failureRecord({ ...failure, errorId }),
-          }
+        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

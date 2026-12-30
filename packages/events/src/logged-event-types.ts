@@ -60,6 +60,19 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  CONNECTOR_OFFER_UPDATED: {
+    type: "connector.offer_update.completed",
+    label: "Tools offered to the team changed",
+    domain: "Connectors",
+    description:
+      "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).",
+    subject: { type: "connector", id: "team-tools" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   SKILL_LOADED: {
     type: "skill.load.recorded",
     label: "Skill loaded",

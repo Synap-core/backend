@@ -27,6 +27,11 @@ import {
 } from "../../services/document-patch/document-edit-undo.js";
 import type { BoardPiecesRecord } from "../../services/whiteboards/undo-own-pending.js";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
+import {
+  readDeletePack,
+  removedByDeletePack,
+  type RemovedRecord,
+} from "@synap-core/types/proposals/item-pack";
 import { readAppliedMove } from "./applied-move.js";
 
 // ---------------------------------------------------------------------------
@@ -81,6 +86,10 @@ export type ProposalRevertPlan =
       documentEdits?: DocumentEditRecord[];
     }
   | { kind: "restore-delete"; entityId: string }
+  /** An approved `document/delete`: the document comes back (`restoreDocument`). */
+  | { kind: "restore-document"; documentId: string }
+  /** Many records one approval removed (`entity/delete_pack`), put back together. */
+  | { kind: "restore-records"; records: RemovedRecord[] }
   /**
    * A lifecycle STATUS move (FB1020 B3): its inverse is a NEW move back
    * through the one status door (`moveStatus`, as the person undoing it) —
@@ -214,6 +223,18 @@ export function planProposalRevert(
     };
   }
 
+  // Many records removed at once: exactly the ones the approval recorded.
+  if (readDeletePack(proposal.data)) {
+    const records = removedByDeletePack(proposal.data);
+    return records.length > 0
+      ? { kind: "restore-records", records }
+      : {
+          kind: "unsupported",
+          reason:
+            "Revert of this removal is not supported: it removed nothing, so there is nothing to undo.",
+        };
+  }
+
   // Update/edit: undo reads ONLY the APPLY-time record the write stamped
   // (`stampEntityUpdate` — the `entity/update` executor and the auto-approve
   // receipt in `entities.update`): per key, the value before and the value
@@ -280,8 +301,12 @@ export function planProposalRevert(
   // survives) — so an entity delete can be reverted by clearing `deletedAt`.
   // Whether the row is STILL restorable (not later hard-purged) is checked at
   // execution time in the `revert` mutation, since that requires a DB read.
-  // Document/relation deletes are hard deletes today — no recoverable target.
+  // A document delete is soft too (`document/delete`): `restoreDocument`.
+  // A relation delete is a hard delete: no recoverable target.
   if (isDelete) {
+    if (proposal.targetType === "document" && proposal.targetId) {
+      return { kind: "restore-document", documentId: proposal.targetId };
+    }
     if (proposal.targetType === "entity" && proposal.targetId) {
       return { kind: "restore-delete", entityId: proposal.targetId };
     }
@@ -597,6 +622,8 @@ export function wouldBeRevertable(
       ? (proposal.data as StoredProposalData)
       : null;
   if (isCompositeProposalData(data)) return true;
+  // Its approval records what it removes.
+  if (readDeletePack(proposal.data)) return true;
   // Exactly the rows the `entity/update` executor (key `entity/update`) runs —
   // unless the payload carries a change its stamp cannot record, which the
   // planner will refuse once applied (`carriesUnrevertableEntityChange`).
@@ -647,6 +674,11 @@ export function wouldBeRevertable(
  *     nothing was applied, or it was already undone.
  */
 export function revertableForRow(row: RevertPlannerInput): boolean {
+  // Records it removed can be put back whatever became of the request: a
+  // removal that stopped midway may be failed, rejected, withdrawn or expired.
+  if (row.status !== "reverted" && removedByDeletePack(row.data).length > 0) {
+    return readDeletePack(row.data) !== null;
+  }
   if (row.status === "approved" || row.status === "auto_approved") {
     return planProposalRevert(row).kind !== "unsupported";
   }

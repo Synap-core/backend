@@ -740,6 +740,7 @@ CREATE TABLE IF NOT EXISTS "property_defs" (
   "ui_hints"          jsonb NOT NULL DEFAULT '{}',
   "relation_def_id"   uuid  REFERENCES "relation_defs"("id") ON DELETE SET NULL,
   "target_profile_id" uuid  REFERENCES "profiles"("id") ON DELETE SET NULL,
+  "target_profile_ids" uuid[],
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"        timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -752,6 +753,7 @@ ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "constraints" jsonb DEFAULT
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "ui_hints" jsonb DEFAULT '{}';
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "relation_def_id" uuid REFERENCES "relation_defs"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_id" uuid REFERENCES "profiles"("id") ON DELETE SET NULL;
+ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_ids" uuid[];
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
@@ -849,6 +851,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "content_revision"         integer NOT NULL DEFAULT 1,
   "working_state_revision"   integer,
   "metadata"                 jsonb,
+  "structure"                jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
   "released_version_id"      uuid,
@@ -873,6 +876,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_updated_at" time
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "content_revision" integer NOT NULL DEFAULT 1;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_revision" integer;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
+-- 0600: what a person edits when the body is its printed result (a deck).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
@@ -905,6 +910,7 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "structure"   jsonb,
   "kind"           text,
   "release_number" integer,
   "label"          text,
@@ -919,6 +925,8 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0600: the deck that stood with this body.
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0533: the release fields (NULL kind = a draft; guards live in 0533).
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
@@ -1638,7 +1646,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"
   )
   WHERE "channel_type" = 'group'
     AND "status" = 'active'
-    AND "context_object_type" IN ('document', 'entity');
+    AND "context_object_type" IN ('document', 'entity', 'track');
+
+-- 0602: which object rooms a session holds (metadata.holder).
+CREATE INDEX IF NOT EXISTS "channels_room_holder_idx"
+  ON "channels" (("metadata" -> 'holder' ->> 'sessionId'))
+  WHERE ("metadata" -> 'holder') IS NOT NULL;
 
 -- 0393: ONE pending external channel (no provider chat id yet) per person,
 -- tool and account — a channel with a person exists from the first draft.

@@ -6432,6 +6432,11 @@ export interface TemplatePackEntry {
 	started?: true;
 	/** What its last apply could not add. Absent = nothing was refused. */
 	notAdded?: TemplatePackNotAdded;
+	/**
+	 * The keys it overrides on this space (`workspace.name`, `home`,
+	 * `profiles.<slug>.displayName`): the base's own updates leave them.
+	 */
+	overrides?: string[];
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -8102,6 +8107,13 @@ export interface UIPreferences {
 	 * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
 	 */
 	console?: ConsoleViewPreferences;
+	/**
+	 * The setup offers the person answered "Not now" to (founder, 29 Dec 2026,
+	 * decision 6fa8eb11): offer keys `kind:id` / `kind:slug`, newest last, at
+	 * most 500. Written by `connectors.declineSetupOffers`; `setupOffers` leaves
+	 * them out.
+	 */
+	declinedSetupOffers?: string[];
 }
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
 export interface ConsoleViewPreferences {
@@ -9443,6 +9455,8 @@ export interface PropertyUIHints {
 	format?: "compact" | "currency" | "locale" | "percent";
 	includeTime?: boolean;
 	linkedProfileSlug?: string;
+	/** A link to several kinds: all of them, first = `linkedProfileSlug`. */
+	linkedProfileSlugs?: string[];
 	linkedTable?: "free_text" | "workspace_members";
 	itemValueType?: "boolean" | "date" | "entity_id" | "number" | "string" | "url";
 	pluginHints?: Record<string, unknown>;
@@ -9618,6 +9632,49 @@ declare const propertyDefs: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "property_defs";
 		}, {}, {}>;
+		targetProfileIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "target_profile_ids";
+				notNull: false;
+				tableName: "property_defs";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "target_profile_ids";
+			notNull: false;
+			tableName: "property_defs";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "target_profile_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
 		uiHints: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgJsonb";
@@ -9702,7 +9759,15 @@ declare const propertyDefs: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	name: "property_defs";
 	schema: undefined;
 }>;
-export type PropertyDef = typeof propertyDefs.$inferSelect;
+/**
+ * A property def row. `targetProfileIds` (0598) is OPTIONAL here although the
+ * column is always selected: the type is shared with the apps (sample world,
+ * fixtures), which build rows by hand, and an additive column must not make
+ * every hand-built row a type error. Read it through `targetsOf`.
+ */
+export type PropertyDef = Omit<typeof propertyDefs.$inferSelect, "targetProfileIds"> & {
+	targetProfileIds?: string[] | null;
+};
 declare enum ProfileScope {
 	SYSTEM = "system",// Available to all users (pod-wide)
 	SHARED = "shared",// Explicitly shared with specific workspaces via space_access
@@ -9787,6 +9852,7 @@ export interface AttachedLooks {
 }
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
+	"slides",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -9896,6 +9962,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -9913,7 +9982,20 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"format"
 	];
+	readonly "documents.picture": readonly [
+		"documentId",
+		"theme"
+	];
 	readonly "engine.map": readonly [
+	];
+	readonly "entities.aggregate": readonly [
+		"profileSlug",
+		"field",
+		"fn",
+		"statuses",
+		"dateField",
+		"windowDays",
+		"trackId"
 	];
 	readonly "entities.count": readonly [
 		"profileSlug",
@@ -10022,6 +10104,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
+	];
 	readonly "palette.search": readonly [
 		"query",
 		"kinds",
@@ -10110,6 +10197,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "sessions.room": readonly [
 		"channelId"
+	];
+	readonly "slides.get": readonly [
+		"documentId"
 	];
 	readonly "source.image": readonly [
 		"provider",
@@ -10226,6 +10316,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10243,6 +10336,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly delete_entity: {
 		readonly id: "uuid!";
 	};
+	readonly keep_link: {
+		readonly url: "text!";
+	};
 	readonly run_capability: {
 		readonly params: "object";
 		readonly verbId: "string!";
@@ -10254,6 +10350,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_slides: {
+		readonly baseRevision: "posint!";
+		readonly deck: "structure!";
+		readonly documentId: "uuid!";
 	};
 	readonly start_session: {
 		readonly goal: "text!";
@@ -10442,6 +10543,33 @@ export interface ChatMentionablesAnswer {
 	mentionables: ChatMentionable[];
 	hashables: ChatMentionable[];
 }
+declare const PAGE_PICTURE_NONE_REASONS: readonly [
+	"not-a-page",
+	"off",
+	"failed",
+	"too-large",
+	"not-drawn"
+];
+export type PagePictureNoneReason = (typeof PAGE_PICTURE_NONE_REASONS)[number];
+/**
+ * `documents.picture`' answer. `pending`: the pod is drawing it, ask again in
+ * a while. `versionId` names the version's CONTENT (its checksum, the same id
+ * a board's shape carries as `previewId`): it changes when the page changes,
+ * and two versions with the same content share it.
+ */
+export type PagePictureAnswer = {
+	/** `data:image/jpeg;base64,…`: a frame loads no pod address. */
+	dataUrl: string;
+	height: number;
+	status: "ready";
+	versionId: string;
+	width: number;
+} | {
+	status: "pending";
+} | {
+	reason: PagePictureNoneReason;
+	status: "none";
+};
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
  * Trust level of a widget/cell definition — the server-side authority for
@@ -14535,6 +14663,8 @@ export interface RendererBundleDefaultsRow {
 	views?: Record<string, string>;
 	/** The cell that draws a text document (frame contract v6). */
 	document?: string;
+	/** The cell slides are edited in (frame contract 66). */
+	slides?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -18378,6 +18508,36 @@ export interface CapabilityActionChanges {
 	breaking: CapabilityActionBreak[];
 }
 /** One change of a space update the person takes or leaves (a tick box). */
+/**
+ * A new requirement on a step of a kind, and how many records standing in that
+ * step it makes wait once the update is applied, counted by the pod's own
+ * waiting-on derivation. A count that could not be made says `unread`, never 0.
+ */
+export interface UpdateRequirementWait {
+	/** The kind, by the template's name for it. */
+	kind: string;
+	/** The step, by its label. */
+	state: string;
+	/** What the step now requires, by its label. */
+	requirement: string;
+	/** How many of the reader's records in that step lack it. */
+	waiting?: number;
+	/** More stand in the step than were counted: `waiting` is a floor. */
+	atLeast?: true;
+	/** Why they could not be counted. */
+	unread?: string;
+}
+/**
+ * A field whose name the template changed. `follows`: the update renames it
+ * (it still had a name the template gave before); `kept`: the person's own
+ * name stays.
+ */
+export interface UpdateFieldLabel {
+	kind: string;
+	from: string;
+	to: string;
+	outcome: "follows" | "kept";
+}
 export interface PackageUpdateItemChoice {
 	/** Sent back in `acceptItems` when ticked. */
 	id: string;
@@ -18448,7 +18608,14 @@ export interface PackageUpdatePlan {
 		 * to take: written only when its id is sent in `acceptItems`.
 		 */
 		choices?: PackageUpdateItemChoice[];
+		/** Field names the template changed (also among `changes`, in words). */
+		labels?: UpdateFieldLabel[];
 		name: string;
+		/**
+		 * Records a new step requirement makes wait (also among `changes`, in
+		 * words). Absent: none, or a pod that does not read them yet.
+		 */
+		waits?: UpdateRequirementWait[];
 		workspaceId: string;
 	}>;
 	/**
@@ -19063,7 +19230,8 @@ export type ApplyStatusMoveResult = {
 };
 declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
 	"document",
-	"entity"
+	"entity",
+	"track"
 ];
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 /**
@@ -19523,6 +19691,86 @@ export interface TemplateItemsSeen {
 		is: string
 	]>;
 }
+/**
+ * THE ONE MAPPER between the enum AUTHORING spelling and the enum STORED TRUTH.
+ *
+ * ── The two spellings, and which one is real ────────────────────────────────
+ * A closed set of admissible values for a property has been written two ways:
+ *
+ *   `uiHints.enumValues`   — the AUTHORING spelling. It is what a workspace
+ *                            template YAML writes (`enumValues: [...]`), and
+ *                            what the template DSL calls the field.
+ *   `constraints.enum`     — the STORED TRUTH. It is what readers must read.
+ *
+ * `constraints.enum` is canonical because a closed set is a VALIDATION RULE,
+ * not a presentation hint. It is enforceable by the importer, MCP and the CLI
+ * with no UI in the loop, and `PropertyUIHints` (schema/property-defs.ts:21)
+ * does not even declare an `enumValues` key — a value written there is outside
+ * the column's own declared type.
+ *
+ * ── Why this file exists (measured, 2026-09-06) ─────────────────────────────
+ * The reconciler wrote the AUTHORING spelling straight into the database, so a
+ * template-installed enum property was BORN with its options on a key nothing
+ * reads. It had not drifted; it was never right.
+ *
+ *   364 authored enum properties across 30 workspace-template YAMLs
+ *   0    of them author `constraints.enum`
+ *
+ * That is not only a rendering bug. `property-validation-service.ts` guards on
+ * `if (constraints.enum && Array.isArray(constraints.enum))` — so for all 364
+ * the check did not FAIL, it did not RUN, and any string was accepted
+ * server-side. `capture.ts` reads the same key, so AI capture could not see the
+ * admissible values either.
+ *
+ * It stayed invisible because `ensure-system-profiles.ts` writes
+ * `constraints.enum` correctly at 27 sites: every BUILT-IN picker worked and
+ * only TEMPLATE-INSTALLED ones were text boxes. The two populations never
+ * appeared in the same screenshot.
+ *
+ * ── The rule this file enforces ─────────────────────────────────────────────
+ * `enumValues` is an AUTHORING spelling; `constraints.enum` is the STORED
+ * TRUTH; exactly ONE function maps between them, and it is in this file.
+ * Do not add a reader-side adapter elsewhere — `resolvePropertyLabel` is the
+ * cautionary precedent: it fixed the same class for `label`/`displayName` by
+ * adapting on READ, and the result was a hand-copied second implementation for
+ * React Native plus a surface still reading the raw key today.
+ *
+ * ⚠️ An earlier version of this comment claimed fixing the writer needed ZERO
+ * reader changes "because every reader is already correct". That was FALSE and
+ * a review caught it: `apps/crm/lib/dynamicDetails.tsx` read the legacy key
+ * FIRST and the canonical one only as a fallback — the exact inverse. It needed
+ * one reader fix, and the claim is not worth repeating: verify precedence, do
+ * not assume it.
+ */
+/**
+ * An option OBJECT — the richer spelling of one enum value (0319, work model
+ * L1). Stored at `constraints.enumOptions`; `constraints.enum` (the bare key
+ * list every reader and the validator use) is DERIVED from it here and nowhere
+ * else, so the two can never disagree. `category` is what makes a select a
+ * lifecycle (`utils/lifecycle-model.ts`); a plain select may carry labels only.
+ */
+export interface StoredEnumOption {
+	key: string;
+	label?: string;
+	category?: string;
+	tone?: string;
+	humanOnly?: boolean;
+	/** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
+	stuckAfterDays?: number;
+	/** The date property the option is bound to (`utils/lifecycle-model.ts`). */
+	dateBinding?: string;
+	/**
+	 * The wait the step declares (`utils/lifecycle-model.ts`): kept as an
+	 * object here, validated by the lifecycle declaration. A field this mapper
+	 * drops is silently stripped from every stored option.
+	 */
+	waits?: Record<string, unknown>;
+	/**
+	 * What the step requires of a thing (`utils/lifecycle-model.ts`): kept as
+	 * a list here, validated by the lifecycle declaration.
+	 */
+	requires?: unknown[];
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -19589,7 +19837,10 @@ export type PropertyTargetUnresolvedReason =
 export interface PropertyTargetEntry {
 	profile: string;
 	slug: string;
+	/** The first (or only) kind the field points to. */
 	targetProfileSlug: string;
+	/** A field that points at several kinds: all of them, first included. */
+	targetProfileSlugs?: string[];
 }
 export interface PropertyTargetResolutionReport {
 	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
@@ -19597,6 +19848,20 @@ export interface PropertyTargetResolutionReport {
 	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
 	unresolved: Array<PropertyTargetEntry & {
 		reason: PropertyTargetUnresolvedReason;
+	}>;
+	/**
+	 * Fields that already pointed somewhere and got the template's other kinds
+	 * added to their list (`added`); never a move, never a removal.
+	 */
+	widened?: Array<PropertyTargetEntry & {
+		added: string[];
+	}>;
+	/**
+	 * Fields of several kinds some of which resolve to no kind in this space:
+	 * the field points to the rest; `missing` names the ones left out.
+	 */
+	partial?: Array<PropertyTargetEntry & {
+		missing: string[];
 	}>;
 }
 /** One name the template changed: a choice for the person, or theirs, kept. */
@@ -19616,8 +19881,9 @@ export interface TemplateNameChange {
 	 */
 	outcome: "offered" | "taken" | "yours";
 	/**
-	 * The template CREATED the row, nobody changed its name since and nobody
-	 * said no before: the page may offer it ticked. False when that cannot be
+	 * The template CREATED the row (or, as an overlay, overrides its name), nobody
+	 * changed its name since and nobody said no before: the page may offer it
+	 * ticked, and an overlay's first install gives it. False when that cannot be
 	 * told (a row older than the stamps, one the template only adopted), or when
 	 * other spaces use the kind, or the space has another of that name.
 	 */
@@ -19778,6 +20044,16 @@ export interface ReconcileReport {
 				label: string;
 			}>;
 			profile: string;
+			/**
+			 * States the field already had that gain a requirement
+			 * (`requirementsGained`): each `option` as it is after, with only what
+			 * it gains. Absent when none does.
+			 */
+			requiresAdded?: Array<{
+				blockerKeys: string[];
+				key: string;
+				option: StoredEnumOption;
+			}>;
 			slug: string;
 		}>;
 		/**
@@ -19791,6 +20067,19 @@ export interface ReconcileReport {
 		globalsKept?: Array<{
 			profile: string;
 			slug: string;
+		}>;
+		/**
+		 * Fields whose name the template changed (`decideTemplateName`):
+		 * `follows` = this pass writes the template's name (it still held one the
+		 * template gave before), `kept` = the person's own name stays. Absent when
+		 * none.
+		 */
+		labelsChanged?: Array<{
+			from: string;
+			outcome: "follows" | "kept";
+			profile: string;
+			slug: string;
+			to: string;
 		}>;
 		/**
 		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
@@ -20200,6 +20489,27 @@ export type GrantableKind = "command" | "skill" | "tool";
  *   - `dry-run` — preview only (stub external writes/sends, keep reads + checks).
  */
 export type ExecMode = "auto" | "dry-run" | "propose";
+export type PlaybookParamType = "boolean" | "choice" | "entity" | "number" | "text";
+export interface PlaybookParam {
+	name: string;
+	label?: string;
+	type: PlaybookParamType;
+	options?: string[];
+	default?: unknown;
+	required?: boolean;
+	/**
+	 * Where the value comes from when the caller gives none, as a reference:
+	 * `subject.<field>` (the subject entity's `title`, `preview` or a property)
+	 * or, on an entity param, `subject` (the subject itself). Read by the doors
+	 * that know a subject: `snippet.render`, and every playbook run (the run
+	 * funnel fills it through `fillParamsFromSubject` before validating, so a
+	 * run an activator starts on a post answers `platform` from the post's
+	 * `post-platform`). A field with no usable value fills nothing: a required
+	 * param then stays missing and the run is refused, naming it. Absent on
+	 * every param that does not declare one.
+	 */
+	from?: string;
+}
 declare const BLOCKED_REASONS: readonly [
 	"credential",
 	"permission",
@@ -22011,6 +22321,21 @@ declare const OperationalEventTypes: {
 		readonly type: "connector.auth_expire.completed";
 		readonly waitable: false;
 	};
+	readonly CONNECTOR_OFFER_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).";
+		readonly domain: "Connectors";
+		readonly label: "Tools offered to the team changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "team-tools";
+			readonly type: "connector";
+		};
+		readonly type: "connector.offer_update.completed";
+		readonly waitable: false;
+	};
 	readonly CONNECTOR_SYNC_COMPLETE: {
 		readonly class: "fact";
 		readonly description: "A connection finished a sync run \u2014 once per connection per run. Data: provider, connectionId, syncStatus ('success' | 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review.";
@@ -22117,6 +22442,24 @@ declare const OperationalEventTypes: {
 		readonly type: "document.release.completed";
 		readonly waitable: true;
 	};
+	readonly DOCUMENT_RESTORED: {
+		readonly class: "fact";
+		readonly description: "Fires when a deleted document comes back.";
+		readonly domain: "Documents";
+		readonly label: "Document restored";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
+		readonly type: "document.restore.completed";
+		readonly waitable: true;
+	};
 	readonly DOCUMENT_UPDATED: {
 		readonly class: "fact";
 		readonly description: "Fires after a document is updated.";
@@ -22172,6 +22515,32 @@ declare const OperationalEventTypes: {
 			readonly type: "entity";
 		};
 		readonly type: "entity.create.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
 		readonly waitable: true;
 	};
 	readonly ENTITY_DELETED: {
@@ -26378,6 +26747,21 @@ export interface Context {
 	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A server door that composes a run's input itself, from what it already
+	 * floored for the caller, sets it before calling `automations.trigger`:
+	 * the channel re-run (`signal.ts`: an automation that fires for the
+	 * channel, over that channel) and Allow running a blocked run again
+	 * (`access-requests.ts`: that run's own subject). The trigger door accepts
+	 * exactly these values from a member who is not the automation's owner
+	 * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+	 * in the input stays the owner's to give.
+	 */
+	runInputFromDoor?: {
+		payload?: Record<string, unknown>;
+		subjectEntityId?: string | null;
+	};
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -26446,19 +26830,6 @@ export interface RefusedProperty {
 	/** Word for word as it was sent. */
 	value: unknown;
 	why: string;
-}
-export interface PersistedCaptureResult {
-	messageId: string;
-	channelId: string;
-	round: number;
-}
-export interface DismissCaptureResultRowResult {
-	messageId: string;
-	round: number;
-	tempId: string;
-	dismissed: boolean;
-	/** False when the row was already in the requested state (idempotent no-op). */
-	changed: boolean;
 }
 /**
  * Structured follow-up the IS `structure` endpoint may emit instead of a plain
@@ -26546,42 +26917,6 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
-/**
- * A COMMITTED PARTIAL turn — the client-shaped verdict.
- *
- * The IS commits the text produced before a mid-stream provider death and ends
- * the stream NORMALLY (no `error` frame), so nothing on the terminal path can
- * tell a truncated answer from a finished one. This is that missing signal.
- *
- * FIELD NAMES ARE THE CLIENT'S, not this module's: the streaming codec
- * (`turn-decode.ts` → `resolveStreamingError` → `StreamError`) reads
- * `code` / `message` / `recoverable` / `needsOperator`. Emitting `retryable`
- * here instead would typecheck, ship, and render nothing — the same defect
- * `chat-turn-sse.ts` documents for the error frame.
- */
-export interface PartialTurnFailure {
-	readonly code: AiFailureCode;
-	readonly message: string;
-	/** Client spelling of `retryable`. Drives whether Retry may be offered. */
-	readonly recoverable: boolean;
-	readonly needsOperator: boolean;
-}
-/** An existing record the raw text names by a strong atom. */
-export interface DegradedCaptureMention {
-	entityId: string;
-	title: string;
-	profileSlug: string;
-	/** The atom in the text that matched it. */
-	signal: "email" | "phone";
-}
-/** Same shape as the structured lane's `dedupCandidates` entries. */
-export interface DegradedDedupCandidate {
-	entityId: string;
-	title: string;
-	profileSlug: string;
-	score: number;
-}
 /**
  * The ONE shape of the AI's pending "move to X?" suggestion on every
  * `capture.execute` outcome (applied AND proposed). Nothing was moved: the
@@ -26637,6 +26972,139 @@ export interface WorkspaceRuleOffer {
 	installable: boolean;
 	/** Why it cannot be installed yet, in the pod's own words. */
 	reason: string;
+}
+export type IntakeSourceKind = "file" | "import_item" | "text" | "url";
+/**
+ * Why structuring did not run on a source, and who captured it: the sweep
+ * re-structures a source saved without AI as the same actor, so the result
+ * goes through the governance the first capture would have taken.
+ */
+export interface IntakeDegradedMarker {
+	reason: string;
+	/** The failure class the pod read (`utils/ai-failure.ts`), when it read one. */
+	failureClass?: string;
+	/** The agent that captured it; null for a person. Absent on older rows. */
+	agentUserId?: string | null;
+}
+/** See {@link IntakeSourceMetadata.restructureSweep}. */
+export interface RestructureSweepRecord {
+	/** Attempts that failed for a reason other than AI being unavailable. */
+	failures: number;
+	lastAttemptAt: string;
+	lastOutcome: string;
+	lastReason?: string;
+	/** The UTC day of `dayAttempts` (YYYY-MM-DD): the sweep's daily cap reads it. */
+	day: string;
+	dayAttempts: number;
+}
+export interface IntakeSourceMetadata {
+	version: 1;
+	kind: IntakeSourceKind;
+	/** sha256 over kind + url + path + body (or the file bytes). */
+	contentHash: string;
+	sessionId: string | null;
+	door: string;
+	url?: string;
+	path?: string;
+	filename?: string;
+	mimeType?: string;
+	/**
+	 * Plain sha256 of the file BYTES (no kind/path folded in, unlike
+	 * `contentHash`) — the "already imported" ledger key
+	 * (`known-source-hashes.ts`). Set for every file source, kept or text-only.
+	 */
+	fileSha256?: string;
+	/**
+	 * Client-declared sha256 of the ORIGINAL asset, when the client re-encoded
+	 * before sending (a re-encode is not byte-stable). Second ledger key.
+	 */
+	sourceSha256?: string;
+	degraded?: IntakeDegradedMarker & {
+		at: string;
+	};
+	restructuredAt?: string;
+	/**
+	 * The degraded-capture sweep's record of its attempts on this source
+	 * (`services/captures/restructure-degraded-captures.ts`). Kept after a
+	 * re-structure clears `degraded`, as its provenance.
+	 */
+	restructureSweep?: RestructureSweepRecord;
+	/**
+	 * The caller asked for text only (`keepRaw: false`) but nothing could be
+	 * read from the file, so its ORIGINAL bytes were kept anyway — raw is never
+	 * lost before it has been structured. Records the declined retention so a
+	 * later purge can honour it. (No purge exists yet.)
+	 */
+	retainedUntilStructured?: true;
+	/**
+	 * `capturePlanKey`s of the plans structured FROM this source in its session
+	 * (a clarification answer re-structures the same raw into a new plan, so a
+	 * list). `capture.execute` finds the raw its plan was made from by these —
+	 * the session alone is too coarse: a person's own session holds many captures.
+	 */
+	planKeys?: string[];
+	/** The `messages.id` the raw came from (a chat message interpreted). */
+	sourceMessageId?: string;
+	/** The outside system's own id for the raw (a Cal.com booking uid). */
+	externalRef?: string;
+	/**
+	 * A STAGED import item (Import → Curate → Build): nothing has read it yet
+	 * and nobody has decided what it is. Every capture/document list and the
+	 * search reindex skip it (`notStagedImportItemWhere`, @synap/database);
+	 * Build clears it. See `@synap-core/types/imports` IMPORT_STAGED_MARKER.
+	 */
+	pending?: "awaiting_curation";
+}
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
+/**
+ * A COMMITTED PARTIAL turn — the client-shaped verdict.
+ *
+ * The IS commits the text produced before a mid-stream provider death and ends
+ * the stream NORMALLY (no `error` frame), so nothing on the terminal path can
+ * tell a truncated answer from a finished one. This is that missing signal.
+ *
+ * FIELD NAMES ARE THE CLIENT'S, not this module's: the streaming codec
+ * (`turn-decode.ts` → `resolveStreamingError` → `StreamError`) reads
+ * `code` / `message` / `recoverable` / `needsOperator`. Emitting `retryable`
+ * here instead would typecheck, ship, and render nothing — the same defect
+ * `chat-turn-sse.ts` documents for the error frame.
+ */
+export interface PartialTurnFailure {
+	readonly code: AiFailureCode;
+	readonly message: string;
+	/** Client spelling of `retryable`. Drives whether Retry may be offered. */
+	readonly recoverable: boolean;
+	readonly needsOperator: boolean;
+}
+/**
+ * The capture receipt's honesty words — PURE, and deliberately in their own
+ * module rather than inside `submit-capture-graph.ts`.
+ *
+ * Every caller of `submitCaptureGraph` reaches it through a dynamic import, and
+ * the ones under test replace that whole module with a `vi.mock`. A pure helper
+ * living in there would be mocked away with it — the derivation would vanish at
+ * exactly the moment a test believed it was exercising the door. Kept here, it
+ * is imported statically and can never be stubbed out.
+ *
+ * `partial` is NOT a new word: it is the Hub Protocol receipt state defined on
+ * `CreateWriteReceipt` (routers/hub-protocol/write-receipt.ts) and already
+ * carried by `HubWriteReceipt` in @synap-core/hub-rest-client — "storage changed for
+ * SOME sub-writes and failed for others; never a claim of rollback".
+ */
+/** The three states a capture graph's write receipt can carry. */
+export type CaptureReceiptState = "applied" | "partial" | "pending";
+/** A reviewer/agent-facing line for one plan step. */
+export interface PlanStepSummary {
+	ref: string | null;
+	opIndex: number;
+	kind: "automation" | "binding" | "cell" | "document" | "entity" | "kind" | "lifecycle" | "link" | "playbook" | "project" | "relation" | "rule" | "session" | "skill" | "track" | "view" | "workspace";
+	label: string;
+	/** Set on a step that CHANGES an existing row (a Library rebuild). */
+	update?: {
+		targetId: string;
+	};
+	/** A skill step's slug — the ref `synap_load_skill` resolves. */
+	slug?: string;
 }
 declare const identityResolutionInput: z.ZodObject<{
 	existingEntityId: z.ZodOptional<z.ZodString>;
@@ -27105,230 +27573,6 @@ export interface MaterializeResult {
 	crossLinks?: MaterializeCrossLinkResult[];
 	sessionUpdates?: MaterializeSessionUpdateResult[];
 	linkRemovals?: MaterializeLinkRemovalResult[];
-}
-/** Per-op outcome, mirrored into `capture.execute`'s response as `updated[]`. */
-export interface CaptureUpdateResult {
-	tempId: string;
-	entityId: string;
-	/** "applied" = patched now; "proposed" = filed for review, nothing written. */
-	status: "applied" | "failed" | "proposed";
-	proposalId?: string;
-	reviewUrl?: string;
-	reason?: string;
-}
-export interface KnownSourceHash {
-	/** The hash as ASKED (matched against either ledger key). */
-	hash: string;
-	sessionId: string | null;
-	documentId: string;
-	/**
-	 * `analyzed` — structuring ran on it. `kept_unanalyzed` — stored with a
-	 * degraded marker (vision down, budget): the bytes are on the pod, but
-	 * nothing was extracted, so re-sending it re-analyzes rather than dedups.
-	 */
-	status: "analyzed" | "kept_unanalyzed";
-	/**
-	 * The run still stands: its session holds a pending or applied proposal.
-	 * False once every proposal was reverted / rejected / withdrawn / expired
-	 * (an undone run), or when the run filed nothing at all.
-	 */
-	inEffect: boolean;
-	/** The workspace the source was captured into (`null` = pod-wide). */
-	workspaceId: string | null;
-}
-/**
- * Route suggestions — the router's SUGGEST half (intake plan §3.5 / W6, B15).
- *
- * Founder decision: routing is suggest-and-confirm with VISIBLE reasoning
- * (Linear triage shape), inline, never auto-run. So this module only RANKS and
- * EXPLAINS; nothing here runs a playbook or triggers an automation.
- *
- * PURE: candidates are loaded through the access layer and handed in —
- * playbooks by `playbooks.matchForEntity` (which also calls
- * `rankRouteCandidates`), propose-mode rules by `match-rules-for-entity.ts` —
- * and the capture followUp combines both lists per entity with
- * `suggestRoutesForEntities`, so the ranking rule exists once.
- *
- * SIGNALS ARE LEXICAL + STRUCTURAL ONLY. Embeddings have no fallback provider
- * (a pod without one would rank differently from a pod with one, silently), so
- * the rank depends on nothing that can be unavailable:
- *   - intent  — words of the user's intent text found in the candidate's name /
- *               description / goal (strongest: it is what the user SAID)
- *   - kind    — the candidate is built for the entity's own kind
- *   - facet   — the candidate is built for a role the entity plays
- *   - anyKind — the candidate has no kind filter (fires for everything new)
- *
- * ── RARITY (founder decision 2026-09-28, space-brief plan item 8) ───────────
- * An intent term is weighted by how RARE it is in THIS candidate pool, using
- * the pod's ONE IDF formula (`rarityWeight`, `utils/term-match.ts`). Measured
- * defect it fixes: the intent "design and build a feature … fix MCP discovery
- * gaps" ranked "CRM Hygiene" first on generic words shared by many candidates
- * ("agent", "each": "each" sat in 7 of the 20 live candidates) — and the flat
- * 3-points-per-word sum tied it with "AI Dev Session" (which alone says
- * "build"), the tie then going to whichever candidate was edited last. The most generic of those words are now
- * stopped outright (`GENERIC_WORK_WORDS`, this ranker only); rarity weighs the
- * rest. A word most candidates share is weak evidence; a word only one
- * candidate has is strong evidence. The pool is whatever the caller
- * passes, so pass it AFTER every gate (rows a caller cannot see must never
- * move the ranking — same rule as `rankByTerms`).
- *
- * WHY NOT `rankByTerms` ITSELF: it caps a query at `MAX_QUERY_TERMS` (8 — a
- * bound for its SQL twin) and matches substrings, so a session goal would
- * lose every word after the eighth and "fix" would hit "prefix". The ranker
- * here keeps its whole-word stems and reuses only the rarity formula, so
- * there is still ONE IDF rule in the pod.
- *
- * ── WHAT IS RETURNED ────────────────────────────────────────────────────────
- * A candidate is returned only when it carries a signal ABOUT THIS REQUEST:
- * an intent word, the entity's kind, or one of its roles. `anyKind` is a
- * modifier, not evidence — "runs for anything new" is true of every
- * subject-less candidate for every request — so it is recorded (and scores)
- * only alongside an intent match, and a candidate with no real signal is not
- * returned at all. On the same live call, 9 of the 20 candidates returned
- * matched no word at all and rode back as "Runs for anything new" at 0.5.
- *
- * ── THE NAME IS THE EVIDENCE (tickets b2ba4b6b, 84d2add0, 9753144a) ───────
- * A candidate's body (description, goal template, stage names) holds so many
- * words that common ones always hit somewhere, so:
- *   - a word that is also in the candidate's NAME counts twice
- *     (`WEIGHT.nameTerm` on top of `WEIGHT.intentTerm`);
- *   - RELEVANCE FLOOR (`FLOOR`): a candidate whose only evidence is words (no
- *     subject, kind or facet signal) is returned only when its NAME holds one
- *     of the request's words per five words asked, or its DESCRIPTION holds
- *     half of them. Body matches score but never admit a candidate alone.
- *     With nothing better, nothing is offered.
- * A structural signal (subject, kind, facet) is evidence about the ENTITY, so
- * a candidate carrying one is never cut by the floor.
- *
- * ── DECLARED TRIGGERS (plan a640c5bb) ───────────────────────────────────────
- * A playbook DECLARES `triggers`, phrases it is for (`metadata.triggers`). A
- * trigger the request holds whole (every word, with the request's stems,
- * stopwords and generic work words) ADMITS the candidate, and its words score
- * like name words (`WEIGHT.nameTerm`). A trigger held only in part is body
- * text: it scores, never admits.
- *
- * ── TIES ────────────────────────────────────────────────────────────────────
- * Broken by relevance, never by recency: more distinct intent words, then the
- * rarest word matched, then the structural signal (kind > facet), then the
- * name (a stable, edit-independent order). Editing a playbook must never
- * promote it.
- */
-/**
- * - playbook     — start this process for the entity (`playbooks.run`)
- * - automation   — a propose-mode rule this capture fires
- * - session      — an OPEN session the entity belongs in: confirm attaches it
- *                  as an input (`focusSessions.attachInput`)
- * - draft_process — no process exists for this kind yet, and the kind has a
- *                  lifecycle: confirm drafts one (`create_playbook`, draft)
- */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
-export interface RouteCandidate {
-	kind: RouteCandidateKind;
-	id: string;
-	name: string;
-	/** Other searchable text: description, goal template… */
-	text?: ReadonlyArray<string | null | undefined>;
-	/**
-	 * The candidate's own "when to use me". Searched like `text`, and the one
-	 * body field that can admit a word-only candidate (the relevance floor).
-	 */
-	description?: string | null;
-	/**
-	 * Phrases the candidate declares it is for (a playbook's
-	 * `metadata.triggers`): one whose every word is in the request admits it,
-	 * and those words score like name words (header, DECLARED TRIGGERS).
-	 */
-	triggers?: ReadonlyArray<string>;
-	/** The kind the candidate is built for; `null` = fires for any kind. */
-	subjectProfileSlug: string | null;
-	/**
-	 * A RULE that PROPOSES (propose-mode `playbook_run`): confirming it files a
-	 * proposal, never a run. Only rules of this mode are suggested.
-	 */
-	proposes?: true;
-	/**
-	 * A PLAYBOOK built for a kind with no standing propose rule yet: a host may
-	 * offer "Always propose this", creating one through `skills.createRule`.
-	 */
-	alwaysProposeOffer?: true;
-	/**
-	 * A SESSION candidate that is ABOUT this very entity (its subject). The
-	 * ranker reports it as a `subject` signal — the strongest structural one.
-	 */
-	subjectEntityId?: string;
-	/**
-	 * A DRAFT_PROCESS candidate: the kind's lifecycle property (a select whose
-	 * slug names a status/stage) the draft would advance.
-	 */
-	statusProperty?: string;
-}
-export type RouteSignal = {
-	terms: string[];
-	type: "intent";
-} | {
-	profileSlug: string;
-	type: "subject";
-} | {
-	profileSlug: string;
-	type: "kind";
-} | {
-	profileSlug: string;
-	type: "facet";
-} | {
-	type: "anyKind";
-};
-export interface RankedRoute<C extends RouteCandidate = RouteCandidate> {
-	candidate: C;
-	score: number;
-	/** One human-readable line: why this is suggested. */
-	reason: string;
-	signals: RouteSignal[];
-}
-export interface EntityRouteSuggestions {
-	entityId?: string;
-	profileSlug: string;
-	suggestions: RankedRoute[];
-}
-export type RouteSuggestionsEcho = {
-	entities: EntityRouteSuggestions[];
-	status: "ok";
-	truncated?: true;
-} | {
-	reason: "no_entities" | "no_workspace";
-	status: "skipped";
-} | {
-	error: string;
-	status: "failed";
-};
-/**
- * The capture receipt's honesty words — PURE, and deliberately in their own
- * module rather than inside `submit-capture-graph.ts`.
- *
- * Every caller of `submitCaptureGraph` reaches it through a dynamic import, and
- * the ones under test replace that whole module with a `vi.mock`. A pure helper
- * living in there would be mocked away with it — the derivation would vanish at
- * exactly the moment a test believed it was exercising the door. Kept here, it
- * is imported statically and can never be stubbed out.
- *
- * `partial` is NOT a new word: it is the Hub Protocol receipt state defined on
- * `CreateWriteReceipt` (routers/hub-protocol/write-receipt.ts) and already
- * carried by `HubWriteReceipt` in @synap-core/hub-rest-client — "storage changed for
- * SOME sub-writes and failed for others; never a claim of rollback".
- */
-/** The three states a capture graph's write receipt can carry. */
-export type CaptureReceiptState = "applied" | "partial" | "pending";
-/** A reviewer/agent-facing line for one plan step. */
-export interface PlanStepSummary {
-	ref: string | null;
-	opIndex: number;
-	kind: "automation" | "binding" | "cell" | "document" | "entity" | "kind" | "lifecycle" | "link" | "playbook" | "project" | "relation" | "rule" | "session" | "skill" | "track" | "view" | "workspace";
-	label: string;
-	/** Set on a step that CHANGES an existing row (a Library rebuild). */
-	update?: {
-		targetId: string;
-	};
-	/** A skill step's slug — the ref `synap_load_skill` resolves. */
-	slug?: string;
 }
 /** A space the caller can see that holds an active kind with the slug. */
 export interface KindElsewhere {
@@ -27935,6 +28179,235 @@ export interface SubmitCaptureGraphResult {
 		state: CaptureReceiptState;
 	};
 }
+/** How AI stands for this capture, in the words the whole product uses. */
+export interface PersonCaptureAi {
+	kind: AiAvailabilityKind | "unknown";
+	message: string;
+}
+export interface PersistedCaptureResult {
+	messageId: string;
+	channelId: string;
+	round: number;
+}
+export interface DismissCaptureResultRowResult {
+	messageId: string;
+	round: number;
+	tempId: string;
+	dismissed: boolean;
+	/** False when the row was already in the requested state (idempotent no-op). */
+	changed: boolean;
+}
+/** An existing record the raw text names by a strong atom. */
+export interface DegradedCaptureMention {
+	entityId: string;
+	title: string;
+	profileSlug: string;
+	/** The atom in the text that matched it. */
+	signal: "email" | "phone";
+}
+/** Same shape as the structured lane's `dedupCandidates` entries. */
+export interface DegradedDedupCandidate {
+	entityId: string;
+	title: string;
+	profileSlug: string;
+	score: number;
+}
+/** Per-op outcome, mirrored into `capture.execute`'s response as `updated[]`. */
+export interface CaptureUpdateResult {
+	tempId: string;
+	entityId: string;
+	/** "applied" = patched now; "proposed" = filed for review, nothing written. */
+	status: "applied" | "failed" | "proposed";
+	proposalId?: string;
+	reviewUrl?: string;
+	reason?: string;
+}
+export interface KnownSourceHash {
+	/** The hash as ASKED (matched against either ledger key). */
+	hash: string;
+	sessionId: string | null;
+	documentId: string;
+	/**
+	 * `analyzed` — structuring ran on it. `kept_unanalyzed` — stored with a
+	 * degraded marker (vision down, budget): the bytes are on the pod, but
+	 * nothing was extracted, so re-sending it re-analyzes rather than dedups.
+	 */
+	status: "analyzed" | "kept_unanalyzed";
+	/**
+	 * The run still stands: its session holds a pending or applied proposal.
+	 * False once every proposal was reverted / rejected / withdrawn / expired
+	 * (an undone run), or when the run filed nothing at all.
+	 */
+	inEffect: boolean;
+	/** The workspace the source was captured into (`null` = pod-wide). */
+	workspaceId: string | null;
+}
+/**
+ * Route suggestions — the router's SUGGEST half (intake plan §3.5 / W6, B15).
+ *
+ * Founder decision: routing is suggest-and-confirm with VISIBLE reasoning
+ * (Linear triage shape), inline, never auto-run. So this module only RANKS and
+ * EXPLAINS; nothing here runs a playbook or triggers an automation.
+ *
+ * PURE: candidates are loaded through the access layer and handed in —
+ * playbooks by `playbooks.matchForEntity` (which also calls
+ * `rankRouteCandidates`), propose-mode rules by `match-rules-for-entity.ts` —
+ * and the capture followUp combines both lists per entity with
+ * `suggestRoutesForEntities`, so the ranking rule exists once.
+ *
+ * SIGNALS ARE LEXICAL + STRUCTURAL ONLY. Embeddings have no fallback provider
+ * (a pod without one would rank differently from a pod with one, silently), so
+ * the rank depends on nothing that can be unavailable:
+ *   - intent  — words of the user's intent text found in the candidate's name /
+ *               description / goal (strongest: it is what the user SAID)
+ *   - kind    — the candidate is built for the entity's own kind
+ *   - facet   — the candidate is built for a role the entity plays
+ *   - anyKind — the candidate has no kind filter (fires for everything new)
+ *
+ * ── RARITY (founder decision 2026-09-28, space-brief plan item 8) ───────────
+ * An intent term is weighted by how RARE it is in THIS candidate pool, using
+ * the pod's ONE IDF formula (`rarityWeight`, `utils/term-match.ts`). Measured
+ * defect it fixes: the intent "design and build a feature … fix MCP discovery
+ * gaps" ranked "CRM Hygiene" first on generic words shared by many candidates
+ * ("agent", "each": "each" sat in 7 of the 20 live candidates) — and the flat
+ * 3-points-per-word sum tied it with "AI Dev Session" (which alone says
+ * "build"), the tie then going to whichever candidate was edited last. The most generic of those words are now
+ * stopped outright (`GENERIC_WORK_WORDS`, this ranker only); rarity weighs the
+ * rest. A word most candidates share is weak evidence; a word only one
+ * candidate has is strong evidence. The pool is whatever the caller
+ * passes, so pass it AFTER every gate (rows a caller cannot see must never
+ * move the ranking — same rule as `rankByTerms`).
+ *
+ * WHY NOT `rankByTerms` ITSELF: it caps a query at `MAX_QUERY_TERMS` (8 — a
+ * bound for its SQL twin) and matches substrings, so a session goal would
+ * lose every word after the eighth and "fix" would hit "prefix". The ranker
+ * here keeps its whole-word stems and reuses only the rarity formula, so
+ * there is still ONE IDF rule in the pod.
+ *
+ * ── WHAT IS RETURNED ────────────────────────────────────────────────────────
+ * A candidate is returned only when it carries a signal ABOUT THIS REQUEST:
+ * an intent word, the entity's kind, or one of its roles. `anyKind` is a
+ * modifier, not evidence — "runs for anything new" is true of every
+ * subject-less candidate for every request — so it is recorded (and scores)
+ * only alongside an intent match, and a candidate with no real signal is not
+ * returned at all. On the same live call, 9 of the 20 candidates returned
+ * matched no word at all and rode back as "Runs for anything new" at 0.5.
+ *
+ * ── THE NAME IS THE EVIDENCE (tickets b2ba4b6b, 84d2add0, 9753144a) ───────
+ * A candidate's body (description, goal template, stage names) holds so many
+ * words that common ones always hit somewhere, so:
+ *   - a word that is also in the candidate's NAME counts twice
+ *     (`WEIGHT.nameTerm` on top of `WEIGHT.intentTerm`);
+ *   - RELEVANCE FLOOR (`FLOOR`): a candidate whose only evidence is words (no
+ *     subject, kind or facet signal) is returned only when its NAME holds one
+ *     of the request's words per five words asked, or its DESCRIPTION holds
+ *     half of them. Body matches score but never admit a candidate alone.
+ *     With nothing better, nothing is offered.
+ * A structural signal (subject, kind, facet) is evidence about the ENTITY, so
+ * a candidate carrying one is never cut by the floor.
+ *
+ * ── DECLARED TRIGGERS (plan a640c5bb) ───────────────────────────────────────
+ * A playbook DECLARES `triggers`, phrases it is for (`metadata.triggers`). A
+ * trigger the request holds whole (every word, with the request's stems,
+ * stopwords and generic work words) ADMITS the candidate, and its words score
+ * like name words (`WEIGHT.nameTerm`). A trigger held only in part is body
+ * text: it scores, never admits.
+ *
+ * ── TIES ────────────────────────────────────────────────────────────────────
+ * Broken by relevance, never by recency: more distinct intent words, then the
+ * rarest word matched, then the structural signal (kind > facet), then the
+ * name (a stable, edit-independent order). Editing a playbook must never
+ * promote it.
+ */
+/**
+ * - playbook     — start this process for the entity (`playbooks.run`)
+ * - automation   — a propose-mode rule this capture fires
+ * - session      — an OPEN session the entity belongs in: confirm attaches it
+ *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
+ * - draft_process — no process exists for this kind yet, and the kind has a
+ *                  lifecycle: confirm drafts one (`create_playbook`, draft)
+ */
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session" | "track";
+export interface RouteCandidate {
+	kind: RouteCandidateKind;
+	id: string;
+	name: string;
+	/** Other searchable text: description, goal template… */
+	text?: ReadonlyArray<string | null | undefined>;
+	/**
+	 * The candidate's own "when to use me". Searched like `text`, and the one
+	 * body field that can admit a word-only candidate (the relevance floor).
+	 */
+	description?: string | null;
+	/**
+	 * Phrases the candidate declares it is for (a playbook's
+	 * `metadata.triggers`): one whose every word is in the request admits it,
+	 * and those words score like name words (header, DECLARED TRIGGERS).
+	 */
+	triggers?: ReadonlyArray<string>;
+	/** The kind the candidate is built for; `null` = fires for any kind. */
+	subjectProfileSlug: string | null;
+	/**
+	 * A RULE that PROPOSES (propose-mode `playbook_run`): confirming it files a
+	 * proposal, never a run. Only rules of this mode are suggested.
+	 */
+	proposes?: true;
+	/**
+	 * A PLAYBOOK built for a kind with no standing propose rule yet: a host may
+	 * offer "Always propose this", creating one through `skills.createRule`.
+	 */
+	alwaysProposeOffer?: true;
+	/**
+	 * A SESSION candidate that is ABOUT this very entity (its subject). The
+	 * ranker reports it as a `subject` signal — the strongest structural one.
+	 */
+	subjectEntityId?: string;
+	/**
+	 * A DRAFT_PROCESS candidate: the kind's lifecycle property (a select whose
+	 * slug names a status/stage) the draft would advance.
+	 */
+	statusProperty?: string;
+}
+export type RouteSignal = {
+	terms: string[];
+	type: "intent";
+} | {
+	profileSlug: string;
+	type: "subject";
+} | {
+	profileSlug: string;
+	type: "kind";
+} | {
+	profileSlug: string;
+	type: "facet";
+} | {
+	type: "anyKind";
+};
+export interface RankedRoute<C extends RouteCandidate = RouteCandidate> {
+	candidate: C;
+	score: number;
+	/** One human-readable line: why this is suggested. */
+	reason: string;
+	signals: RouteSignal[];
+}
+export interface EntityRouteSuggestions {
+	entityId?: string;
+	profileSlug: string;
+	suggestions: RankedRoute[];
+}
+export type RouteSuggestionsEcho = {
+	entities: EntityRouteSuggestions[];
+	status: "ok";
+	truncated?: true;
+} | {
+	reason: "no_entities" | "no_workspace";
+	status: "skipped";
+} | {
+	error: string;
+	status: "failed";
+};
 /**
  * Who drafted the draft a repeat confirm landed on. Drafts are workspace-shared
  * by design, so the receipt must say whose it is: `isYou` ⇒ "You already
@@ -28268,6 +28741,8 @@ export interface PostChannelMessageResult {
 	updated?: true;
 	/** With `triggerAI`: whether an agent turn started, or why not. */
 	aiTurn?: PostAiTurn;
+	/** What of `answers` was not recorded, in words. */
+	warnings?: string[];
 	/**
 	 * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
 	 * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -29858,6 +30333,15 @@ export interface AskAiAboutProposalResult {
 	triggered: boolean;
 }
 /**
+ * Why no email is known to have gone:
+ *  - `no_mailer`: this pod has nothing to send WITH (no Control Plane, or none
+ *    that knows this pod), so no retry can help;
+ *  - `no_answer`: it was asked and did not answer in time. The email may STILL
+ *    arrive: never say it was not sent;
+ *  - `not_sent`: it did not go.
+ */
+export type InviteEmailIssue = "no_answer" | "no_mailer" | "not_sent";
+/**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
  * WHY THIS EXISTS: `{ success: true }` is authored by the same optimistic code
@@ -29942,6 +30426,18 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/**
+	 * An approved share that made a NEW invitation: did its email go, and why
+	 * not. The approver holds no link to send instead, so a failed email is
+	 * theirs to know. Omitted when no invitation was made.
+	 */
+	invitation?: {
+		emailError: string | null;
+		emailIssue: InviteEmailIssue | null;
+		emailSent: boolean;
+		/** What it invites to: how to get a link instead differs. */
+		on: "page" | "project";
+	};
 	/** The guides an approved install left off: for the approver, never stored. */
 	guidesOff?: GuidesOff;
 	/**
@@ -30057,10 +30553,12 @@ export type DeviceLinkStatus = (typeof DEVICE_LINK_STATUSES)[number];
  */
 export type DeviceLinkReadStatus = DeviceLinkStatus | "expired";
 /**
- * What the background applies: a large graph's `records`, or one approved
- * verb's `run` (its copy says "running", never "creating records").
+ * What the background applies: a large graph's `records`, one approved verb's
+ * `run` (its copy says "running", never "creating records"), or a `removal`
+ * of many records (`entity/delete_pack`: `done` records checked, `failed`
+ * those kept, nothing created or linked).
  */
-export type ApprovalRunKind = "records" | "run";
+export type ApprovalRunKind = "records" | "removal" | "run";
 /** One attempt, as every reader sees it. */
 export interface ApprovalRunView {
 	runId: string;
@@ -30443,6 +30941,20 @@ export interface KeyRequestView {
 	createdAt: Date;
 	expiresAt: Date;
 }
+/**
+ * One permission in one space — the shape of `apps.approved_requests`; a null
+ * space is a pod-wide read (`isPodWideReadPermission`, decision e1b59d38).
+ */
+export interface AppGrantRequest {
+	permission: string;
+	workspaceId: string | null;
+	/**
+	 * The wire's explicit place (access model B), when one was stored: "podPlace"
+	 * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+	 * Read through `parseRequestPlace`, never by hand.
+	 */
+	scope?: "pod" | "podPlace" | "space";
+}
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 /** A project the consenting person may give an app a permission in. */
@@ -30630,6 +31142,8 @@ export interface AppSignInSpace {
 	name: string;
 	/** What it may do there, from the grant ("Create People; Approve Proposals"). */
 	can: string;
+	/** The permissions behind `can`, for a screen that words them itself. */
+	permissions: string[];
 }
 /** What the consent screen says, every word derived from the grant. */
 export interface AppSignInDescription {
@@ -30655,6 +31169,25 @@ export interface AppSignInDescription {
 	/** How a write through it lands, and how long the sign-in lasts. */
 	note: string;
 	expiresInDays: number;
+	/**
+	 * The facts behind the sentences above, so a screen can say them in the
+	 * reader's language (`headline`, `cannot` and `note` stay as the fallback
+	 * for a screen that does not). Additive.
+	 */
+	facts: {
+		canApprove: boolean;
+		canDelete: boolean;
+		/** The pod's own names for kinds a person defined (`kind` → name). */
+		kindNames: Record<string, string>;
+		/** Space names by id, for the places those requests name. */
+		names: Record<string, string>;
+		/** It reads somewhere outside any one space (a pod-wide read). */
+		podWide: boolean;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: AppGrantRequest[];
+	};
 }
 /**
  * What a POD APP's consent screen says about who its token acts as
@@ -30668,6 +31201,17 @@ export interface AppSignInDescription {
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription = {
+	/**
+	 * The facts behind `note`, so a screen can say it in the reader's
+	 * language (`note` stays as the fallback). Additive.
+	 */
+	facts: {
+		/** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
+		canApprove: boolean;
+		canDelete: boolean;
+		trusted: boolean;
+	};
 	kind: "person";
 	note: string;
 } | {
@@ -30689,6 +31233,12 @@ export interface OAuthAppConsent {
 	 * change for review.
 	 */
 	actsAs: PodAppActsAsDescription;
+	/**
+	 * The pod's own names for the kinds it asks about (`kind` → display
+	 * name), for the kinds a person defined: the screen names them as the pod
+	 * does, never humanized from a slug. Additive.
+	 */
+	kindNames: Record<string, string>;
 	/** The document's `client_uri` (same origin as the client_id), or null. */
 	homepage: string | null;
 	/**
@@ -31423,8 +31973,7 @@ export interface DocumentExportStatus {
 }
 declare const PAGE_TYPES: readonly [
 	"page",
-	"slides",
-	"pdf"
+	"slides"
 ];
 export type PageType = (typeof PAGE_TYPES)[number];
 declare const PAGE_TEMPLATES: {
@@ -31432,11 +31981,7 @@ declare const PAGE_TEMPLATES: {
 		"blank",
 		"report",
 		"update",
-		"onepager"
-	];
-	readonly pdf: readonly [
-		"blank",
-		"report",
+		"onepager",
 		"memo",
 		"brief"
 	];
@@ -31570,6 +32115,8 @@ export interface PersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
 	emailError: string | null;
+	/** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+	emailIssue: InviteEmailIssue | null;
 	/**
 	 * The invite link's token — present ONCE, on a signed-in person's fresh
 	 * invite only (never for an agent's approved share or an API key), so the
@@ -31688,6 +32235,10 @@ export interface MadePage {
 	/** The caller's own: the page their next make of this type and template renews. */
 	mine: boolean;
 	public: "live" | "off" | "unknown";
+	/** Made while a PDF was a type: laid out for paper until it is updated. */
+	pdf: boolean;
+	/** When it last changed: what tells two of one template apart. */
+	changedAt: Date;
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
@@ -31739,6 +32290,26 @@ export interface DocumentAtResolution {
 	/** The release that row is, or null for a draft and for `latest`. */
 	release: DocumentAtRelease | null;
 }
+export type RequestDocumentDeleteResult = {
+	documentId: string;
+	message: string;
+	proposalId: string;
+	proposalType: string;
+	reviewUrl: string | undefined;
+	status: "proposed";
+	title: string | null;
+} | {
+	documentId: string;
+	message: string;
+	status: "deleted";
+	title: string | null;
+};
+export interface RestoreDocumentResult {
+	documentId: string;
+	title: string | null;
+	/** False when it was already back (a restore that raced this one). */
+	restored: boolean;
+}
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
 	"saved_without_ai",
@@ -31747,88 +32318,6 @@ declare const CAPTURE_STATUSES: readonly [
 	"not_structured"
 ];
 export type CaptureStatus = (typeof CAPTURE_STATUSES)[number];
-export type IntakeSourceKind = "file" | "import_item" | "text" | "url";
-/**
- * Why structuring did not run on a source, and who captured it: the sweep
- * re-structures a source saved without AI as the same actor, so the result
- * goes through the governance the first capture would have taken.
- */
-export interface IntakeDegradedMarker {
-	reason: string;
-	/** The failure class the pod read (`utils/ai-failure.ts`), when it read one. */
-	failureClass?: string;
-	/** The agent that captured it; null for a person. Absent on older rows. */
-	agentUserId?: string | null;
-}
-/** See {@link IntakeSourceMetadata.restructureSweep}. */
-export interface RestructureSweepRecord {
-	/** Attempts that failed for a reason other than AI being unavailable. */
-	failures: number;
-	lastAttemptAt: string;
-	lastOutcome: string;
-	lastReason?: string;
-	/** The UTC day of `dayAttempts` (YYYY-MM-DD): the sweep's daily cap reads it. */
-	day: string;
-	dayAttempts: number;
-}
-export interface IntakeSourceMetadata {
-	version: 1;
-	kind: IntakeSourceKind;
-	/** sha256 over kind + url + path + body (or the file bytes). */
-	contentHash: string;
-	sessionId: string | null;
-	door: string;
-	url?: string;
-	path?: string;
-	filename?: string;
-	mimeType?: string;
-	/**
-	 * Plain sha256 of the file BYTES (no kind/path folded in, unlike
-	 * `contentHash`) — the "already imported" ledger key
-	 * (`known-source-hashes.ts`). Set for every file source, kept or text-only.
-	 */
-	fileSha256?: string;
-	/**
-	 * Client-declared sha256 of the ORIGINAL asset, when the client re-encoded
-	 * before sending (a re-encode is not byte-stable). Second ledger key.
-	 */
-	sourceSha256?: string;
-	degraded?: IntakeDegradedMarker & {
-		at: string;
-	};
-	restructuredAt?: string;
-	/**
-	 * The degraded-capture sweep's record of its attempts on this source
-	 * (`services/captures/restructure-degraded-captures.ts`). Kept after a
-	 * re-structure clears `degraded`, as its provenance.
-	 */
-	restructureSweep?: RestructureSweepRecord;
-	/**
-	 * The caller asked for text only (`keepRaw: false`) but nothing could be
-	 * read from the file, so its ORIGINAL bytes were kept anyway — raw is never
-	 * lost before it has been structured. Records the declined retention so a
-	 * later purge can honour it. (No purge exists yet.)
-	 */
-	retainedUntilStructured?: true;
-	/**
-	 * `capturePlanKey`s of the plans structured FROM this source in its session
-	 * (a clarification answer re-structures the same raw into a new plan, so a
-	 * list). `capture.execute` finds the raw its plan was made from by these —
-	 * the session alone is too coarse: a person's own session holds many captures.
-	 */
-	planKeys?: string[];
-	/** The `messages.id` the raw came from (a chat message interpreted). */
-	sourceMessageId?: string;
-	/** The outside system's own id for the raw (a Cal.com booking uid). */
-	externalRef?: string;
-	/**
-	 * A STAGED import item (Import → Curate → Build): nothing has read it yet
-	 * and nobody has decided what it is. Every capture/document list and the
-	 * search reindex skip it (`notStagedImportItemWhere`, @synap/database);
-	 * Build clears it. See `@synap-core/types/imports` IMPORT_STAGED_MARKER.
-	 */
-	pending?: "awaiting_curation";
-}
 declare function revertSkipView(skip: RevertSkip | DocumentEditSkip): {
 	detail: string;
 	id: string;
@@ -32191,6 +32680,15 @@ export interface OwedSlot {
 	 * behind the same owner floor.
 	 */
 	ref?: OutputRef;
+	/**
+	 * WHERE on an object the question was asked (`ExpectedOutput.anchor`,
+	 * server-stamped). Set ONLY when THIS reader can read the anchored document
+	 * or entity (`withReadableAnchors`): an unreadable one is dropped, never
+	 * shown unnamed. {@link anchorTitle} is its live title.
+	 */
+	anchor?: SlotAnchor;
+	/** The anchored object's live title, read under the reader's floor. */
+	anchorTitle?: string;
 	/**
 	 * HOW the person can answer (`ExpectedOutput.ask`) — carried so a tray can
 	 * quick-answer a confirm / choose in place. Its `lookedAt` ("what I looked
@@ -36997,6 +37495,50 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+/**
+ * Test a saved key before saying it works (founder, 29 Dec 2026, decision
+ * 746c54ba): a key package declares ONE cheap read of its own
+ * (`spec.keyCheck.skill`, stamped on the installed capability as
+ * `metadata.keyCheck` by `declaredContainerMetadata`); the check runs that
+ * read with THIS credential and answers whether the service took the key.
+ *
+ * It is a read: nothing is written, nothing is proposed. The credential is
+ * pinned through the dispatcher's own connection selector (`connectionId` =
+ * this `secrets` row, which `resolveBoundCredentialRef` re-verifies as this
+ * capability's, the caller's own or pod-wide, and live), so the call uses the
+ * key just saved, never whatever the tool currently points at. The answer
+ * never carries the key or the service's response body.
+ */
+/** Why a check failed, for a surface to say it in the reader's language. */
+export type KeyCheckFailure = 
+/** The service answered 401 / 403: it refused the key. */
+"refused"
+/** The service answered another 4xx. */
+ | "rejected"
+/** The service answered 429 or 5xx: its trouble, not the key's. */
+ | "service_error"
+/** The service could not be reached. */
+ | "unreachable"
+/** The service did not answer in time. */
+ | "timeout"
+/** The pod could not make the call: nothing reached the service. */
+ | "not_runnable";
+export type KeyCheckResult = 
+/** The package declares no check: the key is saved, nothing is proven. */
+{
+	status: "none";
+}
+/** The service answered the declared read with this key. */
+ | {
+	status: "ok";
+} | {
+	code: KeyCheckFailure;
+	/** The service's HTTP status, when it answered. */
+	httpStatus: number | null;
+	/** One short English line (agents, logs). Never the key or a body. */
+	reason: string;
+	status: "failed";
+};
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -37690,6 +38232,8 @@ export interface EffectivePropertyDef {
 	constraints?: Record<string, unknown> | null;
 	uiHints?: Record<string, unknown> | null;
 	targetProfileId?: string | null;
+	/** Every kind the link points to, first = `targetProfileId` (read with `targetsOf`). */
+	targetProfileIds?: string[] | null;
 	required?: boolean;
 	defaultValue?: unknown;
 	displayOrder?: number;
@@ -38615,6 +39159,11 @@ export interface PagePersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; the link is then copied. */
 	emailError: string | null;
+	/**
+	 * `emailError` as a key: this pod cannot send, nobody answered in time (the
+	 * email may still arrive), or it did not go. Null when it went or none was due.
+	 */
+	emailIssue: InviteEmailIssue | null;
 	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
 	token?: string;
 }
@@ -40641,6 +41190,8 @@ export type QualityFoldedRecord = {
 	keptTitle?: string;
 	/** The one condition that folded it, in plain words. */
 	reason: string;
+	/** The item filed for the passage, dropped until someone takes it back. */
+	ref?: string;
 	/** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
 	text?: string;
 	title: string;
@@ -40715,11 +41266,15 @@ export type ImportQualityReport = {
 		restatementsFolded?: number;
 		/**
 		 * Units engine (plan 4ad38d8f): the notes' units, each made into a
-		 * record, merged into one (of the run or of the pod), or skipped with its
-		 * reason (`foldedRecords`). The same numbers as `drawn*`, under the
-		 * engine's own words: units = made + merged + skipped.
+		 * record, merged into one (of the run or of the pod), skipped with its
+		 * reason (`foldedRecords`), or joined to the record of the earlier unit
+		 * whose idea it continues. The same numbers as `drawn*`, under the
+		 * engine's own words: units = made + merged + skipped + joined.
 		 */
 		units?: number;
+		/** Joins the pod refused or the IS dropped: each unit made as its own record. */
+		unitsJoinRefused?: number;
+		unitsJoined?: number;
 		unitsMade?: number;
 		unitsMerged?: number;
 		/** Units engine: the model that labelled them; null when no batch was answered. */
@@ -45102,6 +45657,21 @@ export interface CriterionPlaybooks {
 	 */
 	subjectId: string | null;
 }
+export interface StartableRow {
+	id: string;
+	name: string;
+	/** What it is for: the first sentence of its author's description. */
+	for?: string;
+}
+/** A goal template as a person's start form reads it. */
+export interface StartableGoalRow extends StartableRow {
+	/** What its checks count, one statement each (placeholders unfilled). */
+	counts: string[];
+	/** The questions it asks, with their defaults. */
+	params: PlaybookParam[];
+	/** True when starting it opens a sub-project of its own. */
+	opensHome: boolean;
+}
 /**
  * What a preview never looks at. What it counted and this reader cannot open
  * is a `notVisible` beside its count.
@@ -46200,6 +46770,14 @@ export interface Signal {
 	 */
 	slotRef?: OutputRef;
 	/**
+	 * WHERE on that object the question was asked (`ExpectedOutput.anchor`: the
+	 * document and its nearest heading or quote), and the object's title. Both
+	 * present only when the READER can read the object (`withReadableAnchors`),
+	 * so a row never names a document its reader cannot open.
+	 */
+	slotAnchor?: SlotAnchor;
+	slotAnchorTitle?: string;
+	/**
 	 * HOW the person can answer an `owed-slot` (its `ExpectedOutput.ask`) —
 	 * carried so the tray can quick-answer a confirm / choose in place instead of
 	 * opening the session. Absent ⇒ today's verbs (free text / I did this).
@@ -46615,6 +47193,9 @@ export interface OwedSlotSignalInput {
 	criterionKey?: string;
 	/** The slot's pointer, straight from `listOwedSlots`. */
 	ref?: OutputRef;
+	/** Where it was asked and that object's title: reader-floored by `listOwedSlots`. */
+	anchor?: SlotAnchor;
+	anchorTitle?: string;
 	/** The slot's ask, straight from `listOwedSlots`. */
 	ask?: SlotAsk;
 	/** A relay awaiting the tap, straight from `listOwedSlots`. */
@@ -52193,6 +52774,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					keyUse: KeyRepointOutcome;
 				};
 			}>;
+			check: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					capabilityId: string;
+					credentialId: string;
+				};
+				meta: object;
+				output: KeyCheckResult;
+			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
 					capabilityId: string;
@@ -53495,6 +54084,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetWorkspaceId: string | null;
 				targetWorkspaceName: string | null;
 				targetWorkspaceReason: string | null;
+			};
+		}>;
+		submit: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				applied: boolean;
+				proposalId: string | null;
+				result: "structured";
+				sessionId: string | null;
+			} | {
+				ai: PersonCaptureAi | null;
+				result: "kept_as_typed";
+				sessionId: string | null;
+				sourceDocumentId: string;
+				why: "ai_unavailable" | "filing_failed" | "nothing_found" | "question";
 			};
 		}>;
 	}> & import("@trpc/server").TRPCDecorateCreateRouterOptions<{
@@ -56731,7 +57342,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "session";
+					type: "document" | "entity" | "session" | "track";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
@@ -56742,7 +57353,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -56754,7 +57365,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -56898,6 +57509,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}>;
 			})[];
 		}>;
+		appReturn: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				app: string;
+				return: string;
+			};
+			meta: object;
+			output: {
+				href: string | null;
+			};
+		}>;
 		applySetupOffers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -56984,6 +57605,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 				} | null;
 				unavailable: ("code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+			};
+		}>;
+		declineSetupOffers: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offers: {
+					id?: string | undefined;
+					kind: "automation" | "package" | "playbook";
+					slug?: string | undefined;
+				}[];
+			};
+			meta: object;
+			output: {
+				declined: number;
 			};
 		}>;
 		diagnose: import("@trpc/server").TRPCQueryProcedure<{
@@ -57374,6 +58008,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				paused: boolean;
 			};
 		}>;
+		setTeamTools: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				offered: string[] | null;
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
+			};
+		}>;
 		setupOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				capabilityId?: string | undefined;
@@ -57596,6 +58243,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				synced: number;
 				toolIds: string[];
+			};
+		}>;
+		teamTools: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				offered: string[];
+				restricted: boolean;
 			};
 		}>;
 	}>>;
@@ -58025,9 +58683,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 			};
 			meta: object;
-			output: {
-				success: boolean;
-			};
+			output: RequestDocumentDeleteResult;
 		}>;
 		endSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -58045,6 +58701,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
+				paper?: Record<string, string> | undefined;
 			};
 			meta: object;
 			output: DocumentPdfExportAnswer;
@@ -58320,6 +58977,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				documentId: string;
 				lang?: "en" | "fr" | undefined;
+				pageId?: string | undefined;
 				replaceEdits?: boolean | undefined;
 				settings?: Record<string, string | boolean> | undefined;
 				template: string;
@@ -58336,15 +58994,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				changed?: undefined;
 				madeFrom: null;
+				mine?: undefined;
 				source?: undefined;
 			} | {
 				changed: boolean;
 				madeFrom: {
 					documentId: string;
 					lang: "en" | "fr";
+					paper: Readonly<Record<string, string | boolean>> | null;
 					recipe: PageRecipe;
 					revision: number;
 				};
+				mine: boolean;
 				source: {
 					id: string;
 					revision: number;
@@ -58359,6 +59020,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PageVariables;
 		}>;
+		picture: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+				theme?: "dark" | "light" | undefined;
+			};
+			meta: object;
+			output: PagePictureAnswer;
+		}>;
+		restore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: RestoreDocumentResult;
+		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
@@ -58370,6 +59046,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 			};
 		}>;
+		saveSlides: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				deck: unknown;
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				revision: number;
+			};
+		}>;
 		saveVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
@@ -58379,6 +59066,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		slides: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				deck: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_slides";
 			};
 		}>;
 		startSession: import("@trpc/server").TRPCMutationProcedure<{
@@ -58640,6 +59346,40 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				count: number;
 				profileSlug: string;
 			}[];
+		}>;
+		aggregate: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				createdAfter?: unknown;
+				createdBefore?: unknown;
+				dateField?: string | undefined;
+				facetProfileId?: string | undefined;
+				facetSlug?: string | undefined;
+				field: string;
+				filters?: unknown[] | undefined;
+				fn: "avg" | "latest" | "max" | "min" | "sum";
+				forRunHere?: boolean | undefined;
+				globalOnly?: boolean | undefined;
+				includeDescendants?: boolean | undefined;
+				includeNever?: boolean | undefined;
+				includePodWide?: boolean | undefined;
+				lastInteractionAfter?: unknown;
+				lastInteractionBefore?: unknown;
+				profileSlug: string;
+				projectId?: string | undefined;
+				projectWithinWorkspace?: boolean | undefined;
+				sourceProposalId?: string | undefined;
+				statuses?: string[] | undefined;
+				trackId?: string | undefined;
+				windowDays?: number | undefined;
+				withoutProject?: boolean | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				counted: number;
+				skipped: number;
+				value: number | null;
+			};
 		}>;
 		attachFacet: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -68083,6 +68823,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
 				workspaceId?: string | undefined;
+			} & {
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;
@@ -74741,6 +75486,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					console?: {
 						showOperations?: boolean | undefined;
 					} | undefined;
+					declinedSetupOffers?: string[] | undefined;
 					defaultView?: "grid" | "list" | "timeline" | undefined;
 					entityOpenMode?: "floating" | "modal" | "side" | undefined;
 					fontSize?: string | undefined;
@@ -77035,6 +77781,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
+				mayEdit?: boolean;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: {
@@ -77277,34 +78024,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				existing: boolean;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			} | {
 				existing?: undefined;
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -77324,19 +78047,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -77345,19 +78056,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				propertyDefs: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				}[];
+				propertyDefs: PropertyDef[];
 			};
 		}>;
 		proposeRetire: import("@trpc/server").TRPCMutationProcedure<{
@@ -77387,19 +78086,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				propertyDef: {
-					constraints: unknown;
-					createdAt: Date;
-					id: string;
-					profileId: string | null;
-					relationDefId: string | null;
-					slug: string;
-					targetProfileId: string | null;
-					uiHints: PropertyUIHints;
-					updatedAt: Date;
-					valueType: PropertyValueType;
-					workspaceId: string | null;
-				};
+				propertyDef: PropertyDef;
 				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
@@ -77541,6 +78228,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -77567,6 +78260,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -77593,6 +78292,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -77616,6 +78321,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -77686,6 +78397,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -77792,6 +78504,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78052,6 +78765,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					lifetimeHours: number | null;
 					listDetail?: "lean";
 					listOmitted?: {
+						items?: number;
 						operations?: number;
 						receipt?: number;
 						relations?: number;
@@ -78156,6 +78870,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					lifetimeHours: number | null;
 					listDetail?: "lean";
 					listOmitted?: {
+						items?: number;
 						operations?: number;
 						receipt?: number;
 						relations?: number;
@@ -78257,13 +78972,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		rejectInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expectedRevision: number;
+				proposalId: string;
+				reason?: string | undefined;
+				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+			};
+			meta: object;
+			output: {
+				success: boolean;
+			};
+		}>;
 		rejectItem: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				expectedRevision?: number | undefined;
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;
-				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_confirmed" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
 			};
 			meta: object;
 			output: {
@@ -78338,6 +79065,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				partialFailures?: string[] | undefined;
+				restoredCount: number;
+				reverted: {
+					documentIds: never[];
+					entityIds: never[];
+					relationIds: never[];
+				};
+				success: boolean;
+			} | {
 				alreadyReopened: boolean;
 				alreadyReverted?: undefined;
 				nothingReverted?: undefined;
@@ -78514,6 +79250,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reason: "external_dispatched";
 				} | undefined;
 				reopened?: boolean | undefined;
+				restoredCount?: number | undefined;
 				restoredEntityId?: string | undefined;
 				reverted: CompleteMaterializedRecord;
 				revertedAt?: undefined;
@@ -82071,6 +82808,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
@@ -83833,7 +84571,49 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 			};
 			meta: object;
-			output: TrackView;
+			output: {
+				checkGate: TrackCheckGate | null;
+				conversationId?: string | null | undefined;
+				createdAt: string;
+				criteria: GoalCriterionView[];
+				currentStage: string | null;
+				declaredParams: unknown[];
+				direction: string | null;
+				dropConditions: string[];
+				endState: string | null;
+				id: string;
+				inReview: boolean | null;
+				kindConfirmedAt: string | null;
+				kindConfirmedBy: string | null;
+				kpi: TrackKpi | null;
+				lead?: {
+					channelId: string | null;
+					sessionId: string;
+					status: string;
+					title: string;
+				} | null | undefined;
+				loop: GoalLoopSettings;
+				methodVersion: string;
+				movedAt?: string | null;
+				name: string;
+				params: Record<string, unknown>;
+				participants?: TrackParticipant[];
+				pausedBy: TrackPausedBy;
+				periodReading: OperationPeriodReading | null;
+				playbookId: string | null;
+				projectId: string;
+				stageHistory: TrackViewStageHistoryEntry[];
+				stages: TrackStage[];
+				status: TrackStatus;
+				uncertainty: TrackUncertainty | null;
+				updatedAt: string;
+				verdict: TrackVerdict | null;
+				verdictAt: string | null;
+				verdictBy: string | null;
+				verdictReason: string | null;
+				waitingOn: WaitingOnMark[] | null;
+				workKind: TrackWorkKind | null;
+			};
 		}>;
 		history: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -83898,6 +84678,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SessionGoalFiling;
+		}>;
+		readyTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				projectId: string;
+			};
+			meta: object;
+			output: {
+				templates: StartableGoalRow[];
+			};
 		}>;
 		rebuildWorkers: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -85919,6 +86708,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {
@@ -86087,6 +86877,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;
@@ -86171,6 +86962,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {
@@ -87207,6 +87999,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;
@@ -87607,6 +88400,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
+							targetProfileSlugs?: string[] | undefined;
 							valueType: string;
 						}[] | undefined;
 						propertyDefs?: {

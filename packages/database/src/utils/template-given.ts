@@ -65,6 +65,11 @@ export const templateItemKey = {
   role: (kind: string, field: string) => `role:${kind}.${field}`,
   /** The type a field points to; its value is that type. */
   points: (kind: string, field: string) => `points:${kind}.${field}`,
+  /**
+   * The other types a field points to, beside the first (`points:`); its value
+   * is those types in the template's order, comma-joined.
+   */
+  alsoPoints: (kind: string, field: string) => `also:${kind}.${field}`,
   /** The kind of link a field writes; its value is that kind of link. */
   links: (kind: string, field: string) => `links:${kind}.${field}`,
   /** Is a link required: "required", or "" when it is not. */

@@ -8,9 +8,14 @@ import {
 import { ROOM_POST_META_KEY } from "../ask/index.js";
 
 describe("withoutServerOwnedMessageMeta", () => {
-  it("names the three stamps only the pod writes", () => {
+  it("names the stamps only the pod writes", () => {
     expect([...SERVER_OWNED_MESSAGE_META_KEYS].sort()).toEqual(
-      [ROOM_POST_META_KEY, ROUTE_CHOICE_META_KEY, SESSION_POST_META_KEY].sort()
+      [
+        ROOM_POST_META_KEY,
+        ROUTE_CHOICE_META_KEY,
+        SESSION_POST_META_KEY,
+        "answers",
+      ].sort()
     );
   });
 

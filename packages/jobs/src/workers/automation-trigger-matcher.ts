@@ -38,6 +38,8 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
+  entities,
+  isNull,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
@@ -78,6 +80,7 @@ import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
+import { runEntityVisibilityWhere } from "./entity-query-scope.js";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
@@ -1182,6 +1185,97 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
 }
 
 /**
+ * WHAT A CREATION IS JUDGED ON. The `entity.create` fact carries no field
+ * values (its payload also leaves the pod on outbound webhooks), so a filter
+ * on one (`priority`) reads the record: `{ ...properties, ...data }`, the
+ * fact's own keys winning. The answer holds that per automation which needs it
+ * AND whose person may read the record from the run's space
+ * (`runEntityVisibilityWhere`: a record kept for its owner can be announced in
+ * a space's lens, and another person's rule must not match on its fields).
+ * An automation absent from the answer is judged on `data` alone.
+ *
+ * One record read per event, plus the owners' persons; none when no candidate
+ * needs it. A failed read THROWS. Shared by the live loop and the dry run.
+ */
+export async function loadCreationJudgingData(input: {
+  eventType: string;
+  subjectId: string;
+  data: Record<string, unknown> | undefined;
+  /** The event's space; a run in none takes the automation's. */
+  workspaceId: string | null;
+  origin?: TriggerMatchPayload["origin"];
+  automations: ReadonlyArray<{
+    id: string;
+    createdBy: string;
+    workspaceId: string | null;
+    triggerConfig: unknown;
+  }>;
+}): Promise<Map<string, Record<string, unknown>>> {
+  const judged = new Map<string, Record<string, unknown>>();
+  const { eventType, subjectId } = input;
+  if (eventType !== "entity.create.completed" || !isUuid(subjectId)) {
+    return judged;
+  }
+  const data = input.data ?? {};
+  const needing = input.automations.filter((a) => {
+    const config = (a.triggerConfig ?? {}) as AutomationTriggerConfig;
+    const filters = Object.entries(config.filters ?? {});
+    const carried = filters.filter(
+      ([key]) => getNestedValue(data, key) !== undefined
+    );
+    return (
+      carried.length < filters.length &&
+      !shouldSkipOrigin(input.origin, config) &&
+      matchPattern(eventType, config.eventPattern) &&
+      matchFilters(data, Object.fromEntries(carried))
+    );
+  });
+  if (needing.length === 0) return judged;
+
+  const persons = await personsOfOwners(
+    db,
+    needing.map((a) => a.createdBy)
+  );
+  // One visibility column per distinct (person, run space).
+  const floors = new Map<string, ReturnType<typeof runEntityVisibilityWhere>>();
+  const floorKeys = needing.map((a) => {
+    const owner = persons.get(a.createdBy) ?? a.createdBy;
+    const space = input.workspaceId ?? a.workspaceId;
+    const key = `${owner}|${space ?? ""}`;
+    if (!floors.has(key)) {
+      floors.set(key, runEntityVisibilityWhere(space, owner));
+    }
+    return key;
+  });
+  const keys = [...floors.keys()];
+  const [row] = await db
+    .select({
+      properties: entities.properties,
+      ...Object.fromEntries(
+        keys.map((key, i) => [
+          `v${i}`,
+          drizzleSql<boolean>`coalesce((${floors.get(key)}), false)`,
+        ])
+      ),
+    })
+    .from(entities)
+    .where(and(eq(entities.id, subjectId), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!row) return judged;
+  const seen = row as Record<string, unknown>;
+  const merged = {
+    ...(seen.properties as Record<string, unknown> | null),
+    ...data,
+  };
+  needing.forEach((a, i) => {
+    if (seen[`v${keys.indexOf(floorKeys[i])}`] === true) {
+      judged.set(a.id, merged);
+    }
+  });
+  return judged;
+}
+
+/**
  * The sample projects an event's ENTITY is demo data of (FB1020 B5) — read
  * through the ONE definition the listing rule uses (`sampleProjectIdsOfEntity`,
  * @synap/database utils/listable-entity.ts). Only for the entity families
@@ -1867,6 +1961,16 @@ export async function handleAutomationTriggerMatch(job: {
     });
   }
 
+  // A creation filtered on a field the fact does not carry reads the record.
+  const creationData = await loadCreationJudgingData({
+    eventType,
+    subjectId,
+    data,
+    workspaceId: workspaceId ?? null,
+    origin: job.data.origin,
+    automations: allAutomations,
+  });
+
   // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
   // Per automation, in order: chain depth, self-cycle, then THE trigger
   // decision (sync-origin, pattern, filters, trigger-specific filters, rule
@@ -1877,15 +1981,19 @@ export async function handleAutomationTriggerMatch(job: {
     automations: allAutomations.map((automation) => ({
       id: automation.id,
       automation,
-      match: () =>
-        matchingTriggerView({
+      match: () => {
+        const judged = creationData.get(automation.id);
+        const view = matchingTriggerView({
           eventType,
-          data,
+          data: judged ?? data,
           config: automation.triggerConfig as AutomationTriggerConfig,
           messageEnvelope,
           scopeFacts,
           origin: job.data.origin,
-        }),
+        });
+        // The run is handed the fact as emitted, never the record's fields.
+        return view && judged ? { ...view, data } : view;
+      },
     })),
   });
   for (const skip of eventDecisions.skippedRuns) {

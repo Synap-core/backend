@@ -92,7 +92,13 @@ export function landedKindOf(
 }
 
 const CREATE_VERBS = new Set(["create", "start", "run"]);
-const REMOVE_VERBS = new Set(["delete", "remove", "detach", "unlink"]);
+const REMOVE_VERBS = new Set([
+  "delete",
+  "delete_pack",
+  "remove",
+  "detach",
+  "unlink",
+]);
 
 /**
  * What approving a proposal of this type does to the object it names, by the
@@ -278,6 +284,7 @@ export function isProposalGraph(row: ProposalLandedRow): boolean {
 export function isItemPackProposal(row: ProposalLandedRow): boolean {
   if (
     row.proposalType === "update_pack" ||
+    row.proposalType === "delete_pack" ||
     row.proposalType === "cleanup_pack"
   ) {
     return true;

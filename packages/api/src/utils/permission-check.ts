@@ -178,10 +178,14 @@ import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
-  CELL_LIVE_ROLES,
   cellLiveRuleMessage,
   makesCellLive,
 } from "../services/cells/cell-live-rule.js";
+import {
+  approvalPolicyOf,
+  approverSeatRoles,
+  type ProposalApprovalPolicy,
+} from "../services/proposals/who-may-approve.js";
 import {
   grantWriteDenial,
   type GrantWriteInput,
@@ -846,7 +850,7 @@ export async function getEffectiveGovernance(
      * otherwise).
      */
     podMode: "optimistic" | "careful" | "custom";
-    proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    proposalApprovalPolicy: ProposalApprovalPolicy;
     /**
      * Whether rung 2.5 proposes EVERY destructive action: true unless the
      * pod's `@internal` row is on, which applies a soft delete or an archive
@@ -932,8 +936,7 @@ export async function getEffectiveGovernance(
   );
 
   const settings = effective.settings;
-  const proposalApprovalPolicy =
-    settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
+  const proposalApprovalPolicy = approvalPolicyOf(settings);
 
   // The rules every agent gets: never an agent- or class-scoped row, never a
   // rule naming one object (0420).
@@ -2098,17 +2101,18 @@ async function evaluatePermission(
             .from(workspaces)
             .where(eq(workspaces.id, workspaceId))
             .limit(1);
-          const settings = ws?.settings as WorkspaceSettings | undefined;
-          const policy =
-            settings?.aiGovernance?.proposalApprovalPolicy ??
-            "owner_and_admins";
-          // A cell version is approved by an owner or admin whatever the
-          // space's policy (the review ladder's cell rung).
-          const reviewerRoles: string[] = cellLiveWrite
-            ? [...CELL_LIVE_ROLES]
-            : policy === "any_editor"
-              ? ["owner", "admin", "editor"]
-              : ["owner", "admin"];
+          // THE RULE's seats (`services/proposals/who-may-approve.ts`): a
+          // cell version on the space-manage rung whatever the space's
+          // policy, any other write on the policy rung. Only a SEATED
+          // reviewer other than the proposer counts here.
+          const reviewerRoles = [
+            ...approverSeatRoles({
+              rung: cellLiveWrite ? "space-manage" : "policy",
+              policy: approvalPolicyOf(
+                ws?.settings as WorkspaceSettings | undefined
+              ),
+            }),
+          ];
           const reviewerRows = await db
             .select({ userId: workspaceMembers.userId })
             .from(workspaceMembers)
@@ -4807,7 +4811,7 @@ export async function agentProposalCap(agentUserId: string): Promise<number> {
   const recentRows = await db
     .select({
       status: proposals.status,
-      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.*.status ? (@ == "reject")'), false)`,
+      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "not_confirmed"))'), false)`,
     })
     .from(proposals)
     .where(

@@ -110,6 +110,7 @@ import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
 import { entities } from "../schema/entities.js";
 import { documents } from "../schema/documents.js";
+import { projectTracks } from "../schema/project-tracks.js";
 import type { db as Db } from "../client-pg.js";
 import { podGuestWhere, podSeatWhere } from "./pod-membership.js";
 import { membershipHolderIds } from "./owner-person.js";
@@ -132,7 +133,12 @@ const qb = new QueryBuilder();
  * partial unique index `channels_object_room_lens_uniq` (migration 0279) — a type
  * added here needs the index widened in the same change.
  */
-export const OBJECT_ROOM_CONTEXT_TYPES = ["document", "entity"] as const;
+export const OBJECT_ROOM_CONTEXT_TYPES = [
+  "document",
+  "entity",
+  // A GOAL (`project_tracks`).
+  "track",
+] as const;
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 
 export function isObjectRoomType(value: unknown): value is ObjectRoomType {
@@ -165,6 +171,12 @@ export function hasObjectRoomFloor(type: ObjectRoomType): boolean {
   return objectRoomFloors.has(type);
 }
 
+const OBJECT_ROOM_TABLES = {
+  document: documents,
+  entity: entities,
+  track: projectTracks,
+} satisfies Record<ObjectRoomType, unknown>;
+
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
  * person's own rule for a reader below the API (an automation run). No floor
@@ -180,8 +192,8 @@ export async function readableObjectIds(
   if (!floor || ids.length === 0) return new Set();
   // Aliased: the floor queries the object's own table, which would otherwise
   // shadow the id it correlates to and admit every row.
-  // Both tables key on a uuid `id`, the only column read here.
-  const table = (type === "entity" ? entities : documents) as typeof entities;
+  // Every table keys on a uuid `id`, the only column read here.
+  const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "asked");
   const rows = await database
     .select({ id: asked.id })

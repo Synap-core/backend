@@ -7,8 +7,15 @@
  * Drives the real step; asserted on what reaches the registered runner.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const runnerCalls: Array<Record<string, unknown>> = [];
+
+// The owner's pin on the playbook is not this suite's subject
+// (`automations.playbook-pin.pglite.test.ts` runs the real one).
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { playbookPinHolds: async () => true })
+);
 
 vi.mock("../capability-dispatch.js", () => ({
   getPlaybookRunner: () => async (input: Record<string, unknown>) => {

@@ -14,6 +14,8 @@
  *    lock is released after it (also when it throws);
  *  - it sees the row's dispositions as they are then (a leave-out that landed
  *    after the proposal was loaded counts), the rest of `data` untouched;
+ *  - the pod's own retry (it carries a claim) runs only while its claim still
+ *    holds, asked inside the lock; a person's approval carries none;
  *  - an unflagged executor takes no lock.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -21,6 +23,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({
   events: [] as string[],
   current: undefined as unknown,
+  claimHolds: true,
 }));
 
 vi.mock("../../../services/proposals/item-pack.js", () => ({
@@ -35,6 +38,10 @@ vi.mock("../../../services/proposals/item-pack.js", () => ({
   readCurrentDispositions: async (id: string, tx: unknown) => {
     h.events.push(`read:${id}:${String(tx)}`);
     return h.current;
+  },
+  stillClaimedByThePod: async (id: string, claimed: string, tx: unknown) => {
+    h.events.push(`claim:${id}:${claimed}:${String(tx)}`);
+    return h.claimHolds;
   },
 }));
 
@@ -68,6 +75,7 @@ const noFailure = async () => undefined;
 beforeEach(() => {
   h.events = [];
   h.current = undefined;
+  h.claimHolds = true;
   proposalExecRegistry._reset();
 });
 
@@ -121,6 +129,36 @@ describe("dispatchProposalApproval: item-pack executors", () => {
       dispositions: { "shape:b": { status: "reject" } },
     });
   });
+
+  it.each([true, false])(
+    "the pod's own retry asks, inside the lock, whether its claim still holds (%s)",
+    async (holds) => {
+      h.claimHolds = holds;
+      register({
+        holdsItemDecisions: true,
+        execute: async () => {
+          h.events.push("execute");
+          return { success: true };
+        },
+      });
+      const failed = vi.fn(noFailure);
+      const run = dispatchProposalApproval(
+        argsFor({ autoApply: { claimed: "e1" } }),
+        failed
+      );
+      if (holds) await run;
+      else await expect(run).rejects.toBeTruthy();
+      expect(h.events).toEqual([
+        `lock:${ID}`,
+        `read:${ID}:tx`,
+        `claim:${ID}:e1:tx`,
+        ...(holds ? ["execute"] : []),
+        `unlock:${ID}`,
+      ]);
+      // Undone meanwhile: the row keeps what the person left on it.
+      expect(failed).not.toHaveBeenCalled();
+    }
+  );
 
   it("an executor that does not hold item decisions takes no lock", async () => {
     register({

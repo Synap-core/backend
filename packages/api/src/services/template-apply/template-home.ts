@@ -15,7 +15,10 @@
  *     theirs is kept, and the declared one is OFFERED in the Home picker.
  *
  * Only the template that IS the space (its identity) sets or replaces. An
- * extension (a pack composed onto the space) only ever OFFERS its Home.
+ * extension (a pack composed onto the space) only ever OFFERS its Home, unless
+ * it OVERRIDES it (`overrides: [{ key: home }]`, `template-overrides.ts`): then
+ * the Home is the extension's to give, the base's counts as one it gave, and
+ * the base's own updates only offer theirs. The person's choice still wins.
  *
  * A space whose record lists no Home (installed before this entry) cannot say
  * "cleared" from "never had one": it reads as never had one.
@@ -27,8 +30,12 @@ import {
   db,
   and,
   eq,
+  isNull,
   readTemplateState,
   liveLinkWhere,
+  overriddenByPacks,
+  overriddenKeys,
+  HOME_OVERRIDE,
   resolveWorkspacePrimarySurface,
   setTemplateGivenValue,
   templateDocumentsOfSpace,
@@ -174,7 +181,9 @@ async function declaredHere(
   const [page] = await db
     .select({ title: documents.title })
     .from(documents)
-    .where(eq(documents.id, choice.documentId))
+    .where(
+      and(eq(documents.id, choice.documentId), isNull(documents.deletedAt))
+    )
     .limit(1);
   return page ? { choice, name: choice.title || page.title || "" } : null;
 }
@@ -201,20 +210,34 @@ export async function planTemplateHome(input: {
     .from(workspaces)
     .where(eq(workspaces.id, input.workspaceId))
     .limit(1);
-  const record: TemplateGiven | undefined = input.packageSlug
-    ? (ws?.settings as WorkspaceSettings | null)?.templateGiven?.[
-        input.packageSlug
-      ]
-    : undefined;
-  const gave = record?.given[START_HOME_KEY] || null;
+  const gaveOf = (slug: string | null | undefined): string | null => {
+    const record: TemplateGiven | undefined = slug
+      ? (ws?.settings as WorkspaceSettings | null)?.templateGiven?.[slug]
+      : undefined;
+    return record?.given[START_HOME_KEY] || null;
+  };
+  const gave = gaveOf(input.packageSlug);
   const now = await currentIdentity(input.workspaceId);
   const next = identityOfChoice(declared.choice);
   if (now !== null && now === next) return { act: "same", identity: now };
   const { choice, name } = declared;
   // A space with no identity yet is being built by this template: its own.
-  const identity = ws ? readTemplateState(ws.settings, ws)?.slug : undefined;
-  if (identity && identity !== input.packageSlug)
-    return { act: "offer", choice, name, extension: true };
+  const state = ws ? readTemplateState(ws.settings, ws) : null;
+  const identity = state?.slug;
+  if (identity && identity !== input.packageSlug) {
+    if (!overriddenKeys(input.definition.overrides).includes(HOME_OVERRIDE))
+      return { act: "offer", choice, name, extension: true };
+    // It overrides the Home: where the base's (or its own) still is, it gives its own.
+    const baseGave = gaveOf(identity);
+    if (now !== null && (now === gave || now === baseGave))
+      return { act: "replace", choice, name };
+    if (now === null && gave === null && baseGave === null)
+      return { act: "set", choice, name };
+    return { act: "offer", choice, name };
+  }
+  // An extension overrides the Home: the space's own template only offers it.
+  if (overriddenByPacks(state?.packs, input.packageSlug).has(HOME_OVERRIDE))
+    return { act: "offer", choice, name };
   if (gave !== null && now === gave) return { act: "replace", choice, name };
   if (now === null && gave === null) return { act: "set", choice, name };
   return { act: "offer", choice, name };

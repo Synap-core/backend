@@ -95,12 +95,23 @@ const iso = (d: Date | string | null | undefined): string => {
   return Number.isNaN(t.getTime()) ? "" : t.toISOString();
 };
 
+/**
+ * The author types an AI's comment is stored with: `ai_agent` is what the pod
+ * writes (`MessageAuthorType.AI_AGENT`, messages schema); `ai` and `agent`
+ * are older spellings, kept.
+ */
+const AI_AUTHOR_TYPES: ReadonlySet<string> = new Set([
+  "ai_agent",
+  "ai",
+  "agent",
+]);
+
 /** A thread's author, from the pod's author type and the viewer's id. */
 export function threadActor(
   t: ThreadFacts,
   viewerId: string | null
 ): TimeActor {
-  if (t.authorType === "ai" || t.authorType === "agent")
+  if (AI_AUTHOR_TYPES.has(t.authorType))
     return { kind: "agent", name: null, you: false };
   return {
     kind: "person",
