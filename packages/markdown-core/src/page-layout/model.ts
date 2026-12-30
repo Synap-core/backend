@@ -402,7 +402,8 @@ export function readPage(raw: unknown): ReadPage {
       "numbered",
       "sections",
     ]);
-    if (p.version !== 1) return fail("Not a page this pod knows.");
+    if (p.kind !== "page" || p.version !== 1)
+      return fail("Not a page this pod knows.");
     if (JSON.stringify(raw).length > MAX_PAGE_CHARS)
       return fail("This page is too large to save.");
     // One id, one thing, on the whole page: a block keeps its own wherever it goes.
