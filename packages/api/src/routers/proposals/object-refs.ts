@@ -46,6 +46,7 @@ import {
   skills,
   tools,
   views,
+  getRequestApiKeyId,
 } from "@synap/database";
 import {
   documents,
@@ -96,7 +97,7 @@ export interface CollectedIdRef {
   path: string;
   id: string;
   table: RefTable;
-  /** Named to whoever may read it, whatever space the proposal is filed in. */
+  /** Named to a signed-in person who may read it, whatever its space. */
   anySpace?: true;
 }
 
@@ -472,6 +473,9 @@ export async function resolveObjectRefs(
     cell: byId(cellRows.map((r) => ({ id: r.id, name: text(r.name) }))),
   };
 
+  // Beyond the proposal's space only for a signed-in person: a key may be bound
+  // to one space, and its person's other spaces are not its to name.
+  const byKey = getRequestApiKeyId() !== undefined;
   return collected.map((refs, idx) => {
     const lensWorkspaceId = rows[idx]!.workspaceId;
     const out: Record<string, ProposalObjectRef> = {};
@@ -482,7 +486,7 @@ export async function resolveObjectRefs(
         // the same lens `resolveEntityTitle` applies to the subject chip.
         if (
           !meta ||
-          (!ref.anySpace &&
+          (!(ref.anySpace && !byKey) &&
             meta.workspaceId !== null &&
             meta.workspaceId !== lensWorkspaceId)
         ) {

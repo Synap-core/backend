@@ -286,10 +286,10 @@ describe("buildProposalChanges — a site's configuration", () => {
 });
 
 describe("buildProposalChanges — charts published into a site", () => {
-  it("each chart: its name, whether it stays live, what it reads and its settings", () => {
+  it("each chart: its name and address, whether it stays live, with whose access, what it reads and its settings", () => {
     const chart = (over: Record<string, unknown>) => ({
       cellInstanceId: "0c000000-0000-4000-8000-000000000001",
-      slug: null,
+      slug: "papers",
       mode: "live",
       title: "Papers",
       reads: "paper",
@@ -297,7 +297,13 @@ describe("buildProposalChanges — charts published into a site", () => {
       fingerprint: "0".repeat(64),
       ...over,
     });
-    const said = (charts: unknown[]) =>
+    const said = (
+      charts: unknown[],
+      readsAs: { you: boolean; name: string | null } = {
+        you: false,
+        name: "Ana",
+      }
+    ) =>
       buildProposalChanges(
         {
           op: "publish_charts",
@@ -307,32 +313,58 @@ describe("buildProposalChanges — charts published into a site", () => {
           charts,
           workspaceId: "0c000000-0000-4000-8000-000000000003",
         },
-        "create"
+        "create",
+        undefined,
+        undefined,
+        { readsAs }
       ).map((c) => [c.label, c.after]);
     expect(said([chart({})])).toEqual([
       ["In all", "1 chart goes public"],
       ["Who can see them", "Anyone who opens the site"],
       ["Chart 1", "Papers"],
+      ["Its address on the site", "papers"],
       [
         "Numbers",
-        "Stays live: the public sees the numbers of the moment, read with your access, until it is taken off the site",
+        "Stays live: the public sees the numbers and labels of the moment, read with Ana's access, until it is taken off the site",
       ],
       ["Reads", "paper"],
       ["Settings", ["groupBy: status"]],
     ]);
-    const second = (over: Record<string, unknown>) =>
-      Object.fromEntries(said([chart(over)]) as Array<[string, unknown]>);
-    expect(second({ mode: "snapshot" }).Numbers).toBe(
-      "A fixed copy, read when you approve"
+    const second = (
+      over: Record<string, unknown>,
+      readsAs?: { you: boolean; name: string | null }
+    ) =>
+      Object.fromEntries(
+        said([chart(over)], readsAs) as Array<[string, unknown]>
+      );
+    const SHOWN = "Numbers";
+    expect(second({ mode: "snapshot" })[SHOWN]).toBe(
+      "A fixed copy of its numbers and labels, read with Ana's access when it is approved"
+    );
+    // "Your" only to the person the reads run as.
+    const you = { you: true, name: "Ana" };
+    expect(second({}, you)[SHOWN]).toContain("read with your access");
+    expect(second({ reads: "*" }, you).Reads).toBe(
+      "Every record you can see in the space"
+    );
+    const nobody = { you: false, name: null };
+    expect(second({}, nobody)[SHOWN]).toContain(
+      "read with the access of the person it was asked for"
+    );
+    expect(second({ reads: "*" }, nobody).Reads).toBe(
+      "Every record the person it was asked for can see in the space"
+    );
+    expect(second({ slug: null })["Its address on the site"]).toBe(
+      "Made when it is published"
     );
     expect(second({ mode: "snapshot", reads: null })).toMatchObject({
-      Numbers: "A fixed copy of the numbers it holds",
+      [SHOWN]: "A fixed copy of the numbers and labels it holds",
     });
     expect(second({ mode: "snapshot", reads: null })).not.toHaveProperty(
       "Reads"
     );
     expect(second({ reads: "*" }).Reads).toBe(
-      "Every record you can see in the space"
+      "Every record Ana can see in the space"
     );
     expect(second({ title: null })["Chart 1"]).toBe("A chart with no name");
   });

@@ -114,6 +114,14 @@ const ENTITY_SHAPE_KEYS = new Set([
   "notAdded",
 ]);
 
+/** The person a request is for: approval reads as them, whoever approves. */
+export interface ReadsAs {
+  /** The reader of the card is that person. */
+  you: boolean;
+  /** Their name, when the pod can say it. */
+  name: string | null;
+}
+
 export function buildProposalChanges(
   data: Record<string, unknown>,
   changeType: string,
@@ -145,6 +153,8 @@ export function buildProposalChanges(
      * row holds the proposed value.
      */
     targetBefore?: Readonly<Record<string, unknown>>;
+    /** Whose access a request that reads at approval reads with. */
+    readsAs?: ReadsAs;
   } = {}
 ): ProposalReviewChange[] {
   // ── Space brief edit (`workspace/update_brief`) ─────────────────────────
@@ -448,7 +458,7 @@ export function buildProposalChanges(
   // An HTML page's declared reads, its placement as a cell, and what a
   // publish freezes onto the public web (decision D2): promoted as readable
   // rows; the raw copies would be duplicates.
-  const pageRows = htmlPageReviewRows(data);
+  const pageRows = htmlPageReviewRows(data, options.readsAs);
 
   // Generic fallback: one change per non-infra top-level key the entity-shape
   // walk above did not cover (no "properties." prefix). It used to run ONLY
@@ -768,7 +778,10 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
  */
-function htmlPageReviewRows(data: Record<string, unknown>): {
+function htmlPageReviewRows(
+  data: Record<string, unknown>,
+  readsAs: ReadsAs = { you: false, name: null }
+): {
   rows: Array<{ path: string; label: string; after: unknown }>;
   replaces: Set<string>;
 } {
@@ -932,6 +945,14 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
         after: "Anyone who opens the site",
       }
     );
+    const who = readsAs.you
+      ? "you"
+      : (readsAs.name ?? "the person it was asked for");
+    const access = readsAs.you
+      ? "your access"
+      : readsAs.name
+        ? `${readsAs.name}'s access`
+        : `the access of ${who}`;
     (data.charts as Array<Record<string, unknown>>).forEach((c, i) => {
       const at = (key: string) => `charts.${i}.${key}`;
       rows.push(
@@ -941,14 +962,19 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
           after: c.title ?? "A chart with no name",
         },
         {
+          path: at("slug"),
+          label: "Its address on the site",
+          after: c.slug ?? "Made when it is published",
+        },
+        {
           path: at("mode"),
           label: "Numbers",
           after:
             c.mode === "live"
-              ? "Stays live: the public sees the numbers of the moment, read with your access, until it is taken off the site"
+              ? `Stays live: the public sees the numbers and labels of the moment, read with ${access}, until it is taken off the site`
               : c.reads === null
-                ? "A fixed copy of the numbers it holds"
-                : "A fixed copy, read when you approve",
+                ? "A fixed copy of the numbers and labels it holds"
+                : `A fixed copy of its numbers and labels, read with ${access} when it is approved`,
         }
       );
       if (c.reads !== null) {
@@ -956,7 +982,9 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
           path: at("reads"),
           label: "Reads",
           after:
-            c.reads === "*" ? "Every record you can see in the space" : c.reads,
+            c.reads === "*"
+              ? `Every record ${who} can see in the space`
+              : c.reads,
         });
       }
       if (Array.isArray(c.settings) && c.settings.length > 0) {

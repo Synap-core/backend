@@ -24,6 +24,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { runWithCallingKey } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { enrichProposalsForDisplay } from "./display.js";
 import { resolveObjectRefs } from "./object-refs.js";
@@ -193,6 +194,11 @@ describe("objectRefs — the payload's ids, as doors", () => {
     // Any other request keeps to its own space.
     expect(await refsOf({ entityIds: ids })).toBeUndefined();
 
+    // A key keeps to the request's space, whatever its person may open.
+    expect(
+      await runWithCallingKey(randomUUID(), () => refsOf(site(ids)))
+    ).toBeUndefined();
+
     // One they may not open: this read leaves it out, and the request, which
     // nobody decides unseen, is not shown to them at all (`record-gate.ts`).
     const oneHidden = site([HIDDEN_LEAD, ...ids.slice(1)]);
@@ -203,6 +209,37 @@ describe("objectRefs — the payload's ids, as doors", () => {
     expect(direct!["entityIds.0"]).toBeUndefined();
     expect(Object.keys(direct!)).toHaveLength(ids.length - 1);
     expect(await refsOf(oneHidden)).toBeUndefined();
+  });
+
+  it("a chart going onto a site says whose access reads it: yours only when it is", async () => {
+    await q(
+      `insert into users (id, name, email, user_type) values ($1,'Ana','ana@x.test','human'),($2,'Scout','scout@x.test','agent')`,
+      [OTHER, "agent-1"]
+    );
+    const shown = async (subjectUserId: string) => {
+      const asked = {
+        ...(row({
+          op: "publish_charts",
+          charts: [
+            {
+              cellInstanceId: randomUUID(),
+              mode: "live",
+              slug: "papers",
+              title: "Papers",
+              reads: "paper",
+              settings: [],
+              fingerprint: "f",
+            },
+          ],
+        }) as object),
+        subjectUserId,
+        agentUserId: "agent-1",
+      };
+      const [out] = await enrichProposalsForDisplay([asked as never], VIEWER);
+      return JSON.stringify(out!.review.changes);
+    };
+    expect(await shown(VIEWER)).toContain("read with your access");
+    expect(await shown(OTHER)).toContain("read with Ana's access");
   });
 
   it("never resolves an id the viewer may not read", async () => {
