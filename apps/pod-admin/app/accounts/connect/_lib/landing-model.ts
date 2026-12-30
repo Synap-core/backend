@@ -88,6 +88,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "knowhow",
   "link-cloud",
   "login",
+  "make",
   "marketplace",
   "members",
   "my-connections",

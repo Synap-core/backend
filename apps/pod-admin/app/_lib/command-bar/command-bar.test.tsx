@@ -199,7 +199,10 @@ describe("mounted once, above both route groups", () => {
     expect(own).toEqual([]);
   });
 
-  it("the /open page tells the bar the role the pod answered it", () => {
-    expect(rendering("CommandBarRole")).toEqual(["open/[type]/[id]/page.tsx"]);
+  it("the pages outside the shell tell the bar the role the pod answered them", () => {
+    expect(rendering("CommandBarRole")).toEqual([
+      "make/page.tsx",
+      "open/[type]/[id]/page.tsx",
+    ]);
   });
 });
