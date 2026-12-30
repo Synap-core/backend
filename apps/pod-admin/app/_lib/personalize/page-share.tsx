@@ -37,7 +37,7 @@ import { WhoCanSee } from "./who-can-see";
 import { templateWord, typeWord } from "./words";
 
 /** Other public pages named before "and N more". */
-const OTHERS_SHOWN = 5;
+const OTHERS_SHOWN = 3;
 
 /** How a page was made from a document. */
 export interface MadeFrom {

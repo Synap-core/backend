@@ -428,7 +428,7 @@ export const fr: Catalog<typeof en> = {
   "share.public.failed.changed":
     "La page vient de changer : rien n’a été publié. Ce que vous voyez est à jour, vérifiez puis réessayez.",
   "share.public.publish": "Créer un lien public",
-  "share.public.published": "Publiée le {date}",
+  "share.public.published": "Publié le {date}",
   "share.public.link.copy": "Copier le lien public",
   "share.public.link.copied": "Lien public copié",
   "share.public.link.once":

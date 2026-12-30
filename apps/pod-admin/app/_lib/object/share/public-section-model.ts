@@ -90,6 +90,8 @@ export type PublicSectionView =
       noAddress: boolean;
       /** Publishing again is allowed (the policy still lets it). */
       canUpdate: boolean;
+      /** This person may turn public links off in the space; this one stays. */
+      canTurnOff: boolean;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
     }
@@ -138,6 +140,7 @@ export function publicSectionView(
   if (data.availability === "refused") {
     return { kind: "refused", reason: data.refusal ?? "not_allowed" };
   }
+  const canTurnOff = data.canTurnOffInSpace === true;
   const pub = data.publication;
   if (pub?.live) {
     const allowed = data.availability === "allowed";
@@ -149,6 +152,7 @@ export function publicSectionView(
       link: input.heldLink,
       noAddress: input.noAddress,
       canUpdate: allowed,
+      canTurnOff,
       pagesOff: data.publicPagesOn === false,
     };
   }
@@ -159,7 +163,7 @@ export function publicSectionView(
       askWho: data.askWho ?? null,
     };
   }
-  return { kind: "off", canTurnOff: data.canTurnOffInSpace === true };
+  return { kind: "off", canTurnOff };
 }
 
 /** The same cell closed again; copies already published stay readable. */

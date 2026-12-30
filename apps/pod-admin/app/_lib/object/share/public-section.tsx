@@ -168,6 +168,26 @@ function PublicBody({
   spaceName: string | null;
 }) {
   const { view, pending } = copy;
+  // What was allowed stays so: said, and undone, where it is done. Links that
+  // are out keep working: only Stop ends one.
+  const turnOff = (
+    <>
+      <p className={LINE} data-public-on="">
+        {spaceName
+          ? t("share.public.on", { space: spaceName })
+          : t("share.public.on.unnamed")}
+      </p>
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        isLoading={pending === "disallow"}
+        onPress={copy.onTurnOff}
+      >
+        {t("share.public.turnOff")}
+      </Button>
+    </>
+  );
   switch (view.kind) {
     case "checking":
       return (
@@ -237,25 +257,7 @@ function PublicBody({
           >
             {t("share.public.publish")}
           </Button>
-          {/* What was allowed stays so: said, and undone, where it is done. */}
-          {view.canTurnOff && (
-            <>
-              <p className={LINE} data-public-on="">
-                {spaceName
-                  ? t("share.public.on", { space: spaceName })
-                  : t("share.public.on.unnamed")}
-              </p>
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                isLoading={pending === "disallow"}
-                onPress={copy.onTurnOff}
-              >
-                {t("share.public.turnOff")}
-              </Button>
-            </>
-          )}
+          {view.canTurnOff && turnOff}
         </>
       );
     case "confirmStop":
@@ -373,6 +375,7 @@ function PublicBody({
               {t("share.public.stop")}
             </Button>
           </div>
+          {view.canTurnOff && turnOff}
         </>
       );
     }
