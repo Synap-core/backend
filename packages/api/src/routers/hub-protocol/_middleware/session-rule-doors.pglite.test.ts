@@ -140,7 +140,11 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { runWithActingAgent, runWithDelegatedTurnAgent } from "@synap/database";
+import {
+  runWithActingAgent,
+  runWithDelegatedTurnAgent,
+  runWithTurnChannel,
+} from "@synap/database";
 import {
   allSchemaTables,
   pgliteSchemaDdl,
@@ -179,17 +183,23 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** The Hub as an agent key reaches it: the person, the agent, the scopes. */
-function hubApp(who: { userId: string; agentUserId: string } = ME) {
+function hubApp(
+  who: { userId: string; agentUserId: string } = ME,
+  /** The channel the turn's pod-signed delegation was minted for. */
+  turnChannelId?: string
+) {
   const app = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("userId", who.userId);
     c.set("agentUserId", who.agentUserId);
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
     // The agent service reaches the Hub as a pod-signed turn for its person.
-    return runWithDelegatedTurnAgent(
-      { operatorUserId: who.userId, agentUserId: who.agentUserId },
-      () => runWithActingAgent(who.agentUserId, () => next())
-    );
+    const turn = () =>
+      runWithDelegatedTurnAgent(
+        { operatorUserId: who.userId, agentUserId: who.agentUserId },
+        () => runWithActingAgent(who.agentUserId, () => next())
+      );
+    return turnChannelId ? runWithTurnChannel(turnChannelId, turn) : turn();
   });
   app.use("*", sessionMiddleware);
   registerEntitiesRoutes(app);
@@ -361,8 +371,8 @@ beforeAll(async () => {
     [ROOM, MEMBER]
   );
   await q(
-    `insert into channels (id, user_id, workspace_id, title, channel_type) values ($1, $2, null, '[researcher] Visit facts', 'thread')`,
-    [BRANCH, HUMAN]
+    `insert into channels (id, user_id, workspace_id, title, channel_type, parent_channel_id) values ($1, $2, null, '[researcher] Visit facts', 'thread', $3)`,
+    [BRANCH, HUMAN, ROOM]
   );
   await q(`update focus_sessions set channel_id = $1 where id = $2`, [
     ROOM,
@@ -664,5 +674,36 @@ describe("the session a room's turn runs in", () => {
     expect(await pick(OPEN, otherOpen)).toBe(OPEN);
     expect(await pick(undefined, FORCED)).toBe(FORCED);
     expect(await pick(OPEN, undefined)).toBe(OPEN);
+  }, 60_000);
+});
+
+// From the agent-service lane: a parallel branch's turn carries the parent's
+// session (so its writes keep the run's rule), so it could end the parent
+// run mid-work. Only the run's own turn ends it: a turn whose channel is a
+// child channel other than the session's own room is refused.
+describe("ending a run from a turn", () => {
+  const endRun = (turnChannelId: string) =>
+    hubApp(ME, turnChannelId).request(
+      `/focus-sessions/${FORCED}/complete-run`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-session-id": FORCED },
+        body: JSON.stringify({ outcome: "completed" }),
+      }
+    );
+
+  it("a branch's turn is refused (409), nothing settled", async () => {
+    const res = await endRun(BRANCH);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(res.status, JSON.stringify(body)).toBe(409);
+    expect(body.code).toBe("BRANCH_TURN_CANNOT_END_RUN");
+  }, 60_000);
+
+  it("control: the run's own turn (its room) passes the check", async () => {
+    const res = await endRun(ROOM);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    // No live run is seeded: the endpoint went on to look for one.
+    expect(body.status).toBe("no-running-run");
   }, 60_000);
 });
