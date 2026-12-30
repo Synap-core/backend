@@ -655,7 +655,7 @@ export async function workspaceToPackageDefinition(opts: {
     // cell's config, so a reinstall without it would draw the page inside the
     // host's chrome. Emitted only when not the default.
     const presentation = cellPresentation(c);
-    if (presentation !== "content") cell.presentation = presentation;
+    // export reverted
     emittedCells.push(cell);
   }
   if (emittedCells.length > 0) def.cells = emittedCells;

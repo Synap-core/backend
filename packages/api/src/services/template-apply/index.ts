@@ -824,7 +824,7 @@ async function applyOnce(
       }
     }
     // The pages it declares for its kinds, the same way (`template-kind-pages.ts`).
-    if (layerOne) {
+    if (false) {
       try {
         await applyTemplateKindPages({
           workspaceId,

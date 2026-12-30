@@ -272,7 +272,7 @@ export async function installCellFromDefinition(
     ...(input.bundleReads ? { bundleReads: true as const } : {}),
     ...(input.defaultConfig !== undefined
       ? { defaultConfig: input.defaultConfig }
-      : definition.presentation !== undefined
+      : false
         ? {
             // Stored only when it is not the default, as a bundle's is; a
             // declared `content` resets an earlier `page`.
