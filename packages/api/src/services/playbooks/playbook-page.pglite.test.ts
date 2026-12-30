@@ -267,11 +267,13 @@ describe("a playbook's page travels", () => {
 
   it("an agent's own body attaches no page: a person's yes brings it", async () => {
     const ws = await newSpace();
-    await install(ws, V1);
+    // The cell is installed and nothing is attached yet: only who asks decides.
+    const { page, ...noPage } = START;
+    await install(ws, { ...V1, playbooks: [noPage] });
     const id = await playbookIn(ws);
     const pages = (agentUserId?: string) =>
       applyPlaybookPages({
-        playbooks: [{ name: START.name, page: "second", id }],
+        playbooks: [{ name: START.name, page, id }],
         packageSlug: SLUG,
         workspaceId: ws,
         userId: PERSON,
@@ -280,6 +282,8 @@ describe("a playbook's page travels", () => {
     expect(await pages(randomUUID())).toEqual([
       expect.objectContaining({ status: "left" }),
     ]);
+    expect(await pagesOf(id)).toEqual([]);
+    expect(await pages()).toEqual([{ name: START.name, status: "set" }]);
     expect(await pagesOf(id)).toEqual([`cell:${SLUG}:start`]);
   });
 
