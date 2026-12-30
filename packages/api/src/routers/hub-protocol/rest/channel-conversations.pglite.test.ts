@@ -164,6 +164,7 @@ vi.mock("../../proposals.js", async (importOriginal) => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { registerMessagingExecutors } from "../../proposals/executors/messaging.js";
 import { createPendingProposal } from "../../../utils/permission-check.js";
@@ -173,33 +174,6 @@ import { registerChannelsRoutes } from "./channels.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 registerMessagingExecutors();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" ||
-      c.name === "updated_at" ||
-      c.name === "timestamp"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : c.name === "ephemeral"
-            ? " default false"
-            : c.name === "revision_history"
-              ? " default '[]'::jsonb"
-              : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();
@@ -388,7 +362,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(
     `create unique index channels_ext_uniq on channels (external_source, external_id) where external_id is not null;
      create unique index messages_channel_ext_msg_uniq on messages (channel_id, external_message_id) where external_message_id is not null;`
