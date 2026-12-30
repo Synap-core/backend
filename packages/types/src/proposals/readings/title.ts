@@ -144,7 +144,10 @@ function changedFieldNames(
   return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
-/** `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`). */
+/**
+ * `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`),
+ * the summary with it. A revise cannot plant them: `keepGoalRequest` drops both.
+ */
 function saysMoreThanTheGoal(payload: unknown): boolean {
   if (!payload || typeof payload !== "object") return false;
   const { movesTo, subProject } = payload as Record<string, unknown>;

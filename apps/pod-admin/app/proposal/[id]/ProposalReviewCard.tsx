@@ -252,7 +252,7 @@ import {
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
-import { askingComputer, proposalWhy } from "./proposal-why";
+import { captureNote, askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
   showApprovalProgressToast,
@@ -448,7 +448,14 @@ const NOTE_CLAMP_LINES = 3;
  * The requester's own words — theirs, not the system's: labelled with who
  * wrote them, quiet, clamped to three lines.
  */
-function RequesterNote({ text }: { text: string }) {
+function RequesterNote({
+  text,
+  from = null,
+}: {
+  text: string;
+  /** Who wrote it, named when its words could be taken for what changes. */
+  from?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const t = proposalPageT();
   const long =
@@ -458,7 +465,7 @@ function RequesterNote({ text }: { text: string }) {
     <figure data-review-note="" className="flex flex-col gap-1">
       <figcaption className="type-meta font-medium text-foreground/70">
         {/* The head names who wrote it, once. */}
-        {t("review.note")}
+        {from ? t("review.noteFrom", { who: from }) : t("review.note")}
       </figcaption>
       <blockquote
         className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 type-meta leading-relaxed text-foreground/80 ${
@@ -1313,6 +1320,9 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
+  // A capture's summary: what its author says, under their name.
+  const captureSays =
+    reading.body.kind === "capture" ? captureNote(p.data, why.proposer) : null;
   const governanceReason = reasonMark(p.governanceReason, p.targetType);
   /* A move's pills already say what "Closes it" / "Reopens it" said: the
      reason's sentence sits behind the pill, never a second mark. */
@@ -1933,10 +1943,14 @@ export function ProposalReviewBody({
      words, as theirs. */
   const whyView = ((reason && !toolRun) ||
     why.proposer ||
+    captureSays ||
     duplicate?.check.status === "unchecked") && (
     <section aria-label={pt("review.why")} className="flex flex-col gap-3">
       {reasonMarks && (
         <div className="flex flex-wrap items-center gap-2">{reasonMarks}</div>
+      )}
+      {captureSays && (
+        <RequesterNote text={captureSays} from={parts.actor?.name ?? null} />
       )}
       {why.proposer && <RequesterNote text={why.proposer} />}
     </section>

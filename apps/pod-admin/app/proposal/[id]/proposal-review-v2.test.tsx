@@ -598,6 +598,52 @@ describe("the record card", () => {
     );
   });
 
+  it("a capture's summary is its author's note, by name, never the title", () => {
+    const summary = "Harmless note about Ada Lovelace";
+    const data = {
+      summary,
+      graphSource: "capture",
+      operations: [
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "person",
+          title: "Ada Lovelace",
+        },
+      ],
+    };
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: null,
+      data,
+      request: { targetType: "entity", changeType: "create", data },
+      review: {
+        changes: [],
+        graph: {
+          entities: [
+            {
+              ref: "e0",
+              profileSlug: "person",
+              title: "Ada Lovelace",
+              propertyCount: 0,
+              hasContent: false,
+            },
+          ],
+          relations: [],
+        },
+      },
+    };
+    const html = render();
+    const note = html.slice(html.indexOf("data-review-note"));
+    expect(text(note.slice(0, note.indexOf("</figure>")))).toMatch(
+      /Note from Claude-code Harmless note about Ada Lovelace/
+    );
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).not.toContain("Harmless");
+  });
+
   it("machine keys and empty values never show", () => {
     state.proposal = personCreate(null);
     const html = render();
