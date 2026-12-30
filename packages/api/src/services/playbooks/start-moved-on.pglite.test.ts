@@ -189,7 +189,7 @@ const row = async (id: string) =>
     )
   ).rows[0]!;
 
-async function approve(id: string, approver = USER) {
+async function approve(id: string, approver: string = USER) {
   const { data } = await row(id);
   return executor.execute({
     proposal: {
