@@ -161,7 +161,9 @@ export async function runDevLoopObservation(
 }
 
 /** An unverified fact as the judge reads it; null when its payload no longer parses. */
-function assertedInputOf(fact: FollowedFact): ProposeAssertedInput | null {
+export function assertedInputOf(
+  fact: FollowedFact
+): ProposeAssertedInput | null {
   const entry = sweepOf(fact.eventType);
   const parsed = entry ? pullRequestEventSchema.safeParse(fact.data) : null;
   if (parsed && !parsed.success) return null;

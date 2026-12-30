@@ -298,7 +298,7 @@ export function acceptableFactOf(stored: unknown): AcceptableFact | null {
 
 /**
  * A verified copy of a fact settled it: the pending accept proposals of that
- * fact (this person's, this key) end, as the record they asked for now exists
+ * fact (this person's, this key or what it is about) end, as the record they asked for now exists
  * (`record_landed`). `exceptProposalId`: the one being approved right now.
  * Returns the ids it ended. Never throws: it must not cost the fact.
  */
@@ -316,7 +316,9 @@ export async function retireAcceptFactProposals(input: {
       where: and(
         eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
         eq(proposals.subjectUserId, input.userId),
-        drizzleSql`${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey}`,
+        // Or the same thing with another time, which an unverified claim may
+        // have made up: the verified copy answers it too.
+        drizzleSql`(${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey} or ${proposals.data}->>${ACCEPT_TARGET_KEY} = ${acceptFactTarget(input.factKey)}::text)`,
         input.exceptProposalId
           ? ne(proposals.id, input.exceptProposalId)
           : undefined

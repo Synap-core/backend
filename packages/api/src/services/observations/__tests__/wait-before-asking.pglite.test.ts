@@ -28,6 +28,11 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** The proposals a person was told of. */
     told: [] as string[],
+    /** The repositories the person's connection covers; null = none connected. */
+    covers: null as string[] | null,
+    /** What GitHub answers for a change, and how often it was asked. */
+    change: null as null | { status: number; body: unknown },
+    asked: [] as string[],
     /** Every pg-boss send, in order. */
     sent: [] as Array<{ name: string; data: any; options: any }>,
     async init(): Promise<unknown> {
@@ -107,7 +112,42 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: async (url: string) => {
+    h.asked.push(url);
+    if (!h.change) throw new Error("connect ETIMEDOUT");
+    return new Response(JSON.stringify(h.change.body), {
+      status: h.change.status,
+    });
+  },
+}));
+vi.mock("../../github/github-pass.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  requestInstallationToken: async (ask: Record<string, unknown>) => ({
+    token: "ghs_test",
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    repositories: ask.repositories,
+    permissions: ask.permissions,
+  }),
+}));
+vi.mock("../../github/code-host.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readCodeHostConnections: async () => ({
+    connected: h.covers !== null,
+    connections: (h.covers ?? []).slice(0, 1).map((r) => ({
+      account: { login: r.split("/")[0]!, type: "Organization" },
+      repositories: {
+        selection: "selected",
+        names: h.covers,
+        truncated: false,
+      },
+    })),
+  }),
+}));
+
 import { createWait, runWithGrant } from "@synap/database";
+import { __resetGithubCoverageForTests } from "../../../connectors/github-change.js";
 import { devboxJobWorkflow } from "@synap-core/types";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
@@ -127,7 +167,10 @@ import {
   recordObservation,
   registerObservationReactors,
 } from "../record-observation.js";
-import { askAboutFactWaitEffect } from "../../dev-loop/ask-after-wait.js";
+import {
+  askAboutFactWaitEffect,
+  CHECK_AGAIN_SECONDS,
+} from "../../dev-loop/ask-after-wait.js";
 import { VERIFIED_COPY_WAIT_MS } from "../wait-before-asking.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
@@ -170,6 +213,10 @@ beforeEach(async () => {
   await q(`delete from proposals`);
   h.sent.length = 0;
   h.told.length = 0;
+  h.covers = null;
+  h.change = null;
+  h.asked.length = 0;
+  __resetGithubCoverageForTests();
 });
 
 const merged = (number: number) => ({
@@ -400,5 +447,91 @@ describe("a fact with no key", () => {
       { state: "superseded", outcome_code: "nothing_waits" },
     ]);
     expect(await asked()).toEqual([]);
+  });
+});
+
+describe("the time is up and GitHub can be asked", () => {
+  /** GitHub's own record of a change of this repository. */
+  const change = (number: number, over: Record<string, unknown> = {}) => ({
+    status: 200,
+    body: {
+      number,
+      state: "closed",
+      merged: true,
+      merged_at: "2026-12-01T09:30:00Z",
+      closed_at: "2026-12-01T09:30:00Z",
+      merge_commit_sha: "c".repeat(40),
+      title: "Only GitHub says this",
+      body: "Private words",
+      head: { ref: "feat/x", sha: "d".repeat(40), repo: { full_name: REPO } },
+      base: { ref: "main", repo: { full_name: REPO, default_branch: "main" } },
+      ...over,
+    },
+  });
+  const claimed = async (number: number) => {
+    const blocked = await blockedOn(`pr:${REPO}#${number}`);
+    await unverified(merged(number));
+    await run(REACTIONS_QUEUE);
+    return blocked;
+  };
+  const recorded = (number: number) =>
+    q<{ data: Record<string, any>; at: string }>(
+      `select data, timestamp as at from events where type = 'dev.pr_merged' and data->>'number' = $1 and data->>'trust' <> 'asserted'`,
+      [String(number)]
+    );
+
+  it("it merged: GitHub's answer is a fact of its own, at GitHub's time, and what waited moves; nobody is asked", async () => {
+    h.covers = [REPO];
+    h.change = change(40);
+    const blocked = await claimed(40);
+    expect(h.asked).toEqual([]);
+    await tickAfter(AFTER_DUE);
+    const [fact, ...more] = await recorded(40);
+    expect(more).toEqual([]);
+    expect(fact!.data).toMatchObject({ trust: "system", number: 40 });
+    expect(new Date(fact!.at).toISOString()).toBe("2026-12-01T09:30:00.000Z");
+    // Words the claim did not carry stay on GitHub.
+    expect(JSON.stringify(fact!.data)).not.toMatch(/Only GitHub|Private words/);
+    expect(await stateOf(blocked)).toBe("fired");
+    expect(await asked()).toEqual([]);
+    expect(h.told).toEqual([]);
+    expect(h.asked).toHaveLength(1);
+    // The claim itself was not made stronger.
+    const claims = await q<{ trust: string }>(
+      `select data->>'trust' as trust from events where type = 'dev.pr_merged' and data->>'number' = '40' and timestamp = $1`,
+      [AT]
+    );
+    expect(claims).toEqual([{ trust: "asserted" }]);
+  });
+
+  it("it did not merge: nothing is recorded, nothing moves, nobody is asked", async () => {
+    h.covers = [REPO];
+    h.change = change(41, { merged: false, merged_at: null });
+    const blocked = await claimed(41);
+    await tickAfter(AFTER_DUE);
+    expect(await recorded(41)).toEqual([]);
+    expect(await stateOf(blocked)).toBe("waiting");
+    expect(await asked()).toEqual([]);
+    expect(await askWaits()).toMatchObject([{ outcome_code: "denied" }]);
+  });
+
+  it("no answer: it is asked once more, then the person is", async () => {
+    h.covers = [REPO];
+    await claimed(42);
+    await tickAfter(AFTER_DUE);
+    expect(h.asked).toHaveLength(1);
+    expect(await asked()).toEqual([]);
+    await tickAfter(AFTER_DUE + CHECK_AGAIN_SECONDS / 60 + 1);
+    expect(h.asked).toHaveLength(2);
+    expect(await asked()).toHaveLength(1);
+  });
+
+  it("a repository the connection does not cover: GitHub is not asked", async () => {
+    h.covers = ["Synap-core/other"];
+    h.change = change(43);
+    await claimed(43);
+    await tickAfter(AFTER_DUE);
+    expect(h.asked).toEqual([]);
+    expect(await asked()).toHaveLength(1);
   });
 });
