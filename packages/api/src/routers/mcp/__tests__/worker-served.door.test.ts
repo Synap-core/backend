@@ -56,6 +56,13 @@ vi.mock("../../../services/worker-served.js", async (importOriginal) => ({
   >()),
   recordWorkerServed: vi.fn(async () => true),
 }));
+// Team roles (0597) are not under test here (the fixture has no seats): a
+// request enters the key's grant only. Pinned elsewhere:
+// person-grant-reads.pglite.test.ts, person-grant-read-coverage tripwire.
+vi.mock("../../../access/person-grant.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../access/person-grant.js")>()),
+  runWithPersonGrantOf: (_person: unknown, fn: () => unknown) => fn(),
+}));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: {},

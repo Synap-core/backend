@@ -28,7 +28,10 @@
  * its own suite; the call and its named agent are what is under test).
  */
 
-import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteWaitsDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -141,7 +144,6 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
   eventOutbox,
@@ -173,7 +175,6 @@ import {
   RUN_TURNS_META_KEY,
 } from "../../runs/run-turn-end.js";
 import { REFUSED_RUN_LEAD } from "../../runs/run-access-refusals.js";
-import { accessRefusals } from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { registerThreadsRoutes } from "../../../routers/hub-protocol/rest/threads.js";
 import { raiseRunAsk } from "../../runs/run-ask.js";
@@ -185,17 +186,6 @@ const EXT_AGENT = "44444444-4444-4444-8444-444444444444";
 const DISPATCH_AGENT = "55555555-5555-4555-8555-555555555555";
 const DISPATCH_TOOL = "66666666-6666-4666-8666-666666666666";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${c.name === "created_at" || c.name === "timestamp" ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -394,28 +384,8 @@ const answeredEffects = () =>
 
 describe("the answer loop", () => {
   beforeAll(async () => {
-    for (const t of [
-      focusSessions,
-      // Slot doors owe their transition.
-      eventOutbox,
-      lifecycleTransitionOutbox,
-      notifications,
-      notificationPreferences,
-      users,
-      channels,
-      channelMembers,
-      messages,
-      apiKeys,
-      links,
-      tools,
-      playbookRuns,
-      // What a gate refused, and in which session (0484).
-      accessRefusals,
-      // A run's end fences its stage runs (`setRunStatus`).
-      sessionStageRuns,
-    ]) {
-      await h.client!.exec(ddlFor(t as unknown as PgTable));
-    }
+    // Every schema table: the team roles the doors read are among them.
+    await h.client!.exec(pgliteAllTablesDdl());
     // The column's default (`state = 'active'`): the fixture's DDL emits
     // none, and every reader of these links reads live rows only (L7a).
     await h.client!.exec(

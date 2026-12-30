@@ -166,24 +166,11 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 import type { drizzle } from "drizzle-orm/pglite";
 import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
-  apiKeys,
-  events,
-  governanceRules,
-  personalities,
-  podMembers,
-  projectMembers,
-  skills,
-  spaceAccess,
-  users,
-  workspaceMembers,
-  workspaces,
-} from "@synap/database/schema";
-import {
   runWithClientName,
   runWithGrant,
   type KeyGrant,
 } from "@synap/database";
-import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
@@ -250,21 +237,8 @@ async function seed(s: Seed): Promise<string> {
 }
 
 beforeAll(async () => {
-  for (const table of [
-    skills,
-    users,
-    personalities,
-    apiKeys,
-    governanceRules,
-    workspaces,
-    workspaceMembers,
-    podMembers,
-    projectMembers,
-    spaceAccess,
-    events,
-  ]) {
-    await h.client!.exec(pgliteTableDdl(table));
-  }
+  // Every schema table: the team roles the doors read are among them.
+  await h.client!.exec(pgliteAllTablesDdl());
   // The served stamp's table from its own migrations (primary key, channel
   // check and foreign key included): the upsert needs the key.
   for (const file of MIGRATIONS)

@@ -104,42 +104,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { documents, documentVersions } from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter as hubDocumentsRouter } from "./documents.js";
 import { documentsRouter } from "../documents.js";
 import { stageIntakeSource } from "../../services/intake/stage-intake-source.js";
 
 const USER = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    let def = "";
-    if (c.hasDefault) {
-      if (typeof c.default === "number" || typeof c.default === "boolean")
-        def = ` default ${c.default}`;
-      else if (typeof c.default === "string")
-        def = ` default '${c.default.replace(/'/g, "''")}'`;
-      else if (type === "uuid") def = " default gen_random_uuid()";
-      else if (type.startsWith("timestamp")) def = " default now()";
-      else if (type === "jsonb") def = ` default '{}'::jsonb`;
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 /** The stored row and the body its storage key holds. */
 async function stored(id: string) {
@@ -162,8 +132,7 @@ async function hubCreate(input: {
 }
 
 beforeAll(async () => {
-  for (const t of [documents, documentVersions])
-    await h.client!.exec(ddlFor(t as PgTable));
+  await h.client!.exec(pgliteAllTablesDdl());
 });
 
 beforeEach(() => {

@@ -130,7 +130,6 @@ vi.mock("../focus-sessions/create-session.js", () => ({
     recordDoor("focus_session/create", params.workspaceId, params),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   proposals,
   users,
@@ -153,48 +152,19 @@ import {
 } from "../../utils/permission-check.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerAgentExecutors } from "../../routers/proposals/executors/agent.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const HUMAN = randomUUID();
 const AGENT = randomUUID();
 const WS = randomUUID();
 const WS2 = randomUUID();
 const SESSION = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    const def = c.name.endsWith("_at") ? " default now()" : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  for (const t of [
-    lifecycleTransitionOutbox,
-    eventOutbox,
-    proposals,
-    users,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    focusSessions,
-    entities,
-    governanceCeilings,
-    profiles,
-    spaceAccess,
-    // The kind floor reads the person's spaces (pod-visible ones too).
-    podMembers,
-    projectMembers,
-  ])
-    await h.client!.exec(ddlFor(t as PgTable));
+  // Every schema table: the team roles the doors read are among them.
+  await h.client!.exec(pgliteAllTablesDdl());
   // The gate refuses an entity create whose kind does not resolve.
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, origin, is_active) values ($1, 'note', 'Note', 'system', 'kind', 'core', true)`,
