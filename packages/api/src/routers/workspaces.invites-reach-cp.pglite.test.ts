@@ -256,3 +256,41 @@ describe("revokeInvite on a pod with no POD_SUBDOMAIN", () => {
     });
   });
 });
+
+describe("inviteAccountStatus (the invite page's server-side question)", () => {
+  const anonymous = () =>
+    workspacesRouter.createCaller({ db: h.db, authenticated: false } as never);
+
+  it("asks the CP with the invite's token and answers only hasAccount", async () => {
+    const created = await invite("gina@example.com");
+    cp.answers["/internal/invites/account-status"] = {
+      status: 200,
+      body: { hasAccount: false },
+    };
+    const res = await anonymous().inviteAccountStatus({ token: created.token });
+    expect(res).toEqual({ hasAccount: false });
+    expect(callsTo("/internal/invites/account-status")[0]!.body).toMatchObject({
+      inviteToken: created.token,
+    });
+  });
+
+  it("an unknown token never reaches the CP", async () => {
+    const res = await anonymous().inviteAccountStatus({ token: "nope" });
+    expect(res).toEqual({ hasAccount: null });
+    expect(callsTo("/internal/invites/account-status")).toHaveLength(0);
+  });
+
+  it("a CP refusal, an odd answer or a failure is null: no hint", async () => {
+    const created = await invite("hank@example.com");
+    for (const answer of [
+      { status: 404, body: { error: "Invite not found" } },
+      { status: 200, body: { hasAccount: "yes" } },
+      { status: 500, body: {} },
+    ]) {
+      cp.answers["/internal/invites/account-status"] = answer;
+      expect(
+        await anonymous().inviteAccountStatus({ token: created.token })
+      ).toEqual({ hasAccount: null });
+    }
+  });
+});

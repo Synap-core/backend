@@ -437,6 +437,43 @@ export async function emailInvite(input: {
   return sendCpInviteEmail(cpUrl, body);
 }
 
+/**
+ * Does the address this invite is for already have a Synap Cloud account?
+ * Asked of the Control Plane from the pod's SERVER with the invite it holds
+ * (`/internal/invites/account-status`: only the calling pod's own pending
+ * invite is answered, one uniform 404 otherwise). The invite page uses it to
+ * send a newcomer to sign-up (`prompt=create`) and a returning person to
+ * sign-in. At most `ACCOUNT_STATUS_TIMEOUT_MS`; any failure, refusal or odd
+ * answer is `null` (no prompt: the person lands on sign-in). Nothing here
+ * logs the token, the email or the answer.
+ */
+export const ACCOUNT_STATUS_TIMEOUT_MS = 2000;
+export async function askCpInviteAccountStatus(
+  inviteToken: string
+): Promise<boolean | null> {
+  const cpUrl = config.server.controlPlaneUrl;
+  if (!cpUrl) return null;
+  try {
+    const auth = await podCpAuthHeaders({
+      purpose: "invites",
+      legacy: "internal-key",
+      controlPlaneUrl: cpUrl,
+    });
+    if (!auth) return null;
+    const res = await fetch(`${cpUrl}/internal/invites/account-status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...auth.headers },
+      body: JSON.stringify({ ...podSubdomainClaim(), inviteToken }),
+      signal: AbortSignal.timeout(ACCOUNT_STATUS_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { hasAccount?: unknown };
+    return typeof body.hasAccount === "boolean" ? body.hasAccount : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function notifyCpInviteSync(input: {
   type: "workspace" | "pod";
   inviteToken: string;

@@ -191,6 +191,12 @@ export async function joinWithSynapCloud(
      * checks the verified email at the end.
      */
     email?: string;
+    /**
+     * `create`: the Control Plane says this address has no Synap Cloud
+     * account, so its sign-in opens on sign-up. Only a hint (Kratos v1.3.1
+     * passes `prompt` upstream); anything else, or none, lands on sign-in.
+     */
+    prompt?: "create";
   },
   deps: JoinDeps
 ): Promise<JoinOutcome> {
@@ -204,7 +210,14 @@ export async function joinWithSynapCloud(
     method: "oidc",
     provider: "cp",
     csrf_token: csrf(started),
-    ...(hint ? { upstream_parameters: { login_hint: hint } } : {}),
+    ...(hint
+      ? {
+          upstream_parameters: {
+            login_hint: hint,
+            ...(input.prompt === "create" ? { prompt: "create" } : {}),
+          },
+        }
+      : {}),
     transient_payload: { invite_token: input.token },
   });
   if (sent.kind === "redirect") return { kind: "redirect", to: sent.to };

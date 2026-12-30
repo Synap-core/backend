@@ -96,6 +96,7 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  askCpInviteAccountStatus,
   emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
@@ -1743,6 +1744,28 @@ export const inviteProcedures = {
         removedFromWorkspaces: removed.length,
         totalWorkspaces: toRemove.length,
         errors,
+      };
+    }),
+
+  /**
+   * Whether the invited address has a Synap Cloud account, for the invite
+   * page's "Continue with Synap Cloud" (sign-up for a newcomer, sign-in for a
+   * returning person). Only the token's holder can ask, only for a live
+   * pod/workspace invite (the kinds the Control Plane records); anything else,
+   * and any Control Plane failure, is `{ hasAccount: null }`: no hint, the
+   * person lands on sign-in. The Control Plane answers the calling pod about
+   * its own invite only. Never logged.
+   */
+  inviteAccountStatus: publicProcedure
+    .input(z.object({ token: z.string().min(1).max(512) }))
+    .query(async ({ input }) => {
+      const invite = await findInviteByToken(input.token);
+      const live =
+        invite !== undefined &&
+        (invite.type === "pod" || invite.type === "workspace") &&
+        invite.expiresAt >= new Date();
+      return {
+        hasAccount: live ? await askCpInviteAccountStatus(input.token) : null,
       };
     }),
 
