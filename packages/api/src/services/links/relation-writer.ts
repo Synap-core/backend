@@ -57,6 +57,7 @@ import {
   resolveWorkspacePlacement,
   type db,
   type EventRepository,
+  liveRelationWhere,
 } from "@synap/database";
 import { entities, proposals, relations } from "@synap/database/schema";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
@@ -666,6 +667,7 @@ export async function writeRelationThroughDoor(
           eq(relations.sourceEntityId, input.sourceEntityId),
           eq(relations.targetEntityId, input.targetEntityId),
           eq(relations.type, input.type),
+          liveRelationWhere(),
           relationWorkspaceId
             ? eq(relations.workspaceId, relationWorkspaceId)
             : and(
@@ -749,7 +751,8 @@ async function writePropertyProjection(
     where: and(
       eq(relations.sourceEntityId, request.sourceEntityId),
       eq(relations.targetEntityId, request.targetEntityId),
-      eq(relations.type, request.type)
+      eq(relations.type, request.type),
+      liveRelationWhere()
     ),
   });
   if (existing) return { status: "exists" };

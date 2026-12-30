@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const holder = vi.hoisted(() => ({ db: undefined as unknown }));
 
@@ -58,18 +59,6 @@ const PROPOSAL = randomUUID();
 const CREATED = randomUUID();
 const CREATING_PROPOSAL = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 let client: PGlite;
 beforeAll(async () => {
   client = new PGlite();
@@ -79,7 +68,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await client.exec(ddlFor(t));
+  for (const t of byName.values()) await client.exec(pgliteTableDdl(t));
   await client.query(
     // `state` said: the hand-built DDL carries no column default (the real
     // column is NOT NULL DEFAULT 'active'), and the door's undo removes ACTIVE

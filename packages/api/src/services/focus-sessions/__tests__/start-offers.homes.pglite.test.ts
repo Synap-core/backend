@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -52,7 +53,7 @@ vi.mock("../../discover/open-goals.js", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
   projects,
@@ -74,18 +75,6 @@ const OTHER = "user-2";
 const AGENT = randomUUID();
 const CWD = "/Users/someone/code/synap";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -160,7 +149,7 @@ beforeAll(async () => {
     channelMembers,
     relations,
   ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
   await project(P.synap, USER, "Synap");
   await project(P.brand, USER, "Brand studio");
