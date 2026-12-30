@@ -49,6 +49,7 @@ import {
   enqueueDecision,
   ghTransport,
   greenSince,
+  hasMarker,
   headCiSince,
   holdOf,
   markHolders,
@@ -1336,6 +1337,12 @@ let perm;
 if ((perm = /collaborators\\/([^/]+)\\/permission$/.exec(path))) say({ permission: (data.permissions || {})[perm[1]] || "read" });
 if (method === "POST" && path.endsWith("/check-runs")) say({ id: 1 });
 if (method === "POST" && /issues\\/\\d+\\/comments$/.test(path)) say({ id: 1 });
+let th;
+if ((th = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments\\?per_page=100&page=(\\d+)$/.exec(path))) {
+  if ((data.unreadableThread || []).includes(Number(th[1]))) die("gh: HTTP 502");
+  say(th[2] === "1" ? ((data.thread || {})[th[1]] || []) : []);
+}
+if (path.startsWith("search/issues")) say({ items: data.search || [] });
 let m;
 if (method === "PUT" && (m = /pulls\\/(\\d+)\\/update-branch$/.exec(path))) {
   if ((data.refuseUpdate || []).includes(Number(m[1]))) die("gh: refusing to allow a GitHub App to create or update workflow \`.github/workflows/ci.yml\` without \`workflows\` permission (HTTP 403)");
@@ -2978,12 +2985,22 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
     updated_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
   });
   const data = (over: Pr = {}, files: Pr = {}) => ({
+    search: [
+      closed(10, "fix(import): one", 3),
+      closed(11, "fix(import): two", 9),
+    ].map((r) => ({
+      number: r.number,
+      title: r.title,
+      closed_at: r.merged_at,
+      pull_request: { merged_at: r.merged_at },
+    })),
     prs: [
       pr({
         number: 1,
         id: "PR_1",
         headRefOid: sha("1"),
         title: "fix(import): a third one",
+        createdAt: new Date(NOW - 60_000).toISOString(),
         ...over,
       }),
     ],
@@ -3032,6 +3049,7 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
     const named = await bot({
       ...data({ body: "Fixes-finding: 630ff4f7" }),
       merged: [],
+      search: [],
     });
     expect(comments(named.calls)).toHaveLength(0);
     const feat = await bot(data({ title: "feat(import): a" }));
@@ -3044,6 +3062,71 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
       })
     );
     expect(comments(bumped.calls)).toHaveLength(0);
+  });
+
+  it("a PR long open that names its problem costs no history read, pass after pass", async () => {
+    const old = data({
+      body: "Fixes-finding: 630ff4f7",
+      createdAt: new Date(NOW - 5 * 3_600_000).toISOString(),
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      const r = await bot(old);
+      expect(comments(r.calls)).toHaveLength(0);
+      expect(
+        r.calls.filter((c) => c.args.join(" ").includes("search/issues"))
+      ).toHaveLength(0);
+    }
+  });
+
+  it("a marker far back in a long thread is found: said once, never twice", async () => {
+    const marker = {
+      body: `${FIX_NAMES_MARKER}\nearlier`,
+      createdAt: "2026-10-01T00:00:00Z",
+    };
+    const long = {
+      comments: {
+        totalCount: 120,
+        nodes: Array.from({ length: 50 }, (_, i) => ({
+          body: `c${i}`,
+          createdAt: "2026-10-29T10:00:00Z",
+        })),
+      },
+    };
+    const told = await bot({ ...data(long), thread: { 1: [marker] } });
+    expect(comments(told.calls)).toHaveLength(0);
+    const unread = await bot({ ...data(long), unreadableThread: [1] });
+    expect(comments(unread.calls)).toHaveLength(0);
+    const untold = await bot({ ...data(long), thread: { 1: [{ body: "x" }] } });
+    expect(comments(untold.calls)).toHaveLength(1);
+  });
+
+  it("the Companion comment reads the same way (one reader, hasMarker)", () => {
+    const gh = (thread: Pr[] | null) => ({
+      rest: () => {
+        if (!thread) throw new Error("502");
+        return thread;
+      },
+    });
+    const nodes = Array.from({ length: 50 }, () => ({ body: "x" }));
+    const long = { number: 1, comments: { totalCount: 80, nodes } };
+    const m = COMPANION_MARKER;
+    expect(hasMarker(gh([{ body: `${m} hi` }]), "o/r", long, m, "t")).toBe(
+      true
+    );
+    expect(hasMarker(gh([{ body: "no" }]), "o/r", long, m, "t")).toBe(false);
+    expect(hasMarker(gh(null), "o/r", long, m, "t")).toBe(true);
+    // a short thread is the listing: no read at all
+    const short = { number: 1, comments: { totalCount: 50, nodes } };
+    expect(hasMarker(gh(null), "o/r", short, m, "t")).toBe(false);
+    expect(
+      hasMarker(
+        gh(null),
+        "o/r",
+        { number: 1, comments: { totalCount: 1, nodes: [{ body: m }] } },
+        m,
+        "t"
+      )
+    ).toBe(true);
   });
 
   it("a dry run writes no comment", async () => {

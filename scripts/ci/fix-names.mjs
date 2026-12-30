@@ -16,6 +16,9 @@
  * holds nothing. Dependabot PRs are left out by the caller; merge-queue runs
  * are not open PRs, so the bot never sees them.
  *
+ * Cost: see {@link NEW_WINDOW_MS} and {@link CALL_CAP}. The body check is
+ * free and runs every pass; the history is read only for a PR new to the bot.
+ *
  * Two parts, said together, once:
  *  1. A PR titled `fix...` whose body has no `Fixes-finding:` line, no
  *     `Fixes-report:` line and no `Fixes-finding: none (<reason>)`.
@@ -49,10 +52,19 @@ export const SAME_SUBJECT_DAYS = 30;
 export const SAME_SUBJECT_MIN = 2;
 /** A fix that changes more source files than this shares files by chance. */
 export const SAME_SUBJECT_MAX_FILES = 6;
-/** Pages of closed PRs read for the history (100 a page); about 16 cover 30 days. */
-const HISTORY_MAX_PAGES = 25;
-/** Earlier same-scope fixes whose files are read. */
-const HISTORY_MAX_CANDIDATES = 40;
+/**
+ * COST. The repeat part reads the history, which costs calls; the bot runs
+ * about 23 passes an hour. So it is judged only for a PR new to the bot
+ * (created or made ready in the last {@link NEW_WINDOW_MS}); any other PR gets
+ * the free check on its body alone. One pass spends at most
+ * {@link CALL_CAP} calls on it and then stops quietly.
+ */
+export const NEW_WINDOW_MS = 3_600_000;
+export const CALL_CAP = 80;
+/** Search results read for a scope (100 a page). */
+const SEARCH_MAX_PAGES = 3;
+/** Earlier same-scope fixes (the newest) whose files are read. */
+const HISTORY_MAX_CANDIDATES = 20;
 /** The most of a body that is read. */
 const BODY_MAX = 65_536;
 
@@ -165,7 +177,7 @@ To find the problem, search the pod before writing a new finding: \`synap ask "<
       `This subject was already fixed ${repeats.length} times in the last ${SAME_SUBJECT_DAYS} days (same scope, same source file):
 ${repeats.map((r) => `- #${r.number} ${oneLine(r.title)} (\`${r.shared}\`)`).join("\n")}
 
-A third fix on one subject should become a rule in the product. Add the check that makes the fault impossible (a test, a type, a lint rule, a tripwire) and name it in a line \`Guard: <the check>\`, or say why there is none: \`Guard: none (<why not>)\`.`
+A third fix on one subject should become a rule in the product. Add the check that makes the fault impossible (a test, a type, a lint rule, a tripwire) and name it in a line \`Guard: <the check>\`, or say why there is none: \`Guard: none (<why not>)\`. When the earlier fixes are about something else in the same file, write \`Guard: none (different fault)\`.`
     );
   parts.push(
     "A warning only: nothing is blocked, and the merge bot says this once. (scripts/ci/fix-names.mjs.)"
@@ -181,101 +193,143 @@ function oneLine(s) {
     .slice(0, 100);
 }
 
+class CapReached extends Error {}
+
+/** Was this PR created, or made ready for review, in the last {@link NEW_WINDOW_MS}? */
+export function isNewToTheBot(pr, now) {
+  const at = (v) => {
+    const t = Date.parse(v ?? "");
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const ready = pr?.readied?.nodes?.[0]?.createdAt;
+  return Math.max(at(pr?.createdAt), at(ready)) > now - NEW_WINDOW_MS;
+}
+
+/** A GET that spends from this pass's budget; past the cap it throws {@link CapReached}. */
+function reader(gh, token, cache) {
+  cache.budget ??= { left: CALL_CAP };
+  return (path) => {
+    if (cache.budget.left <= 0) throw new CapReached("call cap");
+    cache.budget.left--;
+    return gh.rest(path, { token });
+  };
+}
+
 /**
- * The merged `fix` PRs of the last {@link SAME_SUBJECT_DAYS} days that have a
- * scope, newest first: `{ number, title, scope, mergedAt }`. One listing of
- * closed PRs, 100 a page, newest-updated first (a merged PR was updated at or
- * after its merge, so a page with nothing updated in the window ends it).
- * Throws when the listing cannot be read.
+ * The merged `fix` PRs of the last {@link SAME_SUBJECT_DAYS} days with this
+ * scope, newest first: `{ number, title, scope, mergedAt }`. One search of
+ * merged PRs by title (100 a page, at most {@link SEARCH_MAX_PAGES} pages);
+ * a search matches words, so each hit is checked against the scope again.
+ * A scope with a character a search cannot take returns []. Throws when the
+ * search cannot be read.
  */
-export function listRecentFixes(gh, repo, token, now) {
+export function listScopeFixes(read, repo, scope, now) {
+  if (!/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(scope)) return [];
   const since = now - SAME_SUBJECT_DAYS * 86_400_000;
+  const day = new Date(since).toISOString().slice(0, 10);
+  const q = encodeURIComponent(
+    `repo:${repo} is:pr is:merged base:main merged:>=${day} in:title fix ${scope}`
+  );
   const out = [];
-  for (let page = 1; page <= HISTORY_MAX_PAGES; page++) {
-    const rows = gh.rest(
-      `repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=${page}`,
-      { token }
+  for (let page = 1; page <= SEARCH_MAX_PAGES; page++) {
+    const res = read(
+      `search/issues?q=${q}&per_page=100&page=${page}&sort=updated&order=desc`
     );
-    if (!Array.isArray(rows)) throw new Error("closed PRs: not a list");
-    for (const p of rows) {
-      const merged = Date.parse(p?.merged_at ?? "");
-      const scope = fixScope(p?.title);
-      if (merged >= since && isFixTitle(p.title) && scope)
+    const items = res?.items;
+    if (!Array.isArray(items)) throw new Error("search: no items");
+    for (const p of items) {
+      const merged = Date.parse(
+        p?.pull_request?.merged_at ?? p?.closed_at ?? ""
+      );
+      if (merged >= since && isFixTitle(p.title) && fixScope(p.title) === scope)
         out.push({ number: p.number, title: p.title, scope, mergedAt: merged });
     }
-    const live = rows.some((p) => {
-      const t = Date.parse(p?.updated_at ?? "");
-      return Number.isNaN(t) || t >= since;
-    });
-    if (rows.length < 100 || !live) break;
+    if (items.length < 100) break;
   }
   return out.sort((a, b) => b.mergedAt - a.mergedAt);
 }
 
 /** A PR's source files (first page of 100; a PR with a full page is too big to be a small fix: null). */
-function readSourceFiles(gh, repo, number, token) {
+function readSourceFiles(read, repo, number) {
   try {
-    const batch = gh.rest(
-      `repos/${repo}/pulls/${number}/files?per_page=100&page=1`,
-      { token }
+    const batch = read(
+      `repos/${repo}/pulls/${number}/files?per_page=100&page=1`
     );
     if (!Array.isArray(batch) || batch.length >= 100) return null;
     return sourceFiles(batch.map((f) => f?.filename).filter(Boolean));
-  } catch {
+  } catch (e) {
+    if (e instanceof CapReached) throw e;
     return null;
   }
 }
 
 /**
  * The earlier fixes of `pr`'s subject, or [] (no scope, no source file, too
- * big, or the history cannot be read: logged, never a failure). `cache` is
- * shared by one pass: the closed listing and the files are read once.
+ * big, the cap reached, or the history cannot be read: logged, never a
+ * failure). `cache` is shared by one pass: the search and the files are read
+ * once, and the call budget is one per pass.
  */
 export function readRepeats(gh, repo, pr, { token, now, log, cache }) {
   const scope = fixScope(pr.title);
   if (!scope) return [];
-  const mine = readSourceFiles(gh, repo, pr.number, token);
-  if (!mine?.length || mine.length > SAME_SUBJECT_MAX_FILES) return [];
+  const read = reader(gh, token, cache);
   try {
-    cache.fixes ??= listRecentFixes(gh, repo, token, now);
+    const mine = readSourceFiles(read, repo, pr.number);
+    if (!mine?.length || mine.length > SAME_SUBJECT_MAX_FILES) return [];
+    cache.fixes ??= new Map();
+    if (!cache.fixes.has(scope))
+      cache.fixes.set(scope, listScopeFixes(read, repo, scope, now));
+    cache.files ??= new Map();
     const history = [];
     for (const f of cache.fixes
-      .filter((x) => x.scope === scope && x.number !== pr.number)
+      .get(scope)
+      .filter((x) => x.number !== pr.number)
       .slice(0, HISTORY_MAX_CANDIDATES)) {
-      cache.files ??= new Map();
       if (!cache.files.has(f.number))
-        cache.files.set(f.number, readSourceFiles(gh, repo, f.number, token));
+        cache.files.set(f.number, readSourceFiles(read, repo, f.number));
       const files = cache.files.get(f.number);
       if (files) history.push({ ...f, files });
     }
     return sameSubjectFixes({ scope, files: mine, history });
   } catch (e) {
     log(
-      `::warning::#${pr.number}: could not read the last ${SAME_SUBJECT_DAYS} days of fixes (${e.message}); no repeat check`
+      e instanceof CapReached
+        ? `#${pr.number}: this pass spent its ${CALL_CAP} calls on repeat checks; no repeat check now`
+        : `::warning::#${pr.number}: could not read the last ${SAME_SUBJECT_DAYS} days of fixes (${e.message}); no repeat check`
     );
     return [];
   }
 }
 
+/** Was the comment with this marker already posted? The default reader looks at the PR's own comment nodes. */
+function toldBy(pr, marker) {
+  return (pr.comments?.nodes ?? []).some((c) =>
+    String(c?.body ?? "").startsWith(marker)
+  );
+}
+
 /**
- * Warn a `fix` PR once. `skip(pr)` names the PRs left out (Dependabot).
- * A failed comment is only logged. Returns true when it commented (or would).
+ * Warn a `fix` PR once. `skip(pr)` names the PRs left out (Dependabot);
+ * `hasMarker(pr, marker)` is the bot's one reader of "already said"
+ * (merge-bot.mjs hasMarker; it looks past the comments the listing holds).
+ * The body is checked on every pass (free); the repeat part only for a PR
+ * new to the bot. A failed comment is only logged. Returns true when it
+ * commented (or would).
  */
 export function sayFixNames(
   gh,
   repo,
   pr,
-  { dryRun, token, readToken, log, now, cache, skip }
+  { dryRun, token, readToken, log, now, cache, skip, hasMarker }
 ) {
   if (!isFixTitle(pr.title) || skip?.(pr) || pr.isInMergeQueue) return false;
-  const told = (pr.comments?.nodes ?? []).some((c) =>
-    String(c?.body ?? "").startsWith(FIX_NAMES_MARKER)
-  );
-  if (told) return false;
   const needsName = !namesItsProblem(pr.body);
-  const repeats = hasGuardLine(pr.body)
-    ? []
-    : readRepeats(gh, repo, pr, { token: readToken, now, log, cache });
+  const fresh = !hasGuardLine(pr.body) && isNewToTheBot(pr, now);
+  if (!needsName && !fresh) return false;
+  if ((hasMarker ?? toldBy)(pr, FIX_NAMES_MARKER)) return false;
+  const repeats = fresh
+    ? readRepeats(gh, repo, pr, { token: readToken, now, log, cache })
+    : [];
   if (!needsName && !repeats.length) return false;
   if (dryRun) {
     log(

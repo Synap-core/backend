@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { parseKeyedIdLines } from "../../packages/types/src/automations/keyed-id-lines.ts";
 import {
   FIX_NAMES_MARKER,
+  CALL_CAP,
   SAME_SUBJECT_MAX_FILES,
   fixNamesComment,
   fixScope,
@@ -253,9 +254,18 @@ function fakeGh(rows: Row[], files: Record<number, string[]>, fail = false) {
         return { id: 1 };
       }
       reads.push(path);
-      if (path.includes("pulls?state=closed")) {
+      if (path.startsWith("search/issues")) {
         if (fail) throw new Error("HTTP 502");
-        return /page=1$/.test(path) ? rows : [];
+        return /page=1&/.test(path)
+          ? {
+              items: rows.map((r) => ({
+                number: r.number,
+                title: r.title,
+                closed_at: r.merged_at,
+                pull_request: { merged_at: r.merged_at },
+              })),
+            }
+          : { items: [] };
       }
       const m = /pulls\/(\d+)\/files/.exec(path);
       if (m)
@@ -277,6 +287,7 @@ const pr = (over: Record<string, unknown> = {}) => ({
   number: 100,
   title: "fix(import): a third one",
   body: "What.\n",
+  createdAt: day(0),
   author: { login: "someone" },
   comments: { nodes: [] },
   ...over,
@@ -357,7 +368,7 @@ describe("fix-names: the warning, once, on a `fix` PR", () => {
     const g = fakeGh(HISTORY, FILES);
     const body = "Fixes-finding: 630ff4f7\nGuard: none (a one-off)";
     expect(sayFixNames(g, "o/r", pr({ body }), ctx().c)).toBe(false);
-    expect(g.reads.filter((p) => p.includes("state=closed"))).toEqual([]);
+    expect(g.reads.filter((p) => p.startsWith("search/issues"))).toEqual([]);
   });
   it("without a scope the history is not read", () => {
     const g = fakeGh(HISTORY, FILES);
@@ -386,7 +397,73 @@ describe("fix-names: the warning, once, on a `fix` PR", () => {
     expect(g.posted).toEqual([]);
     expect(x.lines.join("\n")).toContain("#100 WOULD be told");
   });
-  it("one pass reads the closed PRs and each PR's files once", () => {
+  it("a PR that is not new to the bot, and names its problem, costs no read at all, on every pass", () => {
+    const g = fakeGh(HISTORY, FILES);
+    const { c } = ctx();
+    const old = pr({
+      body: "Fixes-finding: 630ff4f7",
+      createdAt: new Date(NOW - 2 * 3_600_000).toISOString(),
+    });
+    for (let pass = 0; pass < 3; pass++)
+      expect(sayFixNames(g, "o/r", old, c)).toBe(false);
+    expect(g.reads).toEqual([]);
+  });
+  it("made ready in the last hour counts as new, created long ago", () => {
+    const g = fakeGh(HISTORY, FILES);
+    const body = "Fixes-finding: 630ff4f7";
+    const longAgo = new Date(NOW - 9 * 86_400_000).toISOString();
+    expect(
+      sayFixNames(g, "o/r", pr({ body, createdAt: longAgo }), ctx().c)
+    ).toBe(false);
+    expect(g.reads).toEqual([]);
+    const ready = { nodes: [{ createdAt: day(0) }] };
+    expect(
+      sayFixNames(
+        g,
+        "o/r",
+        pr({ body, createdAt: longAgo, readied: ready }),
+        ctx().c
+      )
+    ).toBe(true);
+  });
+  it("one pass spends at most its call cap on repeat checks, then stops quietly", () => {
+    const g = fakeGh(HISTORY, FILES);
+    const x = ctx({ cache: { budget: { left: 3 } } });
+    // own files 1 + search 1 + one candidate's files 1, then the cap
+    expect(
+      sayFixNames(g, "o/r", pr({ body: "Fixes-finding: 630ff4f7" }), x.c)
+    ).toBe(false);
+    expect(g.reads).toHaveLength(3);
+    expect(x.lines.join("\n")).toContain("calls on repeat checks");
+    expect(x.lines.join("\n")).not.toContain("::warning");
+    // a second new PR in the same pass reads nothing more
+    expect(
+      sayFixNames(
+        g,
+        "o/r",
+        pr({ number: 101, body: "Fixes-finding: 630ff4f7" }),
+        x.c
+      )
+    ).toBe(false);
+    expect(g.reads).toHaveLength(3);
+    expect(CALL_CAP).toBeLessThanOrEqual(80);
+  });
+  it("a cap reached still gives the name warning", () => {
+    const g = fakeGh(HISTORY, FILES);
+    expect(
+      sayFixNames(g, "o/r", pr(), ctx({ cache: { budget: { left: 0 } } }).c)
+    ).toBe(true);
+    expect(g.posted[0]).toContain("Fixes-finding: <id>");
+    expect(g.posted[0]).not.toContain("already fixed");
+  });
+  it("the comment says how to wave off a repeat about another fault", () => {
+    const c = fixNamesComment({
+      needsName: false,
+      repeats: [{ number: 1, title: "t", shared: "a.ts" }],
+    });
+    expect(c).toContain("Guard: none (different fault)");
+  });
+  it("one pass reads the search and each PR's files once", () => {
     const g = fakeGh(HISTORY, FILES);
     const { c } = ctx();
     const read = (number: number) =>
@@ -398,7 +475,9 @@ describe("fix-names: the warning, once, on a `fix` PR", () => {
       });
     read(100);
     read(101);
-    expect(g.reads.filter((p) => p.includes("state=closed"))).toHaveLength(1);
+    expect(g.reads.filter((p) => p.startsWith("search/issues"))).toHaveLength(
+      1
+    );
     expect(g.reads.filter((p) => p.includes("pulls/10/files"))).toHaveLength(1);
   });
 });
