@@ -558,6 +558,15 @@ describe("the pod's settings decide an agent's cell", () => {
   });
 
   type Who = { asUser: string; agentUserId: string };
+  /** The hub tRPC context an agent's key gets. */
+  const hubContext = (who: Who) =>
+    ({
+      authenticated: true as const,
+      userId: who.asUser,
+      agentUserId: who.agentUserId,
+      apiKeyId: randomUUID(),
+      scopes: ["hub-protocol.read", "hub-protocol.write"],
+    }) as unknown as Context;
   type Reply = {
     status?: string;
     proposalId?: string;
@@ -594,12 +603,7 @@ describe("the pod's settings decide an agent's cell", () => {
           agentUserId: who.agentUserId,
           apiKeyScopes: ["mcp.write"],
           caller: {
-            views: hubViewsRouter.createCaller({
-              authenticated: true as const,
-              userId: who.asUser,
-              agentUserId: who.agentUserId,
-              scopes: ["hub-protocol.read", "hub-protocol.write"],
-            } as unknown as Context),
+            views: hubViewsRouter.createCaller(hubContext(who)),
           } as unknown as McpToolContext["caller"],
           lensCaller: {} as McpToolContext["lensCaller"],
           workspaceAccessible: true,
@@ -616,12 +620,7 @@ describe("the pod's settings decide an agent's cell", () => {
     runWithActingAgent(who.agentUserId, () =>
       runWithGrant(AI_PRESET, async () => {
         const res = await hubWidgetDefinitionsRouter
-          .createCaller({
-            authenticated: true as const,
-            userId: who.asUser,
-            agentUserId: who.agentUserId,
-            scopes: ["hub-protocol.write"],
-          } as unknown as Context)
+          .createCaller(hubContext(who))
           .upsertWidgetDef({
             userId: who.asUser,
             workspaceId: WS,
@@ -806,7 +805,7 @@ describe("the pod's settings decide an agent's cell", () => {
       expect(await cellAt(`tile-never-${key}`)).toEqual(WRITTEN);
       expect(reply.placement).toMatchObject({
         status: "not_placed",
-        message: expect.stringContaining("was not added"),
+        message: expect.stringMatching(/was not added.*DENIED_BY_RULE/),
       });
       expect(await tiles()).toEqual([]);
       expect(await viewProposals()).toHaveLength(0);
