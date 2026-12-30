@@ -636,9 +636,16 @@ export const widgetDefinitionsRouter = router({
           minSize: input.minSize,
           userId,
         };
+        // The one write of this door, in the caller's transaction or its own.
+        const write = (tx?: DefineCellInput["tx"]) =>
+          defineCell({
+            ...cell,
+            contentKind: input.contentKind,
+            ...(tx ? { tx } : {}),
+          });
         const { expectedUpdatedAt } = input;
         if (expectedUpdatedAt === undefined) {
-          await defineCell(cell);
+          await write();
         } else {
           const db = await getDb();
           const written = await db.transaction(async (tx) => {
@@ -661,7 +668,7 @@ export const widgetDefinitionsRouter = router({
                 cause: { reasonCode: "CELL_CHANGED_MEANWHILE" },
               });
             }
-            return await defineCell({ ...cell, tx });
+            return await write(tx);
           });
           emitCellWritten(written, cell);
         }
