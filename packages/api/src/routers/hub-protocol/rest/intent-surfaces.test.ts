@@ -205,6 +205,35 @@ describe("Hub REST intent-surface reads", () => {
     ]);
   });
 
+  it("lens-page: classes reaches the page read; an unknown one is a 400 naming the valid ones", async () => {
+    const caps = { ...LENS_PAGE_READ_CAPS };
+    expect(
+      (
+        await app().request(
+          `/attention/lens-page?classes=happening,produced,happened`
+        )
+      ).status
+    ).toBe(200);
+    expect(h.calls).toEqual([
+      {
+        proc: "signals.list",
+        input: {
+          lens: "page",
+          caps,
+          classes: ["happening", "produced", "happened"],
+        },
+      },
+    ]);
+    for (const bad of ["happening,nope", "", "happening,"]) {
+      const res = await app().request(`/attention/lens-page?classes=${bad}`);
+      expect(res.status, bad).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain(
+        "blocking, happening, produced, proposed, happened"
+      );
+    }
+    expect(h.calls).toHaveLength(1);
+  });
+
   it("lens-page: a bad scope or since is a 400 and reaches nothing; no read scope is a 403", async () => {
     expect(
       (await app().request(`/attention/lens-page?trackId=nope`)).status
