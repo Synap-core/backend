@@ -144,7 +144,10 @@ function changedFieldNames(
   return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
-/** `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`). */
+/**
+ * `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`),
+ * the summary with it. A revise cannot plant them: `keepGoalRequest` drops both.
+ */
 function saysMoreThanTheGoal(payload: unknown): boolean {
   if (!payload || typeof payload !== "object") return false;
   const { movesTo, subProject } = payload as Record<string, unknown>;
@@ -254,7 +257,7 @@ export function proposalHeading(
   // the import of a process's app (`playbook_app`) keeps the generic title.
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
-  const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  const saves = capture ? captureTitle(capture) : null;
   // An import says how many files it brings in ("Import 239 files"), never
   // the capture's word it shares a type with (`./import.ts`).
   const imported =
