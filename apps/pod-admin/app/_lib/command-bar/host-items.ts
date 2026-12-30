@@ -10,7 +10,7 @@
  *     page of its own (a saved view, a document). Listed with nothing typed,
  *     their pins first, at most `COMMAND_BAR_HOST_REST_MAX`. A person with
  *     none gets no section: nothing is made up for them.
- *   - Making a cell (`/make`), and the cells kept on the pod, by name.
+ *   - The cells kept on the pod, by name; each opens on its own page.
  *   - On `/desktop/palette`, what the computer offers (its open windows, tile,
  *     settings), first, and at rest in part of the same room.
  */
@@ -44,8 +44,6 @@ export interface HostItemsWords {
   themeKeywords: string[];
   apps: string;
   pinned: string;
-  makeCell: string;
-  makeCellKeywords: string[];
   cells: string;
 }
 
@@ -164,19 +162,6 @@ export function hostItems({
     );
   }
 
-  const group = cut(words.cells, L.group);
-  add(
-    {
-      id: "cell:make",
-      kind: "action",
-      label: cut(words.makeCell, L.label),
-      group,
-      icon: "sparkles",
-      keywords: words.makeCellKeywords,
-    },
-    { kind: "page", href: "/make" }
-  );
-
   const rest = () =>
     atRest++ < COMMAND_BAR_HOST_REST_MAX
       ? { atRest: true, section: cut(words.apps, L.section) }
@@ -220,7 +205,7 @@ export function hostItems({
         id: `cell:${cell.typeKey}`,
         kind: "place",
         label: cut(cell.name, L.label),
-        group,
+        group: cut(words.cells, L.group),
         icon: "box",
       },
       {

@@ -212,7 +212,7 @@ export function ReceiverShell({
  * the reader this is a Synap page, which is the minimum a decision surface
  * reached from an email owes them.
  */
-export function ReceiverHeader({
+function ReceiverHeader({
   podHost,
   identity,
   canGoHome = false,

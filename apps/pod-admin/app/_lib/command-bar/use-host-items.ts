@@ -13,10 +13,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import type { CommandBarHostItem } from "@synap-core/types/cell-bridge";
-import {
-  buildActionLabel,
-  resolveObjectNounPlural,
-} from "@synap-core/types/vocabulary";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { leaveBy } from "../object/content/leave-holds";
@@ -61,8 +58,6 @@ export function useHostItems(): HostItemsDoor {
           themeKeywords: t("item.theme.keywords").split(","),
           apps: t("item.apps"),
           pinned: t("item.pinned"),
-          makeCell: buildActionLabel({ action: "create", objectKind: "cell" }),
-          makeCellKeywords: t("item.makeCell.keywords").split(","),
           cells: resolveObjectNounPlural("cell"),
         },
       }),

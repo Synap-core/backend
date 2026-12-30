@@ -884,8 +884,6 @@ describe("the bar runs pod admin's items (frame contract 59)", () => {
         themeKeywords: ["theme"],
         apps: "Your apps",
         pinned: "Pinned",
-        makeCell: "Create cell",
-        makeCellKeywords: ["make"],
         cells: "Cells",
       },
     });

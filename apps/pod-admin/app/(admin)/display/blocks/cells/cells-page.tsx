@@ -14,10 +14,7 @@
  * is said under the list with Try again; the built-in cells stay listed
  * (one failure never blanks a page).
  */
-import { Button } from "@heroui/react";
-import { buildActionLabel } from "@synap-core/types/vocabulary";
 import { Blocks, Box } from "lucide-react";
-import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { objectMark } from "../../../../_lib/object/kind-icon";
@@ -110,11 +107,6 @@ function CellsInner() {
         title={t("cells.title")}
         hint={t("cells.hint")}
         count={shown.length}
-        actions={
-          <Button as={Link} href="/make" size="sm" variant="flat" radius="md">
-            {buildActionLabel({ action: "create", objectKind: "cell" })}
-          </Button>
-        }
         loading={cells.custom.isLoading || cells.whereState === "loading"}
         isError={failures.listError}
         onRetry={() => {

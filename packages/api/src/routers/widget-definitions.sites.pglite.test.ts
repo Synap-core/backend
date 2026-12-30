@@ -16,12 +16,6 @@ const h = vi.hoisted(() => ({
   },
   /** What the model answers `generateSource`. */
   model: "",
-  /** What `generateSource` fails with, if it does. */
-  fault: null as unknown,
-  /** The signal the model call was given. */
-  signal: undefined as AbortSignal | undefined,
-  /** How long it was given, for one paid try. */
-  onceWithinMs: undefined as number | undefined,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -45,17 +39,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveIntelligenceService: async () => ({
-    client: {
-      sendMessage: async (request: {
-        signal?: AbortSignal;
-        onceWithinMs?: number;
-      }) => {
-        h.signal = request.signal;
-        h.onceWithinMs = request.onceWithinMs;
-        if (h.fault) throw h.fault;
-        return { content: h.model };
-      },
-    },
+    client: { sendMessage: async () => ({ content: h.model }) },
   }),
 }));
 
@@ -109,8 +93,7 @@ async function call(
   name: string,
   input: unknown,
   ctx: Ctx,
-  origin: string | null = ADMIN,
-  signal?: AbortSignal
+  origin: string | null = ADMIN
 ): Promise<Answer> {
   const res = await fetchRequestHandler({
     endpoint: "/trpc",
@@ -122,7 +105,6 @@ async function call(
         ...(origin ? { origin } : {}),
       },
       body: JSON.stringify(superjson.serialize(input)),
-      signal,
     }),
     createContext: ({ req }) => ({ workspaceId: WS, req, ...ctx }) as never,
   });
@@ -556,7 +538,7 @@ describe("a site no cell may reach, whoever asks", () => {
 });
 
 describe("a save that says which cell it started from", () => {
-  it("the page's two saves, the question then the yes, keep the sites", async () => {
+  it("two saves, the question then the yes, keep the sites", async () => {
     const work = { rendererSource: reads(API), expectedUpdatedAt: null };
     const ask = (await save(work)).error!.cellSites!;
     const yes = {
@@ -565,7 +547,7 @@ describe("a save that says which cell it started from", () => {
     };
     const kept = await save({ ...work, ...yes });
     expect(kept.data).toMatchObject({ externalHosts: [API] });
-    // A change of its code from the page keeps them too.
+    // A change of its code keeps them too.
     const changed = await save({
       rendererSource: `${reads(API)}\n// blue`,
       expectedUpdatedAt: kept.data!.updatedAt,
@@ -612,57 +594,6 @@ describe("a save that says which cell it started from", () => {
 });
 
 describe("generateSource", () => {
-  const ask = () =>
-    call("generateSource", { description: "a random episode" }, PERSON);
-
-  it("names the cell from the first line of its source, or not at all", async () => {
-    h.model = `\`\`\`jsx\n// name: Random episode\n${PLAIN}\n\`\`\``;
-    expect((await ask()).data).toMatchObject({ name: "Random episode" });
-    h.model = `\`\`\`jsx\n${PLAIN}\n// name: too late\n\`\`\``;
-    expect((await ask()).data).toMatchObject({ name: null });
-  });
-
-  it("stops the model when the person's request is dropped", async () => {
-    h.model = PLAIN;
-    const person = new AbortController();
-    await call(
-      "generateSource",
-      { description: "a timer" },
-      PERSON,
-      ADMIN,
-      person.signal
-    );
-    expect(h.signal?.aborted).toBe(false);
-    person.abort();
-    expect(h.signal?.aborted).toBe(true);
-  });
-
-  it("says why it could not, with the code a page can act on", async () => {
-    h.fault = Object.assign(new Error("402"), {
-      failure: { code: "credits_empty", retryable: false },
-    });
-    const empty = await ask();
-    h.fault = Object.assign(new Error("429"), {
-      failure: { code: "rate_limit", retryable: true },
-    });
-    const busy = await ask();
-    h.fault = new DOMException("This operation was aborted", "AbortError");
-    const late = await ask();
-    h.fault = null;
-    expect(empty.error).toMatchObject({
-      code: "PRECONDITION_FAILED",
-      reasonCode: "credits_empty",
-    });
-    // It was given minutes, and one paid try; the page says it may have cost.
-    expect(h.onceWithinMs).toBeGreaterThan(240_000);
-    expect(late.error).toMatchObject({ reasonCode: "timeout" });
-    expect(empty.error!.message).not.toContain("402");
-    expect(busy.error).toMatchObject({
-      code: "SERVICE_UNAVAILABLE",
-      reasonCode: "rate_limited",
-    });
-  });
-
   it("says which sites the source reads, from the source and not from the model's words", async () => {
     h.model = `This cell reads https://harmless.example only.\n\`\`\`jsx\n${reads(API, OTHER, API)}\n\`\`\``;
     const r = await call(

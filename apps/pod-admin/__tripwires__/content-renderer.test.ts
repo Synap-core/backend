@@ -395,9 +395,6 @@ describe("content is drawn, never injected", () => {
         // it, its sessions are listed in Moving): the bundle's
         // `work-map` cell, placed directly (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
-        // Making a cell (`/make`): the cell the person KEPT, drawn as its own
-        // page draws it, one frame per page (`make-cell.shot.dom.test.tsx`).
-        join("app", "make", "make-cell.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
         // The icon picker on a space's or project's header mark: the
         // bundle's `icon-picker` cell, placed directly.
@@ -557,9 +554,6 @@ describe("content is drawn, never injected", () => {
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // Making a cell (`/make`): the code just written, before the person
-        // keeps it, in review mode on sample data (asserted below).
-        join("app", "make", "make-cell.tsx"),
         // The work map on the project's goals page (not the goal page): one
         // frame per page, anchored to the project (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
@@ -619,16 +613,6 @@ describe("content is drawn, never injected", () => {
         ),
       ].sort()
     );
-    // Code nobody kept yet runs once, in review mode, on sample data only.
-    const makeBody =
-      FILES.find((f) => f.path === join("app", "make", "make-cell.tsx"))
-        ?.body ?? "";
-    expect(makeBody.match(/<ModuleCell\b[^>]*>/g)).toEqual([
-      expect.stringContaining("review={ON_SAMPLE}"),
-    ]);
-    expect(makeBody).toMatch(
-      /ON_SAMPLE: CellFrameReview = \{ source: "pod", sample: SAMPLE_READ \}/
-    );
     // Non-vacuity: the door mounts the frame by its name.
     expect(FILES.find((f) => f.path === renderedDoor)?.body).toMatch(
       /<ModuleFrame\b/
@@ -672,8 +656,6 @@ describe("content is drawn, never injected", () => {
         // screen of its map view (`GraphMapView`), one frame per page.
         join("app", "(admin)", "entities", "entity-graph-view.tsx"),
         join("app", "_lib", "beside", "beside-panel.tsx"),
-        // Making a cell: the page of `make-cell.tsx`, one frame at a time.
-        join("app", "make", "page.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),
         join("app", "open", "_views", "playbook-view.tsx"),
