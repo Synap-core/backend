@@ -2083,8 +2083,7 @@ async function evaluatePermission(
           ? {
               ...checked,
               allowed:
-                deleteAnswer.answer === "goes_ahead" &&
-                (checked.allowed || checked.role !== "viewer"),
+                deleteAnswer.answer === "goes_ahead",
             }
           : removes &&
               judged.action !== "delete" &&
