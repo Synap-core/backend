@@ -550,5 +550,13 @@
  *      with why (`page-picture.ts`), on the document's own read floor. A
  *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
  *      the bundle.
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 67;
+export const CELL_BRIDGE_CONTRACT_VERSION = 68;

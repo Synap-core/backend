@@ -174,6 +174,7 @@ import {
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
  * 67 adds the picture of an HTML page (`documents.picture`).
+ * 68 adds a document's comment threads (`comments.threads`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -256,6 +257,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 67: this test's own shape code run in Node (the same script reproduces the
   // recorded 66 hash); CI checks it.
   67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
+  // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
+  68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
 };
 
 describe("the frame contract's version", () => {
@@ -721,5 +724,13 @@ describe("the frame contract at 67", () => {
       "documentId",
       "theme",
     ]);
+  });
+});
+
+describe("the frame contract at 68", () => {
+  it("is at least 68 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+    expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
+    expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });
 });
