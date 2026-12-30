@@ -28,15 +28,19 @@ import {
   db,
   drizzleSql,
   entities,
+  entityFacets,
   eq,
   getDb,
   inArray,
+  isNull,
   playbooks,
+  profiles,
   proposals,
-  resolveStatusMoveTarget,
   UNDECIDED_PROPOSAL_STATUSES,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
+import { entityKindSlugs } from "@synap/jobs/utils/entity-kinds.js";
+import { readPlaybookWorkLeft } from "@synap/jobs/utils/playbook-work-left.js";
 import { workerSpecOfFlow } from "@synap/jobs/utils/worker-backlog-release.js";
 import { isLikelyUUID, readRunSubjectIds } from "@synap-core/types/proposals";
 import {
@@ -44,7 +48,6 @@ import {
   workerStatuses,
 } from "@synap-core/types/workers";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
-import { workLeft } from "../focus-sessions/resolve-binding-rung.js";
 
 type WorkerStart = Pick<
   PlaybookRunWorkerSpec,
@@ -125,10 +128,9 @@ export async function leftWorkerStatus(
 }
 
 /**
- * Which of these things the playbook has no work left on, where each stands on
- * its kind's (or role's) declared path: `workLeft`, the rule the session
- * binding asks. A thing with no declared path, or a playbook that is gone, is
- * not judged.
+ * Which of these things the playbook has no work left on where each stands:
+ * its own status, or the role's for a start on a role (`readPlaybookWorkLeft`,
+ * the rule the `created` start fires by).
  */
 async function withNoWorkLeft(
   playbookId: unknown,
@@ -136,38 +138,37 @@ async function withNoWorkLeft(
   workspaceId: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  if (typeof playbookId !== "string" || !isLikelyUUID(playbookId))
-    return new Set();
-  const [playbook] = await db
-    .select({
-      id: playbooks.id,
-      name: playbooks.name,
-      status: playbooks.status,
-      scope: playbooks.scope,
-      workspaceId: playbooks.workspaceId,
-      subjectProfile: playbooks.subjectProfile,
-      stages: playbooks.stages,
-    })
-    .from(playbooks)
-    .where(eq(playbooks.id, playbookId))
-    .limit(1);
-  if (!playbook) return new Set();
+  const hasWorkAt = await readPlaybookWorkLeft(
+    typeof playbookId === "string" ? playbookId : undefined,
+    workspaceId
+  );
+  if (!hasWorkAt) return new Set();
   const { readSubjectProfile } = await import("./playbook-activators.js");
   const { profileKind } = await readSubjectProfile(profileSlug, workspaceId);
-  const none = new Set<string>();
-  for (const entityId of ids) {
-    const at = await resolveStatusMoveTarget(db, {
-      entityId,
-      workspaceId,
-      ...(profileKind === "role" ? { role: profileSlug } : {}),
-    });
-    if (!at.ok) continue;
-    const { current, lifecycle } = at.target;
-    const path = { current, options: lifecycle.options };
-    if (!workLeft(playbook, { kind: profileSlug, properties: {}, path }))
-      none.add(entityId);
-  }
-  return none;
+  const rows =
+    profileKind === "role"
+      ? await db
+          .select({ id: entityFacets.entityId, status: entityFacets.status })
+          .from(entityFacets)
+          .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+          .where(
+            and(
+              inArray(entityFacets.entityId, [...ids]),
+              eq(profiles.slug, profileSlug),
+              isNull(entityFacets.deletedAt)
+            )
+          )
+      : await db
+          .select({ id: entities.id, status: entities.status })
+          .from(entities)
+          .where(
+            and(inArray(entities.id, [...ids]), isNull(entities.deletedAt))
+          );
+  // A thing that holds the role twice is left while either has work.
+  const open = new Set(
+    rows.filter((r) => hasWorkAt(r.status)).map((r) => r.id)
+  );
+  return new Set(rows.map((r) => r.id).filter((id) => !open.has(id)));
 }
 
 /**
@@ -271,15 +272,16 @@ async function movedOnFor(
 }
 
 /**
- * The undecided requests about this record that concern none of their records
- * any more. `seen` is the request as judged, re-checked in the write that ends
- * it: one a record joined meanwhile is kept.
+ * The undecided requests about this record, for a move on one of these kinds
+ * or roles. It runs on EVERY record's move, so it goes from the playbooks that
+ * work on that kind to THEIR requests, which a rule files under the playbook's
+ * id: `idx_proposals_target` (target_type, target_id) serves it, and another
+ * playbook's requests, waiting or not, are never read. A request that named
+ * its playbook by name only is not found here; its approval still judges it.
  */
-export async function runRequestsMovedOn(
-  entityId: string
-): Promise<Array<{ id: string; seen: string }>> {
+export function requestsAboutQuery(entityId: string, kinds: readonly string[]) {
   const inner = drizzleSql`${proposals.data} -> 'data'`;
-  const waiting = await db
+  return db
     .select({
       id: proposals.id,
       workspaceId: proposals.workspaceId,
@@ -296,17 +298,50 @@ export async function runRequestsMovedOn(
           'subjectId', ${inner} -> 'subjectId',
           'subjectIds', ${inner} -> 'subjectIds'))`,
     })
-    .from(proposals)
+    .from(playbooks)
+    .innerJoin(
+      proposals,
+      and(
+        eq(proposals.targetType, "playbook"),
+        drizzleSql`${proposals.targetId} = ${playbooks.id}::text`
+      )
+    )
     .where(
       and(
+        inArray(
+          drizzleSql<string>`${playbooks.subjectProfile} ->> 'profileSlug'`,
+          [...kinds]
+        ),
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
-        eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         drizzleSql`${proposals.data} ->> 'source' = 'automation'`,
         drizzleSql`(${inner} ->> 'subjectId' = ${entityId}
           OR coalesce(${inner} -> 'subjectIds', '[]'::jsonb) @> jsonb_build_array(${entityId}::text))`
       )
     );
+}
+
+/**
+ * The undecided requests about this record that concern none of their records
+ * any more, read when its kind's status moves, or its `role`'s. `seen` is the
+ * request as judged, re-checked in the write that ends it: one a record joined
+ * meanwhile is kept.
+ */
+export async function runRequestsMovedOn(moved: {
+  entityId: string;
+  role: string | null;
+}): Promise<Array<{ id: string; seen: string }>> {
+  let kinds = moved.role ? [moved.role] : [];
+  if (!moved.role) {
+    const [entity] = await db
+      .select({ type: entities.type, profileId: entities.profileId })
+      .from(entities)
+      .where(eq(entities.id, moved.entityId))
+      .limit(1);
+    if (entity) kinds = await entityKindSlugs(db, entity);
+  }
+  if (kinds.length === 0) return [];
+  const waiting = await requestsAboutQuery(moved.entityId, kinds);
   const out: Array<{ id: string; seen: string }> = [];
   for (const row of waiting) {
     const asked = readRunSubjectIds(

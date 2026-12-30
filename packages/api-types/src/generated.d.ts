@@ -78630,6 +78630,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
@@ -78737,6 +78741,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];

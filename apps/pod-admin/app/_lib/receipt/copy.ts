@@ -75,6 +75,8 @@ export const en = {
   "batchApprove.none": "Nothing approved",
   "batchApprove.failedHint":
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# was no longer needed, so nothing was done for it.} other {# were no longer needed, so nothing was done for them.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
   "batchApprove.unmailedHint":
@@ -142,6 +144,8 @@ export const fr: Catalog<typeof en> = {
   "batchApprove.none": "Aucune demande approuvée",
   "batchApprove.failedHint":
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# n’était plus nécessaire : rien n’a été fait.} other {# n’étaient plus nécessaires : rien n’a été fait.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
   "batchApprove.unmailedHint":

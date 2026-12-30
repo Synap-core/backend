@@ -965,6 +965,12 @@ type ApproveManyItem = {
   relationsFailed?: ProposalExecutorResult["relationsFailed"];
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
+  /**
+   * Set only when the request ended with nothing applied because it was no
+   * longer needed (`applied: "none"`, with why): counted apart from the
+   * approved and the failed. `approveSession` goes on past such a step.
+   */
+  effect?: { applied: "none"; reason: string };
   /** A new invitation's email: did it go — see ProposalExecutorResult. */
   invitation?: ProposalExecutorResult["invitation"];
   /**
@@ -1212,12 +1218,13 @@ async function approveOneOfMany(args: {
       };
     } else if (result.effect?.applied === "none") {
       // Nothing was applied, on purpose, and the executor says why (a request
-      // whose records moved on): its sentence, never a 500.
+      // whose records moved on): nothing went wrong, so it is not a failure,
+      // and `effect` says it is not an approval either.
       return {
         proposalId,
-        success: false,
-        errorCode: "PRECONDITION_FAILED",
-        error: result.effect.reason,
+        success: true,
+        effect: result.effect,
+        refusals: [result.effect.reason],
       };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so

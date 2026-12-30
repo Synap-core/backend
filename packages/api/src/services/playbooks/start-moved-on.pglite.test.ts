@@ -68,6 +68,7 @@ import { proposalEnded } from "@synap-core/types/proposals/ended";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPlaybookExecutors } from "../../routers/proposals/executors/playbook.js";
+import { requestsAboutQuery } from "./start-moved-on.js";
 import { retireMootReactionEffect } from "../reactions/retire-moot-effect.js";
 
 registerPlaybookExecutors();
@@ -126,7 +127,11 @@ async function rule(worker: unknown) {
 }
 
 /** Another playbook on deals, with these stages or starts. */
-async function playbook(over: { stages?: unknown[]; activators?: unknown[] }) {
+async function playbook(over: {
+  kind?: string;
+  stages?: unknown[];
+  activators?: unknown[];
+}) {
   const id = randomUUID();
   await q(
     `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, subject_profile, stages, version, executor, status, created_at, updated_at)
@@ -136,7 +141,7 @@ async function playbook(over: { stages?: unknown[]; activators?: unknown[] }) {
       WS,
       USER,
       JSON.stringify({
-        profileSlug: "deal",
+        profileSlug: over.kind ?? "deal",
         activators: over.activators ?? [],
       }),
       JSON.stringify(over.stages ?? []),
@@ -167,7 +172,7 @@ async function request(
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_by, created_at, updated_at)
      values ($1, 'pending', 'run', 'playbook', $2, $3::jsonb, '[]'::jsonb, '[]'::jsonb, $4, $5, now(), now())`,
-    [id, PB, JSON.stringify(data), WS, USER]
+    [id, data.data.playbookId, JSON.stringify(data), WS, USER]
   );
   return id;
 }
@@ -198,12 +203,17 @@ async function approve(id: string) {
 }
 
 /** Hand the withdrawing rule this record's move, as the reactions job does. */
-async function moved(entityId: string, to: string) {
+async function moved(
+  entityId: string,
+  to: string,
+  role: { slug: string; facetId: string } | null = null
+) {
   const transition = {
     transitionId: randomUUID(),
     subjectType: "entity",
     subjectId: entityId,
-    facetId: null,
+    facetId: role?.facetId ?? null,
+    role: role?.slug ?? null,
     to,
     userId: USER,
     proposalId: null,
@@ -342,6 +352,11 @@ describe("approving a rule's request", () => {
 
   it("a created start on a role reads the role, not the record", async () => {
     const role = { ...CREATED, profileSlug: "lead" };
+    const onLead = await playbook({ kind: "lead" });
+    const ask = (d: string) =>
+      request([d], role, {
+        data: { playbookId: onLead, params: {}, subjectId: d },
+      });
     const attach = async (entityId: string, status: string) =>
       q(
         `insert into entity_facets (id, entity_id, profile_id, user_id, status) values ($1, $2, $3, $4, $5)`,
@@ -351,10 +366,8 @@ describe("approving a rule's request", () => {
     await attach(open, "draft");
     const finished = await deal("draft", "open");
     await attach(finished, "dropped");
-    expect((await approve(await request([open], role))).success).toBe(true);
-    expect((await approve(await request([finished], role))).success).toBe(
-      false
-    );
+    expect((await approve(await ask(open))).success).toBe(true);
+    expect((await approve(await ask(finished))).success).toBe(false);
     expect(h.started).toEqual([open]);
   });
 
@@ -429,6 +442,43 @@ describe("the request is withdrawn when the record moves on", () => {
     await move(d, "won", "done");
     await moved(d, "won");
     expect((await row(id)).status).toBe("expired");
+  });
+
+  it("a role's move ends the request of a start on that role", async () => {
+    const d = await deal("draft", "open");
+    const facetId = randomUUID();
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, status) values ($1, $2, $3, $4, 'won')`,
+      [facetId, d, LEAD, USER]
+    );
+    const onLead = await playbook({ kind: "lead" });
+    const id = await request(
+      [d],
+      { ...CREATED, profileSlug: "lead" },
+      { data: { playbookId: onLead, params: {}, subjectId: d } }
+    );
+    await moved(d, "won", { slug: "lead", facetId });
+    expect((await row(id)).status).toBe("expired");
+  });
+
+  // It runs on every record's move, so a pod's other requests must cost nothing.
+  it("reads the requests of this kind's playbooks through the target index", async () => {
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
+       select gen_random_uuid(), 'pending', 'run', 'playbook', gen_random_uuid()::text, '{"source":"automation","data":{}}'::jsonb, now(), now()
+         from generate_series(1, 5000)`
+    );
+    await h.client!.exec(
+      `create index idx_proposals_target on proposals (target_type, target_id); analyze proposals; analyze playbooks;`
+    );
+    const { sql, params } = requestsAboutQuery(randomUUID(), ["deal"]).toSQL();
+    const plan = (
+      await q<Record<string, string>>(`explain ${sql}`, params)
+    ).rows
+      .map((r) => r["QUERY PLAN"])
+      .join("\n");
+    expect(plan).toContain("idx_proposals_target");
+    expect(plan).not.toMatch(/Seq Scan on proposals/);
   });
 
   it("a request two rules asked for ends once both have had the record move on", async () => {

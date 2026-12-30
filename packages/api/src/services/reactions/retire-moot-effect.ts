@@ -127,7 +127,9 @@ const retireMootEffect: TargetedEffect<"retire_moot"> = {
       );
       // A rule's requests to start a playbook on the record that moved.
       const requests =
-        subjectType === "entity" ? await runRequestsMovedOn(subjectId) : [];
+        t.subjectType === "entity"
+          ? await runRequestsMovedOn({ entityId: subjectId, role: t.role })
+          : [];
       if (requests.length > 0)
         expired.push(
           ...(await retireProposalsSatisfiedBy({

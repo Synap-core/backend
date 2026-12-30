@@ -409,6 +409,25 @@ describe("batchApproveReceipt: one line, N applied, M refused, K need your input
   });
 });
 
+describe("batchApproveReceipt: a request no longer needed is not a failure", () => {
+  it("is said apart, and never lowers what was approved", () => {
+    expect(
+      batchApproveReceipt({ approved: 2, failed: 0, notNeeded: 1 })
+    ).toEqual({
+      title: "Approved 2 requests",
+      description: "1 was no longer needed, so nothing was done for it.",
+      tone: "success",
+      undo: false,
+    });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 0, notNeeded: 2 })
+    ).toMatchObject({ title: "Nothing was done", tone: "default" });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 1, notNeeded: 1 })
+    ).toMatchObject({ title: "Nothing approved", tone: "danger" });
+  });
+});
+
 describe("batch counts in French agree with their number", () => {
   it("one request is singular", () => {
     setAmbientCatalogLocale("fr");
