@@ -84602,7 +84602,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				checkGate: TrackCheckGate | null;
-				conversationId: string | null;
+				conversationId?: string | null | undefined;
 				createdAt: string;
 				criteria: GoalCriterionView[];
 				currentStage: string | null;
@@ -84615,12 +84615,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kindConfirmedAt: string | null;
 				kindConfirmedBy: string | null;
 				kpi: TrackKpi | null;
-				lead: {
+				lead?: {
 					channelId: string | null;
 					sessionId: string;
 					status: string;
 					title: string;
-				} | null;
+				} | null | undefined;
 				loop: GoalLoopSettings;
 				methodVersion: string;
 				movedAt?: string | null;
