@@ -161,6 +161,8 @@ function PageCopy({ copy, page }: { copy: PublicCopy; page: string }) {
       <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-foreground/[0.06] px-4">
         <SynapLockup />
         <p className="type-meta text-foreground/65">
+          {/* Seen, not only heard: a full-window page is its author's, not Synap's. */}
+          {t("page.title")} ·{" "}
           <time dateTime={copy.publishedOn}>
             {t("page.publishedOn", { date: day })}
           </time>

@@ -260,6 +260,7 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     expect(host.querySelector("h1")!.className).toContain("sr-only");
     expect(host.querySelector("h1")!.textContent).toBe("Offer for Ana");
     expect(host.querySelector("header time")).not.toBeNull();
+    expect(host.querySelector("header")!.textContent).toContain("Shared copy");
   });
 
   it("a web page that leaves for another address is stopped, and can be run again", async () => {
