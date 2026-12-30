@@ -112,7 +112,10 @@ import {
   useDrawsCell,
   useDrawsProposedEdit,
 } from "../../_lib/object/content/rendered-object";
-import { DocumentLook } from "../../_lib/look-picker/look-picker";
+import {
+  DocumentLook,
+  LookPickerDoor,
+} from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
 import { MadePageShare } from "../../_lib/personalize/made-page-share";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
@@ -480,6 +483,19 @@ export function DocumentView({
       workspaceId={workspaceId}
       loading="Loading document…"
       roomDocumentId={id}
+      pickLook={
+        editable
+          ? (button) => (
+              <LookPickerDoor
+                button={button}
+                subject={editorSubject}
+                workspaceId={workspaceId}
+                title={title}
+                readBody={readBody}
+              />
+            )
+          : undefined
+      }
       mark={
         proposed.read.status === "ok" && proposed.read.items.length > 0
           ? versionsT()("mark.needsYou")

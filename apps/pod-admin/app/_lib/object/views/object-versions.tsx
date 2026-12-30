@@ -58,7 +58,7 @@ import type { FrameAnchor } from "../content/use-frame-context";
 import { framePackOf, useObjectRenderer } from "../content/use-object-renderer";
 import { useAnchorIdentity, type HostedAnchor } from "../anchor-identity";
 import { documentTitleOf } from "../object-header";
-import { CreateItsPage } from "./create-its-page";
+import { CreateItsPage, type PickLook } from "./create-its-page";
 import { SUBJECT_PARAM, handedObject } from "./handed-object";
 import type { ObjectFrame } from "./object-frame";
 import type { PageCellPlace } from "./page-window";
@@ -98,6 +98,8 @@ interface ObjectVersionsProps {
   anchor?: FrameAnchor | null;
   /** `RenderedObject`'s: the live room a cell may join (a board's document). */
   roomDocumentId?: string | null;
+  /** Its own way to pick what draws it, for "Create its page" (a document, a view). */
+  pickLook?: PickLook;
   /** The normal version. */
   children: ReactNode;
 }
@@ -124,6 +126,7 @@ function Versions({
   landing = "page",
   anchor,
   roomDocumentId,
+  pickLook,
   children,
 }: ObjectVersionsProps) {
   const t = useT(CATALOGS);
@@ -203,6 +206,7 @@ function Versions({
                 id={id}
                 title={title}
                 workspaceId={workspaceId}
+                pickLook={pickLook}
               />
             </AtTheFoot>
           )}

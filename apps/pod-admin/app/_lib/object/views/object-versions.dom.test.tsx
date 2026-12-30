@@ -602,7 +602,7 @@ describe("a playbook no page was chosen for", () => {
     expect(invite()).toBeNull();
   });
 
-  it("offers the pages there are where a picker serves them, and nothing for a document", async () => {
+  it("offers the pages there are where a picker serves them, and nothing where nothing can be", async () => {
     const at = (kind: string) =>
       show(
         <CreateItsPage kind={kind} id={PAGE} title="Acme" workspaceId={SPACE} />
@@ -625,9 +625,36 @@ describe("a playbook no page was chosen for", () => {
     expect(more).toEqual([]);
     act(() => existing!.click());
     expect(h.picking).toBe(true);
-    // Its look is a cell, chosen in its own header.
+    // Nothing can be attached to these, and they pick no look themselves.
     h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
-    await at("document");
+    for (const kind of ["automation", "run", "capability", "document"]) {
+      await at(kind);
+      expect(invite(), kind).toBeNull();
+    }
+  });
+
+  it("opens an object's own way to pick its look (a document, a view), for who may write there", async () => {
+    const at = () =>
+      show(
+        <CreateItsPage
+          kind="view"
+          id={PAGE}
+          title="Acme"
+          workspaceId={SPACE}
+          pickLook={(button) => <div data-own-picker>{button}</div>}
+        />
+      );
+    await at();
+    expect(host.querySelector("[data-own-picker]")?.contains(invite())).toBe(
+      true
+    );
+    expect(invite()?.getAttribute("aria-label")).toBe("Create its page");
+    // Its own picker, not the pod's playbook: that is not even asked for.
+    expect(h.asked["playbooks.listAllPage"]).toBeUndefined();
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "viewer" },
+    ];
+    await at();
     expect(invite()).toBeNull();
   });
 

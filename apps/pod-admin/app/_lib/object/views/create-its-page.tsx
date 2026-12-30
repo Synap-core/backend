@@ -12,10 +12,15 @@
  *                         a space, a project, a goal. No other object has a
  *                         picker of pages yet, so it has no such row.
  *
+ * A document and a view have their own way to pick what draws them (`pickLook`,
+ * handed over by their page: the Look picker, the view's renderers): the
+ * button opens that one, with no menu of its own.
+ *
  * Only for a person who may give this object a look: the check every look
  * picker makes before the attach door makes it again (`homeWriteAccess`).
  * With no row to offer, or before both reads answered, there is no button.
  */
+import type { ReactElement, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   Button,
@@ -48,33 +53,42 @@ const MAKE_A_PAGE = "make-a-surface";
 /** What the Home picker has words for. */
 const PICKED: readonly SurfaceHomeOwner[] = ["workspace", "project", "track"];
 
-/** What can be given a page here. A document's look is a cell, chosen in its header. */
+/** What a page can be attached to here. A document takes a cell only (`pickLook`). */
 const isGivenAPage = (kind: string): kind is SurfaceAnchorHostType =>
   kind !== "document" && isOpenableAnchorKind(kind);
+
+/** How an object's own page picks what draws it, opened by the given button. */
+export type PickLook = (
+  button: ReactElement<{ onPress?: () => void }>
+) => ReactNode;
 
 export function CreateItsPage({
   kind,
   id,
   title,
   workspaceId,
+  pickLook,
 }: {
   kind: string;
   id: string;
   title: string;
   /** The space the object lives in; null: the whole pod's. */
   workspaceId: string | null;
+  pickLook?: PickLook;
 }) {
+  const label = useT(CATALOGS)("create.label");
+  const offers = pickLook !== undefined || isGivenAPage(kind);
   const spaces = trpc.workspaces.list.useQuery(undefined, {
-    enabled: isGivenAPage(kind) && workspaceId !== null,
+    enabled: offers && workspaceId !== null,
     staleTime: 60_000,
     retry: false,
   });
-  const may =
-    isGivenAPage(kind) && homeWriteAccess(workspaceId, spaces) === "write";
+  const may = offers && homeWriteAccess(workspaceId, spaces) === "write";
   const makers = trpc.playbooks.listAllPage.useQuery(
     { marketKey: MAKE_A_PAGE, workspaceId, status: "active", limit: 1 },
-    { enabled: may, staleTime: 5 * 60_000, retry: false }
+    { enabled: may && !pickLook, staleTime: 5 * 60_000, retry: false }
   );
+  if (may && pickLook) return <>{pickLook(createButton(label))}</>;
   if (!isGivenAPage(kind) || !may || makers.isLoading) return null;
   const maker = makers.data?.playbooks[0]?.id ?? null;
   const of = PICKED.find((k) => k === kind);
@@ -88,6 +102,26 @@ export function CreateItsPage({
     );
   return maker ? <Menu object={{ kind, id }} maker={maker} /> : null;
 }
+
+/** The button itself, an element: what opens it adds its own press and ref. */
+const createButton = (label: string) => (
+  <Button
+    isIconOnly
+    radius="full"
+    variant="light"
+    aria-label={label}
+    data-create-page=""
+    className="pointer-events-auto absolute bottom-3 right-3 h-9 w-auto min-w-9 gap-1.5 bg-background/85 px-2.5 text-foreground/65 ring-1 ring-foreground/10 backdrop-blur-sm"
+  >
+    <span
+      aria-hidden
+      className="hidden type-meta group-data-[focus-visible=true]:inline group-data-[hover=true]:inline"
+    >
+      {label}
+    </span>
+    <LayoutTemplate aria-hidden className="h-4 w-4 shrink-0" />
+  </Button>
+);
 
 function WithPicker({
   scope,
@@ -127,24 +161,7 @@ function Menu({
     : null;
   return (
     <Dropdown placement="top-end">
-      <DropdownTrigger>
-        <Button
-          isIconOnly
-          radius="full"
-          variant="light"
-          aria-label={label}
-          data-create-page=""
-          className="pointer-events-auto absolute bottom-3 right-3 h-9 w-auto min-w-9 gap-1.5 bg-background/85 px-2.5 text-foreground/65 ring-1 ring-foreground/10 backdrop-blur-sm"
-        >
-          <span
-            aria-hidden
-            className="hidden type-meta group-data-[focus-visible=true]:inline group-data-[hover=true]:inline"
-          >
-            {label}
-          </span>
-          <LayoutTemplate aria-hidden className="h-4 w-4 shrink-0" />
-        </Button>
-      </DropdownTrigger>
+      <DropdownTrigger>{createButton(label)}</DropdownTrigger>
       <DropdownMenu
         aria-label={label}
         variant="flat"

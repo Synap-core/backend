@@ -35,7 +35,15 @@
  * proposed · refused · failed.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { FileText, LayoutGrid } from "lucide-react";
@@ -166,6 +174,30 @@ export function DocumentLook({
         workspaceId={workspaceId}
         title={title}
         readBody={readBody}
+      />
+    </>
+  );
+}
+
+/** The Look picker behind a button of the page's ("Create its page"). */
+export function LookPickerDoor({
+  button,
+  ...body
+}: {
+  button: ReactElement<{ onPress?: () => void }>;
+  subject: DocumentSubject;
+  workspaceId: string | null;
+  title: string;
+  readBody?: ReactNode;
+}) {
+  const [picking, setPicking] = useState(false);
+  return (
+    <>
+      {cloneElement(button, { onPress: () => setPicking(true) })}
+      <LookPicker
+        isOpen={picking}
+        onClose={() => setPicking(false)}
+        {...body}
       />
     </>
   );
