@@ -77,7 +77,12 @@ export interface RunRequestRow {
  */
 export async function leftWorkerStatus(
   worker: WorkerStart,
-  at: { subjectIds: readonly string[]; userId: string; workspaceId: string },
+  at: {
+    subjectIds: readonly string[];
+    userId: string;
+    /** Null: a run in no space, as the run gate may have. */
+    workspaceId: string | null;
+  },
   process: { statusProperty: string | null }
 ): Promise<Set<string>> {
   const statuses = workerStatuses(worker.status);
