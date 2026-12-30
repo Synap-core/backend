@@ -19,7 +19,14 @@
  *    (rules out "recent is a feed");
  *  - more than 200 sessions set `truncated`, exactly 200 do not (rules out
  *    "the list reads as all" and a false "there are more");
- *  - a failed read throws (rules out "a failure is 'nothing fits'");
+ *  - a failed read throws, the goals' too (rules out "a failure is 'nothing
+ *    fits'");
+ *  - goals: named, the page itself, words only, ranked before a session at
+ *    equal evidence, never offered beside a session of theirs for the same
+ *    evidence unless the line names the session, inside the cap of three
+ *    with the sessions (rules out "a goal is a second list" and "a goal and
+ *    its session fill the three"); which goals are READ (unreadable, closed)
+ *    is the pglite test's;
  *  - no classifier or model client is imported (rules out "an AI call per
  *    keystroke").
  */
@@ -31,7 +38,9 @@ import {
   paletteRoute,
   type PaletteRouteDeps,
   type RouteSession,
+  type RouteTrack,
 } from "./palette-route.js";
+import type { PaletteRouteSuggestion } from "@synap-core/types/cell-bridge";
 import type { PaletteScope } from "../palette-search/palette-search.js";
 import type { Principal } from "../../access/door.js";
 
@@ -62,17 +71,45 @@ function session(
     workspaceId: "w1",
     projectId: null,
     subjectEntityId: null,
+    trackId: null,
     updatedAt: new Date(NOW.getTime() - ageHours * HOUR),
     ...rest,
   };
 }
 
-function depsOf(rows: RouteSession[], linked: string[] = []) {
+/** A live goal `ageHours` old. */
+function track(
+  id: string,
+  name: string,
+  over: Partial<RouteTrack> & { ageHours?: number } = {}
+): RouteTrack {
+  const { ageHours = 1, ...rest } = over;
+  return {
+    id,
+    name,
+    direction: null,
+    status: "active",
+    projectId: "p-of-" + id,
+    workspaceId: "w1",
+    updatedAt: new Date(NOW.getTime() - ageHours * HOUR),
+    ...rest,
+  };
+}
+
+const idOf = (s: PaletteRouteSuggestion) =>
+  s.kind === "session" ? s.sessionId : s.trackId;
+
+function depsOf(
+  rows: RouteSession[],
+  linked: string[] = [],
+  goals: RouteTrack[] = []
+) {
   const sessions = vi.fn<PaletteRouteDeps["sessions"]>(async () => rows);
+  const tracks = vi.fn<PaletteRouteDeps["tracks"]>(async () => goals);
   const link = vi.fn<PaletteRouteDeps["linked"]>(
     async () => new Set(linked) as ReadonlySet<string>
   );
-  return { deps: { sessions, linked: link }, sessions, link };
+  return { deps: { sessions, tracks, linked: link }, sessions, tracks, link };
 }
 
 const run = (
@@ -82,9 +119,10 @@ const run = (
     scope?: PaletteScope;
     anchor?: { kind: string; id: string };
   },
-  linked: string[] = []
+  linked: string[] = [],
+  goals: RouteTrack[] = []
 ) => {
-  const d = depsOf(rows, linked);
+  const d = depsOf(rows, linked, goals);
   return {
     ...d,
     answer: paletteRoute(principal, { scope: POD, ...input }, d.deps),
@@ -118,7 +156,7 @@ describe("palette.route: the name floor", () => {
       query: "pricin",
     });
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => [s.sessionId, s.because])).toEqual([
+    expect(suggestions.map((s) => [idOf(s), s.because])).toEqual([
       ["s1", "name"],
     ]);
     expect(suggestions[0]).toMatchObject({
@@ -165,6 +203,7 @@ describe("palette.route: the words of a sentence", () => {
     const { suggestions } = await r.answer;
     expect(suggestions).toHaveLength(1);
     expect(suggestions[0]).toMatchObject({
+      kind: "session",
       sessionId: "s-deck",
       because: "words",
     });
@@ -189,7 +228,7 @@ describe("palette.route: what the page shows", () => {
       anchor: { kind: "session", id: "s1" },
     });
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => [s.sessionId, s.because])).toEqual([
+    expect(suggestions.map((s) => [idOf(s), s.because])).toEqual([
       ["s1", "page"],
     ]);
     expect(suggestions[0]!.reason).toBe(
@@ -207,7 +246,7 @@ describe("palette.route: what the page shows", () => {
       { query: "", anchor: { kind: "entity", id: "e1" } }
     );
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => [s.sessionId, s.because])).toEqual([
+    expect(suggestions.map((s) => [idOf(s), s.because])).toEqual([
       ["s2", "page"],
     ]);
     expect(suggestions[0]!.reason).toMatch(/^Already open on this /);
@@ -222,7 +261,7 @@ describe("palette.route: what the page shows", () => {
       { query: "", anchor: { kind: "project", id: "p1" } }
     );
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => s.sessionId)).toEqual(["s1"]);
+    expect(suggestions.map((s) => idOf(s))).toEqual(["s1"]);
   });
 
   it("a linked session is offered, after the ones about it; ONE link read, only with an anchor", async () => {
@@ -237,13 +276,13 @@ describe("palette.route: what the page shows", () => {
       ["s1"]
     );
     const { suggestions } = await withAnchor.answer;
-    expect(suggestions.map((s) => s.sessionId)).toEqual(["s2", "s1"]);
+    expect(suggestions.map((s) => idOf(s))).toEqual(["s2", "s1"]);
     expect(suggestions[1]!.reason).toMatch(/^Linked to this /);
     expect(withAnchor.link).toHaveBeenCalledTimes(1);
-    expect(withAnchor.link).toHaveBeenCalledWith(["s1", "s2", "s3"], {
-      kind: "entity",
-      id: "e1",
-    });
+    expect(withAnchor.link).toHaveBeenCalledWith(
+      { sessionIds: ["s1", "s2", "s3"], trackIds: [] },
+      { kind: "entity", id: "e1" }
+    );
 
     const without = run(rows, { query: "linked" });
     await without.answer;
@@ -272,8 +311,8 @@ describe("palette.route: order and cap", () => {
       "page",
       "words",
     ]);
-    expect(suggestions[0]!.sessionId).toBe("s-name");
-    expect(suggestions[1]!.sessionId).toBe("s-anchor");
+    expect(idOf(suggestions[0]!)).toBe("s-name");
+    expect(idOf(suggestions[1]!)).toBe("s-anchor");
   });
 
   it("a session is offered once, under its strongest evidence", async () => {
@@ -282,7 +321,7 @@ describe("palette.route: order and cap", () => {
       anchor: { kind: "session", id: "s1" },
     });
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => [s.sessionId, s.because])).toEqual([
+    expect(suggestions.map((s) => [idOf(s), s.because])).toEqual([
       ["s1", "name"],
     ]);
   });
@@ -296,7 +335,223 @@ describe("palette.route: order and cap", () => {
       { query: "pricing deck" }
     );
     const { suggestions } = await r.answer;
-    expect(suggestions.map((s) => s.sessionId)).toEqual(["s-new", "s-old"]);
+    expect(suggestions.map((s) => idOf(s))).toEqual(["s-new", "s-old"]);
+  });
+});
+
+describe("palette.route: goals", () => {
+  const kinds = (s: PaletteRouteSuggestion[]) =>
+    s.map((x) => [x.kind, idOf(x), x.because]);
+
+  it("a line that names a goal offers it, saying what it is, with its project and no raw status in the reason", async () => {
+    const r = run(
+      [session("s1", "Hiring plan")],
+      { query: "launch plan" },
+      [],
+      [track("g1", "Launch plan", { projectId: "p9", status: "paused" })]
+    );
+    const { suggestions } = await r.answer;
+    expect(suggestions).toEqual([
+      {
+        kind: "track",
+        trackId: "g1",
+        projectId: "p9",
+        title: "Launch plan",
+        workspaceId: "w1",
+        status: "paused",
+        because: "name",
+        reason: "Its name matches what you typed",
+      },
+    ]);
+  });
+
+  it("the page IS a goal: it is offered first, even with nothing typed; its reason names the goal with the shared noun", async () => {
+    const r = run(
+      [session("s1", "Hiring plan")],
+      { query: "", anchor: { kind: "track", id: "g1" } },
+      [],
+      [track("g1", "Launch plan"), track("g2", "Other goal")]
+    );
+    const { suggestions } = await r.answer;
+    expect(kinds(suggestions)).toEqual([["track", "g1", "page"]]);
+    expect(suggestions[0]!.reason).toBe("This is the goal you are looking at");
+    expect(suggestions[0]!.reason).not.toMatch(/active|g1/);
+  });
+
+  it("a project page offers its goals and its sessions, goals first", async () => {
+    const r = run(
+      [session("s1", "Roadmap", { projectId: "p1" })],
+      { query: "", anchor: { kind: "project", id: "p1" } },
+      [],
+      [track("g1", "Launch", { projectId: "p1" }), track("g2", "Elsewhere")]
+    );
+    const { suggestions } = await r.answer;
+    expect(kinds(suggestions)).toEqual([
+      ["track", "g1", "page"],
+      ["session", "s1", "page"],
+    ]);
+    expect(suggestions[0]!.reason).toMatch(/^A goal of this /);
+  });
+
+  it("a goal linked to the anchor is offered; the link read is ONE query for sessions and goals", async () => {
+    const r = run(
+      [session("s1", "Weekly sync")],
+      { query: "", anchor: { kind: "entity", id: "e1" } },
+      ["g1"],
+      [track("g1", "Launch")]
+    );
+    const { suggestions } = await r.answer;
+    expect(kinds(suggestions)).toEqual([["track", "g1", "page"]]);
+    expect(suggestions[0]!.reason).toMatch(/^Linked to this /);
+    expect(r.link).toHaveBeenCalledTimes(1);
+    expect(r.link).toHaveBeenCalledWith(
+      { sessionIds: ["s1"], trackIds: ["g1"] },
+      { kind: "entity", id: "e1" }
+    );
+  });
+
+  it("words only: a sentence naming a goal's work finds the goal, with the ranker's reason", async () => {
+    const r = run(
+      [session("s1", "Hiring plan", { goal: "Open roles" })],
+      { query: "please check the onboarding checklist before friday" },
+      [],
+      [track("g1", "Onboarding checklist"), track("g2", "Fundraising")]
+    );
+    const { suggestions } = await r.answer;
+    expect(kinds(suggestions)).toEqual([["track", "g1", "words"]]);
+    expect(suggestions[0]!.reason).toMatch(/^You mentioned “/);
+  });
+
+  it("equal evidence: a goal comes before a session, though the session is newer", async () => {
+    const r = run(
+      [session("s1", "Pricing deck", { ageHours: 1 })],
+      { query: "pricing deck" },
+      [],
+      [track("g1", "Pricing deck", { ageHours: 50 })]
+    );
+    const { suggestions } = await r.answer;
+    expect(kinds(suggestions)).toEqual([
+      ["track", "g1", "name"],
+      ["session", "s1", "name"],
+    ]);
+  });
+
+  it("a goal and a session of it are not both offered for the same evidence: the goal stays", async () => {
+    // Both are about the project (page), and both carry the sentence's words.
+    const page = run(
+      [session("s1", "Roadmap", { projectId: "p1", trackId: "g1" })],
+      { query: "", anchor: { kind: "project", id: "p1" } },
+      [],
+      [track("g1", "Launch", { projectId: "p1" })]
+    );
+    expect(kinds((await page.answer).suggestions)).toEqual([
+      ["track", "g1", "page"],
+    ]);
+    const words = run(
+      [
+        session("s1", "Onboarding checklist work", {
+          trackId: "g1",
+          goal: "Onboarding checklist",
+        }),
+      ],
+      { query: "please check the onboarding checklist before friday" },
+      [],
+      [track("g1", "Onboarding checklist")]
+    );
+    expect(kinds((await words.answer).suggestions)).toEqual([
+      ["track", "g1", "words"],
+    ]);
+  });
+
+  it("a session of another goal, or of none, is not dropped for a goal it does not serve", async () => {
+    const r = run(
+      [
+        session("s1", "Roadmap", { projectId: "p1", trackId: "g-other" }),
+        session("s2", "Notes", { projectId: "p1" }),
+      ],
+      { query: "", anchor: { kind: "project", id: "p1" } },
+      [],
+      [track("g1", "Launch", { projectId: "p1" })]
+    );
+    expect(kinds((await r.answer).suggestions)).toEqual([
+      ["track", "g1", "page"],
+      ["session", "s1", "page"],
+      ["session", "s2", "page"],
+    ]);
+  });
+
+  it("except when the line names the session: both are offered", async () => {
+    const r = run(
+      [session("s1", "Launch plan", { trackId: "g1" })],
+      { query: "launch plan" },
+      [],
+      [track("g1", "Launch plan")]
+    );
+    expect(kinds((await r.answer).suggestions)).toEqual([
+      ["track", "g1", "name"],
+      ["session", "s1", "name"],
+    ]);
+  });
+
+  it("the page IS a goal: its sessions are not offered beside it, and are when the goal itself is not offered", async () => {
+    const rows = [session("s1", "Kickoff", { trackId: "g1" })];
+    const anchor = { kind: "track", id: "g1" };
+    const withGoal = run(
+      rows,
+      { query: "", anchor },
+      [],
+      [track("g1", "Launch")]
+    );
+    expect(kinds((await withGoal.answer).suggestions)).toEqual([
+      ["track", "g1", "page"],
+    ]);
+    // The goal is closed or unreadable (so not read): the session still says
+    // what it serves, naming nothing of the goal.
+    const without = run(rows, { query: "", anchor }, [], []);
+    const { suggestions } = await without.answer;
+    expect(kinds(suggestions)).toEqual([["session", "s1", "page"]]);
+    expect(suggestions[0]!.reason).toBe("Serves this goal");
+  });
+
+  it("the cap of three holds for goals and sessions together", async () => {
+    const r = run(
+      [
+        session("s1", "Pricing deck"),
+        session("s2", "Pricing deck"),
+        session("s3", "Pricing deck"),
+      ],
+      { query: "pricing deck" },
+      [],
+      [track("g1", "Pricing deck"), track("g2", "Pricing deck")]
+    );
+    const { suggestions } = await r.answer;
+    expect(suggestions).toHaveLength(3);
+    // The goals come first at equal evidence.
+    expect(suggestions.map((s) => s.kind)).toEqual([
+      "track",
+      "track",
+      "session",
+    ]);
+  });
+
+  it("a goal read is made even with no session; no session and no goal is an empty list", async () => {
+    const r = run([], { query: "launch" }, [], [track("g1", "Launch")]);
+    expect(kinds((await r.answer).suggestions)).toEqual([
+      ["track", "g1", "name"],
+    ]);
+    expect(await run([], { query: "launch" }).answer).toEqual({
+      suggestions: [],
+    });
+  });
+
+  it("a line naming nothing suggests no goal, however recent", async () => {
+    const r = run(
+      [],
+      { query: "xylophone" },
+      [],
+      [track("g1", "Launch"), track("g2", "Hiring")]
+    );
+    expect(await r.answer).toEqual({ suggestions: [] });
   });
 });
 
@@ -325,6 +580,35 @@ describe("palette.route: the cap and failures", () => {
     expect(r.sessions).toHaveBeenCalledWith(principal, POD, 201);
   });
 
+  it("asks for goals ONCE, one more than the 200 it reads, in the same lens", async () => {
+    const r = run([session("s1", "Pricing deck")], { query: "pricing" });
+    await r.answer;
+    expect(r.tracks).toHaveBeenCalledTimes(1);
+    expect(r.tracks).toHaveBeenCalledWith(principal, POD, 201);
+  });
+
+  it("sets truncated when there are more goals than the cap, and only then", async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => track(`g${i}`, `Goal ${i}`));
+    const full = await run([], { query: "xylophone" }, [], many(201)).answer;
+    expect(full).toEqual({ suggestions: [], truncated: true });
+    const under = await run([], { query: "xylophone" }, [], many(200)).answer;
+    expect(under).toEqual({ suggestions: [] });
+  });
+
+  it("the goals read rejecting makes the read throw, never an empty list", async () => {
+    const deps: PaletteRouteDeps = {
+      sessions: async () => [session("s1", "Pricing deck")],
+      tracks: async () => {
+        throw new Error("goals down");
+      },
+      linked: async () => new Set(),
+    };
+    await expect(
+      paletteRoute(principal, { query: "pricing", scope: POD }, deps)
+    ).rejects.toThrow("goals down");
+  });
+
   it("sets truncated when there are more than the cap, and only then", async () => {
     const many = (n: number) =>
       Array.from({ length: n }, (_, i) => session(`s${i}`, `Session ${i}`));
@@ -340,6 +624,7 @@ describe("palette.route: the cap and failures", () => {
       sessions: async () => {
         throw new Error("db down");
       },
+      tracks: async () => [],
       linked: async () => new Set(),
     };
     await expect(
@@ -350,6 +635,7 @@ describe("palette.route: the cap and failures", () => {
   it("the link read rejecting makes the read throw", async () => {
     const deps: PaletteRouteDeps = {
       sessions: async () => [session("s1", "Weekly sync")],
+      tracks: async () => [],
       linked: async () => {
         throw new Error("links down");
       },

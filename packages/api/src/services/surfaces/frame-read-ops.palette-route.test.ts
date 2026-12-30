@@ -43,6 +43,7 @@ const SPACE = "33333333-3333-4333-8333-333333333333";
 const PROJECT = "44444444-4444-4444-8444-444444444444";
 const viewer = { userId: "u1", workspaceId: null } as unknown as Context;
 const suggestion = {
+  kind: "session",
   sessionId: "s1",
   title: "Pricing deck",
   workspaceId: SPACE,
@@ -78,6 +79,30 @@ describe("palette.route", () => {
     ]);
     expect(answer).toEqual({ suggestions: [suggestion] });
     expect(JSON.stringify(answer)).not.toContain("private goal text");
+  });
+
+  it("a goal rides the answer as a goal: its kind, id and project, nothing else of it", async () => {
+    const goal = {
+      kind: "track",
+      trackId: "g1",
+      projectId: "p1",
+      title: "Launch plan",
+      workspaceId: SPACE,
+      status: "active",
+      because: "name",
+      reason: "Its name matches what you typed",
+    };
+    h.answer = async () => ({
+      suggestions: [{ ...goal, endState: "private end state" }],
+    });
+    const answer = await runFrameReadOp(
+      viewer,
+      "palette.route",
+      { query: "launch plan" },
+      SPACE
+    );
+    expect(answer).toEqual({ suggestions: [goal] });
+    expect(JSON.stringify(answer)).not.toContain("private end state");
   });
 
   it("with no space it reads the viewer's whole floor", async () => {

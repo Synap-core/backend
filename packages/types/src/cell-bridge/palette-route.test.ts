@@ -68,8 +68,83 @@ describe("palette.route params", () => {
   });
 });
 
+describe("paletteRouteAnswer: a goal", () => {
+  const goal = {
+    kind: "track",
+    trackId: "g1",
+    projectId: "p1",
+    title: "Launch plan",
+    workspaceId: "w1",
+    status: "active",
+    because: "page",
+    reason: "This is the goal you are looking at",
+  };
+  const session = {
+    kind: "session",
+    sessionId: "s1",
+    title: "Pricing deck",
+    workspaceId: "w1",
+    status: "active",
+    because: "name",
+    reason: "Its name matches what you typed",
+  };
+
+  it("keeps a goal's own fields (its id is trackId, with its project) and drops the rest", () => {
+    expect(
+      paletteRouteAnswer({
+        suggestions: [{ ...goal, endState: "private", userId: "u1" }, session],
+      })
+    ).toEqual({ suggestions: [goal, session] });
+  });
+
+  it("a goal does not carry a session's id and a session does not carry a goal's", () => {
+    const [g, s] = paletteRouteAnswer({
+      suggestions: [
+        { ...goal, sessionId: "s9" },
+        { ...session, trackId: "g9", projectId: "p9" },
+      ],
+    }).suggestions;
+    expect(g).not.toHaveProperty("sessionId");
+    expect(s).not.toHaveProperty("trackId");
+    expect(s).not.toHaveProperty("projectId");
+  });
+
+  it("drops a row that does not say what it is, or that lacks the id its kind needs", () => {
+    expect(
+      paletteRouteAnswer({
+        suggestions: [
+          { ...goal, kind: undefined },
+          { ...goal, kind: "playbook" },
+          { ...goal, trackId: undefined },
+          { ...goal, projectId: undefined },
+          { ...session, sessionId: undefined, trackId: "g1" },
+          { ...session, kind: "track" },
+        ],
+      }).suggestions
+    ).toEqual([]);
+  });
+
+  it("holds goals and sessions together to three", () => {
+    const list = [goal, session, goal, session, goal].map((r, i) => ({
+      ...r,
+      ...(r.kind === "track" ? { trackId: `g${i}` } : { sessionId: `s${i}` }),
+    }));
+    expect(paletteRouteAnswer({ suggestions: list }).suggestions).toHaveLength(
+      PALETTE_ROUTE_MAX_SUGGESTIONS
+    );
+  });
+
+  it("says when the pod read only the newest goals too", () => {
+    expect(paletteRouteAnswer({ suggestions: [], truncated: true })).toEqual({
+      suggestions: [],
+      truncated: true,
+    });
+  });
+});
+
 describe("paletteRouteAnswer", () => {
   const one = {
+    kind: "session",
     sessionId: "s1",
     title: "Pricing deck",
     workspaceId: "w1",
@@ -99,6 +174,7 @@ describe("paletteRouteAnswer", () => {
         suggestions: [
           { ...one, because: "vibes" },
           { ...one, sessionId: 4 },
+          { ...one, kind: undefined },
         ],
       }).suggestions
     ).toEqual([]);

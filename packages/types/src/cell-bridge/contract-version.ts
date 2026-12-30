@@ -562,9 +562,14 @@
  *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
  *      a search word; `anchorKind` and `anchorId`, what the page shows),
  *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
- *      most three of the viewer's live work sessions the line fits, each
- *      with how it was found (`because`: name, page or words) and
- *      a reason in plain words; nothing fits is an empty list. It only
+ *      most three of the viewer's live work sessions and live goals the line
+ *      fits, each saying what it is (`kind`: `session` with a `sessionId`, or
+ *      `track`, a goal, with a `trackId` and its `projectId`), how it was
+ *      found (`because`: name, page or words) and a reason in plain words;
+ *      at equal evidence a goal comes before the sessions serving it, and a
+ *      goal and a session of it are not both offered for the same evidence
+ *      unless the line names the session; a goal the viewer cannot read or
+ *      that is closed is never named; nothing fits is an empty list. It only
  *      suggests, it sends nothing. A command bar may stamp it pod-wide
  *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project

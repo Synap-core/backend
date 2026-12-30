@@ -188,11 +188,16 @@ export {
 export {
   PALETTE_ROUTE_MAX_SUGGESTIONS,
   PALETTE_ROUTE_SESSION_CAP,
+  PALETTE_ROUTE_TRACK_CAP,
   PALETTE_ROUTE_BECAUSE,
+  PALETTE_ROUTE_KINDS,
   paletteRouteAnswer,
   type PaletteRouteAnswer,
   type PaletteRouteBecause,
+  type PaletteRouteKind,
+  type PaletteRouteSessionSuggestion,
   type PaletteRouteSuggestion,
+  type PaletteRouteTrackSuggestion,
 } from "./palette-route.js";
 export {
   POD_BRIDGE_CONTRACT,

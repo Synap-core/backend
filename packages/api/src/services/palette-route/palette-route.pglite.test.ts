@@ -1,7 +1,8 @@
 /**
- * `defaultPaletteRouteDeps` on PGlite: the REAL SQL of `palette.route`'s two
+ * `defaultPaletteRouteDeps` on PGlite: the REAL SQL of `palette.route`'s three
  * reads. Rows where naive rules disagree, each with its control (the caller's
- * live sessions DO come back, so a narrower answer is the rule at work):
+ * live sessions and goals DO come back, so a narrower answer is the rule at
+ * work):
  *  - another person's live session is never read (the owner floor, the same
  *    `sessionReadableWhere` the palette's session rows use);
  *  - a finished, failed, cancelled, stale or not-yet-started session is never
@@ -9,7 +10,12 @@
  *  - newest first, cut at the cap given;
  *  - a project lens reads the sessions of its spaces only;
  *  - a link to the anchor counts live and either way, never a released one,
- *    never another anchor's, and only among the sessions asked about.
+ *    never another anchor's, and only among the sessions and goals asked about;
+ *  - a goal is read only when its project is readable (the `project_tracks`
+ *    rule): another person's project's goals are never read, so never learned
+ *    of; a closed or dropped goal is never read; newest first, cut at the cap;
+ *  - the lens narrows goals as sessions: a space lens reads the goals of the
+ *    projects homed there, a project lens those of its spaces and its own.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -31,7 +37,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { focusSessions, links } from "@synap/database";
+import {
+  apiKeys,
+  focusSessions,
+  links,
+  podMembers,
+  projectMembers,
+  projects,
+  projectTracks,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { defaultPaletteRouteDeps } from "./palette-route.deps.js";
 import type { Principal } from "../../access/door.js";
@@ -46,6 +63,15 @@ const P1 = randomUUID();
 const ANCHOR = randomUUID();
 const ELSEWHERE = randomUUID();
 const S: Record<string, string> = {};
+// Projects: homed nowhere (the caller's own, another person's), or in a space
+// (the caller a member of the project, or not).
+const PR = {
+  mine: randomUUID(),
+  inW2: randomUUID(),
+  theirs: randomUUID(),
+  theirsInW1: randomUUID(),
+};
+const G: Record<string, string> = {};
 const me: Principal = { userId: ME, grant: null };
 
 async function session(
@@ -75,6 +101,27 @@ async function session(
   );
 }
 
+async function goal(
+  key: string,
+  projectId: string,
+  opts: { status?: string; ageHours?: number; direction?: string } = {}
+) {
+  G[key] = randomUUID();
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name, status, direction, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, now(), now() - ($7::text || ' hours')::interval)`,
+    [
+      G[key],
+      projectId,
+      ME,
+      `goal name ${key}`,
+      opts.status ?? "active",
+      opts.direction ?? null,
+      String(opts.ageHours ?? 1),
+    ]
+  );
+}
+
 async function link(
   from: [string, string],
   to: [string, string],
@@ -88,9 +135,45 @@ async function link(
 }
 
 beforeAll(async () => {
-  for (const t of [focusSessions, links]) {
+  for (const t of [
+    focusSessions,
+    links,
+    projects,
+    projectTracks,
+    projectMembers,
+    workspaces,
+    workspaceMembers,
+    apiKeys,
+    podMembers,
+    users,
+  ]) {
     await h.client!.exec(pgliteTableDdl(t));
   }
+  for (const [id, owner, workspaceId, name] of [
+    [PR.mine, ME, null, "Mine"],
+    [PR.inW2, OTHER, W2, "Shared in W2"],
+    [PR.theirs, OTHER, null, "Theirs, private"],
+    [PR.theirsInW1, OTHER, W1, "Theirs in W1"],
+  ]) {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+       values ($1, $2, $3, $4, 'active', now(), now())`,
+      [id, owner, workspaceId, name]
+    );
+  }
+  // The caller is a member of the project in W2 only.
+  await q(
+    `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'editor')`,
+    [randomUUID(), PR.inW2, ME]
+  );
+  await goal("newest", PR.mine, { ageHours: 1, direction: "Get to ten" });
+  await goal("proposed", PR.mine, { status: "proposed", ageHours: 2 });
+  await goal("paused", PR.mine, { status: "paused", ageHours: 4 });
+  await goal("inW2", PR.inW2, { ageHours: 3 });
+  await goal("completed", PR.mine, { status: "completed" });
+  await goal("archived", PR.mine, { status: "archived" });
+  await goal("theirs", PR.theirs);
+  await goal("theirsInW1", PR.theirsInW1);
   await session("newest", { ageHours: 1 });
   await session("paused", { status: "paused", ageHours: 2 });
   await session("oldest", { ageHours: 9 });
@@ -111,6 +194,10 @@ beforeAll(async () => {
   await link(["session", S.oldest!], ["entity", ANCHOR], "released");
   await link(["session", S.w2!], ["entity", ELSEWHERE]);
   await link(["session", S["foreign"]!], ["entity", ANCHOR]);
+  await link(["track", G.newest!], ["entity", ANCHOR]);
+  await link(["entity", ANCHOR], ["track", G.paused!]);
+  await link(["track", G.proposed!], ["entity", ANCHOR], "released");
+  await link(["track", G.inW2!], ["entity", ELSEWHERE]);
 });
 
 const pod = { kind: "pod" } as const;
@@ -128,6 +215,7 @@ describe("defaultPaletteRouteDeps.sessions", () => {
       workspaceId: W1,
       projectId: null,
       subjectEntityId: null,
+      trackId: null,
     });
     expect(rows[0]!.updatedAt).toBeInstanceOf(Date);
   });
@@ -172,28 +260,121 @@ describe("defaultPaletteRouteDeps.linked", () => {
   const asked = () => [S.newest!, S.paused!, S.oldest!, S.w2!];
 
   it("a live link to the anchor counts either way; a released one, another anchor's and an unasked session do not", async () => {
-    const got = await defaultPaletteRouteDeps.linked(asked(), {
-      kind: "entity",
-      id: ANCHOR,
-    });
+    const got = await defaultPaletteRouteDeps.linked(
+      { sessionIds: asked(), trackIds: [] },
+      { kind: "entity", id: ANCHOR }
+    );
     // newest: session -> anchor. paused: anchor -> session. oldest: released.
     // w2: linked to another anchor. foreign: linked, but never asked about.
     expect([...got].sort()).toEqual([S.newest, S.paused].sort());
   });
 
   it("another anchor kind with the same id matches nothing", async () => {
-    const got = await defaultPaletteRouteDeps.linked(asked(), {
-      kind: "document",
-      id: ANCHOR,
-    });
+    const got = await defaultPaletteRouteDeps.linked(
+      { sessionIds: asked(), trackIds: [] },
+      { kind: "document", id: ANCHOR }
+    );
     expect(got.size).toBe(0);
   });
 
   it("no session asked about is an empty set", async () => {
-    const got = await defaultPaletteRouteDeps.linked([], {
-      kind: "entity",
-      id: ANCHOR,
-    });
+    const got = await defaultPaletteRouteDeps.linked(
+      { sessionIds: [], trackIds: [] },
+      { kind: "entity", id: ANCHOR }
+    );
     expect(got.size).toBe(0);
+  });
+
+  it("goals asked about come back in the SAME query, linked either way, never a released or another anchor's link", async () => {
+    const got = await defaultPaletteRouteDeps.linked(
+      {
+        sessionIds: asked(),
+        trackIds: [G.newest!, G.paused!, G.proposed!, G.inW2!],
+      },
+      { kind: "entity", id: ANCHOR }
+    );
+    // The goals: newest -> anchor, anchor -> paused; proposed is released and
+    // inW2 is linked to another anchor.
+    expect([...got].sort()).toEqual(
+      [S.newest, S.paused, G.newest, G.paused].sort()
+    );
+  });
+
+  it("a goal not asked about is never named, linked or not", async () => {
+    const got = await defaultPaletteRouteDeps.linked(
+      { sessionIds: [], trackIds: [G.inW2!] },
+      { kind: "entity", id: ANCHOR }
+    );
+    expect(got.size).toBe(0);
+  });
+});
+
+describe("defaultPaletteRouteDeps.tracks", () => {
+  it("returns the live goals the caller may read, newest first, in full: never another person's, never a closed or dropped one", async () => {
+    const rows = await defaultPaletteRouteDeps.tracks(me, pod, 200);
+    // proposed, active and paused are live; the project the caller is a
+    // member of counts; completed and archived do not; nor do the goals of a
+    // project the caller cannot read (private to someone else, or homed in a
+    // space they are not on).
+    expect(ids(rows)).toEqual([G.newest, G.proposed, G.inW2, G.paused]);
+    expect(rows[0]).toMatchObject({
+      name: "goal name newest",
+      direction: "Get to ten",
+      status: "active",
+      projectId: PR.mine,
+      workspaceId: null,
+    });
+    expect(rows[0]!.updatedAt).toBeInstanceOf(Date);
+    expect(rows.find((r) => r.id === G.inW2)).toMatchObject({
+      projectId: PR.inW2,
+      workspaceId: W2,
+    });
+  });
+
+  it("the other person reads their own goals and none of the caller's", async () => {
+    const rows = await defaultPaletteRouteDeps.tracks(
+      { userId: OTHER, grant: null },
+      pod,
+      200
+    );
+    expect(ids(rows)).toContain(G.theirs);
+    for (const k of ["newest", "proposed", "paused"]) {
+      expect(ids(rows)).not.toContain(G[k]);
+    }
+  });
+
+  it("cuts at the cap, keeping the newest", async () => {
+    const rows = await defaultPaletteRouteDeps.tracks(me, pod, 2);
+    expect(ids(rows)).toEqual([G.newest, G.proposed]);
+  });
+
+  it("a project lens reads the goals of the projects homed in its spaces, and its own project's wherever it is homed (a space lens is the same read, as the sessions' is; its space check is the sessions' too)", async () => {
+    const lens = (projectId: string, spaceIds: string[]) =>
+      ({
+        kind: "project",
+        projectId,
+        spaceIds,
+        limited: false,
+        lens: null,
+      }) as const;
+    expect(
+      ids(await defaultPaletteRouteDeps.tracks(me, lens(PR.inW2, [W2]), 200))
+    ).toEqual([G.inW2]);
+    // Its own project has no home space: its goals are still the lens'.
+    expect(
+      ids(await defaultPaletteRouteDeps.tracks(me, lens(PR.mine, []), 200))
+    ).toEqual([G.newest, G.proposed, G.paused]);
+    // A space with no readable project homed there reads nothing of its
+    // own; only the lens' own project adds goals.
+    expect(
+      ids(await defaultPaletteRouteDeps.tracks(me, lens(PR.mine, [W1]), 200))
+    ).toEqual([G.newest, G.proposed, G.paused]);
+    expect(
+      await defaultPaletteRouteDeps.tracks(me, lens(PR.theirs, [W1]), 200)
+    ).toEqual([]);
+    // Another project's lens never widens to a project the caller cannot read.
+    expect(
+      await defaultPaletteRouteDeps.tracks(me, lens(PR.theirs, []), 200)
+    ).toEqual([]);
   });
 });
