@@ -723,3 +723,160 @@ export const evenColumns = (page: PageLayout, rowId: string): PageLayout =>
     );
     return columns.every((c, i) => c === r.columns[i]) ? r : { ...r, columns };
   });
+
+/** These shares of the row, in order; a list of another length changes nothing. */
+export const setWidths = (
+  page: PageLayout,
+  rowId: string,
+  widths: readonly number[]
+): PageLayout =>
+  mapRows(page, (r) => {
+    if (r.id !== rowId || widths.length !== r.columns.length) return r;
+    const columns = withWidths(r.columns, widths);
+    return columns.every((c, i) => c === r.columns[i]) ? r : { ...r, columns };
+  });
+
+/**
+ * A row in that many columns. Fewer: what stood in the last ones goes under
+ * what stays. More: what stands in one column is shared out in order; past
+ * that a new column opens on a text to write.
+ */
+export function setColumns(
+  page: PageLayout,
+  rowId: string,
+  count: number,
+  random = Math.random
+): PageLayout {
+  const name = namer(page, random);
+  const next = mapRows(page, (r) => {
+    const n = r.columns.length;
+    if (r.id !== rowId || n === count || count < 1 || count > MAX_COLUMNS)
+      return r;
+    if (count < n) {
+      const kept = r.columns.slice(0, count);
+      const last = kept[count - 1]!;
+      kept[count - 1] = {
+        ...last,
+        blocks: r.columns.slice(count - 1).flatMap((c) => c.blocks),
+      };
+      return {
+        ...r,
+        columns: withWidths(
+          kept,
+          kept.map((c) => c.width)
+        ),
+      };
+    }
+    const [only] = r.columns;
+    const shared = n === 1 && only!.blocks.length >= count;
+    const each = Math.ceil(only!.blocks.length / count);
+    const columns = Array.from({ length: count }, (_, i): PageColumn => {
+      const column = r.columns[i] ?? {
+        id: name("column"),
+        width: 100 / n,
+        boxed: false,
+        blocks: [newBlock({ kind: "text", style: "text" }, name("text"))],
+      };
+      if (!shared) return column;
+      // In order, as even as they go; every column has one at least.
+      const from = Math.min(i * each, only!.blocks.length - (count - i));
+      const to = Math.min(
+        (i + 1) * each,
+        only!.blocks.length - (count - i - 1)
+      );
+      return {
+        ...column,
+        width: 100 / count,
+        blocks: only!.blocks.slice(from, i === count - 1 ? undefined : to),
+      };
+    });
+    return {
+      ...r,
+      columns: withWidths(
+        columns,
+        columns.map((c) => c.width)
+      ),
+    };
+  });
+  return next === page || !fits(next) ? page : tidied(next);
+}
+
+/** The same columns again, right under them. */
+export function duplicateRow(
+  page: PageLayout,
+  rowId: string,
+  random = Math.random
+): Added | null {
+  const name = namer(page, random);
+  let id = "";
+  const next = withSections(
+    page,
+    mapSame(page.sections, (s) => {
+      const at = s.rows.findIndex((r) => r.id === rowId);
+      if (at < 0) return s;
+      const from = s.rows[at]!;
+      id = name("row");
+      const copy: PageRow = {
+        ...from,
+        id,
+        columns: from.columns.map((c) => ({
+          ...c,
+          id: name("column"),
+          blocks: c.blocks.map((b) => copyOf(b, name(b.kind))),
+        })),
+      };
+      return {
+        ...s,
+        rows: [...s.rows.slice(0, at + 1), copy, ...s.rows.slice(at + 1)],
+      };
+    })
+  );
+  return id && fits(next) ? { page: next, id } : null;
+}
+
+/** Every section as wide. */
+export const setPageWidth = (
+  page: PageLayout,
+  width: PageSection["width"]
+): PageLayout =>
+  withSections(
+    page,
+    mapSame(page.sections, (s) => withFields(s, { width }))
+  );
+
+// ---------------------------------------------------------------------------
+// A block's look, taken to another
+// ---------------------------------------------------------------------------
+
+/** How a block looks, apart from what it says. */
+const LOOK: Record<BlockKind, readonly string[]> = {
+  text: ["style", "size", "color", "align"],
+  table: ["size"],
+  picture: ["fit", "height", "corner"],
+  button: ["look", "color", "align", "size"],
+  divider: ["look", "weight"],
+  quote: ["look", "align", "size"],
+  card: ["look", "align"],
+  view: ["height"],
+};
+const PLACE = ["width", "place", "above", "below"];
+
+/** `from`'s look on another block of its kind; what it says stays its own. */
+export const copyLook = (
+  page: PageLayout,
+  from: PageBlock,
+  id: string
+): PageLayout =>
+  updateBlocks(page, [id], (b) =>
+    b.kind === from.kind
+      ? withFields(
+          b,
+          Object.fromEntries(
+            [...PLACE, ...LOOK[b.kind]].map((k) => [
+              k,
+              from[k as keyof PageBlock],
+            ])
+          ) as Partial<PageBlock>
+        )
+      : b
+  );

@@ -18,7 +18,9 @@ import {
   blocksOf,
   canDrop,
   cleanPicture,
+  copyLook,
   duplicateBlock,
+  duplicateRow,
   duplicateSection,
   evenColumns,
   isPicture,
@@ -35,7 +37,10 @@ import {
   resizeColumns,
   samePage,
   sectionName,
+  setColumns,
   setPageTextStyle,
+  setPageWidth,
+  setWidths,
   setWords,
   updateBlocks,
   updateRow,
@@ -341,6 +346,63 @@ describe("the other steps", () => {
     ).toBeNull();
     expect(duplicateBlock(full, "t0")).toBeNull();
     expect(duplicateSection(full, "s1")).toBeNull();
+  });
+});
+
+describe("columns from the settings", () => {
+  const p = page([[[text("a"), text("b"), text("c"), text("d")]]]);
+  const row = (q: PageLayout) => q.sections[0]!.rows[0]!.id;
+
+  it("one column is shared out in order, and comes back as it was", () => {
+    const three = setColumns(p, "r1", 3);
+    expect(map(three)).toEqual([["a b | c | d"]]);
+    expect(map(setColumns(p, "r1", 4))).toEqual([["a | b | c | d"]]);
+    saves(three);
+    expect(map(setColumns(three, row(three), 1))).toEqual([["a b c d"]]);
+    expect(setColumns(p, "r1", 1)).toBe(p);
+    expect(setColumns(p, "r1", 5)).toBe(p);
+  });
+
+  it("a column with nothing to take opens on a text to write", () => {
+    const two = page([[[text("a")], [text("b")]]]);
+    const three = setColumns(two, "r1", 3);
+    const [, , added] = three.sections[0]!.rows[0]!.columns;
+    expect(added!.blocks).toMatchObject([
+      { kind: "text", lines: [{ runs: [] }] },
+    ]);
+    saves(three);
+    expect(map(setColumns(two, "r1", 1))).toEqual([["a b"]]);
+  });
+
+  it("takes the widths it is given, and copies the whole line", () => {
+    const two = page([[[text("a")], [text("b")]]]);
+    expect(widths(setWidths(two, "r1", [1, 2]))).toEqual([33.3, 66.7]);
+    expect(setWidths(two, "r1", [1])).toBe(two);
+    const { page: next, id } = duplicateRow(two, "r1")!;
+    expect(next.sections[0]!.rows.map((r) => r.id)).toEqual(["r1", id]);
+    expect(blocksOf(next)).toHaveLength(4);
+    saves(next);
+    expect(duplicateRow(two, "nobody")).toBeNull();
+  });
+
+  it("a look goes to a block of its kind, and takes no words along", () => {
+    const from = text("a", { size: 30, color: "primary", width: 50 });
+    const two = page([[[from, text("b"), newBlock({ kind: "divider" }, "c")]]]);
+    const next = copyLook(two, from, "b");
+    expect(blocksOf(next)[1]).toMatchObject({
+      id: "b",
+      size: 30,
+      color: "primary",
+      width: 50,
+      lines: [{ runs: [{ text: "b" }] }],
+    });
+    expect(copyLook(two, from, "c")).toBe(two);
+  });
+
+  it("one width for the whole page", () => {
+    const next = setPageWidth(page([[[text("a")]]], [[[text("b")]]]), "wide");
+    expect(next.sections.map((s) => s.width)).toEqual(["wide", "wide"]);
+    expect(setPageWidth(next, "wide")).toBe(next);
   });
 });
 
