@@ -239,6 +239,7 @@ describe("runSweep — merge-queue style", () => {
     );
     expect(outcome).toEqual({
       approved: 2,
+      notNeeded: 0,
       failures: [
         {
           title: "Doc a",

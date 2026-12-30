@@ -39,6 +39,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   resolveStatusMoveTarget: h.resolve,
   retireProposalsSatisfiedBy: h.retire,
 }));
+// Which start requests moved on: `playbooks/start-moved-on.pglite.test.ts`.
+vi.mock("../../playbooks/start-moved-on.js", () => ({
+  runRequestsMovedOn: async () => [],
+}));
 vi.mock("@synap/events", () => ({ registerReactor: vi.fn() }));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
