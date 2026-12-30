@@ -399,7 +399,7 @@ function Maker({
           <p className="type-caption text-foreground/65">{t("making.line")}</p>
         </div>
         <Button
-          className="mt-5"
+          className="mt-5 self-start"
           variant="flat"
           radius="md"
           onPress={stopMaking}
@@ -539,55 +539,62 @@ function Maker({
         }
       >
         {said}
-        {about && <p className="type-caption text-foreground/70">{about}</p>}
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-          <WishField
-            label={t("cell.change")}
-            value={words}
-            onValue={setWords}
-            onEnter={() => void make()}
-            className="min-w-full flex-1 sm:min-w-0"
-          />
-          {words.trim() && (
-            <Button
-              type="submit"
-              radius="md"
-              variant={kept ? "solid" : "flat"}
-              color={kept ? "primary" : "default"}
-              isDisabled={saving || !spaceId}
-            >
-              {t("cell.changeIt")}
-            </Button>
-          )}
-          {!kept && !work.workspaceId && mine.length > 1 && (
-            <Select
-              aria-label={t("cell.space")}
-              selectedKeys={spaceId ? [spaceId] : []}
-              onSelectionChange={(keys) => {
-                const [id] = [...keys];
-                if (id) setPicked(String(id));
-              }}
-              variant="bordered"
-              radius="md"
-              className="w-44"
-            >
-              {mine.map((s) => (
-                <SelectItem key={s.id}>{s.name}</SelectItem>
-              ))}
-            </Select>
-          )}
-          {!kept && (
-            <Button
-              color="primary"
-              radius="md"
-              isLoading={saving}
-              isDisabled={!spaceId}
-              onPress={() => void keep(work)}
-            >
-              {t("cell.keep")}
-            </Button>
-          )}
-        </form>
+        {/* One thing to answer first: whose version stays. */}
+        {note?.kind !== "conflict" && (
+          <>
+            {about && (
+              <p className="type-caption text-foreground/70">{about}</p>
+            )}
+            <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+              <WishField
+                label={t("cell.change")}
+                value={words}
+                onValue={setWords}
+                onEnter={() => void make()}
+                className="min-w-full flex-1 sm:min-w-0"
+              />
+              {words.trim() && (
+                <Button
+                  type="submit"
+                  radius="md"
+                  variant={kept ? "solid" : "flat"}
+                  color={kept ? "primary" : "default"}
+                  isDisabled={saving || !spaceId}
+                >
+                  {t("cell.changeIt")}
+                </Button>
+              )}
+              {!kept && !work.workspaceId && mine.length > 1 && (
+                <Select
+                  aria-label={t("cell.space")}
+                  selectedKeys={spaceId ? [spaceId] : []}
+                  onSelectionChange={(keys) => {
+                    const [id] = [...keys];
+                    if (id) setPicked(String(id));
+                  }}
+                  variant="bordered"
+                  radius="md"
+                  className="w-44"
+                >
+                  {mine.map((s) => (
+                    <SelectItem key={s.id}>{s.name}</SelectItem>
+                  ))}
+                </Select>
+              )}
+              {!kept && (
+                <Button
+                  color="primary"
+                  radius="md"
+                  isLoading={saving}
+                  isDisabled={!spaceId}
+                  onPress={() => void keep(work)}
+                >
+                  {t("cell.keep")}
+                </Button>
+              )}
+            </form>
+          </>
+        )}
       </CellStage>
     );
   }
@@ -827,24 +834,24 @@ function NoteLine({
       >
         {t("conflict.line")}
       </p>
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        isDisabled={busy}
-        onPress={() => void onSettle("theirs")}
-      >
-        {t("conflict.theirs")}
-      </Button>
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        isDisabled={busy}
-        onPress={() => void onSettle("mine")}
-      >
-        {t("conflict.mine")}
-      </Button>
+      <div className="flex gap-2">
+        <Button
+          variant="light"
+          radius="md"
+          isDisabled={busy}
+          onPress={() => void onSettle("theirs")}
+        >
+          {t("conflict.theirs")}
+        </Button>
+        <Button
+          color="primary"
+          radius="md"
+          isLoading={busy}
+          onPress={() => void onSettle("mine")}
+        >
+          {t("conflict.mine")}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -347,6 +347,8 @@ describe("a cell already kept", () => {
     );
     await press("Keep it");
     expect(text()).toContain("Someone else saved this cell");
+    // The one question on screen.
+    expect(buttonIn(box(), "Keep it")).toBeUndefined();
     expect(h.upsert).toHaveBeenCalledTimes(1);
     h.upsert.mockResolvedValueOnce(keptRow({ updatedAt: later }));
     await press("Keep mine");
