@@ -32,8 +32,7 @@
  * agent that runs another command than the one it filed, or a check run forged
  * by a workflow on another branch (it reports as the same app).
  */
-import { safePublicFetch } from "@synap/shared-utils";
-import { codeHostToken, GITHUB_API_BASE_URL } from "./code-host-credential.js";
+import { GithubUnreadable, readGithubRepository } from "./github-read.js";
 
 export interface ChangedFile {
   filename: string;
@@ -93,7 +92,7 @@ export async function proveCommitOnGithub(
     return {
       ok: false,
       reason:
-        err instanceof Unproven
+        err instanceof Unproven || err instanceof GithubUnreadable
           ? err.message
           : "GitHub could not be read, so the commit's checks are not proven.",
     };
@@ -105,7 +104,7 @@ async function prove(
 ): Promise<{ checks: string[]; files: ChangedFile[] }> {
   const sha = ask.commitSha.toLowerCase();
   const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const read = <T>(path: string) => readGithub<T>(ask, path, signal);
+  const read = <T>(path: string) => readGithubRepository<T>(ask, path, signal);
 
   const { default_branch: base } = await read<{ default_branch: string }>("");
   if (!base) throw new Unproven("GitHub names no default branch.");
@@ -203,40 +202,6 @@ function readableFiles(compared: Comparison): ChangedFile[] {
     throw new Unproven("The commit changes more files than the pod can read.");
   }
   return files;
-}
-
-/** One read of the repository, or the reason it cannot be read. */
-async function readGithub<T>(
-  ask: CommitProofAsk,
-  rest: string,
-  signal: AbortSignal
-): Promise<T> {
-  const path = `/repos/${ask.repo}${rest}`;
-  const pass = await codeHostToken({
-    userId: ask.userId,
-    method: "GET",
-    path,
-  });
-  if (!pass.ok) {
-    throw new Unproven(
-      `The pod cannot read ${ask.repo} on GitHub: ${pass.result.error}`
-    );
-  }
-  // No redirect is followed: a renamed repository is not the one named.
-  const res = await safePublicFetch(`${GITHUB_API_BASE_URL}${path}`, {
-    headers: {
-      Authorization: `Bearer ${pass.token}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "synap-pod",
-    },
-    signal,
-  });
-  if (!res.ok) {
-    throw new Unproven(
-      `GitHub answered ${res.status} for ${ask.repo}${rest.split("?")[0]}.`
-    );
-  }
-  return (await res.json()) as T;
 }
 
 /**

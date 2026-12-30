@@ -14,6 +14,14 @@
  * made takes nothing back either: it says nothing against the yes. And
  * a check they sent back or rejected is never met by the count alone.
  *
+ * A NEW PERIOD starts at 0. A check that counts over a calendar period
+ * (`period: "month"`, in the goal owner's zone) and was met in an earlier one
+ * is not "taken back" when the next begins: "12 books this year", met in
+ * December, reads 0 on 1 January. The new count is written and nobody is
+ * told. A person's yes belongs to the period it was given in: the new
+ * period's count asks again, whether the yes stood on a count or not. A
+ * check with no period keeps the rule above.
+ *
  * WHICH: every check that counts for its goal (`measure.check` naming it), with
  * a date in it or not, from its latest grade on any run: one whose tries are
  * spent and one whose run is closed too. A check no run has graded yet is not
@@ -42,11 +50,13 @@ import {
   GOAL_COUNT_QUEUE,
   type GoalCountJobData,
 } from "@synap/jobs/workers/goal-count-worker.js";
-import { todayInTimeZone } from "@synap-core/types/time";
+import { periodStartIn, todayInTimeZone } from "@synap-core/types/time";
 import { sameCriterionCheck } from "@synap-core/types/units";
 import {
+  MEASURE_PERIODS,
   describeMeasure,
   describeTurned,
+  type MeasurePeriod,
 } from "../capabilities/measure-check.js";
 import { readGoalCriteria } from "./goal-content.js";
 import {
@@ -169,15 +179,24 @@ async function recheckGrades(
       const verdict =
         "passed" in now ? (now.passed ? "pass" : "fail") : "unmeasured";
       const was = g.verdict;
+      // Graded, or answered, in an earlier period, and not met in this one:
+      // the new period starts at 0, untold, and asks again (once: its grade
+      // is then this period's).
+      const began =
+        verdict !== "pass" && (was === "pass" || decision)
+          ? await newPeriodOf(g, decision?.at)
+          : null;
       // Not measurable is news only where a count alone said it was met.
       if (
-        verdict === was ||
-        (verdict === "unmeasured" && (was !== "pass" || decision))
+        !began &&
+        (verdict === was ||
+          (verdict === "unmeasured" && (was !== "pass" || decision)))
       )
         continue;
       // Any later grade but a pass takes a yes back: only a fall from the
-      // count it stood on may.
+      // count it stood on may, within one period.
       if (
+        !began &&
         decision &&
         verdict !== "pass" &&
         !(await stoodOnCount(g, decision.at))
@@ -191,7 +210,7 @@ async function recheckGrades(
           ? describeMeasure(now.detail)
           : `Not measured. ${now.reason}`;
       const line: RecountedLine | null =
-        was === "pass"
+        was === "pass" && !began
           ? {
               ...countedLine(
                 g,
@@ -200,8 +219,10 @@ async function recheckGrades(
               turned: true,
             }
           : null;
-      if (await correct(g, now, `Checked again on ${day}. ${words}`, line))
-        changed++;
+      const said = began
+        ? `A new ${began} began; checked again on ${day}. ${words}`
+        : `Checked again on ${day}. ${words}`;
+      if (await correct(g, now, said, line)) changed++;
     } catch (err) {
       failed++;
       logger.error(
@@ -211,4 +232,25 @@ async function recheckGrades(
     }
   }
   return { checked, changed, failed };
+}
+
+/**
+ * The calendar period of a check whose latest grade, and the person's yes if
+ * there is one, were made before the period running now began, in the goal
+ * owner's zone; `null` for a check with no period, or graded or answered in
+ * this one.
+ */
+async function newPeriodOf(
+  g: MeasuredGrade,
+  decidedAt?: string
+): Promise<MeasurePeriod | null> {
+  const period = (g.params as { period?: unknown }).period;
+  if (!(MEASURE_PERIODS as readonly unknown[]).includes(period)) return null;
+  if (g.gradedAt === undefined) return null;
+  const tz = await personTimeZone(await getDb(), g.goalUserId);
+  const start = periodStartIn(new Date(), period as MeasurePeriod, tz);
+  return Number(g.gradedAt) < start.getTime() &&
+    (decidedAt === undefined || Date.parse(decidedAt) < start.getTime())
+    ? (period as MeasurePeriod)
+    : null;
 }

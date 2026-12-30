@@ -7299,7 +7299,8 @@
             "type": "string",
             "enum": ["connected", "not_connected", "expired"]
           },
-          "connectUrl": { "type": ["string", "null"] }
+          "connectUrl": { "type": ["string", "null"] },
+          "awaitingAdmin": { "type": "boolean", "enum": [true] }
         },
         "required": ["id", "name", "state", "connectUrl"]
       },

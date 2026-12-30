@@ -79,6 +79,9 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: async () => undefined,
         }),
       },
+      inviteAccountStatus: {
+        useQuery: () => ({ data: undefined, isLoading: false, isError: false }),
+      },
       acceptInvite: {
         useMutation: () => ({
           isPending: false,

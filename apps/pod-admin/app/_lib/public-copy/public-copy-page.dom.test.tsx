@@ -242,6 +242,27 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     }
   });
 
+  it("a web page fills the window under one bar: no card, its title for a screen reader only", async () => {
+    answers = [
+      {
+        status: 200,
+        body: {
+          ...COPY,
+          properties: {},
+          body: { format: "html", content: "<p>x</p>", page: "<p>x</p>" },
+        },
+      },
+    ];
+    await mountPage();
+    const frame = host.querySelector("iframe")!;
+    expect(frame.className).toContain("h-full");
+    expect(frame.className).not.toContain("80vh");
+    expect(host.querySelector("h1")!.className).toContain("sr-only");
+    expect(host.querySelector("h1")!.textContent).toBe("Offer for Ana");
+    expect(host.querySelector("header time")).not.toBeNull();
+    expect(host.querySelector("header")!.textContent).toContain("Shared copy");
+  });
+
   it("a web page that leaves for another address is stopped, and can be run again", async () => {
     answers = [
       {

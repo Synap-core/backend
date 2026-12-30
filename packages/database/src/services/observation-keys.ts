@@ -13,7 +13,16 @@
  * died between the claim and the write; the next claimer takes it over, so a
  * crash never loses the fact for good.
  */
-import { and, eq, isNull, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -343,6 +352,43 @@ export async function recordObservationCopy(
     trust: copy.trust,
   });
   return true;
+}
+
+/**
+ * Does this PERSON already hold a copy of the fact the pod acts on, as the
+ * key's holder or as a kept copy? Theirs only: what waits for them reads only
+ * their own facts, so another person's copy settles nothing here.
+ */
+export async function hasActingObservation(
+  db: Db | Tx,
+  key: string,
+  userId: string
+): Promise<boolean> {
+  const [held] = await db
+    .select({ key: observationKeys.key })
+    .from(observationKeys)
+    .where(
+      and(
+        eq(observationKeys.key, key),
+        eq(observationKeys.principalUserId, userId),
+        isNotNull(observationKeys.eventId),
+        inArray(observationKeys.trust, [...ACTING_TRUSTS])
+      )
+    )
+    .limit(1);
+  if (held) return true;
+  const [copy] = await db
+    .select({ key: observationKeyCopies.key })
+    .from(observationKeyCopies)
+    .where(
+      and(
+        eq(observationKeyCopies.key, key),
+        eq(observationKeyCopies.userId, userId),
+        inArray(observationKeyCopies.trust, [...ACTING_TRUSTS])
+      )
+    )
+    .limit(1);
+  return Boolean(copy);
 }
 
 /** The fact is recorded: later claims get this event back. */

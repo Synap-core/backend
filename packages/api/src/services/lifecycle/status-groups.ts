@@ -678,7 +678,7 @@ export async function thingsUnreadInGoals(
   return [...ofKinds, ...ofRoles];
 }
 
-/** A throughput bucket: `date_trunc` unit, UTC. */
+/** A throughput bucket: `date_trunc` unit, in the read's zone (UTC by default). */
 export type ThroughputBucket = "day" | "week" | "month";
 
 /**
@@ -699,6 +699,11 @@ export async function countTerminalEntriesByBucket(params: {
   conditions: SQL[];
   since: Date;
   bucket: ThroughputBucket;
+  /**
+   * The IANA zone the buckets are cut in (a week starts on Monday there);
+   * default UTC. Bound as a value, never spliced.
+   */
+  timeZone?: string;
 }): Promise<Array<{ bucketStart: string; done: number; lost: number }>> {
   const { subject } = params;
   if (subject.profileIds.length === 0) return [];
@@ -732,8 +737,10 @@ export async function countTerminalEntriesByBucket(params: {
       : drizzleSql`${events.data}->>'role' IS NULL`;
   // The unit is one of three literals (typed), never caller text.
   const unit = drizzleSql.raw(`'${params.bucket}'`);
-  // Truncated in UTC, then read back as an instant (timestamptz).
-  const bucketStart = drizzleSql`(date_trunc(${unit}, ${OCCURRED_AT} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`;
+  // Truncated in the zone, then read back as an instant (timestamptz): the
+  // first instant of the zone's day, week or month (`periodStartIn` agrees).
+  const zone = params.timeZone ?? "UTC";
+  const bucketStart = drizzleSql`(date_trunc(${unit}, ${OCCURRED_AT} AT TIME ZONE ${zone}::text) AT TIME ZONE ${zone}::text)`;
   // The window is `params.since`: one door, bounded in time.
   const rows = await readEvents(
     { types: [TRANSITION_EVENT], since: params.since },
