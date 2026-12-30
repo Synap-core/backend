@@ -142,6 +142,45 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
     expect(rows.has("pageReads")).toBe(false);
   });
 
+  it("a publication says what goes public, which version, and who can read it", () => {
+    const filed = {
+      id: "0c000000-0000-4000-8000-000000000001",
+      op: "publish",
+      audience: "public",
+      resourceType: "entity",
+      resourceId: "0c000000-0000-4000-8000-000000000002",
+      resolvedResourceType: "entity",
+      resolvedResourceId: "0c000000-0000-4000-8000-000000000002",
+      workspaceId: "0c000000-0000-4000-8000-000000000003",
+      publicTitle: "Offer",
+      versionId: "0c000000-0000-4000-8000-000000000004",
+      versionNumber: 3,
+      versionReleased: true,
+      publicFields: ["tagline", "title"],
+      publicationFingerprint: "0".repeat(64),
+    };
+    const said = (data: Record<string, unknown>) =>
+      buildProposalChanges(data, "create").map((c) => [c.label, c.after]);
+    expect(said(filed)).toEqual([
+      ["Goes public", "Offer"],
+      ["Who can read it", "Anyone with the link"],
+      ["Version", "Version 3, released"],
+      ["Fields shown", ["tagline", "title"]],
+    ]);
+    expect(said({ ...filed, versionReleased: false })[2]).toEqual([
+      "Version",
+      "Version 3, not released",
+    ]);
+    expect(
+      said({ ...filed, versionId: null, versionNumber: null, publicFields: [] })
+    ).toEqual([
+      ["Goes public", "Offer"],
+      ["Who can read it", "Anyone with the link"],
+      ["Version", "None: it has no saved text"],
+      ["Fields shown", "None"],
+    ]);
+  });
+
   it("an undeclared page: its public copy holds no data", () => {
     const rows = byPath(
       buildProposalChanges(
