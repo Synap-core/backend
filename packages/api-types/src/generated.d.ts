@@ -10104,6 +10104,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "palette.route": readonly [
+		"query",
+		"anchorKind",
+		"anchorId"
+	];
 	readonly "palette.search": readonly [
 		"query",
 		"kinds",
@@ -10311,6 +10316,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fileName: "string!";
 		readonly mimeType: "string!";
 	};
+	readonly capture_text: {
+		readonly text: "text!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10327,6 +10335,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly keep_link: {
+		readonly url: "text!";
 	};
 	readonly run_capability: {
 		readonly params: "object";
@@ -22506,6 +22517,32 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.create.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_DATE_REACHED: {
+		readonly class: "fact";
+		readonly description: "Runs once when a record's own date arrives, such as an event's start or end.";
+		readonly domain: "Entity";
+		readonly filterKeys: [
+			"profileSlug",
+			"field",
+			"role",
+			"date"
+		];
+		readonly label: "Date arrived";
+		readonly payload: import("zod").ZodObject<{
+			date: import("zod").ZodString;
+			field: import("zod").ZodString;
+			profileSlug: import("zod").ZodString;
+			role: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.date_reached.completed";
+		readonly waitable: true;
+	};
 	readonly ENTITY_DELETED: {
 		readonly class: "fact";
 		readonly description: "Fires after an entity is permanently deleted.";
@@ -28287,10 +28324,12 @@ export interface KnownSourceHash {
  * - automation   — a propose-mode rule this capture fires
  * - session      — an OPEN session the entity belongs in: confirm attaches it
  *                  as an input (`focusSessions.attachInput`)
+ * - track        — a live goal (`project_tracks`): ranked by `palette.route`
+ *                  only, words and name; no run is attached to it here
  * - draft_process — no process exists for this kind yet, and the kind has a
  *                  lifecycle: confirm drafts one (`create_playbook`, draft)
  */
-export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session";
+export type RouteCandidateKind = "automation" | "draft_process" | "playbook" | "session" | "track";
 export interface RouteCandidate {
 	kind: RouteCandidateKind;
 	id: string;
@@ -30902,6 +30941,20 @@ export interface KeyRequestView {
 	createdAt: Date;
 	expiresAt: Date;
 }
+/**
+ * One permission in one space — the shape of `apps.approved_requests`; a null
+ * space is a pod-wide read (`isPodWideReadPermission`, decision e1b59d38).
+ */
+export interface AppGrantRequest {
+	permission: string;
+	workspaceId: string | null;
+	/**
+	 * The wire's explicit place (access model B), when one was stored: "podPlace"
+	 * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+	 * Read through `parseRequestPlace`, never by hand.
+	 */
+	scope?: "pod" | "podPlace" | "space";
+}
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 /** A project the consenting person may give an app a permission in. */
@@ -31089,6 +31142,8 @@ export interface AppSignInSpace {
 	name: string;
 	/** What it may do there, from the grant ("Create People; Approve Proposals"). */
 	can: string;
+	/** The permissions behind `can`, for a screen that words them itself. */
+	permissions: string[];
 }
 /** What the consent screen says, every word derived from the grant. */
 export interface AppSignInDescription {
@@ -31114,6 +31169,25 @@ export interface AppSignInDescription {
 	/** How a write through it lands, and how long the sign-in lasts. */
 	note: string;
 	expiresInDays: number;
+	/**
+	 * The facts behind the sentences above, so a screen can say them in the
+	 * reader's language (`headline`, `cannot` and `note` stay as the fallback
+	 * for a screen that does not). Additive.
+	 */
+	facts: {
+		canApprove: boolean;
+		canDelete: boolean;
+		/** The pod's own names for kinds a person defined (`kind` → name). */
+		kindNames: Record<string, string>;
+		/** Space names by id, for the places those requests name. */
+		names: Record<string, string>;
+		/** It reads somewhere outside any one space (a pod-wide read). */
+		podWide: boolean;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: AppGrantRequest[];
+	};
 }
 /**
  * What a POD APP's consent screen says about who its token acts as
@@ -31127,6 +31201,17 @@ export interface AppSignInDescription {
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription = {
+	/**
+	 * The facts behind `note`, so a screen can say it in the reader's
+	 * language (`note` stays as the fallback). Additive.
+	 */
+	facts: {
+		/** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
+		canApprove: boolean;
+		canDelete: boolean;
+		trusted: boolean;
+	};
 	kind: "person";
 	note: string;
 } | {
@@ -31148,6 +31233,12 @@ export interface OAuthAppConsent {
 	 * change for review.
 	 */
 	actsAs: PodAppActsAsDescription;
+	/**
+	 * The pod's own names for the kinds it asks about (`kind` → display
+	 * name), for the kinds a person defined: the screen names them as the pod
+	 * does, never humanized from a slug. Additive.
+	 */
+	kindNames: Record<string, string>;
 	/** The document's `client_uri` (same origin as the client_id), or null. */
 	homepage: string | null;
 	/**
@@ -68712,6 +68803,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				readNow?: boolean | undefined;
 				workspaceId?: string | undefined;
+			} & {
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: LibraryAddResult;
