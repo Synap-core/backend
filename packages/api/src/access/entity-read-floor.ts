@@ -3,6 +3,8 @@
  * (which re-exports them) so a service (`services/lifecycle/*`) reads the same
  * floor without importing a router module.
  */
+import { and, inArray, not, type SQL } from "drizzle-orm";
+import { unlistableEntityIds, type RelationFilterFloor } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { entityReadFloorArgs } from "./entity-read-floor-args.js";
@@ -39,4 +41,23 @@ export function entityLensWhere(
     facetLens: true,
     includeGlobalsInLens: opts?.includePodWide ?? false,
   });
+}
+
+/**
+ * What a `relation` filter's OTHER end must meet to count, for this reader:
+ * the same read floor, on the aliased row the compiler joins, and the listing
+ * rule (a demo or probe record never meets a real thing's clause), as the
+ * requirement link count reads them (`requirement-sources.ts` `countLinks`).
+ */
+export function relationFilterFloor(userId: string): RelationFilterFloor {
+  return (other) =>
+    and(
+      accessScopeWhere({
+        ...entityReadFloorArgs(userId),
+        workspaceIdColumn: other.workspaceId,
+        entityIdColumn: other.id,
+        ownerColumn: other.userId,
+      }),
+      not(inArray(other.id, unlistableEntityIds()))
+    ) as SQL;
 }
