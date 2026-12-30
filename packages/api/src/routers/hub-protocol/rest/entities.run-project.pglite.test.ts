@@ -226,10 +226,11 @@ beforeAll(async () => {
      values ($1,'person','Person','kind','system','pod',true,'{}'::jsonb,null)`,
     [PERSON_KIND]
   );
-  await q(`insert into projects (id, user_id, name) values ($1,$2,'Launch')`, [
-    PROJECT,
-    OWNER,
-  ]);
+  // In the space the key is limited to: a key never files outside its reach.
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch')`,
+    [PROJECT, OWNER, CRM]
+  );
   for (const [id, projectId] of [
     [SESSION_IN_PROJECT, PROJECT],
     [SESSION_LOOSE, null],
