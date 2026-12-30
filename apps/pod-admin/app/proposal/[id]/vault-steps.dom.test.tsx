@@ -169,7 +169,7 @@ describe("a vault import's review, one step at a time", () => {
   });
 });
 
-describe("an import's review: quality line, Approve count, why it changed", () => {
+describe("an import's review: header, Approve count, why it changed", () => {
   const withImportData = (dispositions?: Record<string, unknown>) => {
     const p = vaultProposal(dispositions ? { dispositions } : {});
     Object.assign(p.data, {
@@ -199,16 +199,49 @@ describe("an import's review: quality line, Approve count, why it changed", () =
     next();
   };
 
-  it("draws the pod's own quality line, its findings behind a disclosure", () => {
-    vaultState.proposal = withImportData();
+  it("heads the review with what it adds, findings behind a disclosure", () => {
+    vaultState.proposal = withImportData({});
     mount();
-    expect($("[data-import-quality]")?.textContent).toContain("Quality 82/100");
+    const adds = $("[data-import-adds]")?.textContent ?? "";
+    expect(adds).toContain("Adds 3 views");
+    expect(adds).toContain("2 notes");
+    expect(adds).toContain("2 projects");
+    // The pod's score and summary sentence are not said.
+    expect(document.body.textContent).not.toContain("Quality 82/100");
+    expect($("[data-import-quality]")?.textContent).toContain(
+      "1 thing to check"
+    );
     // One rung away: the findings are drawn only once opened.
     expect($("[data-import-findings]")).toBeNull();
     press($("[data-import-quality] button"));
     expect($("[data-import-findings]")?.textContent).toContain(
       "26 hollow records"
     );
+  });
+
+  it("the header's door moves to the records and opens what was left out", () => {
+    const p = withImportData();
+    Object.assign((p.data as unknown as { quality: object }).quality, {
+      foldedRecords: [
+        {
+          title: "Sourdough rests overnight.",
+          file: "Bakery.md",
+          reason: "left out: beyond unit 1 context",
+          unit: 2,
+          text: "Sourdough rests overnight.",
+        },
+      ],
+    });
+    vaultState.proposal = p;
+    mount();
+    expect($("[data-import-left-out]")).toBeNull();
+    press($("[data-import-left-out-door]"));
+    expect($("[data-vault-steps]")?.dataset.vaultSteps).toBe("records");
+    const list = $("[data-import-left-out]");
+    expect(list?.textContent).toContain("Sourdough rests overnight.");
+    expect(list?.textContent).not.toContain("unit 1");
+    // Its title says it all: the row has no disclosure of its own.
+    expect(list?.querySelectorAll("li button").length).toBe(0);
   });
 
   it("Approve counts the items not left out, and follows an untick", () => {

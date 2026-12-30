@@ -39,6 +39,7 @@ import {
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { refusesWithATap } from "../../../services/proposals/ordinary-approval.js";
 import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
@@ -407,7 +408,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Approve an ordinary request with a tap inside a trusted app",
     description:
-      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. Also a request to start a playbook, when Synap AI runs it alone and it cannot send, delete, share or act outside the pod; it starts that one run and never renews a rule's right to start the playbook on its own. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
     request: {
       params: z.object({ id: z.string() }),
       body: z.object({
@@ -446,7 +447,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Reject a pending proposal",
     description:
-      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation.",
+      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation. A trusted pod app's person connection that holds `proposal.approve_ordinary` (and not `proposal.reject`) may refuse a pending request in that space with the revision it showed: `expectedRevision` is then REQUIRED (400 without it), and a request it may not refuse answers 403 with `code: OPEN_THE_SHEET`.",
     request: {
       params: z.object({ id: z.string() }),
       body: z.object({
@@ -1162,13 +1163,29 @@ export function registerProposalsRoutes(app: HubHono): void {
       );
       // reasonCode validated against PROPOSAL_REJECTION_REASONS by the
       // reject procedure's zod enum; an unknown value is rejected there.
-      await caller.reject({
+      const refusal = {
         proposalId: resolvedId,
         reason,
         reasonCode: reasonCode as
           (typeof PROPOSAL_REJECTION_REASONS)[number] | undefined,
-        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-      });
+      };
+      // An app's person token that holds only the in-app right refuses in its
+      // lane (`rejectInApp`), bound to what the person saw. Every other caller
+      // needs `proposal.reject`, as before.
+      if (refusesWithATap()) {
+        if (expectedRevision === undefined) {
+          return c.json(
+            { error: "expectedRevision (the revision you showed) is required" },
+            400
+          );
+        }
+        await caller.rejectInApp({ ...refusal, expectedRevision });
+      } else {
+        await caller.reject({
+          ...refusal,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        });
+      }
       return c.json({ success: true, proposalId: resolvedId }, 200);
     } catch (err) {
       logger.error({ err, proposalId }, "rejectProposal failed");

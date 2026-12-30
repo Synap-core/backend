@@ -96,6 +96,7 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
   logger,
@@ -796,9 +797,7 @@ export const inviteProcedures = {
         id: invite.id,
         token: invite.token,
         expiresAt: invite.expiresAt,
-        emailSent: email.sent,
-        // Why no email went — null when it did. The invite link still works.
-        emailError: email.sent ? null : email.reason,
+        ...emailAnswer(email),
       };
     }),
 
@@ -1103,8 +1102,7 @@ export const inviteProcedures = {
         // Shown once (decision B2): the owner copies it when no email went.
         token,
         expiresAt: invite.expiresAt,
-        emailSent: sent.sent,
-        emailError: sent.sent ? null : sent.reason,
+        ...emailAnswer(sent),
       };
     }),
 

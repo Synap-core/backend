@@ -251,7 +251,8 @@ function Picture({
 
 /**
  * A page already made, small, as the pod stores it: what somebody changed by
- * hand is in it. `paper`: laid out as its PDF will be (`forPaper`).
+ * hand is in it. As its PDF will be (`forPaper`): light, on white, whatever
+ * the console wears; `paper` laid out for that sheet, else slides.
  */
 export function StoredPagePreview({
   pageId,
@@ -276,7 +277,7 @@ export function StoredPagePreview({
   const { resolvedTheme } = useTheme();
   const page = useMemo(
     () =>
-      withoutLinks(paper ? forPaper(html, paper, title) : html) +
+      withoutLinks(forPaper(html, paper ?? null, title)) +
       STILL +
       (paper ? STILL_PAPER : ""),
     [html, paper, title]

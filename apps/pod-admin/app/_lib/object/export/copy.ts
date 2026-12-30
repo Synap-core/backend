@@ -159,16 +159,23 @@ export const en = {
     "This page isn’t in a space, so it can’t be shared with a person. Move it into a space first.",
   "share.page.emailed": "Invitation sent to {email}.",
   "share.page.copyLink":
-    "Invitation made for {email}. No email was sent: copy this link and send it yourself. Once you leave this page it can’t be shown again.",
+    "Invitation made for {email}. {mail} Once you leave this page it can’t be shown again.",
   "share.page.copyLink.until": "It works until {date}.",
+  // Why the link is here to copy: what is known of the email, never more.
+  "share.page.mail.no_mailer":
+    "Email can’t be sent from here: copy this link and send it yourself.",
+  "share.page.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it: copy this link and send it yourself to be sure.",
+  "share.page.mail.not_sent":
+    "No email was sent: copy this link and send it yourself.",
   "share.page.alreadyInvited":
-    "{email} already has an open invitation, now to the newest version. Its link was shown when you made it; for a new link, stop sharing and invite them again.",
+    "{email} already has an open invitation, now to the newest version. No new email was sent; for a new link, stop sharing and invite them again.",
   "share.page.joined": "{email} can open the newest version now.",
   "share.page.sentVersion": "{email} can open the new version now.",
   "share.page.sentVersion.invited":
     "{email} hasn’t joined yet. The invitation link they have now opens the new version.",
   "share.page.sentVersion.copyLink":
-    "{email} never joined, and their invitation had expired. This new link opens the new version. No email was sent: copy it and send it yourself. Once you leave this page it can’t be shown again.",
+    "{email} never joined, and their invitation had expired. This new link opens the new version. {mail} Once you leave this page it can’t be shown again.",
   "share.page.until": "Ends after (optional)",
   "share.page.until.none": "With no date, they keep it until you stop.",
   "share.page.until.held": "They keep the end date they have, {date}.",
@@ -221,9 +228,12 @@ export const en = {
   "share.person.invalid": "Enter an email address like name@example.com.",
   "share.person.sending": "Sending the invitation…",
   "share.person.sent": "Invitation sent to {email}. They can view this.",
-  "share.person.copyLink":
-    "Invitation made for {email}, but the email didn’t go.",
+  "share.person.copyLink": "Invitation made for {email}. {mail}",
   "share.person.copyLink.why": "Reason: {why}",
+  "share.person.mail.no_mailer": "Email can’t be sent from here.",
+  "share.person.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it.",
+  "share.person.mail.not_sent": "The email didn’t go.",
   "share.person.copyLink.copy": "Copy invite link",
   "share.person.copyLink.copied": "Invite link copied",
   "share.person.copyLink.once": "Copy it now: the link is shown only once.",
@@ -397,17 +407,23 @@ export const fr: Catalog<typeof en> = {
     "Cette page n’est dans aucun espace : elle ne peut pas être partagée avec une personne. Placez-la d’abord dans un espace.",
   "share.page.emailed": "Invitation envoyée à {email}.",
   "share.page.copyLink":
-    "Invitation créée pour {email}. Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même. Une fois cette page quittée, il ne pourra plus être affiché.",
+    "Invitation créée pour {email}. {mail} Une fois cette page quittée, il ne pourra plus être affiché.",
   "share.page.copyLink.until": "Il fonctionne jusqu’au {date}.",
+  "share.page.mail.no_mailer":
+    "L’envoi d’e-mails n’est pas possible ici : copiez ce lien et envoyez-le vous-même.",
+  "share.page.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme : pour être sûr, copiez ce lien et envoyez-le vous-même.",
+  "share.page.mail.not_sent":
+    "Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même.",
   "share.page.alreadyInvited":
-    "{email} a déjà une invitation ouverte, désormais pour la dernière version. Son lien a été affiché à sa création ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
+    "{email} a déjà une invitation ouverte, désormais pour la dernière version. Aucun nouvel e-mail n’a été envoyé ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
   "share.page.joined": "{email} peut maintenant ouvrir la dernière version.",
   "share.page.sentVersion":
     "{email} peut maintenant ouvrir la nouvelle version.",
   "share.page.sentVersion.invited":
     "{email} n’a pas encore accepté. Le lien d’invitation déjà reçu ouvre désormais la nouvelle version.",
   "share.page.sentVersion.copyLink":
-    "{email} n’a jamais accepté, et son invitation avait expiré. Ce nouveau lien ouvre la nouvelle version. Aucun e-mail n’a été envoyé : copiez-le et envoyez-le vous-même. Une fois cette page quittée, il ne pourra plus être affiché.",
+    "{email} n’a jamais accepté, et son invitation avait expiré. Ce nouveau lien ouvre la nouvelle version. {mail} Une fois cette page quittée, il ne pourra plus être affiché.",
   "share.page.until": "Prend fin après le (facultatif)",
   "share.page.until.none":
     "Sans date, l’accès dure jusqu’à ce que vous l’arrêtiez.",
@@ -465,9 +481,12 @@ export const fr: Catalog<typeof en> = {
   "share.person.sending": "Envoi de l’invitation…",
   "share.person.sent":
     "Invitation envoyée à {email}. Cette personne peut la consulter.",
-  "share.person.copyLink":
-    "Invitation créée pour {email}, mais l’e-mail n’est pas parti.",
+  "share.person.copyLink": "Invitation créée pour {email}. {mail}",
   "share.person.copyLink.why": "Raison : {why}",
+  "share.person.mail.no_mailer": "L’envoi d’e-mails n’est pas possible ici.",
+  "share.person.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme.",
+  "share.person.mail.not_sent": "L’e-mail n’est pas parti.",
   "share.person.copyLink.copy": "Copier le lien d’invitation",
   "share.person.copyLink.copied": "Lien d’invitation copié",
   "share.person.copyLink.once":

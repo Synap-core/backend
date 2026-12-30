@@ -18794,7 +18794,7 @@
       "post": {
         "tags": ["Proposals"],
         "summary": "Approve an ordinary request with a tap inside a trusted app",
-        "description": "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+        "description": "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. Also a request to start a playbook, when Synap AI runs it alone and it cannot send, delete, share or act outside the pod; it starts that one run and never renews a rule's right to start the playbook on its own. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -18878,7 +18878,7 @@
       "post": {
         "tags": ["Proposals"],
         "summary": "Reject a pending proposal",
-        "description": "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation.",
+        "description": "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation. A trusted pod app's person connection that holds `proposal.approve_ordinary` (and not `proposal.reject`) may refuse a pending request in that space with the revision it showed: `expectedRevision` is then REQUIRED (400 without it), and a request it may not refuse answers 403 with `code: OPEN_THE_SHEET`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -34032,6 +34032,23 @@
               }
             }
           },
+          "202": {
+            "description": "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "key": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "key"]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Validation failed",
             "content": {
@@ -34100,6 +34117,23 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArchiveKnowledgeResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "key": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "key"]
                 }
               }
             }

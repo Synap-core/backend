@@ -30,6 +30,7 @@ import {
 import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 import { assertChannelWrite } from "../../utils/assert-channel-write.js";
+import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 
 export const contextRouter = router({
@@ -368,7 +369,11 @@ export const contextRouter = router({
       // a distinguishable 403 — no existence oracle.
       const visible = ctx.userId
         ? await db
-            .select({ id: channels.id, workspaceId: channels.workspaceId })
+            .select({
+              id: channels.id,
+              workspaceId: channels.workspaceId,
+              ownerId: channels.userId,
+            })
             .from(channels)
             .where(
               and(
@@ -380,6 +385,14 @@ export const contextRouter = router({
         : [];
       if (visible.length === 0) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Thread not found" });
+      }
+      // Seeing a thread is not changing it: its owner, or a writer in its space.
+      if (!(await mayWriteStoredRow(ctx.userId!, visible[0]))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Changing a conversation's context needs to own it, or write access in its space. Nothing was changed.",
+        });
       }
       // The read floor above is not a write check: the key's grant must allow
       // changing the channel, in the channel's own workspace (S7).

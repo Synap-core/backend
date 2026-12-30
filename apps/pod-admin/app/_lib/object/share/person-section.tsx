@@ -29,6 +29,7 @@ import {
   refusalOf,
   validEmail,
   type PersonListRead,
+  type PersonOutcome,
   type PersonRefusal,
   type PersonRow,
   type PersonSectionView,
@@ -59,6 +60,28 @@ const REFUSED_WORDS = {
   email: "share.person.refused.email",
   other: "share.person.refused.other",
 } as const satisfies Record<PersonRefusal, ExportCopyKey>;
+
+const DONE_WORDS = {
+  sent: "share.person.sent",
+  copyLink: "share.person.copyLink",
+  alreadyInvited: "share.person.alreadyInvited",
+  alreadyMember: "share.person.alreadyMember",
+  proposed: "share.person.proposed",
+} as const satisfies Record<PersonOutcome["kind"], ExportCopyKey>;
+
+/** What the invitation came to: the same words on screen and announced. */
+function outcomeWords(
+  outcome: PersonOutcome,
+  t: ReturnType<typeof exportT>
+): string {
+  return t(DONE_WORDS[outcome.kind], {
+    email: outcome.email,
+    mail:
+      outcome.kind === "copyLink"
+        ? t(`share.person.mail.${outcome.issue}`)
+        : "",
+  });
+}
 
 /** The person section's reads and acts, for `subject`. Hold ONCE per page. */
 export function usePersonShare(
@@ -152,7 +175,7 @@ export function usePersonShare(
         }
         setSend({ state: "done", outcome });
         setEmail("");
-        say(t("share.person.sent", { email: outcome.email }));
+        say(outcomeWords(outcome, t));
         // The list is only re-read: a failed re-read shows as its own failure.
         void listQuery.refetch();
       } catch (error) {
@@ -223,63 +246,42 @@ function SendLine({
       );
     case "done": {
       const { outcome } = send;
-      const e = { email: outcome.email };
-      switch (outcome.kind) {
-        case "sent":
-          return (
-            <p className={LINE} data-person-done="sent">
-              {t("share.person.sent", e)}
-            </p>
-          );
-        case "alreadyInvited":
-          return (
-            <p className={LINE} data-person-done="alreadyInvited">
-              {t("share.person.alreadyInvited", e)}
-            </p>
-          );
-        case "alreadyMember":
-          return (
-            <p className={LINE} data-person-done="alreadyMember">
-              {t("share.person.alreadyMember", e)}
-            </p>
-          );
-        case "proposed":
-          return (
-            <p className={LINE} data-person-done="proposed">
-              {t("share.person.proposed", e)}
-            </p>
-          );
-        case "copyLink":
-          return (
-            <div
-              className="flex flex-col items-start gap-2"
-              data-person-done="copyLink"
-            >
-              <p className={LINE}>{t("share.person.copyLink", e)}</p>
-              {outcome.why && (
-                <p className={LINE}>
-                  {t("share.person.copyLink.why", { why: outcome.why })}
-                </p>
-              )}
-              {outcome.token && (
-                <>
-                  <p className={LINE}>{t("share.person.copyLink.once")}</p>
-                  <CopyButton
-                    text={new URL(
-                      inviteLinkPath(outcome.token),
-                      window.location.origin
-                    ).toString()}
-                    label={t("share.person.copyLink.copy")}
-                    copiedLabel={t("share.person.copyLink.copied")}
-                    variant="flat"
-                    onResult={person.onCopyResult}
-                  />
-                </>
-              )}
-            </div>
-          );
+      const words = outcomeWords(outcome, t);
+      if (outcome.kind !== "copyLink") {
+        return (
+          <p className={LINE} data-person-done={outcome.kind}>
+            {words}
+          </p>
+        );
       }
-      return null;
+      return (
+        <div
+          className="flex flex-col items-start gap-2"
+          data-person-done="copyLink"
+        >
+          <p className={LINE}>{words}</p>
+          {outcome.why && (
+            <p className={LINE}>
+              {t("share.person.copyLink.why", { why: outcome.why })}
+            </p>
+          )}
+          {outcome.token && (
+            <>
+              <p className={LINE}>{t("share.person.copyLink.once")}</p>
+              <CopyButton
+                text={new URL(
+                  inviteLinkPath(outcome.token),
+                  window.location.origin
+                ).toString()}
+                label={t("share.person.copyLink.copy")}
+                copiedLabel={t("share.person.copyLink.copied")}
+                variant="flat"
+                onResult={person.onCopyResult}
+              />
+            </>
+          )}
+        </div>
+      );
     }
     default:
       return null;

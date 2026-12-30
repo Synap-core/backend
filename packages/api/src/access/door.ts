@@ -144,21 +144,26 @@ export async function assertCanWrite(
 }
 
 /**
- * May `p` write in the space `workspace`? The write floor
- * (`assertWorkspaceWrite`: an editor+ member, or its owner with no member row)
- * and the key's binding, as a boolean for a door's 403. What is written is
- * judged where the write is governed (`checkPermissionOrPropose`, the grant).
- * A refusal is false; a failed read throws, never "no".
+ * May `p` write in the space `workspace`, or change the STORED `row`? The
+ * write floor (`assertWorkspaceWrite`: in a space, an editor+ member, or its
+ * owner with no member row; a row in no space, its owner or the person behind
+ * an owning agent) and the key's binding, as a boolean for a door's 403. What
+ * is written is judged where the write is governed (`checkPermissionOrPropose`,
+ * the grant). A refusal is false; a failed read throws, never "no".
  */
 export async function canWrite(
   p: Principal,
-  target: { workspace: string }
+  target:
+    | { workspace: string }
+    | { row: { workspaceId: string | null; ownerId: string | null } }
 ): Promise<boolean> {
-  if (!keyReachesWorkspace(p, target.workspace)) return false;
+  const row =
+    "workspace" in target
+      ? { workspaceId: target.workspace }
+      : { workspaceId: target.row.workspaceId, ownerId: target.row.ownerId };
+  if (!keyReachesWorkspace(p, row.workspaceId)) return false;
   try {
-    await assertWorkspaceWrite(db, p.userId, {
-      workspaceId: target.workspace,
-    });
+    await assertWorkspaceWrite(db, p.userId, row);
     return true;
   } catch (err) {
     if (

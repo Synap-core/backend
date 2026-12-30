@@ -783,6 +783,25 @@ export const systemRouter = router({
       }
     }
 
+    // 5b. The browser that prints pages and draws their pictures: the same rule.
+    {
+      const { probePageRender } = await import("../services/pdf/page-print.js");
+      const start = Date.now();
+      const state = await probePageRender();
+      if (state !== "off") {
+        services.push({
+          name: "page-render",
+          status: state === "ok" ? "healthy" : "unhealthy",
+          ...(state === "ok"
+            ? { latency: Date.now() - start }
+            : {
+                message:
+                  "PAGE_RENDER_URL is set but the browser did not answer at /pressure within 3 s",
+              }),
+        });
+      }
+    }
+
     // 6. Trusted issuers startup seed check
     const issuerSeed = getTrustedIssuerSeedHealth();
     services.push({
