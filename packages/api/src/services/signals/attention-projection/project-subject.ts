@@ -11,8 +11,7 @@
  * `holdAsksWithTheirSession` sees only this session's rows, so an old ask held
  * in its session's card by a cluster is not held here: the shadow comparison
  * must expect that. Changes that carry no event (a runner's state, a date
- * passing, a notification read) are covered by the backfill and the 5-minute
- * sweep (`shadow.ts`).
+ * passing, a notification read) are covered by the 5-minute tick (`shadow.ts`).
  */
 import {
   and,
@@ -29,22 +28,13 @@ import { isUuid } from "@synap-core/types/property-render";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
 import { listNeedsYouOwed } from "../needs-you-owed.js";
-import { unionNeedsYou, type SignalKind } from "../needs-you-union.js";
+import { unionNeedsYou } from "../needs-you-union.js";
 import { listSessionsWaitingOnYouToRun } from "../permission-sessions.js";
-import type { ComputedAttentionRow } from "./diff.js";
+import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
 import { targetsOfFact } from "./fact-types.js";
 import { peopleOfFact, projectPerson } from "./person-projector.js";
-import { toAttentionRow, writeAttentionRows } from "./rows.js";
-
-/**
- * The kinds this projector owns: it settles only these, so a later projector
- * may file other kinds under the same session.
- */
-export const SESSION_KINDS = [
-  "owed-slot",
-  "session-permission",
-  "session-review",
-] as const satisfies readonly SignalKind[];
+import { SESSION_KINDS } from "./kinds.js";
+import { applyAttentionDiff, placeSignals } from "./rows.js";
 
 export interface AttentionFact {
   /** `<subjectType>.<action>.completed`. */
@@ -88,12 +78,7 @@ async function computeSessionRows(
   sessionId: string
 ): Promise<ComputedAttentionRow[]> {
   const [session] = await db
-    .select({
-      userId: focusSessions.userId,
-      workspaceId: focusSessions.workspaceId,
-      projectId: focusSessions.projectId,
-      trackId: focusSessions.trackId,
-    })
+    .select({ userId: focusSessions.userId })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId));
   // A deleted session owes nothing: its open rows settle.
@@ -119,18 +104,7 @@ async function computeSessionRows(
     permissionSessions: permission.sessions,
     reviewSessions: review.sessions,
   });
-  return signals.map((signal) =>
-    toAttentionRow(signal, {
-      attentionKey: signal.id,
-      userId,
-      sessionId,
-      workspaceId: session.workspaceId,
-      projectId: session.projectId,
-      trackId: session.trackId,
-      subjectType: signal.subjectEntityId ? "entity" : null,
-      subjectId: signal.subjectEntityId ?? null,
-    })
-  );
+  return placeSignals(userId, signals);
 }
 
 /** Bring one session's open rows to what the reads say. */
@@ -138,7 +112,7 @@ export async function projectSession(
   sessionId: string,
   factId: string | null
 ): Promise<void> {
-  const computed = await computeSessionRows(sessionId);
+  const rows = await computeSessionRows(sessionId);
   const open = await db
     .select()
     .from(needsYouItems)
@@ -149,7 +123,7 @@ export async function projectSession(
         isNull(needsYouItems.settledAt)
       )
     );
-  await writeAttentionRows(open, computed, factId);
+  await applyAttentionDiff(diffAttentionRows(open, rows), factId);
 }
 
 /** One fact → its subjects' rows. */

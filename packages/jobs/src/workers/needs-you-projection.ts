@@ -3,8 +3,8 @@
  * queued by the reactor in @synap/api. The projector is api-side (it calls the
  * needs-you reads), so @synap/api fills the runner slot at boot.
  *
- * The same queue carries the 5-minute shadow tick (backfill or sweep, then the
- * comparison with today's read), so one worker takes them one at a time.
+ * The same queue carries the 5-minute shadow tick (the comparison with
+ * today's read, then the repair), so one worker takes them one at a time.
  */
 import type PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";

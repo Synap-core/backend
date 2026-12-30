@@ -28,7 +28,8 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
 import { projectFact } from "./project-subject.js";
 import { signalIdOfStored } from "./diff.js";
-import { projectPerson, signalIdOfPersonKey } from "./person-projector.js";
+import { signalIdOfPersonKey } from "./kinds.js";
+import { projectPerson } from "./person-projector.js";
 
 const ME = "user-me";
 

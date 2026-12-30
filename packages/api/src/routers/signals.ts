@@ -138,6 +138,7 @@ import {
   sessionSource,
   ageBucketOf,
   SIGNAL_KINDS,
+  signalFromCluster,
   type NotificationContainer,
   type NotificationSignalInput,
   type OwedSlotSignalInput,
@@ -1951,6 +1952,68 @@ async function readNeedsYouClassified(
     // dependent's `Handler<"signals.needsYou">` still compiles unchanged.
     ...(withheld.length > 0 ? { withheld } : {}),
     ...(context ? { context } : {}),
+  };
+}
+
+/**
+ * One person's needs-you read for the STORED list (`attention-projection`):
+ * the same halves, union and count as `needsYou`, in one computation and with
+ * no page cut. `only` = the halves to read (absent = every one). `capped` = the
+ * kinds a scan ceiling cut short: a row missing from them may still wait. A
+ * failed half THROWS: an empty one would settle what still waits.
+ */
+export async function readNeedsYouForStore(
+  ctx: SignalsCtx,
+  only?: readonly AttentionHalf[]
+): Promise<{
+  signals: Signal[];
+  capped: Signal["kind"][];
+  /** signal id → the one space it lives in (a session's row: its session's). */
+  spaces: Map<string, string | null>;
+  badge: number;
+}> {
+  const withheld = only
+    ? (Object.keys(NARROWED_KEY_HALVES) as AttentionHalf[]).filter(
+        (half) => !only.includes(half)
+      )
+    : [];
+  const a = await computeAttention(
+    ctx,
+    {},
+    CLUSTER_PAGE_LIMIT,
+    new Set(withheld)
+  );
+  throwIfFailed([...a.failures.blocking, ...a.failures.proposed]);
+  const cut: Array<[Signal["kind"], boolean]> = [
+    [
+      "proposal-cluster",
+      a.groups.scanTruncated || a.groups.distinct > a.groups.groups.length,
+    ],
+    ["notification", a.notificationsTruncated],
+    ["owed-slot", a.owedTruncated],
+    ["session-review", a.review.truncated],
+    ["session-permission", a.permission.truncated],
+    ["capture", a.captures.truncated],
+    ["access-request", a.accessRequestsTruncated],
+    ["space-invite", a.spaceInvitesTruncated],
+  ];
+  return {
+    signals: blockingSignals(a),
+    capped: cut.flatMap(([kind, isCut]) => (isCut ? [kind] : [])),
+    spaces: new Map([
+      ...a.groups.groups.map(
+        (g) =>
+          [
+            signalFromCluster(g).id,
+            g.workspaceIds.length === 1 ? g.workspaceIds[0]! : null,
+          ] as const
+      ),
+      ...a.notifications.map(
+        (n) => [`notification:${n.id}`, n.workspaceId] as const
+      ),
+      ...a.spaceInvites.map((i) => [`invite:${i.id}`, i.workspaceId] as const),
+    ]),
+    badge: countOf(a).needsYou,
   };
 }
 
