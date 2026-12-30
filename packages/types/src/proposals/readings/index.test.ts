@@ -253,6 +253,28 @@ const KEYED: Record<string, ProposalReadingRow> = {
       },
     },
   },
+  "secret/delete": {
+    targetType: "secret",
+    targetId: "00000000-0000-4000-8000-0000000000d2",
+    targetName: "Stripe key",
+    proposalType: "delete",
+    data: {
+      targetType: "secret",
+      changeType: "delete",
+      data: { id: "00000000-0000-4000-8000-0000000000d2", name: "Stripe key" },
+    },
+  },
+  "connection/delete_account": {
+    targetType: "connection",
+    targetId: "conn-1",
+    targetName: "Gmail",
+    proposalType: "delete_account",
+    data: {
+      targetType: "connection",
+      changeType: "delete_account",
+      data: { id: "conn-1", name: "Gmail", provider: "google-mail" },
+    },
+  },
   "capability/add_credential": {
     targetType: "capability",
     proposalType: "add_credential",
@@ -367,6 +389,22 @@ describe("readProposal", () => {
   it("a credential add names the connection", () => {
     const r = readProposal(KEYED["capability/add_credential"]!);
     expect(r.heading.title).toBe('Add the connection "Work key"');
+  });
+
+  it("a secret's removal names the secret", () => {
+    const r = readProposal(KEYED["secret/delete"]!);
+    expect(r.body).toEqual({
+      kind: "removal",
+      total: 1,
+      kinds: [{ kind: "secret", count: 1 }],
+    });
+    expect(r.heading.title).toBe('Delete "Stripe key"');
+  });
+
+  it("an account's removal says it is disconnected, never deleted", () => {
+    const r = readProposal(KEYED["connection/delete_account"]!);
+    expect(r.body).toMatchObject({ kind: "removal", total: 1 });
+    expect(r.heading.title).toBe('Disconnect "Gmail"');
   });
 
   it("a credential change names the credential and says the key is replaced", () => {

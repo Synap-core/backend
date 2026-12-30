@@ -922,9 +922,28 @@ export function ProposalReviewBody({
   const reviewGraph = graph
     ? (p.review as { graph?: ProposalReviewGraph }).graph
     : undefined;
+  /* The items an import filed for its left-out passages. One still dropped
+     lives in the left-out list, never among the records; its link to its
+     note is not drawn either. */
+  const passageRefs = new Set(
+    readImportLeftOut(p.data)?.items.flatMap((i) => (i.ref ? [i.ref] : []))
+  );
+  const stillOut = leftOutRefs(p.data);
+  const hiddenRefs = new Set([...passageRefs].filter((r) => stillOut.has(r)));
   const graphItems =
     reviewGraph && !appConnect && !docChanges && !itemList
-      ? compositeItems(reviewGraph, payload, defs.definitionsFor)
+      ? compositeItems(
+          hiddenRefs.size === 0
+            ? reviewGraph
+            : {
+                ...reviewGraph,
+                relations: reviewGraph.relations.filter(
+                  (r) => !(r.sourceRef && hiddenRefs.has(r.sourceRef))
+                ),
+              },
+          payload,
+          defs.definitionsFor
+        )
       : [];
   /* A request to turn skills on: each skill drawn whole (its code or
      instructions, what it can reach), never only the names the payload
@@ -1409,7 +1428,7 @@ export function ProposalReviewBody({
     ...(turnsOn ? records.map((r) => r.ref) : []),
   ]);
   // The items a person left out of a capture (`rejectItem`).
-  const leftOut = leftOutRefs(p.data);
+  const leftOut = stillOut;
   // An update card's door to the row it rewrites, on its frame.
   const doors = updateDoorsOf(reviewGraph);
   const updateDoor = (ref: string) => {
@@ -1429,7 +1448,7 @@ export function ProposalReviewBody({
     )
   );
   const groups = recordGroups(
-    vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
+    records.filter((r) => !vaultHeld?.has(r.ref) && !hiddenRefs.has(r.ref)),
     (record) =>
       actingRefs.has(record.ref) ||
       itemByRef.has(record.ref) ||
@@ -1838,7 +1857,12 @@ export function ProposalReviewBody({
                         itemRefs={updateRefs.get(record.ref)}
                         door={updateDoor(record.ref)}
                         frame={frame}
-                        removable={removable.has(record.ref)}
+                        // A passage made a record is left out again in
+                        // the left-out list: its one door.
+                        removable={
+                          removable.has(record.ref) &&
+                          !passageRefs.has(record.ref)
+                        }
                         leftOut={leftOut.has(record.ref)}
                       >
                         {object}
@@ -2384,6 +2408,11 @@ export function ProposalReviewBody({
                 onOpenChange={setLeftOutOpen}
                 reveal={leftOutAsked}
                 onRevealed={leftOutShown}
+                decide={
+                  status === "pending" && actionable && decidesHere && graph
+                    ? { proposalId: p.id, dropped: stillOut }
+                    : null
+                }
               />
             )}
             {/* No bar stands over a change nothing draws, so the reason has

@@ -8,6 +8,7 @@
  */
 
 import { sessionOfWrite } from "../_middleware/session.js";
+import type { Context } from "hono";
 import { createRoute, z } from "@hono/zod-openapi";
 import { AskSchema } from "@synap-core/types/ask";
 import {
@@ -83,18 +84,124 @@ function brokerUnavailable(resolved: { reason: string; error: string }) {
 import { createHubProtocolCallerContext } from "../utils.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
+  checkPermissionOrPropose,
+  proposedMessageFor,
+} from "../../../utils/permission-check.js";
+import { jsonGoverned } from "../proposal-response.js";
+import {
   ErrorSchema,
   uuidQueryParam,
   trpcErrorResponses,
 } from "./_codecs/_openapi.js";
 import {
   hasScope,
+  isPersonsOwnCall,
   logger,
   resolveActingContext,
   resolveActorId,
   type HubHono,
+  type HubVariables,
   httpStatusForTrpcError,
 } from "./_shared.js";
+
+/** The answer of a call that asks: the person decides, nothing is cut yet. */
+const DISCONNECT_PROPOSED = {
+  description:
+    "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+  content: {
+    "application/json": {
+      schema: z
+        .object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        })
+        .openapi("DisconnectProposed"),
+    },
+  },
+};
+
+/**
+ * The one body of both disconnect doors. The person's own session or key
+ * disconnects at once; any other credential (an agent's, Synap AI's turn, a
+ * service's) files ONE request and the account stays connected until the
+ * person approves it (`proposals/executors/connection.ts`). An account that is
+ * not the person's is a 404 either way, before anything is filed.
+ */
+async function disconnectAnswer(
+  c: Context<{ Variables: HubVariables }>,
+  connectionId: string
+): Promise<any> {
+  try {
+    const resolvedBroker = await resolveBroker("nango");
+    if (!resolvedBroker.ok) {
+      const unavailable = brokerUnavailable(resolvedBroker);
+      return c.json(unavailable.body, unavailable.status);
+    }
+    const target = {
+      broker: resolvedBroker.broker,
+      userId: c.get("userId") as string,
+      connectionId,
+    };
+    const refused = (outcome: { reason: string; error: string }) =>
+      c.json(
+        { error: outcome.error },
+        outcome.reason === "not_found" ? 404 : 503
+      );
+
+    const asks = !isPersonsOwnCall(c);
+    let name: string | null = null;
+    if (asks) {
+      const found = await disconnectOwnedConnection({
+        ...target,
+        checkOnly: true,
+      });
+      if (!found.ok) return refused(found);
+      name = found.provider
+        ? sourceDisplayName({ provider: found.provider })
+        : null;
+    }
+    const perm = await checkPermissionOrPropose({
+      userId: target.userId,
+      agentUserId: c.get("agentUserId") as string | undefined,
+      // A call that names no agent and is not the person's own is AI to the
+      // gate, never the person.
+      source: asks ? "intelligence" : undefined,
+      workspaceId: null,
+      subjectType: "connection",
+      action: "delete_account",
+      reasoning:
+        "Disconnect this account: Synap stops reading it and acting with it until it is connected again.",
+      data: { id: connectionId, ...(name ? { name } : {}) },
+    });
+    if ("denied" in perm && perm.denied) {
+      return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+    }
+    if ("proposalId" in perm && perm.proposalId) {
+      return jsonGoverned(c, {
+        status: "proposed" as const,
+        proposalId: perm.proposalId,
+        reviewUrl: perm.reviewUrl,
+        message: proposedMessageFor(
+          perm.proposalType,
+          "Disconnecting this account was proposed: it stays connected until the person approves it."
+        ),
+      });
+    }
+
+    // Revoke + self-heal the registry, only for the caller's OWN connection.
+    const outcome = await disconnectOwnedConnection(target);
+    if (!outcome.ok) return refused(outcome);
+    return c.json({ success: true }, 200);
+  } catch (err) {
+    logger.error({ err, connectionId }, "connection disconnect failed");
+    return c.json(
+      { error: err instanceof Error ? err.message : "Unknown error" },
+      httpStatusForTrpcError(err)
+    );
+  }
+}
 
 /**
  * An agent's or a limited key's answer at the two connect doors: connecting
@@ -1343,6 +1450,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
           },
         },
+        202: DISCONNECT_PROPOSED,
         500: {
           description: "Internal error",
           content: { "application/json": { schema: ErrorSchema } },
@@ -1360,36 +1468,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
           403
         );
       }
-      const resolvedBroker = await resolveBroker("nango");
-      if (!resolvedBroker.ok) {
-        const unavailable = brokerUnavailable(resolvedBroker);
-        return c.json(unavailable.body, unavailable.status);
-      }
-      const { connectionId } = c.req.valid("param");
-      try {
-        // Revoke + self-heal the registry, only for the caller's OWN connection.
-        const outcome = await disconnectOwnedConnection({
-          broker: resolvedBroker.broker,
-          userId: c.get("userId") as string,
-          connectionId,
-        });
-        if (!outcome.ok) {
-          return c.json(
-            { error: outcome.error },
-            outcome.reason === "not_found" ? 404 : 503
-          );
-        }
-        return c.json({ success: true }, 200);
-      } catch (err) {
-        logger.error(
-          { err, connectionId },
-          "DELETE /connectors/connections failed"
-        );
-        return c.json(
-          { error: err instanceof Error ? err.message : "Unknown error" },
-          httpStatusForTrpcError(err)
-        ) as never;
-      }
+      return disconnectAnswer(c, c.req.valid("param").connectionId);
     }
   );
 
@@ -1427,6 +1506,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
           },
         },
+        202: DISCONNECT_PROPOSED,
         500: {
           description: "Internal error",
           content: { "application/json": { schema: ErrorSchema } },
@@ -1444,37 +1524,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
           403
         );
       }
-      const resolvedBroker = await resolveBroker("nango");
-      if (!resolvedBroker.ok) {
-        const unavailable = brokerUnavailable(resolvedBroker);
-        return c.json(unavailable.body, unavailable.status);
-      }
-      // `provider` is accepted for compatibility; the provider key now comes from
-      // the caller's own live connection, which also proves ownership.
-      const { connectionId } = c.req.valid("json");
-      try {
-        const outcome = await disconnectOwnedConnection({
-          broker: resolvedBroker.broker,
-          userId: c.get("userId") as string,
-          connectionId,
-        });
-        if (!outcome.ok) {
-          return c.json(
-            { error: outcome.error },
-            outcome.reason === "not_found" ? 404 : 503
-          );
-        }
-        return c.json({ success: true }, 200);
-      } catch (err) {
-        logger.error(
-          { err, connectionId },
-          "POST /connectors/disconnect failed"
-        );
-        return c.json(
-          { error: err instanceof Error ? err.message : "Unknown error" },
-          httpStatusForTrpcError(err)
-        ) as never;
-      }
+      return disconnectAnswer(c, c.req.valid("json").connectionId);
     }
   );
 

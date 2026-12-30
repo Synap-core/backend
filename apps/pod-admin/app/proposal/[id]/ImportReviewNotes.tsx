@@ -8,8 +8,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Accordion, AccordionItem, Button } from "@heroui/react";
-import { ShieldAlert } from "lucide-react";
+import { Check, ShieldAlert } from "lucide-react";
 import type { ImportChange } from "@synap-core/types/imports";
+import { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import {
   resolveObjectNoun,
   resolveObjectNounPlural,
@@ -21,6 +22,7 @@ import type {
   ImportQualityView,
   readImportLeftOut,
 } from "./import-review-model";
+import { useVaultTicks } from "./VaultSteps";
 
 const TRIGGER = {
   ...DISCLOSURE_INDICATOR_PROPS.classNames,
@@ -150,6 +152,61 @@ function LeftOutRow({ item }: { item: ImportLeftOutItem }) {
   );
 }
 
+/**
+ * A left-out passage's one act: "Make a record" takes its item back
+ * (`restoreItem`); once taken, it says so and may be left out again.
+ */
+function MakeRecord({
+  proposalId,
+  itemRef,
+  dropped,
+}: {
+  proposalId: string;
+  itemRef: string;
+  /** The pod's disposition: the item is still left out. */
+  dropped: boolean;
+}) {
+  const t = proposalPageT();
+  const { ticks, set, failed, pending } = useVaultTicks(
+    proposalId,
+    PROPOSAL_ITEM_FILED_OFF
+  );
+  const taken = ticks[itemRef] ?? !dropped;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {taken && (
+        <span
+          data-left-out-taken=""
+          className="flex items-center gap-1 type-meta text-foreground/75"
+        >
+          <Check className="h-3.5 w-3.5" aria-hidden />
+          {t("import.leftOut.added")}
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        data-verb={taken ? "leave-out" : "make-record"}
+        data-item-ref={itemRef}
+        className="h-7 min-w-0 px-2 type-meta"
+        // Busy is said, never `isLoading` (it drops the keyboard's focus).
+        aria-busy={pending || undefined}
+        onPress={() => {
+          if (!pending) set(itemRef, !taken);
+        }}
+      >
+        {taken ? t("item.leaveOut") : t("import.leftOut.make")}
+      </Button>
+      {failed && (
+        <span role="alert" className="type-meta text-status-down">
+          {t("item.failed")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** The passages the import left out: one closed line, the list behind it. */
 export function ImportLeftOut({
   leftOut,
@@ -157,6 +214,7 @@ export function ImportLeftOut({
   onOpenChange,
   reveal,
   onRevealed,
+  decide,
 }: {
   leftOut: NonNullable<ReturnType<typeof readImportLeftOut>>;
   open: boolean;
@@ -164,6 +222,8 @@ export function ImportLeftOut({
   /** The header's door was pressed: bring the list to the reader, once. */
   reveal: boolean;
   onRevealed: () => void;
+  /** While the reader decides: what is still left out. Null otherwise. */
+  decide: { proposalId: string; dropped: ReadonlySet<string> } | null;
 }) {
   const [all, setAll] = useState(false);
   const here = useRef<HTMLDivElement>(null);
@@ -197,6 +257,13 @@ export function ImportLeftOut({
             {shown.map((item, i) => (
               <li key={i} className="py-1.5">
                 <LeftOutRow item={item} />
+                {decide && item.ref && (
+                  <MakeRecord
+                    proposalId={decide.proposalId}
+                    itemRef={item.ref}
+                    dropped={decide.dropped.has(item.ref)}
+                  />
+                )}
               </li>
             ))}
           </ul>

@@ -761,6 +761,10 @@ const ACTION_VERB_ROWS = {
   delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
   // Many records removed with one approval (`entity/delete_pack`).
   delete_pack: { imperative: "Delete records", past: "Deleted records" },
+  // An account cut at its provider (`connection/delete_account`,
+  // `messaging/delete_account`): the door's token carries `delete` for the
+  // floor, the person reads what happens (the `disconnect` rule above).
+  delete_account: { imperative: "Disconnect", past: "Disconnected" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =

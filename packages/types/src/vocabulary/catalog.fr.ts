@@ -428,6 +428,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.delete_shapes.past": "Formes supprimées",
   "action.delete_pack.imperative": "Supprimer des fiches",
   "action.delete_pack.past": "Fiches supprimées",
+  "action.delete_account.imperative": "Déconnecter",
+  "action.delete_account.past": "Déconnecté",
   "action.held_writes.imperative": "Écritures en attente de revue",
   "action.held_writes.past": "Écritures en attente de revue",
   "action.file.imperative": "Classer",

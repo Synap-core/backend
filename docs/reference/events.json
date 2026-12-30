@@ -293,6 +293,31 @@
       }
     },
     {
+      "key": "ENTITY_DATE_REACHED",
+      "type": "entity.date_reached.completed",
+      "label": "Date arrived",
+      "domain": "Entity",
+      "description": "Runs once when a record's own date arrives, such as an event's start or end.",
+      "subject": { "type": "entity", "id": "the entity" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["profileSlug", "field", "role", "date"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "profileSlug": { "type": "string" },
+          "field": { "type": "string" },
+          "role": { "type": "string" },
+          "date": { "type": "string" }
+        },
+        "required": ["profileSlug", "field", "role", "date"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "ENTITY_DELETED",
       "type": "entity.delete.completed",
       "label": "Entity deleted",

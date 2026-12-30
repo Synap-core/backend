@@ -137,4 +137,33 @@ describe("allAgentsScorecard on real Postgres", () => {
     // Applied writes in the last 7 days: the 1-day approved + the auto one.
     expect(mine!.writes7d).toBe(2);
   });
+
+  // The SQL predicate answers the same question as `isPartiallyApprovedData`:
+  // an item its producer filed off (`not_confirmed`) was denied by nobody.
+  it("an item filed off by its producer is no partial approval", async () => {
+    const agent = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id) values ($1, 'b@x.test', 'Baking agent', 'agent', 'probe', $2)`,
+      [agent, OWNER]
+    );
+    const approvedWith = (disposition: Record<string, string>) =>
+      q(
+        `insert into proposals (id, workspace_id, target_type, proposal_type, status, data, created_by, agent_user_id)
+         values ($1, $2, 'entity', 'create', 'approved', $3::jsonb, $4, $4)`,
+        [
+          randomUUID(),
+          WS,
+          JSON.stringify({ dispositions: { $op0: disposition } }),
+          agent,
+        ]
+      );
+    await approvedWith({ status: "reject", reasonCode: "not_confirmed" });
+    // Denied by a person, with a reason and without one.
+    await approvedWith({ status: "reject", reasonCode: "not_relevant" });
+    await approvedWith({ status: "reject" });
+
+    const standings = await allAgentsScorecard({ userId: OWNER });
+    const theirs = standings.find((s) => s.agentUserId === agent);
+    expect(theirs).toMatchObject({ approved: 1, partiallyApproved: 2 });
+  });
 });
