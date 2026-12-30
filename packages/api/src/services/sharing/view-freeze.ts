@@ -600,12 +600,7 @@ export async function loadViewRow(
   database: Db,
   viewId: string
 ): Promise<ViewRow | undefined> {
-  const [row] = await database
-    .select()
-    .from(views)
-    .where(eq(views.id, viewId))
-    .limit(1);
-  return row;
+  return database.query.views.findFirst({ where: eq(views.id, viewId) });
 }
 
 /** Decode a stored copy, fail-closed: anything unreadable is null. */

@@ -308,11 +308,10 @@ export async function assertMayManagePageInvite(
         .limit(1)
     : [];
   if (!page && invite.resourceId) {
-    const [view] = await database
-      .select({ workspaceId: views.workspaceId, userId: views.userId })
-      .from(views)
-      .where(eq(views.id, invite.resourceId))
-      .limit(1);
+    const view = await database.query.views.findFirst({
+      where: eq(views.id, invite.resourceId),
+      columns: { workspaceId: true, userId: true },
+    });
     if (view) return assertMayShareView(database, userId, view);
   }
   if (!page?.workspaceId) {

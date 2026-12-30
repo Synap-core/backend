@@ -571,6 +571,32 @@ describe("what sharing with an address does, said before it is done", () => {
     });
   });
 
+  it("in the pod's own space only the pod's owner is offered to add them", async () => {
+    const { rows } = await q<{ id: string }>(
+      `select id from workspaces where system_slug='pod-admin'`
+    );
+    const space = rows[0]!.id;
+    const seat = randomUUID();
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [seat, space, A]
+    );
+    const mine = randomUUID();
+    const theirs = randomUUID();
+    await insertView(mine, A, space, "table", TABLE_CONFIG);
+    await insertView(theirs, OWNER, space, "table", TABLE_CONFIG);
+    try {
+      expect(
+        await shares(A).viewPerson({ viewId: mine, email: mail(FAR) })
+      ).toMatchObject({ mode: "live_blocked", add: null });
+      expect(
+        await shares(OWNER).viewPerson({ viewId: theirs, email: mail(FAR) })
+      ).toMatchObject({ mode: "live_blocked", add: { userId: FAR } });
+    } finally {
+      await q(`delete from workspace_members where id=$1`, [seat]);
+    }
+  });
+
   it("a view in no space can't be live for anybody else, so a member gets a copy", async () => {
     expect(
       await shares(A).viewPerson({ viewId: LOOSE, email: mail(FAR) })

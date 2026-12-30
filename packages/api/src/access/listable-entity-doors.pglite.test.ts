@@ -47,6 +47,9 @@
  *    doors; both carry the rule today).
  *  - Typesense itself is not run: raw hits are hand-built here and only the
  *    database intersect (`withoutUnlistableEntityHits`) is real.
+ *  - the count of a view's rows a teammate sees (services/sharing/view-copy.ts)
+ *    carries the rule, but it counts among ids `views.execute` already listed
+ *    for the sharer, so no row here tells it with the rule from without.
  *  - Production Postgres plans (the rule is uncorrelated subqueries; sizes on
  *    a real pod are not measured here).
  */

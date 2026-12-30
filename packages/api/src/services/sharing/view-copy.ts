@@ -43,10 +43,10 @@ import {
   eq,
   getDb,
   getRequestApiKeyId,
-  getWorkspaceMembership,
   gt,
   inArray,
   isNull,
+  listableEntityWhere,
   podParticipantWhere,
 } from "@synap/database";
 import {
@@ -58,14 +58,16 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
-import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import type { Locale } from "@synap-core/types/i18n";
 import { AccessContext } from "../../access/index.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { viewPinFor } from "../../utils/view-share-pin.js";
-import { getPodAdminRole } from "../../utils/workspace-role.js";
+import {
+  assertMayAddPeople,
+  assertPodOwnerForPodAdminSpace,
+  getPodAdminRole,
+} from "../../utils/workspace-role.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolveExposurePolicy } from "./exposure-policy.js";
 import {
@@ -287,16 +289,20 @@ async function copyOffer(
   }
 }
 
-/** Can this person open the view now? */
-async function opensNow(view: ViewRow, userId: string): Promise<boolean> {
-  const { assertViewAccess } = await import("../../routers/views.js");
-  return assertViewAccess(view, userId, "read").then(
+/** A gate's own answer, as yes or no; any other failure is thrown. */
+const allows = (gate: Promise<unknown>): Promise<boolean> =>
+  gate.then(
     () => true,
     (err) => {
       if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
       throw err;
     }
   );
+
+/** Can this person open the view now? */
+async function opensNow(view: ViewRow, userId: string): Promise<boolean> {
+  const { assertViewAccess } = await import("../../routers/views.js");
+  return allows(assertViewAccess(view, userId, "read"));
 }
 
 /** Null: this view can't be live for anybody but its owner (it is in no space). */
@@ -332,6 +338,8 @@ async function liveStanding(
                   view.workspaceId ?? undefined,
                   true
                 ),
+                // The listing rule, with their lens: as `views.execute` lists.
+                listableEntityWhere({ projectLens: pin }),
                 pin ? projectLensWhere(entities.id, pin) : undefined
               )
             )
@@ -344,21 +352,16 @@ async function liveStanding(
 
   if (!view.workspaceId) return null;
   const [space] = await database
-    .select({ name: workspaces.name, systemSlug: workspaces.systemSlug })
+    .select({ name: workspaces.name })
     .from(workspaces)
     .where(eq(workspaces.id, view.workspaceId))
     .limit(1);
   if (!space) throw viewNotFound();
-  const seat = await getWorkspaceMembership(
-    database,
-    view.workspaceId,
-    sharerId
-  );
-  // The rule of `workspaces.addMember`, which decides again when it is pressed.
+  // The gates of `workspaces.addMember`, which decide again when it is pressed.
+  const who = { actorId: sharerId, workspaceId: view.workspaceId };
   const mayAdd =
-    space.systemSlug === POD_ADMIN_SYSTEM_SLUG
-      ? seat?.role === "owner"
-      : isSpaceManageRole(seat?.role);
+    (await allows(assertMayAddPeople(who))) &&
+    (await allows(assertPodOwnerForPodAdminSpace(who)));
   const admins = mayAdd
     ? []
     : await database
