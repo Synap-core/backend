@@ -216,6 +216,8 @@ export function DocumentSwitch({
     list: several,
   };
   const tabStop = there[stop] ? stop : here;
+  // The open side is raised: its fill, its edge and its weight, and
+  // `aria-current` for who cannot see them. No check: the bar's Read has one.
   const box = "h-7 min-w-0 shrink-0 gap-1 px-2";
   const button = (name: Part) => ({
     size: "sm" as const,
@@ -226,7 +228,7 @@ export function DocumentSwitch({
     onFocus: () => setStop(name),
     className: `${box} ${
       name === here
-        ? "bg-foreground/[0.08] font-medium text-foreground ring-1 ring-inset ring-foreground/15"
+        ? "bg-content1 font-semibold text-foreground shadow-small ring-1 ring-inset ring-foreground/20"
         : "text-foreground/65"
     }`,
   });
@@ -241,7 +243,6 @@ export function DocumentSwitch({
     title: document.title,
     "aria-label": `${t("switch.document")} · ${document.title}`,
   };
-  const mark = <Check aria-hidden className="h-3.5 w-3.5" />;
 
   return (
     <div
@@ -257,12 +258,7 @@ export function DocumentSwitch({
           {t("switch.document")}
         </SwitchLink>
       ) : (
-        <Button
-          {...button("document")}
-          {...named}
-          aria-current="page"
-          startContent={mark}
-        >
+        <Button {...button("document")} {...named} aria-current="page">
           {t("switch.document")}
         </Button>
       )}
@@ -271,7 +267,6 @@ export function DocumentSwitch({
           {...button("page")}
           aria-current="page"
           aria-label={pageName(t, page.recipe)}
-          startContent={mark}
         >
           {typeWord(t, page.recipe.type)}
         </Button>
