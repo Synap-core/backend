@@ -1591,12 +1591,15 @@ export async function previewPermissionDecision(
  * used to run the client ladder and file the write into the client's newest
  * session. One read here, not one per call site.
  *
- * A door's own `sessionId` always wins. A `focus_session` subject is never
- * filled: those doors name the session they write about (`data.id`), and a
- * session's update belongs to that session, not to the one the caller is in.
+ * A door's own `sessionId` always wins. A door that passes `null` named none
+ * (`ctx.sessionId ?? null`), so the request's session fills it too: the
+ * session's rule (`forceProposeWrites`) must reach every write of it. A
+ * `focus_session` subject is never filled: those doors name the session they
+ * write about (`data.id`), and a session's update belongs to that session,
+ * not to the one the caller is in.
  */
 function withNamedSession(opts: PermissionCheckOpts): PermissionCheckOpts {
-  if (opts.sessionId !== undefined) return opts;
+  if (opts.sessionId) return opts;
   if (opts.subjectType.startsWith("focus_session")) return opts;
   const named = getNamedSessionId();
   if (!named) return opts;

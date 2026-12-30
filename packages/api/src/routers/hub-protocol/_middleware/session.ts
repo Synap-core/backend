@@ -24,14 +24,20 @@
  *      request runs on).
  *
  * This mirrors the check the MCP path already performs (`ownsFocusSession` in
- * `routers/mcp/adapter.ts`). Like that one, it is a SCOPE HINT and not an
- * authorization decision, so a mismatch DROPS the handle to `undefined` and
- * logs — it never throws. A stale header left over from a session that has
- * since closed must not break an unrelated write.
+ * `routers/mcp/adapter.ts`).
+ *
+ * At the Hub door a session handle also carries the session's RULE: a session
+ * whose writes are proposals (`forceProposeWrites`) is read by the write gate
+ * from this handle. A handle that cannot be honoured is therefore REFUSED
+ * (`verifyHubSessionHeader`), never dropped: a dropped handle would let the
+ * write go through as if no session had been named, outside its rule. A
+ * closed session still belongs to its owner, so a header left over from one
+ * keeps working. The tRPC context (`resolveHubSessionHeader`) still drops.
  */
 
 import type { Context, Next } from "hono";
 import { createLogger } from "@synap-core/core";
+import { TRPCError } from "@trpc/server";
 import {
   db,
   focusSessions,
@@ -59,6 +65,14 @@ export async function ownsFocusSession(
   userId: string,
   sessionId: string
 ): Promise<boolean> {
+  return (await focusSessionOwnership(userId, sessionId)) === "owned";
+}
+
+/** {@link ownsFocusSession}, telling a failed read apart from "not yours". */
+async function focusSessionOwnership(
+  userId: string,
+  sessionId: string
+): Promise<"owned" | "not-owned" | "unread"> {
   try {
     const [row] = await db
       .select({ id: focusSessions.id })
@@ -67,14 +81,78 @@ export async function ownsFocusSession(
         and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
       )
       .limit(1);
-    return Boolean(row);
+    return row ? "owned" : "not-owned";
   } catch (err) {
     logger.warn(
       { err, sessionId },
       "hub: focus-session ownership check failed — dropping handle"
     );
-    return false;
+    return "unread";
   }
+}
+
+/** What a session handle a caller named comes to. */
+export type SessionHandleVerdict =
+  | { kind: "owned"; sessionId: string }
+  | {
+      kind: "refused";
+      status: 400 | 403 | 503;
+      code: "SESSION_ID_INVALID" | "SESSION_NOT_YOURS" | "SESSION_UNREAD";
+      error: string;
+    };
+
+/**
+ * Judge ONE session handle the caller named (header or body): its own, or
+ * refused with why. The one rule both the header and a body-named session
+ * follow at the Hub door.
+ */
+export async function verifySessionHandle(
+  userId: string,
+  handle: string
+): Promise<SessionHandleVerdict> {
+  if (!UUID_RE.test(handle)) {
+    return {
+      kind: "refused",
+      status: 400,
+      code: "SESSION_ID_INVALID",
+      error: "The session named on this request is not a session id.",
+    };
+  }
+  const ownership = await focusSessionOwnership(userId, handle);
+  if (ownership === "owned") return { kind: "owned", sessionId: handle };
+  if (ownership === "unread") {
+    return {
+      kind: "refused",
+      status: 503,
+      code: "SESSION_UNREAD",
+      error:
+        "The session named on this request could not be read. Nothing was written; try again.",
+    };
+  }
+  logger.warn(
+    { userId, sessionId: handle },
+    "hub: the session named on this request is not the caller's — refused"
+  );
+  return {
+    kind: "refused",
+    status: 403,
+    code: "SESSION_NOT_YOURS",
+    error:
+      "The session named on this request is not yours. Name your own session, or none.",
+  };
+}
+
+/**
+ * The header's verdict, or `null` when there is nothing to judge (no header,
+ * an empty one, or no authenticated principal on a skip-auth path).
+ */
+export async function verifyHubSessionHeader(
+  rawHeader: string | undefined,
+  userId: string | undefined
+): Promise<SessionHandleVerdict | null> {
+  const candidate = rawHeader?.trim();
+  if (!candidate || !userId) return null;
+  return verifySessionHandle(userId, candidate);
 }
 
 /**
@@ -87,21 +165,8 @@ export async function resolveHubSessionHeader(
   rawHeader: string | undefined,
   userId: string | undefined
 ): Promise<string | undefined> {
-  const candidate = rawHeader?.trim();
-  if (!candidate || !userId) return undefined;
-  if (!UUID_RE.test(candidate)) {
-    logger.warn(
-      { userId, sessionId: candidate },
-      "hub: X-Session-Id is not a uuid — ignoring"
-    );
-    return undefined;
-  }
-  if (await ownsFocusSession(userId, candidate)) return candidate;
-  logger.warn(
-    { userId, sessionId: candidate },
-    "hub: X-Session-Id does not belong to the caller — ignoring"
-  );
-  return undefined;
+  const verdict = await verifyHubSessionHeader(rawHeader, userId);
+  return verdict?.kind === "owned" ? verdict.sessionId : undefined;
 }
 
 /**
@@ -111,21 +176,54 @@ export async function resolveHubSessionHeader(
 export async function sessionMiddleware(
   c: Context<{ Variables: { userId: string; sessionId?: string } }>,
   next: Next
-): Promise<void> {
+): Promise<Response | void> {
   const raw = c.req.header("x-session-id");
   // No header → no DB round-trip. The overwhelmingly common case.
   if (raw) {
     const userId = c.get("userId") as string | undefined;
-    const resolved = await resolveHubSessionHeader(raw, userId);
-    if (resolved) {
-      c.set("sessionId", resolved);
+    const verdict = await verifyHubSessionHeader(raw, userId);
+    if (verdict?.kind === "refused") {
+      return c.json(
+        { error: verdict.error, code: verdict.code },
+        verdict.status
+      );
+    }
+    if (verdict?.kind === "owned") {
+      c.set("sessionId", verdict.sessionId);
       // The governance gate files into it too when a route's own call
       // passes no session (most do not forward `ctx.sessionId`).
-      await runWithNamedSession(resolved, next);
+      await runWithNamedSession(verdict.sessionId, next);
       return;
     }
   }
   await next();
+}
+
+/**
+ * The session a Hub route may act in, from the verified header and a handle
+ * the request BODY names: the header when there is one, else the body's when
+ * it is the caller's own. A body handle that is not is REFUSED (a FORBIDDEN /
+ * BAD_REQUEST / INTERNAL `TRPCError`, mapped by `httpStatusForTrpcError`), as
+ * the header is: the session's rule must hold or the write must not happen.
+ */
+export async function requireOwnedSessionHandle(
+  userId: string,
+  verifiedHandle: string | null | undefined,
+  bodyHandle: string | null | undefined
+): Promise<string | undefined> {
+  if (verifiedHandle) return verifiedHandle;
+  if (!bodyHandle) return undefined;
+  const verdict = await verifySessionHandle(userId, bodyHandle);
+  if (verdict.kind === "owned") return verdict.sessionId;
+  throw new TRPCError({
+    code:
+      verdict.status === 400
+        ? "BAD_REQUEST"
+        : verdict.status === 403
+          ? "FORBIDDEN"
+          : "INTERNAL_SERVER_ERROR",
+    message: verdict.error,
+  });
 }
 
 /**

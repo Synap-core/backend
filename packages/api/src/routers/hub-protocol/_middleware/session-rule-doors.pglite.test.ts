@@ -1,0 +1,327 @@
+/**
+ * A session whose writes are proposals holds EVERY write that names it at the
+ * Hub door, by header alone (Synap report 56394b0d, the Menteo visit run).
+ *
+ * A run's session asks first (`metadata.governance.forceProposeWrites`). The
+ * agent service names the run's session on every Hub write (`X-Session-Id`);
+ * the session middleware verifies it is the caller's own and makes it the
+ * request's named session; each write door's gate reads the session's rule
+ * from it. Before, only the doors whose body carried `sessionId` were held:
+ * an update, a role's fields, a document edit and a relation applied at once.
+ *
+ * Driven through the REAL session middleware, the REAL Hub routes
+ * (`PATCH /entities/:id`, `PATCH /facets/:facetId`,
+ * `POST /documents/:id/patch`, `POST /relations`), the REAL doors behind
+ * them and the REAL gate and engine, on PGlite with every table. The session
+ * travels ONLY in the header: no body names it. Stubbed: the key auth (a stub
+ * that sets what it sets: the person, the agent, the scopes), the document
+ * store (in memory), the event log, realtime and the job queue.
+ *
+ * A person's `auto` rule covers every one of these writes, so the ONLY thing
+ * that can make them wait is the session: the open session's control applies
+ * each one (rules out "it proposes anyway").
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { randomUUID, createHash } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  blobs: new Map<string, string>(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: "event" }) }
+  );
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository,
+    registerIdentitySignals: async () => undefined,
+    emitDocumentContentReplaced: async () => ({ ok: true }),
+  };
+});
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    delete: async (key: string) => {
+      h.blobs.delete(key);
+    },
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
+}));
+vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: vi.fn(async () => false),
+  getSyncGenerationState: vi.fn(async () => ({
+    role: "primary",
+    splitBrainDetected: false,
+    generation: 1,
+    lastPeerGeneration: 0,
+    lastPeerContact: null,
+  })),
+}));
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { runWithActingAgent } from "@synap/database";
+import {
+  allSchemaTables,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
+import { sessionMiddleware } from "./session.js";
+import { registerEntitiesRoutes } from "../rest/entities.js";
+import { registerRelationsRoutes } from "../rest/relations.js";
+import { registerDocumentsRoutes } from "../rest/documents.js";
+import type { HubVariables } from "../rest/_shared.js";
+
+const HUMAN = randomUUID();
+const AGENT = randomUUID();
+const FORCED = randomUUID();
+const OPEN = randomUUID();
+const NOTE = randomUUID();
+const ACME = randomUUID();
+const DOC = randomUUID();
+const LEAD_FACET = randomUUID();
+const DOC_KEY = `${HUMAN}/document/${DOC}.md`;
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+/** The Hub as an agent key reaches it: the person, the agent, the scopes. */
+function hubApp() {
+  const app = new OpenAPIHono<{ Variables: HubVariables }>();
+  app.use("*", async (c, next) => {
+    c.set("userId", HUMAN);
+    c.set("agentUserId", AGENT);
+    c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+    return runWithActingAgent(AGENT, () => next());
+  });
+  app.use("*", sessionMiddleware);
+  registerEntitiesRoutes(app);
+  registerRelationsRoutes(app);
+  registerDocumentsRoutes(app);
+  return app;
+}
+
+async function send(
+  method: string,
+  path: string,
+  body: unknown,
+  sessionId: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await hubApp().request(path, {
+    method,
+    headers: { "content-type": "application/json", "x-session-id": sessionId },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+  };
+}
+
+/** The four writes of a run, each with what shows it applied. */
+const WRITES = {
+  "a record update": {
+    send: (s: string, mark: string) =>
+      send("PATCH", `/entities/${NOTE}`, { title: `Note ${mark}` }, s),
+    applied: async (mark: string) =>
+      (
+        await q<{ title: string }>(`select title from entities where id = $1`, [
+          NOTE,
+        ])
+      ).rows[0]!.title === `Note ${mark}`,
+  },
+  "a role's fields": {
+    send: (s: string, mark: string) =>
+      send(
+        "PATCH",
+        `/facets/${LEAD_FACET}`,
+        { properties: { nextAction: mark } },
+        s
+      ),
+    applied: async (mark: string) =>
+      (
+        await q<{ properties: Record<string, unknown> }>(
+          `select properties from entity_facets where id = $1`,
+          [LEAD_FACET]
+        )
+      ).rows[0]!.properties.nextAction === mark,
+  },
+  "a document edit": {
+    send: (s: string, mark: string) =>
+      send(
+        "POST",
+        `/documents/${DOC}/patch`,
+        { ops: [{ op: "append", body: `Visit note ${mark}` }] },
+        s
+      ),
+    applied: async (mark: string) =>
+      (h.blobs.get(DOC_KEY) ?? "").includes(`Visit note ${mark}`),
+  },
+  "a relation": {
+    send: (s: string, mark: string) =>
+      send(
+        "POST",
+        "/relations",
+        {
+          sourceEntityId: NOTE,
+          targetEntityId: ACME,
+          type: "relates_to",
+          metadata: { mark },
+        },
+        s
+      ),
+    applied: async () =>
+      (
+        await q(
+          `select id from relations where source_entity_id = $1 and target_entity_id = $2 and deleted_at is null`,
+          [NOTE, ACME]
+        )
+      ).rows.length > 0,
+  },
+} as const;
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteSchemaDdl(allSchemaTables()));
+  await q(
+    `insert into users (id, email, name, user_type, agent_metadata, created_by_user_id)
+     values ($1, 'h@x.test', 'Human', 'human', null, null),
+            ($2, 'a@x.test', 'Run agent', 'agent', '{}'::jsonb, $1)`,
+    [HUMAN, AGENT]
+  );
+  const NOTE_KIND = randomUUID();
+  const COMPANY_KIND = randomUUID();
+  const LEAD = randomUUID();
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, default_values, origin, user_id)
+     values ($1, 'note', 'Note', 'kind', 'system', 'pod', null, true, '{}', '{}', 'authored', $4),
+            ($2, 'company', 'Company', 'kind', 'system', 'pod', null, true, '{}', '{}', 'authored', $4),
+            ($3, 'lead', 'Lead', 'role', 'system', 'pod', null, true, '{}', '{}', 'authored', $4)`,
+    [NOTE_KIND, COMPANY_KIND, LEAD, HUMAN]
+  );
+  await q(`update profiles set applicable_kinds = '{company}' where id = $1`, [
+    LEAD,
+  ]);
+  await q(
+    `insert into entities (id, user_id, type, profile_id, title, workspace_id, properties, created_at)
+     values ($1, $3, 'note', $4, 'Note start', null, '{}', now() - interval '1 day'),
+            ($2, $3, 'company', $5, 'Menteo Client SA', null, '{}', now() - interval '1 day')`,
+    [NOTE, ACME, HUMAN, NOTE_KIND, COMPANY_KIND]
+  );
+  await q(
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, status, properties)
+     values ($1, $2, $3, $4, null, null, '{}'::jsonb)`,
+    [LEAD_FACET, ACME, LEAD, HUMAN]
+  );
+  await q(
+    `insert into relation_defs (id, slug, display_name, user_id) values (gen_random_uuid(), 'relates_to', 'Relates to', $1)`,
+    [HUMAN]
+  );
+  h.blobs.set(DOC_KEY, "# Visit\n\nStart.\n");
+  await q(
+    `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, size, metadata, created_at, updated_at)
+     values ($1, 'Visit', 'markdown', 'text/markdown', null, $2, $3, 1, 1, 0, '{}'::jsonb, now(), now())`,
+    [DOC, HUMAN, DOC_KEY]
+  );
+  // The person trusts the agent with each of these writes.
+  for (const pattern of [
+    "entity.update",
+    "facet.update",
+    "document.update",
+    "relation.create",
+  ]) {
+    await q(
+      `insert into governance_rules (principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+       values ('any', 'pod', 'action', $1, 'auto', $2)`,
+      [pattern, `user:${HUMAN}`]
+    );
+  }
+  await q(
+    `insert into focus_sessions (id, user_id, title, status, metadata)
+     values ($1, $3, 'Visit report run', 'active', '{"governance":{"forceProposeWrites":true}}'::jsonb),
+            ($2, $3, 'Open run', 'active', '{}'::jsonb)`,
+    [FORCED, OPEN, HUMAN]
+  );
+}, 180_000);
+
+const proposalsOf = async (sessionId: string) =>
+  (
+    await q<{ id: string; status: string }>(
+      `select id, status from proposals where session_id = $1 and status = 'pending'`,
+      [sessionId]
+    )
+  ).rows;
+
+describe("a session whose writes are proposals holds every write that names it by header", () => {
+  for (const [what, write] of Object.entries(WRITES)) {
+    it(`${what} in the forced session is a proposal, and nothing changed`, async () => {
+      const before = (await proposalsOf(FORCED)).length;
+      const answer = await write.send(FORCED, `forced-${what}`);
+
+      expect(answer.body.status, JSON.stringify(answer.body)).toBe("proposed");
+      expect((await proposalsOf(FORCED)).length).toBe(before + 1);
+      expect(await write.applied(`forced-${what}`)).toBe(false);
+    }, 120_000);
+  }
+
+  // Last: the relation it creates would make the forced relation a twin.
+  for (const [what, write] of Object.entries(WRITES)) {
+    it(`control: ${what} in an open session applies at once`, async () => {
+      const answer = await write.send(OPEN, `open-${what}`);
+
+      expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+      expect(answer.body.status).not.toBe("proposed");
+      expect(await write.applied(`open-${what}`)).toBe(true);
+    }, 120_000);
+  }
+});
+
+describe("a header the pod cannot honour is refused before any door runs", () => {
+  it("someone else's session: 403, nothing written", async () => {
+    const STRANGER = randomUUID();
+    const THEIRS = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, status, metadata) values ($1, $2, 'Theirs', 'active', '{}'::jsonb)`,
+      [THEIRS, STRANGER]
+    );
+    const answer = await WRITES["a record update"].send(THEIRS, "stranger");
+
+    expect(answer.status).toBe(403);
+    expect(answer.body.code).toBe("SESSION_NOT_YOURS");
+    expect(await WRITES["a record update"].applied("stranger")).toBe(false);
+  }, 60_000);
+});

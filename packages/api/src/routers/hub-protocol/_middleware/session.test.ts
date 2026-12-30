@@ -48,8 +48,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-const { resolveHubSessionHeader, sessionMiddleware } =
-  await import("./session.js");
+const {
+  resolveHubSessionHeader,
+  sessionMiddleware,
+  requireOwnedSessionHandle,
+} = await import("./session.js");
 const { getNamedSessionId } = await import("@synap/database");
 
 const OWNED = "11111111-1111-4111-8111-111111111111";
@@ -123,37 +126,131 @@ describe("hub X-Session-Id reaches the governance gate", () => {
     userId: string | undefined
   ) {
     let seen: string | undefined | null = null;
+    let routeRan = false;
     const set = vi.fn();
+    const json = vi.fn((body: unknown, status: number) => ({ body, status }));
     const c = {
       req: { header: () => header },
       get: () => userId,
       set,
+      json,
     } as unknown as Parameters<typeof sessionMiddleware>[0];
-    await sessionMiddleware(c, async () => {
+    const answer = await sessionMiddleware(c, async () => {
+      routeRan = true;
       seen = getNamedSessionId();
     });
-    return { seen, set };
+    return { seen, set, routeRan, answer, json };
   }
 
   it("an owned header is the named session for the whole route", async () => {
-    const { seen, set } = await namedSessionSeenByRoute(OWNED, "user-A");
+    const { seen, set, routeRan } = await namedSessionSeenByRoute(
+      OWNED,
+      "user-A"
+    );
+    expect(routeRan).toBe(true);
     expect(seen).toBe(OWNED);
     expect(set).toHaveBeenCalledWith("sessionId", OWNED);
   });
 
-  it("🔒 a header naming someone else's session names nothing", async () => {
-    const { seen, set } = await namedSessionSeenByRoute(OWNED, "user-B");
-    expect(seen).toBeUndefined();
+  // The session's rule (a session whose writes are proposals) rides the
+  // header: a header the pod cannot honour is refused, never dropped, or the
+  // write would go through as if no session were named.
+  it("🔒 a header naming someone else's session is REFUSED: the route never runs", async () => {
+    const { routeRan, set, answer } = await namedSessionSeenByRoute(
+      OWNED,
+      "user-B"
+    );
+    expect(routeRan).toBe(false);
     expect(set).not.toHaveBeenCalled();
+    expect(answer).toMatchObject({
+      status: 403,
+      body: { code: "SESSION_NOT_YOURS" },
+    });
   });
 
-  it("no header names nothing", async () => {
-    const { seen } = await namedSessionSeenByRoute(undefined, "user-A");
+  it("🔒 a header naming a session that does not exist is refused", async () => {
+    const { routeRan, answer } = await namedSessionSeenByRoute(
+      OTHERS,
+      "user-A"
+    );
+    expect(routeRan).toBe(false);
+    expect(answer).toMatchObject({ status: 403 });
+  });
+
+  it("a header that is not a session id is refused without touching the DB", async () => {
+    const { routeRan, answer } = await namedSessionSeenByRoute(
+      "not-a-uuid",
+      "user-A"
+    );
+    expect(routeRan).toBe(false);
+    expect(answer).toMatchObject({
+      status: 400,
+      body: { code: "SESSION_ID_INVALID" },
+    });
+    expect(eqCalls).toHaveLength(0);
+  });
+
+  it("an unreadable session is refused (nothing written), never dropped", async () => {
+    shouldThrow = true;
+    const { routeRan, answer } = await namedSessionSeenByRoute(OWNED, "user-A");
+    expect(routeRan).toBe(false);
+    expect(answer).toMatchObject({
+      status: 503,
+      body: { code: "SESSION_UNREAD" },
+    });
+  });
+
+  it("no header names nothing, and the route runs", async () => {
+    const { seen, routeRan } = await namedSessionSeenByRoute(
+      undefined,
+      "user-A"
+    );
+    expect(routeRan).toBe(true);
+    expect(seen).toBeUndefined();
+  });
+
+  it("no authenticated principal (skip-auth path): nothing to judge, the route runs", async () => {
+    const { seen, routeRan } = await namedSessionSeenByRoute(OWNED, undefined);
+    expect(routeRan).toBe(true);
     expect(seen).toBeUndefined();
   });
 
   it("the named session ends with the request", async () => {
     await namedSessionSeenByRoute(OWNED, "user-A");
     expect(getNamedSessionId()).toBeUndefined();
+  });
+});
+
+// A session named on the request BODY follows the header's rule at the Hub
+// door (`getCaller`, the capture graph door).
+describe("a body-named session at the Hub door", () => {
+  it("the caller's own session is the session", async () => {
+    expect(await requireOwnedSessionHandle("user-A", null, OWNED)).toBe(OWNED);
+  });
+
+  it("the verified header wins without a second read", async () => {
+    expect(await requireOwnedSessionHandle("user-A", OWNED, OTHERS)).toBe(
+      OWNED
+    );
+    expect(eqCalls).toHaveLength(0);
+  });
+
+  it("none named is none", async () => {
+    expect(await requireOwnedSessionHandle("user-A", null, null)).toBe(
+      undefined
+    );
+  });
+
+  it("🔒 someone else's session is refused (FORBIDDEN)", async () => {
+    await expect(
+      requireOwnedSessionHandle("user-B", null, OWNED)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("an unreadable session is refused, never taken as none", async () => {
+    shouldThrow = true;
+    await expect(
+      requireOwnedSessionHandle("user-A", null, OWNED)
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
   });
 });

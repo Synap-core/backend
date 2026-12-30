@@ -99,7 +99,10 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import {
+  requireOwnedSessionHandle,
+  resolveVerifiedSessionId,
+} from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
 import {
   FORMAT_SNIFF_HEAD_BYTES,
@@ -1777,12 +1780,28 @@ export function registerCaptureRoutes(app: HubHono): void {
     const acting = await resolveActingContext(c, body);
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     const { userId, workspaceId } = acting;
+    // The session the graph is written in: the verified header, else a body
+    // handle that is the caller's own (refused otherwise). Its rule (a session
+    // whose writes are proposals) decides the graph, so it is never a guess.
+    let graphSessionId: string | undefined;
+    try {
+      graphSessionId = await requireOwnedSessionHandle(
+        userId,
+        c.get("sessionId") as string | undefined,
+        body.sessionId
+      );
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      );
+    }
     const entities = body.entities;
     const relations = Array.isArray(body.relations) ? body.relations : [];
     const dryRunScope = {
       workspaceId: workspaceId ?? null,
       projectId: body.projectId ?? null,
-      sessionId: body.sessionId ?? null,
+      sessionId: graphSessionId ?? null,
     };
     // A problem with the call itself: a 400 on a real send, the dry run's own
     // `invalid` answer when the caller asked for one.
@@ -1918,12 +1937,7 @@ export function registerCaptureRoutes(app: HubHono): void {
             database: db,
             userId,
             workspaceId: workspaceId ?? null,
-            sessionId:
-              (await resolveVerifiedSessionId(
-                userId,
-                c.get("sessionId"),
-                body.sessionId
-              )) ?? null,
+            sessionId: graphSessionId ?? null,
             door: "capture.graph",
             source: {
               ...(graphRawText ? { text: graphRawText } : {}),
@@ -1948,7 +1962,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         ...(body.sourceMessageId
           ? { sourceMessageId: body.sourceMessageId }
           : {}),
-        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+        ...(graphSessionId ? { sessionId: graphSessionId } : {}),
         ...(rawSource?.success ? { rawSource: rawSource.data } : {}),
         entities: body.entities,
         relations,
