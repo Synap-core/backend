@@ -637,8 +637,8 @@ export const widgetDefinitionsRouter = router({
           userId,
         };
         // The one write of this door, in the caller's transaction or its own.
-        const write = (tx?: DefineCellInput["tx"]) =>
-          defineCell({
+        const write = async (tx?: DefineCellInput["tx"]) =>
+          await defineCell({
             ...cell,
             contentKind: input.contentKind,
             ...(tx ? { tx } : {}),

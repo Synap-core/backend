@@ -672,6 +672,8 @@ describe("content is drawn, never injected", () => {
         // screen of its map view (`GraphMapView`), one frame per page.
         join("app", "(admin)", "entities", "entity-graph-view.tsx"),
         join("app", "_lib", "beside", "beside-panel.tsx"),
+        // Making a cell: the page of `make-cell.tsx`, one frame at a time.
+        join("app", "make", "page.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),
         join("app", "open", "_views", "playbook-view.tsx"),
