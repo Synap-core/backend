@@ -101,6 +101,7 @@ vi.mock("../../view-trust-service.js", () => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { TRPCError } from "@trpc/server";
 import { sendLineRouter } from "../../../routers/send-line.js";
+import { rememberAskRoom } from "../../focus-sessions/ask-session.js";
 import { setSessionHold } from "../../focus-sessions/object-hold.js";
 import { recordOwnerRoomReply } from "../../focus-sessions/session-answer.js";
 import { deliveryOf } from "../send-line.js";
@@ -197,6 +198,11 @@ async function question(
       `hash-${id}`,
     ]
   );
+  // As the real post does for a question filed on a session that is not the
+  // room's own: without it the room's card never follows the slot.
+  if (typeof roomPost.askSessionId === "string") {
+    await rememberAskRoom(roomPost.askSessionId, channelId);
+  }
   return id;
 }
 
@@ -544,8 +550,8 @@ describe("recordOwnerRoomReply, existing behaviour", () => {
   const userMessage = async (channelId: string) => {
     const mid = randomUUID();
     await q(
-      `insert into messages (id, channel_id, role, content, user_id, hash, previous_hash, timestamp) values ($1, $2, 'user', 'EU', $3, $1, '', now())`,
-      [mid, channelId, OWNER]
+      `insert into messages (id, channel_id, role, content, user_id, hash, previous_hash, timestamp) values ($1, $2, 'user', 'EU', $3, $4, '', now())`,
+      [mid, channelId, OWNER, `hash-${mid}`]
     );
     return mid;
   };
