@@ -593,7 +593,9 @@ describe("synap_ask_person, on PGlite", () => {
         reversible: true,
         answerBy: IN_TWO_DAYS,
       });
-      expect(out.status).toBe("asked");
+      // Asked, or folded under an earlier question once the standing session is
+      // past its soft cap: both replies carry the same link.
+      expect(["asked", "folded"]).toContain(out.status);
       expect(out.reviewUrl).toBe(
         `https://pod-admin.acme.synap.live/review?session=${out.sessionId as string}`
       );
