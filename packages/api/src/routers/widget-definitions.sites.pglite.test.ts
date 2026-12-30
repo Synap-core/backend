@@ -232,6 +232,14 @@ describe("a person saves a cell that reads a website", () => {
       externalHosts: [API],
     });
     expect(r.error?.cellSites?.sites).toEqual([API, OTHER]);
+    // Not even with the whole list's fingerprint: the yes names what it allows.
+    const again = await save({
+      rendererSource: reads(API, OTHER),
+      externalHosts: [API],
+      approvedContentSha256: r.error!.cellSites!.contentSha256,
+    });
+    expect(again.error?.reasonCode).toBe("CELL_SITES_NEED_A_YES");
+    expect(await stored()).toBeUndefined();
   });
 });
 
