@@ -24,22 +24,52 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID, createHash } from "node:crypto";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-  blobs: new Map<string, string>(),
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    blobs: new Map<string, string>(),
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: a transaction body runs on the same
+        // handle (as permission-check.can-apply.real-gate.pglite.test.ts),
+        // or a door that reads `db` inside its transaction waits forever.
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
 
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  const db = await h.init();
   const eventRepository = new Proxy(
     {},
     { get: () => async () => ({ id: "event" }) }
@@ -95,7 +125,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { runWithActingAgent } from "@synap/database";
+import { runWithActingAgent, runWithDelegatedTurnAgent } from "@synap/database";
 import {
   allSchemaTables,
   pgliteSchemaDdl,
@@ -136,7 +166,11 @@ function hubApp(who: { userId: string; agentUserId: string } = ME) {
     c.set("userId", who.userId);
     c.set("agentUserId", who.agentUserId);
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
-    return runWithActingAgent(who.agentUserId, () => next());
+    // The agent service reaches the Hub as a pod-signed turn for its person.
+    return runWithDelegatedTurnAgent(
+      { operatorUserId: who.userId, agentUserId: who.agentUserId },
+      () => runWithActingAgent(who.agentUserId, () => next())
+    );
   });
   app.use("*", sessionMiddleware);
   registerEntitiesRoutes(app);

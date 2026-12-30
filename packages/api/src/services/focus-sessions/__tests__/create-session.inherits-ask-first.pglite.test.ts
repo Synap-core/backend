@@ -105,9 +105,9 @@ beforeAll(async () => {
     [USER, AGENT]
   );
   await h.client!.query(
-    `insert into focus_sessions (id, user_id, title, status, metadata) values
-      ($1, $3, 'Visit report run', 'active', '{"governance":{"forceProposeWrites":true}}'::jsonb),
-      ($2, $3, 'Open run', 'active', '{}'::jsonb)`,
+    `insert into focus_sessions (id, user_id, title, goal, status, metadata) values
+      ($1, $3, 'Visit report run', 'Write the visit report', 'active', '{"governance":{"forceProposeWrites":true}}'::jsonb),
+      ($2, $3, 'Open run', 'Tidy the notes', 'active', '{}'::jsonb)`,
     [FORCED, OPEN, USER]
   );
 }, 120_000);
