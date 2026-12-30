@@ -455,6 +455,25 @@ export function readDeletePack(stored: unknown): ReadDeletePack | null {
 }
 
 /**
+ * The kinds of the records a many-record request (`entity/update_pack`,
+ * `entity/delete_pack`) touches, each once; null when `action` is no such
+ * request. Its own id is a batch's, so nothing stored names a kind: a limit by
+ * kind must hold for EACH of these. A record with no kind reads as null.
+ */
+export function packKinds(
+  action: string,
+  data: unknown
+): (string | null)[] | null {
+  const kinds =
+    action === DELETE_PACK_PROPOSAL_TYPE
+      ? readDeletePack(data)?.items.map((item) => item.kind)
+      : action === "update_pack"
+        ? readUpdatePackItems(data).items.map((item) => item.subject.kind)
+        : undefined;
+  return kinds?.length ? [...new Set(kinds)] : null;
+}
+
+/**
  * Did an approval apply part of this pack, whatever became of the request?
  * What an undo already tried and could not put back no longer counts. SQL
  * twin: `NOT_PARTLY_APPLIED` (`proposal-transition.ts`).

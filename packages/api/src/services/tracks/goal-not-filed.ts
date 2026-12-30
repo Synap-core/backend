@@ -79,7 +79,7 @@ export async function whyNotCountedYet(p: {
 }): Promise<string | null> {
   const { outside, unseen, jobUnseen } = await jobRecords({
     ...p,
-    narrow: await kindFiltersWhere(p.filters, p.profileSlug),
+    narrow: await kindFiltersWhere(p.filters, p.profileSlug, p.readerUserId),
   });
   const counted = (r: { status: string | null }) =>
     counts(r.status, p.column, p.columns);
@@ -118,7 +118,7 @@ export async function whyNumberNotCountedYet(p: {
   if (!p.turns) return null;
   const { outside, unseen, jobUnseen } = await jobRecords({
     ...p,
-    narrow: await kindFiltersWhere(p.filters, p.profileSlug),
+    narrow: await kindFiltersWhere(p.filters, p.profileSlug, p.readerUserId),
   });
   if (jobUnseen) return NOT_ALL_SEEN;
   const read = (r: { status: string | null }) =>

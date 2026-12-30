@@ -206,6 +206,27 @@ describe("decisionReceipt: each outcome, its words", () => {
     expect(r).toMatchObject({ title: "Request rejected", undo: true });
   });
 
+  it("every part left out is said, never 'nothing changed'", () => {
+    const answer = {
+      success: true,
+      effect: { applied: "none" },
+      refusals: ["one", "two"].map((n) => `Record ${n} ${"x ".repeat(90)}`),
+    };
+    const all = decisionReceipt(readApproveAnswer(answer), {
+      revertable: true,
+    });
+    expect(all).toMatchObject({
+      title: "Approved, but none of it went through",
+      description: "2 parts weren’t applied.",
+      undo: false,
+    });
+    expect(
+      decisionReceipt(
+        readApproveAnswer({ ...answer, refusals: ["It changed since."] })
+      ).description
+    ).toBe("It changed since.");
+  });
+
   it("nothing changed is said, never 'approved', and has no Undo", () => {
     const none = decisionReceipt(
       readApproveAnswer({ success: true, effect: { applied: "none" } }),

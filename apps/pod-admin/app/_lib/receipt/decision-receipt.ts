@@ -60,7 +60,14 @@ export type DecisionOutcome =
       needsYou: number;
       fix?: PartialApplyFix;
     }
-  | { state: "partial"; verb: "approve"; left: number; detail?: string }
+  | {
+      state: "partial";
+      verb: "approve";
+      left: number;
+      detail?: string;
+      /** No part of it was applied: there is nothing to undo. */
+      none?: true;
+    }
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
   /** The request ended without being applied: nothing was needed any more. */
   | { state: "not_needed"; verb: "approve"; detail?: string }
@@ -137,16 +144,21 @@ export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
   if (answer.alreadyApproved) {
     return { state: "no_effect", verb: "approve", already: true };
   }
-  if (answer.effect?.applied === "none") {
+  const refusals = answer.refusals ?? [];
+  const none = answer.effect?.applied === "none";
+  if (none && refusals.length === 0) {
     return { state: "no_effect", verb: "approve", already: false };
   }
-  const refusals = answer.refusals ?? [];
   const left = refusals.length + (answer.relationsFailed?.length ?? 0);
   if (left > 0) {
     const detail = refusals.length > 0 ? readableError(refusals[0]) : undefined;
-    return detail
-      ? { state: "partial", verb: "approve", left, detail }
-      : { state: "partial", verb: "approve", left };
+    return {
+      state: "partial",
+      verb: "approve",
+      left,
+      ...(detail ? { detail } : {}),
+      ...(none ? { none } : {}),
+    };
   }
   if (answer.invitation && !answer.invitation.emailSent) {
     return {
@@ -245,11 +257,11 @@ export function decisionReceipt(
       };
     case "partial":
       return {
-        title: t("approve.partial"),
+        title: t(outcome.none ? "approve.noneApplied" : "approve.partial"),
         description:
           outcome.detail ?? t("approve.partialHint", { n: outcome.left }),
         tone: "default",
-        undo: revertable === true,
+        undo: !outcome.none && revertable === true,
       };
     case "partial_apply": {
       const fix = fixWords(outcome.fix);
