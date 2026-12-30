@@ -13,6 +13,7 @@
  *   - one that counts what the reader cannot see (APP_HIDDEN: its change is in
  *     a space the reader is not in), a deleted record (APP_GONE) or a demo
  *     one (APP_DEMO: its change is filed only into a sample project);
+ *   - one that counts a link that was let go (APP_ENDED: released, kept);
  *   - a wrong shape read as "no condition" (each is a 400).
  *
  * Cannot see: production Postgres; the views and board doors (same compiler,
@@ -57,35 +58,13 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
   resolveExternalUserMapping: vi.fn(),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerEntitiesRoutes } from "./entities.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();
@@ -103,6 +82,7 @@ const APP_OUT = randomUUID();
 const APP_HIDDEN = randomUUID();
 const APP_GONE = randomUUID();
 const APP_DEMO = randomUUID();
+const APP_ENDED = randomUUID();
 const APP_NONE = randomUUID();
 const ALL_APPS = [
   APP_SHIPPED,
@@ -112,6 +92,7 @@ const ALL_APPS = [
   APP_HIDDEN,
   APP_GONE,
   APP_DEMO,
+  APP_ENDED,
   APP_NONE,
 ];
 
@@ -121,12 +102,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
     OWNER,
@@ -211,6 +187,11 @@ beforeAll(async () => {
   const outward = randomUUID();
   await entity(outward, CHANGE, "change", "shipped");
   await link(APP_OUT, outward);
+  const ended = await ships(APP_ENDED, "shipped");
+  await q(
+    `update relations set state = 'released' where source_entity_id = $1 and target_entity_id = $2`,
+    [ended, APP_ENDED]
+  );
   await ships(APP_HIDDEN, "shipped", { owner: STRANGER, space: ELSEWHERE });
   await ships(APP_GONE, "shipped", { deleted: true });
   const demo = await ships(APP_DEMO, "shipped");

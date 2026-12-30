@@ -24,6 +24,7 @@ import {
   profiles,
   relations,
 } from "../schema/index.js";
+import { liveRelationWhere } from "../schema/relations.js";
 import { PropertyMergingService } from "./property-merging-service.js";
 import {
   facetRoleExists,
@@ -434,7 +435,7 @@ export class ViewFilterCompiler {
         `A "${VIEW_FILTER_RELATION_FIELD}" filter is not read here: this door does not say who reads the linked records`
       );
     }
-    const link = alias(relations, "relation_filter_link");
+    const link = relations;
     const other = alias(entities, "relation_filter_other");
     const thingCol =
       r.direction === "out" ? link.sourceEntityId : link.targetEntityId;
@@ -447,6 +448,7 @@ export class ViewFilterCompiler {
       .where(
         and(
           eq(thingCol, entities.id),
+          liveRelationWhere(),
           eq(link.type, r.type),
           eq(link.sourceKind, "entity"),
           eq(link.targetKind, "entity"),
