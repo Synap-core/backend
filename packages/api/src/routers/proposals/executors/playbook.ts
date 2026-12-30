@@ -23,7 +23,6 @@ import {
   movedOnSentence,
   subjectsMovedOn,
 } from "../../../services/playbooks/start-moved-on.js";
-import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
 // @synap/database — the database package's `ensure-external-channel.ts` says so
@@ -820,7 +819,8 @@ export function registerPlaybookExecutors(): void {
             data: raw,
           });
       if (movedOn.length > 0 && movedOn.length === asked.length) {
-        const ended = await transitionProposal(db, {
+        // The bell is cleared by the move itself (`settle_proposal`).
+        await transitionProposal(db, {
           to: ProposalStatus.EXPIRED,
           from: UNDECIDED_PROPOSAL_STATUSES,
           ended: { reason: "lifecycle_move" },
@@ -829,9 +829,7 @@ export function registerPlaybookExecutors(): void {
             eq(proposals.id, input.proposalId),
             isNull(proposals.externalDispatchedAt)
           ),
-        }).returning({ id: proposals.id });
-        if (ended.length > 0)
-          markProposalNotificationsActioned([input.proposalId]);
+        });
         return {
           success: false,
           effect: {
