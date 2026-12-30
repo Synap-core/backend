@@ -235,6 +235,29 @@ describe("the steps", () => {
     expect(readDeck(three.deck).ok).toBe(true);
   });
 
+  it("what is added never takes the id of what was removed", () => {
+    const made = deck([text("text-1", "Theirs"), text("text-2", "Theirs too")]);
+    const left = removeObjects(made, "s1", ["text-1"]);
+    const added = addObject(left, "s1", { kind: "text", style: "text" })!;
+    const pasted = pasteObjects(left, "s1", [made.slides[0]!.objects[0]!]);
+    for (const id of [added.id, ...pasted.ids]) {
+      expect(id).not.toBe("text-1");
+      expect(id).not.toBe("text-2");
+    }
+    expect(readDeck(pasted.deck).ok).toBe(true);
+    // Two drawn alike still have an id each.
+    const same = () => 0.5;
+    const one = addObject(left, "s1", { kind: "text", style: "text" }, same)!;
+    const two = addObject(
+      one.deck,
+      "s1",
+      { kind: "text", style: "text" },
+      same
+    )!;
+    expect(two.id).not.toBe(one.id);
+    expect(readDeck(two.deck).ok).toBe(true);
+  });
+
   it("adds, copies, moves and removes slides; the last one stays", () => {
     const random = () => 0.123456789;
     const added = addSlide(d, "s1", random)!;

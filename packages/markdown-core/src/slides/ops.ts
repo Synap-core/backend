@@ -199,7 +199,7 @@ export function restack(
   });
 }
 
-/** The smallest `<prefix>-<n>` nothing here has. */
+/** The smallest `<prefix>-<n>` nothing here has: the same page read twice names its slides alike. */
 export function freshId(prefix: string, taken: Iterable<string>): string {
   const held = new Set(taken);
   let n = 1;
@@ -208,16 +208,29 @@ export function freshId(prefix: string, taken: Iterable<string>): string {
 }
 
 /**
- * A slide's id is never one a removed slide had: a comment or a link that
- * names a slide must not land on another. `random` is handed in by a test.
+ * A new thing's id is never one a removed thing had: a comment or a link that
+ * names a slide must not land on another, and a text's id is what says which
+ * words of the document it came from. `random` is handed in by a test.
  */
-export function freshSlideId(deck: Deck, random = Math.random): string {
-  const held = new Set(deck.slides.map((s) => s.id));
-  for (;;) {
-    const id = `slide-x${random().toString(36).slice(2, 8).padEnd(6, "0")}`;
-    if (!held.has(id)) return id;
-  }
+function drawnId(
+  prefix: string,
+  taken: Iterable<string>,
+  random: () => number
+): string {
+  const held = new Set(taken);
+  const drawn = `${prefix}-x${random().toString(36).slice(2, 9).padEnd(7, "0")}`;
+  // Taken: a number after it, so a poor `random` never keeps it looking.
+  let id = drawn;
+  for (let n = 2; held.has(id); n += 1) id = `${drawn}-${n}`;
+  return id;
 }
+
+export const freshSlideId = (deck: Deck, random = Math.random): string =>
+  drawnId(
+    "slide",
+    deck.slides.map((s) => s.id),
+    random
+  );
 
 const slideOf = (deck: Deck, slideId: string): Slide | undefined =>
   deck.slides.find((s) => s.id === slideId);
@@ -229,13 +242,15 @@ export type NewObject =
 export function addObject(
   deck: Deck,
   slideId: string,
-  what: NewObject
+  what: NewObject,
+  random = Math.random
 ): { deck: Deck; id: string } | null {
   const slide = slideOf(deck, slideId);
   if (!slide || slide.objects.length >= MAX_OBJECTS) return null;
-  const id = freshId(
+  const id = drawnId(
     what.kind,
-    slide.objects.map((o) => o.id)
+    slide.objects.map((o) => o.id),
+    random
   );
   const [w, h] =
     what.kind === "text"
@@ -294,14 +309,15 @@ function copyOf(o: SlideObject, id: string, by: number): SlideObject {
 export function pasteObjects(
   deck: Deck,
   slideId: string,
-  objects: readonly SlideObject[]
+  objects: readonly SlideObject[],
+  random = Math.random
 ): { deck: Deck; ids: string[] } {
   const slide = slideOf(deck, slideId);
   if (!slide || slide.objects.length + objects.length > MAX_OBJECTS)
     return { deck, ids: [] };
   const taken = slide.objects.map((o) => o.id);
   const copies = objects.map((o) => {
-    const id = freshId(o.kind, taken);
+    const id = drawnId(o.kind, taken, random);
     taken.push(id);
     return copyOf(o, id, 20);
   });
