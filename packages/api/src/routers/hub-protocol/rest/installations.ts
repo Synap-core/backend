@@ -46,6 +46,7 @@ import {
   type HubVariables,
 } from "./_shared.js";
 import { ErrorSchema, trpcErrorResponses } from "./_codecs/_openapi.js";
+import { resolveVerifiedSessionId } from "../_middleware/session.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getRequestGrant } from "@synap/database";
 import { AccessContext } from "../../../access/index.js";
@@ -349,6 +350,11 @@ export function registerInstallationsRoutes(app: HubHono): void {
         // `synap_request_installation`. On a computer this door names an
         // installed capability only: adding one to a computer from the
         // catalog is the MCP door's.
+        const sessionId = await resolveVerifiedSessionId(
+          userId,
+          null,
+          req.sessionId
+        );
         const out = await requestInstallation({
           userId,
           agentUserId,
@@ -356,7 +362,7 @@ export function registerInstallationsRoutes(app: HubHono): void {
           capabilityKey: req.capabilityKey,
           action: req.action,
           version: req.version ?? null,
-          ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+          ...(sessionId ? { sessionId } : {}),
           ...(req.settings ? { settings: req.settings } : {}),
         });
         if (out.status === "refused")

@@ -63,17 +63,20 @@ export async function makeLifecyclePglite() {
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
-  // Bare stand-ins for the tables profile RESOLUTION's visibility predicate
-  // names (no rows: system-scoped profiles resolve without them).
-  await pg.exec(`
-    create table if not exists workspace_members (workspace_id uuid, user_id text, role text);
-    create table if not exists workspaces (id uuid primary key, owner_id text, settings jsonb);
-    create table if not exists pod_members (user_id text, removed_at timestamptz);
-    create table if not exists project_members (user_id text, role text);
-    create table if not exists users (id text primary key, user_type text, created_by_user_id text);
-    create table if not exists api_keys (user_id text, linked_user_id text, is_active boolean, revoked_at timestamptz);
-    create table if not exists space_access (object_type text, object_id uuid, workspace_id uuid);
-  `);
+  // The tables profile RESOLUTION's visibility predicate names (no rows:
+  // system-scoped profiles resolve without them). Every column, none required:
+  // a test that needs a row writes only what it is about.
+  for (const t of [
+    schema.workspaceMembers,
+    schema.workspaces,
+    schema.podMembers,
+    schema.projectMembers,
+    schema.users,
+    schema.apiKeys,
+    schema.spaceAccess,
+  ]) {
+    await pg.exec(ddlFor(t as unknown as PgTable).replaceAll(" not null", ""));
+  }
   await pg.exec(MIGRATION_0319);
   const db = drizzle(pg, { schema });
   return { pg, db };

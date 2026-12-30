@@ -161,11 +161,11 @@ describe("sendExternalMessage — the channel write floor", () => {
     });
   });
 
-  it("a member of the channel's workspace may relay (the canonical floor, branch 3)", async () => {
+  it("nor can a member of the channel's workspace: the conversation is ALICE's", async () => {
     const before = (await messagesInAliceChannel()).length;
     const res = await send(TEAMMATE, WS_ALICE, "teammate relay");
-    expect(res).toMatchObject({ status: "received", channelId: CHANNEL });
-    expect(await messagesInAliceChannel()).toHaveLength(before + 1);
+    expect(res).toEqual({ status: "no_channel" });
+    expect(await messagesInAliceChannel()).toHaveLength(before);
   });
 });
 

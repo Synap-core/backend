@@ -7,11 +7,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   move: vi.fn(),
+  mayWrite: vi.fn(async () => ({ space: null }) as { space: null } | null),
   updates: [] as unknown[],
 }));
 
 vi.mock("../../../../services/lifecycle/move-status.js", () => ({
   moveStatus: h.move,
+}));
+// Who may move what is proven on PGlite (`status-write-floor.pglite.test.ts`,
+// `lead-or-client-worked-on.pglite.test.ts`); here only whom the door asks about.
+vi.mock("../../../../services/lifecycle/status-write-floor.js", () => ({
+  statusWriteFrom: h.mayWrite,
 }));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
@@ -105,6 +111,70 @@ describe("entity/transition executor", () => {
     expect(h.updates).toEqual([
       expect.objectContaining({ status: "approved" }),
     ]);
+  });
+
+  /** The request as filed: who the gate says asked, who wrote the row. */
+  const filed = (over: {
+    sourceId?: string;
+    createdBy?: string;
+    cause?: unknown;
+  }) => {
+    const base = args() as {
+      proposal: { data: { data: Record<string, unknown> } };
+    };
+    return {
+      ...base,
+      proposal: {
+        ...base.proposal,
+        createdBy: over.createdBy ?? "a1",
+        data: {
+          ...(over.sourceId ? { sourceId: over.sourceId } : {}),
+          data: {
+            ...base.proposal.data.data,
+            ...(over.cause ? { cause: over.cause } : {}),
+          },
+        },
+      },
+    } as never;
+  };
+  const cause = { transitionId: "t1", chainId: "c1", depth: 1 };
+
+  it.each([
+    ["a request", {}],
+    ["one sent from a step", { cause }],
+  ])(
+    "%s: asks about who asked, not the approver, and refuses once they may not",
+    async (_what, over) => {
+      h.mayWrite.mockClear();
+      h.mayWrite.mockResolvedValueOnce(null);
+      await expect(
+        exec.execute(filed({ sourceId: "asker", ...over }))
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(h.mayWrite).toHaveBeenCalledWith(
+        expect.objectContaining({ entityId: "e1" }),
+        "asker",
+        "w1"
+      );
+      expect(h.move).not.toHaveBeenCalled();
+      expect(h.updates).toEqual([]);
+    }
+  );
+
+  it.each([
+    ["an automation's, which names nobody who asked", {}],
+    [
+      "a reaction's, asked for by nobody",
+      { sourceId: "asker", createdBy: "system:reactions", cause },
+    ],
+  ])("%s: moves on the yes", async (_what, over) => {
+    h.mayWrite.mockReset();
+    h.mayWrite.mockResolvedValue(null);
+    h.move.mockResolvedValue({ status: "moved", transition: {} });
+    await expect(exec.execute(filed(over))).resolves.toMatchObject({
+      success: true,
+    });
+    expect(h.mayWrite).not.toHaveBeenCalled();
+    h.mayWrite.mockResolvedValue({ space: null });
   });
 
   it("a person moved it meanwhile → CONFLICT, nothing approved", async () => {

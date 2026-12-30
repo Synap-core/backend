@@ -62,9 +62,7 @@ import {
   planLaneRollup,
   type LaneRollupWrite,
 } from "../focus-sessions/lane-rollup.js";
-
-/** The pod's mark on a proposal a reaction filed (`proposals.created_by`). */
-export const REACTION_PROPOSAL_AUTHOR = "system:reactions" as const;
+import { REACTION_PROPOSAL_AUTHOR } from "./proposal-author.js";
 
 type RelationVia = Extract<ReactionDeclaration["via"], { link: "relation" }>;
 
