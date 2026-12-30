@@ -6212,6 +6212,24 @@ export interface VisualIdentity {
 	icon?: string;
 }
 /**
+ * A template's labels: its items named in other languages (language packs,
+ * contract "labels:", names only in v1). Shared by the definition a template
+ * is applied with (`WorkspaceDefinitionInput.labels`) and what a space records
+ * of each layer (`TemplateState.labels`, `TemplatePackEntry.labels`). Read on
+ * the pod by ONE reader (`@synap/database` `template-labels.ts`).
+ */
+/** A kind's label: its singular, plural and grammar. */
+export interface TemplateKindLabel {
+	one: string;
+	other?: string;
+	gender?: "f" | "m";
+	elides?: boolean;
+}
+/** A label: a word, or for a kind (`profiles.<slug>`) its {@link TemplateKindLabel}. */
+export type TemplateLabelValue = string | TemplateKindLabel;
+/** language → key → label. */
+export type TemplateLabels = Partial<Record<string, Record<string, TemplateLabelValue>>>;
+/**
  * THE SPACE BRIEF — how an agent works inside one space (workspace).
  *
  * ONE type, ONE reader. Stored at `workspace.settings.onboarding` (the key is
@@ -6444,6 +6462,17 @@ export interface TemplatePackEntry {
 	 * `profiles.<slug>.displayName`): the base's own updates leave them.
 	 */
 	overrides?: string[];
+	/**
+	 * Its labels (`WorkspaceDefinitionInput.labels`, every language), so the
+	 * base's own updates and the other layers name its items in its words
+	 * (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
+	/**
+	 * It adds no kind, view or playbook: it only labels the layers beneath. Its
+	 * words fill only a key no other layer labels.
+	 */
+	labelsOnly?: true;
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -6506,6 +6535,12 @@ export interface TemplateState {
 	 * A space whose name differs from it was renamed by a person.
 	 */
 	nameFromTemplate?: string;
+	/**
+	 * The space's own template's labels (`WorkspaceDefinitionInput.labels`),
+	 * recorded when it applies, so an extension's pass knows which words the
+	 * base gives (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
 	/**
 	 * The template data changes (conversion opKeys) the last stamp is HELD for
 	 * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -19922,6 +19957,27 @@ export interface TemplateNameChange {
 	declined?: true;
 	/** A view: the space's menu or opening board names it, and moves with it. */
 	menuFollows?: true;
+	/**
+	 * A view or a playbook: the template's own word for it, which its stamp
+	 * keeps (`to` is a LABEL when it differs, recorded beside the stamp).
+	 */
+	templateName?: string;
+	/**
+	 * A view: what its menu item's own label and its Home block's title take
+	 * with it (label keys `menu.<view>`, `home.views.<view>`). Each changes only
+	 * where it still shows one of `words`, the template's: a label the person
+	 * wrote stays theirs. `null`: the block shows the view's name again.
+	 */
+	follows?: {
+		homeTitle?: {
+			to: string | null;
+			words: string[];
+		};
+		menu?: {
+			to: string;
+			words: string[];
+		};
+	};
 	/** A kind other spaces use too: how many. */
 	otherSpaces?: number;
 	/** A kind: the space already has another one with the new name. */
@@ -20099,7 +20155,7 @@ export interface ReconcileReport {
 			slug: string;
 		}>;
 		/**
-		 * Fields whose name the template changed (`decideTemplateName`):
+		 * Fields whose name the template changed (`decideFieldLabel`):
 		 * `follows` = this pass writes the template's name (it still held one the
 		 * template gave before), `kept` = the person's own name stays. Absent when
 		 * none.
@@ -45876,6 +45932,11 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
+	/**
+	 * The params a counted check's calendar period reads (`period: { param }`):
+	 * the form offers their options as periods, in the person's words.
+	 */
+	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -59578,9 +59639,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field: string;
+				field?: string | undefined;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
