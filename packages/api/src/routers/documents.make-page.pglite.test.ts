@@ -674,13 +674,14 @@ describe("documents.makePage", () => {
       const src = await podWide("# Plan\n\nWords.\n");
       const reader = await readerOf(src.id, "viewer");
       const make = () => reader.call.makePage({ documentId: src.id, ...BLANK });
+      const before = await versionsOf(src.id);
       const { pageId } = await make();
       await make();
-      expect(await versionsOf(src.id)).toEqual([]);
+      expect(await versionsOf(src.id)).toEqual(before);
       expect(await basesOf(pageId)).toMatchObject([{ document: null }]);
       // Its owner's page keeps the text, and names it.
       const own = await caller().makePage({ documentId: src.id, ...BLANK });
-      expect(await versionsOf(src.id)).toHaveLength(1);
+      expect(await versionsOf(src.id)).toHaveLength(before.length + 1);
       expect(await baseText(src.id, own.pageId)).toBe("# Plan\n\nWords.\n");
     });
 
@@ -697,7 +698,7 @@ describe("documents.makePage", () => {
       });
       expect(await versionsOf(src.id)).toEqual(before);
       expect(await basesOf(pageId)).toMatchObject([
-        { document: before[0]!.id },
+        { document: before.at(-1)!.id },
       ]);
       expect(await baseText(src.id, pageId)).toContain("Released words.");
     });
