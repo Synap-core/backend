@@ -1,6 +1,6 @@
 /**
  * `palette.route` through the frame read table (`runFrameReadOp`, frame
- * contract 67): the op reaches the route choice as the viewer, in the door's
+ * contract 69): the op reaches the route choice as the viewer, in the door's
  * lens, with the line and the page's anchor, and answers lean. The choice is
  * stood in (`palette-route.test.ts` holds it), so this pins the routing.
  * Each row rules out a wrong outcome:

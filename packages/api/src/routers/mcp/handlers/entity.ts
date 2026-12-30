@@ -538,7 +538,7 @@ export const entityHandlers = {
    * and the MCP attribution gate (`shouldRejectUnattributedWrite`) makes every
    * MCP write an agent's. On approval the row gets `deletedAt` (its body
    * document is kept) and the reviewer can undo it (`proposals.revert`,
-   * restore-delete). The hard delete (`adminDelete`, tRPC `documents.delete`)
+   * restore-delete). The hard delete (`adminDelete`)
    * is never reachable from here.
    */
   synap_delete_entity: async (ctx) => {

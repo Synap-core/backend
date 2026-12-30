@@ -1,5 +1,5 @@
 /**
- * What the command bar keeps (frame contract 68): `capture_text` →
+ * What the command bar keeps (frame contract 69): `capture_text` →
  * `capture.submit`, `keep_link` → `library.add`, each stamped with the view
  * and the page's lens, the pod's answer reaching the frame as what it said.
  *

@@ -9962,6 +9962,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "commands.list": readonly [
 		"limit"
 	];
+	readonly "comments.threads": readonly [
+		"state"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -9978,6 +9981,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
+	];
+	readonly "documents.picture": readonly [
+		"documentId",
+		"theme"
 	];
 	readonly "engine.map": readonly [
 	];
@@ -10536,6 +10543,33 @@ export interface ChatMentionablesAnswer {
 	mentionables: ChatMentionable[];
 	hashables: ChatMentionable[];
 }
+declare const PAGE_PICTURE_NONE_REASONS: readonly [
+	"not-a-page",
+	"off",
+	"failed",
+	"too-large",
+	"not-drawn"
+];
+export type PagePictureNoneReason = (typeof PAGE_PICTURE_NONE_REASONS)[number];
+/**
+ * `documents.picture`' answer. `pending`: the pod is drawing it, ask again in
+ * a while. `versionId` names the version's CONTENT (its checksum, the same id
+ * a board's shape carries as `previewId`): it changes when the page changes,
+ * and two versions with the same content share it.
+ */
+export type PagePictureAnswer = {
+	/** `data:image/jpeg;base64,…`: a frame loads no pod address. */
+	dataUrl: string;
+	height: number;
+	status: "ready";
+	versionId: string;
+	width: number;
+} | {
+	status: "pending";
+} | {
+	reason: PagePictureNoneReason;
+	status: "none";
+};
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
  * Trust level of a widget/cell definition — the server-side authority for
@@ -22407,6 +22441,24 @@ declare const OperationalEventTypes: {
 		readonly type: "document.release.completed";
 		readonly waitable: true;
 	};
+	readonly DOCUMENT_RESTORED: {
+		readonly class: "fact";
+		readonly description: "Fires when a deleted document comes back.";
+		readonly domain: "Documents";
+		readonly label: "Document restored";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
+		readonly type: "document.restore.completed";
+		readonly waitable: true;
+	};
 	readonly DOCUMENT_UPDATED: {
 		readonly class: "fact";
 		readonly description: "Fires after a document is updated.";
@@ -30250,6 +30302,15 @@ export interface AskAiAboutProposalResult {
 	triggered: boolean;
 }
 /**
+ * Why no email is known to have gone:
+ *  - `no_mailer`: this pod has nothing to send WITH (no Control Plane, or none
+ *    that knows this pod), so no retry can help;
+ *  - `no_answer`: it was asked and did not answer in time. The email may STILL
+ *    arrive: never say it was not sent;
+ *  - `not_sent`: it did not go.
+ */
+export type InviteEmailIssue = "no_answer" | "no_mailer" | "not_sent";
+/**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
  * WHY THIS EXISTS: `{ success: true }` is authored by the same optimistic code
@@ -30334,6 +30395,18 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/**
+	 * An approved share that made a NEW invitation: did its email go, and why
+	 * not. The approver holds no link to send instead, so a failed email is
+	 * theirs to know. Omitted when no invitation was made.
+	 */
+	invitation?: {
+		emailError: string | null;
+		emailIssue: InviteEmailIssue | null;
+		emailSent: boolean;
+		/** What it invites to: how to get a link instead differs. */
+		on: "page" | "project";
+	};
 	/** The guides an approved install left off: for the approver, never stored. */
 	guidesOff?: GuidesOff;
 	/**
@@ -31959,6 +32032,8 @@ export interface PersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
 	emailError: string | null;
+	/** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+	emailIssue: InviteEmailIssue | null;
 	/**
 	 * The invite link's token — present ONCE, on a signed-in person's fresh
 	 * invite only (never for an agent's approved share or an API key), so the
@@ -32131,6 +32206,26 @@ export interface DocumentAtResolution {
 	createdAt: Date | null;
 	/** The release that row is, or null for a draft and for `latest`. */
 	release: DocumentAtRelease | null;
+}
+export type RequestDocumentDeleteResult = {
+	documentId: string;
+	message: string;
+	proposalId: string;
+	proposalType: string;
+	reviewUrl: string | undefined;
+	status: "proposed";
+	title: string | null;
+} | {
+	documentId: string;
+	message: string;
+	status: "deleted";
+	title: string | null;
+};
+export interface RestoreDocumentResult {
+	documentId: string;
+	title: string | null;
+	/** False when it was already back (a restore that raced this one). */
+	restored: boolean;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -38972,6 +39067,11 @@ export interface PagePersonInvite {
 	emailSent: boolean;
 	/** Why the email of a NEW invite did not go; the link is then copied. */
 	emailError: string | null;
+	/**
+	 * `emailError` as a key: this pod cannot send, nobody answered in time (the
+	 * email may still arrive), or it did not go. Null when it went or none was due.
+	 */
+	emailIssue: InviteEmailIssue | null;
 	/** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
 	token?: string;
 }
@@ -58478,9 +58578,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 			};
 			meta: object;
-			output: {
-				success: boolean;
-			};
+			output: RequestDocumentDeleteResult;
 		}>;
 		endSession: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -58816,6 +58914,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PageVariables;
+		}>;
+		picture: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+				theme?: "dark" | "light" | undefined;
+			};
+			meta: object;
+			output: PagePictureAnswer;
+		}>;
+		restore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: RestoreDocumentResult;
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -78009,6 +78122,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78035,6 +78154,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78061,6 +78186,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78084,6 +78215,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ref: string;
 				}>;
 				identity?: IdentityReceipt;
+				invitation?: {
+					emailError: string | null;
+					emailIssue: InviteEmailIssue | null;
+					emailSent: boolean;
+					on: "page" | "project";
+				};
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
@@ -78154,6 +78291,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78260,6 +78398,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
+					invitation?: ProposalExecutorResult["invitation"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
 					partial?: ProposalExecutorResult["partial"];
@@ -78718,6 +78857,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				expectedRevision?: number | undefined;
+				proposalId: string;
+				reason?: string | undefined;
+				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+			};
+			meta: object;
+			output: {
+				success: boolean;
+			};
+		}>;
+		rejectInApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				expectedRevision: number;
 				proposalId: string;
 				reason?: string | undefined;
 				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
@@ -82551,6 +82702,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				depth?: unknown;
+				documentId?: string | null | undefined;
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
@@ -86577,6 +86729,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;
@@ -87698,6 +87851,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				emailError: string | null;
+				emailIssue?: InviteEmailIssue | null;
 				emailSent: boolean;
 				expiresAt: Date;
 				id: string;

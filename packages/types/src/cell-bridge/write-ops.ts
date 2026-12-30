@@ -93,7 +93,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   start_session: { goal: "text!" },
   create_rule: { text: "text!", scope: "string" },
   run_command: { commandId: "uuid!", argumentValues: "object" },
-  // THE BAR'S TWO KEEPS (frame contract 68: ⌘K keeps a typed thought, or a
+  // THE BAR'S TWO KEEPS (frame contract 69: ⌘K keeps a typed thought, or a
   // pasted link). Each goes to the ONE door a person's own session calls,
   // stamped with the frame's identity (trust resolved by the pod, never the
   // frame's claim; an untrusted view writes nothing):
@@ -279,7 +279,7 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * capability) and `proposed` that it waits for the person. Frame contract
  * 39: `start_session` answers `{ sessionId }` (`deduped: true` when an open
  * session of the same goal was there), `create_rule` `{ ruleId }`,
- * `run_command` `{ threadId, runId }`. Frame contract 68: `capture_text`
+ * `run_command` `{ threadId, runId }`. Frame contract 69: `capture_text`
  * answers `approved` with `data` a `CaptureTextAnswerData` (applied, or kept
  * as typed) or `proposed` with the proposal (the organised version waits);
  * `keep_link` answers `approved` with a `KeepLinkAnswerData`.

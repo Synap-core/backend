@@ -544,7 +544,21 @@
  *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
  *      that declares `save_slides` needs 66: an older pod refuses the op and
  *      the default, so it holds the bundle.
- *  67  where a typed line could be sent: the read `palette.route` (`query`,
+ *  67  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
+ *      the bundle.
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
+ *  69  the command bar routes and keeps. Where a typed line could be sent: the read `palette.route` (`query`,
  *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
  *      a search word; `anchorKind` and `anchorId`, what the page shows),
  *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
@@ -554,9 +568,9 @@
  *      suggests, it sends nothing. A command bar may stamp it pod-wide
  *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
- *      filter. A bundle that reads it needs 67; a pod on 66 refuses the op,
- *      so it holds the bundle.
- *  68  what the command bar keeps: the writes `capture_text` (`text`, up to
+ *      filter.
+ *
+ *      What the command bar keeps: the writes `capture_text` (`text`, up to
  *      the `text!` limit: the words are saved first as typed, and AI organises
  *      them for the person's yes) and `keep_link` (`url`, one http(s) link,
  *      up to the same limit: kept in the Library). Both are governed by the
@@ -568,8 +582,9 @@
  *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
  *      host gives each its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`, the other
  *      ops keep the usual), and a write whose wait ran out reads
- *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved. A
- *      bundle that declares either op needs 68: a pod on 67 refuses the op,
- *      so it holds the bundle.
+ *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved.
+ *
+ *      A bundle that reads `palette.route` or declares either write needs 69:
+ *      a pod on 68 refuses the op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 68;
+export const CELL_BRIDGE_CONTRACT_VERSION = 69;

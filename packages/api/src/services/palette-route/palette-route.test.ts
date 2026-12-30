@@ -1,5 +1,5 @@
 /**
- * `palette.route` (frame contract 67): the CHOICE, with the two reads stood
+ * `palette.route` (frame contract 69): the CHOICE, with the two reads stood
  * in (`PaletteRouteDeps`); the real SQL is `palette-route.pglite.test.ts`.
  * Each row rules out a wrong outcome:
  *  - nothing typed and no anchor reads nothing and says nothing (rules out a

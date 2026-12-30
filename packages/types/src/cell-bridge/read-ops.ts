@@ -98,6 +98,14 @@ export const CELL_BRIDGE_READ_OPS = {
   "lifecycle.home": [],
   "lifecycle.moving": ["limit"],
   "documents.get": ["documentId", "format"],
+  // The comment threads of THE document the frame is drawn for (frame
+  // contract 68, `document-threads.ts`): the viewer's own `comments.list`,
+  // LEAN (`documentThreadsAnswer`): each thread's place, author, text,
+  // replies and the question it asks. The document is the surface's (an html
+  // page's own id, or the one the host draws a cell for), never a param: a
+  // frame does not read another object's comments. `state`: `open` (the
+  // default) or `resolved`.
+  "comments.threads": ["state"],
   // A lens page, WHOLE (`signals.list({ lens: "page" })`, the read every lens
   // host makes): a space package's overview. The page may only bound
   // Happened (`since`, an ISO instant); the host stamps the space and project.
@@ -314,7 +322,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // of the words (`parseKindWords`). Lean (`paletteSearchAnswer`). The lens is
   // the host's: the page's space, a project, or pod-wide (command bar only).
   "palette.search": ["query", "kinds", "viewTypes", "limit"],
-  // WHERE a typed line could be sent (frame contract 67): at most three of
+  // WHERE a typed line could be sent (frame contract 69): at most three of
   // the viewer's live work sessions that line fits, each with a reason a
   // person can read (`PaletteRouteAnswer`). `anchorKind` / `anchorId` name
   // what the page shows (its anchor), so a session about it or linked to it
@@ -475,6 +483,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // Answered to who may EDIT the document alone: it holds the notes its page
   // does not print. `revision` goes back in `save_slides`.
   "slides.get": ["documentId"],
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -488,7 +501,7 @@ export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
 export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
 
 /**
- * The longest `query` a `palette.route` carries (frame contract 67): the line
+ * The longest `query` a `palette.route` carries (frame contract 69): the line
  * a person typed, a sentence that may name a session's work, not a search
  * word. Longer is dropped, as any param over its cap.
  */
@@ -617,6 +630,9 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "sessions.openAsks",
     // Frame contract 66: a deck's structure and its notes, for the editor.
     "slides.get",
+    // Frame contract 68: what was said about a document is the person's
+    // conversation, read only by Synap's own document page.
+    "comments.threads",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -729,7 +745,7 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     "find.things",
     "search.records",
     "palette.search",
-    // The sessions a typed line could go to, on a project's page (contract 67).
+    // The sessions a typed line could go to, on a project's page (contract 69).
     "palette.route",
     "ask.answer",
     // The questions waiting on the viewer in the project's sessions (frame
@@ -849,6 +865,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.get": "unaffected",
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
+  // One document's threads, by the surface's document (frame contract 68).
+  "comments.threads": "unaffected",
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
@@ -922,7 +940,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "search.records": "refused",
   "palette.search": "refused",
   // The viewer's live sessions a line could go to: not proven to narrow to a
-  // project inside a space, so refused like the search (contract 67).
+  // project inside a space, so refused like the search (contract 69).
   "palette.route": "refused",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
@@ -978,6 +996,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "source.image": "unaffected",
   // One deck by its document's id.
   "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

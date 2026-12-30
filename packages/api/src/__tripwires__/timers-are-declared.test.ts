@@ -134,6 +134,10 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "retention",
     why: "keeps 24 hours of write receipts",
   },
+  DOCUMENT_PURGE_QUEUE: {
+    kind: "retention",
+    why: "removes documents deleted over 30 days ago, with their files",
+  },
   PUSH_DEVICE_SWEEP_QUEUE: {
     kind: "retention",
     why: "stops pushing to phones unused for 90 days",

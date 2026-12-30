@@ -174,8 +174,10 @@ import {
  * tables: its shape is 63's.
  * 65 adds one number over a kind's records (`entities.aggregate`).
  * 66 adds a deck edited by hand (`slides.get`, `save_slides`).
- * 67 adds where a typed line could be sent (`palette.route`).
- * 68 adds what the command bar keeps (`capture_text`, `keep_link`).
+ * 67 adds the picture of an HTML page (`documents.picture`).
+ * 68 adds a document's comment threads (`comments.threads`).
+ * 69 adds where a typed line could be sent and what the command bar keeps
+ * (`palette.route`, `capture_text`, `keep_link`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -255,10 +257,12 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 66: this test's own shape code run on the devbox (the same script
   // reproduces the recorded 65 hash); CI checks it.
   66: "ddff970b7e39401c3c980dceafa6ec9b4b631fff8df9db27fbb5228ac558faff",
-  // 67: printed by this test in backend#3123's draft run (the Mac runs no tests).
-  67: "e5e70c1c80a755fa1a8a68e036bd6a18a81f18c42ecc2f5d5f90eef38e132a53",
-  // 68: printed by this test in backend#3136's draft run.
-  68: "d59fd0c32422cc350539806f9fa6bf75a3342b9b21ee1349cb37d2f106efe072",
+  // 67: this test's own shape code run in Node (the same script reproduces the
+  // recorded 66 hash); CI checks it.
+  67: "7ea884f06ce9cc7d1dcab67875ac0c733893dad6e3ac08de0b40bf8ce4f29e88",
+  // 68: printed by this test on the devbox at 278996f9 (the Mac runs no tests).
+  68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
+  // 69: TODO(not recorded): CI prints it in this pull request's draft run.
 };
 
 describe("the frame contract's version", () => {
@@ -495,7 +499,7 @@ describe("the frame contract's version", () => {
       expect.arrayContaining(["channel", "project"])
     );
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
-    // 39's two searches; 51 adds `palette.search`; 67 `palette.route`.
+    // 39's two searches; 51 adds `palette.search`; 69 `palette.route`.
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
       "palette.route",
@@ -615,9 +619,9 @@ describe("the frame contract at 51", () => {
   });
 });
 
-describe("the frame contract at 67", () => {
-  it("is at least 67 from where a line could be sent on (palette.route: the line, the page's anchor; pod-wide for the bar)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+describe("the frame contract at 69 (routes)", () => {
+  it("is at least 69 from where a line could be sent on (palette.route: the line, the page's anchor; pod-wide for the bar)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
     expect(CELL_BRIDGE_READ_OPS["palette.route"]).toEqual([
       "query",
       "anchorKind",
@@ -627,9 +631,9 @@ describe("the frame contract at 67", () => {
   });
 });
 
-describe("the frame contract at 68", () => {
-  it("is at least 68 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+describe("the frame contract at 69 (keeps)", () => {
+  it("is at least 69 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
     expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
     expect(CELL_BRIDGE_WRITE_OPS.keep_link).toEqual({ url: "text!" });
     expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
@@ -739,5 +743,23 @@ describe("the frame contract at 66", () => {
       baseRevision: "posint!",
       deck: "structure!",
     });
+  });
+});
+
+describe("the frame contract at 67", () => {
+  it("is at least 67 from the page picture on (documents.picture: a document and the reader's mode)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(67);
+    expect(CELL_BRIDGE_READ_OPS["documents.picture"]).toEqual([
+      "documentId",
+      "theme",
+    ]);
+  });
+});
+
+describe("the frame contract at 68", () => {
+  it("is at least 68 from a document's comment threads on (comments.threads: a state, Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
+    expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
+    expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
   });
 });

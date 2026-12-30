@@ -1,5 +1,5 @@
 /**
- * `library.add` from a FRAMED VIEW (frame contract 68: the command bar keeps a
+ * `library.add` from a FRAMED VIEW (frame contract 69: the command bar keeps a
  * pasted link, `keep_link`). The host stamps the view's identity
  * (`viewContext`); the door resolves its trust from the pod's own rows
  * (`resolveViewTrust`), never from the call, as `capture.submit` does.

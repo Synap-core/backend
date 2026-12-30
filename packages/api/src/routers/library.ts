@@ -302,7 +302,7 @@ function readerBitFor(ctx: Context, userId: string) {
 // ─── Router ─────────────────────────────────────────────────────────────────
 
 /**
- * The framed view asking `library.add` (frame contract 68: the command bar
+ * The framed view asking `library.add` (frame contract 69: the command bar
  * keeps a pasted link, `keep_link`), as pod admin's frame host stamps it: an
  * IDENTITY, never a trust claim (the pattern of `capture.submit`). Only on the
  * tRPC door: Hub REST keeps `LibraryAddInputSchema` as it was.
@@ -316,7 +316,7 @@ const LibraryAddViewContextSchema = z.object({
     .optional(),
 });
 
-/** Why an untrusted framed view's `keep_link` is refused (frame contract 68). */
+/** Why an untrusted framed view's `keep_link` is refused (frame contract 69). */
 export const UNTRUSTED_VIEW_KEEP_LINK =
   "This view is not trusted to keep a link for you: keep it from the Library.";
 

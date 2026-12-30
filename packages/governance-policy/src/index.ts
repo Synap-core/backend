@@ -2874,9 +2874,14 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "focus_session/create": "reversible",
   "focus_session/grant_capability": "disruptive", // egress
   "focus_session/update": "reversible", // a criteria change is floored (2.1)
+  // Archiving or rewriting a runbook by name (`DELETE` / `PUT
+  // /knowledge/{key}`, the MCP global capture): the value it replaces is not
+  // kept, so no undo.
+  "knowledgeKey/archive": "disruptive", // destroy (soft: the row stays)
   // A pod-wide runbook (`POST /knowledge`): a create, archivable — the same
   // class as the document it folds to on the grant (S6).
   "knowledgeKey/create": "reversible",
+  "knowledgeKey/update": "disruptive", // struct (overwrites a runbook)
   "link/create": "reversible",
   "link/delete": "disruptive", // destroy (and un-filing)
   // An agent's proposal to ORGANISE the person's Library (groups, membership,
@@ -3108,7 +3113,9 @@ export const GATE_DOOR_REACH = {
   "focus_session/create": "internal",
   "focus_session/grant_capability": "egress",
   "focus_session/update": "internal",
+  "knowledgeKey/archive": "destroy-soft", // the row stays, status archived
   "knowledgeKey/create": "internal",
+  "knowledgeKey/update": "internal",
   "link/create": "internal",
   "link/delete": "destroy-hard",
   "library/organize": "struct",
@@ -3267,7 +3274,8 @@ const INTERNAL_CLASS_NAMED_DOORS = [
  *   - archiving a personality (what agents wear is a person's to change,
  *     decision 689e87e9);
  *   - installing a marketplace cell type: an install, which asks in every
- *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor).
+ *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor);
+ *   - archiving a knowledge key (a runbook every agent recalls).
  */
 const INTERNAL_CLASS_WITHHELD_DOORS = [
   "playbook/set_run_choice",
@@ -3278,6 +3286,10 @@ const INTERNAL_CLASS_WITHHELD_DOORS = [
   // One review over up to 10,000 records: a person's yes in every mode, though
   // each is a soft delete (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
   "entity/delete_pack",
+  // Archiving a runbook kept by name takes it out of every agent's recall: a
+  // person's yes in every mode, though the row stays (rung 2.5 holds:
+  // destructive verb, not opened by the class).
+  "knowledgeKey/archive",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */
@@ -3651,7 +3663,12 @@ export const GATE_WRITE_DOORS = {
   "focus_session/update": "gate+automation",
   // `POST /knowledge` (S6, 2026-10-20): a pod-wide runbook create, replayed on
   // approval by `routers/proposals/executors/knowledge-key.ts`.
+  // Archiving or rewriting an existing key by name (the one write of a key,
+  // `services/knowledge/write-knowledge-key.ts`), replayed on approval by the
+  // same executors file.
+  "knowledgeKey/archive": "gate",
   "knowledgeKey/create": "gate",
+  "knowledgeKey/update": "gate",
   "library/organize": "gate",
   "link/create": "gate",
   // Removing an edge — today only `project --uses--> workspace` (MCP

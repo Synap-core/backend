@@ -1,5 +1,5 @@
 /**
- * `palette.route` (frame contract 67): WHERE a typed line could be sent. The
+ * `palette.route` (frame contract 69): WHERE a typed line could be sent. The
  * command bar shows "Send to <session>" rows; given the line and what the
  * page shows, this answers at most three of the caller's live work sessions,
  * each with a reason a person can read. Nothing fits: an empty list. It only

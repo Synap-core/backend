@@ -219,6 +219,16 @@ async function documentWithEntity(opts: {
   return { documentId, entityId };
 }
 
+/** The pod's own browser, which prints web pages. */
+const BROWSER = "http://page-render:3000";
+/** What the browser was asked to print. */
+const printed = (i = 0) =>
+  JSON.parse(engine.converts[i]!.body) as {
+    html: string;
+    setJavaScriptEnabled: boolean;
+    options: { headerTemplate?: string };
+  };
+
 /** The engine: answers UP, records each convert call, returns a PDF. */
 const engine = {
   converts: [] as Array<{ url: string; body: string }>,
@@ -226,6 +236,7 @@ const engine = {
     if (url.endsWith("/api/v1/info/status")) {
       return new Response(JSON.stringify({ status: "UP" }), { status: 200 });
     }
+    if (url === `${BROWSER}/pressure`) return new Response("{}");
     const body = init?.body ? await new Response(init.body).text() : "";
     engine.converts.push({ url, body });
     return new Response(PDF, {
@@ -289,6 +300,7 @@ async function refusalOf(p: Promise<unknown>) {
 }
 
 const ORIGINAL_URL = process.env.STIRLING_URL;
+const ORIGINAL_BROWSER = process.env.PAGE_RENDER_URL;
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
@@ -319,6 +331,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   process.env.STIRLING_URL = ENGINE;
+  process.env.PAGE_RENDER_URL = BROWSER;
   engine.converts.length = 0;
   engine.fetch.mockClear();
   edges.length = 0;
@@ -326,6 +339,8 @@ beforeEach(() => {
 afterEach(() => {
   if (ORIGINAL_URL === undefined) delete process.env.STIRLING_URL;
   else process.env.STIRLING_URL = ORIGINAL_URL;
+  if (ORIGINAL_BROWSER === undefined) delete process.env.PAGE_RENDER_URL;
+  else process.env.PAGE_RENDER_URL = ORIGINAL_BROWSER;
 });
 
 describe("placement: the PDF is readable by exactly its source's readers", () => {
@@ -639,11 +654,9 @@ describe("pdf.from_document prints an HTML page", () => {
         { fetch: engine.fetch }
       );
     await run({ paper: "letter", header: "title" });
-    const [call] = engine.converts;
-    expect(call!.body).toContain("<h1>Offer</h1>");
-    expect(call!.body).toContain(
-      '@page{size:letter portrait;margin:20mm;@top-left{content:"Offer"}'
-    );
+    expect(printed().html).toContain("<h1>Offer</h1>");
+    expect(printed().html).toContain("@page{size:letter portrait;margin:20mm;");
+    expect(printed().options.headerTemplate).toContain(">Offer<");
     await expect(run({ paper: "a9" })).rejects.toThrow();
     expect(engine.converts).toHaveLength(1);
   });
@@ -660,10 +673,27 @@ describe("pdf.from_document prints an HTML page", () => {
       { caller },
       { fetch: engine.fetch }
     );
-    expect(engine.converts[0]!.body).toContain(PAGE);
+    expect(printed().html).toContain("<h1>Offer</h1>");
+    expect(printed().html).not.toContain("@page");
   });
 
-  it("goes as stored, as a .html, to the HTML route; the PDF is kept in the page's space with nothing to link to", async () => {
+  it("needs the pod's browser, never Stirling", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const run = () =>
+      runPdfFromDocument(
+        { documentId },
+        ctx({ workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+    delete process.env.STIRLING_URL;
+    expect((await run()).status).toBe("created");
+    process.env.STIRLING_URL = ENGINE;
+    delete process.env.PAGE_RENDER_URL;
+    expect((await refusalOf(run())).code).toBe("PDF_ENGINE_OFF");
+  });
+
+  it("goes with its own design to the pod's browser, its scripts off; the PDF is kept in the page's space with nothing to link to", async () => {
     const documentId = await bareDocument("html", "text/html", PAGE);
     const out = await runPdfFromDocument(
       { documentId },
@@ -672,10 +702,10 @@ describe("pdf.from_document prints an HTML page", () => {
       { fetch: engine.fetch }
     );
     expect(engine.converts).toHaveLength(1);
-    const [call] = engine.converts;
-    expect(call!.url).toBe(`${ENGINE}/api/v1/convert/html/pdf`);
-    expect(call!.body).toContain('filename="Offer.html"');
-    expect(call!.body).toContain(PAGE);
+    expect(engine.converts[0]!.url).toBe(`${BROWSER}/pdf`);
+    expect(printed().html).toContain("h1{color:var(--synap-primary)}");
+    expect(printed().html).toContain("@page{size:A4 portrait");
+    expect(printed().setJavaScriptEnabled).toBe(false);
     expect(out).toMatchObject({
       status: "created",
       title: "Offer (PDF)",
@@ -699,7 +729,7 @@ describe("pdf.from_document prints an HTML page", () => {
         { caller },
         {
           fetch: async (url: string, init?: RequestInit) => {
-            if (url.endsWith("/api/v1/info/status")) {
+            if (url.endsWith("/pressure")) {
               return engine.fetch(url, init);
             }
             throw new TypeError("fetch failed");

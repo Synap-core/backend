@@ -1,5 +1,5 @@
 /**
- * `palette.route` (frame contract 67): WHERE a typed line could be sent. The
+ * `palette.route` (frame contract 69): WHERE a typed line could be sent. The
  * command bar shows "Send to <session>" rows; given the line and what the
  * page shows (its anchor), the pod answers at most `PALETTE_ROUTE_MAX_SUGGESTIONS`
  * of the viewer's live work sessions, each with a reason a person can read.

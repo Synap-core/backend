@@ -19,7 +19,7 @@ export const en = {
   "pdf.title": "Make a PDF",
   "pdf.preview": "Preview of the PDF",
   "pdf.sheet":
-    "This is the sheet it is printed on. The pages may break differently in the PDF.",
+    "This is the sheet it is printed on: white, in light colours. The pages may break differently in the PDF.",
   "pdf.slides": "One slide a page.",
   "pdf.release": "Made from its release, not from the changes made since.",
   "pdf.make": "Make the PDF",
@@ -171,7 +171,7 @@ export const fr: Catalog<typeof en> = {
   "pdf.title": "Créer un PDF",
   "pdf.preview": "Aperçu du PDF",
   "pdf.sheet":
-    "Voici la feuille imprimée. Les sauts de page peuvent être différents dans le PDF.",
+    "Voici la feuille imprimée : blanche, en couleurs claires. Les sauts de page peuvent être différents dans le PDF.",
   "pdf.slides": "Une diapositive par page.",
   "pdf.release":
     "Créé à partir de sa version publiée, sans les modifications faites depuis.",

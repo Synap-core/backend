@@ -49,7 +49,7 @@ describe("the write table", () => {
         "attach_file",
         // Frame contract 66: a deck edited by hand.
         "save_slides",
-        // Frame contract 68: what the command bar keeps.
+        // Frame contract 69: what the command bar keeps.
         "capture_text",
         "keep_link",
       ].sort()
@@ -509,7 +509,7 @@ describe("the palette brain's writes (frame contract 39)", () => {
   });
 });
 
-describe("what the bar keeps (capture_text, keep_link: frame contract 68)", () => {
+describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () => {
   it("capture_text carries the words alone: never a space, a project or a trust", () => {
     expect(CELL_BRIDGE_WRITE_OPS.capture_text).toEqual({ text: "text!" });
     expect(

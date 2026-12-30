@@ -11,7 +11,7 @@
 
 import { z } from "zod";
 import { canonicalRelationType, createLogger } from "@synap-core/core";
-import { eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { events } from "../schema/events.js";
 import { entities } from "../schema/entities.js";
@@ -597,8 +597,21 @@ async function materializeDocument(
     return true;
   }
 
+  // Soft, as on the pod it happened on: that pod can still restore it, and a
+  // peer that had dropped the row would have lost its versions and releases.
+  // This pod's own daily purge ends it.
   if (action === "delete") {
-    await db.delete(documents).where(eq(documents.id, subjectId));
+    await db
+      .update(documents)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(documents.id, subjectId), isNull(documents.deletedAt)));
+    return true;
+  }
+  if (action === "restore") {
+    await db
+      .update(documents)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(eq(documents.id, subjectId));
     return true;
   }
 

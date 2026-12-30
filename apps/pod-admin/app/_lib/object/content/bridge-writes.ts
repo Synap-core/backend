@@ -20,11 +20,11 @@
  *                     an untrusted cell's rule proposes)
  *   run_command     → intelligence.runCommand (frame contract 39: in the
  *                     page's space; an untrusted cell is refused)
- *   capture_text    → capture.submit (frame contract 68: the words, kept
+ *   capture_text    → capture.submit (frame contract 69: the words, kept
  *                     first as typed; the pod's own wait for them is
  *                     `CELL_BRIDGE_WRITE_WAIT_MS`; an untrusted cell is
  *                     refused before anything is stored)
- *   keep_link       → library.add (frame contract 68: ONE link, in the
+ *   keep_link       → library.add (frame contract 69: ONE link, in the
  *                     page's space and project; an untrusted cell is
  *                     refused before anything is stored)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,

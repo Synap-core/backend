@@ -1,5 +1,5 @@
 /**
- * The `palette.route` frame op (contract 67). Each row rules out a wrong outcome:
+ * The `palette.route` frame op (contract 69). Each row rules out a wrong outcome:
  *  - the frame carries the line and the page's anchor, never the lens (rules
  *    out "a frame picks its space");
  *  - the line may be a sentence of 2,000 characters where any other string is
