@@ -178,6 +178,7 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
+ * 70 adds the ordered members of a record (`relations.members`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -264,6 +265,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
+  // 70: printed by this test in backend#3187's draft run.
+  70: "755741486a9149a9a99f72054b118a0c048b7e5d62b6bd33308d9c6769e05c92",
 };
 
 describe("the frame contract's version", () => {
@@ -629,6 +632,22 @@ describe("the frame contract at 69 (routes)", () => {
       "anchorId",
     ]);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.route"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 70 (members)", () => {
+  it("is at least 70 from where a record's members could be read on (relations.members: the record and a page; unaffected by a project filter)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.members"]).toBe(
+      "unaffected"
+    );
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.members")).toBe(false);
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("relations.members")).toBe(false);
   });
 });
 

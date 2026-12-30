@@ -356,6 +356,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // what a frame's board offers when an arrow between two records is saved as
   // a relation. No params. The host's space lens.
   "relations.types": [],
+  // The MEMBERS of one record, in the order a service lists them (frame
+  // contract 70: a playlist's songs): `relations.members`' answer, one page of
+  // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
+  // carries up to three of its own fields), the total counting only what the
+  // viewer may read. `id`: the record. The host's space lens.
+  "relations.members": ["id", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -953,6 +959,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "relations.from": "unaffected",
   // Frame contract 61: the vocabulary of links, not a set of records.
   "relations.types": "unaffected",
+  // Frame contract 70: one record's members, not a set of the space's records.
+  "relations.members": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",
