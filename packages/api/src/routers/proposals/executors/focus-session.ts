@@ -970,7 +970,7 @@ export function registerFocusSessionExecutors(): void {
           holds: innerData.holds as Parameters<
             typeof setSessionHold
           >[0]["holds"],
-          approved: true,
+          approvedProposalId: input.proposalId,
         });
         if (result.status === "refused") {
           throw new TRPCError({ code: "CONFLICT", message: result.error });
