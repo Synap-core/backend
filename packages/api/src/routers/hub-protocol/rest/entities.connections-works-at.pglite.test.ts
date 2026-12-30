@@ -91,7 +91,6 @@ import { registerEntitiesRoutes } from "./entities.js";
 import { registerRelationsRoutes } from "./relations.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
-
 const OWNER = randomUUID(); // the person who connected the app
 const AGENT = randomUUID(); // the app's own agent (the key principal)
 const CRM = randomUUID();
