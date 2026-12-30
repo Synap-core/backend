@@ -861,7 +861,7 @@ describe("the copy", () => {
       sharedBy: "Ada Owner",
       copy: { rows: 2, more: false },
     });
-    expect(page.page).toContain("<table>");
+    expect(page.page).toContain('<table class="stack">');
     expect(page.page).toContain(">Titre<");
     expect(page.page).toContain("5 mars 2025");
     expect(page.page).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
@@ -1160,6 +1160,9 @@ describe("an agent", () => {
       )
     ).toBe("CONFLICT");
     expect(h.gateCalls).toEqual([]);
+  });
+
+  it("files the pod's own list of columns, never the one it sent", async () => {
     await runWithCallingKey(KEY, () =>
       agent().shareViewCopy({
         viewId: TABLE,
@@ -1417,12 +1420,17 @@ describe("the columns and cells a view shows", () => {
     expect(keys("list", {}, ["budget"])).toEqual(["title", "budget"]);
   });
 
+  const two = (a: string, b: string) =>
+    new Map([
+      ["k1", new Map([field("x", a)])],
+      ["k2", new Map([field("x", b)])],
+    ]);
+
+  it("a field whose type nobody knows is not copied", () => {
+    expect(mayCopy("x", two("something_new", "something_new"))).toBe(false);
+  });
+
   it("copy a field only when every kind says it may be, and its type is known", () => {
-    const two = (a: string, b: string) =>
-      new Map([
-        ["k1", new Map([field("x", a)])],
-        ["k2", new Map([field("x", b)])],
-      ]);
     expect(mayCopy("x", two("string", "number"))).toBe(true);
     for (const no of ["secret", "entity_id", "object", "something_new"]) {
       expect(mayCopy("x", two("string", no)), no).toBe(false);
@@ -1431,7 +1439,7 @@ describe("the columns and cells a view shows", () => {
     expect(mayCopy("nobody declares it", two("string", "string"))).toBe(false);
   });
 
-  it("a text loses what opens a door and what hides", () => {
+  it("a text loses what opens a door", () => {
     expect(cleanText("see https://a.test/p?token=abc#k now")).toBe(
       "see https://a.test/p now"
     );
@@ -1443,6 +1451,9 @@ describe("the columns and cells a view shows", () => {
       "file: https://b.s3.amazonaws.com/x.pdf?X-Amz-Signature=abc"
     );
     expect(stored).toBe("file: ");
+  });
+
+  it("a text loses what hides or reorders it, and keeps what is the person's", () => {
     expect(cleanText("abc\u202Egnp.exe\u200B\u0000")).toBe("abcgnp.exe");
     // A line break and a joined emoji are the person's own.
     expect(cleanText("a\nb \u{1F469}\u200D\u{1F4BB}")).toBe(
