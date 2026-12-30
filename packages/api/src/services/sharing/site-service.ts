@@ -119,6 +119,12 @@ import {
   openMemberWorkspaces,
 } from "./site-members.js";
 import { projectPublishedProperties } from "./public-read.js";
+import {
+  RECORD_CHANGED,
+  recordsAsAsked,
+  recordsStillAsAsked,
+  type HeldRecord,
+} from "./site-records-held.js";
 import { clampSiteLimit, SITE_MAX_LIMIT } from "./public-site-read.js";
 import {
   agentOf,
@@ -1227,6 +1233,8 @@ export async function applySitePublish(
     userId: string;
     agentUserId?: string | null;
     sourceProposalId?: string;
+    /** An approved request: each record as it was asked (`recordsAsAsked`). */
+    held?: ReadonlyMap<string, HeldRecord>;
   }
 ): Promise<{
   published: PublishedMember[];
@@ -1238,8 +1246,21 @@ export async function applySitePublish(
   const published: PublishedMember[] = [];
   const skipped: SiteSkip[] = [];
   const ids: string[] = [];
+  const same = opts.held
+    ? await recordsStillAsAsked(database, plan.members, opts.held)
+    : null;
   for (const m of plan.members) {
-    const pin = await publishPinId(database, m.documentId);
+    if (same && !same.has(m.entityId)) {
+      skipped.push({
+        entityId: m.entityId,
+        code: "CONFLICT",
+        reason: RECORD_CHANGED,
+      });
+      continue;
+    }
+    const pin = opts.held
+      ? opts.held.get(m.entityId)!.versionId
+      : await publishPinId(database, m.documentId);
     const now = new Date();
     const [live] = await database
       .select({
@@ -1431,6 +1452,8 @@ export async function publishToSite(
     resourceType: "entity" as const,
     siteId: plan.siteId,
     entityIds: plan.members.map((m) => m.entityId),
+    // What of each goes public, and what holds its approval to it.
+    records: await recordsAsAsked(database, plan.members),
     projectId: plan.projectId,
     workspaceId: plan.homeWorkspaceId,
   };

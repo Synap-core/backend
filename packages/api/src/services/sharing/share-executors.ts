@@ -27,6 +27,7 @@ import {
   planSitePublish,
   SITE_PUBLISH_MAX_RECORDS,
 } from "./site-service.js";
+import { readHeldRecords } from "./site-records-held.js";
 import {
   applyChartsPublish,
   CHART_MODES,
@@ -203,6 +204,12 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site publish request is malformed.");
         }
+        const held = readHeldRecords(inner.records, entityIds as string[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each record was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -214,6 +221,7 @@ export function registerShareExecutors(): void {
           entityIds: entityIds as string[],
         });
         const applied = await applySitePublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,

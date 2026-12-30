@@ -758,6 +758,8 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  *   - a page published (`share/create` with `pageReads`): which reads will be
  *     frozen onto the public web, which the publish door will not run, or
  *     that it declares nothing (an empty public snapshot);
+ *   - records published into a site (`op: "publish_records"`): each record, by
+ *     the id the pod resolves for this reader, with its version and fields;
  *   - a copy of a view for one person (`op: "share_view"`): who, and what goes.
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
@@ -839,6 +841,43 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       "inviteEmail",
       "columns",
       "copy",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (data.op === "publish_records" && Array.isArray(data.records)) {
+    rows.push({
+      path: "audience",
+      label: "Who can read them",
+      after: "Anyone who opens the site",
+    });
+    (data.records as Array<Record<string, unknown>>).forEach((r, i) => {
+      const fields = Array.isArray(r.publicFields) ? r.publicFields : [];
+      const text =
+        typeof r.versionNumber === "number"
+          ? `Version ${r.versionNumber}, ${r.versionReleased === true ? "released" : "not released"}`
+          : "No text";
+      rows.push(
+        {
+          path: `entityIds.${i}`,
+          label: `Record ${i + 1}`,
+          after: r.entityId,
+        },
+        {
+          path: `records.${i}`,
+          label: "Goes public",
+          after: `${text}. ${fields.length > 0 ? `Fields: ${fields.join(", ")}` : "No fields"}`,
+        }
+      );
+    });
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "siteId",
+      "entityIds",
+      "records",
+      "workspaceId",
     ]) {
       replaces.add(key);
     }
