@@ -68,6 +68,7 @@ import {
   type WorkspaceSettings,
 } from "@synap/database";
 import { isPackageCellRendererType } from "@synap/database/schema";
+import { cellPresentation } from "@synap-core/types/cell-bridge";
 import type { StoredBentoBlock } from "@synap-core/types";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 import { AccessContext } from "../access/context.js";
@@ -652,6 +653,11 @@ export async function workspaceToPackageDefinition(opts: {
     cell.externalHosts = c.externalHosts ?? [];
     if (c.contentKind && c.contentKind !== "widget")
       cell.contentKind = c.contentKind;
+    // How a host presents it (a kind's whole page is `page`): kept in the
+    // cell's config, so a reinstall without it would draw the page inside the
+    // host's chrome. Emitted only when not the default.
+    const presentation = cellPresentation(c);
+    if (presentation !== "content") cell.presentation = presentation;
     emittedCells.push(cell);
   }
   if (emittedCells.length > 0) def.cells = emittedCells;

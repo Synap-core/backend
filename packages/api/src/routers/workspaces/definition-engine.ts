@@ -54,6 +54,7 @@ import { resolveWorkspaceExtends } from "../../services/workspace-composition.js
 import type { LayerTwoBody } from "../../services/template-apply/index.js";
 import { applyDefinitionSeeds } from "../../services/definition-seeds.js";
 import { workspacePrimarySurfaceSchema } from "../../schemas/workspace-primary-surface.js";
+import { workspaceKindPagesSchema } from "../../schemas/workspace-kind-pages.js";
 import {
   playbookDefinitionSchema,
   refusePodLocalPlaybookRefs,
@@ -429,6 +430,7 @@ export const definitionEngineProcedures = {
               .object({
                 pinnedApps: z.array(z.string()).optional(),
                 primarySurface: workspacePrimarySurfaceSchema.nullish(),
+                kindPages: workspaceKindPagesSchema.optional(),
                 /** Legacy compatibility input. New definitions author
                  *  `primarySurface`; null remains an explicit home fallback. */
                 defaultApp: z.string().nullable().optional(),
@@ -1329,6 +1331,7 @@ export const definitionEngineProcedures = {
             layoutConfig: z
               .object({
                 primarySurface: workspacePrimarySurfaceSchema.nullish(),
+                kindPages: workspaceKindPagesSchema.optional(),
               })
               .catchall(z.unknown())
               .optional(),

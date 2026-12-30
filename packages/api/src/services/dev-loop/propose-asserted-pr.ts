@@ -8,8 +8,9 @@
  * withdraws the outcome a pull request names, and not a hold, a Wait or a
  * blocker's release (`readFactRows` reads trusted rows only).
  *
- * When one of them WOULD have acted, this files ONE proposal for the person,
- * for the fact (`proposeAcceptFact`, generic: one per fact key, filed under a
+ * When one of them WOULD have acted, and no verified copy came in the time it is
+ * given (`observations/wait-before-asking.ts`), this files ONE proposal for the
+ * person, for the fact (`proposeAcceptFact`, generic: one per fact key, filed under a
  * lock). The words that name this family of facts are here, in a module that
  * already carries the dev-flow vocabulary, never in the generic layer.
  *
@@ -102,21 +103,22 @@ function sayings(
   };
 }
 
-/**
- * Files the ONE proposal of an unverified fact when something would have
- * acted on it; returns what the sweep would have reported (`proposed` per open
- * slot, or the outcome that needs no proposal), and the proposal when one stands
- * (`created`: this call filed it).
- */
-export async function proposeAssertedFact(
-  input: ProposeAssertedInput
-): Promise<{
+/** What an unverified fact would have moved, had the pod trusted it. */
+interface AssertedJudgement {
   outcomes: MergeSweepOutcome[];
-  proposal: { id: string; created: boolean } | null;
-}> {
+  slots: Array<Omit<MergeSweepOutcome, "result">>;
+  holdTarget: string | null;
+  automationNames: string[];
+  wouldAct: boolean;
+}
+
+/** Would anything act on this fact, now? Reads only: it files and moves nothing. */
+export async function judgeAssertedFact(
+  input: ProposeAssertedInput
+): Promise<AssertedJudgement> {
   const { userId, kind, event, fact } = input;
   const outcomes: MergeSweepOutcome[] = [];
-  const slots: Array<Omit<MergeSweepOutcome, "result">> = [];
+  const slots: AssertedJudgement["slots"] = [];
   if (kind && event) {
     const sweepInput: SweepInput = {
       userId,
@@ -154,8 +156,31 @@ export async function proposeAssertedFact(
     eventType: fact.type,
     data: fact.data,
   });
-  const wouldAct =
-    slots.length > 0 || holdTarget !== null || automationNames.length > 0;
+  return {
+    outcomes,
+    slots,
+    holdTarget,
+    automationNames,
+    wouldAct:
+      slots.length > 0 || holdTarget !== null || automationNames.length > 0,
+  };
+}
+
+/**
+ * Files the ONE proposal of an unverified fact when something would have
+ * acted on it; returns what the sweep would have reported (`proposed` per open
+ * slot, or the outcome that needs no proposal), and the proposal when one stands
+ * (`created`: this call filed it).
+ */
+export async function proposeAssertedFact(
+  input: ProposeAssertedInput
+): Promise<{
+  outcomes: MergeSweepOutcome[];
+  proposal: { id: string; created: boolean } | null;
+}> {
+  const { userId, kind, event, fact } = input;
+  const { outcomes, slots, holdTarget, automationNames, wouldAct } =
+    await judgeAssertedFact(input);
   if (!wouldAct) return { outcomes, proposal: null };
 
   const said = sayings(kind, event, fact.data);

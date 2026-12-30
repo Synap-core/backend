@@ -13,7 +13,9 @@
  *  4. a PROSE rule (no `metadata.rule`) takes a strength-only edit, stays a
  *     prose rule, and any other edit is still the skill door's;
  *  5. an agent's edit is filed with the strength in its payload, so the
- *     approval replay reproduces it.
+ *     approval replay reproduces it;
+ *  6. an edit of the words names who made it on the version it writes, not
+ *     the row's owner (`services/knowhow/own-rules.ts` reads it).
  *
  * Real: `createRuleGoverned`, `updateRuleGoverned`, `readRuleView`,
  * `skills.listRules`, `skills.getRule`, `visibleSkillsWhere`. Mocked: the gate
@@ -23,6 +25,8 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -118,6 +122,15 @@ async function readStrength(id: string): Promise<{
 
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(skills));
+  await h.client!.exec(
+    readFileSync(
+      resolve(
+        __dirname,
+        "../../../../database/migrations/0554_skill_versions.sql"
+      ),
+      "utf8"
+    )
+  );
 });
 
 beforeEach(() => {
@@ -197,6 +210,31 @@ describe("a rule's strength through the real write and read doors", () => {
     expect(await readStrength(id)).toEqual({
       list: "guidance",
       get: "guidance",
+    });
+  });
+});
+
+describe("who wrote a rule's words", () => {
+  it("another person's edit is on their name, though the row keeps its owner", async () => {
+    const id = await createRule();
+    const res = await updateRuleGoverned({
+      userId: "user-2",
+      ruleId: id,
+      intent: "Archive every client file",
+      scope: { kind: "pod" },
+      automationIds: [],
+    });
+    expect(res.status).toBe("updated");
+    const { rows } = await h.client!.query<Record<string, string>>(
+      `select v.body, v.author_id, s.user_id as owner from skill_versions v
+         join skills s on s.id = v.skill_id
+        where v.skill_id = $1 order by v.revision desc limit 1`,
+      [id]
+    );
+    expect(rows[0]).toEqual({
+      body: "Archive every client file",
+      author_id: "user-2",
+      owner: USER,
     });
   });
 });

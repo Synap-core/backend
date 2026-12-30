@@ -382,4 +382,10 @@ export interface PackageCellDef {
   externalHosts?: string[];
   /** Renderer slot (`ContentKind`) this cell fills. */
   contentKind?: string;
+  /**
+   * How a host presents it (`content`, `control`, or `page`: the cell IS the
+   * page of the record it is placed for). A template cell that is a kind's
+   * page declares `page`.
+   */
+  presentation?: "content" | "control" | "page";
 }

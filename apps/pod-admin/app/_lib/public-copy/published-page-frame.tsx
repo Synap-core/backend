@@ -34,9 +34,12 @@ import { publicCopyT } from "./copy";
 export function PublishedPageFrame({
   page,
   title,
+  fill = false,
 }: {
   page: string;
   title: string;
+  /** Fill its box (the page has the whole window) instead of a card. */
+  fill?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
@@ -71,12 +74,21 @@ export function PublishedPageFrame({
   if (refusal) {
     const t = frameT();
     return (
-      <NotRun mark={t("refused.mark")} line={t("refused.line")} why={refusal} />
+      <div className={fill ? "p-4" : undefined}>
+        <NotRun
+          mark={t("refused.mark")}
+          line={t("refused.line")}
+          why={refusal}
+        />
+      </div>
     );
   }
   if (left) {
     return (
-      <div role="alert" className="flex flex-col items-start gap-2">
+      <div
+        role="alert"
+        className={`flex flex-col items-start gap-2 ${fill ? "p-4" : ""}`}
+      >
         <p className="text-small text-foreground/70">{frameT()("left.line")}</p>
         <Button
           size="sm"
@@ -101,6 +113,7 @@ export function PublishedPageFrame({
         title={title}
         srcDoc={srcDoc}
         reads="none"
+        fill={fill}
         themed={themed}
         onLoad={() => {
           loads.current += 1;
