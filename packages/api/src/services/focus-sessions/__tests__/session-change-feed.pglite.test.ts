@@ -1028,6 +1028,19 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     ]);
   });
 
+  it("a request naming its program's conversation, with no process, is not recorded as the key", async () => {
+    resetRunnerReportDebounce();
+    const { sessionId } = await seed();
+    expect(
+      await runWithCallingKey(KEY_ID, () =>
+        runWithClientKey(CLIENT_KEY, () =>
+          stampWritingRunner({ sessionId, ownerId: OWNER, agentUserId: AGENT })
+        )
+      )
+    ).toBe(false);
+    expect(await loadSessionRunners(sessionId)).toEqual([]);
+  });
+
   it("an agent with no computer is not running anywhere", async () => {
     resetRunnerReportDebounce();
     const { sessionId } = await seed();

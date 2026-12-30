@@ -671,6 +671,32 @@ describe("nobody is running it: the SESSION decides, never the agent's served st
     return sessions.map((r) => [r.id, r.agentUserId]);
   };
 
+  it("a run that finished stays finished when its agent writes again without one", async () => {
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    await runOf(S, HERMES, "ended");
+    await q(
+      `update session_runners set verdict = 'done', last_seen_at = now() - interval '1 minute', state_reported_at = now() - interval '1 minute' where session_id = $1`,
+      [S]
+    );
+    const key = randomUUID();
+    resetRunnerReportDebounce();
+    await runWithCallingKey(key, () =>
+      runWithClientKey(`key:${key}|conv:${randomUUID()}`, () =>
+        stampWritingRunner({
+          sessionId: S,
+          ownerId: OWNER,
+          agentUserId: HERMES,
+        })
+      )
+    );
+    const r = await listSessionsNobodyRuns({
+      userId: OWNER,
+      sessionIds: [S],
+    });
+    expect(r.finished.map((s) => [s.id, s.agentUserId])).toEqual([[S, HERMES]]);
+  });
+
   it("an agent that only WROTE to it, with no run, still reads as not running", async () => {
     const HERMES = await stampedAgent("Hermes");
     const S = await handedPastWindow(HERMES);
