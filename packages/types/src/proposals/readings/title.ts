@@ -151,6 +151,24 @@ function saysMoreThanTheGoal(payload: unknown): boolean {
   return typeof movesTo === "string" || typeof subProject === "string";
 }
 
+function viewCopyTitle(
+  p: { targetType?: string | null },
+  payload: unknown
+): string | null {
+  if (p.targetType !== "share" || !payload || typeof payload !== "object") {
+    return null;
+  }
+  const { op, viewName, inviteEmail } = payload as Record<string, unknown>;
+  return op === "share_view" &&
+    typeof viewName === "string" &&
+    typeof inviteEmail === "string"
+    ? proposalsT()("proposals.reading.viewCopy.heading", {
+        name: viewName,
+        email: inviteEmail,
+      })
+    : null;
+}
+
 export function proposalHeading(
   p: {
     targetType?: string | null;
@@ -262,6 +280,9 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // A copy of a view for one person says what goes and to whom ("Send a copy
+  // of "Open deals" to zoe@example.com"), never "Create Share".
+  const viewCopy = !special ? viewCopyTitle(p, payload) : null;
   // A credential request says which one, and whether it adds or replaces.
   const credential =
     !special && readingKindOf(p) === "credentialUpdate"
@@ -305,6 +326,7 @@ export function proposalHeading(
     imported ??
     moveTitle ??
     releaseTitle ??
+    viewCopy ??
     credentialTitle ??
     goalAsk ??
     setTitle;
@@ -330,6 +352,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      viewCopy ??
       credentialTitle ??
       goalAsk ??
       setTitle ??

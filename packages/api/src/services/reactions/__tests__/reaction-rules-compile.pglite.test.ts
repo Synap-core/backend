@@ -311,6 +311,7 @@ describe("the owner wins", () => {
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
+      "builtin:left-out-conversation-told",
     ]) {
       const r = await setReactionRuleOn({
         userId: OWNER,

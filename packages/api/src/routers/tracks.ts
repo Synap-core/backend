@@ -9,6 +9,7 @@
  * gate a read that does not use one.
  */
 
+import { rosterReadFor } from "../access/session-visibility.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, podProcedure } from "../trpc.js";
@@ -194,7 +195,16 @@ export const tracksRouter = router({
       if (!track) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
       }
-      return loadTrackView(track, ctx);
+      const { readGoalConversation } =
+        await import("../services/focus-sessions/object-hold.js");
+      // Optional for a client: an older pod does not say.
+      const conversation: Partial<
+        Awaited<ReturnType<typeof readGoalConversation>>
+      > = await readGoalConversation(track.id, {
+        userId: ctx.userId,
+        roster: rosterReadFor(ctx),
+      });
+      return { ...(await loadTrackView(track, ctx)), ...conversation };
     }),
 
   /**

@@ -548,3 +548,31 @@ describe("a removal of many records is titled by what goes", () => {
     );
   });
 });
+
+describe("a copy of a view for one person", () => {
+  const row = { targetType: "share", targetName: null, proposalType: "create" };
+  const asked = {
+    op: "share_view",
+    viewName: "Open deals",
+    inviteEmail: "zoe@example.com",
+  };
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("says what goes and to whom", () => {
+    expect(proposalHeading(row, asked)).toMatchObject({
+      heading: 'Send a copy of "Open deals" to zoe@example.com',
+      title: 'Send a copy of "Open deals" to zoe@example.com',
+      generic: false,
+    });
+    setAmbientCatalogLocale("fr");
+    expect(proposalHeading(row, asked).heading).toBe(
+      "Envoyer une copie de «\u00a0Open deals\u00a0» à zoe@example.com"
+    );
+  });
+
+  it("another share keeps its own title", () => {
+    expect(
+      proposalHeading(row, { ...asked, op: "share_page" }).heading
+    ).not.toContain("copy");
+  });
+});

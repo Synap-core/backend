@@ -757,7 +757,10 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  *     cell (`placeAs`);
  *   - a page published (`share/create` with `pageReads`): which reads will be
  *     frozen onto the public web, which the publish door will not run, or
- *     that it declares nothing (an empty public snapshot).
+ *     that it declares nothing (an empty public snapshot);
+ *   - a publication (`op: "publish"`): what goes public, in which version, and
+ *     that anyone with the link can read it;
+ *   - a copy of a view for one person (`op: "share_view"`): who, and what goes.
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
  */
@@ -798,6 +801,94 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
     });
     replaces.add("placeAs");
   }
+  // A copy of a view for one person (`share/create`, `op: "share_view"`): who
+  // gets it and exactly what of it goes. `columns` holds the same list as keys.
+  const copy =
+    data.op === "share_view" && data.copy && typeof data.copy === "object"
+      ? (data.copy as Record<string, unknown>)
+      : null;
+  if (copy) {
+    const columns = Array.isArray(copy.columns) ? copy.columns : [];
+    const leftOut = Array.isArray(copy.leftOut) ? copy.leftOut : [];
+    rows.push(
+      { path: "inviteEmail", label: "Sent to", after: data.inviteEmail },
+      { path: "viewName", label: "A copy of", after: data.viewName },
+      {
+        path: "copy.rows",
+        label: "Rows now (read again when you approve)",
+        after:
+          copy.more === true
+            ? `The first ${String(copy.rows)}; the view has more`
+            : copy.rows,
+      },
+      { path: "copy.columns", label: "Columns sent", after: columns }
+    );
+    if (leftOut.length > 0) {
+      rows.push({
+        path: "copy.leftOut",
+        label: "Not sent (private, or points to other records)",
+        after: leftOut,
+      });
+    }
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "resourceId",
+      "workspaceId",
+      "viewName",
+      "viewFingerprint",
+      "inviteEmail",
+      "columns",
+      "copy",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (
+    data.op === "publish" &&
+    typeof data.publicationFingerprint === "string"
+  ) {
+    const fields = Array.isArray(data.publicFields) ? data.publicFields : [];
+    rows.push(
+      { path: "publicTitle", label: "Goes public", after: data.publicTitle },
+      {
+        path: "audience",
+        label: "Who can read it",
+        after: "Anyone with the link",
+      },
+      {
+        path: "versionNumber",
+        label: "Version",
+        after:
+          typeof data.versionNumber === "number"
+            ? `Version ${data.versionNumber}, ${data.versionReleased === true ? "released" : "not released"}`
+            : "None: it has no saved text",
+      },
+      {
+        path: "publicFields",
+        label: "Fields shown",
+        after: fields.length > 0 ? fields : "None",
+      }
+    );
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "resourceId",
+      "resolvedResourceType",
+      "resolvedResourceId",
+      "workspaceId",
+      "publicTitle",
+      "versionId",
+      "versionNumber",
+      "versionReleased",
+      "publicFields",
+      "publicationFingerprint",
+    ]) {
+      replaces.add(key);
+    }
+  }
   const pageReads =
     data.pageReads && typeof data.pageReads === "object"
       ? (data.pageReads as {
@@ -808,6 +899,7 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       : null;
   if (pageReads) {
     replaces.add("pageReads");
+    replaces.add("pageFingerprint");
     if (pageReads.undeclared === true) {
       rows.push({
         path: "pageReads.public",

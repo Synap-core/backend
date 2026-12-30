@@ -5,6 +5,8 @@ import localFont from "next/font/local";
 import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
+import { DesktopWindowProvider } from "./_lib/desktop-window";
+import { isDesktopWindow } from "../lib/desktop-window";
 import { navCollapsedScript } from "../lib/nav-collapsed";
 import { themeStylesheet } from "../lib/theme-source";
 import { THEME_STYLE_ID } from "../lib/theme-frame";
@@ -131,7 +133,9 @@ export default async function RootLayout({
           publicPage={publicPage}
           publicLocale={publicLocale}
         >
-          {children}
+          <DesktopWindowProvider value={isDesktopWindow(h.get("user-agent"))}>
+            {children}
+          </DesktopWindowProvider>
         </Providers>
       </body>
     </html>

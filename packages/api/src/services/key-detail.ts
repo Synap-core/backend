@@ -40,6 +40,7 @@ import {
   type Place,
 } from "@synap-core/types/grants";
 import { readUsageForCaller } from "./usage/read-usage.js";
+import { ownLibraryProposalWhere } from "../routers/proposals/scope-conditions.js";
 import { leaveUnreadableRequestsUnnamed } from "./proposals/record-gate.js";
 
 /** A grant's place, and its spaces by name (none for the pod or anywhere). */
@@ -153,7 +154,12 @@ export async function readKeyDetail(
         createdAt: proposals.createdAt,
       })
       .from(proposals)
-      .where(eq(proposals.apiKeyId, keyId))
+      .where(
+        and(
+          eq(proposals.apiKeyId, keyId),
+          ownLibraryProposalWhere(callerUserId)
+        )
+      )
       .orderBy(desc(proposals.createdAt))
       .limit(KEY_DETAIL_RECENT)
       .then((rows) =>

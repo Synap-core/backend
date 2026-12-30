@@ -30,7 +30,7 @@ describe("collectionsBehind", () => {
 
   it("agents are versioned: a pod whose reindex refused every agent reindexes them (finding 2d40acc3)", () => {
     expect(SEARCH_INDEX_VERSIONS.agents).toBeGreaterThanOrEqual(1);
-    expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(3);
+    expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(4);
     expect(
       collectionsBehind({ entities: 2, documents: 1, messages: 1 }).sort()
     ).toEqual(["agents", "entities"]);

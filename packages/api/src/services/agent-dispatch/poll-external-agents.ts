@@ -258,6 +258,8 @@ async function oweAgentApprovalSlot(p: {
   const why = p.status.summary?.trim().slice(0, 500);
   const ask: SlotAsk = {
     mode: "confirm",
+    // Closed: a gate on an external agent's call, yes or no only.
+    allowOther: false,
     prompt: `Let the ${resolveServiceName(p.provider)} agent go ahead?`,
   };
   const slot: ExpectedOutput = {

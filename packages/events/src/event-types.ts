@@ -1286,6 +1286,24 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // Owed at most once in a while per automation, for its person only
+  // (`utils/left-out-conversations.ts`, @synap/jobs); the built-in rule
+  // `builtin:left-out-conversation-told` tells them.
+  AUTOMATION_CONVERSATION_LEFT_OUT: {
+    type: "automation.conversation_left_out.completed",
+    label: "Conversation left out",
+    domain: "Automations",
+    description:
+      "An automation left out a conversation of its person that not everybody who reads its work may read.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.AutomationConversationLeftOutPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
+
   // Owed in the move to `error` (`turnAutomationOff`, jobs). The built-in rule
   // `builtin:turned-off-automation-told` tells its space, or its owner.
   AUTOMATION_TURNED_OFF: {

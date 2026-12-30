@@ -38,9 +38,16 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
+  entities,
+  isNull,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
+import {
+  canUserSeeChannel,
+  channelsEverybodyReads,
+} from "@synap/database/channel-visibility";
+import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
@@ -78,6 +85,7 @@ import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
+import { runEntityVisibilityWhere } from "./entity-query-scope.js";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
@@ -1182,6 +1190,97 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
 }
 
 /**
+ * WHAT A CREATION IS JUDGED ON. The `entity.create` fact carries no field
+ * values (its payload also leaves the pod on outbound webhooks), so a filter
+ * on one (`priority`) reads the record: `{ ...properties, ...data }`, the
+ * fact's own keys winning. The answer holds that per automation which needs it
+ * AND whose person may read the record from the run's space
+ * (`runEntityVisibilityWhere`: a record kept for its owner can be announced in
+ * a space's lens, and another person's rule must not match on its fields).
+ * An automation absent from the answer is judged on `data` alone.
+ *
+ * One record read per event, plus the owners' persons; none when no candidate
+ * needs it. A failed read THROWS. Shared by the live loop and the dry run.
+ */
+export async function loadCreationJudgingData(input: {
+  eventType: string;
+  subjectId: string;
+  data: Record<string, unknown> | undefined;
+  /** The event's space; a run in none takes the automation's. */
+  workspaceId: string | null;
+  origin?: TriggerMatchPayload["origin"];
+  automations: ReadonlyArray<{
+    id: string;
+    createdBy: string;
+    workspaceId: string | null;
+    triggerConfig: unknown;
+  }>;
+}): Promise<Map<string, Record<string, unknown>>> {
+  const judged = new Map<string, Record<string, unknown>>();
+  const { eventType, subjectId } = input;
+  if (eventType !== "entity.create.completed" || !isUuid(subjectId)) {
+    return judged;
+  }
+  const data = input.data ?? {};
+  const needing = input.automations.filter((a) => {
+    const config = (a.triggerConfig ?? {}) as AutomationTriggerConfig;
+    const filters = Object.entries(config.filters ?? {});
+    const carried = filters.filter(
+      ([key]) => getNestedValue(data, key) !== undefined
+    );
+    return (
+      carried.length < filters.length &&
+      !shouldSkipOrigin(input.origin, config) &&
+      matchPattern(eventType, config.eventPattern) &&
+      matchFilters(data, Object.fromEntries(carried))
+    );
+  });
+  if (needing.length === 0) return judged;
+
+  const persons = await personsOfOwners(
+    db,
+    needing.map((a) => a.createdBy)
+  );
+  // One visibility column per distinct (person, run space).
+  const floors = new Map<string, ReturnType<typeof runEntityVisibilityWhere>>();
+  const floorKeys = needing.map((a) => {
+    const owner = persons.get(a.createdBy) ?? a.createdBy;
+    const space = input.workspaceId ?? a.workspaceId;
+    const key = `${owner}|${space ?? ""}`;
+    if (!floors.has(key)) {
+      floors.set(key, runEntityVisibilityWhere(space, owner));
+    }
+    return key;
+  });
+  const keys = [...floors.keys()];
+  const [row] = await db
+    .select({
+      properties: entities.properties,
+      ...Object.fromEntries(
+        keys.map((key, i) => [
+          `v${i}`,
+          drizzleSql<boolean>`coalesce((${floors.get(key)}), false)`,
+        ])
+      ),
+    })
+    .from(entities)
+    .where(and(eq(entities.id, subjectId), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!row) return judged;
+  const seen = row as Record<string, unknown>;
+  const merged = {
+    ...(seen.properties as Record<string, unknown> | null),
+    ...data,
+  };
+  needing.forEach((a, i) => {
+    if (seen[`v${keys.indexOf(floorKeys[i])}`] === true) {
+      judged.set(a.id, merged);
+    }
+  });
+  return judged;
+}
+
+/**
  * The sample projects an event's ENTITY is demo data of (FB1020 B5) — read
  * through the ONE definition the listing rule uses (`sampleProjectIdsOfEntity`,
  * @synap/database utils/listable-entity.ts). Only for the entity families
@@ -1293,6 +1392,93 @@ async function getAccessibleWorkspaceFloor(userId: string): Promise<string[]> {
   for (const row of podReadable) ids.add(row.workspaceId);
 
   return Array.from(ids);
+}
+
+/**
+ * The automations an outside message may start: those whose person reads the
+ * conversation it came in (`canUserSeeChannel`, the one channel floor). The
+ * event carries the message, so it goes to who reads it (founder decision
+ * eff3f76e, 2026-12-26).
+ * The person whose message it is needs no read. An event that names no channel,
+ * or an automation nobody owns, starts nothing of anybody else's. A failed read
+ * throws: the job is retried, never fired on a guess.
+ */
+export async function dropNotReadingTheConversation<
+  T extends { id: string; createdBy: string },
+>(
+  candidates: T[],
+  eventActorIds: readonly string[],
+  channelId: unknown
+): Promise<T[]> {
+  const actors = new Set(eventActorIds);
+  const foreign = candidates.filter((a) => !actors.has(a.createdBy));
+  if (foreign.length === 0) return candidates;
+
+  const persons = await personsOfOwners(
+    db,
+    foreign.map((a) => a.createdBy)
+  );
+  const reads = new Map<string, boolean>();
+  for (const person of new Set(persons.values())) {
+    if (!person || typeof channelId !== "string") continue;
+    reads.set(person, await canUserSeeChannel(db, channelId, person));
+  }
+  return candidates.filter((a) => {
+    if (actors.has(a.createdBy)) return true;
+    const person = persons.get(a.createdBy);
+    if (person && reads.get(person)) return true;
+    logger.info(
+      { automationId: a.id },
+      "Skipping automation — the person it runs for does not read this conversation"
+    );
+    return false;
+  });
+}
+
+/**
+ * Of the automations whose person reads the conversation, those a message may
+ * start in the space they would run in: everybody there reads it too
+ * (`channelsEverybodyReads`), or its person is alone there. The person of one
+ * that does not start is told, and only they are.
+ */
+export async function dropUnsharedConversation<
+  T extends { id: string; createdBy: string; workspaceId: string | null },
+>(
+  candidates: T[],
+  channelId: unknown,
+  runsIn: (automation: T) => string | null
+): Promise<T[]> {
+  const kept: T[] = [];
+  const persons = await personsOfOwners(
+    db,
+    candidates.map((a) => a.createdBy)
+  );
+  for (const automation of candidates) {
+    const where = runsIn(automation);
+    const everybody =
+      typeof channelId === "string"
+        ? await channelsEverybodyReads(db, [channelId], {
+            workspaceId: where,
+            knownReader:
+              persons.get(automation.createdBy) ?? automation.createdBy,
+          })
+        : new Set<unknown>();
+    if (everybody.has(channelId)) {
+      kept.push(automation);
+      continue;
+    }
+    logger.info(
+      { automationId: automation.id, workspaceId: where },
+      "Skipping automation — the conversation is not shared with everybody who would read its run"
+    );
+    await tellLeftOut({
+      automationId: automation.id,
+      ownerId: automation.createdBy,
+      workspaceId: where,
+      what: typeof channelId === "string" ? "start" : "unnamed",
+    });
+  }
+  return kept;
 }
 
 /**
@@ -1867,6 +2053,16 @@ export async function handleAutomationTriggerMatch(job: {
     });
   }
 
+  // A creation filtered on a field the fact does not carry reads the record.
+  const creationData = await loadCreationJudgingData({
+    eventType,
+    subjectId,
+    data,
+    workspaceId: workspaceId ?? null,
+    origin: job.data.origin,
+    automations: allAutomations,
+  });
+
   // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
   // Per automation, in order: chain depth, self-cycle, then THE trigger
   // decision (sync-origin, pattern, filters, trigger-specific filters, rule
@@ -1877,15 +2073,19 @@ export async function handleAutomationTriggerMatch(job: {
     automations: allAutomations.map((automation) => ({
       id: automation.id,
       automation,
-      match: () =>
-        matchingTriggerView({
+      match: () => {
+        const judged = creationData.get(automation.id);
+        const view = matchingTriggerView({
           eventType,
-          data,
+          data: judged ?? data,
           config: automation.triggerConfig as AutomationTriggerConfig,
           messageEnvelope,
           scopeFacts,
           origin: job.data.origin,
-        }),
+        });
+        // The run is handed the fact as emitted, never the record's fields.
+        return view && judged ? { ...view, data } : view;
+      },
     })),
   });
   for (const skip of eventDecisions.skippedRuns) {
@@ -1897,7 +2097,29 @@ export async function handleAutomationTriggerMatch(job: {
     }
   }
 
-  for (const { candidate, view } of eventDecisions.runs) {
+  // A message starts only the automations of who reads the conversation, and
+  // in a space only when everybody there reads it: the run carries its text.
+  // Asked of the matched ones only, so nobody is told of one that would not
+  // have started.
+  let eventRuns = eventDecisions.runs;
+  if (eventType.startsWith("external_message.") && eventRuns.length > 0) {
+    const kept = new Set(
+      (
+        await dropUnsharedConversation(
+          await dropNotReadingTheConversation(
+            eventRuns.map((r) => r.candidate.automation),
+            eventActorIds,
+            data?.channelId
+          ),
+          data?.channelId,
+          (a) => workspaceId ?? a.workspaceId
+        )
+      ).map((a) => a.id)
+    );
+    eventRuns = eventRuns.filter((r) => kept.has(r.candidate.id));
+  }
+
+  for (const { candidate, view } of eventRuns) {
     const { automation } = candidate;
     // ── Create automation run ──────────────────────────────────────────
     logger.info(

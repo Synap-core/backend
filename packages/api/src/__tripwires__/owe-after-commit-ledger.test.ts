@@ -363,6 +363,10 @@ const OWE_ONLY_TRANSACTIONS: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a projection signal: a progress hint with no row behind it",
   },
+  "packages/jobs/src/utils/left-out-conversations.ts": {
+    count: 1,
+    why: "a conversation an automation did not read: nothing is written, so the fact is the record",
+  },
 };
 
 function oweOnlyTransactions(): Map<string, number> {

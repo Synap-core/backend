@@ -102,6 +102,8 @@ import {
   matchingTriggerView,
   resolveEventSampleProjectIds,
   eventTriggerPayload,
+  // A creation's field values, read as the live matcher reads them.
+  loadCreationJudgingData,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
 // THE dispatcher (reactions plan R2) and THE executor in its dry mode: the
 // automation dry run decides and walks through them, never a copy.
@@ -338,18 +340,28 @@ export async function matchStoredRows<
     data: Record<string, unknown> | null;
     subjectId?: string | null;
     source?: string | null;
+    workspaceId?: string | null;
   },
 >(
   rows: readonly R[],
   config: AutomationTriggerConfig,
-  resolveProjectIds: ProjectIdsResolver = resolveEventProjectIds
+  resolveProjectIds: ProjectIdsResolver = resolveEventProjectIds,
+  /**
+   * Whose rule it is: a creation filtered on a field is judged on the record
+   * that owner may read ({@link loadCreationJudgingData}). Absent: the stored
+   * facts alone.
+   */
+  owner?: { createdBy: string; workspaceId: string | null }
 ): Promise<{
   matched: R[];
   unreadableCount: number;
   /** Rows that match but came from a sync the rule did not opt in to. */
   originSkippedCount: number;
+  /** The data a row was judged on, where its record was read. */
+  judged: Map<R, Record<string, unknown>>;
 }> {
   const matched: R[] = [];
+  const judged = new Map<R, Record<string, unknown>>();
   let unreadableCount = 0;
   let originSkippedCount = 0;
   // The matcher's FIRST gate: an origin the rule did not opt in to fires
@@ -370,7 +382,25 @@ export async function matchStoredRows<
   for (const row of rows) {
     // One row per message: a physical twin's `message.*` row is the one counted.
     if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
-    if (!eventMatchesTrigger(row, withoutProject)) continue;
+    let read: R = row;
+    if (owner) {
+      const physical = toPhysicalEvent(row);
+      // No origin here: a sync's row that matches is counted as skipped.
+      const data = (
+        await loadCreationJudgingData({
+          eventType: physical.eventType,
+          subjectId: row.subjectId ?? "",
+          data: physical.data,
+          workspaceId: row.workspaceId ?? null,
+          automations: [{ id: "replay", ...owner, triggerConfig: config }],
+        })
+      ).get("replay");
+      if (data) {
+        judged.set(row, data);
+        read = { ...row, data };
+      }
+    }
+    if (!eventMatchesTrigger(read, withoutProject)) continue;
     if (!projectScoped) {
       admit(row);
       continue;
@@ -399,9 +429,9 @@ export async function matchStoredRows<
       unreadableCount += 1;
       continue;
     }
-    if (eventMatchesTrigger(row, config, projectIds)) admit(row);
+    if (eventMatchesTrigger(read, config, projectIds)) admit(row);
   }
-  return { matched, unreadableCount, originSkippedCount };
+  return { matched, unreadableCount, originSkippedCount, judged };
 }
 
 /**
@@ -727,8 +757,11 @@ export async function runRuleDryRun(
     workspaceId: input.workspaceId,
   });
 
-  const { matched, unreadableCount, originSkippedCount } =
-    await matchStoredRows(rows, input.triggerConfig);
+  const { matched, unreadableCount, originSkippedCount, judged } =
+    await matchStoredRows(rows, input.triggerConfig, resolveEventProjectIds, {
+      createdBy: input.userId,
+      workspaceId: input.workspaceId ?? null,
+    });
   let matchingEventCount = 0;
   const samples: RuleDryRunMatch["samples"] = [];
   for (const row of matched) {
@@ -759,6 +792,11 @@ export async function runRuleDryRun(
       ...scopeReplayCaveats(input.triggerConfig, unreadableCount),
       ...audienceReplayCaveats(input.triggerConfig),
       ...originReplayCaveats(originSkippedCount),
+      ...(judged.size > 0
+        ? [
+            "A new record's fields are checked as they are today, not as they were when it was created.",
+          ]
+        : []),
     ],
   };
 
@@ -965,8 +1003,11 @@ export async function runAutomationDryRun(
     since,
     workspaceId: automation.workspaceId ?? input.workspaceId,
   });
-  const { matched, unreadableCount, originSkippedCount } =
-    await matchStoredRows(rows, config);
+  const { matched, unreadableCount, originSkippedCount, judged } =
+    await matchStoredRows(rows, config, resolveEventProjectIds, {
+      createdBy: automation.createdBy,
+      workspaceId: automation.workspaceId,
+    });
 
   const projectScoped = typeof config.projectId === "string";
   const runs: AutomationDryRunRun[] = [];
@@ -1008,15 +1049,20 @@ export async function runAutomationDryRun(
       automations: [
         {
           id: automation.id,
-          match: () =>
-            matchingTriggerView({
+          match: () => {
+            const view = matchingTriggerView({
               eventType: physical.eventType,
-              data: physical.data,
+              data: judged.get(row) ?? physical.data,
               config,
               messageEnvelope,
               scopeFacts,
               origin: originOfStoredRow(row),
-            }),
+            });
+            // As live: the run is handed the fact, never the record's fields.
+            return view && judged.has(row)
+              ? { ...view, data: physical.data }
+              : view;
+          },
         },
       ],
     });

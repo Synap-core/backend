@@ -12,6 +12,7 @@ import {
   or,
   memberWorkspaceIds,
   getRequestGrant,
+  ownsSpaceWhere,
 } from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import { db } from "@synap/database";
@@ -29,7 +30,7 @@ import { grantedWorkspaceIdsOf } from "../services/intake/capture-schema-linking
 function readableWorkspaceWhere(userId: string) {
   return or(
     inArray(workspaces.id, memberWorkspaceIds(userId)),
-    eq(workspaces.ownerId, userId),
+    ownsSpaceWhere(userId),
     podVisibleWorkspaceWhere(userId)
   )!;
 }
