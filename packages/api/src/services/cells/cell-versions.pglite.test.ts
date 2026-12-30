@@ -12,8 +12,7 @@
  *  - a package release that only moves `version` keeps nothing new (FX-8,
  *    side-effects review 7201a122), and the kept version keeps the package
  *    version it was first kept at; a changed source at a new version does;
- *  - an AGENT acting is refused before any write: no row, no version (an agent
- *    always proposes; only a person's write or approval makes a version live);
+ *  - an AGENT acting is refused by the package mapper: the live version stays;
  *  - the approval of a proposal names it on the version it keeps;
  *  - a row whose pointer was cleared (peer sync) keeps the NEXT number;
  *  - the 0480 backfill keeps each existing row as version 1, the same
