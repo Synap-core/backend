@@ -288,4 +288,10 @@ describe("a member's card", () => {
       host.querySelector('a[href="/settings/security"]')?.textContent
     ).toBe(en["setup.finishedLater"]);
   });
+
+  it("everything done or set aside before: the card does not come back on the next page load", async () => {
+    window.localStorage.setItem(WELCOME_SKIPS_KEY, '["ai"]');
+    await mount("member");
+    expect(host.innerHTML).toBe("");
+  });
 });

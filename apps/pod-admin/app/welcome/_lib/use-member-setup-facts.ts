@@ -77,14 +77,16 @@ export function useMemberSetupFacts(
   const keys = trpc.apiKeys.list.useQuery(undefined, opts("ai"));
   const factors = trpc.presence.factors.useQuery(undefined, opts("access"));
 
-  const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId>>(
-    () => new Set()
+  // null until this browser's skips are read: before that no step may show as
+  // open, or a card the person closed would come back on every page load.
+  const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId> | null>(
+    null
   );
   useEffect(() => {
     try {
       setSkipped(parseSkips(window.localStorage.getItem(WELCOME_SKIPS_KEY)));
     } catch {
-      /* storage blocked: nothing skipped */
+      setSkipped(new Set()); // storage blocked: nothing skipped
     }
   }, []);
   const write = useCallback((next: Set<WelcomeStepId>) => {
@@ -96,12 +98,12 @@ export function useMemberSetupFacts(
     }
   }, []);
   const skip = useCallback(
-    (id: WelcomeStepId) => write(new Set([...skipped, id])),
+    (id: WelcomeStepId) => write(new Set([...(skipped ?? []), id])),
     [skipped, write]
   );
   const unskip = useCallback(
     (id: WelcomeStepId) => {
-      const next = new Set(skipped);
+      const next = new Set(skipped ?? []);
       next.delete(id);
       write(next);
     },
@@ -109,6 +111,16 @@ export function useMemberSetupFacts(
   );
 
   const facts = useMemo<MemberSetupFacts>(() => {
+    if (skipped === null) {
+      const loading = { state: "loading" } as const;
+      return {
+        accounts: loading,
+        apps: loading,
+        ai: loading,
+        access: loading,
+        skipped: new Set(),
+      };
+    }
     const providersRead: AccountsRead = providers.isError
       ? { state: "failed" }
       : providers.data
