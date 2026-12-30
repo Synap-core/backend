@@ -30896,6 +30896,20 @@ export interface KeyRequestView {
 	createdAt: Date;
 	expiresAt: Date;
 }
+/**
+ * One permission in one space — the shape of `apps.approved_requests`; a null
+ * space is a pod-wide read (`isPodWideReadPermission`, decision e1b59d38).
+ */
+export interface AppGrantRequest {
+	permission: string;
+	workspaceId: string | null;
+	/**
+	 * The wire's explicit place (access model B), when one was stored: "podPlace"
+	 * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+	 * Read through `parseRequestPlace`, never by hand.
+	 */
+	scope?: "pod" | "podPlace" | "space";
+}
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 /** A project the consenting person may give an app a permission in. */
@@ -31116,20 +31130,16 @@ export interface AppSignInDescription {
 	 * for a screen that does not). Additive.
 	 */
 	facts: {
-		/** The grant this describes: `describeAccess` over it is `headline`. */
-		requests: {
-			permission: string;
-			workspaceId: string | null;
-			scope?: "space" | "pod" | "podPlace";
-		}[];
+		canApprove: boolean;
+		canDelete: boolean;
 		/** Space names by id, for the places those requests name. */
 		names: Record<string, string>;
-		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
-		registeredByName: string | null;
-		canDelete: boolean;
-		canApprove: boolean;
 		/** It reads somewhere outside any one space (a pod-wide read). */
 		podWide: boolean;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: AppGrantRequest[];
 	};
 }
 /**
@@ -31144,17 +31154,17 @@ export interface AppSignInDescription {
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription = {
-	kind: "person";
-	note: string;
 	/**
 	 * The facts behind `note`, so a screen can say it in the reader's
 	 * language (`note` stays as the fallback). Additive.
 	 */
 	facts: {
-		trusted: boolean;
 		canApprove: boolean;
 		canDelete: boolean;
+		trusted: boolean;
 	};
+	kind: "person";
+	note: string;
 } | {
 	kind: "agent";
 	note: string;
