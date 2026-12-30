@@ -44,7 +44,6 @@ import {
   isDecisionPermission,
   isReadOnlyPermission,
   levelWords,
-  permissionLabelNamed,
   PRESELECT_DECISIONS,
   type AccessLevel,
   type ActsAs,
@@ -52,6 +51,7 @@ import {
   type OfferedPermission,
   type OfferedSpace,
 } from "./consent-model";
+import { permissionLabelNamed } from "@synap-core/types/grants";
 import { consentT, kindNamesNow } from "./copy";
 /** A permission in words, with the pod's own names for the kinds it defined. */
 const labelOfPermission = (permission: string) =>
