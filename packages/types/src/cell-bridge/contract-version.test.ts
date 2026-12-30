@@ -267,7 +267,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
   // 70: this test's own shape code run in Node (the same script reproduces the
   // recorded 69 hash); CI checks it.
-  70: "PENDING",
+  70: "1bb125ccd9c83fa8db7aaf457db6737659821ecc2915a24a9bea01c51e48758c",
 };
 
 describe("the frame contract's version", () => {
