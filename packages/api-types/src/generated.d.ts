@@ -45921,6 +45921,11 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
+	/**
+	 * The params a counted check's calendar period reads (`period: { param }`):
+	 * the form offers their options as periods, in the person's words.
+	 */
+	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -59623,9 +59628,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field: string;
+				field?: string | undefined;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;

@@ -254,29 +254,41 @@ export async function countEntities(
  * `entities.aggregate`'s input: the count's filters, one kind, the NUMBER
  * field read, what is made of it (`fn`), and the dates it is read over.
  */
-export const entityAggregateInput = entityListCountInput.extend({
-  /** One kind: its fields are what `field` and `dateField` are checked on. */
-  profileSlug: z.string().min(1),
-  /** A number field of the kind. Only values stored as numbers are counted. */
-  field: z.string().min(1).max(200),
-  fn: z.enum(ENTITY_AGGREGATE_FNS),
-  /** The lifecycle keys it reads, ANDed onto the filters. */
-  statuses: z.array(z.string().min(1).max(200)).min(1).max(50).optional(),
-  /** A date field of the kind; left out: when the record was made. */
-  dateField: z.string().min(1).max(200).optional(),
-  /** Only the records dated within the last N days. */
-  windowDays: z
-    .number()
-    .int()
-    .min(1)
-    .max(TIME_READ_CAPS.dated.narrowedDays)
-    .optional(),
-  /**
-   * A goal: its project across every space the reader may read (as the
-   * board reads it); the space lens is then ignored.
-   */
-  trackId: z.string().uuid().optional(),
-});
+export const entityAggregateInput = entityListCountInput
+  .extend({
+    /** One kind: its fields are what `field` and `dateField` are checked on. */
+    profileSlug: z.string().min(1),
+    /**
+     * A number field of the kind. Only values stored as numbers are counted.
+     * Not with `fn: "count"`, which reads no number.
+     */
+    field: z.string().min(1).max(200).optional(),
+    fn: z.enum(ENTITY_AGGREGATE_FNS),
+    /** The lifecycle keys it reads, ANDed onto the filters. */
+    statuses: z.array(z.string().min(1).max(200)).min(1).max(50).optional(),
+    /** A date field of the kind; left out: when the record was made. */
+    dateField: z.string().min(1).max(200).optional(),
+    /** Only the records dated within the last N days. */
+    windowDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(TIME_READ_CAPS.dated.narrowedDays)
+      .optional(),
+    /**
+     * A goal: its project across every space the reader may read (as the
+     * board reads it); the space lens is then ignored.
+     */
+    trackId: z.string().uuid().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.fn !== "count" && input.field === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["field"],
+        message: `fn "${input.fn}" reads a number field: give field`,
+      });
+  });
 
 export interface AggregateOptions {
   /**
@@ -372,8 +384,12 @@ export async function aggregateEntities(
     dateField,
   });
 
-  const value = drizzleSql`(${entities.properties} -> ${field}::text)`;
-  const isNumber = drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
+  const value = drizzleSql`(${entities.properties} -> ${field ?? ""}::text)`;
+  // `count` with no field reads no number: every record it reads is counted.
+  const isNumber =
+    field === undefined
+      ? drizzleSql`true`
+      : drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
   const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field}::text)::numeric END)`;
   const dateText = drizzleSql`(${entities.properties} ->> ${dateField ?? ""}::text)`;
   // Nested CASEs: the day is read only once the shape is known, and the cast
@@ -405,6 +421,8 @@ export async function aggregateEntities(
     min: drizzleSql`min(${number}) FILTER (WHERE ${counted})`,
     max: drizzleSql`max(${number}) FILTER (WHERE ${counted})`,
     latest: drizzleSql`(array_agg(${number} ORDER BY ${dated} DESC, ${entities.createdAt} DESC, ${entities.id} DESC) FILTER (WHERE ${counted} AND ${dated} IS NOT NULL))[1]`,
+    // Each record once, whatever moved it since: how many it reads.
+    count: drizzleSql`count(*) FILTER (WHERE ${counted})`,
   }[fn];
   const [row] = await db
     .select({
@@ -417,9 +435,11 @@ export async function aggregateEntities(
   const countedRows = Number(row?.counted ?? 0);
   return {
     value:
-      countedRows > 0 && row?.value !== null && row?.value !== undefined
-        ? Number(row.value)
-        : null,
+      fn === "count"
+        ? countedRows
+        : countedRows > 0 && row?.value !== null && row?.value !== undefined
+          ? Number(row.value)
+          : null,
     counted: countedRows,
     skipped: Number(row?.skipped ?? 0),
   };
