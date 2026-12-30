@@ -59,7 +59,7 @@ function surfacePage(
 export function chosenPageOf(read: ObjectRendererState): ChosenPage {
   if (read.state === "loading") return { state: "loading" };
   if (read.state === "failed") return { state: "unread" };
-  const { attached, resolution, status } = read;
+  const { attached, missing, resolution, status } = read;
   // Read before the resolution: a cell that lives in one space is not in the
   // pod-wide list the resolution checks.
   if (attached) {
@@ -78,5 +78,7 @@ export function chosenPageOf(read: ObjectRendererState): ChosenPage {
     if (key && isInstalledCell(status, key) && !isPackDefault(status, key))
       return { state: "cell", cellKey: key };
   }
+  // Bound, and not here for this reader: said, never passed over.
+  if (missing) return { state: "hidden" };
   return { state: "none" };
 }

@@ -54,6 +54,7 @@ import {
   type RendererResolutionCaseInput,
   type RendererSubject,
 } from "@synap-core/types/renderer-resolution";
+import { isInstalledRenderableKey } from "@synap-core/types/renderables";
 import { trpc } from "../../../../lib/trpc";
 import { readFailure, type DrawFailure } from "./draw-failure";
 import {
@@ -424,6 +425,11 @@ export type ObjectRendererState =
        * list names its cell (one that lives in a space is not in it).
        */
       attached?: AttachedLook;
+      /**
+       * The cell a person or a template bound to the object's page or its
+       * kind's, when this reader's list does not name it.
+       */
+      missing?: string;
       /** Re-read the bindings (a resolution with `readFailed`). */
       retry?: () => void;
     };
@@ -500,6 +506,9 @@ export function objectRendererState(input: {
     effective?.state === "ok"
       ? readAttachedLooks(effective.result)?.["entity-detail"]
       : null;
+  const bound =
+    effective?.state === "ok" ? boundPageCell(effective.result) : null;
+  const missing = bound && !status.installed.some((c) => c.key === bound);
   const resolution = resolveForPodAdmin({
     subject: input.withoutChoice ? unchosen(input.subject) : input.subject,
     effective: input.withoutChoice ? undefined : effective,
@@ -511,8 +520,26 @@ export function objectRendererState(input: {
     resolution: local(resolution),
     status,
     ...(attached ? { attached } : {}),
+    ...(missing ? { missing: bound } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   };
+}
+
+/**
+ * The installed cell bound to the page slot, or null: nothing bound, the
+ * pod's own default, or a built-in name only the desktop app draws.
+ */
+function boundPageCell(result: unknown): string | null {
+  const answer = result as
+    | {
+        "entity-detail"?: { cellKey?: unknown } | null;
+        sources?: Record<string, string | null | undefined>;
+      }
+    | undefined;
+  const source = answer?.sources?.["entity-detail"];
+  const key = answer?.["entity-detail"]?.cellKey;
+  if (!source || source === "default" || typeof key !== "string") return null;
+  return isInstalledRenderableKey(key) ? key : null;
 }
 
 /** The subject without the choice it carries itself (a view's, a record's older one). */
