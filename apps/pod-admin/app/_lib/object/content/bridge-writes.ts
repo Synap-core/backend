@@ -81,7 +81,7 @@
  *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
  *                     a deck changed since is denied with
  *                     `data.result: "conflict"`.
- *   save_page       → documents.savePageLayout (frame contract 71), as
+ *   save_page       → documents.savePageLayout (frame contract 70), as
  *                     `save_slides`, for a page's sections, columns and blocks.
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`

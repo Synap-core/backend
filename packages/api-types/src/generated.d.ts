@@ -14676,7 +14676,7 @@ export interface RendererBundleDefaultsRow {
 	document?: string;
 	/** The cell slides are edited in (frame contract 66). */
 	slides?: string;
-	/** The cell a made page is edited in (frame contract 71). */
+	/** The cell a made page is edited in (frame contract 70). */
 	page?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [

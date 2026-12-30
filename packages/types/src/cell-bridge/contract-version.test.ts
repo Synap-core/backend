@@ -178,7 +178,7 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
- * 71 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 70 adds a page edited by hand (`pageLayout.get`, `save_page`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -265,9 +265,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
-  // 71: this test's own shape code run in Node with 70 (backend#3047) in it (the
-  // same script reproduces the recorded 69 hash); CI checks it.
-  71: "27aaa5273a826335dadb55db604d597524944ec08e4deff930f60426c2c9ffba",
+  // 70: this test's own shape code run in Node (the same script reproduces the
+  // recorded 69 hash); CI checks it.
+  70: "ae5903ee8d93bfbba50b3b44d666ed4d42361bbc7a08ab0df6ab8c94e43d2826",
 };
 
 describe("the frame contract's version", () => {
@@ -769,9 +769,9 @@ describe("the frame contract at 68", () => {
   });
 });
 
-describe("the frame contract at 71", () => {
-  it("is at least 71 from a page edited by hand on (its read, and its save by the person)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(71);
+describe("the frame contract at 70", () => {
+  it("is at least 70 from a page edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
     expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
     expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id", "large"]);
     expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
