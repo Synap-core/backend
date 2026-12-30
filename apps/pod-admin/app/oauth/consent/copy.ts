@@ -353,6 +353,7 @@ export const en = {
   "refusal.nothing_declared":
     "This app asks for nothing a pod app can be given (it declared no permission it requested).",
   "signIn.wholeAccount": "The whole pod",
+  "object.assistantWork": "Assistant work",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -379,8 +380,9 @@ export const fr: Catalog<typeof en> = {
   "can.nothing": "Rien pour l’instant",
   "can.records":
     "{n, plural, one {des fiches (# type)} other {des fiches (# types)}}",
-  "can.more": "{n, plural, one {# autre} other {# autres}}",
-  "can.notDecide": "{what} : désactivé (demandé)",
+  "can.more":
+    "{n, plural, one {# autre type d’information} other {# autres types d’informations}}",
+  "can.notDecide": "{what} : demandé, désactivé pour cette application",
   "can.onlyPicked":
     "Pas inclus avec tous les espaces : {names}. L’application n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
   "list.and": " et ",
@@ -392,25 +394,25 @@ export const fr: Catalog<typeof en> = {
   "place.everyProject": "dans chaque projet",
   "place.goneSpace": "un espace que vous ne voyez plus",
   "place.goneProject": "un projet que vous ne voyez plus",
-  "headline.sees": "Voit {what} {where}.",
-  "headline.seesEverywhere": "Voit {what} partout dans le compte.",
+  "headline.sees": "Peut voir : {what} {where}.",
+  "headline.seesEverywhere": "Peut voir : {what} partout dans le compte.",
   "headline.seesEverywhereAndIn":
-    "Voit {what} partout dans le compte, et {pinned} seulement dans {where}.",
-  "headline.changes": "Modifie {what} dans {where}.",
-  "headline.changesPick": "Veut modifier {what} (choisissez où).",
+    "Peut voir : {what} partout dans le compte, et {pinned} seulement dans {where}.",
+  "headline.changes": "Modifie : {what} dans {where}.",
+  "headline.changesPick": "Veut modifier : {what} (choisissez où).",
   "headline.nothing": "Rien n’est encore accordé.",
   "write.pickWhere": "Choisir où",
   "write.undeclared": "{name} n’a déclaré aucun espace pour ses modifications.",
   "sheet.can": "Ce qu’elle peut faire",
   "sheet.canHint":
-    "Désactivez ce que vous ne voulez pas. Elle devra vous le redemander pour le récupérer.",
+    "Désactivez ce que vous ne voulez pas. L’application devra vous le redemander.",
   "sheet.in": "Où elle peut regarder",
   "sheet.write": "Où elle peut faire des modifications",
   "sheet.done": "Terminé",
   "sheet.cancel": "Annuler",
   "sheet.save": "Enregistrer",
   "sheet.close": "Fermer",
-  "fine.toggle": "Affiner",
+  "fine.toggle": "Choisir chaque droit",
   "fine.label": "{object} : chaque permission",
   "in.spaces": "Espaces",
   "in.allSpaces": "Tous les espaces",
@@ -489,7 +491,7 @@ export const fr: Catalog<typeof en> = {
     "La création de l’espace a été envoyée pour vérification. Approuvez-la, puis rechargez cette page.",
   "create.refused": "Cet espace ne peut pas être créé ici.",
   "facts.sendsBack": "Vous renvoie vers",
-  "facts.firstSeen": "Vu pour la première fois",
+  "facts.firstSeen": "Première visite",
   "act.allow": "Autoriser",
   "act.decline": "Refuser",
   "act.confirm": "Confirmer",
@@ -498,10 +500,9 @@ export const fr: Catalog<typeof en> = {
   "allowFailed.title": "Impossible de connecter {name}",
   "allowFailed.hint": "Rien n’a été accordé. Vos choix sont gardés.",
   "revoke.before":
-    "Vous pouvez la modifier ou la révoquer à tout moment depuis",
-  "revoke.link": "Connectés",
-  "revoke.after":
-    ". La révoquer là-bas l’arrête dans tous les navigateurs, pas seulement celui-ci.",
+    "Vous pouvez changer ou retirer cet accès à tout moment dans",
+  "revoke.link": "Apps connectées",
+  "revoke.after": ". Le retrait vaut pour tous vos appareils.",
   "loading.label": "Chargement de ce que cette application demande",
   "readFailed.title": "Impossible de lire ce que cette application demande",
   "readFailed.hint": "Le compte n’a pas répondu. Rien n’a été accordé.",
@@ -617,7 +618,7 @@ export const fr: Catalog<typeof en> = {
     "Elle atteint tout ce que vous atteignez dans le compte, avec vos propres droits.",
   "reach.projects":
     "Elle voit ce qui est classé dans ces projets, dans n’importe quel espace, avec vos propres droits.",
-  "decide.labelPerson": "Décider à votre place",
+  "decide.labelPerson": "Valider des changements à votre place",
   "decide.labelAgent": "Agir, après votre validation",
   "decide.levelPerson": "La laisser décider à votre place",
   "decide.levelAgent": "La laisser demander d’agir, après votre validation",
@@ -632,6 +633,7 @@ export const fr: Catalog<typeof en> = {
   "decide.asYou": "{actions}, en votre nom",
   "object.reviewQueue": "Modifications à valider",
   "object.everything": "Tout",
+  "object.assistantWork": "Travail de l’assistant",
   "object.alsoSee": "Peut aussi voir",
   "object.fullAccess": "Accès complet",
   "object.records": "Fiches",
@@ -651,16 +653,16 @@ export const fr: Catalog<typeof en> = {
   "signIn.cannot.seeMore":
     "voir quoi que ce soit d’autre en dehors de ce que voit un membre de ces espaces",
   "signIn.note":
-    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation. Vous restez connecté {days, plural, one {# jour} other {# jours}} ; vous pouvez la déconnecter à tout moment depuis Connectés.",
+    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation. Vous restez connecté {days, plural, one {# jour} other {# jours}} ; vous pouvez la déconnecter à tout moment dans Apps connectées.",
   "actsAs.cannot": "Elle ne peut pas {list}.",
   "actsAs.cannot.approve": "approuver des modifications",
   "actsAs.cannot.delete": "supprimer",
   "actsAs.cannot.keys": "créer des clés",
   "actsAs.note":
-    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation{approving}. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
+    "Ce que vous faites dans {name} est enregistré à votre nom, tout de suite, sans validation{approving}. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
   "actsAs.approving": ", approbations comprises",
   "actsAs.noteTrusted":
-    "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap ; l’application elle-même ne peut jamais approuver. {cannot} Vous pouvez la déconnecter à tout moment depuis Connectés.",
+    "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap ; l’application elle-même ne peut jamais approuver. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
   "refusal.pod_unconfigured":
     "Ce compte n’a pas d’adresse publique configurée. Prévenez son administrateur.",
   "refusal.client_id_missing":

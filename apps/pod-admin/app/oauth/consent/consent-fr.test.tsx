@@ -497,6 +497,40 @@ describe("what the pod API composes, in French", () => {
     }
   });
 
+  it("pins the words of the refusals that matter", () => {
+    setAmbientCatalogLocale("fr");
+    const said = (reasonCode: string) =>
+      refusalWords({ data: { reasonCode } }, "Menteo", "x");
+    expect(said("connection_ended")).toBe(
+      "La connexion de Menteo s’est terminée pendant votre connexion : connectez-la de nouveau."
+    );
+    expect(said("grant_changed")).toBe(
+      "Ce que Menteo peut faire a changé depuis l’affichage de cette page : relisez-le."
+    );
+    expect(said("app_not_approved")).toContain("Demandez-lui d’approuver");
+    expect(said("no_pod_access")).toContain(
+      "Demandez d’abord à un administrateur"
+    );
+    expect(said("app_not_for_you")).toContain(
+      "seul ce membre peut s’y connecter"
+    );
+    expect(said("no_shared_space")).toContain("en votre nom");
+  });
+
+  it("says whose work the sessions are, and what the page calls things", () => {
+    setAmbientCatalogLocale("fr");
+    expect(permissionLabelNamed("session.read", {})).toBe(
+      "Lire le travail de l’assistant"
+    );
+    expect(permissionLabelNamed("session.update", {})).toBe(
+      "Modifier le travail de l’assistant"
+    );
+    const catalog = JSON.stringify(fr);
+    expect(catalog).not.toMatch(/Connectés|Vu pour la première|Affiner/);
+    expect(fr["facts.firstSeen"]).toBe("Première visite");
+    expect(fr["revoke.link"]).toBe("Apps connectées");
+  });
+
   it("what an app acts as, and a refusal, are French", () => {
     setAmbientCatalogLocale("fr");
     const note = actsAsNote(MENTEO.actsAs, "Menteo");

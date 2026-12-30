@@ -713,7 +713,9 @@ function objectRows(
                   ? consentT()("object.everything")
                   : p.kind
                     ? kindWordsOf(p.kind)
-                    : grantSubjectLabel(p.subject),
+                    : p.subject === "session"
+                      ? consentT()("object.assistantWork")
+                      : grantSubjectLabel(p.subject),
         kind: decision || p.kind === "*" ? null : p.kind,
         decisions: decision,
         levels: [],

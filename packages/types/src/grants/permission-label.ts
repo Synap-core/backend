@@ -255,6 +255,12 @@ const FR_EVENT_FAMILIES: Readonly<Record<string, string>> = {
 };
 
 /** A permission in French: the same reading as {@link permissionLabel}. */
+const FR_SESSION_WORDS: Readonly<Record<string, string>> = {
+  read: "Lire",
+  create: "Lancer",
+  update: "Modifier",
+};
+
 function permissionLabelFr(
   permission: string,
   kindNames?: Readonly<Record<string, string>>
@@ -276,6 +282,11 @@ function permissionLabelFr(
   if (subject === "library" && action === "create") {
     const said = resolveGrantPermissionSentence(permission);
     if (said) return said;
+  }
+  // "Travaux" alone reads as building jobs to a tradesperson: say whose.
+  if (subject === "session" && action) {
+    const verbFr = own(FR_SESSION_WORDS, action);
+    if (verbFr) return `${verbFr} le travail de l’assistant`;
   }
   if (subject === "facet" && action === "create") {
     return "Ajouter des rôles aux fiches";

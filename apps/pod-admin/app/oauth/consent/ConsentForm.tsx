@@ -646,7 +646,9 @@ export function ConsentForm({
                     fresh registration for a familiar name is worth a pause. */}
                     <Row
                       label={t("row.registered")}
-                      value={formatRelative(context.data.registeredAt)}
+                      value={formatRelative(context.data.registeredAt, {
+                        style: "long",
+                      })}
                     />
                     {/* An app sign-in names WHO registered the app on this pod —
                     the person decides whether to trust it as that member. */}
@@ -1261,7 +1263,8 @@ export function AppConsent({
           />
           <span aria-hidden>·</span>
           <span>
-            {t("facts.firstSeen")} {formatRelative(registeredAt)}
+            {t("facts.firstSeen")}{" "}
+            {formatRelative(registeredAt, { style: "long" })}
           </span>
         </div>
       </div>
