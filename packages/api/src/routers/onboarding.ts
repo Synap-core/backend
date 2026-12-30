@@ -1516,7 +1516,7 @@ export const onboardingRouter = router({
           const merged = mergeStart(startValuesOf(stored));
           const steps = deriveStartSteps({
             ...afterFacts,
-            values: startValuesForSteps(merged),
+            values: startValuesForSteps(merged, listBundledStarts().length),
           });
           return {
             values: { start: merged },

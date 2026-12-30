@@ -40,7 +40,7 @@ const ready = (
     updates: "ok",
     proposalId: null,
     whatsNew: null,
-    full: true,
+    plansDoor: "licence",
     ...view,
   },
   owner: false,
@@ -214,7 +214,10 @@ describe("RenderersBody", () => {
     expect(at(true)).toContain("/account/renderer");
     expect(at(true)).toContain(`${en["renderers.licence"]}`);
     expect(at(false)).not.toContain("/account/renderer");
-    expect(at(true, { full: false })).not.toContain("/account/renderer");
+    expect(at(true, { plansDoor: null })).not.toContain("/account/renderer");
+    const plans = at(true, { plansDoor: "see-plans" });
+    expect(plans).toContain("/account/renderer");
+    expect(plans).toContain(en["renderers.plan.see"]);
     expect(
       at(true, { primary: { kind: "see-plans" } }).match(/account\/renderer/g)
     ).toHaveLength(1);

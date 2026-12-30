@@ -12,7 +12,11 @@
  *   - a failed read shown as "no templates" (it says so, with Try again, and
  *     Start from scratch stays);
  *   - a start that is not the agents' door (`tracks.start` with `playbookId`
- *     and `params`), or a refusal swallowed.
+ *     and `params`), or a refusal swallowed;
+ *   - a template that opens a sub-project started blind: where it goes is
+ *     read (`tracks.homePreview`) and said first, a home already there is
+ *     ONE choice sent as `home`, a taken name is a field (never the pod's
+ *     "(home.name)"), a failed read holds the start with Try again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
@@ -32,11 +36,18 @@ const h = vi.hoisted(() => ({
   answers: {} as Record<string, (input: any) => unknown>,
   calls: [] as Array<[string, any]>,
   toasts: [] as string[],
+  doors: [] as Array<string | undefined>,
 }));
 
 vi.mock("@heroui/react", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  addToast: (t: { title: string }) => h.toasts.push(t.title),
+  addToast: (t: {
+    title: string;
+    endContent?: { props?: { href?: string } };
+  }) => {
+    h.toasts.push(t.title);
+    h.doors.push(t.endContent?.props?.href);
+  },
 }));
 vi.mock("../../../lib/trpc", () => {
   const ask = async (path: string, input: unknown) => {
@@ -125,6 +136,11 @@ const type = async (label: string, value: string) => {
     )!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  // The answers rest before where the goal goes is read again.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 320));
+  });
+  await settle();
 };
 const show = async (element: ReactElement) => {
   act(() =>
@@ -149,9 +165,20 @@ const sheet = async () => {
   );
 };
 
+/** Where GROW's goal goes: a new sub-project, nothing there yet. */
+const READING = {
+  opens: { name: "Newsletter", inside: { id: "p1", name: "Acme" } },
+  existing: [] as Array<Record<string, unknown>>,
+  isHome: false,
+  spaces: [],
+  unusableSpaces: [] as string[],
+  takeBack: "",
+};
+
 beforeEach(() => {
   h.answers = {
     "tracks.readyTemplates": () => ({ templates: [GROW, PAID] }),
+    "tracks.homePreview": () => READING,
     "tracks.start": () => ({
       status: "started",
       track: { id: "g1", projectId: "p-home" },
@@ -159,6 +186,7 @@ beforeEach(() => {
   };
   h.calls.length = 0;
   h.toasts.length = 0;
+  h.doors.length = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -182,9 +210,9 @@ describe("the picker", () => {
   it("shows what a template counts before anything is started", async () => {
     await sheet();
     await choose("Grow the newsletter");
-    expect(text()).toContain("It counts");
+    expect(text()).toContain("What it checks");
     expect(text()).toContain("Subscribers new subscribers in 30 days");
-    expect(text()).toContain("It opens a project of its own.");
+    expect(text()).toContain("It opens its own sub-project.");
     expect(called("tracks.start")).toEqual([]);
   });
 
@@ -247,13 +275,33 @@ describe("the param form", () => {
     expect(closed).not.toHaveBeenCalled();
   });
 
-  it("a goal sent for review says so and opens no page", async () => {
-    h.answers["tracks.start"] = () => ({ status: "proposed" });
+  it("a goal sent for review says so, with a door to the request, and opens no page", async () => {
+    h.answers["tracks.start"] = () => ({
+      status: "proposed",
+      proposalId: "prop-1",
+    });
     await sheet();
     await choose("Get paid on time");
     await press("Start");
     expect(h.toasts).toEqual(["Sent for review."]);
+    expect(h.doors).toEqual(["/proposal/prop-1"]);
     expect(started).not.toHaveBeenCalled();
+  });
+
+  it("the sheet's title is the act, and a param with no label reads in words", async () => {
+    h.answers["tracks.readyTemplates"] = () => ({
+      templates: [
+        {
+          ...PAID,
+          params: [{ name: "target_count", type: "number", required: true }],
+        },
+      ],
+    });
+    await sheet();
+    expect(text()).toContain("New goal");
+    await choose("Get paid on time");
+    expect(text()).toContain("Answer Target count to start.");
+    expect(text()).not.toContain("target_count");
   });
 });
 
@@ -268,5 +316,126 @@ describe("start from scratch", () => {
       { projectId: "p1", name: "Grow the list" },
     ]);
     expect(started).toHaveBeenCalledWith({ id: "g1", projectId: "p-home" });
+  });
+});
+
+describe("where a goal goes, for a template that opens a sub-project", () => {
+  const ready = async () => {
+    await sheet();
+    await choose("Grow the newsletter");
+    await type("Subscribers", "500");
+  };
+  const radio = (label: string) =>
+    [
+      ...document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+    ].find((r) => r.closest("label")?.textContent?.includes(label))!;
+
+  it("reads it with the answers and says what it opens before the start", async () => {
+    await ready();
+    expect(called("tracks.homePreview")).toContainEqual({
+      projectId: "p1",
+      playbookId: "t-grow",
+      params: { n: 500, days: 30 },
+    });
+    expect(text()).toContain(
+      "It opens the sub-project “Newsletter” inside Acme."
+    );
+    await press("Start");
+    // Nothing to choose: no home is sent.
+    expect(called("tracks.start")[0]).not.toHaveProperty("home");
+  });
+
+  it("a home already there is ONE choice: put it in (the start point), sent as home.projectId", async () => {
+    h.answers["tracks.homePreview"] = () => ({
+      ...READING,
+      existing: [
+        { id: "p-old", name: "Newsletter", why: "same_home", status: "active" },
+      ],
+    });
+    await ready();
+    expect(text()).toContain("Where it goes");
+    expect(radio("Put it in “Newsletter”").checked).toBe(true);
+    expect(radio("Open a new sub-project").checked).toBe(false);
+    await press("Start");
+    expect(called("tracks.start")[0]).toMatchObject({
+      home: { projectId: "p-old" },
+    });
+  });
+
+  it("a new one whose name is taken: the field says so and holds the start; another name is sent", async () => {
+    h.answers["tracks.homePreview"] = () => ({
+      ...READING,
+      existing: [
+        { id: "p-old", name: "Newsletter", why: "same_name", status: "active" },
+      ],
+    });
+    await ready();
+    await act(async () => radio("Open a new sub-project").click());
+    await settle();
+    expect(text()).toContain(
+      "“Newsletter” is taken. Give the new sub-project another name."
+    );
+    expect(button("Start").disabled).toBe(true);
+    await type("Name of the new sub-project", "Newsletter 2026");
+    expect(button("Start").disabled).toBe(false);
+    await press("Start");
+    expect(called("tracks.start")[0]).toMatchObject({
+      home: { open: true, name: "Newsletter 2026" },
+    });
+  });
+
+  it("the pod's taken refusal opens the name field, in our words, never its '(home.name)'", async () => {
+    h.answers["tracks.start"] = () => {
+      throw Object.assign(
+        new Error(
+          '"Newsletter" has that name already. Give the new home its own (home.name).'
+        ),
+        { data: { code: "CONFLICT", reasonCode: "PROJECT_NAME_TAKEN" } }
+      );
+    };
+    await ready();
+    await press("Start");
+    expect(text()).not.toContain("home.name");
+    expect(text()).toContain(
+      "“Newsletter” is taken. Give the new sub-project another name."
+    );
+    expect(field("Name of the new sub-project").value).toBe("Newsletter");
+    expect(button("Start").disabled).toBe(true);
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it("a failed read says so with Try again and holds the start", async () => {
+    h.answers["tracks.homePreview"] = () => {
+      throw new Error("boom");
+    };
+    await ready();
+    expect(text()).toContain("Where it goes couldn’t be read.");
+    expect(button("Start").disabled).toBe(true);
+    h.answers["tracks.homePreview"] = () => READING;
+    await press("Try again");
+    expect(button("Start").disabled).toBe(false);
+  });
+
+  it("spaces it cannot use are said in words; the start waits for 'Start without them'", async () => {
+    h.answers["tracks.homePreview"] = () => ({
+      ...READING,
+      unusableSpaces: ['"Finance"', '"Legal"'],
+    });
+    await ready();
+    expect(text()).toContain(
+      'It needs spaces you cannot use: "Finance" and "Legal".'
+    );
+    expect(button("Start").disabled).toBe(true);
+    const box = [
+      ...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ].find((c) =>
+      c.closest("label")?.textContent?.includes("Start without them")
+    )!;
+    await act(async () => box.click());
+    await settle();
+    await press("Start");
+    expect(called("tracks.start")[0]).toMatchObject({
+      home: { withoutSpaces: true },
+    });
   });
 });

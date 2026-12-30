@@ -553,7 +553,18 @@ describe("renderersCardView: refusals, whoever met them", () => {
     });
     expect(v.primary).toEqual(SEE_PLANS);
     expect(v.overflow).toEqual(["install", "resume"]);
-    expect(v.full).toBe(false);
+    expect(v.plansDoor).toBeNull();
+  });
+
+  it("the public part with no plan and an update waiting: Update, and the plans stay one click away", () => {
+    const v = view({
+      status: partOf(V1),
+      coverage: "no",
+      updates: updates(),
+    });
+    expect(v.primary).toEqual({ kind: "update", version: V2 });
+    expect(v.notes).toContainEqual(GIVES);
+    expect(v.plansDoor).toBe("see-plans");
   });
 
   it("the full renderer, its plan ended: See plans only when nothing else is offered", () => {
@@ -580,7 +591,7 @@ describe("renderersCardView: refusals, whoever met them", () => {
     });
     expect(v.primary).toBeNull();
     expect(v.notes).toEqual([]);
-    expect(v.full).toBe(true);
+    expect(v.plansDoor).toBe("licence");
   });
 
   it("the pass's held first install reads as the install's refusal", () => {

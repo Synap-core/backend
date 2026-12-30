@@ -351,6 +351,7 @@ function RoleBody({
               aria-label={t("role.name")}
               value={name}
               onValueChange={setName}
+              onKeyDown={saveOnEnter}
               onBlur={() => {
                 if (name.trim() && name.trim() !== role.name) save({ name });
                 else setName(role.name);
@@ -366,6 +367,7 @@ function RoleBody({
               placeholder={t("role.description.placeholder")}
               value={description}
               onValueChange={setDescription}
+              onKeyDown={saveOnEnter}
               onBlur={() => {
                 if (description.trim() !== role.description.trim())
                   save({ description });
@@ -729,4 +731,9 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
       ) : null}
     </div>
   );
+}
+
+/** Leaving the field saves it: Enter leaves it. */
+function saveOnEnter(e: { key: string; currentTarget: unknown }) {
+  if (e.key === "Enter") (e.currentTarget as HTMLElement).blur();
 }

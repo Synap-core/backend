@@ -9,7 +9,7 @@
  */
 import { Button } from "@heroui/react";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { PageHeader, PageShell } from "../../components/page-header";
 import {
@@ -20,7 +20,7 @@ import { SectionCard } from "../../components/section-card";
 import { DATA_CATALOGS } from "../../data/_lib/copy";
 import { KindTiles } from "../../data/_lib/kind-tiles";
 import { ENTITIES_CATALOGS } from "../copy";
-import { entitiesFilterFrom } from "../filter-params";
+import { entitiesFilterFrom, keepEntitiesFilter } from "../filter-params";
 import { MemberEntityList } from "./member-entity-list";
 import { KIND_TILE_CAP, shownKinds } from "./member-entities-model";
 import { useMemberKinds } from "./use-member-kinds";
@@ -28,13 +28,7 @@ import { useMemberKinds } from "./use-member-kinds";
 export function MemberRecordsPage({ tiles = false }: { tiles?: boolean }) {
   const params = useSearchParams();
   const initial = entitiesFilterFrom(params);
-  return (
-    <MemberRecords
-      key={`${initial.space ?? ""}|${initial.kind}`}
-      initial={initial}
-      tiles={tiles}
-    />
-  );
+  return <MemberRecords initial={initial} tiles={tiles} />;
 }
 
 function MemberRecords({
@@ -46,8 +40,22 @@ function MemberRecords({
 }) {
   const t = useT(ENTITIES_CATALOGS);
   const td = useT(DATA_CATALOGS);
-  const [kind, setKind] = useState(initial.kind);
-  const [space, setSpace] = useState(initial.space);
+  const [kind, setKindState] = useState(initial.kind);
+  const [space, setSpaceState] = useState(initial.space);
+  // Another link to this page changes the filter; one's own choice already has.
+  useEffect(() => {
+    setKindState(initial.kind);
+    setSpaceState(initial.space);
+  }, [initial.kind, initial.space]);
+  // The choice is in the address, so a reload or coming back keeps it.
+  const setKind = (next: string) => {
+    setKindState(next);
+    keepEntitiesFilter({ space, kind: next });
+  };
+  const setSpace = (next: string | null) => {
+    setSpaceState(next);
+    keepEntitiesFilter({ space: next, kind });
+  };
   const [showAll, setShowAll] = useState(false);
   const kinds = useMemberKinds(space);
   const failed = kinds.isError && (

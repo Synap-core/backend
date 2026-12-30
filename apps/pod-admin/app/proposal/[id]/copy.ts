@@ -433,6 +433,8 @@ export const en = {
   "import.leftOut.count":
     "{n, plural, one {# passage left out} other {# passages left out}}",
   "import.leftOut.showAll": "Show all {n}",
+  "import.leftOut.make": "Make a record",
+  "import.leftOut.added": "Will be added",
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
@@ -871,6 +873,8 @@ export const fr: Catalog<typeof en> = {
   "import.leftOut.count":
     "{n, plural, one {# passage laissé de côté} other {# passages laissés de côté}}",
   "import.leftOut.showAll": "Tout afficher ({n})",
+  "import.leftOut.make": "En faire une fiche",
+  "import.leftOut.added": "Sera ajouté",
   "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
   "knowledgeKey.create": "Ajouter la procédure {key}",

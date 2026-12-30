@@ -126,6 +126,7 @@ vi.mock("../../../lib/kratos-flow", () => ({
 }));
 
 import { AdminShell } from "./admin-shell";
+import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { en } from "./copy";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
@@ -218,6 +219,20 @@ describe("the account button's mark while setup is due", () => {
     h.nudge = null;
     await mount();
     expect(warningMark()).toBe(false);
+  });
+
+  it("in a desktop app window: the page alone, no top bar", async () => {
+    await act(async () => {
+      root.render(
+        <DesktopWindowProvider value>
+          <AdminShell role="admin" view={{ podRole: "admin", viewAs: "admin" }}>
+            <p data-page>The members page</p>
+          </AdminShell>
+        </DesktopWindowProvider>
+      );
+    });
+    expect(host.querySelector("[data-page]")).not.toBeNull();
+    expect(host.querySelector("header")).toBeNull();
   });
 
   it("a member is never asked about setup", async () => {

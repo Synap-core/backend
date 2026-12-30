@@ -22,6 +22,6 @@ export default async function OwnershipPage() {
     h.get(CONSOLE_POD_ROLE_HEADER),
     h.get(CONSOLE_VIEW_AS_HEADER)
   );
-  if (podRole === "admin") redirect("/forbidden");
+  if (podRole === "admin") redirect("/forbidden?for=owner");
   return <OwnershipView />;
 }

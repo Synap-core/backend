@@ -1533,6 +1533,12 @@ export function consoleRedirects(): ConsoleRedirect[] {
       (section.legacy ?? []).map((l) => legacyRedirect(l, section.href))
     ),
   ];
-  const rules = [...legacy, ...WORK_MOVED_TO_APP];
+  // Settings has no page of its own: its address opens the one everyone has.
+  const settings = {
+    source: "/settings",
+    destination: settingsHref("profile"),
+    permanent: false,
+  } as const;
+  const rules = [...legacy, ...WORK_MOVED_TO_APP, settings];
   return [...rules.filter((r) => r.has), ...rules.filter((r) => !r.has)];
 }

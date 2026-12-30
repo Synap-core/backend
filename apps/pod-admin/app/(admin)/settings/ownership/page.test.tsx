@@ -23,7 +23,7 @@ beforeEach(() => {
 describe("/settings/ownership", () => {
   it("refuses an admin who is not the owner", async () => {
     h.headers.set("x-pod-console-pod-role", "admin");
-    await expect(Page()).rejects.toThrow("REDIRECT /forbidden");
+    await expect(Page()).rejects.toThrow("REDIRECT /forbidden?for=owner");
   });
 
   it("opens for the owner, whatever they view as, and when the role is not known", async () => {

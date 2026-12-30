@@ -10,6 +10,7 @@
 import type { ReactNode } from "react";
 import { Button, CardBody } from "@heroui/react";
 import { RotateCw } from "lucide-react";
+import { useDesktopWindow } from "../_lib/desktop-window";
 import { ReceiverShell, type ReceiverWidth } from "../_lib/receiver-shell";
 import { PageSkeleton } from "../(admin)/components/page-header";
 import { ObjectPage, type ObjectPageProps } from "../_lib/object/object-page";
@@ -33,7 +34,7 @@ export function OpenCard({
   width?: ReceiverWidth;
 }) {
   return (
-    <ReceiverShell width={width}>
+    <ReceiverShell width={width} cardOnly={useDesktopWindow()}>
       <CardBody className="px-5 py-6 sm:px-7 sm:py-7">{children}</CardBody>
     </ReceiverShell>
   );

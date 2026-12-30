@@ -1,5 +1,6 @@
 /**
- * Hub Protocol REST — terminal logs (read-only docker/journalctl)
+ * Hub Protocol REST — terminal logs (read-only docker/journalctl), for pod
+ * admins only: a server log can mention anybody's activity on the pod.
  */
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -8,6 +9,7 @@ import {
   TerminalLogsResponseSchema,
 } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import {
   hasScope,
   logger,
@@ -23,7 +25,7 @@ export function registerTerminalRoutes(app: HubHono): void {
     tags: ["Terminal"],
     summary: "Read pod service logs",
     description:
-      "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Auto-approved.",
+      "Read-only docker logs / journalctl for an allowlisted set of services (api, intelligence, realtime, postgres, typesense). Pod admins only (their own assistant included): the logs can mention other people's activity.",
     request: {
       query: TerminalLogsQuerySchema,
     },
@@ -33,19 +35,40 @@ export function registerTerminalRoutes(app: HubHono): void {
         schema: TerminalLogsResponseSchema,
       },
       400: { description: "Unknown service", schema: ErrorSchema },
-      403: { description: "Forbidden", schema: ErrorSchema },
+      403: { description: "Not a pod admin", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
 
   /**
    * GET /terminal/logs?service=...&lines=...&since=...&filter=...
-   * Read pod service logs. Auto-approved (read-only).
+   * Read pod service logs (read-only). The person the call acts for must be a
+   * pod admin: an admin's own agent, or their Synap AI turn, reads them too.
    * Allowed services: api, intelligence, realtime, postgres, typesense
    */
   app.get("/terminal/logs", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
       return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId");
+    let admin: boolean;
+    try {
+      admin = !!userId && (await isPodAdmin(userId));
+    } catch (err) {
+      logger.error({ err }, "terminal.logs: pod admin check failed");
+      return c.json(
+        { error: "Could not check your access." },
+        httpStatusForTrpcError(err)
+      );
+    }
+    if (!admin) {
+      return c.json(
+        {
+          error:
+            "Only a pod admin can read the server's logs: they can mention other people's activity.",
+        },
+        403
+      );
     }
 
     const service = c.req.query("service") ?? "";

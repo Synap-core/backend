@@ -252,8 +252,12 @@ export interface RenderersCardView {
   updates: "ok" | "failed" | "omit";
   /** A filed request, with its door. */
   proposalId: string | null;
-  /** The pod runs the full renderer: its licence is worth a door. */
-  full: boolean;
+  /**
+   * The quiet door to the plans beside the primary: the licence of a pod that
+   * runs the full renderer, the plans of one that lacks it while its primary
+   * is something else (an update to the part every pod gets).
+   */
+  plansDoor: "licence" | "see-plans" | null;
   /**
    * The release notes behind a "What's new" disclosure (closed at rest): what
    * the available version brings, else the installed version's own notes.
@@ -471,7 +475,7 @@ export function renderersCardView(
       error: error ?? heldError,
       updates: "omit",
       proposalId,
-      full: false,
+      plansDoor: null,
       whatsNew: null,
     };
   }
@@ -493,7 +497,7 @@ export function renderersCardView(
       error,
       updates: "omit",
       proposalId,
-      full: false,
+      plansDoor: null,
       whatsNew: null,
     };
   }
@@ -523,7 +527,7 @@ export function renderersCardView(
       error,
       updates: updatesPart,
       proposalId,
-      full: false,
+      plansDoor: null,
       whatsNew: null,
     };
   }
@@ -579,7 +583,7 @@ export function renderersCardView(
       error,
       updates: updatesPart,
       proposalId,
-      full: !publicPart,
+      plansDoor: publicPart ? "see-plans" : "licence",
       whatsNew:
         brings.length > 0
           ? {
@@ -641,7 +645,7 @@ export function renderersCardView(
     error,
     updates: updatesPart,
     proposalId,
-    full: !publicPart,
+    plansDoor: publicPart ? null : "licence",
     whatsNew:
       installedChanges.length > 0
         ? {

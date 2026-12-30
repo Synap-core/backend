@@ -604,7 +604,7 @@ function Actions({
 
   // Not beside See plans, which opens the same page.
   const licence =
-    state.owner && view.full && p?.kind !== "see-plans" ? (
+    state.owner && view.plansDoor && p?.kind !== "see-plans" ? (
       <Button
         as="a"
         href={rendererPlansHref()}
@@ -615,7 +615,11 @@ function Actions({
         variant="light"
         endContent={<ArrowUpRight className="h-3.5 w-3.5" aria-hidden />}
       >
-        {t("renderers.licence")}
+        {t(
+          view.plansDoor === "licence"
+            ? "renderers.licence"
+            : "renderers.plan.see"
+        )}
       </Button>
     ) : null;
 

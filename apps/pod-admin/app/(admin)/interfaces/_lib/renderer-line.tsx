@@ -8,12 +8,12 @@
  */
 import { ChevronRight, Shapes } from "lucide-react";
 import Link from "next/link";
-import { effectiveDefaultPack } from "@synap-core/types/renderables";
 import { settingsHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { readRenderersStatus } from "../../../_lib/object/content/use-object-renderer";
 import { useConsoleRole } from "../../components/side-nav-role";
+import { drawnBy } from "../../display/blocks/renderers/drawn-by";
 import { displayPlaceHref } from "../../display/_lib/display-tabs";
 import {
   en as rendererEn,
@@ -31,7 +31,10 @@ export function RendererLine() {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const parsed = readRenderersStatus(status.data);
   if (status.isError || !parsed) return null;
-  const pack = effectiveDefaultPack(parsed.packs, parsed.choices);
+  // What really draws them, as the page behind this line says: a pack that is
+  // installed but declares none of them leaves them as plain cards.
+  const drawn = drawnBy(parsed);
+  const pack = [...drawn.views, ...drawn.documents, ...drawn.records][0];
   const href = admin
     ? settingsHref("renderers")
     : displayPlaceHref("renderers");
@@ -45,7 +48,7 @@ export function RendererLine() {
       <span className="min-w-0 flex-1 text-foreground">
         {pack
           ? t("renderer.drawnBy", {
-              name: rendererPackName(pack.slug, renderers),
+              name: rendererPackName(pack, renderers),
             })
           : t("renderer.plain")}
       </span>
