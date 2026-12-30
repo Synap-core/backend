@@ -223,7 +223,7 @@ describe("joinWithSynapCloud", () => {
       {
         token: "t",
         returnTo: PASSKEY.returnTo,
-        email: "bad",
+        email: "ada\n@example.com",
         prompt: "create",
       },
       d3
