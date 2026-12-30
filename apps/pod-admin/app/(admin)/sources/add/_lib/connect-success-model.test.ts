@@ -78,7 +78,7 @@ describe("connectAdvance", () => {
     // Nothing connected and nothing pending: stays.
     expect(connectAdvance({ ...fromApp, pendingInstall: false })).toBe(false);
   });
-  it("an add or a reconnect from an app needs the press, as a connected read does", () => {
+  it("an add or a reconnect from an app needs the code-host press, as a connected read does", () => {
     const fresh = {
       ...base,
       appReturn: true,
@@ -86,7 +86,21 @@ describe("connectAdvance", () => {
       fresh: true,
     };
     expect(connectAdvance(fresh)).toBe(false);
-    expect(connectAdvance({ ...fresh, pressed: true })).toBe(true);
+    expect(connectAdvance({ ...fresh, pressed: true, codeHost: true })).toBe(
+      true
+    );
+  });
+  it("a stale GitHub press mark advances a broker add from an app by nothing; only the code-host flow counts it", () => {
+    const add = {
+      ...base,
+      appReturn: true,
+      pendingInstall: true,
+      fresh: true,
+      pressed: true,
+    };
+    expect(connectAdvance(add)).toBe(false);
+    expect(connectAdvance({ ...add, codeHost: false })).toBe(false);
+    expect(connectAdvance({ ...add, codeHost: true })).toBe(true);
   });
   it("the Control Plane's error still wins over a pending app return", () => {
     expect(

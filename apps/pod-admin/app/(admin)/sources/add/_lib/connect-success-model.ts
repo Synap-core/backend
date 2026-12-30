@@ -105,6 +105,8 @@ export function connectAdvance(input: {
   pendingInstall?: boolean;
   /** An app asked to be sent back once the person is connected. */
   appReturn?: boolean;
+  /** This is the code-host (GitHub) flow: the only one a press mark proves. */
+  codeHost?: boolean;
 }): boolean {
   if (input.result?.kind === "error") return false;
   if (input.result?.kind === "connected") return true;
@@ -112,7 +114,9 @@ export function connectAdvance(input: {
   // waits (an admin's yes) is no reason to keep them here. The same proof as
   // a connected read: not by mount alone for an add or a reconnect.
   if (input.appReturn && input.pendingInstall) {
-    return !input.fresh || input.pressed;
+    // A press mark is GitHub's own (its sign-in leaves the page); a broker
+    // account never reads it, so a stale mark advances nothing there.
+    return !input.fresh || (input.pressed && input.codeHost === true);
   }
   if (!input.connected) return false;
   return !input.fresh || input.pressed;

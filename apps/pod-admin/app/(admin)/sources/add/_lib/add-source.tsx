@@ -1598,6 +1598,7 @@ export function ConnectStep({
     pressed,
     pendingInstall,
     appReturn: Boolean(link.appReturn),
+    codeHost: isCodeHostProvider(service),
   });
   useEffect(() => {
     if (advance) next();

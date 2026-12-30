@@ -269,6 +269,12 @@ export function useProviderConnect(
   const [frameNote, setFrameNote] = useState<FrameNote | null>(null);
   /** A `connect` message is being confirmed by the pod's own read. */
   const confirming = useRef(false);
+  /**
+   * The frame said `connect` in this attempt. Nango sends `close` right after
+   * it, maybe before the pod has mirrored the connection: that close ends
+   * nothing, the wait keeps reading until the pod sees the account.
+   */
+  const connectSeen = useRef(false);
   const wantFrame = Boolean(options.frame) && !codeHost;
   useEffect(() => {
     if (!wantFrame) return;
@@ -322,7 +328,8 @@ export function useProviderConnect(
       // Connected at the broker, its install waiting on an approval: the
       // sign-in is done (the pod reads this row `connected: false`).
       pendingInstall:
-        !fresh && (row?.pendingInstall?.proposalIds.length ?? 0) > 0,
+        (!fresh || Boolean(added)) &&
+        (row?.pendingInstall?.proposalIds.length ?? 0) > 0,
       tabClosed: signInTab.current?.closed === true,
     };
   }
@@ -403,6 +410,7 @@ export function useProviderConnect(
     setFrameReady(false);
     setFrameNote(null);
     confirming.current = false;
+    connectSeen.current = false;
     const reconnect = view.kind === "reconnect";
     const baseline = reconnect ? view.connectionId : null;
     dispatch({ type: "start" });
@@ -523,7 +531,10 @@ export function useProviderConnect(
     } else if (event.type === "connect") {
       setFrameReady(true);
       setFrameNote(null);
+      connectSeen.current = true;
       void confirmFrameConnect();
+    } else if (event.type === "close" && connectSeen.current) {
+      // After a `connect`, a close is the broker's own goodbye, not a refusal.
     } else if (!confirming.current) {
       // `error` and `close`: the sign-in did not finish. Back to the start,
       // with a word and the Connect button to try again.

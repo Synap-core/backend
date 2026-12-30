@@ -24,7 +24,7 @@ vi.mock("../../../lib/trpc", async () => {
   return {
     trpc: {
       useUtils: () => ({
-        connectors: { connections: { fetch: async () => undefined } },
+        connectors: { connections: { fetch: async () => h.state.connections } },
       }),
       connectors: connectorsTrpcDouble(() => h.state),
       preferences: codeHostTrpcDouble(codeHostDoubleState()),
@@ -40,6 +40,7 @@ import {
   useProviderConnect,
   type ProviderConnect,
 } from "./provider-connect";
+import { CONNECT_POLL_MS } from "../../(admin)/review/_lib/provide-connect";
 import { CONNECT_FRAME_TIMEOUT_MS } from "../../../lib/connect-frame";
 
 (
@@ -64,9 +65,11 @@ const ORIGIN = "https://connect.synap.live";
 let latest: ProviderConnect | null = null;
 let changed = 0;
 let backs = 0;
+let hostAdd = false;
 function Host() {
   const connect = useProviderConnect("google-mail", {
     frame: true,
+    add: hostAdd,
     onChange: () => {
       changed += 1;
     },
@@ -148,6 +151,7 @@ beforeEach(() => {
   h.state.sessionAnswer = { connectLink: LINK };
   changed = 0;
   backs = 0;
+  hostAdd = false;
   vi.spyOn(window, "open").mockImplementation(() => null);
 });
 afterEach(() => {
@@ -256,6 +260,44 @@ describe("messages", () => {
         .querySelector<HTMLButtonElement>("[data-connect-frame-check]")!
         .click();
     });
+    expect(changed).toBe(1);
+  });
+
+  it("connect, not mirrored yet, then the broker's close: the wait goes on and the person goes back once the pod sees it", async () => {
+    await mount();
+    await press();
+    await post({ type: "connect", payload: { connectionId: "c1" } });
+    expect(document.body.textContent).toContain(
+      "this pod doesn’t see the account yet"
+    );
+    await post({ type: "close" });
+    expect(stateOf(), "close after connect ends nothing").toBe("waiting");
+    expect(document.body.textContent).not.toContain("was closed before");
+    h.state.providers = answer([row({ connected: true, connectionId: "c1" })]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONNECT_POLL_MS + 10);
+    });
+    expect(changed).toBe(1);
+  });
+
+  it("an add from an app whose install waits on an admin still goes back once this attempt's connection lands", async () => {
+    hostAdd = true;
+    h.state.connections = [{ provider: "google-mail", connectionId: "old" }];
+    h.state.providers = answer([row({ connected: true, connectionId: "old" })]);
+    await mount();
+    await press();
+    h.state.connections = [
+      { provider: "google-mail", connectionId: "old" },
+      { provider: "google-mail", connectionId: "new" },
+    ];
+    h.state.providers = answer([
+      row({
+        connected: false,
+        connectionId: "new",
+        pendingInstall: { proposalIds: ["p-1"] },
+      }),
+    ]);
+    await post({ type: "connect", payload: { connectionId: "new" } });
     expect(changed).toBe(1);
   });
 
