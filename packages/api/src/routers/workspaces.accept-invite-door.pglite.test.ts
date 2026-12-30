@@ -309,6 +309,75 @@ describe("Create account and join goes through the one accept door", () => {
       ])
     );
   });
+
+  it("a pod invite sends the member's access and reports when the CP linked Synap Cloud", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ok: true, cloudLinked: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+      )
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('eve-1', 'eve@example.com', 'Eve')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "eve@example.com",
+      role: "editor",
+    });
+    const eve = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "eve-1",
+      workspaceId: STUDIO,
+    } as never);
+    await expect(
+      eve.acceptInvite({ token: created.token })
+    ).resolves.toMatchObject({
+      status: "accepted",
+      type: "pod",
+      cloudLinked: true,
+    });
+    expect(lifecycleCalls()).toEqual([
+      expect.objectContaining({
+        inviteToken: created.token,
+        access: expect.objectContaining({ podRole: "member" }),
+      }),
+    ]);
+  });
+
+  it("a CP that fails or does not link leaves the join whole and no cloudLinked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 500 }))
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('fay-1', 'fay@example.com', 'Fay')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "fay@example.com",
+      role: "editor",
+    });
+    const fay = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "fay-1",
+      workspaceId: STUDIO,
+    } as never);
+    const result = await fay.acceptInvite({ token: created.token });
+    expect(result).toMatchObject({ status: "accepted", type: "pod" });
+    expect(result).not.toHaveProperty("cloudLinked");
+    expect(
+      await rowsOf(`select pod_role from pod_members where user_id = $1`, [
+        "fay-1",
+      ])
+    ).toEqual([{ pod_role: "member" }]);
+  });
 });
 
 describe("an invite of a type this version does not know gives nothing", () => {
