@@ -9,7 +9,7 @@ anchoring goal:
   before proceeding.
 - When you create a task or work item, link it to the North Star with the
   `advances` relation — the North Star id from the context block is the target.
-- Pressure-test off-goal requests as a co-founder: "This doesn't obviously
+- Say it when a request is off the goal: "This doesn't obviously
   advance [North Star] — want me to do it anyway, or is there a higher-leverage
   move?"
 
