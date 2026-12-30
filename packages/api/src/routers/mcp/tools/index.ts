@@ -132,6 +132,7 @@ const ASK_SUBJECT_KEY_WIRE = z
   .max(ASK_SUBJECT_KEY_MAX_CHARS)
   .regex(new RegExp(ASK_SUBJECT_KEY_PATTERN))
   .optional();
+import { SHOW_KINDS, SHOW_PLACES } from "../../../services/surfaces/show.js";
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
 import { TIMELINE_PRESETS } from "../handlers/timeline-window.js";
 
@@ -4369,6 +4370,40 @@ export function toolDefinitions() {
           .number()
           .optional()
           .describe("How many days of reads to show (1 to 30, default 30)."),
+      }),
+    }),
+    defineTool({
+      name: "synap_show_surface",
+      group: "build",
+      // Reads the one object through `scopedDb` before it shows it; it writes
+      // no data.
+      access: fence.SEAMED,
+      teaches: ["show_surface"],
+      repeatable: "showing again is a new intent",
+      annotations: {
+        title: "Show it on screen",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Open something on the person's own screen, now: their Synap desktop app opens it in a window, without taking their keyboard. Use it for a question, a plan or a result they must see now; one thing at a time, never on every turn, and still say the answer in your reply. It shows only what you can read, at most 5 a minute. Returns shown: sent_to_screen (not proof they saw it), no_screen (give them the link instead) or unknown.",
+      input: z.object({
+        kind: z
+          .enum(SHOW_KINDS)
+          .describe(
+            "What it is. marketplace = a package; place = a page of the pod."
+          ),
+        id: z
+          .string()
+          .describe(
+            `Its id; for cell its type key, for marketplace its slug, for place one of ${SHOW_PLACES.join(", ")}.`
+          ),
+        title: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("A few words for the window's title."),
       }),
     }),
     defineTool({

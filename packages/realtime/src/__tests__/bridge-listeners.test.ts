@@ -23,6 +23,7 @@ beforeAll(async () => {
   });
   setupBridge(io, httpServer, () => ({ documents: new Map() }));
   io.of("/presence").on("connection", (s) => {
+    s.data.desktop = s.handshake.auth.client === "desktop";
     void s.join(`user:${s.handshake.auth.userId}`);
     void s.join("workspace:w1");
   });
@@ -35,9 +36,9 @@ afterAll(async () => {
   await io.close();
 });
 
-async function open(userId: string): Promise<Socket> {
+async function open(userId: string, client?: string): Promise<Socket> {
   const socket = connect(`${base}/presence`, {
-    auth: { userId },
+    auth: { userId, client },
     transports: ["websocket"],
     reconnection: false,
   });
@@ -73,5 +74,35 @@ describe("GET /bridge/listeners", () => {
     dropped.io.engine.close();
     await gone();
     expect(await listed()).toEqual(["dropped"]);
+  });
+});
+
+describe("GET /bridge/screens", () => {
+  const screen = async (userId: string) =>
+    (
+      (await (
+        await fetch(`${base}/bridge/screens?userId=${userId}`, {
+          headers: { "x-bridge-secret": "s3cret" },
+        })
+      ).json()) as { screen: boolean }
+    ).screen;
+
+  it("refuses a caller without the bridge secret", async () => {
+    expect((await fetch(`${base}/bridge/screens?userId=a`)).status).toBe(401);
+  });
+
+  it("is true only while that user's desktop app is connected", async () => {
+    const tab = await open("ana");
+    const other = await open("bo", "desktop");
+    await vi.waitFor(async () => expect(await screen("bo")).toBe(true));
+    // A browser tab listens but opens nothing, and another person's app is not hers.
+    expect(await screen("ana")).toBe(false);
+    const app = await open("ana", "desktop");
+    await vi.waitFor(async () => expect(await screen("ana")).toBe(true));
+    app.io.engine.close();
+    // A lost transport may never come back: no longer a screen.
+    await vi.waitFor(async () => expect(await screen("ana")).toBe(false));
+    tab.disconnect();
+    other.disconnect();
   });
 });
