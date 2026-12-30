@@ -131,7 +131,11 @@ import {
 } from "../duplicates/find-duplicate-candidates.js";
 import { openLink } from "../../utils/deep-links.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
-import { captureGraphMemberVerdict } from "./capture-graph-governance.js";
+import {
+  assertCaptureMayBeFiled,
+  captureGraphMemberVerdict,
+  readCaptureSessionRule,
+} from "./capture-graph-governance.js";
 import {
   AGENT_PERSON_NOT_MEMBER,
   gateAdmitsWorkspace,
@@ -1339,6 +1343,13 @@ export async function submitCaptureGraph(
     // An agent key would auto-apply what the pod may only propose.
     throw new Error("A proposal the pod files carries no agent key.");
   }
+  // The session's rule, read ONCE (the single-write gate's reader): a TRIAL
+  // run's capture is refused whole before anything is read or filed, as its
+  // single writes are; a session whose writes are proposals decides below.
+  const sessionRule = input.agentUserId
+    ? await readCaptureSessionRule(input.sessionId, input.agentUserId)
+    : undefined;
+  if (sessionRule) assertCaptureMayBeFiled(sessionRule);
 
   // PROJECT NAME-REF (piece D). A plan may name a project instead of passing a
   // UUID. Resolve it here, at the submit boundary, with the SAME precedence as a
@@ -1932,7 +1943,7 @@ export async function submitCaptureGraph(
       userId,
       workspaceId,
       operations,
-      sessionId: input.sessionId ?? null,
+      ...(sessionRule ? { sessionRule } : {}),
     });
     memberReason = memberVerdict.reasonCode;
     const allAutoApprove = !memberVerdict.proposes;

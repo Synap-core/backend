@@ -38,13 +38,8 @@
 import type { Context, Next } from "hono";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
-import {
-  db,
-  focusSessions,
-  and,
-  eq,
-  runWithNamedSession,
-} from "@synap/database";
+import { runWithNamedSession } from "@synap/database";
+import { readSessionOwnership } from "../../../utils/session-governance.js";
 import { PG_UUID_RE } from "../rest/_codecs/_openapi.js";
 
 const logger = createLogger({ module: "hub-protocol-session" });
@@ -74,14 +69,7 @@ async function focusSessionOwnership(
   sessionId: string
 ): Promise<"owned" | "not-owned" | "unread"> {
   try {
-    const [row] = await db
-      .select({ id: focusSessions.id })
-      .from(focusSessions)
-      .where(
-        and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
-      )
-      .limit(1);
-    return row ? "owned" : "not-owned";
+    return await readSessionOwnership(userId, sessionId);
   } catch (err) {
     logger.warn(
       { err, sessionId },

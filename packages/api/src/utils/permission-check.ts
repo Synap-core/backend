@@ -2446,6 +2446,13 @@ async function evaluatePermission(
         : sessionGovernance && !opts.ignoreSessionForcePropose
           ? sessionGovernance.forceProposeWrites
           : false;
+    // The force is the SESSION's alone (no door forced it): the card says the
+    // session asks for approval (rung 2.1's own words), never the generic
+    // "Changes its kind".
+    const forcedBySession =
+      effectiveForcePropose &&
+      opts.forcePropose !== true &&
+      !isLooseningSettingsChange;
 
     // The slot this change claims, if its own name names a declared deliverable
     // exactly. Written onto the proposal (pending row AND auto-approve receipt)
@@ -2546,7 +2553,9 @@ async function evaluatePermission(
         forcePropose: effectiveForcePropose,
         ...(opts.forcedForMemberReason
           ? { forcedForMemberReason: opts.forcedForMemberReason }
-          : {}),
+          : forcedBySession
+            ? { forcedForMemberReason: "SESSION_ASKS_FIRST" }
+            : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,

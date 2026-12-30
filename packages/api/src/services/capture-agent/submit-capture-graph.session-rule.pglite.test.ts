@@ -168,6 +168,7 @@ const HUMAN = randomUUID();
 const AGENT = randomUUID();
 const FORCED = randomUUID();
 const OPEN = randomUUID();
+const TRIAL = randomUUID();
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -272,8 +273,9 @@ beforeAll(async () => {
   await q(
     `insert into focus_sessions (id, user_id, title, status, metadata)
      values ($1, $3, 'Visit report run', 'active', '{"governance":{"forceProposeWrites":true}}'::jsonb),
-            ($2, $3, 'Open run', 'active', '{}'::jsonb)`,
-    [FORCED, OPEN, HUMAN]
+            ($2, $3, 'Open run', 'active', '{}'::jsonb),
+            ($4, $3, 'Trial run', 'active', '{"trial":{}}'::jsonb)`,
+    [FORCED, OPEN, HUMAN, TRIAL]
   );
 
   // What the run works on: a company that is a lead at `new`, and a contact.
@@ -367,9 +369,12 @@ const leadStage = async () =>
   ).rows[0]!;
 const proposalRows = async () =>
   (
-    await q<{ id: string; status: string; session_id: string | null }>(
-      `select id, status, session_id from proposals`
-    )
+    await q<{
+      id: string;
+      status: string;
+      session_id: string | null;
+      governance_reason: string | null;
+    }>(`select id, status, session_id, governance_reason from proposals`)
   ).rows;
 
 describe("a capture follows the session's proposal rule", () => {
@@ -383,6 +388,8 @@ describe("a capture follows the session's proposal rule", () => {
       id: result.proposalId,
       status: "pending",
       session_id: FORCED,
+      // The card says why: the session asks, never "Changes its kind".
+      governance_reason: "SESSION_ASKS_FIRST",
     });
     // Nothing materialized: no note, the contact and the role untouched.
     expect(await notesTitled("Visit report — forced")).toBe(0);
@@ -449,5 +456,16 @@ describe("a capture follows the session's proposal rule", () => {
     expect((await proposalRows()).map((r) => r.status)).toEqual([
       "auto_approved",
     ]);
+  }, 120_000);
+
+  it("a TRIAL run's capture is refused whole: nothing filed, nothing applied", async () => {
+    await expect(
+      captureVisit(TRIAL, "Visit report — trial")
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/trial run/),
+    });
+    expect(await proposalRows()).toEqual([]);
+    expect(await notesTitled("Visit report — trial")).toBe(0);
   }, 120_000);
 });

@@ -280,8 +280,8 @@ beforeAll(async () => {
 
 const proposalsOf = async (sessionId: string) =>
   (
-    await q<{ id: string; status: string }>(
-      `select id, status from proposals where session_id = $1 and status = 'pending'`,
+    await q<{ id: string; status: string; governance_reason: string | null }>(
+      `select id, status, governance_reason from proposals where session_id = $1 and status = 'pending' order by created_at`,
       [sessionId]
     )
   ).rows;
@@ -293,7 +293,12 @@ describe("a session whose writes are proposals holds every write that names it b
       const answer = await write.send(FORCED, `forced-${what}`);
 
       expect(answer.body.status, JSON.stringify(answer.body)).toBe("proposed");
-      expect((await proposalsOf(FORCED)).length).toBe(before + 1);
+      const filed = await proposalsOf(FORCED);
+      expect(filed.length).toBe(before + 1);
+      // The card says why: the session asks, never "Changes its kind".
+      expect(new Set(filed.map((r) => r.governance_reason))).toEqual(
+        new Set(["SESSION_ASKS_FIRST"])
+      );
       expect(await write.applied(`forced-${what}`)).toBe(false);
     }, 120_000);
   }

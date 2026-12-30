@@ -24,6 +24,10 @@ import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 import { buildCaptureNarrativeSummary } from "../../../services/capture-agent/capture-narrative.js";
+import {
+  assertCaptureMayBeFiled,
+  readCaptureSessionRule,
+} from "../../../services/capture-agent/capture-graph-governance.js";
 import { loadRouteSuggestions } from "../../../services/routing/load-route-suggestions.js";
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
 import {
@@ -1930,6 +1934,20 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
       });
       if (denial) return c.json({ error: denial }, 403);
+      // A TRIAL run stages nothing either: refused here, before the source
+      // is written, as the capture core refuses the graph.
+      if (graphAgentUserId && graphSessionId) {
+        try {
+          assertCaptureMayBeFiled(
+            await readCaptureSessionRule(graphSessionId, graphAgentUserId)
+          );
+        } catch (err) {
+          return c.json(
+            { error: err instanceof Error ? err.message : "Refused" },
+            httpStatusForTrpcError(err)
+          );
+        }
+      }
     }
     const graphSources =
       graphRawText || graphRawUrl

@@ -69,8 +69,10 @@ vi.mock("../../utils/session-governance.js", () => ({
 }));
 
 import {
+  assertCaptureMayBeFiled,
   captureGraphMemberProposes,
   captureGraphMemberVerdict,
+  readCaptureSessionRule,
 } from "./capture-graph-governance.js";
 
 const decision = (properties: Record<string, unknown>) =>
@@ -179,8 +181,12 @@ describe("capture graph member governance follows the session's proposal rule", 
       reasonCode: "SCOPE_IDENTITY_CHANGE",
     });
     expect(h.readSession).toHaveBeenCalledWith("s-forced");
+    // The session's own words (rung 2.1), never "Changes its kind".
     expect(h.resolve).toHaveBeenCalledWith(
-      expect.objectContaining({ forcePropose: true })
+      expect.objectContaining({
+        forcePropose: true,
+        forcedForMemberReason: "SESSION_ASKS_FIRST",
+      })
     );
   });
 
@@ -205,5 +211,19 @@ describe("capture graph member governance follows the session's proposal rule", 
   it("an unreadable session proposes: unread is not 'no rule'", async () => {
     h.readSession.mockRejectedValue(new Error("db down"));
     expect((await inSession("s-unread")).proposes).toBe(true);
+  });
+
+  it("a trial run's session refuses the capture before anything is judged", async () => {
+    h.readSession.mockResolvedValue({
+      forceProposeWrites: false,
+      trial: true,
+      expectedOutputs: [],
+    });
+    const rule = await readCaptureSessionRule("s-trial", "agent-1");
+    expect(rule).toEqual({ forceProposeWrites: false, trial: true });
+    expect(() => assertCaptureMayBeFiled(rule)).toThrow(/trial run/);
+    expect(() =>
+      assertCaptureMayBeFiled({ forceProposeWrites: true, trial: false })
+    ).not.toThrow();
   });
 });

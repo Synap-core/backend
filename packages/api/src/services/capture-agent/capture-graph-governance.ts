@@ -27,6 +27,8 @@ import {
   type InitialStatusFloor,
 } from "../lifecycle/initial-status-floor.js";
 import { readSessionGovernanceContext } from "../../utils/session-governance.js";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "capture-graph-governance" });
@@ -77,30 +79,66 @@ type CaptureGraphGovernanceInput = {
    * The session the graph is written in. A session whose writes are proposals
    * (`forceProposeWrites`, read by the ONE session reader the single-write
    * gate uses) makes every member propose, so the whole graph is ONE proposal.
+   * Pass `sessionRule` instead when the caller already read it.
    */
   sessionId?: string | null;
+  sessionRule?: CaptureSessionRule;
 };
 
+/** What a capture's session says about the capture (the ONE session read). */
+export interface CaptureSessionRule {
+  /** Every write of the session is a proposal. */
+  forceProposeWrites: boolean;
+  /** A TRIAL run's session (the rule lab): nothing it writes may land. */
+  trial: boolean;
+}
+
 /**
- * Whether `sessionId`'s writes are proposals. An unread session is not "no
- * rule": the graph is filed for review, never applied on a guess (the floors
- * below fail the same way).
+ * Read the session a capture is written in, through the same reader the
+ * single-write gate uses. An unread session is not "no rule": the graph is
+ * filed for review, never applied on a guess (the floors below fail the same
+ * way). A trial stamp that cannot be read is not assumed: the graph then
+ * proposes, and a proposal of a trial run is still never applied unseen.
  */
-async function sessionForcesProposals(
+export async function readCaptureSessionRule(
   sessionId: string | null | undefined,
   agentUserId: string
-): Promise<boolean> {
-  if (!sessionId) return false;
+): Promise<CaptureSessionRule> {
+  if (!sessionId) return { forceProposeWrites: false, trial: false };
   try {
-    return (await readSessionGovernanceContext(sessionId)).forceProposeWrites;
+    const context = await readSessionGovernanceContext(sessionId);
+    return {
+      forceProposeWrites: context.forceProposeWrites,
+      trial: context.trial,
+    };
   } catch (err) {
     logger.warn(
       { err, sessionId, agentUserId },
       "capture governance: session unreadable — the graph proposes"
     );
-    return true;
+    return { forceProposeWrites: true, trial: false };
   }
 }
+
+/**
+ * A TRIAL run's capture is refused whole, as each single write of the run is
+ * (`checkPermissionOrPropose`): nothing filed, nothing applied.
+ */
+export function assertCaptureMayBeFiled(rule: CaptureSessionRule): void {
+  if (rule.trial) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: TRIAL_RUN_WRITE_REFUSED_REASON,
+    });
+  }
+}
+
+/**
+ * The engine's words for a force that is the session's own (rung 2.1 names
+ * it), so the card says the session asks for approval, never "Changes its
+ * kind". The single-write gate passes the same code.
+ */
+export const SESSION_FORCE_REASON = "SESSION_ASKS_FIRST" as const;
 
 /**
  * Whether ANY member of the graph would propose at its own door, and WHY: the
@@ -133,10 +171,10 @@ export async function captureGraphMemberVerdict(
   }
   // The session's proposal rule, judged by the engine itself (rung 2.1, as
   // the single-write gate passes it), so its words are the engine's too.
-  const forcePropose = await sessionForcesProposals(
-    input.sessionId,
-    input.agentUserId
-  );
+  const forcePropose = (
+    input.sessionRule ??
+    (await readCaptureSessionRule(input.sessionId, input.agentUserId))
+  ).forceProposeWrites;
   for (const key of keys) {
     const lifecycleMove =
       key.subjectType === "entity" &&
@@ -161,7 +199,9 @@ export async function captureGraphMemberVerdict(
         : {}),
       ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
       ...(lifecycleMove ? { lifecycleMove } : {}),
-      ...(forcePropose ? { forcePropose: true } : {}),
+      ...(forcePropose
+        ? { forcePropose: true, forcedForMemberReason: SESSION_FORCE_REASON }
+        : {}),
       // MCP is an agent WRITE door — prefer the agent's own metadata
       // autoApproveFor, falling back to the workspace override (chat-door rule).
       preferAgentMetadataAutoApproveFor: true,
@@ -190,7 +230,9 @@ export async function captureGraphMemberVerdict(
       workspaceId,
       subjectType: "document",
       action: "create",
-      ...(forcePropose ? { forcePropose: true } : {}),
+      ...(forcePropose
+        ? { forcePropose: true, forcedForMemberReason: SESSION_FORCE_REASON }
+        : {}),
       preferAgentMetadataAutoApproveFor: true,
     });
     if (gov.decision !== "execute") {

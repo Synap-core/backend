@@ -11,11 +11,16 @@
  *     run's whole capture follows the session's proposal rule as each single
  *     write already did.
  *
+ * And whose it is (`readSessionOwnership`): the Hub door refuses a session
+ * that is not the caller's, because the rule rides the session a write names.
+ *
  * Throws on a failed read: each caller says what an unread session means for
- * it (the gate degrades, the graph proposes).
+ * it (the gate degrades, the graph proposes, the Hub door refuses).
  */
-import { db, eq } from "@synap/database";
-import { focusSessions } from "@synap/database/schema";
+import { and, db, eq, focusSessions } from "@synap/database";
+// The governance read keys on the schema table exactly as the gate always
+// did (its suites stub `db.query.focusSessions` over it).
+import { focusSessions as focusSessionsTable } from "@synap/database/schema";
 import { trialStampOf } from "@synap/capability-gate";
 import type { ExpectedOutput } from "@synap/playbooks";
 
@@ -36,7 +41,7 @@ export async function readSessionGovernanceContext(
   sessionId: string
 ): Promise<SessionGovernanceContext> {
   const session = await db.query.focusSessions.findFirst({
-    where: eq(focusSessions.id, sessionId),
+    where: eq(focusSessionsTable.id, sessionId),
     columns: { metadata: true, expectedOutputs: true },
   });
   const governance = (session?.metadata as Record<string, unknown> | undefined)
@@ -48,4 +53,19 @@ export async function readSessionGovernanceContext(
       ? (session.expectedOutputs as ExpectedOutput[])
       : [],
   };
+}
+
+/** Is `sessionId` a session of `userId`? Any status: a closed one still is. */
+export async function readSessionOwnership(
+  userId: string,
+  sessionId: string
+): Promise<"owned" | "not-owned"> {
+  const [row] = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(
+      and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+    )
+    .limit(1);
+  return row ? "owned" : "not-owned";
 }
