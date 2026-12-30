@@ -146,6 +146,12 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+declare const SUPPORTED_LOCALES: readonly [
+	"en",
+	"fr"
+];
+/** A language Synap's chrome can be shown in. */
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
 /** One of the four verbs a grant UI offers. */
 export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
@@ -6660,6 +6666,16 @@ export type WorkspacePrimarySurface = {
 	title?: string;
 	viewId: string;
 };
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+	kind: string;
+	cell: string;
+}
 export interface WorkspaceLayoutConfig {
 	pinnedApps?: string[];
 	defaultView?: string;
@@ -6668,6 +6684,8 @@ export interface WorkspaceLayoutConfig {
 	 * to workspace home, descriptor = replace.
 	 */
 	primarySurface?: WorkspacePrimarySurface | null;
+	/** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+	kindPages?: WorkspaceKindPage[];
 	/**
 	 * Legacy compatibility value. Importers normalize it to a native
 	 * `primarySurface`; new definitions should not author this field.
@@ -42718,6 +42736,12 @@ export interface HoldResumeEvaluationState {
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
 }
+export interface PodContentLanguageChange {
+	by: string;
+	at: string;
+	from: Locale;
+	to: Locale;
+}
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
 	60,
@@ -75196,6 +75220,60 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	podContentLanguage: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				language: "en" | "fr";
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+	}>>;
 	podHealth: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -80180,7 +80258,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				workspaceId?: string | null | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererStatus;
 		}>;
@@ -87032,6 +87112,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						[x: string]: unknown;
 						primarySurface?: unknown;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 					} | undefined;
 					profileEntityBentoTemplates?: Record<string, unknown> | undefined;
 				};
@@ -87325,6 +87409,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						defaultApp?: string | null | undefined;
 						defaultView?: string | null | undefined;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 						pinnedApps?: string[] | undefined;
 						primarySurface?: unknown;
 						sidebarItems?: {

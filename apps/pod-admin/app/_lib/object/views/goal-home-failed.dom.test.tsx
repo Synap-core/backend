@@ -125,10 +125,14 @@ const FRAME: ObjectFrame = {
 
 let root: Root | null = null;
 let host: HTMLElement;
-const settle = (ms: number) =>
-  act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
-  });
+let client: QueryClient;
+/** Until nothing is read for a while (a loop never is: it stops at the cap). */
+async function settle() {
+  for (let quiet = 0, turns = 0; quiet < 6 && turns < 250; turns++) {
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    quiet = client.isFetching() === 0 ? quiet + 1 : 0;
+  }
+}
 
 beforeEach(() => {
   h.asked = 0;
@@ -136,6 +140,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  client = new QueryClient();
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -145,12 +150,12 @@ afterEach(() => {
 const open = async () => {
   act(() =>
     root!.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <GoalObject id={h.GOAL} frame={FRAME} />
       </QueryClientProvider>
     )
   );
-  await settle(300);
+  await settle();
 };
 
 describe("a goal's Home that could not be read", () => {
@@ -165,7 +170,7 @@ describe("a goal's Home that could not be read", () => {
       (b) => b.textContent === VERSIONS_EN["page.retry"]
     );
     act(() => again!.click());
-    await settle(300);
+    await settle();
     expect(host.textContent).not.toContain(VERSIONS_EN["page.unread"]);
     expect(host.textContent).toContain("Done when");
   });
