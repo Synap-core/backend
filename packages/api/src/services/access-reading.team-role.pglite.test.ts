@@ -149,7 +149,8 @@ describe("the access reading names the team role a seat holds", () => {
     // An owner narrows Editor to seeing (within its seed, as the write door
     // allows): a plain editor then reads See, never Change.
     await q(
-      `update grant_roles set permissions = $1::text[] where system_key = 'editor'`,
+      // The edit is marked, as the write door marks it (`edited_at`).
+      `update grant_roles set permissions = $1::text[], edited_at = now() where system_key = 'editor'`,
       [["entity.*.read", "document.read", "view.read"]]
     );
     const editor = await levelsOf(EDITOR, JOBS);

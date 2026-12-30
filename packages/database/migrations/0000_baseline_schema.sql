@@ -184,6 +184,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("toke
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "project_id" uuid;
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_type" text;
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_id" uuid;
+-- 0608: the team role an invite gives (NULL: its `role` alone).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "team_role_id" uuid;
 CREATE INDEX IF NOT EXISTS "invites_project_id_idx"
   ON "invites" ("project_id") WHERE "project_id" IS NOT NULL;
 
@@ -5921,6 +5923,9 @@ ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "cannot_see" text[];
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_slug" text;
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "template_key" text;
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "came_from" text;
+-- 0607: a default row's explicit edit; NULL = it holds its member role's
+-- permissions as the code says (its stored copy is not read).
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "edited_at" timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_system_key_uniq"
   ON "grant_roles" ("system_key");
 DO $$ BEGIN

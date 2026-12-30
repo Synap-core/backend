@@ -19,14 +19,14 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
 const {
-  verifyPermissionMock,
+  teamRoleAllowsMock,
   resolveGovernanceMock,
   insertValuesMock,
   insertPendingProposalMock,
   deriveProjectIdMock,
   probeRowsMock,
 } = vi.hoisted(() => ({
-  verifyPermissionMock: vi.fn(async () => ({ allowed: true })),
+  teamRoleAllowsMock: vi.fn(async () => ({ allowed: true })),
   // The shared ladder is mocked at its own subpath so these tests exercise the
   // RECEIPT, not the policy engine (which has its own suites).
   // Typed to the FULL verdict union, not inferred from the first value: `as const`
@@ -68,7 +68,7 @@ vi.mock("@synap/database", (importOriginal) =>
     users: { id: "users.id" },
     workspaces: { id: "workspaces.id" },
     proposals: { id: "id", targetType: "targetType", targetId: "targetId" },
-    verifyPermission: verifyPermissionMock,
+    teamRoleAllows: teamRoleAllowsMock,
     ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
     insertPendingProposal: insertPendingProposalMock,
     deriveProposalProjectId: deriveProjectIdMock,
@@ -118,7 +118,7 @@ const WRITE = {
 beforeEach(() => {
   vi.clearAllMocks();
   __resetAutomationAutoApproveReceipts();
-  verifyPermissionMock.mockResolvedValue({ allowed: true });
+  teamRoleAllowsMock.mockResolvedValue({ allowed: true });
   resolveGovernanceMock.mockResolvedValue({ decision: "execute" });
   insertPendingProposalMock.mockResolvedValue({
     proposal: { id: "proposal-1" },

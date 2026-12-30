@@ -21,13 +21,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockInsertPendingProposal,
   mockValues,
   selectRows,
 } = vi.hoisted(() => ({
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn(),
+  mockTeamRoleAllows: vi.fn(),
   mockInsertPendingProposal: vi.fn(),
   mockValues: vi.fn(),
   // What every `select(...).limit()` resolves to — the RBAC branches read the
@@ -87,7 +87,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
   };
 });
 
@@ -144,7 +144,7 @@ describe("system-written reasoning is not stored as the proposer's", () => {
 
   describe("RBAC role-exceed", () => {
     beforeEach(() => {
-      mockVerifyPermission.mockResolvedValue({
+      mockTeamRoleAllows.mockResolvedValue({
         allowed: false,
         reason: "Insufficient permissions",
         role: "editor",
@@ -189,7 +189,7 @@ describe("system-written reasoning is not stored as the proposer's", () => {
   });
 
   it("no reasoning on a plain propose ⇒ no placeholder stored", async () => {
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     selectRows.current = [];
     const perm = await checkPermissionOrPropose(
       write({

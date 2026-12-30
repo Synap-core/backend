@@ -559,7 +559,8 @@ declare const ROLE_ACTS: readonly [
 	"comment.create",
 	"session.start",
 	"ask.answer",
-	"proposal.approve"
+	"proposal.approve",
+	"space.manage"
 ];
 export type RoleAct = (typeof ROLE_ACTS)[number];
 /** A role's answers, by act. An act it does not name takes its base's. */
@@ -20413,7 +20414,10 @@ export interface TeamRoleView {
 	base: MemberRole;
 	acts: TeamRoleActs;
 	systemKey: TeamRoleSystemKey | null;
+	/** What it holds (`heldPermissions`): a default row's from the code unless edited. */
 	permissions: string[];
+	/** A default row an owner or admin edited (`edited_at`); false otherwise. */
+	edited: boolean;
 }
 /** Where a seat is: the pod, a space or a project, with its name. */
 export type SeatPlace = {
@@ -88453,12 +88457,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		createInvite: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				email: string;
-				role: "admin" | "editor" | "viewer";
+				role?: "admin" | "editor" | "viewer" | undefined;
+				teamRoleId?: string | undefined;
 				type: "workspace";
 				workspaceId: string;
 			} | {
 				email: string;
 				role?: "admin" | "editor" | "viewer" | undefined;
+				teamRoleId?: string | undefined;
 				type: "pod";
 			};
 			meta: object;
@@ -88603,6 +88609,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				teamRoleId: string | null;
 				type: InviteType;
 				workspaceId: string | null;
 			}[];
@@ -88643,6 +88650,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				teamRoleId: string | null;
 				token: string;
 				type: InviteType;
 				workspace: {

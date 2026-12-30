@@ -8,12 +8,13 @@ import {
   or,
   personOfOwner,
   runWithApprovedAct,
-  verifyPermission,
+  teamRoleAllows,
 } from "@synap/database";
 import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import { podAdminRolesOf } from "../../utils/workspace-role.js";
 import { approvalPolicyOf, approverSeatRoles } from "./who-may-approve.js";
+import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 
 /** The acts on a record: approving one replays its door as the approver. */
 const RECORD_TARGETS = ["entity", "facet", "relation"];
@@ -135,14 +136,14 @@ export async function runApprovedAct<T>(
   )
     return run();
 
-  const own = await verifyPermission({
+  const own = await teamRoleAllows({
     db,
     userId,
-    workspace: { id: proposal.workspaceId },
+    workspaceId: proposal.workspaceId,
     // A pack holds updates.
-    requiredPermission: requiredPermissionFor(
-      action === "update_pack" ? "update" : action
-    ),
+    act: ACT_OF_PERMISSION[
+      requiredPermissionFor(action === "update_pack" ? "update" : action)
+    ],
   });
   // The record's owner decides by their own right, with no seat in the
   // request's space: the act replays outside it (`approverSeat`), and the door

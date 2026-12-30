@@ -38,7 +38,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
-import { verifyPermission } from "@synap/database";
+import { teamRoleAllows } from "@synap/database";
 import { randomUUID } from "crypto";
 import { auditLog } from "../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
@@ -470,11 +470,11 @@ export const agentUsersRouter = router({
       } else if (input.template === "twin") {
         // Any workspace member can request their own twin.
         // Admins: always allowed. Members: requires allowSelfServiceTwin governance setting.
-        const memberPerm = await verifyPermission({
+        const memberPerm = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: input.workspaceId! },
-          requiredPermission: "read",
+          workspaceId: input.workspaceId!,
+          act: null,
         });
         if (!memberPerm.allowed) {
           throw new TRPCError({
@@ -483,11 +483,11 @@ export const agentUsersRouter = router({
           });
         }
 
-        const adminPerm = await verifyPermission({
+        const adminPerm = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: input.workspaceId! },
-          requiredPermission: "manage",
+          workspaceId: input.workspaceId!,
+          act: "space.manage",
         });
 
         if (!adminPerm.allowed) {
@@ -508,11 +508,11 @@ export const agentUsersRouter = router({
         }
       } else {
         // assistant / custom: only admins
-        const perm = await verifyPermission({
+        const perm = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: input.workspaceId! },
-          requiredPermission: "manage",
+          workspaceId: input.workspaceId!,
+          act: "space.manage",
         });
         if (!perm.allowed) {
           throw new TRPCError({
@@ -876,11 +876,11 @@ export const agentUsersRouter = router({
         });
       }
       // Caller must be owner or admin
-      const perm = await verifyPermission({
+      const perm = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: input.workspaceId },
-        requiredPermission: "manage",
+        workspaceId: input.workspaceId,
+        act: "space.manage",
       });
 
       if (!perm.allowed) {
@@ -1629,11 +1629,11 @@ export const agentUsersRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       // Caller must be owner or admin
-      const perm = await verifyPermission({
+      const perm = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: input.workspaceId },
-        requiredPermission: "manage",
+        workspaceId: input.workspaceId,
+        act: "space.manage",
       });
 
       if (!perm.allowed) {

@@ -80,6 +80,7 @@ import {
   apiKeys,
   users,
   invites,
+  grantRoles,
   inviteAcceptances,
   syncGeneration,
 } from "@synap/database/schema";
@@ -142,6 +143,8 @@ beforeAll(async () => {
     apiKeys,
     users,
     invites,
+    // An invite reads the team role it gives (0608).
+    grantRoles,
     inviteAcceptances,
     syncGeneration,
   ])

@@ -1,70 +1,36 @@
 /**
- * Permission System - Dynamic Multi-Level Access Control
+ * WHO MAY DO WHAT IN A SPACE: the person's seat, and what the team role it
+ * holds answers (0597; founder, 29 Dec 2026). There is no second table: what
+ * a member role may do is its default row's answers (`defaultRoleAnswer`,
+ * `@synap-core/types/grants`), and a row the pod edited answers instead.
  *
- * Works for both workspaces AND projects with same code.
- * Implements 3-level permission checking:
- * 1. Membership check (is user in workspace/project?)
- * 2. Role-based permissions (what can this role do?)
- * 3. Resource-level checks (optional: specific resource access)
+ * 1. A seat in the space (an agent: its person's, `membershipHolderIds`).
+ * 2. What the role the nearest seat holds answers for the act
+ *    (`roleAnswerOf`): only "goes ahead" allows it here. "Asks first" is
+ *    for a door that can ask (the gate files a request); every other door
+ *    refuses it.
  */
 
+import {
+  defaultRoleAnswer,
+  stricterAnswer,
+  type RoleAct,
+  type RoleAnswer,
+} from "@synap-core/types/grants";
 import { membershipHolderIds } from "./owner-person.js";
+import { roleAnswerOf } from "./team-roles.js";
 
 // ============================================================================
 // Types
 // ============================================================================
 
 export type UserRole = "owner" | "admin" | "editor" | "viewer";
-export type PermissionType = "read" | "write" | "delete" | "manage" | "invite";
 export type ContextType = "workspace" | "project";
 
 export interface MembershipContext {
   type: ContextType;
   id: string; // workspaceId or projectId
   userId: string;
-}
-
-export interface PermissionCheckParams {
-  db: any; // Database instance
-  userId: string;
-  workspace?: {
-    id: string;
-  };
-  project?: {
-    ids?: string[]; // Resource can be in multiple projects
-  };
-  requiredPermission: PermissionType;
-  /** An agent acts through `userId` (its person): roles capped at editor. */
-  asAgent?: boolean;
-}
-
-export interface PermissionResult {
-  allowed: boolean;
-  reason?: string;
-  role?: UserRole;
-  context?: "workspace" | "project";
-}
-
-// ============================================================================
-// Role Permission Matrix
-// ============================================================================
-
-const ROLE_PERMISSIONS: Record<UserRole, PermissionType[]> = {
-  owner: ["read", "write", "delete", "manage", "invite"],
-  admin: ["read", "write", "manage", "invite"], // Can manage but not delete
-  editor: ["read", "write"],
-  viewer: ["read"],
-};
-
-/**
- * Check if a role has a specific permission
- */
-export function hasRolePermission(
-  role: UserRole,
-  requiredPermission: PermissionType
-): boolean {
-  const allowedPermissions = ROLE_PERMISSIONS[role];
-  return allowedPermissions.includes(requiredPermission);
 }
 
 // ============================================================================
@@ -88,6 +54,21 @@ function roleOfRow(
   return member.userId === userId ? role : agentRoleCap(role);
 }
 
+/** The seat `userId` holds in a space: its own, or (an agent) its person's. */
+async function workspaceSeat(
+  db: any,
+  workspaceId: string,
+  userId: string
+): Promise<{ role: string; userId: string } | undefined> {
+  return db.query.workspaceMembers.findFirst({
+    where: (members: any, { eq, and, inArray }: any) =>
+      and(
+        eq(members.workspaceId, workspaceId),
+        inArray(members.userId, membershipHolderIds(userId))
+      ),
+  });
+}
+
 /**
  * Generic membership check - works for both workspaces and projects. An agent
  * holds no membership: it is checked through its person's
@@ -98,14 +79,7 @@ export async function getMembership(
   context: MembershipContext
 ): Promise<{ role: UserRole } | null> {
   if (context.type === "workspace") {
-    const member = await db.query.workspaceMembers.findFirst({
-      where: (members: any, { eq, and, inArray }: any) =>
-        and(
-          eq(members.workspaceId, context.id),
-          inArray(members.userId, membershipHolderIds(context.userId))
-        ),
-    });
-
+    const member = await workspaceSeat(db, context.id, context.userId);
     return member ? { role: roleOfRow(member, context.userId) } : null;
   }
 
@@ -166,173 +140,83 @@ export async function getProjectMembership(
 }
 
 // ============================================================================
-// Combined Permission Check (3-Level System)
+// The one role check
 // ============================================================================
 
 /**
- * Check permissions with project-first hierarchy:
- *
- * When projectId is provided:
- * 1. Check workspace membership (required for all)
- * 2. Check project membership and role (takes precedence)
- * 3. Workspace owners bypass project membership requirement
- *
- * When no projectId:
- * 1. Check workspace membership
- * 2. Check workspace role permissions
+ * The reason given to somebody who holds no seat in the space; the gate
+ * compares it (`WORKSPACE_MEMBERSHIP_MISS`, api `permission-check.ts`).
  */
-export async function verifyPermission(
-  params: PermissionCheckParams
-): Promise<PermissionResult> {
-  const { db, userId, workspace, project, requiredPermission, asAgent } =
-    params;
+const WORKSPACE_MEMBERSHIP_MISS = "User is not a member of this workspace";
 
-  // ========================================================================
-  // Level 1: Workspace Membership Check (ALWAYS REQUIRED)
-  // ========================================================================
-
-  if (!workspace?.id) {
-    return {
-      allowed: false,
-      reason: "No workspace context provided",
-    };
-  }
-
-  const found = await getWorkspaceMembership(db, workspace.id, userId);
-  const workspaceMember =
-    found && asAgent ? { role: agentRoleCap(found.role) } : found;
-
-  if (!workspaceMember) {
-    return {
-      allowed: false,
-      reason: "User is not a member of this workspace",
-      context: "workspace",
-    };
-  }
-
-  // ========================================================================
-  // Level 2: Project-First Logic (when resource has projectId)
-  // ========================================================================
-
-  if (project?.ids && project.ids.length > 0) {
-    const projectFound = await getProjectMembership(db, project.ids, userId);
-    const projectMember =
-      projectFound && asAgent
-        ? { ...projectFound, role: agentRoleCap(projectFound.role) }
-        : projectFound;
-
-    // User is a member of the project - use project role (takes precedence)
-    if (projectMember) {
-      const hasProjectPermission = hasRolePermission(
-        projectMember.role,
-        requiredPermission
-      );
-
-      if (hasProjectPermission) {
-        return {
-          allowed: true,
-          role: projectMember.role,
-          context: "project",
-        };
-      } else {
-        return {
-          allowed: false,
-          reason: `Insufficient project permissions (role: ${projectMember.role})`,
-          role: projectMember.role,
-          context: "project",
-        };
-      }
-    }
-
-    // User is NOT a project member
-    // Special case: Workspace owners can access all projects
-    if (workspaceMember.role === "owner") {
-      const hasOwnerPermission = hasRolePermission(
-        workspaceMember.role,
-        requiredPermission
-      );
-
-      if (hasOwnerPermission) {
-        return {
-          allowed: true,
-          role: workspaceMember.role,
-          context: "workspace", // Owner bypass
-        };
-      }
-    }
-
-    // Not in project and not workspace owner
-    return {
-      allowed: false,
-      reason: "User is not a member of any of the resource's projects",
-      role: workspaceMember.role,
-      context: "project",
-    };
-  }
-
-  // ========================================================================
-  // Level 3: Workspace-Only (no project context)
-  // ========================================================================
-
-  const hasWorkspacePermission = hasRolePermission(
-    workspaceMember.role,
-    requiredPermission
-  );
-
-  if (!hasWorkspacePermission) {
-    return {
-      allowed: false,
-      reason: `Insufficient workspace permissions (role: ${workspaceMember.role})`,
-      role: workspaceMember.role,
-      context: "workspace",
-    };
-  }
-
-  return {
-    allowed: true,
-    role: workspaceMember.role,
-    context: "workspace",
-  };
+export interface TeamRoleCheck {
+  db: any; // Database instance
+  /** The person (an agent's person when `asAgent`). */
+  userId: string;
+  /** The space; none is refused (there is no role to ask). */
+  workspaceId: string | null | undefined;
+  /**
+   * The act asked (`ACT_OF_PERMISSION` names the act of an old level); null
+   * to ask only for a seat: reading, which every seat may.
+   */
+  act: RoleAct | null;
+  /** An agent acts through `userId` (its person): never past an editor. */
+  asAgent?: boolean;
 }
 
-// ============================================================================
-// Convenience Wrappers (for backward compatibility with existing code)
-// ============================================================================
-
-/**
- * Check if user can perform write operations
- */
-export async function canEdit(
-  db: any,
-  workspaceId: string,
-  userId: string,
-  projectIds?: string[]
-): Promise<boolean> {
-  const result = await verifyPermission({
-    db,
-    userId,
-    workspace: { id: workspaceId },
-    project: projectIds ? { ids: projectIds } : undefined,
-    requiredPermission: "write",
-  });
-
-  return result.allowed;
+export interface TeamRoleCheckResult {
+  allowed: boolean;
+  reason?: string;
+  /** The seat's member role (an agent's, capped at editor). */
+  role?: UserRole;
+  /** What the role answered; absent for a seat-only ask or no seat. */
+  answer?: RoleAnswer;
 }
 
 /**
- * Check if user can manage (owner-level)
+ * THE role check of a space: may `userId` do `act` in `workspaceId`? A seat
+ * there first; then the answer of the team role the nearest seat holds (its
+ * own, else its base's default; an owner goes ahead). Allowed only when it
+ * goes ahead.
+ *
+ * An agent is asked through its person and never goes further than its
+ * person's answer, nor than an editor's default (`agentRoleCap`): the
+ * stricter of the two answers.
+ *
+ * A failed read THROWS: it is never a refusal or an allowance.
  */
-export async function canManage(
-  db: any,
-  workspaceId: string,
-  userId: string
-): Promise<boolean> {
-  const result = await verifyPermission({
-    db,
-    userId,
-    workspace: { id: workspaceId },
-    requiredPermission: "manage",
-  });
+export async function teamRoleAllows(
+  check: TeamRoleCheck
+): Promise<TeamRoleCheckResult> {
+  const { db, userId, workspaceId, act } = check;
+  if (!workspaceId)
+    return { allowed: false, reason: "No workspace context provided" };
+  const seat = await workspaceSeat(db, workspaceId, userId);
+  if (!seat) return { allowed: false, reason: WORKSPACE_MEMBERSHIP_MISS };
+  // An agent id given as `userId` holds its person's seat: an agent too.
+  const asAgent = !!check.asAgent || seat.userId !== userId;
+  const seatRole = seat.role as UserRole;
+  const role = asAgent ? agentRoleCap(seatRole) : seatRole;
+  if (act === null) return { allowed: true, role };
 
-  return result.allowed;
+  let answer: RoleAnswer;
+  if (seatRole === "owner" && !asAgent) {
+    // An owner is never limited (`roleAnswer`): no row to read.
+    answer = "goes_ahead";
+  } else {
+    const held = await roleAnswerOf(db, act, userId, { workspaceId });
+    // The seat was found above: no answer is a disagreement, never a right.
+    if (!held) return { allowed: false, reason: WORKSPACE_MEMBERSHIP_MISS };
+    answer = asAgent
+      ? stricterAnswer(held.answer, defaultRoleAnswer("editor", act))
+      : held.answer;
+  }
+  return answer === "goes_ahead"
+    ? { allowed: true, role, answer }
+    : {
+        allowed: false,
+        role,
+        answer,
+        reason: `Insufficient workspace permissions (role: ${role})`,
+      };
 }

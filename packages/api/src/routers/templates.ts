@@ -22,7 +22,7 @@ import {
   isNotNull,
   type SQL,
   entityTemplates,
-  verifyPermission,
+  teamRoleAllows,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { auditLog } from "../utils/audit-log.js";
@@ -251,11 +251,11 @@ export const templatesRouter = router({
 
       // Check permissions - workspace templates require editor, personal require ownership
       if (existing.workspaceId) {
-        const permResult = await verifyPermission({
+        const permResult = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: existing.workspaceId },
-          requiredPermission: "write",
+          workspaceId: existing.workspaceId,
+          act: "record.change",
         });
         if (!permResult.allowed)
           throw new TRPCError({
@@ -321,11 +321,11 @@ export const templatesRouter = router({
 
       // Workspace templates require editor role, personal require ownership
       if (template.workspaceId) {
-        const permResult = await verifyPermission({
+        const permResult = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: template.workspaceId },
-          requiredPermission: "write",
+          workspaceId: template.workspaceId,
+          act: "record.change",
         });
         if (!permResult.allowed)
           throw new TRPCError({
@@ -434,11 +434,11 @@ export const templatesRouter = router({
 
       // Check permissions
       if (template.workspaceId) {
-        const permResult = await verifyPermission({
+        const permResult = await teamRoleAllows({
           db,
           userId: ctx.userId,
-          workspace: { id: template.workspaceId },
-          requiredPermission: "write",
+          workspaceId: template.workspaceId,
+          act: "record.change",
         });
         if (!permResult.allowed)
           throw new TRPCError({

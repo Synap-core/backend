@@ -20,7 +20,7 @@
  *  - junction (a space within a project): one board, the space's members.
  *
  * ACCESS (never wider than the place): the space must be readable
- * (`verifyPermission` read) and the project visible (`loadVisibleProject`, the
+ * (`teamRoleAllows` read) and the project visible (`loadVisibleProject`, the
  * one single-project floor); MAKING the board needs the place's write floor
  * (`mayMakePlaceBoard`), a reader of a place with no board is told "none"; a project's existing board must also be readable
  * by the caller through the views floor (exposed to the project, read by its
@@ -52,7 +52,7 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   isUniqueViolation,
-  verifyPermission,
+  teamRoleAllows,
   getRequestGrant,
 } from "@synap/database";
 import { storage } from "@synap/storage";
@@ -182,11 +182,11 @@ async function assertPlaceReadable(
     );
   }
   if (workspaceId) {
-    const perm = await verifyPermission({
+    const perm = await teamRoleAllows({
       db,
       userId,
-      workspace: { id: workspaceId },
-      requiredPermission: "read",
+      workspaceId,
+      act: null,
     });
     if (!perm.allowed) {
       throw new ScopedBoardError(
@@ -225,11 +225,11 @@ async function mayMakePlaceBoard(
   const { workspaceId, projectId } = boardPlaceScope(place);
   const writesSpace = async (id: string) =>
     (
-      await verifyPermission({
+      await teamRoleAllows({
         db,
         userId,
-        workspace: { id },
-        requiredPermission: "write",
+        workspaceId: id,
+        act: "record.change",
       })
     ).allowed;
   if (workspaceId && !(await writesSpace(workspaceId))) return false;

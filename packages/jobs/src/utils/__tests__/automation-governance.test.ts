@@ -2,14 +2,14 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
 // Boundary mocks. checkAutomationWriteOrPropose is thin orchestration over
-// RBAC (verifyPermission) + the agent policy decision (decideAgentPolicy) +
+// RBAC (teamRoleAllows) + the agent policy decision (decideAgentPolicy) +
 // the proposal insert. This test proves proposeAutomationWrite (private,
 // reached only via the "propose" verdict branch) stamps `sessionId` onto the
 // created proposal row when the caller passes one — the new provenance wiring
 // added so every non-playbook automation run's proposals group under the
 // run's focus session.
 const {
-  verifyPermissionMock,
+  teamRoleAllowsMock,
   decideAgentPolicyMock,
   selectQueue,
   insertPendingProposalMock,
@@ -25,7 +25,7 @@ const {
     })
   );
   return {
-    verifyPermissionMock: vi.fn(async () => ({ allowed: true })),
+    teamRoleAllowsMock: vi.fn(async () => ({ allowed: true })),
     decideAgentPolicyMock: vi.fn(() => ({
       verdict: "propose" as const,
       reason: "default propose",
@@ -66,7 +66,7 @@ vi.mock("@synap/database", (importOriginal) =>
     eq: vi.fn(),
     users: { id: "users.id" },
     workspaces: { id: "workspaces.id" },
-    verifyPermission: verifyPermissionMock,
+    teamRoleAllows: teamRoleAllowsMock,
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: insertPendingProposalMock,
     findExistingPendingDuplicate: findExistingPendingDuplicateMock,
@@ -106,8 +106,8 @@ vi.mock("@synap/governance-policy", async (importOriginal) => ({
 import { checkAutomationWriteOrPropose } from "../automation-governance.js";
 
 beforeEach(() => {
-  verifyPermissionMock.mockClear();
-  verifyPermissionMock.mockResolvedValue({ allowed: true });
+  teamRoleAllowsMock.mockClear();
+  teamRoleAllowsMock.mockResolvedValue({ allowed: true });
   decideAgentPolicyMock.mockClear();
   decideAgentPolicyMock.mockReturnValue({
     verdict: "propose",

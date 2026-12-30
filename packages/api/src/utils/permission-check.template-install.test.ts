@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   gov: vi.fn(),
-  verifyPermission: vi.fn(),
+  teamRoleAllows: vi.fn(),
   insertPendingProposal: vi.fn(),
   values: vi.fn(),
   settings: {} as Record<string, unknown>,
@@ -76,7 +76,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: h.verifyPermission,
+    teamRoleAllows: h.teamRoleAllows,
   };
 });
 
@@ -140,7 +140,7 @@ beforeEach(() => {
     proposal: { id: "proposal-1" },
     deduped: false,
   });
-  h.verifyPermission.mockResolvedValue({ allowed: true, role: "owner" });
+  h.teamRoleAllows.mockResolvedValue({ allowed: true, role: "owner" });
   h.gov.mockResolvedValue({
     decision: "propose",
     reason: "An agent installs a template.",
@@ -194,7 +194,7 @@ describe("a person's template install", () => {
   });
 
   it("a person who may not write at all is still refused, not filed", async () => {
-    h.verifyPermission.mockResolvedValue({
+    h.teamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });

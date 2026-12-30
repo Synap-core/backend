@@ -90,6 +90,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    // The role check (its own suites test it): an editor, who writes.
+    teamRoleAllows: vi.fn(async () => ({
+      allowed: true,
+      role: "editor",
+      answer: "goes_ahead",
+    })),
     db: mockDb,
     getDb: mockGetDb,
     and: vi.fn((...c: unknown[]) => ({ and: c })),

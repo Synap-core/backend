@@ -403,6 +403,50 @@ describe("asking: one request, nothing removed", () => {
     ).toMatchObject({ spaces: [], synced: null });
   });
 
+  it("what the default Admin row answers for deleting decides what an admin's AI may ask to remove", async () => {
+    // A space somebody else owns, where the person is an admin.
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Partners', $2)`,
+      [space, OTHER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'admin')`,
+      [space, OWNER]
+    );
+    const admins = (await seed(1, { owner: OTHER, space }))[0]!;
+    // CONTROL: a record of their own in no space is always theirs to ask for.
+    const loose = (await seed(1))[0]!;
+    const adminRowSays = async (said: string | null) => {
+      await q(`delete from grant_roles where system_key = 'admin'`);
+      await q(
+        `insert into grant_roles (scope, name, permissions, for_people, system_key, base, acts, came_from)
+         values ('pod', 'Admin', array['*'], true, 'admin', 'admin', $1::jsonb, 'system')`,
+        [JSON.stringify(said ? { "record.delete": said } : {})]
+      );
+    };
+    const notTheirs = (filed: Filed) =>
+      filed.leftOut.find((l) => /role/.test(l.reason))?.ids ?? [];
+
+    try {
+      // The default row asks first: an AI asks only for what its person may
+      // do alone, so the record is left out.
+      await adminRowSays(null);
+      const asking = await ask([admins, loose]);
+      expect(asking).toMatchObject({ status: "proposed", count: 1 });
+      expect(notTheirs(asking)).toEqual([admins]);
+
+      // The pod edits the Admin row: an admin deletes without asking. The
+      // same request now holds the record.
+      await adminRowSays("goes_ahead");
+      const goes = await ask([admins, loose]);
+      expect(goes).toMatchObject({ status: "proposed", count: 2 });
+      expect(notTheirs(goes)).toEqual([]);
+    } finally {
+      await q(`delete from grant_roles where system_key = 'admin'`);
+    }
+  });
+
   it("files nothing when no record can be asked for", async () => {
     const filed = await ask([randomUUID()]);
     expect(filed).toMatchObject({ status: "nothing_to_remove", count: 0 });

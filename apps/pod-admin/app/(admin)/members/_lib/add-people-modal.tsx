@@ -14,6 +14,8 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
+  Select,
+  SelectItem,
   Spinner,
 } from "@heroui/react";
 import { Check, Copy, Mail } from "lucide-react";
@@ -22,26 +24,18 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
 import { en, fr } from "./copy";
 import { podInviteSentence } from "./pod-invite-words";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
+import { podRoleName } from "../../../_lib/access/roles";
+import {
+  inviteRoleOptions,
+  type PickerRole,
+} from "../../../_lib/access/team-role-options";
 
 const CATALOGS = { en, fr };
-
-const ROLE_OPTIONS: Array<{
-  key: "admin" | "editor" | "viewer";
-  label: string;
-  hint: string;
-}> = [
-  {
-    key: "admin",
-    label: "Admin",
-    hint: "Full access in the spaces they join",
-  },
-  { key: "editor", label: "Editor", hint: "Can read and write content" },
-  { key: "viewer", label: "Viewer", hint: "Read-only access" },
-];
 
 type InviteResultItem = {
   token: string;
@@ -68,7 +62,11 @@ export function AddPeopleModal({
 }) {
   const t = useT(CATALOGS);
   const [email, setEmail] = useState(initialEmail);
-  const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
+  // The team role the invite gives (0608): none picked is Member, the pod's
+  // default; the pod refuses one wider than the inviter's own.
+  const [teamRoleId, setTeamRoleId] = useState<string | null>(null);
   const [scope, setScope] = useState<"pod" | "workspaces">(
     spaceId || initialEmail ? "workspaces" : "pod"
   );
@@ -108,6 +106,21 @@ export function AddPeopleModal({
     [wsQuery.data, excludeSpaceIds]
   );
 
+  const rolesQuery = trpc.grantRoles.list.useQuery(undefined, {
+    enabled: isOpen,
+    staleTime: 30_000,
+  });
+  const roleOptions = useMemo(
+    () =>
+      inviteRoleOptions(
+        (rolesQuery.data ?? []) as readonly (PickerRole & { id: string })[]
+      ),
+    [rolesQuery.data]
+  );
+  const pickedRoleId = teamRoleId ?? roleOptions[0]?.id ?? null;
+  const roleNameOf = (r: PickerRole) =>
+    r.systemKey ? podRoleName(tr, r.systemKey, locale) : r.name;
+
   const createInvite = trpc.workspaces.createInvite.useMutation();
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -126,7 +139,7 @@ export function AddPeopleModal({
         const data = await createInvite.mutateAsync({
           type: "pod",
           email: trimEmail,
-          role,
+          ...(pickedRoleId ? { teamRoleId: pickedRoleId } : {}),
         });
         setResults([
           {
@@ -143,7 +156,7 @@ export function AddPeopleModal({
             type: "workspace",
             workspaceId: wsId,
             email: trimEmail,
-            role,
+            ...(pickedRoleId ? { teamRoleId: pickedRoleId } : {}),
           });
           items.push({
             token: data.token,
@@ -172,7 +185,7 @@ export function AddPeopleModal({
 
   function handleClose() {
     setEmail(initialEmail);
-    setRole("editor");
+    setTeamRoleId(null);
     setScope(spaceId || initialEmail ? "workspaces" : "pod");
     setSelectedWs(new Set(spaceId ? [spaceId] : []));
     setError(null);
@@ -263,27 +276,30 @@ export function AddPeopleModal({
                 isDisabled={sending}
               />
 
-              <div className="flex flex-col gap-1.5">
-                <span className="type-meta font-medium text-foreground/70">
-                  Role
-                </span>
-                <div className="flex gap-2">
-                  {ROLE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setRole(opt.key)}
-                      disabled={sending}
-                      className={`flex-1 rounded-md border px-3 py-2 text-left transition-colors ${role === opt.key ? "border-primary/60 bg-primary/10 text-primary" : "border-foreground/10 bg-foreground/[0.03] text-foreground/70 hover:border-foreground/20"}`}
-                    >
-                      <div className="type-meta font-medium">{opt.label}</div>
-                      <div className="mt-0.5 type-label opacity-70">
-                        {opt.hint}
-                      </div>
-                    </button>
+              {rolesQuery.isError ? (
+                <ResourceRowError
+                  message={tr("invite.role.failed")}
+                  onRetry={() => void rolesQuery.refetch()}
+                />
+              ) : (
+                <Select
+                  label={tr("invite.role.label")}
+                  description={tr("invite.role.hint")}
+                  selectedKeys={pickedRoleId ? [pickedRoleId] : []}
+                  onSelectionChange={(keys) => {
+                    const [key] = Array.from(keys as Set<string>);
+                    if (key) setTeamRoleId(key);
+                  }}
+                  isLoading={rolesQuery.isLoading}
+                  isDisabled={sending || roleOptions.length === 0}
+                  radius="md"
+                  variant="flat"
+                >
+                  {roleOptions.map((r) => (
+                    <SelectItem key={r.id}>{roleNameOf(r)}</SelectItem>
                   ))}
-                </div>
-              </div>
+                </Select>
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <span className="type-meta font-medium text-foreground/70">

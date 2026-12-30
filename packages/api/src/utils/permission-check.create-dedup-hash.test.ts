@@ -29,10 +29,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockGov, mockVerifyPermission, mockInsertPendingProposal, mockValues } =
+const { mockGov, mockTeamRoleAllows, mockInsertPendingProposal, mockValues } =
   vi.hoisted(() => ({
     mockGov: vi.fn(),
-    mockVerifyPermission: vi.fn(),
+    mockTeamRoleAllows: vi.fn(),
     mockInsertPendingProposal: vi.fn(),
     mockValues: vi.fn(),
   }));
@@ -70,7 +70,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     // The gate refuses an entity create whose kind does not resolve (4c).
     ProfileResolutionService: class {
       async resolveProfile(slug: string) {
@@ -163,7 +163,7 @@ describe("an agent entity create's dedup hash, from the door's real envelope", (
       proposal: { id: "proposal-1" },
       deduped: false,
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockResolvedValue({
       decision: "propose",
       reason: "A person approves this.",

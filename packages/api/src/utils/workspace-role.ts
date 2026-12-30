@@ -439,7 +439,7 @@ export async function requireServerManager(
  * `pod-admin` system workspace with role owner/admin (NOT `pod_members.pod_role`).
  * Each gets a `workspace_members` row on `workspaceId` — role `owner` for the pod
  * owner, `admin` for pod admins. That row grants WRITE
- * (`verifyPermission` → `getWorkspaceMembership` returns `{ role }` →
+ * (`teamRoleAllows` finds the seat and its role answers →
  * `checkPermissionOrPropose` admits the mutation) so pod admins can administer a
  * shared workspace's entities inline.
  *

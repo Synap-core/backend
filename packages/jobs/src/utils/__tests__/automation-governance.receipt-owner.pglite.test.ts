@@ -29,7 +29,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: drizzle(client, { schema }),
-    verifyPermission: async () => ({ allowed: true }),
+    teamRoleAllows: async () => ({ allowed: true }),
   };
 });
 vi.mock("@synap/database/agent-governance", async (importOriginal) => ({

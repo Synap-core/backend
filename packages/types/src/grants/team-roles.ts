@@ -75,6 +75,11 @@ export const ROLE_ACTS = [
   "session.start",
   "ask.answer",
   "proposal.approve",
+  /**
+   * Managing a space: its agents, and making a cell version live. What a
+   * member role's "manage" meant before team roles.
+   */
+  "space.manage",
 ] as const;
 export type RoleAct = (typeof ROLE_ACTS)[number];
 
@@ -83,14 +88,21 @@ export type RoleAct = (typeof ROLE_ACTS)[number];
  * nothing reads would change nothing. A tripwire pins that each one has a
  * reader (`answered-acts-have-a-check.test.ts`); an act joins the list with
  * its check.
+ *
+ * Three are the levels the member roles' old permission table spoke of
+ * (`ACT_OF_PERMISSION`, below): changing things ("write"), deleting
+ * ("delete"), managing the space ("manage"). Reading is no act: every seat
+ * reads, and a role narrows reading through its permissions.
  */
 export const ANSWERED_ROLE_ACTS = [
+  "record.change",
   "record.delete",
   "message.post",
   "comment.create",
   "session.start",
   "ask.answer",
   "proposal.approve",
+  "space.manage",
 ] as const satisfies readonly RoleAct[];
 
 /**
@@ -135,6 +147,22 @@ export type AnsweredRoleAct = (typeof ANSWERED_ROLE_ACTS)[number];
 export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
   return (ANSWERED_ROLE_ACTS as readonly string[]).includes(act);
 }
+
+/**
+ * The act each level of the member roles' old permission table is now asked
+ * as (`requiredPermissionFor`, `@synap/governance-policy`, still names a
+ * write's level). Reading is no act: every seat reads (null), and a role
+ * narrows reading through its permissions, never an answer.
+ */
+export const ACT_OF_PERMISSION = {
+  read: null,
+  write: "record.change",
+  delete: "record.delete",
+  manage: "space.manage",
+} as const satisfies Record<
+  "read" | "write" | "delete" | "manage",
+  AnsweredRoleAct | null
+>;
 
 /** A role's answers, by act. An act it does not name takes its base's. */
 export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
@@ -200,10 +228,15 @@ export function teamRoleBase(
  * checks did before team roles (and the defaults of #2968). An owner goes
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
- * switch). A viewer asks first for everything, except that it never
+ * switch), and an editor asks first to manage the space (`space.manage`). A
+ * viewer never changes or deletes a record (`VIEWER_NEVER_ACTS`), never
  * interacts (an interaction act: posting, commenting, starting a session,
- * answering): "viewer can only view" (founder, 29 Dec 2026). Admin and editor
- * go ahead for interaction acts.
+ * answering) and never approves: "viewer can only view, member can interact"
+ * (founder, 29 Dec 2026). It asks first for the rest. Admin and editor go
+ * ahead for interaction acts.
+ *
+ * THE one table of what a member role may do: every role check reads it,
+ * through the role a person holds (`teamRoleAllows`, `@synap/database`).
  *
  * Pinned by `team-roles.test.ts`: a default never becomes looser by a release,
  * since a default changed here changes what people may do on every pod.
@@ -213,13 +246,32 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
     case "owner":
       return "goes_ahead";
     case "admin":
-    case "editor":
       return act === "record.delete" ? "asks_first" : "goes_ahead";
+    case "editor":
+      return act === "record.delete" || act === "space.manage"
+        ? "asks_first"
+        : "goes_ahead";
     case "viewer":
-      return isInteractionRoleAct(act) || act === APPROVE_ACT
+      return isInteractionRoleAct(act) || isViewerNeverAct(act)
         ? "never"
         : "asks_first";
   }
+}
+
+/**
+ * The acts a role on Viewer never does, by default and whatever is stored on
+ * it ("viewer can only view", founder, 29 Dec 2026): changing or deleting a
+ * record, and approving. Its write is refused in words, never filed as a
+ * request.
+ */
+export const VIEWER_NEVER_ACTS = [
+  "record.change",
+  "record.delete",
+  APPROVE_ACT,
+] as const satisfies readonly RoleAct[];
+
+function isViewerNeverAct(act: RoleAct): boolean {
+  return (VIEWER_NEVER_ACTS as readonly string[]).includes(act);
 }
 
 /**
@@ -228,10 +280,11 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
  * and editor base carry anything (the owner may let such a role delete without
  * asking). A viewer base carries at most "asks_first" for a record act, but may
  * go ahead for an interaction act: the Member row sits on Viewer and interacts.
- * A viewer base never approves (`proposal.approve`: at most "never").
+ * A viewer base never changes or deletes a record, nor approves
+ * (`VIEWER_NEVER_ACTS`: at most "never").
  */
 export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
-  if (base === "viewer" && act === APPROVE_ACT) return "never";
+  if (base === "viewer" && isViewerNeverAct(act)) return "never";
   if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
   return "goes_ahead";
 }
@@ -258,6 +311,11 @@ export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
   if (!isRoleAnswer(said)) return "never";
   const max = maxRoleAnswer(role.base, act);
   return answerWithin(said, max) ? said : max;
+}
+
+/** The stricter of two answers. */
+export function stricterAnswer(a: RoleAnswer, b: RoleAnswer): RoleAnswer {
+  return answerWithin(a, b) ? a : b;
 }
 
 /** Is answer `inner` no looser than `outer`? */

@@ -39,7 +39,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     getDb: mockGetDb,
     // Operator RBAC on a create in a space: allowed.
-    verifyPermission: async () => ({ allowed: true }),
+    teamRoleAllows: async () => ({ allowed: true }),
   };
 });
 vi.mock("../utils/split-brain-service.js", () => ({

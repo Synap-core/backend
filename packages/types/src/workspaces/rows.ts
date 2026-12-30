@@ -86,6 +86,8 @@ export interface WorkspaceInvite {
   resourceId: string | null;
   email: string;
   role: string;
+  /** The team role it gives (0608); null: its `role` alone. */
+  teamRoleId: string | null;
   token: string;
   tokenDigest: string | null;
   invitedBy: string;
@@ -102,6 +104,7 @@ export interface NewWorkspaceInvite {
   resourceId?: string | null;
   email: string;
   role: string;
+  teamRoleId?: string | null;
   token: string;
   tokenDigest?: string | null;
   invitedBy: string;

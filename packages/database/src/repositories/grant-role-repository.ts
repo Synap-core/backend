@@ -69,6 +69,15 @@ import { projectMembers } from "../schema/project-members.js";
 import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 import { podSeatRoleWrite, seatRoleWrite } from "../utils/seat-role-write.js";
 import { membershipHolderIds } from "../utils/owner-person.js";
+import { heldPermissions } from "../utils/team-roles.js";
+
+/**
+ * A role as read: a default row nobody edited holds its member role's
+ * permissions from the code (`heldPermissions`), never its stored copy.
+ */
+function asHeld(row: GrantRoleRecord): GrantRoleRecord {
+  return row.systemKey ? { ...row, permissions: heldPermissions(row) } : row;
+}
 
 /** A team role rule refused the write; nothing was stored. */
 export class TeamRoleRefusal extends Error {
@@ -187,13 +196,19 @@ export class GrantRoleRepository {
     this.db = dbInstance;
   }
 
+  /** A row read elsewhere, as this door answers it (`heldPermissions`). */
+  asRead(row: GrantRoleRecord): GrantRoleRecord {
+    return asHeld(row);
+  }
+
   /** The active roles a person sees: the pod's, plus any of their own, by name. */
   async listVisible(userId: string): Promise<GrantRoleRecord[]> {
-    return this.db
+    const rows: GrantRoleRecord[] = await this.db
       .select()
       .from(grantRoles)
       .where(visibleTo(userId))
       .orderBy(asc(grantRoles.name));
+    return rows.map(asHeld);
   }
 
   /**
@@ -209,7 +224,7 @@ export class GrantRoleRepository {
       .from(grantRoles)
       .where(and(eq(grantRoles.id, id), visibleTo(userId)))
       .limit(1);
-    return row ?? null;
+    return row ? asHeld(row) : null;
   }
 
   /**
@@ -311,9 +326,15 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         `A default role can only narrow its member role: ${wider.slice(0, 3).join(", ")} is more than ${current.name} allows. Make a new role for more.`
       );
+    // The edit is marked, never inferred (`isEditedDefault`); saving exactly
+    // the member role's permissions is no edit: the row follows the code again.
+    const same =
+      new Set(content.permissions).size === new Set(member).size &&
+      member.every((p) => content.permissions.includes(p));
     return this.write(current.id, {
       description: content.description,
       permissions: content.permissions,
+      editedAt: same ? null : new Date(),
       ...(input.acts === undefined
         ? {}
         : {
@@ -487,7 +508,7 @@ export class GrantRoleRepository {
       .set(set)
       .where(eq(grantRoles.id, id))
       .returning();
-    return row ?? null;
+    return row ? asHeld(row) : null;
   }
 
   /** How many seats hold a team role (pod, spaces and projects together). */
@@ -507,8 +528,9 @@ export class GrantRoleRepository {
   /**
    * Give a team role on a seat the person already holds: the seat points to
    * the live row and its `role` becomes the role's base in the words of the
-   * place. A SYSTEM row is given as the seat's role with no pointer (the seat
-   * then holds that row). Returns the seat's new role, or null when the
+   * place. A SYSTEM row the seat's role names is given as that role with no
+   * pointer (the seat then holds that row); Member in a space or a project
+   * points to its row. Returns the seat's new role, or null when the
    * person holds no such seat. WHO may is the caller's check.
    */
   async assignToSeat(
@@ -548,16 +570,17 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         "This would make or unmake a pod admin. Only the pod's owner does that, in Members."
       );
-    // A system row is given as the seat's role with no pointer, so it can only
-    // be the row that seat role reads as: Editor or Viewer given at the pod
-    // would silently give Member.
+    // A system row the seat's role names (Editor on an editor seat) is held
+    // with no pointer. In a space or a project, one it does not name points to
+    // it: Member, on a viewer's seat, is a viewer who interacts. At the pod a
+    // seat is Member or an admin: Editor or Viewer there is refused.
     const reads = systemKeyOfSeatRole(seatRole, seat.kind);
-    if (role.systemKey && role.systemKey !== reads)
+    if (role.systemKey && role.systemKey !== reads && seat.kind === "pod")
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `Given at the ${seat.kind}, the ${role.systemKey} role would read as ${reads}. Give the ${reads} role, or a role made for this place.`
       );
-    const teamRoleId = role.systemKey ? null : role.id;
+    const teamRoleId = role.systemKey === reads ? null : role.id;
     const rows = await writeSeat(this.db, seat, seatRole, teamRoleId);
     return rows > 0 ? { seatRole } : null;
   }

@@ -134,12 +134,14 @@ export const en = {
   "team.hidden.remove": "Show {field} ({kind}) again",
   "team.hidden.notRefreshed":
     "Saved, but search and AI recall were not refreshed: the old values may still appear there until the next refresh.",
+  "team.act.record.change": "Adding and changing things",
   "team.act.record.delete": "Deleting a record",
   "team.act.message.post": "Posting a message",
   "team.act.comment.create": "Commenting",
   "team.act.session.start": "Starting a session",
   "team.act.ask.answer": "Answering a question",
   "team.act.proposal.approve": "Approving requests",
+  "team.act.space.manage": "Managing the space: its agents, what goes live",
   "team.more": "More",
   "team.acts.owner": "An owner is never limited.",
   "team.acts.aria": "{act}, for {role}",
@@ -161,6 +163,10 @@ export const en = {
 
   // The role picker on a person.
   "pick.aria": "Role in {place}",
+  "invite.role.label": "Role",
+  "invite.role.hint":
+    "What they may do in the spaces they join. Never more than your own role.",
+  "invite.role.failed": "Couldn’t read the roles.",
   "pick.asSeat": "{role} (default)",
   "pick.placeholder": "Give a role",
   "pick.pod": "the pod",
@@ -283,12 +289,15 @@ export const fr: Catalog<typeof en> = {
   "team.hidden.remove": "Afficher de nouveau {field} ({kind})",
   "team.hidden.notRefreshed":
     "Enregistré, mais la recherche et la mémoire de l’IA n’ont pas été actualisées : les anciennes valeurs peuvent encore y apparaître jusqu’à la prochaine actualisation.",
+  "team.act.record.change": "Ajouter et modifier",
   "team.act.record.delete": "Supprimer une fiche",
   "team.act.message.post": "Publier un message",
   "team.act.comment.create": "Commenter",
   "team.act.session.start": "Lancer une session",
   "team.act.ask.answer": "Répondre à une question",
   "team.act.proposal.approve": "Approuver les demandes",
+  "team.act.space.manage":
+    "Gérer l’espace : ses agents, ce qui est mis en ligne",
   "team.more": "Plus",
   "team.acts.owner": "Un propriétaire n’est jamais limité.",
   "team.acts.aria": "{act}, pour {role}",
@@ -310,6 +319,10 @@ export const fr: Catalog<typeof en> = {
   "team.saveFailed": "Impossible d’enregistrer le rôle.",
 
   "pick.aria": "Rôle dans {place}",
+  "invite.role.label": "Rôle",
+  "invite.role.hint":
+    "Ce qu’ils peuvent faire dans les espaces qu’ils rejoignent. Jamais plus que votre propre rôle.",
+  "invite.role.failed": "Impossible de lire les rôles.",
   "pick.asSeat": "{role} (par défaut)",
   "pick.placeholder": "Donner un rôle",
   "pick.pod": "le pod",

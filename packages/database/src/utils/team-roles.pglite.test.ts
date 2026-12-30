@@ -93,6 +93,7 @@ beforeAll(async () => {
   );
   await pg.exec(read("0505_grant_roles_pod_wide.sql"));
   await pg.exec(read("0597_team_roles.sql"));
+  await pg.exec(read("0607_default_role_edits.sql"));
   for (const u of [ADMIN, ANA, BEN, OLA, GIL])
     await q(`INSERT INTO users (id) VALUES ($1)`, [u]);
   db = drizzle(pg, { schema });
@@ -176,9 +177,15 @@ describe("a role never answers looser than its base can carry", () => {
     );
     // Nothing was stored.
     expect((await rowOf("viewer")).acts).toEqual({});
-    await expect(
+    // A viewer never deletes: even asking first is past its base.
+    await refused(
       repo.setActs((await rowOf("viewer")).id, {
         "record.delete": "asks_first",
+      })
+    );
+    await expect(
+      repo.setActs((await rowOf("viewer")).id, {
+        "record.delete": "never",
         "comment.create": "goes_ahead",
       })
     ).resolves.toMatchObject({ acts: { "comment.create": "goes_ahead" } });

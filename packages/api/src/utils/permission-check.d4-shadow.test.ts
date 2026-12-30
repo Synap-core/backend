@@ -24,7 +24,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const {
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   mockDbSelect,
   mockDbInsert,
   mockDbUpdate,
@@ -38,7 +38,7 @@ const {
   mockFromProposal,
   mockLogger,
 } = vi.hoisted(() => ({
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
   mockDbSelect: vi.fn(),
   mockDbInsert: vi.fn(),
   mockDbUpdate: vi.fn(),
@@ -115,7 +115,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       vi.fn(() => ({})),
       { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
     ),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p1", slug: "task" });
@@ -225,7 +225,7 @@ const inTurn = <T>(fn: () => T) =>
 beforeEach(() => {
   vi.clearAllMocks();
   agentMetadata = { writesRequireProposal: true };
-  mockVerifyPermission.mockResolvedValue({ allowed: true });
+  mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   mockInsertPendingProposal.mockResolvedValue({
     proposal: { id: "prop-1", status: "pending" },
     deduped: false,

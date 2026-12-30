@@ -68,7 +68,7 @@ import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
-import { verifyPermission, getWorkspaceMembership } from "@synap/database";
+import { teamRoleAllows, getWorkspaceMembership } from "@synap/database";
 import {
   checkPermissionOrPropose,
   previewPermissionDecision,
@@ -125,7 +125,7 @@ type ViewAccessRow = {
  * `views.*` door decides "may this caller act on this view?".
  *
  * - workspace-scoped view (`views.workspaceId` set) → the workspace membership
- *   ladder, via `verifyPermission` at the requested level. UNCHANGED.
+ *   ladder, via `teamRoleAllows` at the requested level. UNCHANGED.
  * - pod-wide view (`views.workspaceId` NULL) → its OWNER and nobody else.
  *   `views.userId` is `notNull` (schema: "Creator"), so this is a total,
  *   single-identity predicate that cannot be satisfied by a null match.
@@ -139,7 +139,7 @@ type ViewAccessRow = {
  * defect; folding both into one function is what stops it recurring.
  *
  * This can NEVER over-admit: for a workspace view it calls exactly the
- * `verifyPermission` the call sites called before, and for a pod-wide view it
+ * `teamRoleAllows` the call sites called before, and for a pod-wide view it
  * admits strictly ONE user (the creator) where the old write doors admitted
  * NOBODY and the old read doors already admitted exactly that same one user.
  *
@@ -208,11 +208,11 @@ async function assertViewFloor(
     return;
   }
 
-  const permResult = await verifyPermission({
+  const permResult = await teamRoleAllows({
     db,
     userId: callerUserId,
-    workspace: { id: view.workspaceId },
-    requiredPermission: requiredPermission === "read" ? "read" : "write",
+    workspaceId: view.workspaceId,
+    act: requiredPermission === "read" ? null : "record.change",
   });
   if (!permResult.allowed) {
     throw new TRPCError({
@@ -1112,11 +1112,11 @@ export const viewsRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
-      const permResult = await verifyPermission({
+      const permResult = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: input.workspaceId },
-        requiredPermission: "read",
+        workspaceId: input.workspaceId,
+        act: null,
       });
       if (!permResult.allowed)
         throw new TRPCError({

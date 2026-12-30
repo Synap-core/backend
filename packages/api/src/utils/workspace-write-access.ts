@@ -30,7 +30,7 @@
  *
  * This is the write-side companion to `userVisibleWhere` / the access layer's
  * read scoping. It is a *floor* (editor+ membership); routes that need finer
- * granularity (e.g. admin-only delete) keep their own `verifyPermission` /
+ * granularity (e.g. admin-only delete) keep their own `teamRoleAllows` /
  * `checkPermissionOrPropose` call — but that call must also key off the loaded
  * row's workspaceId, not the request's.
  */

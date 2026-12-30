@@ -35,10 +35,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockGov, mockVerifyPermission, mockInsertPendingProposal, mockValues } =
+const { mockGov, mockTeamRoleAllows, mockInsertPendingProposal, mockValues } =
   vi.hoisted(() => ({
     mockGov: vi.fn(),
-    mockVerifyPermission: vi.fn(),
+    mockTeamRoleAllows: vi.fn(),
     mockInsertPendingProposal: vi.fn(),
     mockValues: vi.fn(),
   }));
@@ -81,7 +81,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
   };
 });
 
@@ -145,7 +145,7 @@ describe("an AI update that writes CRITERIA is floored to a proposal", () => {
       proposal: { id: "proposal-1" },
       deduped: false,
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     // The engine's OWN answer for this door today: rung 8 auto-approve. Every
     // fixture below therefore measures the FLOOR the gate applies above it, not
     // a mocked verdict — had the fixture mocked `propose`, it would pass with
@@ -270,7 +270,7 @@ describe("an AI write that sets a GOAL's criteria is floored to a proposal", () 
       proposal: { id: "proposal-1" },
       deduped: false,
     });
-    mockVerifyPermission.mockResolvedValue({ allowed: true });
+    mockTeamRoleAllows.mockResolvedValue({ allowed: true });
     mockGov.mockImplementation(
       async (input: { forcePropose?: boolean; criteriaChange?: boolean }) =>
         input.forcePropose || input.criteriaChange

@@ -36,7 +36,7 @@ const {
   mockValues,
   mockReturning,
   mockGov,
-  mockVerifyPermission,
+  mockTeamRoleAllows,
   sessionRow,
   governanceRow,
   agentRow,
@@ -50,7 +50,7 @@ const {
   mockValues: vi.fn(),
   mockReturning: vi.fn(),
   mockGov: vi.fn(),
-  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockTeamRoleAllows: vi.fn().mockResolvedValue({ allowed: true }),
   /** The session row `satisfyExpectedOutputs` locks FOR UPDATE. */
   sessionRow: { current: [] as unknown[] },
   /** The session row the GATE reads to derive governance + the slot claim. */
@@ -120,7 +120,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       async (i: { projectId?: string | null }) => i.projectId ?? null
     ),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: mockVerifyPermission,
+    teamRoleAllows: mockTeamRoleAllows,
     ProfileResolutionService: class {
       resolveProfile = vi.fn().mockResolvedValue({ id: "p-1", slug: "task" });
     },
@@ -210,7 +210,7 @@ beforeEach(() => {
       return { where: () => Promise.resolve(undefined) };
     },
   }));
-  mockVerifyPermission.mockResolvedValue({ allowed: true });
+  mockTeamRoleAllows.mockResolvedValue({ allowed: true });
   mockGov.mockResolvedValue({
     decision: "execute",
     explicitAutoApproveFor: ["document.create"],

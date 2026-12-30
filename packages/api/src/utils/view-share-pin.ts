@@ -21,7 +21,7 @@ import {
   db,
   drizzleSql,
   getRequestGrant,
-  verifyPermission,
+  teamRoleAllows,
   views,
   type SQL,
 } from "@synap/database";
@@ -48,11 +48,11 @@ async function opensWithoutTheShare(
   userId: string
 ): Promise<boolean> {
   if (!view.workspaceId) return view.userId === userId;
-  const { allowed } = await verifyPermission({
+  const { allowed } = await teamRoleAllows({
     db,
     userId,
-    workspace: { id: view.workspaceId },
-    requiredPermission: "read",
+    workspaceId: view.workspaceId,
+    act: null,
   });
   return allowed;
 }

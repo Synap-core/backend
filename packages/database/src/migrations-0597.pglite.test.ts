@@ -36,6 +36,7 @@ import { grantRoles } from "./schema/grant-roles.js";
 import { projectMembers } from "./schema/project-members.js";
 import { podMembers, workspaceMembers } from "./schema/workspaces.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
+import { heldPermissions } from "./utils/team-roles.js";
 import * as schema from "./schema/index.js";
 import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 
@@ -43,6 +44,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
 const FILE = "0597_team_roles.sql";
+const EDITS = "0607_default_role_edits.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 
@@ -124,16 +126,34 @@ beforeAll(async () => {
       ('${id(5)}', 'pod',    NULL,    'Field crew',  '2026-01-05', NULL);
   `);
   await pg.exec(MIGRATION);
+  // The later migration of this table: a default row's explicit edit.
+  await pg.exec(read(EDITS));
 }, 60_000);
 
 describe("0597 — team roles", () => {
-  it("seeds the five default rows with today's member-role permissions", async () => {
+  it("seeds the five default rows, unedited: each holds its member role's permissions from the code", async () => {
     const seeded = (await rows()).filter((r) => r.system_key);
     expect(seeded.map((r) => r.system_key).sort()).toEqual(
       [...TEAM_ROLE_SYSTEM_KEYS].sort()
     );
+    const marks = new Map(
+      (
+        await pg.query<{ system_key: string; edited_at: Date | null }>(
+          `SELECT system_key, edited_at FROM grant_roles WHERE system_key IS NOT NULL`
+        )
+      ).rows.map((r) => [r.system_key, r.edited_at])
+    );
     for (const r of seeded) {
-      expect(r.permissions).toEqual(systemRolePermissions(r.system_key!));
+      // Its stored copy is history (0597's); what it holds is the code's,
+      // which grows with no migration (0607, `heldPermissions`).
+      expect(marks.get(r.system_key!)).toBeNull();
+      expect(
+        heldPermissions({
+          systemKey: r.system_key,
+          editedAt: marks.get(r.system_key!) ?? null,
+          permissions: r.permissions,
+        })
+      ).toEqual(systemRolePermissions(r.system_key!));
       expect(r.for_people).toBe(true);
       expect(r.acts).toEqual(systemRoleActs(r.system_key!));
       expect(r.came_from).toBe("system");
@@ -243,6 +263,31 @@ describe("0597 — team roles", () => {
     }
   });
 
+  it("0607 marks as edited only a default row whose permissions differ from 0597's seed, once", async () => {
+    const marked = async () =>
+      (
+        await pg.query<{ system_key: string }>(
+          `SELECT system_key FROM grant_roles WHERE edited_at IS NOT NULL ORDER BY system_key`
+        )
+      ).rows.map((r) => r.system_key);
+    // Editor as 0597 first seeded it (before it carried library.create).
+    await pg.exec(
+      `UPDATE grant_roles SET edited_at = NULL WHERE system_key IS NOT NULL;
+       UPDATE grant_roles SET permissions = ARRAY['entity.*.read']::text[] WHERE system_key = 'viewer';
+       UPDATE grant_roles SET permissions = array_remove(permissions, 'library.create') WHERE system_key = 'editor';`
+    );
+    await pg.exec(read(EDITS));
+    await pg.exec(read(EDITS)); // re-runnable
+    // CONTROL: the untouched rows (Admin, Editor, Member) and Owner are not.
+    expect(await marked()).toEqual(["viewer"]);
+    // Editor as 0597 seeds it now: untouched too.
+    await pg.exec(
+      `UPDATE grant_roles SET permissions = array_append(permissions, 'library.create') WHERE system_key = 'editor';`
+    );
+    await pg.exec(read(EDITS));
+    expect(await marked()).toEqual(["viewer"]);
+  });
+
   it("the drizzle schema declares exactly the live columns", async () => {
     const live = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'grant_roles'`
@@ -270,6 +315,7 @@ describe("0597 — team roles", () => {
     await fresh.exec(BASELINE.slice(start, end)); // the baseline is re-runnable
     await fresh.exec(read("0505_grant_roles_pod_wide.sql")); // 0505 runs clean over it
     await fresh.exec(MIGRATION); // and so does 0597
+    await fresh.exec(read(EDITS)); // and 0607
     const shape = async (db: PGlite) => ({
       columns: (
         await db.query<{ c: string }>(

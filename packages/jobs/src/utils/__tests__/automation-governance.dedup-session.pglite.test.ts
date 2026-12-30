@@ -35,7 +35,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: d,
-    verifyPermission: async () => ({ allowed: true }),
+    teamRoleAllows: async () => ({ allowed: true }),
     insertPendingProposal: (input: unknown) => realInsert(input, d),
   };
 });

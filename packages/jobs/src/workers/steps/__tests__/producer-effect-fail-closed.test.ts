@@ -41,7 +41,7 @@ vi.mock("@synap/database", (importOriginal) =>
     eq: vi.fn(),
     and: vi.fn(),
     proposals: {},
-    verifyPermission: vi.fn(),
+    teamRoleAllows: vi.fn(),
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: vi.fn(),
     automationStepRuns: {},

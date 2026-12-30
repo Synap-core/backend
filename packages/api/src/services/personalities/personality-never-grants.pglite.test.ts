@@ -5,7 +5,7 @@
  *
  * Driven on PGlite through the real gate: `previewPermissionDecision` (the
  * same rungs as `checkPermissionOrPropose`, without side effects) for the
- * agent's writes in its person's space, and `verifyPermission` (the RBAC
+ * agent's writes in its person's space, and `teamRoleAllows` (the RBAC
  * rung) as the agent. The verdicts are read before the agent holds anything,
  * then after it holds:
  *   - a default ("developer": write mode create-with-undo, a worker) set
@@ -46,7 +46,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
 
-import { verifyPermission } from "@synap/database";
+import { teamRoleAllows } from "@synap/database";
+import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { previewPermissionDecision } from "../../utils/permission-check.js";
 import { personalitiesRouter } from "../../routers/personalities.js";
@@ -124,12 +125,12 @@ async function verdicts(): Promise<Record<string, string>> {
     out[s.label] = r.decision;
   }
   for (const perm of ["read", "write", "delete", "manage"] as const) {
-    const r = await verifyPermission({
+    const r = await teamRoleAllows({
       db: h.db as never,
       userId: PERSON,
       asAgent: true,
-      workspace: { id: WS },
-      requiredPermission: perm as never,
+      workspaceId: WS,
+      act: ACT_OF_PERMISSION[perm],
     });
     out[`rbac ${perm}`] = r.allowed ? "allowed" : "refused";
   }

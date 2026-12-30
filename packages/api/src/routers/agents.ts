@@ -17,7 +17,7 @@ import {
   assertPodAdmin,
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
-import { db, eq, ne, desc, or, and, verifyPermission } from "@synap/database";
+import { db, eq, ne, desc, or, and, teamRoleAllows } from "@synap/database";
 import { agents } from "@synap/database/schema";
 import { ownAdjunctFilter } from "../services/agent-identity-service.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
@@ -219,11 +219,11 @@ export const agentsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const perm = await verifyPermission({
+      const perm = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: ctx.workspaceId },
-        requiredPermission: "manage",
+        workspaceId: ctx.workspaceId,
+        act: "space.manage",
       });
       if (!perm.allowed) {
         throw new TRPCError({
@@ -272,11 +272,11 @@ export const agentsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const perm = await verifyPermission({
+      const perm = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: ctx.workspaceId },
-        requiredPermission: "manage",
+        workspaceId: ctx.workspaceId,
+        act: "space.manage",
       });
       if (!perm.allowed) {
         throw new TRPCError({
@@ -320,11 +320,11 @@ export const agentsRouter = router({
   delete: workspaceProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const perm = await verifyPermission({
+      const perm = await teamRoleAllows({
         db,
         userId: ctx.userId,
-        workspace: { id: ctx.workspaceId },
-        requiredPermission: "manage",
+        workspaceId: ctx.workspaceId,
+        act: "space.manage",
       });
       if (!perm.allowed) {
         throw new TRPCError({

@@ -53,7 +53,7 @@ vi.mock("@synap/database", (importOriginal) =>
     proposals: {},
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: vi.fn(),
-    verifyPermission: vi.fn(),
+    teamRoleAllows: vi.fn(),
   })
 );
 vi.mock("@synap/database/agent-governance", () => ({

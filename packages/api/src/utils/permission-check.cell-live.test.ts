@@ -14,7 +14,7 @@
  *    agent's write never takes that branch.
  *
  * Driven through the real `checkPermissionOrPropose`; RBAC
- * (`verifyPermission`), the engine and the write seams are mocked, as in
+ * (`teamRoleAllows`), the engine and the write seams are mocked, as in
  * `permission-check.cell-fingerprint.test.ts`.
  */
 
@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   gov: vi.fn(),
-  verifyPermission: vi.fn(),
+  teamRoleAllows: vi.fn(),
   insertPendingProposal: vi.fn(),
   values: vi.fn(),
   settings: {} as Record<string, unknown>,
@@ -76,7 +76,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     deriveAgentProposalSessionGoal: vi.fn(() => "goal"),
     deriveProposalProjectId: vi.fn(async () => null),
     findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
-    verifyPermission: h.verifyPermission,
+    teamRoleAllows: h.teamRoleAllows,
   };
 });
 
@@ -119,8 +119,7 @@ const cellDefine = (over: Record<string, unknown> = {}) => ({
 });
 
 const askedPermission = () =>
-  (h.verifyPermission.mock.calls.at(-1)?.[0] as { requiredPermission: string })
-    .requiredPermission;
+  (h.teamRoleAllows.mock.calls.at(-1)?.[0] as { act: string | null }).act;
 const filedBy = () =>
   (
     h.insertPendingProposal.mock.calls.at(-1)?.[0] as
@@ -136,7 +135,7 @@ beforeEach(() => {
     proposal: { id: "proposal-1" },
     deduped: false,
   });
-  h.verifyPermission.mockResolvedValue({ allowed: true, role: "owner" });
+  h.teamRoleAllows.mockResolvedValue({ allowed: true, role: "owner" });
   h.gov.mockResolvedValue({
     decision: "propose",
     reason: "An agent defines a cell.",
@@ -150,7 +149,7 @@ beforeEach(() => {
 describe("cell/define asks manage of a person", () => {
   it("a person's cell write asks manage; an owner's applies", async () => {
     const result = await checkPermissionOrPropose(cellDefine());
-    expect(askedPermission()).toBe("manage");
+    expect(askedPermission()).toBe("space.manage");
     expect(result).toMatchObject({ granted: true });
     expect(h.insertPendingProposal).not.toHaveBeenCalled();
   });
@@ -159,20 +158,20 @@ describe("cell/define asks manage of a person", () => {
     await checkPermissionOrPropose(
       cellDefine({ agentUserId: "agent-7", source: "intelligence" })
     );
-    expect(askedPermission()).toBe("write");
+    expect(askedPermission()).toBe("record.change");
   });
 
   it("another write of a person asks write", async () => {
     await checkPermissionOrPropose(
       cellDefine({ subjectType: "view", action: "create" })
     );
-    expect(askedPermission()).toBe("write");
+    expect(askedPermission()).toBe("record.change");
   });
 });
 
 describe("an editor's own cell write is filed, never applied", () => {
   beforeEach(() => {
-    h.verifyPermission.mockResolvedValue({
+    h.teamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "Insufficient workspace permissions (role: editor)",
       role: "editor",
@@ -210,7 +209,7 @@ describe("personRequestsReview", () => {
   });
 
   it("still refuses a person who may not write at all", async () => {
-    h.verifyPermission.mockResolvedValue({
+    h.teamRoleAllows.mockResolvedValue({
       allowed: false,
       reason: "User is not a member of this workspace",
     });

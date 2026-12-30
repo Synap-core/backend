@@ -77,7 +77,7 @@ const SCOPING_HELPERS = [
   "entityLensWhere",
   // `assertViewAccess` (routers/views.ts) is the views router's ONE access
   // predicate: it floors a pod-wide view (NULL workspaceId) on
-  // `view.userId === callerUserId` and otherwise delegates to `verifyPermission`
+  // `view.userId === callerUserId` and otherwise delegates to `teamRoleAllows`
   // (already listed below), throwing FORBIDDEN on failure. It is a thin wrapper
   // over a recognized helper, exactly like the two above — the scanner matches
   // literal call text and cannot see through the wrapper, so a door that IS
@@ -105,7 +105,7 @@ const SCOPING_HELPERS = [
   // routers/focus-sessions.shared-read.pglite.test.ts.
   "sessionReadableWhere",
   "validateWorkspaceAccess",
-  "verifyPermission",
+  "teamRoleAllows",
   "getWorkspaceRole",
   "requireAdminRole",
   "getUserWorkspaceIds",

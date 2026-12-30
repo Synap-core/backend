@@ -1663,6 +1663,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column,
     addedBy: "0597_team_roles.sql",
   })),
+  // A default row's explicit edit (0607): every read of a team role names it.
+  {
+    table: "grant_roles",
+    column: "edited_at",
+    addedBy: "0607_default_role_edits.sql",
+  },
   ...(["workspace_members", "project_members", "pod_members"] as const).map(
     (table) => ({
       table,
@@ -3706,6 +3712,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "invites",
     column: "resource_id",
     addedBy: "0529_invites_project.sql",
+  },
+  // The team role an invite gives (0608): the accept door reads it.
+  {
+    table: "invites",
+    column: "team_role_id",
+    addedBy: "0608_invite_team_role.sql",
   },
   // Tracks (0272) — a METHOD running inside a project. `project_tracks` is NOT
   // in the baseline (it references `projects`, which 0151 creates), so this is

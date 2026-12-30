@@ -115,6 +115,14 @@ export const grantRoles = pgTable(
     templateKey: text("template_key"),
     /** `system`, `template` or `person` (0597). */
     cameFrom: text("came_from").$type<TeamRoleOrigin>(),
+    /**
+     * A DEFAULT row's explicit edit (0607): when an owner or admin last set its
+     * permissions to something other than its member role's. NULL: the row
+     * holds its member role's permissions as the code says today
+     * (`heldPermissions`), so a permission added in code reaches it with no
+     * migration; its stored `permissions` are then not read.
+     */
+    editedAt: timestamp("edited_at", { withTimezone: true }),
   },
   (t) => ({
     userIdx: index("grant_roles_user_idx").on(t.userId),

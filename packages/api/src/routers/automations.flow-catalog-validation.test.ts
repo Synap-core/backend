@@ -438,7 +438,7 @@ describe("automations flow catalog validation", () => {
     const result = await caller().create({
       // No `workspaceId` — same as the sibling accept case below. A
       // workspace-scoped create continues past validation into
-      // `verifyPermission`, which this suite's db mock does not stand up; the
+      // `teamRoleAllows`, which this suite's db mock does not stand up; the
       // point here is the RESOLUTION outcome, not the permission path.
       name: "Playbook-only automation",
       triggerType: "manual",

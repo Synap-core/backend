@@ -3,7 +3,7 @@
  *
  * The wave gives pod owner/admins a `workspace_members` row on pod_visible /
  * pod_joinable workspaces so they can administer shared engagements/contracts
- * inline (`verifyPermission` → `getWorkspaceMembership` → grant on
+ * inline (`teamRoleAllows` → `getWorkspaceMembership` → grant on
  * `entities.update`). Three properties must hold and never regress:
  *
  *   1. The pod-shared READ floor is GRANT-GATED. Before decision B

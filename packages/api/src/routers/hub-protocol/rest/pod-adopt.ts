@@ -10,7 +10,7 @@
  * executor `workspace/adopt` runs the same apply.
  *
  * Governed via `checkPermissionOrPropose` (subjectType:"workspace",
- * action:"adopt") — RBAC (`verifyPermission`) enforces the same editor+ floor
+ * action:"adopt") — RBAC (`teamRoleAllows`) enforces the same editor+ floor
  * `ADOPT_WRITE_ROLES` (template-apply/resolve-target.ts) uses for the analogous
  * legacy-identity adopt, then the agent-governance ladder decides
  * grant-vs-propose. Never widens a floor beyond what that existing path grants.
