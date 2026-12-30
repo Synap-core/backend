@@ -143,7 +143,7 @@ function ReaderFrame({
         {header.secondaryActions}
       </>
     ) : null;
-  const edit = modes?.options.find((o) => o.key === "edit");
+  const edit = modes?.options.find((o) => o.key === "taken-out");
   const editing = modes?.active === "edit";
   const looks = (className: string) =>
     modes && !editing ? (
