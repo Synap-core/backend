@@ -12,6 +12,8 @@
  *     in that status ({@link leftWorkerStatus}, the run gate's own check);
  *   - `created`: the record is finished (category `done` or `lost`), read off
  *     the role row when the start is on a role;
+ *   - several rules asked for the same start (`alsoAskedBy`): every one of
+ *     them has;
  *   - any other start (a schedule on one fixed thing, a link) and a rule that
  *     is not a playbook's start: never.
  *
@@ -166,7 +168,7 @@ async function finishedThings(
 }
 
 /**
- * The start that filed the request: stored on it, else (a request filed
+ * The start a rule asked with: stored on the request, else (a request filed
  * before that) the rule's own node. Null = not a playbook's start, or a
  * person ran the rule by hand.
  */
@@ -223,7 +225,27 @@ export async function subjectsMovedOn(
   const ids = readRunSubjectIds(inner);
   if (raw.source !== "automation" || !workspaceId || !createdBy) return [];
   if (ids.length === 0) return [];
-  const start = await startOf(raw);
+  const at = { workspaceId, createdBy, playbookId: inner.playbookId };
+  let gone = await movedOnFor(raw, ids, at);
+  const also = Array.isArray(raw.alsoAskedBy) ? raw.alsoAskedBy : [];
+  for (const asker of also as Array<Record<string, unknown>>) {
+    const id = asker.subjectId;
+    if (typeof id !== "string" || !gone.some((g) => g.subjectId === id))
+      continue;
+    if ((await movedOnFor(asker, [id], at)).length === 0)
+      gone = gone.filter((g) => g.subjectId !== id);
+  }
+  return gone;
+}
+
+/** Of these records, the ones the start of ONE rule no longer concerns. */
+async function movedOnFor(
+  asker: Record<string, unknown>,
+  ids: readonly string[],
+  at: { workspaceId: string; createdBy: string; playbookId: unknown }
+): Promise<MovedOnSubject[]> {
+  const { workspaceId, createdBy } = at;
+  const start = await startOf(asker);
   if (!start) return [];
   const as = (why: MovedOnSubject["why"], gone: Set<string>) =>
     ids.filter((id) => gone.has(id)).map((subjectId) => ({ subjectId, why }));
@@ -240,7 +262,7 @@ export async function subjectsMovedOn(
     await leftWorkerStatus(
       start,
       { subjectIds: ids, userId: createdBy, workspaceId },
-      { statusProperty: await statusPropertyOf(inner.playbookId) }
+      { statusProperty: await statusPropertyOf(at.playbookId) }
     )
   );
 }
@@ -265,6 +287,7 @@ export async function runRequestsMovedOn(
         'automationId', ${proposals.data} -> 'automationId',
         'automationRunId', ${proposals.data} -> 'automationRunId',
         'worker', ${proposals.data} -> 'worker',
+        'alsoAskedBy', ${proposals.data} -> 'alsoAskedBy',
         'data', jsonb_build_object(
           'playbookId', ${inner} -> 'playbookId',
           'subjectId', ${inner} -> 'subjectId',

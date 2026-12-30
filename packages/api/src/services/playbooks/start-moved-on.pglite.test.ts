@@ -390,6 +390,21 @@ describe("the request is withdrawn when the record moves on", () => {
     expect((await row(id)).status).toBe("expired");
   });
 
+  it("a request two rules asked for ends once both have had the record move on", async () => {
+    const d = await deal("review", "active");
+    const id = await request([d], ENTERS, {
+      alsoAskedBy: [
+        { automationId: randomUUID(), subjectId: d, worker: CREATED },
+      ],
+    });
+    await move(d, "draft", "open");
+    await moved(d, "draft");
+    expect((await row(id)).status).toBe("pending");
+    await move(d, "won", "done");
+    await moved(d, "won");
+    expect((await row(id)).status).toBe("expired");
+  });
+
   it("a batch stays while one record is still concerned", async () => {
     const a = await deal("review", "active");
     const b = await deal("draft", "open");
