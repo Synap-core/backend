@@ -44,6 +44,7 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKindPlural,
   resolveProcessHealthReason,
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
@@ -519,7 +520,7 @@ function Block({
       return (
         <SectionCard
           title={t("block.moves")}
-          hint={resolveObjectNounPlural(moves.profileSlug)}
+          hint={resolveRecordKindPlural(moves.profileSlug)}
         >
           <ol className="flex flex-wrap gap-2">
             {moves.states.map((s, i) => (
