@@ -56,6 +56,11 @@ vi.mock("../../../_lib/presence/use-approve", () => ({
   }),
 }));
 
+// Its door is three names deep, which the harness's client does not answer.
+vi.mock("../../../_lib/access/use-allow-request", () => ({
+  useAllowRequestFromRow: () => ({ busyId: null, allow: async () => "done" }),
+}));
+
 import { DEFAULT_PRESENCE_SENSITIVITY } from "@synap-core/types/presence";
 import { reads } from "../../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../../_lib/__shots__/shot-harness";
