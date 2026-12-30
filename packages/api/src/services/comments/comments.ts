@@ -584,15 +584,16 @@ export async function postComment(
         "A comment names either an anchor (new thread) or a parent (reply)",
     });
   }
-  // An AGENT's plain comment that asks the person something is buried there:
-  // refused before anything is posted, with the fix. A question goes in as
-  // kind `question`, which files it on a session the person answers.
-  if (params.agentUserId) {
+  // An AGENT's new comment (a thread's root) that asks the person something is
+  // buried there: refused before anything is posted, with the fix. A question
+  // goes in as kind `question`, which files it on a session the person
+  // answers. A REPLY is a conversation the person is already in: untouched.
+  if (params.agentUserId && !params.parentId) {
     const asked = questionForThePerson(content);
     if (asked) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `NOTHING WAS POSTED. This comment asks the person something ("${asked.length > 120 ? `${asked.slice(0, 119)}…` : asked}"), where they cannot answer it. Send it with kind "question" (and an optional ask) and comment.anchor on the passage: that files it as a question on the session shown at that passage.${params.parentId ? " A reply cannot carry a question: start a new thread with comment.anchor." : ""}`,
+        message: `NOTHING WAS POSTED. This comment asks the person something ("${asked.length > 120 ? `${asked.slice(0, 119)}…` : asked}"), where they cannot answer it. Send it with kind "question" (and an optional ask) and comment.anchor on the passage: that files it as a question on the session shown at that passage.`,
       });
     }
   }
