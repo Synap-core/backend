@@ -636,6 +636,26 @@ describe("documents.pageLayout and documents.savePageLayout", () => {
     });
     await restore(versions[1]!.id);
     expect((await row(pageId)).structure).toEqual(mine);
+
+    // A version whose structure is another kind's: the page is back to read,
+    // the editor says so, and nothing is written over it.
+    const wrong = { ...mine, kind: "slides" };
+    await q(
+      `update document_versions set structure = $2::jsonb where id = $1`,
+      [versions[1]!.id, JSON.stringify(wrong)]
+    );
+    await restore(versions[0]!.id);
+    await restore(versions[1]!.id);
+    const now = await caller().pageLayout({ documentId: pageId });
+    expect(now).toMatchObject({ state: "page_changed" });
+    await expect(
+      caller().savePageLayout({
+        documentId: pageId,
+        baseRevision: (now as { revision: number }).revision,
+        page: mine,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await row(pageId)).structure).toEqual(wrong);
   });
 
   it("neither editor opens, nor writes over, what the other one made", async () => {
