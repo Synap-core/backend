@@ -39,17 +39,13 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
-import {
-  rendererBindings,
-  widgetDefinitions,
-  workspaces,
-} from "@synap/database/schema";
+import { rendererBindings, workspaces } from "@synap/database/schema";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { RendererRef } from "@synap-core/types/renderer-ref";
 import type { WorkspaceKindPage } from "@synap-core/types/workspaces";
 
 import { setProfileRenderer } from "../profiles/set-profile-renderer.js";
-import { givenLookAct } from "./template-home.js";
+import { cellInstalled, givenLookAct } from "./template-home.js";
 
 export type KindPageAct =
   "set" | "replace" | "offer" | "same" | "take-back" | "forget";
@@ -87,24 +83,6 @@ async function currentIdentity(
     .limit(1);
   if (!row) return null;
   return row.ref.kind === "cell" ? identityOf(row.ref.cellKey) : row.ref.kind;
-}
-
-/** Is this cell installed in the space (so the page would not open blank)? */
-async function cellInstalled(
-  workspaceId: string,
-  cellKey: string
-): Promise<boolean> {
-  const [cell] = await db
-    .select({ id: widgetDefinitions.id })
-    .from(widgetDefinitions)
-    .where(
-      and(
-        eq(widgetDefinitions.workspaceId, workspaceId),
-        eq(widgetDefinitions.typeKey, cellKey)
-      )
-    )
-    .limit(1);
-  return !!cell;
 }
 
 const nameOf = (cellKey: string) => humanizeToken(cellKey.split(":").pop()!);

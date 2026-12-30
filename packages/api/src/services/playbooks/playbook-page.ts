@@ -3,8 +3,9 @@
  * playbook with a skill and its page).
  *
  * On a pod, the page is the cell attached to the playbook in its `detail`
- * slot. In a package it is `playbooks[].page`: the key of a cell the SAME
- * package ships in `cells[]`. This file is both directions:
+ * slot. In a package it is `playbooks[].page`: a cell the SAME package ships in
+ * `cells[]`, spelled `cell:<slug>:<key>` as a Home cell and a kind's page are.
+ * This file is both directions:
  *
  *   readPlaybookPages    the pages an export writes;
  *   playbookPageProblems a page naming a cell the package does not ship;
@@ -19,7 +20,7 @@
  * when another template takes it over.
  *
  * NOT CARRIED: a page that is a view or a document, and the settings of the
- * attached cell. A package names a cell by its key, nothing more.
+ * attached cell. A package names a cell, nothing more.
  */
 import {
   and,
@@ -30,17 +31,13 @@ import {
   liveLinkWhere,
   ne,
 } from "@synap/database";
-import {
-  cellInstances,
-  links,
-  playbooks,
-  widgetDefinitions,
-} from "@synap/database/schema";
+import { cellInstances, links, playbooks } from "@synap/database/schema";
 
 import { readMarketSource } from "../capabilities/market-source.js";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import { replaceDetailCellLook } from "../surfaces/attach.js";
 import {
+  cellInstalled,
   detailLookIdentity,
   givenLookAct,
 } from "../template-apply/template-home.js";
@@ -102,17 +99,23 @@ export async function readPlaybookPages(
 
 /** Each playbook whose `page` names a cell the package does not ship. Pure. */
 export function playbookPageProblems(definition: {
+  _meta?: { slug?: string };
   playbooks?: ReadonlyArray<{ name: string; page?: string }>;
   cells?: ReadonlyArray<{ key?: string }>;
 }): Array<{ at: number; message: string }> {
-  const shipped = new Set((definition.cells ?? []).map((c) => c.key));
+  const slug = definition._meta?.slug;
+  const shipped = new Set(
+    (definition.cells ?? []).map((c) =>
+      slug && c.key ? packageCellTypeKey(slug, c.key) : undefined
+    )
+  );
   return (definition.playbooks ?? []).flatMap((p, at) =>
     p.page === undefined || shipped.has(p.page)
       ? []
       : [
           {
             at,
-            message: `Playbook "${p.name}" has the page "${p.page}", and this package has no cell with that key: add it to cells, or take the page off`,
+            message: `Playbook "${p.name}" has the page "${p.page}", which this package does not ship: add it to cells (named cell:<slug>:<key>), or take the page off`,
           },
         ]
   );
@@ -121,18 +124,16 @@ export function playbookPageProblems(definition: {
 /** What an update does with a playbook's page. Writes nothing. */
 export async function planPlaybookPage(input: {
   playbook: { id: string; metadata: unknown };
-  packageSlug: string;
   page: string;
 }): Promise<"same" | "set" | "replace" | "offer"> {
   const { id, metadata } = input.playbook;
   const now = await detailLookIdentity({ kind: "playbook", id });
-  if (now === pageIdentity(input.packageSlug, input.page)) return "same";
+  if (now === pageIdentity(input.page)) return "same";
   const gave = readMarketSource(metadata as Record<string, unknown> | null);
   return givenLookAct(now, gave?.page ?? null);
 }
 
-const pageIdentity = (packageSlug: string, page: string) =>
-  `cell:${packageCellTypeKey(packageSlug, page)}`;
+const pageIdentity = (page: string) => `cell:${page}`;
 
 export interface PlaybookPageReport {
   name: string;
@@ -170,7 +171,7 @@ export async function applyPlaybookPages(input: {
         .limit(1);
       // A playbook of theirs that only has the name is not the template's.
       if (!row || !isPackagesPlaybook(row, packageSlug)) continue;
-      const act = await planPlaybookPage({ playbook: row, packageSlug, page });
+      const act = await planPlaybookPage({ playbook: row, page });
       if (act === "offer") {
         out.push({ name, status: "kept" });
         continue;
@@ -184,19 +185,7 @@ export async function applyPlaybookPages(input: {
           });
           continue;
         }
-        const cellKey = packageCellTypeKey(packageSlug, page);
-        const [cell] = await db
-          .select({ id: widgetDefinitions.id })
-          .from(widgetDefinitions)
-          .where(
-            and(
-              eq(widgetDefinitions.workspaceId, workspaceId),
-              eq(widgetDefinitions.typeKey, cellKey),
-              eq(widgetDefinitions.isActive, true)
-            )
-          )
-          .limit(1);
-        if (!cell) {
+        if (!(await cellInstalled(workspaceId, page))) {
           out.push({
             name,
             status: "left",
@@ -206,7 +195,7 @@ export async function applyPlaybookPages(input: {
         }
         await replaceDetailCellLook({
           anchor: { kind: "playbook", id: row.id },
-          cellKey,
+          cellKey: page,
           workspaceId,
           ownerUserId: userId,
         });
@@ -214,7 +203,7 @@ export async function applyPlaybookPages(input: {
       await db
         .update(playbooks)
         .set({
-          metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,page}', to_jsonb(${pageIdentity(packageSlug, page)}::text), true)`,
+          metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,page}', to_jsonb(${pageIdentity(page)}::text), true)`,
         })
         .where(eq(playbooks.id, row.id));
       out.push({

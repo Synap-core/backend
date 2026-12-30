@@ -189,11 +189,7 @@ async function playbookChanges(
     }
     const page =
       typeof p.page === "string"
-        ? await planPlaybookPage({
-            playbook: row,
-            packageSlug,
-            page: p.page,
-          })
+        ? await planPlaybookPage({ playbook: row, page: p.page })
         : "same";
     const updated = [
       ...plan.applied,

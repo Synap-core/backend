@@ -486,12 +486,12 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     /** The template (slug) this playbook came from: the installed one is taken over. */
     movedFrom: z.string().trim().min(1).max(200).optional(),
     /**
-     * Its own page: the key of a cell the SAME package ships in `cells[]`,
-     * attached to the playbook at install (`services/playbooks/playbook-page.ts`).
-     * The package door refuses a key it does not ship. A pod older than this
+     * Its own page: a cell the SAME package ships in `cells[]`, spelled
+     * `cell:<slug>:<key>` as a Home cell and a kind's page are, attached to the playbook at install (`services/playbooks/playbook-page.ts`).
+     * The package door refuses one it does not ship. A pod older than this
      * field drops it: the playbook installs, and opens on the normal page.
      */
-    page: z.string().min(1).max(100).optional(),
+    page: z.string().min(1).max(200).optional(),
   })
   .superRefine((def, ctx) => {
     // A package travels to other pods: an agent id or a playbook id names

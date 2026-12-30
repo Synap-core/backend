@@ -526,7 +526,7 @@ export interface PackagePostWorkspaceBody {
     key?: string;
     formerNames?: string[];
     movedFrom?: string;
-    /** Its own page: the key of a cell in `cells[]` (`playbook-page.ts`). */
+    /** Its own page: `cell:<slug>:<key>` of one in `cells[]` (`playbook-page.ts`). */
     page?: string;
     description?: string;
     goalTemplate?: string;

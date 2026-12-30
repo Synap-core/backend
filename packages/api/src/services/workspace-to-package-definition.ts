@@ -73,6 +73,7 @@ import { readLegacyBlock } from "@synap-core/types/blocks";
 import { AccessContext } from "../access/context.js";
 import { detachMarketSource } from "./capabilities/market-source.js";
 import { readPlaybookPages } from "./playbooks/playbook-page.js";
+import { packageCellTypeKey } from "./cells/install-cell-from-definition.js";
 import { readScopeHome } from "./surfaces/scope-home.js";
 import { startPageDefinitionOfHome } from "./workspace-start-page.js";
 
@@ -673,7 +674,8 @@ export async function workspaceToPackageDefinition(opts: {
   const travels = new Set(emittedCells.map((c) => c.key));
   playbookRows.forEach((p, i) => {
     const page = pageOf.get(p.id);
-    if (page && travels.has(page)) def.playbooks![i]!.page = page;
+    if (page && travels.has(page))
+      def.playbooks![i]!.page = packageCellTypeKey(meta.slug!, page);
   });
 
   // ── Workspace layout ────────────────────────────────────────────────────

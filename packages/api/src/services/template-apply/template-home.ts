@@ -187,17 +187,8 @@ async function declaredHere(
   }
   if (choice.kind === "cell") {
     if (shipped.has(choice.cellKey)) {
-      const [cell] = await db
-        .select({ id: widgetDefinitions.id })
-        .from(widgetDefinitions)
-        .where(
-          and(
-            eq(widgetDefinitions.workspaceId, workspaceId),
-            eq(widgetDefinitions.typeKey, choice.cellKey)
-          )
-        )
-        .limit(1);
-      if (!cell) return null; // its install failed: no Home on a missing cell
+      // Its install failed: no Home on a missing cell.
+      if (!(await cellInstalled(workspaceId, choice.cellKey))) return null;
     }
     return { choice, name: humanizeToken(choice.cellKey.split(":").pop()!) };
   }
@@ -212,6 +203,25 @@ async function declaredHere(
     )
     .limit(1);
   return page ? { choice, name: choice.title || page.title || "" } : null;
+}
+
+/** Is this cell in the space (so a look on it would not open blank)? */
+export async function cellInstalled(
+  workspaceId: string,
+  cellKey: string
+): Promise<boolean> {
+  const [cell] = await db
+    .select({ id: widgetDefinitions.id })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        eq(widgetDefinitions.workspaceId, workspaceId),
+        eq(widgetDefinitions.typeKey, cellKey),
+        eq(widgetDefinitions.isActive, true)
+      )
+    )
+    .limit(1);
+  return !!cell;
 }
 
 /** What the update would do with the Home. Writes nothing. */

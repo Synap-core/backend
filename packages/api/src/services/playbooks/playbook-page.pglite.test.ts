@@ -113,12 +113,12 @@ const START = {
   name: "Make a thing",
   key: "make-a-thing",
   goalTemplate: "Make it",
-  page: "start",
+  page: `cell:${SLUG}:start`,
 };
 const cell = (key: string) => ({ key, name: key, code: CODE });
 const V1 = { playbooks: [START], cells: [cell("start")] };
 const V2 = {
-  playbooks: [{ ...START, page: "second" }],
+  playbooks: [{ ...START, page: `cell:${SLUG}:second` }],
   cells: [cell("start"), cell("second")],
 };
 
@@ -190,16 +190,22 @@ describe("a playbook's page travels", () => {
       workspaceId: from,
       userId: PERSON,
     });
-    expect(exported.playbooks?.map((p) => p.page)).toEqual(["generated:start"]);
+    expect(exported.playbooks?.map((p) => p.page)).toEqual([
+      `cell:${exported._meta!.slug}:generated:start`,
+    ]);
     expect(exported.cells?.map((c) => c.key)).toEqual(["generated:start"]);
 
     const to = await newSpace();
-    const done = await install(to, { ...exported });
+    const done = await applyPackagePostWorkspace({
+      workspaceId: to,
+      userId: PERSON,
+      body: PackageApplySchema.parse(exported) as never,
+    });
     expect(done.playbookPages).toEqual([
       { name: "Make a thing", status: "set" },
     ]);
     expect(await pagesOf(await playbookIn(to))).toEqual([
-      `cell:${SLUG}:generated:start`,
+      `cell:${exported._meta!.slug}:generated:start`,
     ]);
   });
 
@@ -305,17 +311,21 @@ describe("a playbook's page travels", () => {
   });
 
   it("a page whose cell the package does not ship is refused, by name", () => {
+    const _meta = { slug: SLUG };
     const parsed = PackageApplySchema.safeParse({
       ...V1,
+      _meta,
       cells: [cell("other")],
     });
     expect(parsed.success).toBe(false);
     expect(parsed.error!.issues).toEqual([
       expect.objectContaining({
         path: ["playbooks", 0, "page"],
-        message: expect.stringMatching(/"Make a thing".*"start"/),
+        message: expect.stringMatching(
+          /"Make a thing".*"cell:make-things:start"/
+        ),
       }),
     ]);
-    expect(PackageApplySchema.safeParse(V1).success).toBe(true);
+    expect(PackageApplySchema.safeParse({ ...V1, _meta }).success).toBe(true);
   });
 });
