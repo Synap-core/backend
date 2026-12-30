@@ -12,6 +12,7 @@ import {
 export const en = {
   "approve.applied": "Request approved",
   "approve.noEffect": "Approved, but nothing changed",
+  "approve.notNeeded": "Nothing was done",
   "approve.partial": "Approved, but not all of it",
   "approve.partialHint":
     "{n, plural, one {# part wasn’t applied.} other {# parts weren’t applied.}}",
@@ -83,6 +84,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "approve.applied": "Demande approuvée",
   "approve.noEffect": "Approuvée, mais rien n’a changé",
+  "approve.notNeeded": "Rien n’a été fait",
   "approve.partial": "Approuvée en partie",
   "approve.partialHint":
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",

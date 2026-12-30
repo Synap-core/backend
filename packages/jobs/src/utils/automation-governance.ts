@@ -61,6 +61,7 @@ import {
   or,
   standsDeclinedSql,
   personOfOwner,
+  type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -1279,6 +1280,12 @@ export async function proposeRulePlaybookRun(opts: {
   pickedByRule?: boolean;
   /** The agent that asked for this run, when one did. */
   requestedByAgentUserId?: string | null;
+  /**
+   * The playbook's start that fired, kept on the request: the approval reads
+   * it to tell whether the record moved on since (`@synap/api`
+   * `start-moved-on.ts`).
+   */
+  worker?: PlaybookRunWorkerSpec;
 }): Promise<{
   proposalId: string;
   deduped: boolean;
@@ -1563,6 +1570,7 @@ async function fileRulePlaybookRunProposal(
         // "proposals waiting" read.
         automationId,
         ...(automationRunId ? { automationRunId } : {}),
+        ...(opts.worker ? { worker: opts.worker } : {}),
         ...(agentUserId ? { agentUserId, authorshipMode: "autonomous" } : {}),
         ...(opts.batchId ? { batchId: opts.batchId } : {}),
         ...(opts.batchId && subjectId

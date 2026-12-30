@@ -235,6 +235,13 @@ export function workerStatuses(
  * hash, and the convergence UPDATES the same rule in place. The pod's
  * `activatorKey` (`schemas/playbook-process.ts`) is this function.
  */
+/** Is this activator key a `created` start's (`workerActivatorKey`)? */
+export function isCreatedActivatorKey(key: string | null | undefined): boolean {
+  return (
+    typeof key === "string" && (key === "created" || key.startsWith("created#"))
+  );
+}
+
 /** Is this activator key a `schedule`'s (`workerActivatorKey`)? */
 export function isScheduleActivatorKey(
   key: string | null | undefined

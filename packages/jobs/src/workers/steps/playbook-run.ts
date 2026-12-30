@@ -572,6 +572,7 @@ export async function executePlaybookRun(
       subjectId: resolvedSubjectId ?? null,
       pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
       requestedByAgentUserId: automationContext.requestedByAgentUserId,
+      ...(data.worker ? { worker: data.worker } : {}),
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this

@@ -223,6 +223,25 @@ describe("decisionReceipt: each outcome, its words", () => {
     expect(already.undo).toBe(false);
   });
 
+  it("a request ended as no longer needed says why, never as a failure", () => {
+    const why =
+      '"Acme" has moved to another status since this was asked, so nothing was started.';
+    expect(
+      decisionReceipt(
+        readApproveAnswer({
+          success: false,
+          effect: { applied: "none", reason: why },
+        }),
+        { revertable: true }
+      )
+    ).toEqual({
+      title: "Nothing was done",
+      description: why,
+      tone: "default",
+      undo: false,
+    });
+  });
+
   it("a failure's title is ours; the pod's sentence only when the refusal is typed", () => {
     const typed = decisionReceipt(
       decisionFailure("approve", {

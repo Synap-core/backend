@@ -35,6 +35,7 @@ import {
   retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { deriveSlotKeys } from "@synap-core/types/units";
+import { runRequestsMovedOn } from "../playbooks/start-moved-on.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 
 const logger = createLogger({ module: "retire-moot-effect" });
@@ -118,21 +119,23 @@ const retireMootEffect: TargetedEffect<"retire_moot"> = {
         subjectType === "slot"
           ? await slotsMovedFact(subjectId.split("/", 1)[0]!)
           : null;
+      const moved = { subjectType, subjectId, facetId, to: t.to, ...move };
       const expired = await retireProposalsSatisfiedBy(
         slots
           ? { ...slots, transition: move }
-          : {
-              kind: "status_move",
-              lifecycle,
-              transition: {
-                subjectType,
-                subjectId,
-                facetId,
-                to: t.to,
-                ...move,
-              },
-            }
+          : { kind: "status_move", lifecycle, transition: moved }
       );
+      // A rule's requests to start a playbook on the record that moved.
+      const requests =
+        subjectType === "entity" ? await runRequestsMovedOn(subjectId) : [];
+      if (requests.length > 0)
+        expired.push(
+          ...(await retireProposalsSatisfiedBy({
+            kind: "run_requests_moved_on",
+            requests,
+            transition: moved,
+          }))
+        );
       if (expired.length > 0) {
         markProposalNotificationsActioned(expired);
         logger.info(

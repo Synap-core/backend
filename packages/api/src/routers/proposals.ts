@@ -1210,6 +1210,15 @@ async function approveOneOfMany(args: {
         reasonCode: "PARTIAL_APPLY",
         partial: result.partial,
       };
+    } else if (result.effect?.applied === "none") {
+      // Nothing was applied, on purpose, and the executor says why (a request
+      // whose records moved on): its sentence, never a 500.
+      return {
+        proposalId,
+        success: false,
+        errorCode: "PRECONDITION_FAILED",
+        error: result.effect.reason,
+      };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so
       // there is no `TRPCError` to read a code off. This is the one
