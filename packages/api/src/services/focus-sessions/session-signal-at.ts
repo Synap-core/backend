@@ -75,7 +75,7 @@ import { DECIDED_PROPOSAL_STATUSES } from "./session-changes.js";
 import { relayedByAgent } from "./list-session-answers.js";
 import { addressedToSessionWhere } from "./session-inbox.js";
 import { firedSessionWakeWhere } from "./fired-session-wakes.js";
-import { heldRoomIds } from "./object-hold.js";
+import { heldRoomIds } from "./conversation-holder.js";
 
 /** The change-feed kinds that restart a finished run (see the header). */
 export const RESTART_SIGNAL_KINDS = [

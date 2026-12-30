@@ -206,7 +206,7 @@ import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import { stageLedgerEventId } from "./stage-ledger-event.js";
-import { heldRooms } from "./object-hold.js";
+import { heldRooms } from "./conversation-holder.js";
 import {
   readCommentAnchor,
   sessionCommentWake,
