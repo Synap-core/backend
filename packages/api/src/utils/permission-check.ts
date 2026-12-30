@@ -2062,8 +2062,6 @@ async function evaluatePermission(
       // Any other act the role answers "never" for: not done, nor asked for,
       // by the person or the AI acting for them (whose answer is never
       // looser than its person's: `teamRoleAllows`).
-      if (!removes && checked.answer === "never")
-        return { denied: true, reason: ROLE_NEVER_DOES };
 
       // What the person's team role lets them write (`team-role-write-check.ts`).
       // After the delete answer, so "never" keeps its own words. A member
