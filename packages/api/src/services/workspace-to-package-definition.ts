@@ -774,7 +774,8 @@ export function playbookRowToPackagePlaybook(
     (g) => podLocalGuidanceProblem(g) === null
   );
   // Likewise the one record a playbook is dedicated to.
-  let subjectProfile = p.subjectProfile;
+  // None is left out: the install door refuses a null.
+  let subjectProfile = p.subjectProfile ?? undefined;
   if (subjectProfile && typeof subjectProfile === "object") {
     const { entityId: _record, ...portable } = subjectProfile as Record<
       string,
