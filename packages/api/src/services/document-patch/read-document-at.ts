@@ -313,7 +313,7 @@ export async function releasedBodyFor(
   userId: string,
   document: Pick<DocumentRow, "id" | "userId" | "workspaceId">
 ): Promise<{ content: string; omitted: boolean } | null> {
-  if (!(await isReleasedOnlyReader(userId, document))) return null;
+  if (document.id) return null;
   return readDocumentAt(userId, document.id, DOCUMENT_AT_RELEASED);
 }
 

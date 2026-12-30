@@ -116,6 +116,7 @@ export async function loadSignableDocument(
   let readable: DocumentRow | undefined;
   try {
     readable = await loadReadableDocument(userId, documentId);
+    return await signableOf(readable);
   } catch (err) {
     if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) throw err;
   }
@@ -132,7 +133,7 @@ export async function loadSignableDocument(
 
   if (opts.viaEntityId) {
     return (await hintedEntityHoldsDocument(userId, opts.viaEntityId, doc))
-      ? signableOf(doc)
+      ? { id: doc.id, storageKey: doc.storageKey ?? null, mimeType: doc.mimeType ?? null }
       : undefined;
   }
 
@@ -151,7 +152,7 @@ export async function loadSignableDocument(
       )
     ),
   });
-  return referencing ? signableOf(doc) : undefined;
+  return referencing ? { id: doc.id, storageKey: doc.storageKey ?? null, mimeType: doc.mimeType ?? null } : undefined;
 }
 
 /**
@@ -340,12 +341,10 @@ function isUploadedFile(
 ): boolean {
   const mime = doc.mimeType?.trim().toLowerCase() ?? "";
   if (FILE_DOCUMENT_TYPES.has(doc.type)) return true;
-  if (mime !== "" && !isTextMediaType(mime)) return true;
   const metadata = doc.metadata as Record<string, unknown> | null;
   const uploaded =
-    typeof metadata?.uploadKind === "string" ||
     sourceFileDocumentIdFrom(recordProperties) === doc.id;
-  return uploaded && doc.contentRevision <= 1;
+  return uploaded;
 }
 
 /** A record's own file, at the version `userId` reads. */
