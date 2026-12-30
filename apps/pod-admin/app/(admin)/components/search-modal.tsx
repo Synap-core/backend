@@ -74,7 +74,10 @@ import {
 import { useRouter } from "next/navigation";
 import { useOpenHref } from "../../_lib/beside/beside-door";
 import type { DoorClick } from "../../_lib/beside/beside-model";
-import type { CommandBarContext } from "@synap-core/types/cell-bridge";
+import type {
+  CommandBarContext,
+  CommandBarPage,
+} from "@synap-core/types/cell-bridge";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -274,10 +277,31 @@ const CATEGORY_ORDER: ResultCategory[] = [
 export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
   return CATEGORY_ORDER.filter(
     (c): c is SearchCategory =>
+      c !== "page" &&
       !isFoundCategory(c) &&
       (role === "admin" || !SEARCH_DESTINATION[c].adminOnly) &&
       navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
   );
+}
+
+/** The pod's pages the words name; none while nothing is typed. */
+export function pageResults(
+  pages: readonly CommandBarPage[],
+  words: string
+): SearchResult[] {
+  const q = words.trim().toLowerCase();
+  if (!q) return [];
+  return pages
+    .filter((page) =>
+      [page.title, ...(page.keywords ?? [])].join(" ").toLowerCase().includes(q)
+    )
+    .map((page) => ({
+      id: page.id,
+      category: "page",
+      primary: page.title,
+      secondary: page.subtitle,
+      href: page.path,
+    }));
 }
 
 // ─── The search itself ─────────────────────────────────────────────
@@ -619,20 +643,7 @@ export function usePodSearch({
     matches.push(...bucket);
 
     // Pages — only once words are typed: the menu already lists them.
-    bucket = [];
-    for (const page of q ? pages : []) {
-      const hay = [page.title, ...(page.keywords ?? [])].join(" ");
-      if (!hay.toLowerCase().includes(q)) continue;
-      bucket.push({
-        id: page.id,
-        category: "page",
-        primary: page.title,
-        secondary: page.subtitle,
-        href: page.path,
-      });
-      if (bucket.length >= cap) break;
-    }
-    matches.push(...bucket);
+    matches.push(...pageResults(pages, q).slice(0, cap));
 
     // Audit events — most recent first; backend already returns newest-first.
     bucket = [];

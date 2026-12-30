@@ -1534,11 +1534,11 @@ export function consoleRedirects(): ConsoleRedirect[] {
     ),
   ];
   // Settings has no page of its own: its address opens the one everyone has.
-  const settings = {
+  const settings: ConsoleRedirect = {
     source: "/settings",
     destination: settingsHref("profile"),
     permanent: false,
-  } as const;
+  };
   const rules = [...legacy, ...WORK_MOVED_TO_APP, settings];
   return [...rules.filter((r) => r.has), ...rules.filter((r) => !r.has)];
 }

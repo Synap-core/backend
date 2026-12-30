@@ -520,6 +520,7 @@ describe("consoleRedirects", () => {
       ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
       ["/runs", null, "/home", false],
+      ["/settings", null, "/settings/security", false],
     ]);
   });
 
