@@ -4058,7 +4058,6 @@ export function toolDefinitions() {
         "Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. " +
         "PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. " +
         "`dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. " +
-        "`about`: when the question concerns a passage of a document, name it: the question is then ALSO shown on that document at that passage (one ask, drawn in both places). " +
         "If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       input: z.object({
         question: z
@@ -4141,7 +4140,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "Optional: the document (or entity) and passage the question is about, as a comment anchor: {kind:'document', documentId, quote?: the exact passage, blockRef?: {kind:'heading', text, occurrence}} or {kind:'entity', entityId, field?}. The question then shows on that document at that passage as well as in Needs you, and the person's reply there answers it. You need read access to it; if not, nothing is filed. Not with `ref` or `resolvesWhen`."
+            "The passage it is about (a comment.anchor): also shown there. system/synap/asks"
           ),
         sessionId: z
           .string()
