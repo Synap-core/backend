@@ -242,6 +242,12 @@ export function createModuleFrameHost(options: {
    * 68) names it to the door; the frame never does.
    */
   documentId?: string;
+  /**
+   * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
+   * page says it: the only one it may save (`save_slides`). Not the room's
+   * above, and never the frame's word. Absent: every such save is refused.
+   */
+  drawnDocumentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
   onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
@@ -410,10 +416,7 @@ export function createModuleFrameHost(options: {
             try {
               result = await writeForFrame(client, request, {
                 ...(options.prove ? { prove: options.prove } : {}),
-                documentId:
-                  options.identity.anchor?.kind === "document"
-                    ? options.identity.anchor.id
-                    : null,
+                documentId: options.drawnDocumentId ?? null,
               });
             } catch (err) {
               options.onWriteError?.(err, request);
@@ -1369,6 +1372,8 @@ export function ModuleFrame({
   const filterKey = lens.projectFilter ?? "";
   // The document the page draws this cell for: the one whose room it relays.
   const documentKey = room?.documentId ?? "";
+  // The document it draws: the only one it may save.
+  const drawnDocumentKey = identity.documentId ?? "";
   // What the host is told the frame draws, its filters included, by value.
   const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
@@ -1418,6 +1423,7 @@ export function ModuleFrame({
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
       ...(documentKey ? { documentId: documentKey } : {}),
+      ...(drawnDocumentKey ? { drawnDocumentId: drawnDocumentKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
@@ -1514,6 +1520,7 @@ export function ModuleFrame({
     projectKey,
     filterKey,
     documentKey,
+    drawnDocumentKey,
     hostIdentityKey,
     live,
     run,

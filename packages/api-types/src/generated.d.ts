@@ -31127,6 +31127,20 @@ export interface KeyRequestView {
 	createdAt: Date;
 	expiresAt: Date;
 }
+/**
+ * One permission in one space — the shape of `apps.approved_requests`; a null
+ * space is a pod-wide read (`isPodWideReadPermission`, decision e1b59d38).
+ */
+export interface AppGrantRequest {
+	permission: string;
+	workspaceId: string | null;
+	/**
+	 * The wire's explicit place (access model B), when one was stored: "podPlace"
+	 * marks a write at the POD PLACE (decision 097415a5, `workspaceId` null).
+	 * Read through `parseRequestPlace`, never by hand.
+	 */
+	scope?: "pod" | "podPlace" | "space";
+}
 /** One `synap_requests` entry that listed its kinds (F4), as declared. */
 export type OAuthAppKindGroup = RequestedKindGroup;
 /** A project the consenting person may give an app a permission in. */
@@ -31314,6 +31328,8 @@ export interface AppSignInSpace {
 	name: string;
 	/** What it may do there, from the grant ("Create People; Approve Proposals"). */
 	can: string;
+	/** The permissions behind `can`, for a screen that words them itself. */
+	permissions: string[];
 }
 /** What the consent screen says, every word derived from the grant. */
 export interface AppSignInDescription {
@@ -31339,6 +31355,25 @@ export interface AppSignInDescription {
 	/** How a write through it lands, and how long the sign-in lasts. */
 	note: string;
 	expiresInDays: number;
+	/**
+	 * The facts behind the sentences above, so a screen can say them in the
+	 * reader's language (`headline`, `cannot` and `note` stay as the fallback
+	 * for a screen that does not). Additive.
+	 */
+	facts: {
+		canApprove: boolean;
+		canDelete: boolean;
+		/** The pod's own names for kinds a person defined (`kind` → name). */
+		kindNames: Record<string, string>;
+		/** Space names by id, for the places those requests name. */
+		names: Record<string, string>;
+		/** It reads somewhere outside any one space (a pod-wide read). */
+		podWide: boolean;
+		/** The person who registered the app; null = unknown (`registeredBy` then says so). */
+		registeredByName: string | null;
+		/** The grant this describes: `describeAccess` over it is `headline`. */
+		requests: AppGrantRequest[];
+	};
 }
 /**
  * What a POD APP's consent screen says about who its token acts as
@@ -31352,6 +31387,17 @@ export interface AppSignInDescription {
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription = {
+	/**
+	 * The facts behind `note`, so a screen can say it in the reader's
+	 * language (`note` stays as the fallback). Additive.
+	 */
+	facts: {
+		/** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+		asksOrdinaryApproval: boolean;
+		canApprove: boolean;
+		canDelete: boolean;
+		trusted: boolean;
+	};
 	kind: "person";
 	note: string;
 } | {
@@ -31373,6 +31419,12 @@ export interface OAuthAppConsent {
 	 * change for review.
 	 */
 	actsAs: PodAppActsAsDescription;
+	/**
+	 * The pod's own names for the kinds it asks about (`kind` → display
+	 * name), for the kinds a person defined: the screen names them as the pod
+	 * does, never humanized from a slug. Additive.
+	 */
+	kindNames: Record<string, string>;
 	/** The document's `client_uri` (same origin as the client_id), or null. */
 	homepage: string | null;
 	/**

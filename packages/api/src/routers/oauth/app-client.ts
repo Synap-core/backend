@@ -16,9 +16,24 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, db, eq, inArray, isNull, type KeyGrant } from "@synap/database";
-import { apps, oauthClients, workspaces } from "@synap/database/schema";
+import {
+  and,
+  db,
+  eq,
+  inArray,
+  isNull,
+  or,
+  type KeyGrant,
+} from "@synap/database";
+import {
+  apps,
+  oauthClients,
+  ProfileScope,
+  profiles,
+  workspaces,
+} from "@synap/database/schema";
 import { isAppPublicId } from "@synap-core/types/membrane";
+import { hasVocabularyNoun } from "@synap-core/types/vocabulary";
 import {
   accessModel,
   assertNeverPlace,
@@ -29,6 +44,7 @@ import {
   normalizeAppAccess,
   pairsOfAccess,
   parseRequestPlace,
+  permissionParts,
   pinnedReadsOf,
   placeSpaceIds,
   podPlaceWritesOf,
@@ -728,11 +744,91 @@ function orList(items: readonly string[]): string {
     : (items[0] ?? "");
 }
 
+/**
+ * The names a person gave to the kinds some permissions name
+ * (`entity.<kind>.<action>`), for a kind the vocabulary has no noun for: what
+ * a pod app asks about (an estimate, a quote) is named as the pod names it.
+ * A kind with a vocabulary noun is never named here (a person's profile may
+ * not rename `person`). Only a kind this person can see counts: a system
+ * kind, one of their own, or one homed in a space they may give the app in
+ * (`spaceIds`), so another member's private kind never supplies a word. One
+ * name per kind, from a fixed order; control characters out, 60 characters
+ * at most.
+ */
+export async function kindNamesOf(
+  permissions: readonly string[],
+  viewerUserId: string,
+  spaceIds: readonly string[]
+): Promise<Record<string, string>> {
+  const kinds = [
+    ...new Set(
+      permissions
+        .map((p) => permissionParts(p).kind)
+        .filter((k): k is string => !!k && k !== "*" && !hasVocabularyNoun(k))
+    ),
+  ];
+  if (kinds.length === 0) return {};
+  // A system kind is never named here: the system's own kinds read as the
+  // product says them ("Read mails"), whatever a profile's display name is.
+  const visible = [
+    and(
+      eq(profiles.scope, ProfileScope.USER),
+      eq(profiles.userId, viewerUserId)
+    ),
+    ...(spaceIds.length > 0
+      ? [
+          and(
+            inArray(profiles.scope, [
+              ProfileScope.WORKSPACE,
+              ProfileScope.SHARED,
+            ]),
+            inArray(profiles.workspaceId, [...spaceIds])
+          ),
+        ]
+      : []),
+  ];
+  const rows = await db
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      scope: profiles.scope,
+      displayName: profiles.displayName,
+    })
+    .from(profiles)
+    .where(and(inArray(profiles.slug, kinds), or(...visible)))
+    .limit(200);
+  const rank: Record<ProfileScope, number> = {
+    system: 0,
+    shared: 1,
+    workspace: 2,
+    user: 3,
+  };
+  const out: Record<string, string> = {};
+  for (const r of [...rows].sort(
+    (a, b) =>
+      rank[a.scope] - rank[b.scope] ||
+      a.slug.localeCompare(b.slug) ||
+      String(a.id).localeCompare(String(b.id))
+  )) {
+    if (Object.hasOwn(out, r.slug)) continue;
+    const name = (r.displayName ?? "")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+    if (name) out[r.slug] = name;
+  }
+  return out;
+}
+
 export interface AppSignInSpace {
   workspaceId: string;
   name: string;
   /** What it may do there, from the grant ("Create People; Approve Proposals"). */
   can: string;
+  /** The permissions behind `can`, for a screen that words them itself. */
+  permissions: string[];
 }
 
 /** What the consent screen says, every word derived from the grant. */
@@ -759,6 +855,25 @@ export interface AppSignInDescription {
   /** How a write through it lands, and how long the sign-in lasts. */
   note: string;
   expiresInDays: number;
+  /**
+   * The facts behind the sentences above, so a screen can say them in the
+   * reader's language (`headline`, `cannot` and `note` stay as the fallback
+   * for a screen that does not). Additive.
+   */
+  facts: {
+    /** The grant this describes: `describeAccess` over it is `headline`. */
+    requests: AppGrantRequest[];
+    /** Space names by id, for the places those requests name. */
+    names: Record<string, string>;
+    /** The person who registered the app; null = unknown (`registeredBy` then says so). */
+    registeredByName: string | null;
+    /** The pod's own names for kinds a person defined (`kind` → name). */
+    kindNames: Record<string, string>;
+    canDelete: boolean;
+    canApprove: boolean;
+    /** It reads somewhere outside any one space (a pod-wide read). */
+    podWide: boolean;
+  };
 }
 
 /**
@@ -768,7 +883,9 @@ export interface AppSignInDescription {
 export async function describeAppSignIn(
   appName: string,
   registeredBy: string,
-  requests: readonly AppGrantRequest[]
+  requests: readonly AppGrantRequest[],
+  registeredByName: string | null = null,
+  viewerUserId: string | null = null
 ): Promise<AppSignInDescription> {
   // Spaces by name; a pod-wide read (the owner's own, `appSignInReach`) has
   // no space: the headline says it as its own place.
@@ -793,6 +910,7 @@ export async function describeAppSignIn(
       workspaceId: id,
       name: nameOf.get(id) ?? "a space",
       can: summarizeGrant({ permissions, workspaceIds: [id] }).what,
+      permissions,
     };
   });
   const podWide = requests.some(
@@ -822,6 +940,21 @@ export async function describeAppSignIn(
     cannot: `It cannot ${orList(cannot)}.`,
     note: `What you do in ${appName} is saved as you, right away — not sent for review. You stay signed in for ${APP_PERSON_TOKEN_TTL_DAYS} days, and you can sign it out any time from Connected.`,
     expiresInDays: APP_PERSON_TOKEN_TTL_DAYS,
+    facts: {
+      requests: [...requests],
+      names: Object.fromEntries(nameOf),
+      registeredByName,
+      kindNames: viewerUserId
+        ? await kindNamesOf(
+            requests.map((r) => r.permission),
+            viewerUserId,
+            ids
+          )
+        : {},
+      canDelete,
+      canApprove,
+      podWide,
+    },
   };
 }
 
@@ -837,7 +970,22 @@ export async function describeAppSignIn(
  * which still renders an older pod's answer.
  */
 export type PodAppActsAsDescription =
-  { kind: "person"; note: string } | { kind: "agent"; note: string };
+  | {
+      kind: "person";
+      note: string;
+      /**
+       * The facts behind `note`, so a screen can say it in the reader's
+       * language (`note` stays as the fallback). Additive.
+       */
+      facts: {
+        trusted: boolean;
+        canApprove: boolean;
+        canDelete: boolean;
+        /** It asks for \`proposal.approve_ordinary\` (a decision the person may switch on). */
+        asksOrdinaryApproval: boolean;
+      };
+    }
+  | { kind: "agent"; note: string };
 
 export function describePodAppActsAs(
   clientId: string,
@@ -850,6 +998,9 @@ export function describePodAppActsAs(
     isSynapApp(clientId) &&
     permissions.some((p) => patternGrants(p, "approve"));
   const canDelete = permissions.some((p) => patternGrants(p, "delete"));
+  const asksOrdinaryApproval = permissions.includes(
+    "proposal.approve_ordinary"
+  );
   // No "see other spaces": a space grant reads what a member of the space
   // reads, including records of other spaces with a role there (the consent
   // screen's SPACE_REACH_NOTE, rv-ui U1).
@@ -861,13 +1012,28 @@ export function describePodAppActsAs(
   if (trusted && !isSynapApp(clientId)) {
     return {
       kind: "person",
-      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
+      facts: {
+        trusted: true,
+        canApprove: false,
+        canDelete,
+        asksOrdinaryApproval,
+      },
+      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap${
+        asksOrdinaryApproval
+          ? `. If you turn it on, you can approve everyday changes with a tap in ${appName}. Sending, ${canDelete ? "" : "deleting, "}sharing or paying always goes through Synap's own page`
+          : "; the app itself can never approve"
+      }. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
     };
   }
   return {
     kind: "person",
+    facts: { trusted: false, canApprove, canDelete, asksOrdinaryApproval },
     note: `What you do in ${appName} is saved as you, right away — not sent for review${
       canApprove ? ", approving changes included" : ""
-    }. It cannot ${orList(cannot)}. You can sign it out any time from Connected.`,
+    }. It cannot ${orList(cannot)}. ${
+      asksOrdinaryApproval
+        ? `If you turn on approving everyday changes with a tap, it takes effect only once an admin of this pod trusts ${appName}. `
+        : ""
+    }You can sign it out any time from Connected.`,
   };
 }
