@@ -53,6 +53,7 @@ import { buildProposalChanges } from "./proposals/changes.js";
 import {
   KEPT_CELL_SITES_KEY,
   stampCellDefinePayload,
+  defineCell,
 } from "../services/cells/define-cell.js";
 import type { CellSitesAsk } from "../services/cells/cell-sites-wire.js";
 import { widgetDefinitionsRouter } from "./widget-definitions.js";
@@ -86,16 +87,26 @@ interface Answer {
   };
 }
 
-async function call(name: string, input: unknown, ctx: Ctx): Promise<Answer> {
+const ADMIN = "https://pod-admin.acme.example";
+
+async function call(
+  name: string,
+  input: unknown,
+  ctx: Ctx,
+  origin: string | null = ADMIN
+): Promise<Answer> {
   const res = await fetchRequestHandler({
     endpoint: "/trpc",
     router: widgetDefinitionsRouter,
     req: new Request(`http://pod.test/trpc/${name}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(origin ? { origin } : {}),
+      },
       body: JSON.stringify(superjson.serialize(input)),
     }),
-    createContext: () => ({ workspaceId: WS, ...ctx }) as never,
+    createContext: ({ req }) => ({ workspaceId: WS, req, ...ctx }) as never,
   });
   const body = (await res.json()) as {
     result?: { data: SuperJSONResult };
@@ -109,7 +120,11 @@ async function call(name: string, input: unknown, ctx: Ctx): Promise<Answer> {
   return { error: { ...err.data, message: err.message } };
 }
 
-const save = (extra: Record<string, unknown>, ctx: Ctx = PERSON) =>
+const save = (
+  extra: Record<string, unknown>,
+  ctx: Ctx = PERSON,
+  origin: string | null = ADMIN
+) =>
   call(
     "upsert",
     {
@@ -119,7 +134,8 @@ const save = (extra: Record<string, unknown>, ctx: Ctx = PERSON) =>
       rendererSource: PLAIN,
       ...extra,
     },
-    ctx
+    ctx,
+    origin
   );
 
 /** What a client does: save, show the list, and on a yes save again with it. */
@@ -358,6 +374,74 @@ describe("nobody but a person in their own browser session", () => {
   });
 });
 
+describe("new code written outside a person's browser session", () => {
+  const CHANGED = `${PLAIN} // new`;
+  /** The one writer, as `POST /cells/define` and an approval call it. */
+  const write = (extra: Partial<Parameters<typeof defineCell>[0]>) =>
+    defineCell({
+      typeKey: KEY,
+      name: "Random episode",
+      workspaceId: WS,
+      rendererSource: CHANGED,
+      userId: OWNER,
+      ...extra,
+    });
+
+  it("starts with no site, whether a key saves it or the writer is called", async () => {
+    await saveWithYes(reads(API));
+    const r = await save(
+      { rendererSource: CHANGED },
+      { ...PERSON, keyType: "user_pat", session: null }
+    );
+    expect(r.error).toBeUndefined();
+    expect((await stored()).external_hosts).toBeNull();
+
+    await saveWithYes(reads(API));
+    await write({});
+    expect((await stored()).external_hosts).toBeNull();
+  });
+
+  it("cannot restate the list either", async () => {
+    await saveWithYes(reads(API));
+    await write({ externalHosts: [API] });
+    expect((await stored()).external_hosts).toBeNull();
+  });
+
+  it("keeps the sites when the code is the same, or the change was reviewed or installed", async () => {
+    await saveWithYes(reads(API));
+    await write({ rendererSource: reads(API) });
+    expect((await stored()).external_hosts).toEqual([API]);
+    await write({ proposalId: "33333333-3333-4333-8333-333333333333" });
+    expect((await stored()).external_hosts).toEqual([API]);
+    await write({
+      rendererSource: reads(API),
+      externalHosts: [API],
+      trustLevel: "installed",
+    });
+    expect((await stored()).external_hosts).toEqual([API]);
+  });
+});
+
+describe("a yes from anywhere but pod admin", () => {
+  it.each([["https://files.acme.example"], [null]])(
+    "is not one (origin %s)",
+    async (origin) => {
+      const asked = await save({ rendererSource: reads(API) });
+      const r = await save(
+        {
+          rendererSource: reads(API),
+          externalHosts: [API],
+          approvedContentSha256: asked.error!.cellSites!.contentSha256,
+        },
+        PERSON,
+        origin
+      );
+      expect(r.error?.reasonCode).toBe("CELL_SITES_PERSON_ONLY");
+      expect(await stored()).toBeUndefined();
+    }
+  );
+});
+
 describe("a site no cell may reach, whoever asks", () => {
   it.each([
     ["the pod itself", "https://pod.acme.example"],
@@ -377,6 +461,12 @@ describe("a site no cell may reach, whoever asks", () => {
     ["a public address by number", "https://8.8.8.8"],
     ["a private address in a name", "https://127.0.0.1.nip.io"],
     ["an internal name", "https://nas.local"],
+    ["a home router's name", "https://router.lan"],
+    ["a home network name", "https://x.home.arpa"],
+    ["an address written with dashes", "https://10-0-0-1.nip.io"],
+    ["another such service", "https://10-0-0-1.sslip.io"],
+    ["a public name for this machine", "https://localtest.me"],
+    ["a name under one", "https://app.lvh.me"],
     ["a single-word name", "https://backend"],
     ["plain http", "http://api.tvmaze.com"],
     ["a wildcard", "https://*.tvmaze.com"],
