@@ -9,6 +9,7 @@
  *   - a record from a SYNC starts nothing unless the automation opts in
  *     (`includeSyncOrigin`): left out, counted, said in a caveat; opted in,
  *     previewed. The rule dry run's count follows the same gate;
+ *   - a creation filtered on a field is judged on the record, as live;
  *   - it changes no row in any table;
  *   - a scheduled automation is previewed once, as a run now.
  */
@@ -190,7 +191,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from events; delete from users; delete from workspace_members;"
+    "delete from events; delete from users; delete from workspace_members; delete from entities;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'p@x.test', 'human')`,
@@ -299,6 +300,50 @@ describe("a record from a sync starts nothing unless the automation opts in", ()
 
     expect(r.matchingEventCount).toBe(1);
     expect(r.caveats.join(" ")).toMatch(/from a sync/);
+  });
+});
+
+describe("a creation filtered on a field its fact does not carry", () => {
+  /** A stored creation fact with its record, holding `properties`. */
+  async function createdWith(
+    properties: Record<string, unknown>,
+    minutesAgo: number
+  ) {
+    const eventId = await created("Task", minutesAgo);
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties)
+       select subject_id::uuid, user_id, workspace_id, 'contact', 'Task', $2::jsonb from events where id = $1`,
+      [eventId, JSON.stringify(properties)]
+    );
+    return eventId;
+  }
+  const config = { ...ON_CREATE, filters: { priority: "high" } };
+
+  it("is judged on the record, and the run gets the fact as emitted", async () => {
+    const high = await createdWith({ priority: "high" }, 10);
+    await createdWith({ priority: "low" }, 9);
+    await createdWith({}, 8);
+    const r = ok(
+      await runAutomationDryRun({
+        userId: PERSON,
+        automation: automation(config),
+      })
+    );
+    expect(r.matchingEventCount).toBe(1);
+    expect(r.runs.map((x) => x.eventId)).toEqual([high]);
+    // `{{trigger.payload.data.title}}` still reads the fact.
+    expect(r.runs[0]!.steps[0]).toMatchObject({
+      write: { kind: "state", after: { last: "Task" } },
+    });
+
+    const rule = (await runRuleDryRun({
+      userId: PERSON,
+      triggerType: "event",
+      triggerConfig: config,
+      windowDays: 7,
+    })) as RuleDryRunMatch;
+    expect(rule.matchingEventCount).toBe(1);
+    expect(rule.caveats.join(" ")).toMatch(/as they are today/);
   });
 });
 

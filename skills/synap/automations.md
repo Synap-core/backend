@@ -39,9 +39,12 @@ Filters narrow the event to specific conditions:
 ```json
 {
   "eventPattern": "entity.create.completed",
-  "filters": { "profileSlug": "task", "metadata.priority": "high" }
+  "filters": { "profileSlug": "task", "priority": "high" }
 }
 ```
+
+On `entity.create.completed` the payload carries only `profileSlug` and `title`; a filter on any
+other key (`priority`) is checked against the new record's properties, which the run is not handed.
 
 ### Status changes: the transitioned event
 
