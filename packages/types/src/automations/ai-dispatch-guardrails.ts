@@ -159,9 +159,15 @@ export function readMaxAiDispatchesPerDay(
 export const QUERY_SCOPE_ALL = "all" as const;
 
 /**
- * Node types a `loop` dispatches PER ITEM. The executor's loop-ownership rule
- * (`computeLoopBodyNodeIds`, @synap/jobs) reads this list, so the filter rule
- * below and the engine agree on what a loop's body is.
+ * Node types a `loop` dispatches PER ITEM: THE one list. The executor's
+ * loop-ownership rule (`computeLoopBodyNodeIds`, @synap/jobs) and the save
+ * door's validator (`validateFlowDefinition`, @synap/api) both read it, so
+ * the filter rule below, the engine and the validator agree on what a loop's
+ * body is. The executor's per-item `switch` has a case for each one
+ * (`loop-body-one-list.tripwire.test.ts`, @synap/jobs).
+ *
+ * `compute` and `select` (L-loop, plan df4792f8) are pure functions of the
+ * context: a per-record "amount - received", or "field A, else field B".
  */
 export const LOOP_BODY_NODE_TYPES = [
   "command",
@@ -176,6 +182,8 @@ export const LOOP_BODY_NODE_TYPES = [
   "condition",
   "skill",
   "capability",
+  "compute",
+  "select",
 ] as const satisfies ReadonlyArray<FlowNodeType>;
 const LOOP_BODY_TYPES = new Set<string>(LOOP_BODY_NODE_TYPES);
 
