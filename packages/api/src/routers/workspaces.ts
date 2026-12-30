@@ -1972,6 +1972,7 @@ export const workspacesRouter = router({
   createFromDefinition: definitionEngineProcedures.createFromDefinition,
   reconcileFromDefinition: definitionEngineProcedures.reconcileFromDefinition,
   previewInvite: inviteProcedures.previewInvite,
+  inviteAccountStatus: inviteProcedures.inviteAccountStatus,
   rejectInvite: inviteProcedures.rejectInvite,
   getMcpServers: mcpServersProcedures.getMcpServers,
   updateMcpServers: mcpServersProcedures.updateMcpServers,
