@@ -25761,6 +25761,11 @@
                                         },
                                         "required": ["relation"],
                                         "additionalProperties": false
+                                      },
+                                      "advanceOn": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
                                       }
                                     },
                                     "required": ["label", "ask"],
@@ -32028,6 +32033,11 @@
                                         },
                                         "required": ["relation"],
                                         "additionalProperties": false
+                                      },
+                                      "advanceOn": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
                                       }
                                     },
                                     "required": ["label", "ask"],
@@ -40289,6 +40299,11 @@
                               },
                               "required": ["relation"],
                               "additionalProperties": false
+                            },
+                            "advanceOn": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
                             }
                           },
                           "required": ["label", "ask"],

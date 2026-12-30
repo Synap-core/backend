@@ -372,6 +372,11 @@ export function buildGraph(root, { files = listFiles(root) } = {}) {
     const d = packageOf(f);
     if (d && BUILD_CONFIG.test(f.slice(d.length + 1))) configsOf.get(d).push(f);
   }
+  // The vitest configs at each package's root, read once: looked up for every
+  // test file, and a scan of all files per test was half of the graph's cost.
+  const vitestConfigsOf = new Map(pkgDirs.map((d) => [d, []]));
+  for (const f of files)
+    if (VITEST_CONFIG.test(f)) vitestConfigsOf.get(posix.dirname(f))?.push(f);
 
   const resolveFile = (raw) => {
     // A relative path into another package's build output reads its source.
@@ -545,13 +550,7 @@ export function buildGraph(root, { files = listFiles(root) } = {}) {
     // A test runs under its package's build configs and vitest config.
     if (TEST_FILE.test(f) && pkgDir) {
       for (const c of configsOf.get(pkgDir) ?? []) add(imports, f, c);
-      for (const c of files.filter(
-        (x) =>
-          x.startsWith(`${pkgDir}/`) &&
-          VITEST_CONFIG.test(x) &&
-          !x.slice(pkgDir.length + 1).includes("/")
-      ))
-        add(imports, f, c);
+      for (const c of vitestConfigsOf.get(pkgDir) ?? []) add(imports, f, c);
     }
   }
   return {

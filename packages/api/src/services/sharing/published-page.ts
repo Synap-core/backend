@@ -34,7 +34,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { TRPCError } from "@trpc/server";
+import type { TRPCError } from "@trpc/server";
 import { runForPerson } from "../../access/person-grant.js";
 import { and, eq, GrantRepository } from "@synap/database";
 import type { getDb, KeyGrant } from "@synap/database";
@@ -211,15 +211,21 @@ export async function buildPublishedPage(
     /** The agent that proposed this publish, with its proposal's key. */
     proposedBy?: PublishAgent | null;
     /**
-     * An approved request: the page as it was asked, and the title about to be
-     * sent. Refused (CONFLICT), with nothing read, when they no longer agree.
+     * An approved request: the page as it was asked. Compared with the very row
+     * whose reads would run, and refused with `changed` before any does.
+     * `title`: the one about to be sent, when the caller sends it.
      */
-    asked?: { fingerprint: string; title: string | null };
+    asked?: {
+      fingerprint: string;
+      title?: string | null;
+      changed: () => TRPCError;
+    };
   }
 ): Promise<PublishedPagePayload> {
   const [doc] = await database
     .select({
       id: documents.id,
+      title: documents.title,
       workspaceId: documents.workspaceId,
       metadata: documents.metadata,
       agentUserId: documents.agentUserId,
@@ -228,15 +234,9 @@ export async function buildPublishedPage(
     .from(documents)
     .where(eq(documents.id, args.documentId))
     .limit(1);
-  if (
-    args.asked &&
-    pageFingerprint(args.asked.title, doc) !== args.asked.fingerprint
-  ) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
-    });
+  if (args.asked) {
+    const { title = doc?.title ?? null, fingerprint, changed } = args.asked;
+    if (pageFingerprint(title, doc) !== fingerprint) throw changed();
   }
   const declared = doc ? declaredReadsOf(doc.metadata) : null;
 
@@ -371,14 +371,7 @@ export interface PageReadsForReview {
   undeclared: boolean;
 }
 
-export async function pageReadsForReview(
-  database: Db,
-  documentId: string
-): Promise<PageReadsForReview> {
-  return (await pageAsAsked(database, documentId)).pageReads;
-}
-
-/** What a request to share a page shows and is held to, from ONE read of it. */
+/** What a request to share or publish a page shows and is held to, from ONE read of it. */
 export async function pageAsAsked(
   database: Db,
   documentId: string

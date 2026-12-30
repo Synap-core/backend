@@ -1779,6 +1779,26 @@ async function executeAutomationFlow(params: {
                           context
                         );
                         break;
+                      // Pure functions of THIS item's context (L-loop): a
+                      // per-record sum or "A, else B", read by the body nodes
+                      // after it as {{steps.<id>.output.result}} (compute)
+                      // or {{steps.<id>.output.value}} (select).
+                      case "compute":
+                        childOutput = executeComputeStep(
+                          childNode.data as Parameters<
+                            typeof executeComputeStep
+                          >[0],
+                          context
+                        );
+                        break;
+                      case "select":
+                        childOutput = executeSelectStep(
+                          childNode.data as Parameters<
+                            typeof executeSelectStep
+                          >[0],
+                          context
+                        );
+                        break;
                       default:
                         throw new Error(
                           `Loop child node type "${childNode.type}" is not supported inside a loop`
