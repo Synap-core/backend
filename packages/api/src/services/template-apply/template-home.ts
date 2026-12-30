@@ -58,6 +58,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import { homeChoiceOfStartPage } from "../workspace-start-page.js";
 import { setScopeHome, type ScopeHomeChoice } from "../surfaces/scope-home.js";
+import type { SurfaceAnchor } from "@synap-core/types/surfaces";
 
 export type TemplateHomePlan =
   | { act: "none" }
@@ -85,21 +86,45 @@ function identityOfChoice(choice: NonNullable<ScopeHomeChoice>): string | null {
   }
 }
 
-/** The Home a space holds now, by the same identity; null when it has none. */
-async function currentIdentity(workspaceId: string): Promise<string | null> {
-  const [home] = await db
+/**
+ * Whose look wins, for a space's Home and for a playbook's own page
+ * (`playbooks/playbook-page.ts`): the one the template gave gives way to its
+ * new one; nothing there and nothing ever given is set; anything else is what
+ * a person chose, or took off, and stays. Identities; null = none. Asked only
+ * when the declared look is not already the one there.
+ */
+export function givenLookAct(
+  now: string | null,
+  gave: string | null
+): "set" | "replace" | "offer" {
+  if (gave !== null && now === gave) return "replace";
+  if (now === null && gave === null) return "set";
+  return "offer";
+}
+
+/**
+ * What an object opens on now (its `detail` slot), by the same identity; null
+ * when it has none. A space holds one at most; a playbook may hold several,
+ * which is never the one look a template gave.
+ */
+export async function detailLookIdentity(
+  anchor: Pick<SurfaceAnchor, "kind" | "id">
+): Promise<string | null> {
+  const looks = await db
     .select({ toType: links.toType, toId: links.toId })
     .from(links)
     .where(
       and(
-        eq(links.fromType, "workspace"),
-        eq(links.fromId, workspaceId),
+        eq(links.fromType, anchor.kind),
+        eq(links.fromId, anchor.id),
         eq(links.linkType, "attaches"),
         drizzleSql`${links.metadata}->>'slot' = 'detail'`,
         liveLinkWhere()
       )
     )
-    .limit(1);
+    .limit(2);
+  if (looks.length > 1) return "several";
+  const home = looks[0];
   if (!home) return null;
   if (home.toType === "cell_instance") {
     const [cell] = await db
@@ -217,7 +242,10 @@ export async function planTemplateHome(input: {
     return record?.given[START_HOME_KEY] || null;
   };
   const gave = gaveOf(input.packageSlug);
-  const now = await currentIdentity(input.workspaceId);
+  const now = await detailLookIdentity({
+    kind: "workspace",
+    id: input.workspaceId,
+  });
   const next = identityOfChoice(declared.choice);
   if (now !== null && now === next) return { act: "same", identity: now };
   const { choice, name } = declared;
@@ -238,9 +266,7 @@ export async function planTemplateHome(input: {
   // An extension overrides the Home: the space's own template only offers it.
   if (overriddenByPacks(state?.packs, input.packageSlug).has(HOME_OVERRIDE))
     return { act: "offer", choice, name };
-  if (gave !== null && now === gave) return { act: "replace", choice, name };
-  if (now === null && gave === null) return { act: "set", choice, name };
-  return { act: "offer", choice, name };
+  return { act: givenLookAct(now, gave), choice, name };
 }
 
 /** Apply it after layer two. A failure costs the Home only, never the apply. */

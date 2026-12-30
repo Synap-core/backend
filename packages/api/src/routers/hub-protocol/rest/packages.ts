@@ -86,6 +86,7 @@ import {
 import { auditLog } from "../../../utils/audit-log.js";
 import { workspacePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
+import { playbookPageProblems } from "../../../services/playbooks/playbook-page.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import { layerTwoFailedSentence } from "../../../services/template-health.js";
@@ -199,7 +200,7 @@ const ActionPlacementSchema = z.object({
  * same package installed through this Hub door goes live. That is the
  * door-parity severance class, one door over.
  */
-export const PackageApplySchema = z.object({
+const packageApplyFields = z.object({
   /**
    * Unified pod configuration (Phase 3): install this template ONTO an
    * existing workspace instead of creating a new one. Additive reconcile
@@ -556,6 +557,18 @@ export const PackageApplySchema = z.object({
     )
     .optional(),
 });
+
+/** The body, with what one field says of another checked. */
+export const PackageApplySchema = packageApplyFields.superRefine(
+  (definition, ctx) => {
+    for (const { at, message } of playbookPageProblems(definition))
+      ctx.addIssue({
+        code: "custom",
+        path: ["playbooks", at, "page"],
+        message,
+      });
+  }
+);
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────
 
