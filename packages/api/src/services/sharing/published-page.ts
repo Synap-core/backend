@@ -51,6 +51,7 @@ import {
   documents,
   links,
   profiles,
+  ProfileScope,
   proposals,
 } from "@synap/database/schema";
 import {
@@ -512,7 +513,7 @@ async function kindNamesIn(
       and(
         inArray(profiles.slug, slugs),
         // A kind of somebody's own is theirs to name.
-        ne(profiles.scope, "user"),
+        ne(profiles.scope, ProfileScope.USER),
         workspaceId
           ? or(
               isNull(profiles.workspaceId),
