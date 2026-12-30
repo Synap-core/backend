@@ -4,6 +4,7 @@
  * from Content Studio's composition tests.
  */
 import { describe, expect, it } from "vitest";
+import { GROWTH_TEST_MS, readsOnce } from "../__fixtures__/growth.js";
 import {
   PAGE_TEMPLATES,
   defaultRecipe,
@@ -458,37 +459,45 @@ describe("deckFromMade", () => {
   const BIG = 1_900_000;
   const slideWith = (inner: string) =>
     `<html><head></head><body><section class="slide" data-slide=""><div class="stage">${inner}</div></section></body></html>`;
-  const many = (piece: string) => piece.repeat(Math.floor(BIG / piece.length));
-  it.each([
-    ["spaces", slideWith(`<p>a${many(" ")}b</p>`)],
-    ["spaces, then a break", slideWith(`<p>${many(" ")}\n</p>`)],
-    ["breaks", slideWith(`<p>${many(" \n")}</p>`)],
-    ["bodies", `<html>${many("<body>")}`],
-    ["bodies in a page", slideWith(many("<body>"))],
-    ["ends", `<html><body>${many("</body></html> ")}x`],
-    ["tags one in another", slideWith(many("<strong>"))],
-    ["an address never closed", slideWith(`<a href="${many("x ")}`)],
-    ["attributes", slideWith(`<a${many(" href")}`)],
-    ["signs", slideWith(`<p>${many("&amp;")}</p>`)],
-    ["paragraphs", slideWith(many("<p>a</p>"))],
+  const many = (size: number, piece: string) =>
+    piece.repeat(Math.floor(size / piece.length));
+  it.each<[string, (size: number) => string]>([
+    ["spaces", (n) => slideWith(`<p>a${many(n, " ")}b</p>`)],
+    ["spaces, then a break", (n) => slideWith(`<p>${many(n, " ")}\n</p>`)],
+    ["breaks", (n) => slideWith(`<p>${many(n, " \n")}</p>`)],
+    ["bodies", (n) => `<html>${many(n, "<body>")}`],
+    ["bodies in a page", (n) => slideWith(many(n, "<body>"))],
+    ["ends", (n) => `<html><body>${many(n, "</body></html> ")}x`],
+    ["tags one in another", (n) => slideWith(many(n, "<strong>"))],
+    ["an address never closed", (n) => slideWith(`<a href="${many(n, "x ")}`)],
+    ["attributes", (n) => slideWith(`<a${many(n, " href")}`)],
+    ["signs", (n) => slideWith(`<p>${many(n, "&amp;")}</p>`)],
+    ["paragraphs", (n) => slideWith(many(n, "<p>a</p>"))],
     [
       "cells",
-      slideWith(
-        `<div class="table"><table><tr>${many("<td>a</td>")}</tr></table></div>`
-      ),
+      (n) =>
+        slideWith(
+          `<div class="table"><table><tr>${many(n, "<td>a</td>")}</tr></table></div>`
+        ),
     ],
     [
       "slides",
-      `<html><body>${many('<section class="slide" data-slide=""><div class="stage"></div></section>')}</body></html>`,
+      (n) =>
+        `<html><body>${many(n, '<section class="slide" data-slide=""><div class="stage"></div></section>')}</body></html>`,
     ],
-  ])("a page of nothing but %s takes no time", (_name, html) => {
-    const input = made();
-    const started = performance.now();
-    const d = deckFromMade({ ...input, html });
-    // What it can read, its reader still refuses when a deck cannot hold it.
-    if (d) readDeck(d);
-    expect(performance.now() - started).toBeLessThan(3_000);
-  });
+  ])(
+    "a page of nothing but %s is read once",
+    (_name, htmlOf) => {
+      const input = made();
+      const read = (html: string) => {
+        const d = deckFromMade({ ...input, html });
+        // What it can read, its reader still refuses when a deck cannot hold it.
+        if (d) readDeck(d);
+      };
+      expect(readsOnce(htmlOf, read, BIG)).toBe(true);
+    },
+    GROWTH_TEST_MS
+  );
 
   it("more than a deck can hold is refused by its reader, never cut", () => {
     const d = deckFromMade({

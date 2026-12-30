@@ -3,6 +3,7 @@
  * and built from a page `renderPage` made.
  */
 import { describe, expect, it } from "vitest";
+import { GROWTH_TEST_MS, readsOnce } from "../__fixtures__/growth.js";
 import {
   PAGE_TEMPLATES,
   defaultRecipe,
@@ -666,50 +667,60 @@ describe("pageFromMade", () => {
 
   /** Near the 2 MB a page may be: read once, whatever is in it. */
   const BIG = 1_900_000;
-  const many = (piece: string) => piece.repeat(Math.floor(BIG / piece.length));
+  const many = (size: number, piece: string) =>
+    piece.repeat(Math.floor(size / piece.length));
   const pageWith = (inner: string) =>
     `<html><head></head><body><main><h1>T</h1>${inner}</main></body></html>`;
   const inSection = (inner: string) =>
     pageWith(`<section data-block-id="section-1">${inner}</section>`);
-  it.each([
-    ["spaces", inSection(`<p>a${many(" ")}b</p>`)],
-    ["breaks", inSection(`<p>${many(" \n")}</p>`)],
-    ["bodies", `<html>${many("<body>")}`],
-    ["ends", `<html><body>${many("</body></html> ")}x`],
-    ["tags one in another", inSection(many("<strong>"))],
-    ["an address never closed", inSection(`<a href="${many("x ")}`)],
-    ["quotes", inSection(many("<blockquote><p>a</p></blockquote>"))],
-    ["headings", inSection(many("<h3>a</h3>"))],
-    ["lines", inSection(many("<hr>"))],
-    ["paragraphs", inSection(many("<p>a</p>"))],
-    ["headers", pageWith(many('<header class="cover"></header>'))],
+  const NOTHING_BUT: [string, (size: number) => string][] = [
+    ["spaces", (n) => inSection(`<p>a${many(n, " ")}b</p>`)],
+    ["breaks", (n) => inSection(`<p>${many(n, " \n")}</p>`)],
+    ["bodies", (n) => `<html>${many(n, "<body>")}`],
+    ["ends", (n) => `<html><body>${many(n, "</body></html> ")}x`],
+    ["tags one in another", (n) => inSection(many(n, "<strong>"))],
+    ["an address never closed", (n) => inSection(`<a href="${many(n, "x ")}`)],
+    ["quotes", (n) => inSection(many(n, "<blockquote><p>a</p></blockquote>"))],
+    ["headings", (n) => inSection(many(n, "<h3>a</h3>"))],
+    ["lines", (n) => inSection(many(n, "<hr>"))],
+    ["paragraphs", (n) => inSection(many(n, "<p>a</p>"))],
+    ["headers", (n) => pageWith(many(n, '<header class="cover"></header>'))],
     [
       "sections",
-      pageWith(
-        Array.from(
-          { length: 40_000 },
-          (_, i) => `<section data-block-id="section-${i}"></section>`
-        ).join("")
-      ),
+      (n) =>
+        pageWith(
+          Array.from(
+            { length: Math.floor(n / 48) },
+            (_, i) => `<section data-block-id="section-${i}"></section>`
+          ).join("")
+        ),
     ],
-  ])("a page of nothing but %s takes no time", (_name, html) => {
-    for (const template of ["blank", "onepager", "brief"] as const) {
-      const input = made({ template }, { cover: "none" });
-      const started = performance.now();
-      const p = pageFromMade({ ...input, html });
-      // What it can read, its reader still refuses when a page cannot hold it.
-      if (p) readPage(p);
-      expect(performance.now() - started).toBeLessThan(3_000);
-    }
+  ];
+  describe.each(["blank", "onepager", "brief"] as const)("%s", (template) => {
+    it.each(NOTHING_BUT)(
+      "a page of nothing but %s is read once",
+      (_name, htmlOf) => {
+        const input = made({ template }, { cover: "none" });
+        const read = (html: string) => {
+          const p = pageFromMade({ ...input, html });
+          // What it can read, its reader still refuses when a page cannot hold it.
+          if (p) readPage(p);
+        };
+        expect(readsOnce(htmlOf, read, BIG)).toBe(true);
+      },
+      GROWTH_TEST_MS
+    );
   });
 
-  it("a picture of nothing but almost-letters is refused in no time", () => {
-    const started = performance.now();
-    expect(isPicture(`data:image/png;base64,${"A".repeat(390_000)}!`)).toBe(
-      false
-    );
-    expect(performance.now() - started).toBeLessThan(500);
-  });
+  it(
+    "a picture of nothing but almost-letters is read once, and refused",
+    () => {
+      const almost = (n: number) => `data:image/png;base64,${"A".repeat(n)}!`;
+      expect(isPicture(almost(390_000))).toBe(false);
+      expect(readsOnce(almost, isPicture, 390_000)).toBe(true);
+    },
+    GROWTH_TEST_MS
+  );
 });
 
 describe("cleanPicture", () => {
@@ -807,16 +818,21 @@ describe("cleanPicture", () => {
     expect(cleanPicture("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
   });
 
-  it("a picture of nothing but marks takes no time", () => {
-    const started = performance.now();
-    const ff = Array.from({ length: 280_000 }, () => 0xff);
-    let said = "";
-    for (let i = 0; i < ff.length; i += 10_000)
-      said += String.fromCharCode(...ff.slice(i, i + 10_000));
-    cleanPicture(`data:image/jpeg;base64,${btoa("\xff\xd8" + said)}`);
-    cleanPicture(
-      `data:image/png;base64,${btoa("\x89PNG\r\n\x1a\n" + "\0".repeat(280_000))}`
-    );
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
+  it.each<[string, (size: number) => string]>([
+    [
+      "marks",
+      (n) => `data:image/jpeg;base64,${btoa("\xff\xd8" + "\xff".repeat(n))}`,
+    ],
+    [
+      "empty parts",
+      (n) =>
+        `data:image/png;base64,${btoa("\x89PNG\r\n\x1a\n" + "\0".repeat(n))}`,
+    ],
+  ])(
+    "a picture of nothing but %s is read once",
+    (_name, srcOf) => {
+      expect(readsOnce(srcOf, cleanPicture, 280_000)).toBe(true);
+    },
+    GROWTH_TEST_MS
+  );
 });
