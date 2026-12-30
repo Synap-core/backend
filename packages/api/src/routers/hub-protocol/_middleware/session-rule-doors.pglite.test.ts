@@ -83,6 +83,21 @@ vi.mock("@synap/database", async (importOriginal) => {
     emitDocumentContentReplaced: async () => ({ ok: true }),
   };
 });
+// What a post's turn trigger is handed (the turn itself runs later, on the
+// queue): the session the later turn runs in is the seam under test.
+const triggers = vi.hoisted(
+  () => [] as Array<{ channelId: string; focusSessionId?: string | null }>
+);
+vi.mock("../../../utils/trigger-auto-respond.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  triggerAutoRespond: async (params: {
+    channelId: string;
+    focusSessionId?: string | null;
+  }) => {
+    triggers.push(params);
+    return true;
+  },
+}));
 vi.mock("@synap/storage", () => ({
   storage: {
     buildPath: (u: string, k: string, id: string, ext: string) =>
@@ -135,6 +150,7 @@ import { registerEntitiesRoutes } from "../rest/entities.js";
 import { registerRelationsRoutes } from "../rest/relations.js";
 import { registerDocumentsRoutes } from "../rest/documents.js";
 import { registerMemoryRoutes } from "../rest/memory.js";
+import { registerThreadsRoutes } from "../rest/threads.js";
 import type { HubVariables } from "../rest/_shared.js";
 
 const HUMAN = randomUUID();
@@ -155,6 +171,8 @@ const MEMBER_NOTE = randomUUID();
 const STRANGER = randomUUID();
 const STRANGER_AGENT = randomUUID();
 const ME = { userId: HUMAN, agentUserId: AGENT };
+// A parallel sub-agent's branch: a child channel with no session of its own.
+const BRANCH = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -177,6 +195,7 @@ function hubApp(who: { userId: string; agentUserId: string } = ME) {
   registerRelationsRoutes(app);
   registerDocumentsRoutes(app);
   registerMemoryRoutes(app);
+  registerThreadsRoutes(app);
   return app;
 }
 
@@ -339,6 +358,10 @@ beforeAll(async () => {
     `insert into channel_members (id, channel_id, member_id, member_kind, role) values (gen_random_uuid(), $1, $2, 'human', 'member')`,
     [ROOM, MEMBER]
   );
+  await q(
+    `insert into channels (id, user_id, workspace_id, title, channel_type) values ($1, $2, null, '[researcher] Visit facts', 'thread')`,
+    [BRANCH, HUMAN]
+  );
   await q(`update focus_sessions set channel_id = $1 where id = $2`, [
     ROOM,
     FORCED,
@@ -487,5 +510,46 @@ describe("a remembered fact in a session that asks first", () => {
     );
     expect(answer.status).not.toBe(409);
     expect(answer.body.code).not.toBe("SESSION_ASKS_FIRST");
+  }, 60_000);
+});
+
+// A parallel sub-agent (the agent service's `dispatch_agent`, parallel mode)
+// posts its task into a CHILD channel; its turn runs later, on the queue, and
+// the pod looked its session up only by that channel (none). The post's
+// verified session now rides to the turn it starts, so the sub-agent's writes
+// stay under the parent run's rule.
+describe("a task posted into a branch, to be answered later", () => {
+  const dispatch = (sessionId?: string) =>
+    hubApp().request(`/threads/${BRANCH}/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(sessionId ? { "x-session-id": sessionId } : {}),
+      },
+      body: JSON.stringify({
+        role: "user",
+        content: "Find the visit facts",
+        autoRespond: true,
+        metadata: { type: "dispatch_task", agentType: "researcher" },
+      }),
+    });
+
+  it("starts its turn in the posting request's session (the run's rule)", async () => {
+    triggers.length = 0;
+    const res = await dispatch(FORCED);
+    expect(res.status, await res.clone().text()).toBeLessThan(300);
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toMatchObject({
+      channelId: BRANCH,
+      focusSessionId: FORCED,
+    });
+  }, 60_000);
+
+  it("control: a post naming no session leaves the turn to the channel's own", async () => {
+    triggers.length = 0;
+    const res = await dispatch();
+    expect(res.status, await res.clone().text()).toBeLessThan(300);
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]!.focusSessionId).toBeUndefined();
   }, 60_000);
 });
