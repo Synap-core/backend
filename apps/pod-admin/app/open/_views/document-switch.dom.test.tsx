@@ -415,11 +415,15 @@ describe("the switch, on the document", () => {
     await show(DOC);
     await press(part("list"));
     await key(document.activeElement!, "Escape");
+    expect(part("list")!.getAttribute("aria-expanded")).toBe("false");
     h.answers["documents.madePages"] = {
       pages: [made("p9", "slides", "status"), ...before],
       truncated: false,
     };
-    await act(() => client.invalidateQueries());
+    // Not awaited: other reads of the page never answer here.
+    act(
+      () => void client.invalidateQueries({ queryKey: ["documents.madePages"] })
+    );
     await settle();
     expect(part("page")!.getAttribute("href")).toBe("/open/document/p9");
   });
