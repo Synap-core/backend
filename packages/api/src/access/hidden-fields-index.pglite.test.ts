@@ -327,3 +327,61 @@ describe("a template's team roles (applyTemplateTeamRoles)", () => {
     expect(taken!.status).toBe("name_taken");
   });
 });
+
+describe("a pack's role with its base template's key (one role per key)", () => {
+  const inspector = (over: Record<string, unknown> = {}) => ({
+    key: "inspector",
+    label: { en: "Inspector" },
+    can: { engagement: ["read"] },
+    cannotSee: ["engagement.value"],
+    ...over,
+  });
+  const install = (templateSlug: string, teamRoles: unknown[]) =>
+    applyTemplateTeamRoles({ userId: OWNER, templateSlug, teamRoles });
+  const rows = async () =>
+    (
+      await q<{
+        name: string;
+        template_slug: string;
+        cannot_see: string[] | null;
+        permissions: string[];
+      }>(
+        `select name, template_slug, cannot_see, permissions from grant_roles where template_key = 'inspector' and archived_at is null`
+      )
+    ).rows;
+
+  it("the pack adds to the base's role: one role, hidden fields and permissions unioned, the base's name kept", async () => {
+    expect((await install("operations", [inspector()]))[0]!.status).toBe(
+      "created"
+    );
+    const [merged] = await install("menteo", [
+      inspector({
+        label: { en: "Technicien terrain" },
+        can: { engagement: ["read", "update"] },
+        cannotSee: ["engagement.value", "engagement.site"],
+      }),
+    ]);
+    expect(merged!.status).toBe("merged");
+    const all = await rows();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      name: "Inspector",
+      template_slug: "operations",
+      cannot_see: ["engagement.site", "engagement.value"],
+    });
+    expect(all[0]!.permissions).toEqual([
+      "entity.engagement.read",
+      "entity.engagement.update",
+    ]);
+  });
+
+  it("an overlay never narrows the base's hidden set, nor does the base's own update", async () => {
+    const [pack] = await install("menteo", [inspector({ cannotSee: [] })]);
+    expect(pack!.status).toBe("unchanged");
+    const [base] = await install("operations", [inspector({ cannotSee: [] })]);
+    expect(base!.status).toBe("unchanged");
+    const all = await rows();
+    expect(all).toHaveLength(1);
+    expect(all[0]!.cannot_see).toEqual(["engagement.site", "engagement.value"]);
+  });
+});

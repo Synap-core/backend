@@ -401,24 +401,28 @@ export class GrantRoleRepository {
 
   // ── A template's team roles (templates, 0597) ───────────────────────────
 
-  /** The live team role a template shipped under `key`, or null. */
-  async findTemplateRole(
-    templateSlug: string,
-    templateKey: string
+  /**
+   * The live team role shipped under `templateKey` by ANY template: one role
+   * per key in the pod. A pack layered on a base template that ships the same
+   * key adds to the base's role, never a second one. The one `templateSlug`
+   * shipped wins a tie, else the oldest.
+   */
+  async findTemplateRoleByKey(
+    templateKey: string,
+    templateSlug: string
   ): Promise<GrantRoleRecord | null> {
-    const [row] = await this.db
+    const rows: GrantRoleRecord[] = await this.db
       .select()
       .from(grantRoles)
       .where(
         and(
-          eq(grantRoles.templateSlug, templateSlug),
           eq(grantRoles.templateKey, templateKey),
           eq(grantRoles.forPeople, true),
           isNull(grantRoles.archivedAt)
         )
       )
-      .limit(1);
-    return row ?? null;
+      .orderBy(asc(grantRoles.createdAt));
+    return rows.find((r) => r.templateSlug === templateSlug) ?? rows[0] ?? null;
   }
 
   /**

@@ -280,12 +280,18 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
     const name = (key: string) => said.get(key) ?? humanizeToken(key);
     return {
       applied: outcomes.flatMap((o) =>
-        o.status === "created" || o.status === "updated"
+        o.status === "created" ||
+        o.status === "updated" ||
+        o.status === "merged"
           ? [
               line(
                 "role",
                 name(o.key),
-                o.status === "updated" ? UP_TO_DATE : ""
+                o.status === "created"
+                  ? ""
+                  : o.status === "merged"
+                    ? ": adds to the role already here"
+                    : UP_TO_DATE
               ),
             ]
           : []

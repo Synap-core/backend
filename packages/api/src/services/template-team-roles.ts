@@ -6,10 +6,16 @@
  * width check (`assertNotWider`): an installer never ships a role wider than
  * their own.
  *
- * Per role, keyed by (template slug, role key):
+ * Per role, keyed by its key, ONE role per key in the pod (founder's layer
+ * rule: an overlay adds to the base, never removes): a pack that ships the
+ * key its base template ships adds to that role (`merged`), never a second.
+ * A template only ever adds: hidden fields and permissions are unioned with
+ * what the role has; un-hiding or narrowing is a person's change.
+ *
  *   no role yet                       → made (`came_from` template)   created
  *   the template's, unchanged          → nothing                       unchanged
- *   the template's, the template moved → replaced (holders follow)     updated
+ *   the template's, the template moved → added to (holders follow)     updated
+ *   a base template's, a pack's key     → added to, base's name kept   merged
  *   a person changed it               → kept; the update ASKS          asks
  *   its name is another role's        → not made, said                 name_taken
  * A role the template no longer ships is never removed (its holders keep
@@ -43,6 +49,8 @@ export interface TemplateTeamRoleDecl {
 export type TemplateTeamRoleStatus =
   | "created"
   | "updated"
+  /** A pack added to its base template's role of the same key. */
+  | "merged"
   | "unchanged"
   | "asks"
   | "name_taken"
@@ -90,6 +98,10 @@ export function templateRolePermissions(
     .flatMap(([kind, verbs]) => verbs.map((v) => `entity.${kind}.${v}`))
     .sort();
 }
+
+/** Both lists, each item once, sorted. */
+const union = (a: readonly string[], b: readonly string[]): string[] =>
+  [...new Set([...a, ...b])].sort();
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length &&
@@ -156,13 +168,30 @@ export async function applyTemplateTeamRoles(input: {
         cannotSee: (decl.cannotSee ?? []).filter((f) => !unknownSet.has(f)),
       };
       const said = unknown.length > 0 ? { unknownFields: unknown } : {};
-      const existing = await repo.findTemplateRole(
-        input.templateSlug,
-        decl.key
+      // One role per key in the pod: a pack that ships a key its base
+      // template ships too ADDS to the base's role (`merged`), never a second.
+      const existing = await repo.findTemplateRoleByKey(
+        decl.key,
+        input.templateSlug
       );
+      const overlay =
+        !!existing && existing.templateSlug !== input.templateSlug;
+      // A template only ever adds: what a role hides and what it may do are
+      // unioned with what it has (un-hiding, or narrowing what a role may
+      // do, is a person's change). An overlay keeps the base's name and
+      // answers; the base's own update brings its name and answers.
+      const target = existing
+        ? {
+            name: overlay ? existing.name : want.name,
+            permissions: union(existing.permissions, want.permissions),
+            acts: overlay ? ((existing.acts ?? {}) as TeamRoleActs) : want.acts,
+            cannotSee: union(existing.cannotSee ?? [], want.cannotSee),
+          }
+        : want;
+      const changed = overlay ? "merged" : "updated";
       if (existing && existing.cameFrom !== "template") {
         // A person changed it: theirs. The update asks, never overwrites.
-        if (!sameAsTemplate(existing, want))
+        if (!sameAsTemplate(existing, target))
           outcomes.push({
             key: decl.key,
             status: "asks",
@@ -179,7 +208,7 @@ export async function applyTemplateTeamRoles(input: {
           });
         continue;
       }
-      if (existing && sameAsTemplate(existing, want)) {
+      if (existing && sameAsTemplate(existing, target)) {
         outcomes.push({
           key: decl.key,
           status: "unchanged",
@@ -192,22 +221,22 @@ export async function applyTemplateTeamRoles(input: {
         input.userId,
         { kind: "pod" },
         {
-          permissions: want.permissions,
-          base: teamRoleBase(want.permissions),
-          acts: want.acts,
+          permissions: target.permissions,
+          base: teamRoleBase(target.permissions),
+          acts: target.acts,
         }
       );
       const content = {
-        name: want.name,
-        description: "",
-        permissions: want.permissions,
-        acts: want.acts,
-        cannotSee: want.cannotSee,
+        name: target.name,
+        description: existing?.description ?? "",
+        permissions: target.permissions,
+        acts: target.acts,
+        cannotSee: target.cannotSee,
       };
       if (input.dryRun) {
         outcomes.push({
           key: decl.key,
-          status: existing ? "updated" : "created",
+          status: existing ? changed : "created",
           ...(existing ? { roleId: existing.id } : {}),
           ...said,
         });
@@ -222,12 +251,12 @@ export async function applyTemplateTeamRoles(input: {
           });
       for (const kind of changedHiddenFields(
         existing?.cannotSee ?? [],
-        want.cannotSee
+        target.cannotSee
       ))
         reindexKinds.add(kind);
       outcomes.push({
         key: decl.key,
-        status: existing ? "updated" : "created",
+        status: existing ? changed : "created",
         ...(row ? { roleId: row.id } : {}),
         ...said,
       });
