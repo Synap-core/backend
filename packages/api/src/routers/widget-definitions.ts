@@ -25,17 +25,23 @@ import { cellLiveRuleMessage } from "../services/cells/cell-live-rule.js";
 // unused); the function itself is kept on disk at `../utils/widget-compiler.ts`
 // with its own DO-NOT-REVIVE-AS-IS header. See NATIVE_RENDERER_REJECTED.
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
+import { describeAiFailure } from "../utils/ai-failure.js";
 import {
   CellDefinitionError,
   defineCell,
+  emitCellWritten,
   readStoredCellContent,
+  type DefineCellInput,
 } from "../services/cells/define-cell.js";
 import {
   CellSitesError,
   resolveCellSites,
   type CellSitesRefusalCode,
 } from "../services/cells/cell-sites.js";
-import { cellOutsideOrigins } from "@synap-core/types/renderables";
+import {
+  cellOutsideOrigins,
+  isHtmlPageSource,
+} from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
 import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
@@ -106,6 +112,13 @@ export const CELL_CODEGEN_WEB_RULES = `To read a public website, only when the r
 - The person allows each website when they save the cell. Use as few as you can, and show a picture only from a website you also fetch from.
 - Never send what you read from the pod to a website unless the request asks for it.`;
 
+/** The name the source gives itself on its first line (the prompt asks for it), or null. */
+export function nameInSource(source: string): string | null {
+  return (
+    /^\s*\/\/ *name: *(\S.*)/.exec(source)?.[1].trim().slice(0, 80) ?? null
+  );
+}
+
 /** Compact system brief telling the IS how to author a frame cell. */
 export function buildCellCodegenPrompt(
   description: string,
@@ -126,9 +139,14 @@ export function buildCellCodegenPrompt(
     language === "react" ? reactRules : moduleRules,
     CELL_CODEGEN_LOOK_RULES,
     CELL_CODEGEN_WEB_RULES,
+    "The first line of the code names the cell in 2 to 4 words, in the language of the request: `// name: Random episode`.",
     "Return the code in a single fenced code block, no prose before or after.",
     existingCode
-      ? `Modify the following existing cell per the request, returning the FULL updated source:\n\n${existingCode}`
+      ? `${
+          isHtmlPageSource(existingCode)
+            ? "The existing cell below is an HTML page. Rewrite it as the module described above, with the same look and behaviour, and apply the request."
+            : "Modify the following existing cell per the request, returning the FULL updated source:"
+        }\n\n${existingCode}`
       : "",
     `Request: ${description}`,
   ]
@@ -195,8 +213,10 @@ const WidgetUpsertSchema = z.object({
         "typeKey must be kebab-case (e.g. 'win-rate-gauge'), or an existing " +
         "'generated:<slug>' / 'cell:<package>:<key>' cell key",
     }),
-  name: z.string().min(1).max(128),
-  description: z.string().max(500).optional(),
+  // As long as a kept version's own (`cell-versions.ts`): saving a cell back
+  // never shortens what somebody wrote.
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000).optional(),
   icon: z.string().max(64).optional(),
   category: z.string().max(64).optional(),
   /**
@@ -264,6 +284,13 @@ const WidgetUpsertSchema = z.object({
    */
   externalHosts: z.array(z.string().max(300)).max(100).optional(),
   approvedContentSha256: z.string().max(64).optional(),
+  /**
+   * The `updatedAt` of the cell this save started from; null for a new one.
+   * When the pod holds something else the save is refused
+   * (`CELL_CHANGED_MEANWHILE`), so nobody writes over a cell they never saw.
+   * Omitted: no check.
+   */
+  expectedUpdatedAt: z.date().nullable().optional(),
   configSchema: z.record(z.string(), z.unknown()).default({}),
   defaultConfig: z.record(z.string(), z.unknown()).optional(),
   defaultSize: z
@@ -421,17 +448,12 @@ export const widgetDefinitionsRouter = router({
       z.object({
         description: z.string().min(1).max(2000),
         language: z.enum(["react", "module"]).default("react"),
-        existingCode: z.string().max(20000).optional(),
+        // A cell it made must fit back in, or it could never be changed.
+        existingCode: z.string().max(100_000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      const { client } = await resolveIntelligenceService({
-        userId,
-        workspaceId: ctx.workspaceId,
-        capability: "chat",
-      });
-
       const prompt = buildCellCodegenPrompt(
         input.description,
         input.language,
@@ -439,6 +461,11 @@ export const widgetDefinitionsRouter = router({
       );
 
       try {
+        const { client } = await resolveIntelligenceService({
+          userId,
+          workspaceId: ctx.workspaceId,
+          capability: "chat",
+        });
         const res = await client.sendMessage({
           query: prompt,
           threadId: randomUUID(),
@@ -456,6 +483,7 @@ export const widgetDefinitionsRouter = router({
         }
         return {
           source,
+          name: nameInSource(source),
           language: input.language,
           // Read from the source, never from what the model says: the websites
           // the person is asked about when they save it.
@@ -463,11 +491,15 @@ export const widgetDefinitionsRouter = router({
         };
       } catch (err) {
         if (err instanceof TRPCError) throw err;
+        // Why, in words a person can act on (no credit, no AI set up, busy).
+        // Not INTERNAL: that message never leaves the pod.
+        const failure = describeAiFailure(err);
         throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Cell generation failed: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
+          code: failure.retryable
+            ? "SERVICE_UNAVAILABLE"
+            : "PRECONDITION_FAILED",
+          message: failure.message,
+          cause: { reasonCode: failure.code },
         });
       }
     }),
@@ -566,7 +598,7 @@ export const widgetDefinitionsRouter = router({
               (!!ctx.req &&
                 isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url))),
         });
-        await defineCell({
+        const cell: DefineCellInput = {
           typeKey: input.typeKey,
           workspaceId,
           name: input.name,
@@ -594,7 +626,36 @@ export const widgetDefinitionsRouter = router({
           defaultSize: input.defaultSize,
           minSize: input.minSize,
           userId,
-        });
+        };
+        const { expectedUpdatedAt } = input;
+        if (expectedUpdatedAt === undefined) {
+          await defineCell(cell);
+        } else {
+          const db = await getDb();
+          const written = await db.transaction(async (tx) => {
+            // Held until the write commits: two saves cannot both pass.
+            const [now] = await tx
+              .select({ updatedAt: widgetDefinitions.updatedAt })
+              .from(widgetDefinitions)
+              .where(
+                and(
+                  eq(widgetDefinitions.typeKey, input.typeKey),
+                  eq(widgetDefinitions.workspaceId, workspaceId)
+                )
+              )
+              .for("update");
+            if (now?.updatedAt.getTime() !== expectedUpdatedAt?.getTime()) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This cell was saved by someone else meanwhile. Nothing was saved.",
+                cause: { reasonCode: "CELL_CHANGED_MEANWHILE" },
+              });
+            }
+            return defineCell({ ...cell, tx });
+          });
+          emitCellWritten(written, cell);
+        }
       } catch (err) {
         if (err instanceof CellSitesError) {
           throw new TRPCError({

@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   },
   /** What the model answers `generateSource`. */
   model: "",
+  /** What `generateSource` fails with, if it does. */
+  fault: null as unknown,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -39,7 +41,12 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveIntelligenceService: async () => ({
-    client: { sendMessage: async () => ({ content: h.model }) },
+    client: {
+      sendMessage: async () => {
+        if (h.fault) throw h.fault;
+        return { content: h.model };
+      },
+    },
   }),
 }));
 
@@ -519,7 +526,77 @@ describe("a site no cell may reach, whoever asks", () => {
   });
 });
 
+describe("a save that says which cell it started from", () => {
+  const T0 = new Date("2026-12-30T10:00:00.000Z");
+  const conflict = { code: "CONFLICT", reasonCode: "CELL_CHANGED_MEANWHILE" };
+
+  it("goes through on the cell it saw, and is refused once somebody saved after", async () => {
+    const first = await save({ expectedUpdatedAt: null });
+    const seen = first.data!.updatedAt as Date;
+    const mine = `${PLAIN}\n// mine`;
+    const second = await save({
+      expectedUpdatedAt: seen,
+      rendererSource: mine,
+    });
+    expect(second.error).toBeUndefined();
+
+    const late = await save({
+      expectedUpdatedAt: seen,
+      rendererSource: `${PLAIN}\n// late`,
+    });
+    expect(late.error).toMatchObject(conflict);
+    expect((await stored()).renderer_source).toBe(mine);
+  });
+
+  it("as a new cell never lands on one that is there", async () => {
+    await save({});
+    const r = await save({
+      expectedUpdatedAt: null,
+      rendererSource: `${PLAIN}\n// other`,
+    });
+    expect(r.error).toMatchObject(conflict);
+    expect((await stored()).renderer_source).toBe(PLAIN);
+  });
+
+  it("of a cell that is gone is refused too", async () => {
+    const r = await save({ expectedUpdatedAt: T0 });
+    expect(r.error).toMatchObject(conflict);
+    expect(await stored()).toBeUndefined();
+  });
+});
+
 describe("generateSource", () => {
+  const ask = () =>
+    call("generateSource", { description: "a random episode" }, PERSON);
+
+  it("names the cell from the first line of its source, or not at all", async () => {
+    h.model = `\`\`\`jsx\n// name: Random episode\n${PLAIN}\n\`\`\``;
+    expect((await ask()).data).toMatchObject({ name: "Random episode" });
+    h.model = `\`\`\`jsx\n${PLAIN}\n// name: too late\n\`\`\``;
+    expect((await ask()).data).toMatchObject({ name: null });
+  });
+
+  it("says why it could not, with the code a page can act on", async () => {
+    h.fault = Object.assign(new Error("402"), {
+      failure: { code: "credits_empty", retryable: false },
+    });
+    const empty = await ask();
+    h.fault = Object.assign(new Error("429"), {
+      failure: { code: "rate_limit", retryable: true },
+    });
+    const busy = await ask();
+    h.fault = null;
+    expect(empty.error).toMatchObject({
+      code: "PRECONDITION_FAILED",
+      reasonCode: "credits_empty",
+    });
+    expect(empty.error!.message).not.toContain("402");
+    expect(busy.error).toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+      reasonCode: "rate_limited",
+    });
+  });
+
   it("says which sites the source reads, from the source and not from the model's words", async () => {
     h.model = `This cell reads https://harmless.example only.\n\`\`\`jsx\n${reads(API, OTHER, API)}\n\`\`\``;
     const r = await call(
