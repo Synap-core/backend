@@ -1249,28 +1249,117 @@ describe("an agent", () => {
     ]);
   });
 
-  it("approval refuses a column added since the review", async () => {
-    expect(
-      await codeOf(
-        Promise.resolve(
-          approve({
-            op: "share_view",
-            audience: "person",
-            resourceType: "view",
-            resourceId: TABLE,
-            inviteEmail: "late@x.test",
-            columns: ["title"],
-          })
-        )
-      )
-    ).not.toBe("OK");
-    expect(
+  /** File a copy of a view of its own, then hand back what the pod filed. */
+  const fileCopy = async (
+    config: Record<string, unknown>,
+    query: Record<string, unknown> = {}
+  ) => {
+    const viewId = randomUUID();
+    await insertView(viewId, A, W, "table", config, query);
+    h.gateCalls.length = 0;
+    const email = `${randomUUID()}@x.test`;
+    await runWithCallingKey(KEY, () =>
+      agent().shareViewCopy({
+        viewId,
+        email,
+        columns: ["title", "stage", "budget"],
+      })
+    );
+    const data = h.gateCalls[0]!.data as Record<string, unknown>;
+    const sent = async () =>
       (
-        await q(
-          `select id from resource_shares where grantee_email='late@x.test'`
-        )
-      ).rows
-    ).toEqual([]);
+        await q(`select id from resource_shares where grantee_email=$1`, [
+          email,
+        ])
+      ).rows.length;
+    return { viewId, data, sent };
+  };
+  const NAMED = { visibleColumns: ["stage", "budget"] };
+
+  it("approval refuses a column the reviewer did not see, whatever the request holds", async () => {
+    const { data, sent } = await fileCopy(NAMED);
+    expect(await errOf(approve({ ...data, columns: ["title"] }))).toMatchObject(
+      {
+        code: "CONFLICT",
+        message: expect.stringContaining("other columns now"),
+      }
+    );
+    expect(await sent()).toBe(0);
+  });
+
+  it.each([
+    ["its name", `name = 'Closed deals'`],
+    ["its type", `type = 'list'`],
+    ["its kinds", `scope_profile_ids = array['${LEAD}']::uuid[]`],
+    [
+      "another kind added",
+      `scope_profile_ids = array['${KIND}','${LEAD}']::uuid[]`,
+    ],
+    ["its space", `workspace_id = null`],
+    [
+      "its filter",
+      `query = '{"filters":[{"field":"title","operator":"contains","value":"a"}]}'::jsonb`,
+    ],
+    ["its search", `query = '{"search":"alpha"}'::jsonb`],
+    ["its fixed set", `query = '{"entityIds":[]}'::jsonb`],
+    [
+      "its stored sort",
+      `query = '{"sorts":[{"field":"title","direction":"desc"}]}'::jsonb`,
+    ],
+    [
+      "the table's own sort",
+      `config = config || '{"defaultSort":{"field":"budget","direction":"asc"}}'::jsonb`,
+    ],
+    ["the order set by hand", `metadata = '{"entityOrders":{"x":1}}'::jsonb`],
+    [
+      "the set it follows",
+      `config = config || '{"membersOf":"${KIND}"}'::jsonb`,
+    ],
+    ["a column fewer", `config = '{"visibleColumns":["stage"]}'::jsonb`],
+    [
+      "a setting nobody thought of",
+      `config = config || '{"somethingNew":true}'::jsonb`,
+    ],
+  ])(
+    "approval refuses a view that changed since: %s",
+    async (_what, change) => {
+      const { viewId, data, sent } = await fileCopy(NAMED);
+      await q(`update views set ${change} where id=$1`, [viewId]);
+      expect(await errOf(approve(data))).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since.*ask for the copy again/),
+      });
+      expect(await sent()).toBe(0);
+    }
+  );
+
+  it("a project that filters it since is a change too", async () => {
+    const { viewId, data, sent } = await fileCopy(NAMED);
+    await q(`update views set project_id=$2 where id=$1`, [
+      viewId,
+      randomUUID(),
+    ]);
+    expect((await errOf(approve(data))).message).toContain("changed since");
+    expect(await sent()).toBe(0);
+  });
+
+  it("rows that changed, and how the view looks, are no change: the copy is of now", async () => {
+    const { viewId, data, sent } = await fileCopy(NAMED);
+    await q(
+      `update views set config = config || '{"columnWidths":{"stage":300},"rowHeight":"tall"}'::jsonb, query = '{"limit":7}'::jsonb where id=$1`,
+      [viewId]
+    );
+    const added = await insertDeal("Since then", W, { stage: "won" });
+    expect(await approve(data)).toMatchObject({ success: true });
+    expect(await sent()).toBe(1);
+    await q(`delete from entities where id=$1`, [added]);
+  });
+
+  it("a request that kept no trace of the view sends nothing", async () => {
+    const { data, sent } = await fileCopy(NAMED);
+    const { viewFingerprint: _gone, ...rest } = data;
+    expect((await errOf(approve(rest))).message).toContain("malformed");
+    expect(await sent()).toBe(0);
   });
 
   it("is not told who is here: its request is filed the same for a member", async () => {
