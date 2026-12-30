@@ -159,6 +159,50 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
   });
 });
 
+describe("buildProposalChanges — records published into a site", () => {
+  it("each record, with its version and the fields it shows, and no raw payload", () => {
+    const id = (n: number) => `0c000000-0000-4000-8000-00000000000${n}`;
+    const changes = buildProposalChanges(
+      {
+        id: id(1),
+        op: "publish_records",
+        audience: "public",
+        resourceType: "entity",
+        siteId: id(2),
+        entityIds: [id(3), id(4)],
+        records: [
+          {
+            entityId: id(3),
+            versionId: id(5),
+            versionNumber: 3,
+            versionReleased: true,
+            publicFields: ["title", "year"],
+            fingerprint: "0".repeat(64),
+          },
+          {
+            entityId: id(4),
+            versionId: null,
+            versionNumber: null,
+            versionReleased: false,
+            publicFields: [],
+            fingerprint: "1".repeat(64),
+          },
+        ],
+        workspaceId: id(6),
+      },
+      "create"
+    );
+    // `entityIds.<n>` is the path the pod resolves to the record's name.
+    expect(changes.map((c) => [c.path, c.label, c.after])).toEqual([
+      ["audience", "Who can read them", "Anyone who opens the site"],
+      ["entityIds.0", "Record 1", id(3)],
+      ["records.0", "Goes public", "Version 3, released. Fields: title, year"],
+      ["entityIds.1", "Record 2", id(4)],
+      ["records.1", "Goes public", "No text. No fields"],
+    ]);
+  });
+});
+
 describe("buildProposalChanges — a copy of a view for one person", () => {
   it("who gets it and exactly what goes, each once, and no raw payload", () => {
     const changes = buildProposalChanges(shareView.data, "create");
