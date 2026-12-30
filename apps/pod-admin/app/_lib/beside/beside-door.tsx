@@ -22,6 +22,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { handOver } from "../open-door";
 import { useBeside } from "./beside-host";
 import { opensBesideOnClick, roomOfPath, type DoorClick } from "./beside-model";
 import { markFullScreen, sessionStore } from "./room-arrival-model";
@@ -40,7 +41,7 @@ export function useOpenBesideFirst(): (
   const beside = useBeside();
   const router = useRouter();
   return (kind, id, href) => {
-    if (beside?.open(kind, id)) return;
+    if (beside?.open(kind, id) || handOver(href)) return;
     router.push(href);
   };
 }
@@ -59,6 +60,7 @@ export function useOpenHref(): (href: string, click?: DoorClick) => void {
       openBesideFirst(room.kind, room.id, href);
       return;
     }
+    if (handOver(href)) return;
     if (room) markFullScreen(sessionStore(), room.kind, room.id);
     router.push(href);
   };

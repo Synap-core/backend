@@ -304,7 +304,7 @@ describe("documents.makePage", () => {
   const basesOf = async (pageId: string) =>
     (
       (await pageRow(pageId)).metadata.madeFrom as {
-        bases: { page: number; document: string }[];
+        bases: { page: number; document: string | null }[];
       }
     ).bases;
   /** The document's text a page was last drawn from. */
@@ -563,6 +563,154 @@ describe("documents.makePage", () => {
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
     expect(await htmlCount()).toBe(before);
+  });
+
+  describe("by somebody who may only read the document", () => {
+    /** A reader through a project the document is shown in, in the role given. */
+    async function readerOf(docId: string, role: "guest" | "viewer") {
+      const [reader, project, entity] = [1, 2, 3].map(() => randomUUID());
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [reader, `${reader}@x.test`]
+      );
+      await q(
+        `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), project, reader, role]
+      );
+      await q(
+        `insert into entities (id, user_id, workspace_id, title, document_id)
+         select $1, user_id, workspace_id, 'Plan', id from documents where id = $2`,
+        [entity, docId]
+      );
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+         values ($1,$2,null,$3,$4,'visible_to')`,
+        [randomUUID(), USER, entity, project]
+      );
+      return {
+        id: reader!,
+        call: caller({ userId: reader, workspaceId: null }),
+      };
+    }
+    /** A document in no space, and its release when `released` is given. */
+    async function podWide(body: string, released?: string) {
+      const src = await seedDocument({ title: "Plan", body });
+      await q(`update documents set workspace_id = null where id = $1`, [
+        src.id,
+      ]);
+      if (released !== undefined) {
+        const version = randomUUID();
+        h.blobs.set(`versions/${version}`, released);
+        await q(
+          `insert into document_versions (id, document_id, version, content, storage_key, mime_type, size, author, author_id, kind, release_number, released_by, released_at, created_at)
+           values ($1,$2,2,'x',$3,'text/markdown',0,'user',$4,'release',1,$4,now(),now())`,
+          [version, src.id, `versions/${version}`, USER]
+        );
+        await q(`update documents set released_version_id = $2 where id = $1`, [
+          src.id,
+          version,
+        ]);
+      }
+      return src;
+    }
+    const bodyOf = async (pageId: string) =>
+      h.blobs.get((await pageRow(pageId)).storage_key)!;
+
+    it("draws from the release for who reads releases only, made again too", async () => {
+      const src = await podWide(
+        "# Plan\n\nWorking words.\n",
+        "# Plan\n\nReleased words.\n"
+      );
+      const guest = await readerOf(src.id, "guest");
+      const make = () => guest.call.makePage({ documentId: src.id, ...BLANK });
+      const made = await make();
+      expect(await bodyOf(made.pageId)).toContain("Released words.");
+      expect(await bodyOf(made.pageId)).not.toContain("Working words.");
+      await editSource(src, "# Plan\n\nLater words.\n");
+      expect(await make()).toEqual({
+        pageId: made.pageId,
+        outcome: "regenerated",
+      });
+      expect(await bodyOf(made.pageId)).toContain("Released words.");
+      expect(await bodyOf(made.pageId)).not.toContain("Later words.");
+      // Its owner's page is drawn from the text as it is.
+      const own = await caller().makePage({ documentId: src.id, ...BLANK });
+      expect(await bodyOf(own.pageId)).toContain("Later words.");
+    });
+
+    it("makes nothing for them of a document with no release", async () => {
+      const src = await podWide("# Plan\n\nWorking words.\n");
+      const guest = await readerOf(src.id, "guest");
+      const before = await htmlCount();
+      await expect(
+        guest.call.makePage({ documentId: src.id, ...BLANK })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await htmlCount()).toBe(before);
+    });
+
+    it("the page is theirs, and the document is not written to", async () => {
+      const src = await podWide("# Plan\n\nWords.\n");
+      const reader = await readerOf(src.id, "viewer");
+      const documentNow = () =>
+        q(
+          `select d.*, (select count(*)::int from document_versions v where v.document_id = d.id) as versions from documents d where id = $1`,
+          [src.id]
+        );
+      const before = await documentNow();
+      const { pageId } = await reader.call.makePage({
+        documentId: src.id,
+        ...BLANK,
+      });
+      expect(
+        await q(`select user_id, workspace_id from documents where id = $1`, [
+          pageId,
+        ])
+      ).toEqual([{ user_id: reader.id, workspace_id: null }]);
+      expect(await documentNow()).toEqual(before);
+      expect(h.blobs.get(src.key)).toBe("# Plan\n\nWords.\n");
+    });
+
+    it("their page names no text of a document they may not edit, and keeps none", async () => {
+      const src = await podWide("# Plan\n\nWords.\n");
+      const reader = await readerOf(src.id, "viewer");
+      const make = () => reader.call.makePage({ documentId: src.id, ...BLANK });
+      const { pageId } = await make();
+      await make();
+      expect(await versionsOf(src.id)).toEqual([]);
+      expect(await basesOf(pageId)).toMatchObject([{ document: null }]);
+      // Its owner's page keeps the text, and names it.
+      const own = await caller().makePage({ documentId: src.id, ...BLANK });
+      expect(await versionsOf(src.id)).toHaveLength(1);
+      expect(await baseText(src.id, own.pageId)).toBe("# Plan\n\nWords.\n");
+    });
+
+    it("a page drawn from a release names that release, and writes nothing", async () => {
+      const src = await podWide(
+        "# Plan\n\nWorking words.\n",
+        "# Plan\n\nReleased words.\n"
+      );
+      const guest = await readerOf(src.id, "guest");
+      const before = await versionsOf(src.id);
+      const { pageId } = await guest.call.makePage({
+        documentId: src.id,
+        ...BLANK,
+      });
+      expect(await versionsOf(src.id)).toEqual(before);
+      expect(await basesOf(pageId)).toMatchObject([
+        { document: before[0]!.id },
+      ]);
+      expect(await baseText(src.id, pageId)).toContain("Released words.");
+    });
+
+    it("no page lands in a space they may not write in", async () => {
+      const src = await seedDocument({ title: "Plan", body: "# Plan\n\nx\n" });
+      const reader = await readerOf(src.id, "viewer");
+      const before = await htmlCount();
+      await expect(
+        reader.call.makePage({ documentId: src.id, ...BLANK })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await htmlCount()).toBe(before);
+    });
   });
 
   it("an agent caller is refused and nothing is written", async () => {

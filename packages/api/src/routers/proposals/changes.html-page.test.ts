@@ -215,6 +215,161 @@ describe("buildProposalChanges — a publish freezes reads onto the public web",
   });
 });
 
+describe("buildProposalChanges — records published into a site", () => {
+  it("each record, with its version and the fields it shows, and no raw payload", () => {
+    const id = (n: number) => `0c000000-0000-4000-8000-00000000000${n}`;
+    const changes = buildProposalChanges(
+      {
+        id: id(1),
+        op: "publish_records",
+        audience: "public",
+        resourceType: "entity",
+        siteId: id(2),
+        entityIds: [id(3), id(4)],
+        records: [
+          {
+            entityId: id(3),
+            versionId: id(5),
+            versionNumber: 3,
+            versionReleased: true,
+            publicFields: ["title", "year"],
+            fingerprint: "0".repeat(64),
+          },
+          {
+            entityId: id(4),
+            versionId: null,
+            versionNumber: null,
+            versionReleased: false,
+            publicFields: [],
+            fingerprint: "1".repeat(64),
+          },
+        ],
+        workspaceId: id(6),
+      },
+      "create"
+    );
+    // `entityIds.<n>` is the path the pod resolves to the record's name.
+    expect(changes.map((c) => [c.path, c.label, c.after])).toEqual([
+      ["total", "In all", "2 items go public"],
+      ["audience", "Who can read them", "Anyone who opens the site"],
+      ["entityIds.0", "Record 1", id(3)],
+      ["records.0", "Goes public", "Version 3, released. Fields: title, year"],
+      ["entityIds.1", "Record 2", id(4)],
+      ["records.1", "Goes public", "No text. No fields"],
+    ]);
+  });
+});
+
+describe("buildProposalChanges — a site's configuration", () => {
+  it("says what of the project is public, and shows no raw value of it", () => {
+    const filed = (metadataFields: string[]) => ({
+      op: "configure_site",
+      audience: "public",
+      projectId: "0c000000-0000-4000-8000-000000000001",
+      metadataFields,
+      metadataFingerprint: "0".repeat(64),
+    });
+    const said = (fields: string[]) =>
+      new Map(
+        buildProposalChanges(filed(fields), "create").map((c) => [
+          c.label,
+          c.after,
+        ])
+      );
+    const rows = said(["description", "title"]);
+    expect(rows.get("Shown of the project")).toBe("Its description, its name");
+    expect(said([]).get("Shown of the project")).toBe("Nothing");
+    expect(JSON.stringify([...rows])).not.toContain(
+      "0000000000000000000000000"
+    );
+  });
+});
+
+describe("buildProposalChanges — charts published into a site", () => {
+  it("each chart: its name and address, whether it stays live, with whose access, what it reads and its settings", () => {
+    const chart = (over: Record<string, unknown>) => ({
+      cellInstanceId: "0c000000-0000-4000-8000-000000000001",
+      slug: "papers",
+      mode: "live",
+      title: "Papers",
+      reads: "paper",
+      settings: ["groupBy: status"],
+      fingerprint: "0".repeat(64),
+      ...over,
+    });
+    const said = (
+      charts: unknown[],
+      readsAs: { you: boolean; name: string | null } = {
+        you: false,
+        name: "Ana",
+      }
+    ) =>
+      buildProposalChanges(
+        {
+          op: "publish_charts",
+          audience: "public",
+          resourceType: "cell",
+          siteId: "0c000000-0000-4000-8000-000000000002",
+          charts,
+          workspaceId: "0c000000-0000-4000-8000-000000000003",
+        },
+        "create",
+        undefined,
+        undefined,
+        { readsAs }
+      ).map((c) => [c.label, c.after]);
+    expect(said([chart({})])).toEqual([
+      ["In all", "1 chart goes public"],
+      ["Who can see them", "Anyone who opens the site"],
+      ["Chart 1", "Papers"],
+      ["Its address on the site", "papers"],
+      [
+        "Numbers",
+        "Stays live: the public sees the numbers and labels of the moment, read with Ana's access, until it is taken off the site",
+      ],
+      ["Reads", "paper"],
+      ["Settings", ["groupBy: status"]],
+    ]);
+    const second = (
+      over: Record<string, unknown>,
+      readsAs?: { you: boolean; name: string | null }
+    ) =>
+      Object.fromEntries(
+        said([chart(over)], readsAs) as Array<[string, unknown]>
+      );
+    const SHOWN = "Numbers";
+    expect(second({ mode: "snapshot" })[SHOWN]).toBe(
+      "A fixed copy of its numbers and labels, read with Ana's access when it is approved"
+    );
+    // "Your" only to the person the reads run as.
+    const you = { you: true, name: "Ana" };
+    expect(second({}, you)[SHOWN]).toContain("read with your access");
+    expect(second({ reads: "*" }, you).Reads).toBe(
+      "Every record you can see in the space"
+    );
+    const nobody = { you: false, name: null };
+    expect(second({}, nobody)[SHOWN]).toContain(
+      "read with the access of the person it was asked for"
+    );
+    expect(second({ reads: "*" }, nobody).Reads).toBe(
+      "Every record the person it was asked for can see in the space"
+    );
+    expect(second({ slug: null })["Its address on the site"]).toBe(
+      "Made when it is published"
+    );
+    expect(second({ mode: "snapshot", reads: null })).toMatchObject({
+      [SHOWN]: "A fixed copy of the numbers and labels it holds",
+    });
+    expect(second({ mode: "snapshot", reads: null })).not.toHaveProperty(
+      "Reads"
+    );
+    expect(second({ reads: "*" }).Reads).toBe(
+      "Every record Ana can see in the space"
+    );
+    expect(second({ title: null })["Chart 1"]).toBe("A chart with no name");
+  });
+});
+
 describe("buildProposalChanges — a copy of a view for one person", () => {
   it("who gets it and exactly what goes, each once, and no raw payload", () => {
     const changes = buildProposalChanges(shareView.data, "create");
