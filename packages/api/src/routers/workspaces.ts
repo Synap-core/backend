@@ -1368,6 +1368,19 @@ const coreProcedures = {
         });
       }
 
+      // A private or link-shared space keeps that value: opening would
+      // overwrite it and closing would write "members" over it.
+      if (
+        stored.workspaceVisibility === "private" ||
+        stored.workspaceVisibility === "public_link"
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A private or link-shared space cannot be opened to the pod.",
+        });
+      }
+
       const workspaceVisibility = input.open ? "pod_visible" : "members";
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,

@@ -29,6 +29,8 @@ export function OpenToPod({
   if (ws.settings.systemSlug) return null;
 
   const seen = ws.settings.workspaceVisibility;
+  if (seen === "private" || seen === "public_link")
+    return <SectionCard title={t("open.title")} hint={t("open.locked")} />;
   const isOpen = seen === "pod_visible" || seen === "pod_joinable";
 
   const send = async (open: boolean) => {

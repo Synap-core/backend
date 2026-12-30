@@ -65,6 +65,8 @@ const OWNER = "owner-1";
 const EDITOR = "editor-1";
 const WS = randomUUID();
 const SYSTEM = randomUUID();
+const PRIVATE = randomUUID();
+const LINKED = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -115,8 +117,10 @@ beforeAll(async () => {
   await h.client!.query(
     `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
      values ($1, 'Studio', $2, '{"agentPersonality":"terse"}'::jsonb, now(), now()),
-            ($3, 'Pod Admin', $2, '{"systemSlug":"pod-admin"}'::jsonb, now(), now())`,
-    [WS, OWNER, SYSTEM]
+            ($3, 'Pod Admin', $2, '{"systemSlug":"pod-admin"}'::jsonb, now(), now()),
+            ($4, 'Diary', $2, '{"workspaceVisibility":"private"}'::jsonb, now(), now()),
+            ($5, 'Press kit', $2, '{"workspaceVisibility":"public_link"}'::jsonb, now(), now())`,
+    [WS, OWNER, SYSTEM, PRIVATE, LINKED]
   );
   for (const [user, role] of [
     [OWNER, "owner"],
@@ -165,5 +169,18 @@ describe("workspaces.setPodVisibility", () => {
       as(OWNER).setPodVisibility({ workspaceId: SYSTEM, open: true })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await settingsOf(SYSTEM)).toEqual({ systemSlug: "pod-admin" });
+  });
+
+  it("a private or link-shared space is refused, open or close, and keeps its value", async () => {
+    for (const [id, value] of [
+      [PRIVATE, "private"],
+      [LINKED, "public_link"],
+    ] as const)
+      for (const open of [true, false]) {
+        await expect(
+          as(OWNER).setPodVisibility({ workspaceId: id, open })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect((await settingsOf(id))?.workspaceVisibility).toBe(value);
+      }
   });
 });

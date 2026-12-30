@@ -126,6 +126,12 @@ describe("open to everyone on this pod", () => {
     expect(toggle()).toBeNull();
   });
 
+  it("a private or link-shared space shows why, with no switch", () => {
+    mount({ workspaceVisibility: "private" });
+    expect(toggle()).toBeNull();
+    expect(text()).toContain(en["open.locked"]);
+  });
+
   it("both catalogs are complete", () => {
     expect(catalogProblems(OPEN_TO_POD_CATALOGS)).toEqual([]);
   });
