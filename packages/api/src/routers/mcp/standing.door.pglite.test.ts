@@ -167,11 +167,11 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 
 import { eq } from "drizzle-orm";
 import type { drizzle } from "drizzle-orm/pglite";
-import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
   apiKeys,
   events,
   governanceRules,
+  grantRoles,
   personalities,
   podMembers,
   projectMembers,
@@ -181,13 +181,14 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
+import { readEvents, type EventsRead } from "@synap/database/read-events";
 import {
   runWithClientName,
   runWithGrant,
   setSkillVersionContext,
   type KeyGrant,
 } from "@synap/database";
-import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
@@ -255,21 +256,26 @@ async function seed(s: Seed): Promise<string> {
 }
 
 beforeAll(async () => {
-  for (const table of [
-    skills,
-    users,
-    personalities,
-    apiKeys,
-    governanceRules,
-    workspaces,
-    workspaceMembers,
-    podMembers,
-    projectMembers,
-    spaceAccess,
-    events,
-  ]) {
-    await h.client!.exec(pgliteTableDdl(table));
-  }
+  // The tables the doors read, and the team roles beside them (`grant_roles`:
+  // a person's seats are asked what they may read). Every schema table would
+  // also let the session's other owed facts into `event_outbox`, which the
+  // delivery history below counts.
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      skills,
+      users,
+      personalities,
+      apiKeys,
+      governanceRules,
+      workspaces,
+      workspaceMembers,
+      podMembers,
+      projectMembers,
+      spaceAccess,
+      events,
+      grantRoles,
+    ])
+  );
   // The served stamp's table from its own migrations (primary key, channel
   // check and foreign key included): the upsert needs the key.
   for (const file of MIGRATIONS)

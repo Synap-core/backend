@@ -25,6 +25,20 @@ const h = vi.hoisted(() => ({
   settingsMerges: [] as Array<Record<string, unknown>>,
 }));
 
+// A request served over tRPC enters the person's team-role grant; the mocked
+// `db` has no seats and nobody's role says anything here. Pinned in
+// person-grant-reads.pglite.test.ts.
+vi.mock("../access/person-grant.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../access/person-grant.js")>()),
+  runWithPersonGrantOf: (_person: unknown, fn: () => unknown) => fn(),
+}));
+// A person's team role is not under test here: nobody's role says anything.
+// The check: team-role-writes.real-gate.pglite.test.ts.
+vi.mock("../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertTeamRoleMayWrite: async () => undefined,
+  teamRoleWriteDenial: async () => null,
+}));
 // The caller is a participant. Guest containment probes the caller's audience
 // for every served mutation; it has its own tests
 // (access/guest-containment.pglite.test.ts), so the probe answers "member" here.

@@ -27,6 +27,14 @@ const h = vi.hoisted(() => ({
   inserted: [] as Array<Record<string, unknown>>,
 }));
 
+// A person's team role is not under test here: nobody's role says anything.
+// The check: team-role-writes.real-gate.pglite.test.ts.
+vi.mock("../../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertTeamRoleMayWrite: async () => undefined,
+  teamRoleWriteDenial: async () => null,
+  teamRoleCaptureDenial: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {

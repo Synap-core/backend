@@ -20,7 +20,10 @@
  * Harness copied from `answer-loop.pglite.test.ts` (same stubs, same reasons).
  */
 
-import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteWaitsDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -138,7 +141,6 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => {
 });
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
   eventOutbox,
@@ -178,17 +180,6 @@ const OTHER = "33333333-3333-4333-8333-333333333333";
 const IS_AGENT = "22222222-2222-4222-8222-222222222222";
 const EXT_AGENT = "44444444-4444-4444-8444-444444444444";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${c.name === "created_at" || c.name === "timestamp" ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -346,23 +337,8 @@ const answer = (
 
 describe("W2 typed ask doors", () => {
   beforeAll(async () => {
-    for (const t of [
-      focusSessions,
-      // Slot doors owe their transition.
-      eventOutbox,
-      lifecycleTransitionOutbox,
-      notifications,
-      notificationPreferences,
-      users,
-      channels,
-      channelMembers,
-      messages,
-      apiKeys,
-      links,
-      governanceRules,
-    ]) {
-      await h.client!.exec(ddlFor(t as unknown as PgTable));
-    }
+    // Every schema table: the team roles the doors read are among them.
+    await h.client!.exec(pgliteAllTablesDdl());
     // A question's slot write binds its Wait (A6): `waits` and `events`.
     await h.client!.exec(pgliteWaitsDdl());
     await q(

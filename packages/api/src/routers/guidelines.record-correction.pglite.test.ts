@@ -58,65 +58,15 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: vi.fn(async () => false),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "@synap/database";
-import {
-  proposals,
-  configSettings,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  users,
-  eventOutbox,
-} from "@synap/database/schema";
 import { guidelinesRouter } from "./guidelines.js";
 import { applyStructureGuidelineApproval } from "../services/guidelines/guideline-versions.js";
-import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const OTHER = "user-2";
 const AGENT = "agent-1";
 const WS = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-/** The column's DEFAULT, so a door that omits `id` / `created_at` still inserts. */
-function defaultFor(c: ColumnLike, type: string): string {
-  if (!c.hasDefault) return "";
-  const d = c.default;
-  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
-  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
-  // A `text[]` column (event_outbox.delivered) takes a Postgres array, not jsonb.
-  if (Array.isArray(d) && type.endsWith("[]")) {
-    const items = d.map((v) => `'${String(v).replace(/'/g, "''")}'`);
-    return ` default array[${items.join(", ")}]::${type}`;
-  }
-  if (d && typeof d === "object" && !("queryChunks" in d)) {
-    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-  }
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -185,19 +135,8 @@ async function countProposals(type: string) {
 
 describe("guidelines.recordCorrection — make a correction a rule", () => {
   beforeAll(async () => {
-    for (const t of [
-      proposals,
-      configSettings,
-      workspaces,
-      workspaceMembers,
-      apiKeys,
-      users,
-      eventOutbox,
-    ]) {
-      await h.client!.exec(ddlFor(t as unknown as PgTable));
-    }
-    // The requests its doors list are asked for the records they name.
-    await h.client!.exec(pgliteRecordRuleDdl());
+    // Every schema table (the team roles the doors read are among them).
+    await h.client!.exec(pgliteAllTablesDdl());
   });
   beforeEach(async () => {
     await h.client!.exec(

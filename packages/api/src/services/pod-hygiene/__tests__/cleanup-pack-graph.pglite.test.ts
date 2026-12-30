@@ -263,7 +263,6 @@ vi.mock("../../../routers/relations.js", () => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   proposals,
   profiles,
@@ -296,6 +295,7 @@ import { titleSimilarity } from "../actions/merge-entities.js";
 import { stepOverlap } from "../actions/merge-playbooks.js";
 import { registerPodHygieneExecutors } from "../../../routers/proposals/executors/pod-hygiene.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const A = "user-a"; // pod admin, owner of the data
 const B = "user-b"; // another admin, who approves and undoes
@@ -305,20 +305,6 @@ const NOW = new Date("2026-09-14T00:00:00Z");
 const OLD = "2026-07-01T00:00:00Z";
 const LATER = "2026-09-13T00:00:00Z";
 const analysis = { verdict: "evidence" as const, claim: "Looks the same" };
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -513,27 +499,8 @@ const runNode = (data: Record<string, unknown>) => ({
 });
 
 beforeAll(async () => {
-  for (const t of [
-    lifecycleTransitionOutbox,
-    eventOutbox,
-    proposals,
-    profiles,
-    entities,
-    automations,
-    focusSessions,
-    users,
-    workspaces,
-    workspaceMembers,
-    relationDefs,
-    relations,
-    profileRelations,
-    playbooks,
-    playbookAutomations,
-    playbookRuns,
-    apiKeys,
-  ]) {
-    await h.client!.exec(ddlFor(t as PgTable));
-  }
+  // Every schema table: the team roles the doors read are among them.
+  await h.client!.exec(pgliteAllTablesDdl());
   registerPodHygieneExecutors();
 });
 

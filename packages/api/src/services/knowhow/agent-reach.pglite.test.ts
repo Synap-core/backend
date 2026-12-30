@@ -151,23 +151,10 @@ vi.mock("../agent-identity-service.js", () => ({
   getAgentFocusWorkspaceId: async () => null,
 }));
 
-import {
-  agentStandingServed,
-  apiKeys,
-  governanceRules,
-  links,
-  podMembers,
-  projectMembers,
-  skills,
-  spaceAccess,
-  users,
-  workspaceMembers,
-  workspaces,
-} from "@synap/database/schema";
 import type { KeyGrant } from "@synap/database";
 import { estimateSkillTokens } from "@synap-core/types/space-brief";
 import { STANDING_RULES_TIER_TOKENS } from "../rules/index.js";
-import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { placeTurnSkills } from "./turn-tiers.js";
 
 const { readAgentReach, readReachesNow, readTurnInputs } =
@@ -231,9 +218,8 @@ async function seed(s: Seed): Promise<string> {
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
-  await h.client!.exec(pgliteTableDdl(skills));
-  await h.client!.exec(pgliteTableDdl(links));
-  await h.client!.exec(pgliteTableDdl(agentStandingServed));
+  // Every schema table: the team roles the reads consult are among them.
+  await h.client!.exec(pgliteAllTablesDdl());
   ids.mustProse = await seed({
     name: "Never delete a client file",
     slug: "rules/never-delete",
@@ -897,18 +883,6 @@ describe("Know-how overview", () => {
     readKnowhowOverview({ viewerUserId: PERSON, access: {} as never });
 
   beforeAll(async () => {
-    for (const table of [
-      workspaces,
-      workspaceMembers,
-      users,
-      apiKeys,
-      podMembers,
-      projectMembers,
-      spaceAccess,
-      governanceRules,
-    ]) {
-      await h.client!.exec(pgliteTableDdl(table));
-    }
     await h.client!.query(
       `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
       [SPACE, PERSON]

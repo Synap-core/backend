@@ -77,6 +77,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// A person's team role (posting acts) is not under test here: the fake `db`
+// has no seats, and nobody's role says anything. Pinned in
+// role-interaction.pglite.test.ts.
+vi.mock("../../../../utils/role-interaction.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertRoleMayPostToChannel: async () => undefined,
+}));
+
 const triggerAutoRespond = vi.fn(async () => {});
 vi.mock("../../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: (...args: unknown[]) =>
