@@ -1,0 +1,227 @@
+/**
+ * What the one "Approve all" confirm says (`sweep-confirm-model.ts`): its
+ * numbers are the plan's own, every request left out has its own reason, and
+ * the run sends what was counted, past one hundred and past one batch.
+ */
+import { describe, expect, it } from "vitest";
+import { createT } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
+import {
+  runSweep,
+  type SweepItemResult,
+  type SweepRow,
+} from "./proposed-sweep";
+import {
+  changeCounts,
+  changesSentence,
+  requestActOf,
+  staysCount,
+  sweepConfirmOf,
+} from "./sweep-confirm-model";
+import { PresenceDeclined } from "../../presence/presence-model";
+
+const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
+  id,
+  proposalType: "create",
+  targetType: "document",
+  targetName: `Doc ${id}`,
+  data: {},
+  createdAt: "2026-12-29T10:00:00.000Z",
+  viewerCanReview: true,
+  revisionHistory: [],
+  class: "objectWork",
+  revertable: true,
+  ...over,
+});
+
+const IMPORT = {
+  proposalType: "capture.graph",
+  targetType: "entity",
+  data: {
+    source: "markdown",
+    sourceDocumentIds: ["d1"],
+    reimport: { files: 13 },
+    operations: [],
+  },
+};
+
+const release = (id: string) =>
+  row(id, {
+    proposalType: "dev.deploy_approval",
+    targetType: "focus_session",
+    data: {
+      repo: "acme/site",
+      branch: "main",
+      commitSha: "a524c103ef9b2d7c",
+      step: "push",
+      targetHost: "example.com",
+      deployCommand: "x",
+      gateReport: { passed: true },
+    },
+  });
+
+const ok = async (input: { proposalIds: string[] }) => ({
+  results: input.proposalIds.map((proposalId): SweepItemResult => ({
+    proposalId,
+    success: true,
+  })),
+});
+
+describe("sweepConfirmOf", () => {
+  const confirm = sweepConfirmOf(
+    {
+      requests: [
+        row("a"),
+        row("b"),
+        row("t", { targetType: "track" }),
+        row("gone", { proposalType: "delete", revertable: false }),
+        release("ship"),
+        row("grant", { class: "access" }),
+        row("import", IMPORT),
+        row("theirs", { viewerCanReview: false }),
+      ],
+      access: [{ id: "issuer-1", title: "Connect “auth.example.com”" }],
+      questions: 9,
+      others: 1,
+      unread: 2,
+    },
+    null
+  );
+
+  it("counts what the press sends, by what it does to which kind", () => {
+    expect(confirm.total).toBe(5);
+    expect(confirm.plan.sweep).toHaveLength(5);
+    expect(confirm.changes.reduce((n, c) => n + c.n, 0)).toBe(5);
+    expect(confirm.changes[0]).toMatchObject({
+      act: "create",
+      kind: "document",
+      n: 2,
+    });
+    expect(confirm.releases).toBe(1);
+  });
+
+  it("names what cannot be undone", () => {
+    expect(confirm.irreversible).toEqual([expect.stringContaining("Doc gone")]);
+  });
+
+  it("gives every one left out its own reason, and counts them all", () => {
+    expect(confirm.stays.map((s) => [s.id, s.reason])).toEqual([
+      ["grant", "access"],
+      ["import", "needs_input"],
+      ["theirs", "undecidable"],
+      ["issuer-1", "access"],
+    ]);
+    expect(staysCount(confirm)).toBe(4 + 9 + 1 + 2);
+  });
+
+  it("every reason has its words, in both languages", () => {
+    for (const reason of [
+      "access",
+      "needs_input",
+      "unnamed",
+      "undecidable",
+      "expired",
+      "not_loaded",
+      "not_a_proposal",
+      "cluster",
+    ] as const) {
+      expect(en[`sweep.stay.${reason}`]).toBeTruthy();
+      expect(fr[`sweep.stay.${reason}`]).toBeTruthy();
+      expect(fr[`sweep.stay.${reason}`]).not.toBe(en[`sweep.stay.${reason}`]);
+    }
+  });
+});
+
+describe("the words of a set of changes", () => {
+  it("tells what approving does apart: new, changed, removed, a release", () => {
+    expect(requestActOf(row("a"))).toBe("create");
+    expect(requestActOf(row("a", { proposalType: "update" }))).toBe("change");
+    expect(requestActOf(row("a", { proposalType: "archive" }))).toBe("remove");
+    expect(requestActOf(release("a"))).toBe("release");
+  });
+
+  it("is one sentence, most first, in English and in French", () => {
+    const counts = changeCounts([
+      row("d", { proposalType: "update" }),
+      row("a"),
+      row("b"),
+      release("ship"),
+    ]);
+    expect(changesSentence(counts, createT("en", { en, fr }), "en")).toBe(
+      "2 new documents, 1 document to change and 1 release."
+    );
+    expect(changesSentence(counts, createT("fr", { en, fr }), "fr")).toBe(
+      "2 documents à créer, 1 document à modifier et 1 mise en production."
+    );
+    expect(changesSentence([], createT("en", { en, fr }), "en")).toBe("");
+  });
+});
+
+describe("the run", () => {
+  it("300 mixed requests: approved, refused and left out add up to 300", async () => {
+    const requests = Array.from({ length: 300 }, (_, i) =>
+      row(
+        `r${i}`,
+        i % 50 === 0
+          ? { class: "access" }
+          : i % 50 === 1
+            ? IMPORT
+            : i % 50 === 2
+              ? { proposalType: "delete", revertable: false }
+              : {}
+      )
+    );
+    const confirm = sweepConfirmOf({ requests }, null);
+    const sizes: number[] = [];
+    const progress: number[] = [];
+    const results = await runSweep(
+      confirm.plan,
+      async (input) => {
+        sizes.push(input.proposalIds.length);
+        return {
+          results: input.proposalIds.map((proposalId) => ({
+            proposalId,
+            success: proposalId !== "r7",
+            ...(proposalId === "r7" ? { error: "It changed." } : {}),
+          })),
+        };
+      },
+      (n) => progress.push(n)
+    );
+    const approved = results.filter((r) => r.success).length;
+    const refused = results.filter((r) => !r.success).length;
+    expect(refused).toBe(1);
+    expect(approved + refused + staysCount(confirm)).toBe(300);
+    expect(confirm.stays.every((s) => s.reason && s.title)).toBe(true);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(50);
+    expect(progress.at(-1)).toBe(confirm.total);
+  });
+
+  it("a request edited while the confirm is open keeps the revision the person was told about", async () => {
+    const requests = [row("a", { revisionHistory: [1, 2] })];
+    const confirm = sweepConfirmOf({ requests }, null);
+    requests[0]!.revisionHistory = [1, 2, 3];
+    const sent: Record<string, number> = {};
+    await runSweep(confirm.plan, async (input) => {
+      Object.assign(sent, input.expectedRevisions);
+      return ok(input);
+    });
+    expect(sent).toEqual({ a: 2 });
+  });
+
+  it("stops when the person declines to confirm it is them, and answers for every one", async () => {
+    const requests = Array.from({ length: 120 }, (_, i) => row(`r${i}`));
+    let calls = 0;
+    const results = await runSweep(
+      sweepConfirmOf({ requests }, null).plan,
+      async (input) => {
+        calls += 1;
+        if (calls === 2) throw new PresenceDeclined("Not now.");
+        return ok(input);
+      }
+    );
+    expect(calls).toBe(2);
+    expect(results).toHaveLength(120);
+    expect(results.filter((r) => r.success)).toHaveLength(50);
+  });
+});

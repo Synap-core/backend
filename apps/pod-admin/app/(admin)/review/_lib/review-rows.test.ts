@@ -30,7 +30,6 @@ import {
   summarizeBatch,
   whereOf,
   NEEDS_YOU_PAGE_LIMIT,
-  unreadProposalIds,
   type ProposalFacts,
   type ReviewSignal,
 } from "./review-rows";
@@ -1342,20 +1341,6 @@ describe("Group by Project", () => {
     // The session's project wins; a pair in two projects belongs to neither.
     expect(seen("p-2")).toEqual(["p-1", "p-2", "p-2"]);
     expect(seen("p-1")).toEqual(["p-1", "p-2", null]);
-  });
-
-  it("asks by id for the listed requests the first read did not carry", () => {
-    const listed = [
-      inProject("a"),
-      inProject("b"),
-      cluster("m", { count: 2, proposalIds: ["m-p2", "m-p1"] }),
-    ];
-    const read = new Set(["a-p1", "m-p1"]);
-    expect(unreadProposalIds(listed, read, 100)).toEqual(["b-p1", "m-p2"]);
-    expect(unreadProposalIds(listed, read, 1)).toEqual(["b-p1"]);
-    expect(
-      unreadProposalIds(listed, new Set([...read, "b-p1", "m-p2"]), 100)
-    ).toEqual([]);
   });
 
   it("one section per project, the rows with none last, each counted and aged", () => {

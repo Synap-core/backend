@@ -5,7 +5,7 @@
  * age, a link to the project), "No project" last, a project the viewer cannot
  * read never named; "Approve everything" shows from two eligible things,
  * stays out of the way below that, and ONE press hands the confirm every row
- * in scope, so it counts what goes and what stays (the confirm itself: `review-sweep-confirm.test.ts`).
+ * in scope, so it counts what goes and what stays (the confirm itself: `sweep-confirm-model.test.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -16,7 +16,11 @@ import {
   type ReviewGroupActions,
   type SweepScope,
 } from "./review-groups";
-import { sweepConfirmOf } from "./review-sweep-confirm";
+import { sweepScopeOf } from "./sweep-scope";
+import {
+  staysCount,
+  sweepConfirmOf,
+} from "../../../_lib/object/views/sweep-confirm-model";
 import type { SweepRow } from "../../../_lib/object/views/proposed-sweep";
 import {
   reviewRows,
@@ -155,8 +159,13 @@ function draw(
 }
 
 /** What the page's confirm reads from the rows a press hands it. */
-const confirmOf = (rows: readonly ReviewRow[]) =>
-  sweepConfirmOf(rows, [...FACTS.values()] as unknown as SweepRow[], null);
+const confirmOf = (rows: readonly ReviewRow[]) => {
+  const c = sweepConfirmOf(
+    sweepScopeOf(rows, [...FACTS.values()] as unknown as SweepRow[]),
+    null
+  );
+  return { ids: c.plan.sweep.map((r) => r.id), stays: staysCount(c) };
+};
 
 const buttons = () =>
   [...host.querySelectorAll("button")].map((b) => b.textContent ?? "");

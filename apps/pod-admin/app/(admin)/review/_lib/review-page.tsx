@@ -37,7 +37,6 @@
  * (`review-rows.ts`).
  */
 
-import { keepPreviousData } from "@tanstack/react-query";
 import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -47,7 +46,6 @@ import { Check, SlidersHorizontal, X } from "lucide-react";
 import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
-import { needsPresence } from "../../../_lib/presence/presence-model";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -85,11 +83,9 @@ import {
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
-  unreadProposalIds,
   reviewSessionOf,
   rejectedRows,
   rowsInView,
-  endedNotNeeded,
   summarizeBatch,
   type ProposalFacts,
   type ReviewDetail,
@@ -103,13 +99,18 @@ import {
   type ReviewViewer,
 } from "./review-drawer";
 import { ReviewGroups, type SweepScope } from "./review-groups";
+import { requestSignals } from "./request-signals";
+import { sweepScopeOf } from "./sweep-scope";
 import {
-  runConfirmed,
-  runSweepOf,
+  PENDING_READ_MAX,
+  requestReading,
+  runSweep,
+} from "../../../_lib/object/views/proposed-sweep";
+import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
+import {
   sweepConfirmOf,
   type SweepConfirm,
-} from "./review-sweep-confirm";
-import { SweepConfirmBody } from "./review-sweep-confirm-body";
+} from "../../../_lib/object/views/sweep-confirm-model";
 import { ReviewListRow } from "./review-list-row";
 import { useReviewPreferences } from "./review-preferences";
 import { handOffRuleFor } from "./hand-off-rule";
@@ -139,9 +140,6 @@ import {
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
 const CATALOGS = { en, fr };
-
-/** The most one `proposals.list` read answers, by page or by id. */
-const LIST_READ_MAX = 100;
 
 /**
  * What is waiting, or what was decided. The packages replaced the old
@@ -230,50 +228,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   );
   // `summary`: the rows draw a heading and a verdict, never a body; the
   // drawer reads the whole request (`proposals.get`). One pending document
-  // edit carried 1.3 MB of body here (finding 9b2f9d5f).
+  // edit carried 1.3 MB of body here (finding 9b2f9d5f). Every one of them,
+  // up to `PENDING_READ_MAX`: what "Approve all" takes is what waits, never
+  // the first page of it.
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: LIST_READ_MAX, detail: "summary", ...scope },
+    { status: "pending", limit: PENDING_READ_MAX, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
-  // That read stops at its newest page while a row may be an older request:
-  // the ones on screen it did not carry are read by id, so every listed
-  // request has its verdict and "Approve everything" can take it.
-  const unread = useMemo(
-    () =>
-      pending.data
-        ? unreadProposalIds(
-            signals.data?.page?.blocking.rows ?? [],
-            new Set(pending.data.items.map((p) => p.id)),
-            LIST_READ_MAX
-          )
-        : [],
-    [pending.data, signals.data]
-  );
-  const older = trpc.proposals.list.useQuery(
-    {
-      status: "pending",
-      limit: LIST_READ_MAX,
-      detail: "summary",
-      proposalIds: unread,
-      ...scope,
-    },
-    {
-      enabled: unread.length > 0,
-      staleTime: 15_000,
-      // The set changes as requests are decided: rows keep their verdict and
-      // their project while the next set is read.
-      placeholderData: keepPreviousData,
-    }
-  );
-  const pendingItems = useMemo(() => {
-    const first = pending.data?.items ?? [];
-    if (unread.length === 0) return first;
-    const seen = new Set(first.map((p) => p.id));
-    return [
-      ...first,
-      ...(older.data?.items ?? []).filter((p) => !seen.has(p.id)),
-    ];
-  }, [pending.data, older.data, unread]);
+  const pendingItems = useMemo(() => pending.data?.items ?? [], [pending.data]);
 
   useEffect(() => {
     if (signals.isError) redirectToLoginIfUnauthorized(signals.error);
@@ -318,6 +280,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         class: p.class,
         revertable: p.revertable,
         createdAt: p.createdAt,
+        lifetimeHours: p.lifetimeHours,
         // When it ends if nobody decides ("Ends <date>"), told on the row.
         fate: p.fate ?? null,
       });
@@ -329,12 +292,15 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const rows = useMemo(
     () =>
       reviewRows(
-        signals.data?.page?.blocking.rows ?? [],
+        // One row per request, past the signals' samples and their page.
+        requestSignals(signals.data?.page?.blocking.rows ?? [], pendingItems, {
+          cut: signals.data?.page?.blocking.hasMore === true,
+        }),
         facts,
         Date.now(),
         viewerUserId
       ),
-    [signals.data, facts, viewerUserId]
+    [signals.data, pendingItems, facts, viewerUserId]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
   const counts = reviewChipCounts(
@@ -439,69 +405,27 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     },
   });
 
-  async function approveRows(picked: ReviewRow[]) {
-    const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
-    if (proposalIds.length === 0) return;
-    let res: Awaited<ReturnType<typeof batchApprove.mutateAsync>>;
-    try {
-      res = await batchApprove.mutateAsync({
-        proposalIds,
-        // Bound to the revision the list read: an item that acts on its own
-        // passes the pod only so, one changed since is refused alone
-        // (decision d3bf0b7b).
-        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
-        // The sensitive ones are proved up front (proof of presence, W3).
-        upFrontIds: proposalIds.filter((id) => {
-          const f = facts.get(id);
-          return f !== undefined && needsPresence(f, sensitivity);
-        }),
-      });
-    } catch {
-      return; // `onError` said so.
-    }
-    const outcome = summarizeBatch(picked, res.results);
-    setFailures(outcome.failures);
-    showReceipt(
-      batchApproveReceipt({
-        approved: outcome.approved,
-        failed: outcome.failures.length,
-        notNeeded: outcome.notNeeded,
-        unmailed: unmailedIn(res.results),
-      })
-    );
-    setSelected(new Set());
-    refresh();
-  }
+  const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
+    batchApprove.mutateAsync(input);
 
   /**
-   * A group's "Approve all": THE plan the session page's Approve all sends
-   * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
-   * first, each id bound to the revision this page read.
+   * THE approval of this page, one request or all of them: the plan the
+   * session page's Approve all sends (`sweepPlan` + `runSweep`). Only what
+   * the sweep rule takes, structure first, each id bound to the revision
+   * this page read, the sensitive ones proved up front.
    */
-  async function sweepRows(picked: ReviewRow[], confirmed?: SweepConfirm) {
-    const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
-      batchApprove.mutateAsync(input);
-    const results = confirmed
-      ? await runConfirmed(confirmed, send)
-      : await runSweepOf(picked, pendingItems, sensitivity, send);
-    if (results.length === 0) return;
-    const outcome = summarizeBatch(picked, results);
+  async function approve(confirm: SweepConfirm) {
+    if (confirm.total === 0) return;
+    const results = await runSweep(confirm.plan, send);
+    const outcome = summarizeBatch(
+      confirm.plan.sweep.map((r) => ({
+        title: requestReading(r).heading,
+        batchIds: [r.id],
+      })),
+      results
+    );
     setFailures(outcome.failures);
-    if (confirmed) {
-      // The receipt of an "Approve everything": counted per item the pod
-      // answered, with what stays said (the refused ones remain listed).
-      const done = results.filter((r) => r.success).length;
-      const notNeeded = results.filter(endedNotNeeded).length;
-      showReceipt(
-        batchApproveReceipt({
-          approved: done - notNeeded,
-          failed: results.length - done,
-          notNeeded,
-          needsInput: confirmed.stays,
-          unmailed: unmailedIn(results),
-        })
-      );
-    } else if (outcome.approved > 0 || outcome.failures.length === 0) {
+    if (outcome.approved > 0 || outcome.failures.length === 0)
       showReceipt(
         batchApproveReceipt({
           approved: outcome.approved,
@@ -510,10 +434,12 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           unmailed: unmailedIn(results),
         })
       );
-    }
     setSelected(new Set());
     refresh();
   }
+  const confirmOf = (picked: ReviewRow[]) =>
+    sweepConfirmOf(sweepScopeOf(picked, pendingItems), sensitivity);
+  const approveRows = (picked: ReviewRow[]) => approve(confirmOf(picked));
 
   // ── "Approve everything" (the page's, or one project's): ONE confirm ─────
   // Counted once, when the button is pressed: the words the person reads
@@ -524,16 +450,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     scope: SweepScope;
   } | null>(null);
   function askToSweep(picked: ReviewRow[], scope: SweepScope) {
-    setConfirmFor({
-      confirm: sweepConfirmOf(picked, pendingItems, sensitivity),
-      scope,
-    });
-  }
-  const confirm = confirmFor?.confirm ?? null;
-  async function confirmSweep() {
-    if (!confirm || confirm.total === 0) return;
-    setConfirmFor(null);
-    await sweepRows(confirm.rows, confirm);
+    setConfirmFor({ confirm: confirmOf(picked), scope });
   }
 
   async function rejectRows(picked: ReviewRow[], reason: string) {
@@ -841,12 +758,32 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   color="success"
                   variant="flat"
                   isDisabled={busy}
-                  onPress={() => void sweepRows(suggestion.rows)}
+                  onPress={() => void approveRows(suggestion.rows)}
                 >
                   Keep all {suggestion.count}
                 </Button>
               }
             />
+          )}
+
+          {confirmFor && (
+            <section className="mb-4 rounded-lg bg-content1 p-5 ring-1 ring-inset ring-foreground/10">
+              <SweepConfirmPanel
+                confirm={confirmFor.confirm}
+                name={
+                  confirmFor.scope.kind === "project"
+                    ? confirmFor.scope.name
+                    : null
+                }
+                busy={batchApprove.isPending}
+                onConfirm={() =>
+                  void approve(confirmFor.confirm).then(() =>
+                    setConfirmFor(null)
+                  )
+                }
+                onCancel={() => setConfirmFor(null)}
+              />
+            </section>
           )}
 
           {batch.rows.length >= 2 && (
@@ -952,7 +889,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   />
                 ),
                 open: openRow,
-                keep: (picked) => void sweepRows(picked),
+                keep: (picked) => void approveRows(picked),
                 confirmKeep: askToSweep,
                 busy,
                 renderInline: (row) => {
@@ -1029,22 +966,6 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           onAskSettled={askSettled}
         />
       )}
-
-      <ConfirmModal
-        isOpen={confirmFor !== null}
-        onClose={() => setConfirmFor(null)}
-        onConfirm={() => void confirmSweep()}
-        title={t("sweep.confirm.title", { n: confirm?.total ?? 0 })}
-        consequence={
-          confirm && confirmFor ? (
-            <SweepConfirmBody confirm={confirm} scope={confirmFor.scope} />
-          ) : null
-        }
-        confirmLabel={t("sweep.confirm.label", { n: confirm?.total ?? 0 })}
-        confirmColor="primary"
-        isConfirmDisabled={!confirm || confirm.total === 0}
-        isPending={batchApprove.isPending}
-      />
 
       <ConfirmModal
         isOpen={alwaysFor !== null}

@@ -10,7 +10,8 @@
  *   Access  — who may act: `access-request` rows (a pending issuer, an app's
  *             origin) and proposal clusters of class `access` (an agent or
  *             app connecting, a role, a key). Decided one at a time, in the
- *             drawer: never inline, never batched. One exception (Access P3):
+ *             drawer: never inline, never batched (THE sweep rule's `access`
+ *             hold, the same on a session's page). One exception (Access P3):
  *             a request to widen an existing key opens its own page and may
  *             be allowed from the row (`inlineAllow`), still never batched.
  *   Changes — every other pending proposal cluster. A group's Approve all
@@ -87,6 +88,7 @@ import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
 import { releaseFactsOf, type ReleaseFacts } from "./review-release";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
+import { signalIdOf } from "./request-signals";
 
 export { isRemoval };
 
@@ -232,6 +234,8 @@ export interface ProposalFacts {
   revisionHistory?: unknown;
   /** …the pod's decision class… */
   class?: string | null;
+  /** …its lifetime… */
+  lifetimeHours?: number | null;
   /** …and whether approving it can be undone. */
   revertable?: boolean;
   createdAt?: Date | string | null;
@@ -478,23 +482,6 @@ function ownProjectOf(
   return own.size === 1 ? ([...own][0] ?? null) : null;
 }
 
-/**
- * The requests these signals show that the newest-first list read did not
- * carry (it stops at its page). Without their facts a row on screen has no
- * verdict, so "Approve all" would leave it out without a word: the page reads
- * them by id. Sorted, so the same set is the same read; at most `max`.
- */
-export function unreadProposalIds(
-  signals: readonly ReviewSignal[],
-  read: ReadonlySet<string>,
-  max: number
-): string[] {
-  const missing = new Set<string>();
-  for (const s of signals)
-    for (const id of wholeCluster(s) ?? []) if (!read.has(id)) missing.add(id);
-  return [...missing].sort().slice(0, max);
-}
-
 /** A row's kind-specific half; `title` only when it is not the signal's. */
 type RowShape = Omit<
   ReviewRow,
@@ -529,6 +516,7 @@ const SAID_HOLDS: ReadonlySet<SweepHold> = new Set([
   "undecidable",
   "needs_input",
   "unnamed",
+  "access",
 ]);
 
 function proposalRow(
@@ -603,9 +591,8 @@ function proposalRow(
     inlineApprove:
       pickable && !onItsPage && sample !== undefined && !isRemoval(sample),
     sweep: pickable,
-    hold: changes ? hold : null,
-    undecidable:
-      changes && hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
+    hold,
+    undecidable: hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
     mark: changes ? mark : null,
     batchIds: pickable ? members : null,
     inlineAllow: null,
@@ -1087,13 +1074,20 @@ export function rowsInView(
   return filter === "all" ? [...rows] : rows.filter((r) => r.group === filter);
 }
 
-/** The row a `?focus=<id>` names — by signal, target or member proposal id. */
+/**
+ * The row a `?focus=<id>` names: by signal, target or member proposal id, or
+ * by the signal it was split from (`request-signals.ts`: its first member).
+ */
 export function focusedRow(
   rows: readonly ReviewRow[],
   focusId: string | null
 ): ReviewRow | null {
   if (!focusId) return null;
-  return rows.find((r) => r.ids.includes(focusId)) ?? null;
+  return (
+    rows.find((r) => r.ids.includes(focusId)) ??
+    rows.find((r) => signalIdOf(r.key) === focusId) ??
+    null
+  );
 }
 
 /** The most proposals one batch call takes (`proposals.batchApprove`). */

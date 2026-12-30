@@ -11,10 +11,17 @@
  *     person's INPUT (a choice) is, with its door, and a row whose title
  *     names nothing ("Update", `requestReading`): approving it from a list
  *     would be approving a change nobody was shown (review 8a3cf0d7 must-fix
- *     1), so it is opened, never swept. An irreversible or high-risk row
+ *     1), so it is opened, never swept. Two more stay (founder, 30 Dec 2026,
+ *     decision 46d7b423): a request that gives ACCESS is decided one at a
+ *     time, on every page, and one whose time ran out is history. Every row
+ *     left out carries its own reason (`SweepHold`), told in the confirm
+ *     (`sweep-confirm-model.ts`). An irreversible or high-risk row
  *     wears a mark (`sweepMarkOf`, information only). Review's rows and
  *     groups read this same rule (`review-rows.ts`), so the two pages never
  *     disagree.
+ *   • HOW MANY: all of them. The pages read up to `PENDING_READ_MAX` waiting
+ *     requests, one by one (never a sample of a group), and `runSweep` sends
+ *     them in calls of `PROPOSAL_BATCH_MAX`.
  *   • ORDER: structure first (`sessionApprovalOrder`: a space before its
  *     kinds, a kind before its fields).
  *   • BINDING: each id carries the revision the page rendered
@@ -51,6 +58,14 @@ import {
   isDestructiveAction,
 } from "@synap/governance-policy";
 import { needsPresence } from "../../presence/presence-model";
+import { proposalExpiresAt, proposalLapsed } from "../../proposal-expiry";
+
+/**
+ * The most waiting requests one page reads (`proposals.list`), in one call:
+ * the bound of the pod's own scan of them (`proposals.groups`). Past it the
+ * page says that it lists the newest ones only.
+ */
+export const PENDING_READ_MAX = 1000;
 
 /**
  * A proposal that TAKES SOMETHING AWAY — the governance floor's destructive
@@ -88,7 +103,13 @@ export interface SweepRow {
   /** What it is the twin of, as the pod answers this reader. */
   placeDoubles?: readonly unknown[] | null;
   createdAt?: Date | string | null;
+  /** Its class's lifetime, from the moment it was asked; null = none. */
+  lifetimeHours?: number | null;
   viewerCanReview?: boolean;
+  /** Why not, its space and its session: what the reason's sentence reads. */
+  viewerCanReviewReason?: string | null;
+  workspaceId?: string | null;
+  sessionId?: string | null;
   revisionHistory?: unknown;
   /** The pod's decision class (`proposalClassFields`). */
   class?: string | null;
@@ -97,6 +118,8 @@ export interface SweepRow {
   /** What the title reader names it by (`proposalHeading`). */
   targetName?: string | null;
   targetId?: string | null;
+  /** The changed entity's own kind, as the pod read it. */
+  targetProfileSlug?: string | null;
   agentActorName?: string | null;
   review?: unknown;
   request?: { data?: unknown; summary?: string | null } | null;
@@ -123,15 +146,20 @@ export function requestReading(row: SweepRow): {
 
 /**
  * Why a row is not taken: the shared rule's reasons, plus `unnamed`, a
- * request whose title names nothing (`requestReading`), opened to be seen.
+ * request whose title names nothing (`requestReading`), opened to be seen;
+ * `access`, one that gives access, decided alone; `expired`, one whose time
+ * ran out.
  */
-export type SweepHold = BulkHoldReason | "unnamed";
+export type SweepHold = BulkHoldReason | "unnamed" | "access" | "expired";
 
 export type SweepEligibility =
   | Extract<BulkEligibility, { selectable: true }>
   | { selectable: false; reason: SweepHold };
 
-export function sweepEligibility(row: SweepRow): SweepEligibility {
+export function sweepEligibility(
+  row: SweepRow,
+  now: number = Date.now()
+): SweepEligibility {
   const e = bulkEligibility({
     proposalId: row.id,
     count: 1,
@@ -140,6 +168,9 @@ export function sweepEligibility(row: SweepRow): SweepEligibility {
     needsInput: proposalNeedsInput(row),
   });
   if (!e.selectable) return e;
+  if (proposalLapsed(proposalExpiresAt(row.createdAt, row.lifetimeHours), now))
+    return { selectable: false, reason: "expired" };
+  if (row.class === "access") return { selectable: false, reason: "access" };
   return requestReading(row).named
     ? e
     : { selectable: false, reason: "unnamed" };
@@ -150,8 +181,7 @@ export type SweepMark = "irreversible" | "high_risk";
 
 export function sweepMarkOf(row: SweepRow): SweepMark | null {
   if (row.revertable === false) return "irreversible";
-  if (isRemoval(row) || row.class === "access" || row.class === "governance")
-    return "high_risk";
+  if (isRemoval(row) || row.class === "governance") return "high_risk";
   return null;
 }
 
@@ -195,6 +225,8 @@ export interface SweepItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** `none`: the request ended with nothing applied (no longer needed). */
+  effect?: { applied: string };
   /** A share's new invitation: did its email go (`unmailedIn`). */
   invitation?: InvitationAnswer;
 }
@@ -203,7 +235,8 @@ export interface SweepItemResult {
  * Send the plan in calls of at most `PROPOSAL_BATCH_MAX`, in order, each id
  * bound to its revision. A call that throws answers every id in it as not
  * approved (the caller's `onError` says why) and the run goes on, unless the
- * person declined to confirm: that ends the run.
+ * person declined to confirm: that ends the run. `onProgress` hears how many
+ * have an answer after each call.
  */
 export async function runSweep(
   plan: Pick<SweepPlan<SweepRow>, "sweep" | "expectedRevisions"> &
@@ -212,7 +245,8 @@ export async function runSweep(
     proposalIds: string[];
     expectedRevisions: Record<string, number>;
     upFrontIds?: string[];
-  }) => Promise<{ results: SweepItemResult[] }>
+  }) => Promise<{ results: SweepItemResult[] }>,
+  onProgress?: (answered: number) => void
 ): Promise<SweepItemResult[]> {
   const ids = plan.sweep.map((r) => r.id);
   const out: SweepItemResult[] = [];
@@ -242,6 +276,7 @@ export async function runSweep(
       for (const id of rest) out.push({ proposalId: id, success: false });
       if (rest !== chunk) break;
     }
+    onProgress?.(out.length);
   }
   return out;
 }
