@@ -302,6 +302,9 @@ export async function storedCellContentForPayload(
   );
 }
 
+/** The payload key under which a `cell/define` review shows the sites the cell keeps reaching. */
+export const KEPT_CELL_SITES_KEY = "keptExternalHosts" as const;
+
 /**
  * A `cell/define` payload stamped with the fingerprint of what its approval
  * writes to the row at `workspaceId` (decision Q9): the gate stamps it when the
@@ -314,9 +317,18 @@ export async function stampCellDefinePayload<T extends Record<string, unknown>>(
   workspaceId: string | null,
   reader?: CellRowReader
 ) {
-  return withCellContentFingerprint(
+  const stored = await storedCellContentForPayload(
     payload,
-    await storedCellContentForPayload(payload, workspaceId, reader)
+    workspaceId,
+    reader
+  );
+  // The new source would run with the sites a person allowed for the old one:
+  // whoever approves it reads that list. Always the row's, never the caller's.
+  const { [KEPT_CELL_SITES_KEY]: _claimed, ...rest } = payload;
+  const kept = stored?.externalHosts ?? [];
+  return withCellContentFingerprint(
+    (kept.length > 0 ? { ...rest, [KEPT_CELL_SITES_KEY]: kept } : rest) as T,
+    stored
   );
 }
 
@@ -408,10 +420,12 @@ export interface DefineCellInput {
    * per-frame CSP by `buildFrameCsp` — added to `connect-src` / `img-src` and
    * to nothing else. Absent / empty ⇒ the frame reaches no external origin.
    *
-   * ONLY the package-install path passes this. The AI cell-define doors
-   * (`POST /cells/define`, `synap_create_cell`) deliberately do not accept it:
-   * a frame's egress is a grant a human approves at install, not one an agent
-   * writes for itself.
+   * ONLY two callers pass this, each after a person saw the list: the
+   * package-install path, and a person's own save in their browser session
+   * (`widgetDefinitions.upsert`, through `resolveCellSites`, `cell-sites.ts`).
+   * The AI cell-define doors (`POST /cells/define`, `synap_create_cell`)
+   * deliberately do not accept it: a frame's egress is a grant a person gives,
+   * not one an agent writes for itself.
    *
    * Same omit-is-silence rule as `viewTypes` / `contentKind` / `version`:
    * undefined on an upsert of an EXISTING row leaves the stored list untouched,
@@ -424,7 +438,7 @@ export interface DefineCellInput {
    * cell's egress, by any door but an install, loses the installed trust.
    * (`sync.ts` still floors an incoming row to `"generated"`.)
    *
-   * Origins are NOT validated here: `buildFrameCsp` is the single parser of the
+   * Origins are NOT parsed here: `buildFrameCsp` is the single parser of the
    * string before it reaches a CSP directive, and adding a second one is
    * exactly the shape of CVE-2022-41042.
    */

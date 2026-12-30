@@ -481,7 +481,12 @@ export function buildProposalChanges(
     if (pageRows.replaces.has(key)) continue;
     changes.push({
       path: key,
-      label: labelFromPath(key),
+      // The sites a cell's new source keeps reaching (`stampCellDefinePayload`):
+      // said as that, a permission, not as one more field.
+      label:
+        key === "keptExternalHosts"
+          ? "Websites this cell can already reach"
+          : labelFromPath(key),
       operation,
       before:
         key === "goal" && operation === "update" && "previousGoal" in data
