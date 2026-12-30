@@ -422,7 +422,7 @@ export function createModuleFrameHost(options: {
             try {
               result = await writeForFrame(client, request, {
                 ...(options.prove ? { prove: options.prove } : {}),
-                documentId: options.drawnDocumentId ?? null,
+                documentId: null,
               });
             } catch (err) {
               options.onWriteError?.(err, request);
