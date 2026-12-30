@@ -71,12 +71,28 @@ describe("Add exception: the governanceRules.create input", () => {
     });
   });
 
-  it("the What select's keys round-trip; a tool id is never document edits", () => {
-    const lookalike: ExceptionTarget = {
-      kind: "tool",
-      toolId: "document-edits",
-    };
-    for (const what of [GMAIL, DOCUMENT_EDITS, lookalike])
+  it("new cells: Asks first writes a rule on cell.define, no tool needed", () => {
+    // Through the select's own key: what the person picks is what is sent.
+    const what = targetFromKey("new-cells");
+    expect(createExceptionInput(draft({ what, mode: "ask" }))).toEqual({
+      principalKind: "any",
+      scopeKind: "pod",
+      targetKind: "action",
+      targetPattern: "cell.define",
+      verdict: "propose",
+    });
+  });
+
+  it("the What select's keys round-trip; a tool id is never one of the others", () => {
+    const lookalikes = ["document-edits", "new-cells"].map(
+      (toolId): ExceptionTarget => ({ kind: "tool", toolId })
+    );
+    for (const what of [
+      GMAIL,
+      DOCUMENT_EDITS,
+      { kind: "newCells" } as const,
+      ...lookalikes,
+    ])
       expect(targetFromKey(targetKey(what))).toEqual(what);
     expect(targetFromKey(undefined)).toBeNull();
   });
