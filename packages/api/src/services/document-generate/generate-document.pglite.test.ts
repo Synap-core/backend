@@ -498,6 +498,16 @@ describe("document.generate through the real access floor", () => {
       `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'guest')`,
       [randomUUID(), project, guest]
     );
+    // A seat in a space of their own: the record they generate is theirs.
+    const own = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Own', $2, '{}')`,
+      [own, guest]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), own, guest]
+    );
     const template = await insertTemplate(A, "NEWER DRAFT", CONFIG);
     await q(
       `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
