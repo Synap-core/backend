@@ -25,6 +25,13 @@ const h = vi.hoisted(() => ({
   settingsMerges: [] as Array<Record<string, unknown>>,
 }));
 
+// A person's team role is not under test here: nobody's role says anything.
+// The check: team-role-writes.real-gate.pglite.test.ts.
+vi.mock("../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertTeamRoleMayWrite: async () => undefined,
+  teamRoleWriteDenial: async () => null,
+}));
 // The caller is a participant. Guest containment probes the caller's audience
 // for every served mutation; it has its own tests
 // (access/guest-containment.pglite.test.ts), so the probe answers "member" here.
