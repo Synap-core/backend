@@ -100,6 +100,7 @@ vi.mock("../../../lib/trpc", async () => ({
       exportStatus: {
         useQuery: () => ({ data: { pdfEngine: "off" }, error: null }),
       },
+      saveVersion: { useMutation: () => ({}) },
       exportPdf: {
         useMutation: () => ({
           isPending: false,
@@ -267,26 +268,29 @@ describe("/open/document: the header", () => {
     expect(out).not.toContain(">Page</button>");
   });
 
-  it("a page made from a document can be stopped from its own page; another stored page is not offered", () => {
+  it("a web page is shared as one, whoever wrote it; made from a document or not", () => {
     answer = {
       ...doc("<p>x</p>", false),
       document: { ...doc("<p>x</p>", false).document, type: "html" },
     } as never;
-    const asMade = () =>
+    const asPage = () =>
       (
         findElement(documentTree(), OpenObject)?.props as {
-          shareMadePage?: boolean;
+          shareWebPage?: boolean;
         }
-      ).shareMadePage;
-    expect(asMade()).toBe(false);
+      ).shareWebPage;
+    expect(asPage()).toBe(true);
+    // Its one Share stands in the bar at every width, never folded in ⋯.
+    const written = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(written.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(written).toMatch(/bg-primary[^>]*>Share<\/button>/);
     pageMadeFrom = {
       documentId: "d0",
       revision: 1,
       recipe: { type: "page", template: "report", settings: {} },
     };
     try {
-      expect(asMade()).toBe(true);
-      // Its one Share stands in the bar at every width, never folded in ⋯.
+      expect(asPage()).toBe(true);
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
       expect(out).toMatch(/bg-primary[^>]*>Share<\/button>/);

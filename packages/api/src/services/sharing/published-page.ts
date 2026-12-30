@@ -44,6 +44,7 @@ import {
   frameTokensWithBrand,
   publishedReadRefusal,
   storedDeclaredReads,
+  type CellBridgeDeclaredRead,
 } from "@synap-core/types/cell-bridge";
 import { isUuid } from "@synap-core/types/property-render";
 import type { Context } from "../../types/context.js";
@@ -162,6 +163,21 @@ export async function agentKeyReach(
     keyWorkspaceId: key.workspaceId ?? null,
   };
 }
+
+/** The params a declared read is pinned to: a `"*"` one is left out. */
+function pinnedParams(entry: CellBridgeDeclaredRead): Record<string, string> {
+  const pinned: Record<string, string> = {};
+  for (const [name, value] of Object.entries(entry.params ?? {})) {
+    if (typeof value === "string" && value !== "*") pinned[name] = value;
+  }
+  return pinned;
+}
+
+/** Ids never leave the pod: a read pinned to one is not published. */
+const namesAnId = (entry: CellBridgeDeclaredRead) =>
+  Object.values(pinnedParams(entry)).some(
+    (v) => isUuid(v) || UUID_ANYWHERE.test(v)
+  );
 
 const declaredReadsOf = (metadata: unknown) =>
   storedDeclaredReads((metadata as Record<string, unknown> | null)?.reads);
@@ -290,17 +306,14 @@ export async function buildPublishedPage(
       });
       continue;
     }
-    const pinned: Record<string, string> = {};
-    for (const [name, value] of Object.entries(entry.params ?? {})) {
-      if (typeof value === "string" && value !== "*") pinned[name] = value;
-    }
+    const pinned = pinnedParams(entry);
     const base = {
       op: entry.op,
       ...(entry.params
         ? { params: entry.params as Record<string, string> }
         : {}),
     };
-    if (Object.values(pinned).some((v) => isUuid(v) || UUID_ANYWHERE.test(v))) {
+    if (namesAnId(entry)) {
       reads.push({
         ...base,
         ok: false,
@@ -409,6 +422,42 @@ function readsForReview(metadata: unknown): PageReadsForReview {
     else out.public.push(describeDeclaredRead(entry));
   }
   return out;
+}
+
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+  op: string;
+  /** The kind of record it lists, when it names one. */
+  kind: string | null;
+  /** A copy made now would hold its answer; false = left out of every copy. */
+  goesOut: boolean;
+}
+
+/**
+ * Which of a page's declared reads a copy made now would hold, by the rules
+ * {@link buildPublishedPage} makes one with, without running any. Null: the page
+ * declares nothing, so a copy holds no data. A read that goes out may still
+ * fail, or be too large, when it runs.
+ */
+export async function publishedReadsPlan(
+  database: Db,
+  page: {
+    metadata: unknown;
+    agentUserId: string | null;
+    sourceProposalId: string | null;
+  }
+): Promise<PublishedReadPlan[] | null> {
+  const declared = declaredReadsOf(page.metadata);
+  if (!declared) return null;
+  if (declared.length === 0) return [];
+  const agent = await publishAgentOf(database, null, page);
+  const unknownAgent =
+    agent !== null && !(await agentKeyReach(database, agent.apiKeyId));
+  return declared.map((entry) => ({
+    op: entry.op,
+    kind: pinnedParams(entry).profileSlug ?? null,
+    goesOut: !unknownAgent && !publishedReadRefusal(entry) && !namesAnId(entry),
+  }));
 }
 
 /** Decode a stored payload, fail-closed: anything unreadable is null (the page then has no data). */

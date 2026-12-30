@@ -9,7 +9,7 @@
  *   2 preview   what it will look like, its settings, Enlarge, and SAVE
  *
  * Saving opens the page itself, and the page is where it is shared
- * (`made-page-share.tsx`): there is no Share before a page exists. Sharing the
+ * (`page-share.tsx`): there is no Share before a page exists. Sharing the
  * document as it is stays one quiet button away, until a page is chosen.
  *
  * It draws a `PanelState`; `page-door.tsx` holds it. ONE filled button a step,

@@ -29,7 +29,7 @@
 
 import { getDb, and, eq, isNull, desc } from "@synap/database";
 import { TRPCError } from "@trpc/server";
-import { resourceShares } from "@synap/database/schema";
+import { resourceShares, users, workspaces } from "@synap/database/schema";
 import {
   planPublish,
   PublishPolicyDenied,
@@ -80,6 +80,8 @@ export interface PublicCopyStatus {
    * (its owner, signed in)? False for every other availability.
    */
   canAllowInSpace: boolean;
+  /** `policy_denies` for anybody else: the owner's name, who can allow them. */
+  askWho: string | null;
   /**
    * Do this space's public pages answer at all? A live copy in a space whose
    * public pages are off reads as "unavailable" to everyone. Null when
@@ -102,9 +104,24 @@ const refused = (refusal: PublicCopyRefusal): PublicCopyStatus => ({
   refusal,
   workspaceId: null,
   canAllowInSpace: false,
+  askWho: null,
   publicPagesOn: null,
   publication: null,
 });
+
+/** The name of the space's owner, for somebody who works in that space. */
+async function spaceOwnerName(
+  database: Awaited<ReturnType<typeof getDb>>,
+  workspaceId: string
+): Promise<string | null> {
+  const [space] = await database
+    .select({ name: users.name })
+    .from(workspaces)
+    .innerJoin(users, eq(users.id, workspaces.ownerId))
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return space?.name?.trim() || null;
+}
 
 export async function publicCopyStatus(
   actor: ShareActor,
@@ -177,12 +194,17 @@ export async function publicCopyStatus(
       : Promise.resolve(false),
   ]);
 
+  const askWho =
+    availability === "policy_denies" && !owns
+      ? await spaceOwnerName(database, record.workspaceId)
+      : null;
   const row = rows[0];
   return {
     availability,
     refusal: null,
     workspaceId: record.workspaceId,
     canAllowInSpace: owns,
+    askWho,
     publicPagesOn,
     publication: row
       ? {

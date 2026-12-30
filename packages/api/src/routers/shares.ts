@@ -108,6 +108,7 @@ import {
 } from "../services/sharing/exposure-policy.js";
 import { registerShareExecutors } from "../services/sharing/share-executors.js";
 import { publicCopyStatus } from "../services/sharing/public-copy.js";
+import { pageSending } from "../services/sharing/page-sending.js";
 import {
   configureSite,
   publishSite,
@@ -380,6 +381,11 @@ export const sharesRouter = router({
     .query(({ input, ctx }) =>
       listPageShares(shareActorFromCtx(ctx), input.documentId)
     ),
+
+  /** What sending or publishing a web page would send, said before it is. */
+  pageSending: protectedProcedure
+    .input(z.object({ documentId: Uuid }))
+    .query(({ input, ctx }) => pageSending(ctx.userId, input.documentId)),
 
   listLooseViewCopies: protectedProcedure.query(({ ctx }) =>
     listLooseViewCopies(shareActorFromCtx(ctx))

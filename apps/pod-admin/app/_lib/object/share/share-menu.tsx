@@ -67,6 +67,13 @@ import {
   type PagePeople,
 } from "./page-people-section";
 import {
+  NotSendable,
+  WhatGoesOut,
+  isSendable,
+  usePageSending,
+  type PageSending,
+} from "./page-sending";
+import {
   PublicSection,
   usePublicCopy,
   type PublicCopy,
@@ -101,8 +108,10 @@ export interface ShareState {
   publicCopy: PublicCopy | null;
   /** Share with a person (a view only). */
   person: PersonShare | null;
-  /** A made page shared with people by name (a made page only). */
+  /** People the page is shared with by name (a web page only). */
   people: PagePeople | null;
+  /** What sending the page sends (a web page only). */
+  sending: PageSending | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -113,7 +122,7 @@ export interface ShareState {
 /** What Copy link did: said once, and a refusal kept as a line. */
 function useLinkShare(): Omit<
   ShareState,
-  "download" | "publicCopy" | "person" | "people"
+  "download" | "publicCopy" | "person" | "people" | "sending"
 > & {
   /** Say something in Share's live region (the Public copy section's acts). */
   say: (words: string) => void;
@@ -147,25 +156,50 @@ function WithPerson({
   return children(usePersonShare(subject, say));
 }
 
-function DocumentShare({
+/** Holds what sending the page sends, only for a web page. */
+function WebPageShare({
   documentId,
-  madePage,
   children,
 }: {
   documentId: string;
-  madePage: boolean;
   children: ShareChildren;
 }) {
-  const download = useDocumentDownload(documentId, { madePage });
+  const sending = usePageSending(documentId);
+  return (
+    <DocumentShare documentId={documentId} sending={sending}>
+      {children}
+    </DocumentShare>
+  );
+}
+
+function DocumentShare({
+  documentId,
+  sending = null,
+  children,
+}: {
+  documentId: string;
+  /** A web page only. */
+  sending?: PageSending | null;
+  children: ShareChildren;
+}) {
+  const webPage = sending !== null;
+  const download = useDocumentDownload(documentId, { webPage });
   const link = useLinkShare();
-  const publicCopy = usePublicCopy(documentId, link.say, { madePage });
-  const people = usePagePeople(documentId, link.say, { enabled: madePage });
+  const publicCopy = usePublicCopy(documentId, link.say, {
+    webPage,
+    saveFirst: sending ? () => sending.saveFirst("public") : undefined,
+  });
+  const people = usePagePeople(documentId, link.say, {
+    enabled: webPage,
+    saveFirst: sending ? () => sending.saveFirst("person") : undefined,
+  });
   return children({
     ...link,
     download,
     publicCopy,
     person: null,
-    people: madePage ? people : null,
+    people: webPage ? people : null,
+    sending,
   });
 }
 
@@ -177,7 +211,13 @@ function LinkShare({
   children: ShareChildren;
 }) {
   const link = useLinkShare();
-  const base = { ...link, download: null, publicCopy: null, people: null };
+  const base = {
+    ...link,
+    download: null,
+    publicCopy: null,
+    people: null,
+    sending: null,
+  };
   return subject ? (
     <WithPerson subject={subject} say={link.say}>
       {(person) => children({ ...base, person })}
@@ -195,26 +235,24 @@ function LinkShare({
 export function WithShare({
   documentId,
   subject = null,
-  madePage = false,
+  webPage = false,
   children,
 }: {
   documentId: string | null;
   /**
-   * The document is a page made from another one (`_lib/personalize`): drawn
-   * by the pod's own template, with no live read, so it can be published and
-   * printed as it is.
+   * The document is a web page, whoever wrote it: it can be sent to a person,
+   * published and made into a PDF as it is.
    */
-  madePage?: boolean;
+  webPage?: boolean;
   /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
-  return documentId ? (
-    <DocumentShare documentId={documentId} madePage={madePage}>
-      {children}
-    </DocumentShare>
+  if (!documentId) return <LinkShare subject={subject}>{children}</LinkShare>;
+  return webPage ? (
+    <WebPageShare documentId={documentId}>{children}</WebPageShare>
   ) : (
-    <LinkShare subject={subject}>{children}</LinkShare>
+    <DocumentShare documentId={documentId}>{children}</DocumentShare>
   );
 }
 
@@ -238,6 +276,7 @@ export function openShare(share: ShareState) {
   share.publicCopy?.onOpen();
   share.person?.onOpen();
   share.people?.onOpen();
+  share.sending?.onOpen();
 }
 
 /** Share's sections, one under the other: the popover's body, and the Page panel's. */
@@ -247,6 +286,8 @@ export function ShareSections({
   share,
   publicNote,
   onPdf,
+  made = true,
+  spaceName = null,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
@@ -254,20 +295,36 @@ export function ShareSections({
   share: ShareState;
   /** What a public copy would show that its owner should know, beside Publish. */
   publicNote?: ReactNode;
-  /** A made page's PDF is looked at first: PDF leads there, not to the run. */
+  /** A web page's PDF is looked at first: PDF leads there, not to the run. */
   onPdf?: () => void;
+  /** A web page made from a document (`PagePeopleSection`). */
+  made?: boolean;
+  spaceName?: string | null;
 }) {
   const t = exportT();
   const linkHeadingId = useId();
-  const { download, person } = share;
+  const { person, sending } = share;
+  // A page is sent only once what goes out is known, and never when it is a
+  // part of something else.
+  const offered = !sending || isSendable(sending);
+  const people = offered ? share.people : null;
+  const publicCopy = offered ? share.publicCopy : null;
+  const download = offered ? share.download : null;
   // The next move is the one filled action: Copy link, until there is a copy
   // to send or somebody to add.
-  const inviteFilled = person?.hasNextMove ?? false;
+  const inviteFilled =
+    person?.hasNextMove ?? (people !== null && people.email.trim() !== "");
   return (
     <div className="flex w-full flex-col gap-4">
+      {/* A web page: a person first, then what else there is. */}
+      {sending && <NotSendable sending={sending} />}
+      {people && (
+        <PagePeopleSection people={people} sending={sending} made={made} />
+      )}
+      {sending && offered && <WhatGoesOut sending={sending} />}
       <section
         aria-labelledby={linkHeadingId}
-        className="flex flex-col items-start gap-2"
+        className={`flex flex-col items-start gap-2 ${sending ? "border-t border-foreground/[0.06] pt-4" : ""}`}
       >
         <h2
           id={linkHeadingId}
@@ -304,14 +361,13 @@ export function ShareSections({
           <PersonSection person={person} />
         </div>
       )}
-      {share.people && (
+      {publicCopy && (
         <div className="border-t border-foreground/[0.06] pt-4">
-          <PagePeopleSection people={share.people} />
-        </div>
-      )}
-      {share.publicCopy && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          <PublicSection copy={share.publicCopy} />
+          <PublicSection
+            copy={publicCopy}
+            sending={sending}
+            spaceName={spaceName}
+          />
           {publicNote}
         </div>
       )}
@@ -418,18 +474,15 @@ export function ShareMenuView({
  */
 export function ShareMenu({
   documentId,
-  madePage = false,
   path,
   audience = documentId && !path ? "document" : "page",
 }: {
   documentId?: string | null;
-  /** The document is a page made from another one (`WithShare`). */
-  madePage?: boolean;
   path?: string | null;
   audience?: "document" | "page";
 }) {
   return (
-    <WithShare documentId={documentId ?? null} madePage={madePage}>
+    <WithShare documentId={documentId ?? null}>
       {(share) => (
         <>
           <ShareLiveRegion share={share} />

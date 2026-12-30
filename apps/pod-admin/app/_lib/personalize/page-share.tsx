@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * Share, on a page made from a document: the page's ONE filled button, at
- * every width (a made page is there to be shared, and nothing of it waits in
- * ⋯ on a phone). It opens who can see the page now, Share's own sections (the
- * link, one person with an end date, a public copy, the PDF and the other
- * downloads), and the document's other public pages.
+ * Share, on a web page: the page's ONE filled button, at every width (a page
+ * is there to be shared, and nothing of it waits in ⋯ on a phone). The same
+ * for a page somebody or an assistant wrote and for one made from a document
+ * (`made`). It opens who can see the page now, Share's own sections (one
+ * person with an end date, the link, a public copy, the PDF), and, for a made
+ * page, the document's other public pages.
  *
  * The Share state is the header's (`WithShare`), so a PDF being made and a
  * public link shown once outlive the popover.
@@ -21,7 +22,9 @@ import { ResourceRowError } from "../../(admin)/components/resource-row";
 import type { PageRecipe, PageSettings } from "../object/content/made-page";
 import { exportT } from "../object/export/copy";
 import {
+  ShareLiveRegion,
   ShareSections,
+  WithShare,
   currentShareLink,
   openShare,
   type ShareState,
@@ -36,22 +39,26 @@ import { templateWord, typeWord } from "./words";
 /** Other public pages named before "and N more". */
 const OTHERS_SHOWN = 5;
 
-export function MadePageShare({
-  share,
-  pageId,
-  sourceId,
-  recipe,
-  paper,
-  workspaceId,
-  spaceName,
-}: {
-  share: ShareState;
-  pageId: string;
+/** How a page was made from a document. */
+export interface MadeFrom {
   /** The document it was made from. */
   sourceId: string;
   recipe: PageRecipe;
   /** The paper to offer first for its PDF; null for the usual one. */
   paper: PageSettings | null;
+}
+
+export function PageShare({
+  share,
+  pageId,
+  made,
+  workspaceId,
+  spaceName,
+}: {
+  share: ShareState;
+  pageId: string;
+  /** Null: a page written as it is, from no document. */
+  made: MadeFrom | null;
   workspaceId: string | null;
   spaceName: string | null;
 }) {
@@ -68,13 +75,13 @@ export function MadePageShare({
   };
   // Asked again each time it opens: somebody may have published since.
   const pages = trpc.documents.madePages.useQuery(
-    { documentId: sourceId },
-    { enabled: open, retry: false, staleTime: 0 }
+    { documentId: made?.sourceId ?? "" },
+    { enabled: open && made !== null, retry: false, staleTime: 0 }
   );
   const running = share.download?.state.running ?? false;
   const label = resolveActionLabel("share", "imperative", locale);
-  const named =
-    recipe.settings.byline === true || recipe.settings.cover === "byline";
+  const settings = made?.recipe.settings;
+  const named = settings?.byline === true || settings?.cover === "byline";
   return (
     <PanelHost
       isOpen={open}
@@ -94,10 +101,11 @@ export function MadePageShare({
         {pdf && (
           <PdfStep
             pageId={pageId}
-            type={recipe.type}
-            slideSize={recipe.settings.size}
+            type={made?.recipe.type ?? "page"}
+            slideSize={settings?.size}
+            written={made === null}
             workspaceId={workspaceId}
-            startsAs={paper}
+            startsAs={made?.paper ?? null}
             onBack={leavePdf}
             onMake={(on) => {
               leavePdf();
@@ -125,10 +133,14 @@ export function MadePageShare({
             audience="page"
             share={share}
             onPdf={() => setPdf(true)}
+            made={made !== null}
+            spaceName={spaceName}
             publicNote={
-              <p className="type-meta pt-2 text-foreground/65">
-                {t(named ? "share.named.on" : "share.named.off")}
-              </p>
+              made && (
+                <p className="type-meta pt-2 text-foreground/65">
+                  {t(named ? "share.named.on" : "share.named.off")}
+                </p>
+              )
             }
           />
           {pages.isError && (
@@ -144,6 +156,22 @@ export function MadePageShare({
         </div>
       </>
     </PanelHost>
+  );
+}
+
+/** The button of a header that holds no Share state of its own. */
+export function PageShareMenu(
+  props: Omit<Parameters<typeof PageShare>[0], "share">
+) {
+  return (
+    <WithShare documentId={props.pageId} webPage>
+      {(share) => (
+        <>
+          <ShareLiveRegion share={share} />
+          <PageShare {...props} share={share} />
+        </>
+      )}
+    </WithShare>
   );
 }
 

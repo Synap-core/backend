@@ -22,6 +22,8 @@ export const en = {
     "This is the sheet it is printed on: white, in light colours. The pages may break differently in the PDF.",
   "pdf.slides": "One slide a page.",
   "pdf.release": "Made from its release, not from the changes made since.",
+  "pdf.scripts":
+    "A PDF shows the page before anything in it runs: what a button opens, or what the page draws for itself, isn’t in it.",
   "pdf.make": "Make the PDF",
   "start.unknown": "Not checked: whether it is public",
   "start.others": "Made by someone else",
@@ -175,6 +177,8 @@ export const fr: Catalog<typeof en> = {
   "pdf.slides": "Une diapositive par page.",
   "pdf.release":
     "Créé à partir de sa version publiée, sans les modifications faites depuis.",
+  "pdf.scripts":
+    "Un PDF montre la page avant que quoi que ce soit n’y fonctionne : ce qu’un bouton ouvre, ou ce que la page dessine elle-même, n’y est pas.",
   "pdf.make": "Créer le PDF",
   "start.unknown": "Non vérifié : si elle est publique",
   "start.others": "Créée par quelqu’un d’autre",

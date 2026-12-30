@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Share › a made page › with a person: invite ONE person by email to read ONE
+ * Share › a web page › with a person: invite ONE person by email to read ONE
  * version of the page, see who it is shared with, send them the new version,
  * and stop. Its pure half is `page-people-model.ts`; the doors are the pod's
  * (`shares.sharePage`, `updatePage`, `unsharePage`, `listPageShares`).
@@ -24,7 +24,7 @@
  * panel that closes. A row's acts sit behind its one ⋯.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   Checkbox,
@@ -57,6 +57,13 @@ import {
   type PeopleRead,
   type PersonStanding,
 } from "./page-people-model";
+import {
+  PageNotRead,
+  PageNotSaved,
+  SentVersion,
+  type PageSending,
+} from "./page-sending";
+import { personVersion } from "./page-sending-model";
 import { inviteLinkPath, validEmail } from "./person-share-model";
 
 type Pending = { act: "invite" } | { act: "send" | "stop"; shareId: string };
@@ -111,11 +118,18 @@ const onDay = (date: Date | string) =>
     locale: ambientCatalogLocale(),
   });
 
-/** The section's reads and acts for a made page; asks nothing when `enabled` is false. */
+/** The section's reads and acts for a web page; asks nothing when `enabled` is false. */
 export function usePagePeople(
   documentId: string,
   say: (words: string) => void,
-  { enabled }: { enabled: boolean }
+  {
+    enabled,
+    saveFirst,
+  }: {
+    enabled: boolean;
+    /** Make sure the newest version is the page as it is now. */
+    saveFirst?: () => Promise<void>;
+  }
 ): PagePeople {
   const t = exportT();
   const [opened, setOpened] = useState(false);
@@ -186,7 +200,13 @@ export function usePagePeople(
       say(words);
     } catch (error) {
       const why =
-        error instanceof NothingAsked ? error.why : peopleFailureOf(error);
+        error instanceof NothingAsked
+          ? error.why
+          : error instanceof PageNotSaved
+            ? "notSaved"
+            : error instanceof PageNotRead
+              ? "notRead"
+              : peopleFailureOf(error);
       if (here()) setFailure(why);
       say(t(FAILED_WORDS[why]));
     }
@@ -198,6 +218,7 @@ export function usePagePeople(
 
   /** The page as the pod has it now: its newest version, the one just made. */
   const readNow = async () => {
+    await saveFirst?.();
     // A failed re-read keeps the last answer beside its error: never sent from.
     const { data, error } = await list.refetch();
     if (error) throw new NothingAsked("notRead");
@@ -392,6 +413,7 @@ class NothingAsked extends Error {
 
 const FAILED_WORDS = {
   notRead: "share.page.failed.notRead",
+  notSaved: "share.page.failed.notSaved",
   noVersion: "share.page.failed.noVersion",
   changed: "share.page.failed.changed",
   policy: "share.person.refused.policy",
@@ -446,7 +468,16 @@ const INVALID_DATE_WORDS = {
 
 const LINE = "type-meta leading-relaxed text-foreground/65";
 
-export function PagePeopleSection({ people }: { people: PagePeople }) {
+export function PagePeopleSection({
+  people,
+  sending = null,
+  made = true,
+}: {
+  people: PagePeople;
+  sending?: PageSending | null;
+  /** Made from a document, which its person never sees. */
+  made?: boolean;
+}) {
   const t = exportT();
   const headingId = useId();
   const { read, stopping, stopped } = people;
@@ -499,7 +530,12 @@ export function PagePeopleSection({ people }: { people: PagePeople }) {
       )}
       {read.state === "read" &&
         (read.data.allowed ? (
-          <InviteForm people={people} listed={read.data.people} />
+          <InviteForm
+            people={people}
+            listed={read.data.people}
+            explain={t(made ? "share.page.explain" : "share.page.explain.own")}
+            version={sending && <SentVersion sending={sending} door="person" />}
+          />
         ) : (
           <p className={LINE}>{t("share.person.refused.policy")}</p>
         ))}
@@ -517,7 +553,14 @@ export function PagePeopleSection({ people }: { people: PagePeople }) {
         </p>
       )}
       {read.state === "read" && (
-        <PeopleRows people={people} listing={read.data} />
+        <PeopleRows
+          people={people}
+          listing={read.data}
+          changed={
+            sending?.read.state === "read" &&
+            personVersion(sending.read.data)?.kind === "now"
+          }
+        />
       )}
     </section>
   );
@@ -526,9 +569,14 @@ export function PagePeopleSection({ people }: { people: PagePeople }) {
 function InviteForm({
   people,
   listed,
+  explain,
+  version,
 }: {
   people: PagePeople;
   listed: readonly PagePerson[];
+  explain: string;
+  /** Which version Invite sends. */
+  version: ReactNode;
 }) {
   const t = exportT();
   const held = heldEndOf(people.email, listed, Date.now());
@@ -538,7 +586,8 @@ function InviteForm({
       : null;
   return (
     <>
-      <p className={LINE}>{t("share.page.explain")}</p>
+      <p className={LINE}>{explain}</p>
+      {version}
       <form
         className="flex w-full flex-col items-start gap-2"
         noValidate
@@ -595,11 +644,11 @@ function InviteForm({
                 {t("share.page.until.noEnd")}
               </Checkbox>
             )}
-            {/* Quiet: Copy link is the sections' one filled act. */}
+            {/* The one filled act now: Copy link steps down (`ShareSections`). */}
             <Button
               type="submit"
               size="sm"
-              variant="flat"
+              color="primary"
               radius="md"
               isLoading={people.pending?.act === "invite"}
             >
@@ -662,9 +711,12 @@ function Outcome({ people }: { people: PagePeople }) {
 function PeopleRows({
   people,
   listing,
+  changed,
 }: {
   people: PagePeople;
   listing: Extract<PeopleRead, { state: "read" }>["data"];
+  /** The page has changes no version holds yet: everybody has an older one. */
+  changed: boolean;
 }) {
   const t = exportT();
   const [all, setAll] = useState(false);
@@ -695,6 +747,7 @@ function PeopleRows({
                   person={p}
                   people={people}
                   allowed={listing.allowed}
+                  changed={changed}
                 />
               )}
             </li>
@@ -717,15 +770,18 @@ function PersonLine({
   person,
   people,
   allowed,
+  changed,
 }: {
   person: PagePerson;
   people: PagePeople;
   allowed: boolean;
+  changed: boolean;
 }) {
   const t = exportT();
   const name = person.name ?? person.email;
   const standing = standingOf(person, allowed);
-  const behind = person.behind && allowed && standing !== "expired";
+  const behind =
+    (person.behind || changed) && allowed && standing !== "expired";
   const link =
     standing === "invited"
       ? people.links.find((l) => l.email === person.email)

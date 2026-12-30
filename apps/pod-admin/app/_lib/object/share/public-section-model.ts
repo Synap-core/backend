@@ -30,6 +30,8 @@ export interface PublicCopyStatusRead {
   refusal?: PublicCopyRefusal | null;
   workspaceId: string | null;
   canAllowInSpace: boolean;
+  /** `policy_denies`, for who may not allow them: the owner, by name. */
+  askWho?: string | null;
   publicPagesOn: boolean | null;
   publication: {
     live: boolean;
@@ -52,12 +54,12 @@ export type PublicCopyStatusState =
 export type PublicCopyAction = "publish" | "stop" | "allow";
 
 /** What failed: an act, or re-reading the copy after one. */
-export type PublicCopyFailure = PublicCopyAction | "refresh";
+export type PublicCopyFailure = PublicCopyAction | "refresh" | "save";
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
-  /** A page made from a document (`offersPublicCopy`). */
-  madePage?: boolean;
+  /** A web page, opened as itself (`offersPublicCopy`). */
+  webPage?: boolean;
   status: PublicCopyStatusState;
   /** The page link a publish handed out in this page's life, if any. */
   heldLink: string | null;
@@ -74,7 +76,7 @@ export type PublicSectionView =
   | { kind: "notAllowed" }
   | { kind: "notText" }
   | { kind: "refused"; reason: PublicCopyRefusal }
-  | { kind: "policyOff"; canAllow: boolean }
+  | { kind: "policyOff"; canAllow: boolean; askWho: string | null }
   | { kind: "off" }
   | {
       kind: "live";
@@ -91,16 +93,16 @@ export type PublicSectionView =
 
 /**
  * Is a public copy offered here at all? A text document its reader may share,
- * or a page made from a document: it holds no live read, so publishing it
- * freezes nothing it does not show. Who may publish a made page is asked of
+ * or a web page opened as itself, whoever wrote it: what its copy will hold is
+ * said first (`page-sending.tsx`). Who may publish a page is asked of
  * the pod (`shares.publicCopy`): `canShare` cannot tell "not you" from "not
  * in this space", and only the second has a next step.
  */
 export function offersPublicCopy(
   document: { canShare: boolean; type: string },
-  madePage: boolean
+  webPage: boolean
 ): boolean {
-  return madePage
+  return webPage
     ? document.type === "html"
     : document.canShare && isPublicCopyText(document.type);
 }
@@ -118,7 +120,7 @@ export function publicSectionView(
   const { document } = input;
   if (document.state === "loading") return { kind: "checking" };
   if (document.state === "failed") return { kind: "unread" };
-  if (!offersPublicCopy(document, input.madePage ?? false)) {
+  if (!offersPublicCopy(document, input.webPage ?? false)) {
     return { kind: document.canShare ? "notText" : "notAllowed" };
   }
   const { status } = input;
@@ -143,7 +145,11 @@ export function publicSectionView(
     };
   }
   if (data.availability === "policy_denies") {
-    return { kind: "policyOff", canAllow: data.canAllowInSpace };
+    return {
+      kind: "policyOff",
+      canAllow: data.canAllowInSpace,
+      askWho: data.askWho ?? null,
+    };
   }
   return { kind: "off" };
 }

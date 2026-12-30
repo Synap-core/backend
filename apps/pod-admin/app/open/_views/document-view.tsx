@@ -110,7 +110,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
-import { MadePageShare } from "../../_lib/personalize/made-page-share";
+import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { VersionChip } from "../../_lib/object/time/version-chip";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
@@ -209,14 +209,13 @@ export function DocumentView({
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
-  // A page made from a document can be published and stopped from its own page,
-  // whoever made it: the same read as the line that names its source.
+  // Which document a page was made from, if any: the same read as the line
+  // that names its source.
   const madeFrom = trpc.documents.pageSource.useQuery(
     { documentId: id },
     { enabled: query.data?.document.type === "html", retry: false }
   );
   const from = madeFrom.data?.madeFrom ?? null;
-  const madePage = from !== null;
   // Slides are edited by hand in the pack's own cell (frame contract 66), by
   // who may edit them. Anybody else, and a pod without that cell, reads the
   // page, which the pod writes from the slides at every save.
@@ -373,6 +372,21 @@ export function DocumentView({
           spaceName: spaceName ?? null,
         }
       : null;
+  // A web page, whoever wrote it, is shared as what it is: with a person, as a
+  // public copy, as a PDF.
+  const sharedPage =
+    !media && doc.type === "html"
+      ? {
+          pageId: id,
+          made: from && {
+            sourceId: from.documentId,
+            recipe: from.recipe,
+            paper: from.paper,
+          },
+          workspaceId: workspaceId ?? null,
+          spaceName: spaceName ?? null,
+        }
+      : null;
   // The body bare: no section, no "Content" row, no Full size or Page /
   // Source inside it (they are the page's: its fill and its bar's switch).
   const readBody = (
@@ -453,12 +467,10 @@ export function DocumentView({
         kind: "document",
         title,
         status,
-        secondaryActions: (
-          <ShareMenu
-            documentId={id}
-            path={openPath("document", id)}
-            madePage={madePage}
-          />
+        secondaryActions: sharedPage ? (
+          <PageShareMenu key={id} {...sharedPage} />
+        ) : (
+          <ShareMenu documentId={id} path={openPath("document", id)} />
         ),
       },
       children: body,
@@ -471,23 +483,12 @@ export function DocumentView({
       // Share: the reader's bar draws it (Copy link, Download a copy), or
       // the Page button in its place.
       shareDocumentId={id}
-      shareMadePage={madePage}
+      shareWebPage={sharedPage !== null}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : from
-            ? (share) => (
-                <MadePageShare
-                  key={id}
-                  share={share}
-                  pageId={id}
-                  sourceId={from.documentId}
-                  recipe={from.recipe}
-                  paper={from.paper}
-                  workspaceId={workspaceId}
-                  spaceName={spaceName ?? null}
-                />
-              )
+          : sharedPage
+            ? (share) => <PageShare key={id} {...sharedPage} share={share} />
             : undefined
       }
       header={{
@@ -516,8 +517,10 @@ export function DocumentView({
             {!reader &&
               (pageDoor ? (
                 <PageMenu key={id} {...pageDoor} />
+              ) : sharedPage ? (
+                <PageShareMenu key={id} {...sharedPage} />
               ) : (
-                <ShareMenu documentId={id} madePage={madePage} />
+                <ShareMenu documentId={id} />
               ))}
             <VersionChip
               documentId={id}

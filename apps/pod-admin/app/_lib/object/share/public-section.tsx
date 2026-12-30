@@ -27,7 +27,7 @@
  * its destructive verb.
  */
 
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
@@ -48,6 +48,7 @@ import {
   type PublicSectionView,
 } from "./public-section-model";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { PageNotSaved, SentVersion, type PageSending } from "./page-sending";
 
 /** What the section needs from its page: its state and its acts. */
 export interface PublicCopy {
@@ -71,6 +72,7 @@ const FAILED_WORDS = {
   stop: "share.public.failed.stop",
   allow: "share.public.failed.allow",
   refresh: "share.public.failed.refresh",
+  save: "share.public.failed.save",
 } as const satisfies Record<PublicCopyFailure, ExportCopyKey>;
 
 /** Why a copy is refused, and its one next step. */
@@ -82,7 +84,16 @@ const REFUSED_WORDS = {
 } as const satisfies Record<PublicCopyRefusal, ExportCopyKey>;
 
 /** The section as drawn, from its state: no reads. */
-export function PublicSection({ copy }: { copy: PublicCopy }) {
+export function PublicSection({
+  copy,
+  sending = null,
+  spaceName = null,
+}: {
+  copy: PublicCopy;
+  /** A web page: the version Publish sends is said beside it. */
+  sending?: PageSending | null;
+  spaceName?: string | null;
+}) {
   const t = exportT();
   const headingId = useId();
   const { view, failure } = copy;
@@ -96,7 +107,12 @@ export function PublicSection({ copy }: { copy: PublicCopy }) {
       <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.public.title")}
       </h2>
-      <PublicBody copy={copy} t={t} />
+      <PublicBody
+        copy={copy}
+        t={t}
+        version={sending && <SentVersion sending={sending} door="public" />}
+        spaceName={spaceName}
+      />
       {failed && (
         <p
           className="type-meta leading-relaxed text-danger"
@@ -115,9 +131,14 @@ const LINE = "type-meta leading-relaxed text-foreground/65";
 function PublicBody({
   copy,
   t,
+  version,
+  spaceName,
 }: {
   copy: PublicCopy;
   t: ReturnType<typeof exportT>;
+  /** Which version Publish or Update sends. */
+  version: ReactNode;
+  spaceName: string | null;
 }) {
   const { view, pending } = copy;
   switch (view.kind) {
@@ -145,10 +166,13 @@ function PublicBody({
           {t(REFUSED_WORDS[view.reason])}
         </p>
       );
-    case "policyOff":
+    case "policyOff": {
+      const off = spaceName
+        ? t("share.public.policyOff.named", { space: spaceName })
+        : t("share.public.policyOff");
       return view.canAllow ? (
         <>
-          <p className={LINE}>{t("share.public.policyOff")}</p>
+          <p className={LINE}>{off}</p>
           <p className={LINE}>{t("share.public.allow.desc")}</p>
           <Button
             size="sm"
@@ -161,12 +185,22 @@ function PublicBody({
           </Button>
         </>
       ) : (
-        <p className={LINE}>{t("share.public.policyOff.member")}</p>
+        <p className={LINE}>
+          {spaceName || view.askWho
+            ? `${off} ${
+                view.askWho
+                  ? t("share.public.policyOff.ask", { who: view.askWho })
+                  : t("share.public.policyOff.askOwner")
+              }`
+            : t("share.public.policyOff.member")}
+        </p>
       );
+    }
     case "off":
       return (
         <>
           <p className={LINE}>{t("share.public.explain")}</p>
+          {version}
           <Button
             size="sm"
             variant="bordered"
@@ -254,6 +288,7 @@ function PublicBody({
           {!view.canUpdate && (
             <p className={LINE}>{t("share.public.update.off")}</p>
           )}
+          {view.canUpdate && version}
           <div className="flex flex-wrap gap-2">
             {view.canUpdate && (
               <Button
@@ -316,7 +351,14 @@ function usePublicCopyDocument(documentId: string): {
 export function usePublicCopy(
   documentId: string,
   say: (words: string) => void,
-  { madePage = false }: { madePage?: boolean } = {}
+  {
+    webPage = false,
+    saveFirst,
+  }: {
+    webPage?: boolean;
+    /** Make sure what is published is the page as it is now. */
+    saveFirst?: () => Promise<void>;
+  } = {}
 ): PublicCopy {
   const t = exportT();
   const utils = trpc.useUtils();
@@ -326,7 +368,7 @@ export function usePublicCopy(
   // Asked only for a document the section can offer: one it may share, of
   // a type the public page draws.
   const askable =
-    document.state === "read" && offersPublicCopy(document, madePage);
+    document.state === "read" && offersPublicCopy(document, webPage);
   const input = { resourceType: "document" as const, resourceId: documentId };
   const statusQuery = trpc.shares.publicCopy.useQuery(input, {
     enabled: opened && askable,
@@ -361,7 +403,7 @@ export function usePublicCopy(
 
   const view = publicSectionView({
     document,
-    madePage,
+    webPage,
     status,
     heldLink,
     noAddress,
@@ -381,8 +423,8 @@ export function usePublicCopy(
     let failed: PublicCopyFailure | null = null;
     try {
       await act();
-    } catch {
-      failed = action;
+    } catch (error) {
+      failed = error instanceof PageNotSaved ? "save" : action;
     }
     try {
       await utils.shares.publicCopy.invalidate(input);
@@ -418,6 +460,7 @@ export function usePublicCopy(
     onPublish: () =>
       void run("publish", async () => {
         const wasLive = view.kind === "live";
+        await saveFirst?.();
         const out = await publish.mutateAsync(input);
         if (out.status === "proposed") {
           say(t("share.public.done.proposed"));

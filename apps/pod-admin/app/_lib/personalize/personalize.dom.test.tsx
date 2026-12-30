@@ -110,7 +110,11 @@ vi.mock("../../../lib/trpc", async () => {
           getAt: { invalidate: async (i: unknown) => void h.stale.push(i) },
           list: nothing,
         },
-        shares: { publicCopy: nothing, listPageShares: nothing },
+        shares: {
+          publicCopy: nothing,
+          listPageShares: nothing,
+          pageSending: nothing,
+        },
         preferences: { pageTemplates: { setData: () => {} } },
       }),
       shares: {
@@ -240,6 +244,7 @@ vi.mock("../../../lib/trpc", async () => {
         exportStatus: {
           useQuery: () => query({ pdfEngine: h.engine, keep: "ok" }),
         },
+        saveVersion: { useMutation: () => ({}) },
         exportPdf: {
           useMutation: () => ({
             isPending: h.pdfRunning,
@@ -594,7 +599,7 @@ import {
   type PageSettings,
 } from "../object/content/made-page";
 import { ShareLiveRegion, WithShare } from "../object/share/share-menu";
-import { MadePageShare } from "./made-page-share";
+import { PageShare } from "./page-share";
 import { PageMenu } from "./page-door";
 import { addLeaveHold } from "../object/content/leave-holds";
 import { SourceChangedNote } from "./source-changed-note";
@@ -1431,16 +1436,14 @@ describe("Share, on the page", () => {
     paper: PageSettings | null = null
   ) => {
     mount(
-      <WithShare documentId={PAGE} madePage>
+      <WithShare documentId={PAGE} webPage>
         {(share) => (
           <>
             <ShareLiveRegion share={share} />
-            <MadePageShare
+            <PageShare
               share={share}
               pageId={PAGE}
-              sourceId={DOC}
-              recipe={recipe}
-              paper={paper}
+              made={{ sourceId: DOC, recipe, paper }}
               workspaceId={SPACE}
               spaceName="Menteo"
             />
