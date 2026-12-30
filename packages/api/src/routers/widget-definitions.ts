@@ -411,10 +411,13 @@ export const widgetDefinitionsRouter = router({
    * Generate (or modify) frame-cell source from a natural-language description.
    *
    * Proxies to the workspace's active Intelligence Service via a one-shot
-   * orchestrator message, then extracts the fenced code block. This is the
-   * canonical in-studio AI codegen path — Cell Studio writes the returned
-   * `source` straight into its editor. It does NOT persist anything; saving is
-   * still the explicit upsert below (and stays governed there).
+   * orchestrator message, then extracts the fenced code block. It does NOT
+   * persist anything; saving is still the explicit upsert below (and stays
+   * governed there).
+   *
+   * Not for new screens: a flow is a playbook (rules/surfaces). Its one caller
+   * is the desktop browser's card loop (`CardDesignLoop`: Cell Studio and a
+   * kind's look), which is maintenance only.
    */
   generateSource: workspaceProcedure
     .input(
