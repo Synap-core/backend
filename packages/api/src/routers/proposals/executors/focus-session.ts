@@ -975,7 +975,15 @@ export function registerFocusSessionExecutors(): void {
         if (result.status === "refused") {
           throw new TRPCError({ code: "CONFLICT", message: result.error });
         }
-        await markApproved(input.proposalId, userId);
+        await transitionProposal(db, {
+          to: ProposalStatus.APPROVED,
+          set: {
+            reviewedBy: userId,
+            reviewedAt: new Date(),
+            updatedAt: new Date(),
+          },
+          where: eq(proposals.id, input.proposalId),
+        });
         reportApproved(deps, proposal, input.proposalId);
         deps.emitProposalReviewed(
           input.proposalId,

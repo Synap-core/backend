@@ -9,6 +9,9 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -42,6 +45,7 @@ vi.mock("../../messaging/notify-room-post.js", () => ({
 
 import { db } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { OBJECT_ROOM_CONTEXT_TYPES } from "../../../utils/channel-visibility.js";
 import { postChannelMessage } from "../../messaging/post-message.js";
 import {
   conversationHolder,
@@ -49,6 +53,15 @@ import {
   readGoalConversation,
   setSessionHold,
 } from "../object-hold.js";
+
+/** "One room per object", as the migration declares it: the arbiter two takers meet on. */
+const ONE_ROOM = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../../database/migrations/0602_goal_rooms_and_holder.sql"
+  ),
+  "utf8"
+).match(/CREATE UNIQUE INDEX[\s\S]*?;/)![0];
 
 const OWNER = "user-1";
 const STRANGER = "user-2";
@@ -99,12 +112,27 @@ const messagesOf = (channelId: string) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(ONE_ROOM);
   await q(
     `insert into users (id, email) values ('${OWNER}', 'a@example.test'), ('${STRANGER}', 'b@example.test')`
   );
 });
 
 describe("taking charge of a goal", () => {
+  it("the tool offers exactly the objects that have a room", () => {
+    const tools = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../routers/mcp/tools/index.ts"
+      ),
+      "utf8"
+    );
+    const offered = tools.match(
+      /pinned by object-hold[^\n]*\n\s*kind: z\.enum\((\[[^\]]*\])\)/
+    )![1]!;
+    expect(JSON.parse(offered)).toEqual([...OBJECT_ROOM_CONTEXT_TYPES]);
+  });
+
   it("names one holder, keeps the session's own room, refuses a second by name", async () => {
     const g = await goal();
     const a = await session();
@@ -197,6 +225,7 @@ describe("taking charge of a goal", () => {
       channelId: roomId,
       content: "where are we?",
       userId: OWNER,
+      role: "user",
     });
     const { readSessionSignalAt } = await import("../session-signal-at.js");
     const signal = await readSessionSignalAt({
