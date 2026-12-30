@@ -41605,6 +41605,7 @@ export type SyncCounts = {
 declare const ServiceConnectionSchema: z.ZodObject<{
 	account: z.ZodNullable<z.ZodString>;
 	binding: z.ZodNullable<z.ZodString>;
+	brokerConnectionId: z.ZodOptional<z.ZodString>;
 	href: z.ZodNullable<z.ZodString>;
 	id: z.ZodString;
 	intakes: z.ZodArray<z.ZodObject<{
@@ -57780,6 +57781,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				connections: {
 					account: string | null;
 					binding: string | null;
+					brokerConnectionId?: string | undefined;
 					href: string | null;
 					id: string;
 					intakes: {
@@ -58270,6 +58272,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					connections: {
 						account: string | null;
 						binding: string | null;
+						brokerConnectionId?: string | undefined;
 						href: string | null;
 						id: string;
 						intakes: {
