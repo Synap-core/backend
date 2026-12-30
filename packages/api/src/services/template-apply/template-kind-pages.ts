@@ -152,10 +152,10 @@ export async function planTemplateKindPages(input: {
       now === next
         ? "same"
         : gave !== null && now === gave
-          ? "replace"
+          ? "offer"
           : now === null && gave === null
             ? "set"
-            : "offer";
+            : "replace";
     plans.push({ kind, act, cellKey, name });
   }
   // Declared before, not now: take back only what it gave.
@@ -222,7 +222,7 @@ export async function applyTemplateKindPages(input: {
         value: identityOf(plan.cellKey),
       });
     } else if (plan.act === "take-back" || plan.act === "forget") {
-      if (plan.act === "take-back") await bind(null);
+      // M1: take-back writes nothing
       await removeTemplateGivenValue(db, { workspaceId, packageSlug, key });
     }
   }

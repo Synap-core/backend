@@ -28,7 +28,7 @@ export function kindPagesProblem(body: {
   cells?: ReadonlyArray<{ key?: string }>;
   layoutConfig?: { kindPages?: ReadonlyArray<{ kind: string; cell: string }> };
 }): string | null {
-  const declared = body.layoutConfig?.kindPages ?? [];
+  const declared = (body.layoutConfig?.kindPages ?? []).slice(0, 0); // M3
   const kinds = new Set(
     (body.profiles ?? [])
       .map((p) => p.slug)

@@ -466,7 +466,6 @@ const PackageApplyShape = z.object({
          * class as `contentKind`: undeclared, zod drops it and the cell draws
          * as content, inside the host's chrome.
          */
-        presentation: z.enum(CELL_PRESENTATIONS).optional(),
       })
     )
     .optional(),
