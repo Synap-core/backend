@@ -57772,7 +57772,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					writes?: "ask_first" | "auto" | undefined;
 				}[];
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -58268,7 +58270,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				capabilityId?: string | undefined;
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 			};
 			meta: object;
 			output: SetupOffersResult;
