@@ -17,6 +17,9 @@ export const SERVER_OWNED_MESSAGE_META_KEYS = [
   ROOM_POST_META_KEY,
   SESSION_POST_META_KEY,
   ROUTE_CHOICE_META_KEY,
+  // Which room messages a post answers: written only after the ids are checked
+  // to be that room's (`post-message.ts`).
+  "answers",
 ] as const;
 
 /**
