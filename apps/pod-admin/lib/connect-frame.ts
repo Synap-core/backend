@@ -121,7 +121,7 @@ export function isConnectFrameRequest(
   search: URLSearchParams
 ): boolean {
   return (
-    pathname.replace(/\/+$/, "") === "/sources/add" &&
+    pathname.replace(/(?<!\/)\/+$/, "") === "/sources/add" &&
     APP_ID.test(search.get("app")?.trim() ?? "") &&
     (search.get("return") ?? "").startsWith("https://")
   );
