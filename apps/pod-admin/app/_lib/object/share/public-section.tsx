@@ -1,20 +1,20 @@
 "use client";
 
 /**
- * "Public copy": a section of a document's Share popover (`share-menu.tsx`).
+ * "Public link": a section of a document's Share popover (`share-menu.tsx`).
  * A FROZEN copy anyone with the link can read, taken when the person
  * publishes and refreshed only when they publish again; no expiry. Its page is
  * pod admin's own `/d/<token>` (or the pod's showcase site when one is set).
  *
  * Doors, all the share doors' own (never a second rule):
- *   Publish a copy / Update the copy   `shares.publish` (a person's publish
+ *   Create a public link / Update the copy   `shares.publish` (a person's publish
  *                                      is direct; the link comes back ONCE)
  *   Copy public link                   `CopyButton`, said in Share's live
  *                                      region
  *   Stop sharing                       `shares.revokePublication`, after a
  *                                      named confirm (the link dies for good;
  *                                      publishing again makes a new one)
- *   Allow public copies in this space  the space owner only: `shares.getPolicy`
+ *   Allow public links in this space   the space owner only: `shares.getPolicy`
  *                                      → the document cell opened →
  *                                      `shares.setPolicy` (its lossless round
  *                                      trip)
@@ -22,7 +22,7 @@
  * The section's state lives in `usePublicCopy`, held ONCE per page outside
  * every popover (`WithShare`), so the link a publish handed out outlives a
  * popover that closes. Its shaping is `public-section-model.ts`. No filled
- * button at rest: the popover's one filled act stays Send a link's Copy link
+ * button at rest: Copy link or Invite is the popover's one filled act
  * (the default-state budget); only the named confirm of Stop sharing fills
  * its destructive verb.
  */

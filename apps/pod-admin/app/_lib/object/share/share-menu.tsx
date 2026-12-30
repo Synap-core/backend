@@ -8,21 +8,21 @@
  * document header's Export button; its popover holds two sections, each in
  * plain words.
  *
- *   Send a link        who can open it, said honestly (today the link is
- *                      this pod's private address: only people who can
- *                      already open the object can open it), then Copy
- *                      link, the popover's one filled action (`CopyButton`).
+ *   Link for people who already have access
+ *                      who can open it, said honestly (this pod's private
+ *                      address), then Copy link (`CopyButton`): the popover's
+ *                      one filled action unless somebody can be invited here.
  *                      What the clipboard did is said in Share's live region
  *                      ("Link copied"), and a refusal is also a line in the
  *                      popover: a button's text change alone may go unheard.
- *   Public copy        a document only: a frozen copy anyone with the link
+ *   Public link        a document only: a frozen copy anyone with the link
  *                      can read, published, updated and stopped here
  *                      (`public-section.tsx`).
  *   Download a copy    a document only: PDF, Markdown (.md), Print
  *                      (`../export/download-section.tsx`).
  *
  * Share with a person (a VIEW with a project, `person-section.tsx`): an email
- * field and the popover's one filled action, Invite; who can already view
+ * field, and Invite, the one filled action once an address is typed; who can already view
  * sits below it. Copy link steps down to a flat button there. What the share is NEVER becomes a second
  * status chip (one chip per header): the button's own text says the one
  * thing it carries, "Making the PDF…" while a PDF is being made.
@@ -279,6 +279,12 @@ export function openShare(share: ShareState) {
   share.sending?.onOpen();
 }
 
+/** Somebody can be invited here, or that is still being asked. */
+const takesAddress = ({ read }: PagePeople): boolean =>
+  read.state === "idle" ||
+  read.state === "loading" ||
+  (read.state === "read" && read.data.allowed);
+
 /** Somebody has the page, or whether anybody does could not be read. */
 const hasPeople = ({ read, failure, stopped }: PagePeople): boolean =>
   read.state === "failed" ||
@@ -330,11 +336,13 @@ export function ShareSections({
       ? share.publicCopy
       : null;
   const download = offered.pdf ? share.download : null;
-  // The next move is the one filled action: Copy link, until there is a copy
-  // to send or somebody to add.
-  const inviteFilled =
-    person?.hasNextMove ??
-    (offered.send && people !== null && people.email.trim() !== "");
+  // One filled action at most: the next move. Under an empty address there is
+  // none yet; once somebody is named it is theirs (Invite, or a copy to send),
+  // and Copy link only when nobody can be, or needs to be, invited.
+  const linkFilled = person
+    ? person.copies.state === "refused" ||
+      (person.email.trim() !== "" && !person.hasNextMove)
+    : !(offered.send && people && takesAddress(people));
   return (
     <div className="flex w-full flex-col gap-4">
       {/* A web page: a person first, then what else there is. */}
@@ -369,8 +377,8 @@ export function ShareSections({
           text={link}
           label={t("share.link.copy")}
           copiedLabel={t("share.link.copied")}
-          color={inviteFilled ? "default" : "primary"}
-          variant={inviteFilled ? "flat" : "solid"}
+          color={linkFilled ? "primary" : "default"}
+          variant={linkFilled ? "solid" : "flat"}
           onResult={share.onCopyResult}
         />
         {share.copyFailed && (

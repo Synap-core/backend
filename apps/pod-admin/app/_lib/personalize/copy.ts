@@ -147,7 +147,7 @@ export const en = {
     "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
-  "share.named.on": "A public copy shows the writer’s name and the date.",
+  "share.named.on": "A public link shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
@@ -307,7 +307,7 @@ export const fr: Catalog<typeof en> = {
     "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
-  "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
+  "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
   "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
   "share.pages.failed":
     "Impossible de vérifier les pages créées à partir de ce document.",
