@@ -27,7 +27,7 @@ import {
   readUpdatePackItems,
 } from "@synap-core/types/proposals/item-pack";
 import { fieldsView, groupLines } from "@synap-core/types/proposals/readings";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { resolveRecordKindPlural } from "@synap-core/types/vocabulary";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import type {
   CleanupPackReview,
@@ -98,7 +98,7 @@ export function deriveUpdatePackReview(proposal: {
         ? [
             {
               action: "update_entities",
-              heading: resolveObjectNounPlural(groupKind),
+              heading: resolveRecordKindPlural(groupKind),
               rows,
             },
           ]

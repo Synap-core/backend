@@ -42,7 +42,7 @@ import {
 } from "@synap-core/types/capture";
 import {
   resolveCaptureChipStateLabel,
-  resolveObjectNoun,
+  resolveRecordKind,
 } from "@synap-core/types/vocabulary";
 import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { AnyColumn } from "drizzle-orm";
@@ -195,7 +195,7 @@ export function buildCaptureTurnEntries(input: {
       .slice(0, TURN_CONTEXT_MAX_ARRAY_ITEMS)
       .map((view) =>
         cut(
-          `${resolveCaptureChipStateLabel(view.state)} · ${resolveObjectNoun(view.row.profileSlug)} · ${view.row.title}`,
+          `${resolveCaptureChipStateLabel(view.state)} · ${resolveRecordKind(view.row.profileSlug)} · ${view.row.title}`,
           TURN_CONTEXT_MAX_ARRAY_STRING_LENGTH
         )
       );
